@@ -12,3 +12,11 @@ Notes: base CSS+JS core+dialogs done (markers @@HTML-A/B/C, @@CSS-A/B/C left in 
 Proposal A done (HTML+CSS, verified loads w/o console errors). Next: B (replace @@HTML-B / @@CSS-B).
 Proposal B done. Next: C (replace @@HTML-C / @@CSS-C).
 All three proposals done and browser-checked (1440/1024/390, light+dark, dialogs, palette, no console errors). Final commit made.
+
+## Round 2 (branch design/ui-proposals-r2) -> proposals/ui-proposals-r2.html
+Single shared app DOM, variants F1/F2/F3 via body[data-p]. Built by assembling pieces (CSS from r1 + new body/js).
+- [ ] R2.1 Skeleton: page, switcher, header (reserved title width), toolbar row with List|Calendar, three.js particles
+- [ ] R2.2 Calendar month/week + drag reschedule + localStorage
+- [ ] R2.3 Settings (gated notifications, reminders, data, about/classic), task dialog (removable tiles), force-dark probe, Ctrl+S
+- [ ] R2.4 Events past/dismissed section, undo toasts, F2 compact cards, F3 rail
+- [ ] R2.5 Verify 1440/1024/390 both themes; final commit
