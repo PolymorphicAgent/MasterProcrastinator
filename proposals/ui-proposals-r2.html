@@ -215,12 +215,17 @@ body.selecting .bulk{display:flex}
 .chip.od{outline:1px solid var(--danger);outline-offset:-1px}
 .cal-note{margin:10px 2px 0;font-size:13px;color:var(--muted)}
 .cal-note .chip{display:inline-block;width:auto;max-width:100%;margin:2px 4px 0 0}
+.day-agenda{display:none;gap:6px;margin-top:12px}
 @media (max-width:640px){
   .cal{padding:10px}
   .cal-cell{min-height:54px;padding:3px}
-  .chips{flex-direction:row;flex-wrap:wrap}
-  .chip{width:9px;height:9px;padding:0;font-size:0;border:0;border-radius:50%;background:var(--c)!important}
+  .chips{flex-direction:row;flex-wrap:wrap;gap:6px}
+  .cal-cell .chip{width:12px;height:12px;padding:0;font-size:0;border:0;border-radius:50%;background:var(--c)!important;position:relative;overflow:visible}
+  .cal-cell .chip::after{content:"";position:absolute;inset:-7px}
+  .cal-cell.sel{box-shadow:inset 0 0 0 2px var(--primary-500)}
+  .day-agenda{display:grid}
 }
+.day-agenda h4{margin:0;font:13px var(--mono);color:var(--muted);letter-spacing:.05em}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
 .wday{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:150px}
 .wday.today{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
@@ -228,7 +233,7 @@ body.selecting .bulk{display:flex}
 .wday.today h4{color:var(--accent)}
 .wev{display:block;width:100%;text-align:left;border:0;border-left:3px solid var(--c);border-radius:6px;padding:5px 7px;font-size:12.5px;line-height:1.3;
   background:color-mix(in oklab,var(--c) 20%,var(--surface))!important;box-shadow:none;overflow-wrap:anywhere}
-.wev small{display:block;font:11px var(--mono);color:var(--muted)}
+.wev small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:11px var(--mono);color:var(--muted)}
 .wev.done{text-decoration:line-through;opacity:.55}
 .wnone{color:var(--muted);font:12px var(--mono)}
 @media (max-width:900px){.week{grid-template-columns:1fr}.wday{min-height:0}}
@@ -342,7 +347,7 @@ body.selecting .chk,body.selecting .evmark{display:none}
 .count{font:12px var(--mono);background:var(--surface-2);border:1px solid var(--border);border-radius:99px;padding:1px 8px;color:var(--muted);vertical-align:middle;margin-left:4px}
 .pill{font:12px var(--mono);border:1px solid color-mix(in oklab,var(--accent) 55%,var(--border));color:var(--text);background:color-mix(in oklab,var(--accent) 12%,transparent);border-radius:99px;padding:3px 10px;white-space:nowrap}
 .primary-btn kbd{background:#0004;color:#fff;border-color:#fff5;margin-left:4px;font-size:11px}
-@media (max-width:560px){.acts [data-act="top"],.acts [data-act="swap"]{display:none}.handle{display:none}.thumb{width:36px;height:36px;border-radius:10px}.card{gap:8px;padding:8px 8px 8px 8px}.datebadge span{font-size:15px;line-height:22px}}
+@media (max-width:560px){.acts [data-act="top"],.acts [data-act="swap"]{display:none}.handle{width:12px}.thumb{width:36px;height:36px;border-radius:10px}.card{gap:8px;padding:8px 8px 8px 8px}.datebadge span{font-size:15px;line-height:22px}}
 
 /* settings/dialog scroll fix (all) */
 .settings-wrap{overflow:hidden}
@@ -485,9 +490,14 @@ fieldset:disabled *{cursor:not-allowed}
 .cal-head .seg{margin:0 auto}
 .chip,.wev{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .dragging-src{opacity:.35}
+.handle{touch-action:none}
+.card.drop-before{box-shadow:0 -3px 0 0 var(--accent),var(--card-shadow)}
+.card.drop-after{box-shadow:0 3px 0 0 var(--accent),var(--card-shadow)}
+.card-ghost{list-style:none;transform:none!important;cursor:grabbing}
 .drag-ghost{position:fixed!important;z-index:700;pointer-events:none;width:auto!important;max-width:210px;box-shadow:0 10px 30px #000a;opacity:.95;transform:rotate(-2deg);margin:0}
 .cal-cell.drop,.wday.drop{outline:2px dashed var(--accent);outline-offset:-3px;background:color-mix(in oklab,var(--accent) 12%,var(--surface))}
 .wday .wev{margin:0}
+.wday.hl{outline:2px solid var(--primary-500);outline-offset:-2px}
 /* rail (F3 only) */
 .rail-wide,.rail-narrow{display:none}
 .rail-body{display:grid;gap:14px;align-content:start}
@@ -892,7 +902,7 @@ function progress(){
 const shortT=t=>t?t.replace(':00','').replace(' ','').toLowerCase():'';
 function chip(it,cls='chip'){
   const ev=it.type==='event', od=!it.done&&!ev&&it.date&&dayDiff(it.date)<0;
-  if(cls==='wev') return `<button class="wev${it.done?' done':''}${isPast(it)?' done':''}" style="--c:${it.color}" data-act="edit" data-id="${it.id}" title="Drag to another day to reschedule"><small>${ev?'◷ event':'task'} · ${it.time||'all day'}${it.end?'–'+it.end:''}</small>${esc(it.title)}</button>`;
+  if(cls==='wev') return `<button class="wev${it.done?' done':''}${isPast(it)?' done':''}" style="--c:${it.color}" data-act="edit" data-id="${it.id}" title="Drag to another day to reschedule"><small>${ev?'◷ ':''}${it.time?shortT(it.time)+(it.end?'–'+shortT(it.end):''):'all day'}</small>${esc(it.title)}</button>`;
   return `<button class="chip${ev?' ev':''}${it.done||isPast(it)?' done':''}${od?' od':''}" style="--c:${it.color}" data-act="edit" data-id="${it.id}" title="${esc(it.title)} • ${esc(fmtDue(it))} (drag to another day to reschedule)">${ev?'◷ ':''}${it.time?shortT(it.time)+' ':''}${esc(it.title)}</button>`;
 }
 function calHead(title){
@@ -900,6 +910,9 @@ function calHead(title){
   <div class="seg" role="group" aria-label="Calendar range"><button data-act="calmode" data-m="month" aria-pressed="${S.mode==='month'}">Month</button><button data-act="calmode" data-m="week" aria-pressed="${S.mode==='week'}">Week</button></div>
   <div class="cal-nav"><button class="ghost-btn small" data-act="calnav" data-d="-1" aria-label="Previous">‹</button><button class="ghost-btn small" data-act="calnav" data-d="0">Today</button><button class="ghost-btn small" data-act="calnav" data-d="1" aria-label="Next">›</button></div></div>`;
 }
+const tmin=i=>{if(!i.time)return -1;const [h,m]=to24(i.time).split(':').map(Number);return h*60+m};
+const dayItems=k=>S.items.filter(x=>x.date===k).sort((a,b)=>tmin(a)-tmin(b));
+const selDay=()=>S.selDay||iso(TODAY);
 function monthHTML(){
   const {y,m}=S.cal, first=new Date(y,m,1), start=new Date(y,m,1-first.getDay());
   const rows=Math.ceil((first.getDay()+new Date(y,m+1,0).getDate())/7);
@@ -907,11 +920,12 @@ function monthHTML(){
   DOW.forEach(d=>h+=`<div class="cal-dow">${d}</div>`);
   for(let i=0;i<rows*7;i++){
     const d=new Date(start); d.setDate(start.getDate()+i);
-    const key=iso(d), its=S.items.filter(x=>x.date===key);
-    h+=`<div class="cal-cell${d.getMonth()!==m?' out':''}${key===iso(TODAY)?' today':''}" data-date="${key}"><span class="dn">${d.getDate()}</span><div class="chips">${its.map(x=>chip(x)).join('')}</div></div>`;
+    const key=iso(d), its=dayItems(key);
+    h+=`<div class="cal-cell${d.getMonth()!==m?' out':''}${key===iso(TODAY)?' today':''}${key===selDay()?' sel':''}" data-date="${key}"><span class="dn">${d.getDate()}</span><div class="chips">${its.map(x=>chip(x)).join('')}</div></div>`;
   }
-  const nd=S.items.filter(x=>!x.date);
-  return h+`</div><p class="cal-note">Drag a chip to another day to reschedule it.${nd.length?' No date: '+nd.map(x=>chip(x)).join(''):''}</p>`;
+  const nd=S.items.filter(x=>!x.date), sd=selDay(), sdi=dayItems(sd), sdd=dt(sd);
+  h+=`</div><div class="day-agenda"><h4>${DOW[sdd.getDay()].toUpperCase()} ${MON[sdd.getMonth()]} ${sdd.getDate()}</h4>${sdi.length?sdi.map(x=>chip(x,'wev')).join(''):'<span class="wnone">free</span>'}</div>`;
+  return h+`<p class="cal-note">Drag a chip to another day to reschedule it.${nd.length?' No date: '+nd.map(x=>chip(x)).join(''):''}</p>`;
 }
 function weekHTML(){
   const s0=new Date(TODAY); s0.setDate(TODAY.getDate()+S.weekOff*7); const e0=new Date(s0); e0.setDate(s0.getDate()+6);
@@ -920,8 +934,8 @@ function weekHTML(){
   if(od.length) h+=`<p class="cal-note" style="margin:0 0 10px;color:var(--danger)">${od.length} overdue: ${od.map(x=>chip(x)).join('')}</p>`;
   h+='<div class="week">';
   for(let i=0;i<7;i++){
-    const d=new Date(s0); d.setDate(s0.getDate()+i); const key=iso(d), its=S.items.filter(x=>x.date===key);
-    h+=`<div class="wday${key===iso(TODAY)?' today':''}" data-date="${key}"><h4>${DOW[d.getDay()].toUpperCase()} ${String(d.getDate()).padStart(2,'0')}${key===iso(TODAY)?' · today':''}</h4>`+
+    const d=new Date(s0); d.setDate(s0.getDate()+i); const key=iso(d), its=dayItems(key);
+    h+=`<div class="wday${key===iso(TODAY)?' today':''}${key===S.hl?' hl':''}" data-date="${key}"><h4>${DOW[d.getDay()].toUpperCase()} ${String(d.getDate()).padStart(2,'0')}${key===iso(TODAY)?' · today':''}</h4>`+
       (its.length?its.map(x=>chip(x,'wev')).join(''):'<span class="wnone">free</span>')+'</div>';
   }
   return h+'</div><p class="cal-note">Drag an item to another day to reschedule it.</p>';
@@ -932,7 +946,7 @@ function renderRail(){
   let h=`<div class="rcard"><h3>Upcoming events <small>next 7 days</small></h3>`+(up.length?up.map(e=>{const d=dt(e.date);return `<button class="up" data-act="edit" data-id="${e.id}" style="--c:${e.color}"><span class="thumb datebadge"><b>${MON[d.getMonth()].toUpperCase()}</b><span>${d.getDate()}</span></span><span class="uptxt"><b>${esc(e.title)}</b><small>${dueParts(e).date}${e.time?' • '+e.time:''}${e.loc?' • '+esc(e.loc):''}</small></span></button>`}).join(''):'<p class="empty">No events in the next 7 days.</p>')+'</div>';
   h+='<div class="rcard"><h3>This week <small>tap to open week view</small></h3><div class="mw">';
   for(let i=0;i<7;i++){const d=new Date(TODAY);d.setDate(TODAY.getDate()+i);const key=iso(d),its=S.items.filter(x=>x.date===key);
-    h+=`<button class="mwd${i===0?' today':''}" data-act="gotoweek" aria-label="${DOW[d.getDay()]} ${d.getDate()}, ${its.length} items"><small>${DOW[d.getDay()]}</small><b>${d.getDate()}</b><span class="dots">${its.slice(0,4).map(x=>`<i style="background:${x.color}"></i>`).join('')}</span></button>`}
+    h+=`<button class="mwd${i===0?' today':''}" data-act="gotoweek" data-date="${key}" aria-label="${DOW[d.getDay()]} ${d.getDate()}, ${its.length} items"><small>${DOW[d.getDay()]}</small><b>${d.getDate()}</b><span class="dots">${its.slice(0,4).map(x=>`<i style="background:${x.color}"></i>`).join('')}</span></button>`}
   h+='</div></div>';
   $$('[data-rail]').forEach(e=>e.innerHTML=h);
 }
@@ -1189,9 +1203,9 @@ function handleAct(a){
     case 'newtask': openTask(null); break;
     case 'newevent': openTask(null,{kind:'event'}); break;
     case 'view': setView(a.dataset.v); break;
-    case 'calmode': setMode(a.dataset.m); break;
-    case 'gotoweek': S.weekOff=0; setMode('week'); setView('cal'); scrollTo(0,0); break;
-    case 'calnav': {const d=+a.dataset.d; if(S.mode==='week'){S.weekOff=d===0?0:S.weekOff+d}else if(d===0)S.cal={y:2026,m:11}; else{let m=S.cal.m+d,y=S.cal.y; if(m<0){m=11;y--} if(m>11){m=0;y++} S.cal={y,m}} renderCal(); break}
+    case 'calmode': S.hl=null; setMode(a.dataset.m); break;
+    case 'gotoweek': {const ds=a.dataset.date; S.weekOff=ds?Math.floor(dayDiff(ds)/7):0; S.hl=ds||null; setMode('week'); setView('cal'); const hl=$('.wday.hl'); hl?hl.scrollIntoView({block:'nearest'}):scrollTo(0,0); break}
+    case 'calnav': {S.hl=null; const d=+a.dataset.d; if(S.mode==='week'){S.weekOff=d===0?0:S.weekOff+d}else if(d===0)S.cal={y:2026,m:11}; else{let m=S.cal.m+d,y=S.cal.y; if(m<0){m=11;y--} if(m>11){m=0;y++} S.cal={y,m}} renderCal(); break}
     case 'selmode': setSel(!S.selecting); break;
     case 'overflow': overflowMenu(a); break;
     case 'search': openSearch(); break;
@@ -1205,11 +1219,12 @@ function selectTab(name){$$('[data-tab]').forEach(b=>b.setAttribute('aria-select
 let dragEndAt=0;
 document.addEventListener('click',e=>{
   const t=e.target;
-  if(performance.now()-dragEndAt<350&&t.closest('.chip,.wev')){e.preventDefault();return}
+  if(performance.now()-dragEndAt<350&&t.closest('.chip,.wev,.handle')){e.preventDefault();return}
   if(menuEl&&!menuEl.contains(t)&&!t.closest('[data-act="more"],[data-act="swap"],[data-act="overflow"],[data-bulk]')) closeMenu();
   if(t.tagName==='DIALOG'){const r=t.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)t.close();return}
   const rc=t.closest('[data-rmcolor]'); if(rc) return rmColor(rc.dataset.rmcolor);
   const ri=t.closest('[data-rmicon]'); if(ri) return rmIcon(+ri.dataset.rmicon);
+  const cc=t.closest('.cal-cell'); if(cc&&!t.closest('.chip')){S.selDay=cc.dataset.date;renderCal();return}
   const card=t.closest('.card');
   if(S.selecting&&card&&!t.closest('button,a,.menu')){toggleSel(card.dataset.id,e.shiftKey);return}
   const bk=t.closest('[data-bulk]'); if(bk) return bulk(bk.dataset.bulk,bk);
@@ -1229,28 +1244,64 @@ document.addEventListener('click',e=>{
   const ic=t.closest('[data-icon]'); if(ic){curIcon=ICONS[+ic.dataset.icon];iconTiles();return}
 });
 /* drag a chip to another day (pointer events: mouse, pen and touch) */
-let drag=null;
+let drag=null, dragRaf=0, escCancel=false;
 document.addEventListener('pointerdown',e=>{
-  const c=e.target.closest('.chip[data-id],.wev[data-id]'); if(!c||(e.pointerType==='mouse'&&e.button!==0)) return;
-  drag={el:c,id:+c.dataset.id,x:e.clientX,y:e.clientY,on:false,ghost:null,over:null};
+  if(e.pointerType==='mouse'&&e.button!==0) return;
+  const h=e.target.closest('#list .card .handle');
+  if(h){
+    if(filtering()){toast('Clear search and sort to reorder by hand');return}
+    const c=h.closest('.card'), r=c.getBoundingClientRect();
+    drag={kind:'card',el:c,id:+c.dataset.id,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY,on:false,ghost:null,over:null,pos:null,ox:e.clientX-r.left,oy:e.clientY-r.top,w:r.width};
+    return;
+  }
+  const c=e.target.closest('.chip[data-id],.wev[data-id]'); if(!c) return;
+  drag={kind:'day',el:c,id:+c.dataset.id,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY,on:false,ghost:null,over:null};
 });
+function dragUpdate(){
+  const d=drag; if(!d||!d.on) return;
+  if(d.kind==='card'){d.ghost.style.left=(d.cx-d.ox)+'px';d.ghost.style.top=(d.cy-d.oy)+'px'}
+  else{d.ghost.style.left=(d.cx+10)+'px';d.ghost.style.top=(d.cy+10)+'px'}
+  const t=document.elementFromPoint(d.cx,d.cy);
+  if(d.kind==='day'){
+    const cell=t&&t.closest('[data-date]');
+    if(cell!==d.over){d.over&&d.over.classList.remove('drop');cell&&cell.classList.add('drop');d.over=cell}
+  }else{
+    const card=t&&t.closest('#list .card');
+    d.over&&d.over.classList.remove('drop-before','drop-after');
+    if(card&&card!==d.el){const r=card.getBoundingClientRect();d.pos=d.cy<r.top+r.height/2?'before':'after';card.classList.add('drop-'+d.pos);d.over=card}
+    else{d.over=null;d.pos=null}
+  }
+}
+/* page autoscroll while dragging near the top/bottom edge; re-hit-tests every frame */
+function dragLoop(){
+  const d=drag; if(!d||!d.on){dragRaf=0;return}
+  const E=64; let dy=0;
+  if(d.cy<E) dy=-Math.ceil((E-Math.max(d.cy,0))/E*18); else if(d.cy>innerHeight-E) dy=Math.ceil((Math.min(d.cy,innerHeight)-(innerHeight-E))/E*18);
+  if(dy){scrollBy(0,dy);dragUpdate()}
+  dragRaf=requestAnimationFrame(dragLoop);
+}
 document.addEventListener('pointermove',e=>{
   if(!drag) return;
-  if(!drag.on){
-    if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6) return;
-    drag.on=true; closeMenu(); drag.ghost=drag.el.cloneNode(true); drag.ghost.classList.add('drag-ghost'); document.body.append(drag.ghost); drag.el.classList.add('dragging-src');
+  const d=drag; d.cx=e.clientX; d.cy=e.clientY;
+  if(!d.on){
+    if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<6) return;
+    d.on=true; closeMenu(); d.ghost=d.el.cloneNode(true); d.ghost.classList.add('drag-ghost');
+    if(d.kind==='card'){d.ghost.classList.add('card-ghost');d.ghost.style.setProperty('width',d.w+'px','important');d.ghost.style.setProperty('max-width','none','important')}
+    document.body.append(d.ghost); d.el.classList.add('dragging-src'); dragRaf=requestAnimationFrame(dragLoop);
   }
-  drag.ghost.style.left=(e.clientX+10)+'px'; drag.ghost.style.top=(e.clientY+10)+'px';
-  const t=document.elementFromPoint(e.clientX,e.clientY), cell=t&&t.closest('[data-date]');
-  if(cell!==drag.over){drag.over&&drag.over.classList.remove('drop');cell&&cell.classList.add('drop');drag.over=cell}
-  e.preventDefault();
+  dragUpdate(); e.preventDefault();
 },{passive:false});
 function endDrag(cancel){
-  if(!drag) return; const d=drag; drag=null; if(!d.on) return;
-  d.ghost.remove(); d.el.classList.remove('dragging-src'); d.over&&d.over.classList.remove('drop'); dragEndAt=performance.now();
-  if(!cancel&&d.over) reschedule(d.id,d.over.dataset.date);
+  if(!drag) return; const d=drag; drag=null; cancelAnimationFrame(dragRaf); dragRaf=0; if(!d.on) return;
+  d.ghost.remove(); d.el.classList.remove('dragging-src'); dragEndAt=performance.now();
+  if(d.kind==='day'){d.over&&d.over.classList.remove('drop');if(!cancel&&d.over) reschedule(d.id,d.over.dataset.date)}
+  else{d.over&&d.over.classList.remove('drop-before','drop-after');if(!cancel&&d.over) reorder(d.id,d.over.dataset.id,d.pos)}
 }
-document.addEventListener('pointerup',()=>endDrag(false));
+function reorder(id,targetId,pos){
+  const it=byId(id), tg=byId(targetId); if(!it||!tg||it===tg) return;
+  withUndo(`Moved “${it.title}”`,()=>{S.items=S.items.filter(x=>x!==it);const k=S.items.indexOf(tg);S.items.splice(pos==='before'?k:k+1,0,it)});
+}
+document.addEventListener('pointerup',()=>{if(escCancel){escCancel=false;dragEndAt=performance.now()}endDrag(false)});
 document.addEventListener('pointercancel',()=>endDrag(true));
 /* misc wiring */
 $('#themeBtn').onclick=()=>setTheme(curTheme()==='dark'?'light':'dark');
@@ -1293,6 +1344,7 @@ remBox($('#sRem'),['1d','1h']);
 document.addEventListener('keydown',e=>{
   const open=document.querySelector('dialog[open]'), tg=e.target, typing=/INPUT|TEXTAREA|SELECT/.test(tg.tagName);
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();doExport();return}
+  if(e.key==='Escape'&&drag&&drag.on){e.preventDefault();endDrag(true);escCancel=true;return}
   if(e.key==='Escape'&&menuEl) return closeMenu(true);
   if((e.key==='Delete'||e.key==='Backspace')&&tg.closest&&tg.closest('.tw')){const b=tg.closest('[data-color],[data-defcolor],[data-icon]');if(b){e.preventDefault();b.dataset.icon!==undefined?rmIcon(+b.dataset.icon):rmColor(b.dataset.color||b.dataset.defcolor);return}}
   if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&open&&open.id==='dlgTask'){saveTask();return}

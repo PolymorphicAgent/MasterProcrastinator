@@ -24,9 +24,9 @@ R2: file assembled and loads (three.js ok). Remaining: verify F2/F3/calendar/dra
 R2 verified at 1440/1024/390, no console errors, no overflow. Done.
 
 ## Round 2 review fixes
-- [x] INT-1 [ ] REQ-1 [ ] REQ-2 [ ] REQ-3 [ ] CAL-1 [ ] CAL-2 [ ] CAL-3 [ ] LAY-2
+- [x] INT-1 [x] REQ-1 [x] REQ-2 [x] REQ-3 [x] CAL-1 [x] CAL-2 [x] CAL-3 [x] LAY-2
 - [x] REQ-4 [ ] REQ-5 [ ] REQ-6 [x] REQ-7 [x] REQ-8 [x] REQ-9 [x] REQ-10 [ ] REQ-11
-- [ ] PAR-1 [ ] PAR-2 [ ] PAR-3 [ ] PAR-4 [ ] CAL-4 [ ] CAL-5 [ ] CAL-7
-- [ ] INT-2 [x] INT-3 [x] INT-4 [x] INT-5 [x] INT-6 [x] INT-7 [x] INT-8
+- [ ] PAR-1 [ ] PAR-2 [ ] PAR-3 [ ] PAR-4 [x] CAL-4 [x] CAL-5 [x] CAL-7
+- [x] INT-2 [x] INT-3 [x] INT-4 [x] INT-5 [x] INT-6 [x] INT-7 [x] INT-8
 - [ ] THM-1 [ ] THM-3 [ ] THM-4 [ ] THM-6 [ ] THM-7 [ ] THM-8
-- [ ] LAY-1 [ ] LAY-3 [ ] LAY-4 [x] LAY-6 [ ] LAY-7
+- [ ] LAY-1 [ ] LAY-3 [ ] LAY-4 [x] LAY-6 [x] LAY-7
