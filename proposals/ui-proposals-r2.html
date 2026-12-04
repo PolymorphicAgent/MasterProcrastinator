@@ -16,7 +16,7 @@
 :root{
   --bg:#0b1220; --surface:#151f32; --surface-2:#1c2a42; --text:#e6eef8; --muted:#9aa4b8;
   --primary:#6d28d9; --primary-500:#7c3aed; --accent:#6ee7b7; --border:#2e3a50; --link:#60a5fa;
-  --ring:#7c3aed80; --danger:#f87171; --warn:#fbbf24;
+  --ring:#7c3aed80; --danger:#f87171; --warn:#fbbf24; --on-primary:#fff; --on-primary-500:#fff;
   --card-bg:color-mix(in oklab,var(--surface) 85%,#000 15%);
   --card-shadow:0 10px 30px #00000059; --scan:rgba(255,255,255,.03);
   --sw-h:44px;
@@ -29,7 +29,7 @@
   --bg:#f6f7fb; --surface:#ffffff; --surface-2:#e8eaef; --text:#1a1a2e; --muted:#565d6b;
   --primary:#6d28d9; --primary-500:#7c3aed; --accent:#047857; --border:#d1d5db; --link:#2563eb;
   --ring:#6d28d950; --danger:#b91c1c; --warn:#b45309;
-  --card-bg:#ffffff; --card-shadow:0 4px 12px #0000001a; --scan:rgba(0,0,0,.035);
+  --card-bg:var(--surface); --card-shadow:0 4px 12px #0000001a; --scan:rgba(0,0,0,.035);
   color-scheme:only light;
 }
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--ring) transparent}
@@ -207,7 +207,7 @@ body.selecting .bulk{display:flex}
 .cal-cell.out{background:color-mix(in oklab,var(--surface) 70%,var(--surface-2));}
 .cal-cell.out .dn{opacity:.5}
 .dn{font-size:12px;min-width:22px;height:22px;display:grid;place-items:center;color:var(--muted);border-radius:99px;align-self:flex-start}
-.cal-cell.today .dn{background:var(--primary-500);color:#fff;font-weight:600}
+.cal-cell.today .dn{background:var(--primary-500);color:var(--on-primary-500);font-weight:600}
 .chips{display:flex;flex-direction:column;gap:3px;min-width:0}
 .chip{display:block;width:100%;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:11.5px;line-height:1.35;padding:2px 6px;border-radius:6px;
   border:0;border-left:3px solid var(--c);background:color-mix(in oklab,var(--c) 22%,var(--surface))!important;color:var(--text);box-shadow:none}
@@ -305,8 +305,8 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .settings-wrap{display:flex;flex-direction:column;min-height:0;flex:1}
 .spanel{display:none;gap:14px;align-content:start}
 .spanel.on{display:grid}
-.presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
-.preset{display:grid;gap:8px;text-align:left;padding:10px;border-radius:12px;background:var(--surface-2)!important}
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.preset{display:grid;gap:8px;text-align:left;padding:10px;border-radius:12px;background:var(--surface-2)!important;align-content:start;width:100%;height:100%}
 .preset[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:1px}
 .preset .sw3{display:flex;height:34px;border-radius:8px;overflow:hidden;border:1px solid #0003}
 .preset .sw3 i{flex:1}
@@ -317,14 +317,27 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .cw:focus-within{outline:2px solid var(--primary-500);outline-offset:2px;border-radius:8px}
 .preset b{font-weight:500;font-size:14px}
 .preset small{color:var(--muted);font-size:12px}
-.editor{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
-@media (max-width:560px){.editor{grid-template-columns:1fr}}
-.pv{border-radius:12px;padding:12px;display:grid;gap:8px;border:1px solid var(--pb2);background:var(--pbg);color:var(--ptx)}
-.pv .pvc{background:var(--psf);border-radius:10px;padding:8px 10px;border:1px solid var(--pb2);font-size:13px}
-.pv .pvb{justify-self:start;padding:5px 12px;border-radius:10px;border:0;background:var(--pac)!important;color:#0b1220;font-weight:600}
-.ecolors{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-.ecolors label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
-.ecolors input[type=color]{width:34px;height:28px}
+.editor{display:grid;gap:14px}
+.egroups{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.egrp{display:grid;gap:8px;align-content:start;padding:12px;border:1px solid var(--border);border-radius:12px;background:color-mix(in oklab,var(--surface-2) 50%,transparent);min-width:0}
+.egrp h4{margin:0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500}
+.ecol{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);min-width:0}
+.sl{display:grid;gap:4px;font-size:13px}
+.slw{position:relative;padding-top:30px}
+.slv{position:absolute;top:0;transform:translateX(-50%);background:var(--primary);color:var(--on-primary);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;min-width:38px;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
+.slw:hover .slv,.slw:focus-within .slv{opacity:1}
+.slinfo{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+.shp{display:grid;gap:4px;font-size:13px;justify-items:start}
+#shSvg{width:132px;height:132px;touch-action:none;cursor:crosshair;border-radius:50%}
+#shSvg:focus-visible{outline:2px solid var(--primary-500);outline-offset:3px}
+.pv{border-radius:12px;padding:12px;display:grid;gap:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)}
+.pv .pvc{background:var(--surface);border-radius:10px;padding:8px 10px;border:1px solid var(--border);font-size:13px;box-shadow:var(--card-shadow);display:grid;gap:2px}
+.pv .pvc small{color:var(--muted)}
+.ptw{position:relative;display:grid}
+.px{position:absolute;top:-6px;right:-6px;width:20px;height:20px;padding:0;border-radius:50%;font-size:13px;line-height:1;display:none;place-items:center;background:var(--danger)!important;color:#fff;border:2px solid var(--surface);box-shadow:none;z-index:2}
+.ptw:hover .px,.ptw:focus-within .px{display:grid}
+@media (hover:none){.px{display:grid}}
+.cbadge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;border:1px solid var(--accent);color:var(--accent)}
 .kv{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:8px 0;border-bottom:1px dashed var(--border)}
 .kv span:first-child{color:var(--muted)}
 /* command palette (used by C) */
@@ -353,7 +366,7 @@ body.selecting .chk,body.selecting .evmark{display:none}
 [data-toggle][aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:color-mix(in oklab,var(--accent) 14%,transparent)!important}
 .count{font:12px var(--mono);background:var(--surface-2);border:1px solid var(--border);border-radius:99px;padding:1px 8px;color:var(--muted);vertical-align:middle;margin-left:4px}
 .pill{font:12px var(--mono);border:1px solid color-mix(in oklab,var(--accent) 55%,var(--border));color:var(--text);background:color-mix(in oklab,var(--accent) 12%,transparent);border-radius:99px;padding:3px 10px;white-space:nowrap}
-.primary-btn kbd{background:#0004;color:#fff;border-color:#fff5;margin-left:4px;font-size:11px}
+.primary-btn kbd{background:#0002;color:inherit;border-color:currentColor;margin-left:4px;font-size:11px}
 @media (max-width:560px){.acts [data-act="top"],.acts [data-act="swap"]{display:none}.handle{width:12px}.thumb{width:36px;height:36px;border-radius:10px}.card{gap:8px;padding:8px 8px 8px 8px}.datebadge span{font-size:15px;line-height:22px}}
 
 /* settings/dialog scroll fix (all) */
@@ -430,15 +443,15 @@ body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--pri
    ROUND 2 · FOCUS variants (F1 classic, F2 compact, F3 rail)
    ===================================================================== */
 /* solid buttons: no gradients anywhere */
-.primary-btn{background:var(--primary)!important;color:#fff;text-shadow:none;border-color:transparent}
-.primary-btn:hover{background:var(--primary-500)!important;filter:none}
-.seg button[aria-pressed="true"]{background:var(--primary)!important;text-shadow:none}
+.primary-btn{background:var(--primary)!important;color:var(--on-primary);text-shadow:none;border-color:transparent}
+.primary-btn:hover{background:var(--primary-500)!important;color:var(--on-primary-500);filter:none}
+.seg button[aria-pressed="true"]{background:var(--primary)!important;color:var(--on-primary);text-shadow:none}
 .preset{background:var(--surface-2)!important}
 .preset[aria-pressed="true"]{outline:2px solid var(--primary-500);outline-offset:1px;background:color-mix(in oklab,var(--primary) 16%,var(--surface-2))!important}
 .preset:disabled{opacity:.45;cursor:not-allowed}
 .preset:not([aria-pressed="true"]):not(:disabled):hover{border-color:var(--primary-500);background:color-mix(in oklab,var(--primary-500) 18%,var(--surface-2))!important;filter:none}
 .preset[aria-pressed="true"]:hover{background:color-mix(in oklab,var(--primary-500) 28%,var(--surface-2))!important;filter:none}
-.seg button[aria-pressed="true"]:hover{background:var(--primary-500)!important;filter:none}
+.seg button[aria-pressed="true"]:hover{background:var(--primary-500)!important;color:var(--on-primary-500);filter:none}
 /* header never reflows: the title's final width is reserved */
 .brand{flex:none;max-width:100%}
 .title-slot{flex:none;font-family:var(--mono);font-size:var(--title-size);width:calc(21ch + 3px);height:1.25em;line-height:1.25;max-width:calc(100vw - 110px)}
@@ -465,7 +478,7 @@ body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--pri
 .card.past .title{text-decoration:none}
 .metaline{display:inline-flex;gap:10px;align-items:center;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .metaline .completed{color:var(--accent)}
-:root[data-theme="light"] .metaline .completed{color:#047857}
+:root[data-theme="light"] .metaline .completed{color:var(--accent)}
 .metaline .created{display:none}
 body.show-created .metaline .created{display:inline}
 /* number/password inputs share the field style */
@@ -475,6 +488,10 @@ input[type=number]:hover,input[type=password]:hover{border-color:color-mix(in ok
 fieldset{border:0;padding:0;margin:0;min-width:0;transition:opacity .2s}
 fieldset:disabled{opacity:.45}
 fieldset:disabled *{cursor:not-allowed}
+fieldset:disabled .rem-opt,fieldset:disabled .rem-opt:has(input:checked){border-color:var(--border);background:var(--surface-2);color:var(--muted);opacity:.7;cursor:not-allowed}
+fieldset:disabled .rem-opt input{accent-color:var(--muted)}
+#themeBtn{max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.notes h3{margin:18px 0 4px;font-size:14px;color:#fff}
 .meter{height:8px;border-radius:99px;background:var(--surface-2);border:1px solid var(--border);overflow:hidden}
 .meter i{display:block;height:100%;background:var(--accent)}
 .whatsnew{border:1px solid var(--border);border-radius:12px;padding:8px 14px;background:color-mix(in oklab,var(--surface-2) 50%,transparent)}
@@ -706,11 +723,28 @@ body[data-p="f2"] .evtag{font-size:9px}
         <p class="hint-line" id="forceNote" hidden style="color:var(--warn)">Your browser forces dark pages, so light themes are off.</p>
         <div class="presets" id="presets"></div>
         <div class="sec-title">Theme editor</div>
-        <div class="editor">
-          <div class="ecolors" id="ecolors"></div>
-          <div class="pv" id="pv"><b>Preview</b><div class="pvc">A card sitting on this surface</div><button type="button" class="pvb">Button</button></div>
+        <p class="hint-line" id="edHint"></p>
+        <div class="editor" id="editor">
+          <div class="egroups">
+            <div id="egroupsDyn" style="display:contents"></div>
+            <div class="egrp" role="group" aria-label="Effects"><h4>Effects</h4>
+              <label class="ecol"><span class="cw"><i id="pcSw"></i><input type="color" id="pColor" value="#1a365d" aria-label="Particle color"></span>Particle color</label>
+              <div class="sl"><span class="flabel">Particle opacity</span><div class="slw"><input type="range" id="pOp" min="0" max="100" value="22" aria-label="Particle opacity"><output id="pOpV" class="slv" for="pOp">22%</output></div><div class="slinfo"><span>0%</span><span>100%</span></div></div>
+              <div class="shp"><span class="flabel">Shadow direction</span>
+                <svg id="shSvg" viewBox="0 0 200 200" tabindex="0" role="application" aria-label="Shadow direction picker. Drag, or use the arrow keys">
+                  <defs><marker id="shArrow" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--primary)"/></marker></defs>
+                  <circle cx="100" cy="100" r="96" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
+                  <circle cx="100" cy="100" r="3" fill="var(--primary)"/>
+                  <line id="shShaft" x1="100" y1="100" x2="190" y2="100" stroke="var(--primary)" stroke-width="2" marker-end="url(#shArrow)" stroke-linecap="round"/>
+                  <circle id="shDot" cx="100" cy="120" r="10" fill="var(--accent)" cursor="grab"/>
+                </svg></div>
+              <label class="ecol"><span class="cw"><i id="shSw"></i><input type="color" id="shColor" value="#000000" aria-label="Shadow color"></span>Shadow color</label>
+            </div>
+          </div>
+          <div class="pv" id="pv"><b>Preview</b><div class="pvc">A card sitting on this surface<small>Muted text and <a href="#" data-toast="Links look like this">a link</a></small></div><div class="row-inline"><button type="button" class="primary-btn small">Primary button</button><button type="button" class="small">Default button</button></div></div>
         </div>
-        <div class="row-inline"><input type="text" placeholder="Theme name" style="max-width:220px" aria-label="Theme name"><button type="button">Save as new theme</button></div>
+        <div class="row-inline"><input type="text" id="themeName" placeholder="Theme name" style="max-width:220px" aria-label="Theme name" maxlength="40"><button type="button" class="primary-btn" id="saveTheme">Save as custom theme</button><button type="button" id="resetTheme">Reset to current</button></div>
+        <div class="row-inline"><button type="button" id="impTheme">Import theme</button><button type="button" id="expTheme">Export theme</button></div>
         <div class="sec-title">Background particles</div>
         <label class="switch"><span>Particles<small>The original three.js field. Respects reduced motion</small></span><input type="checkbox" id="setParticles" checked></label>
         <div class="fgrid">
@@ -1121,21 +1155,57 @@ function openDlg(name){
   $$('dialog[open]').forEach(x=>{if(x!==d)x.close()});
   if(!d.open) d.showModal();
 }
-/* themes */
-const THEMES={dark:{'--bg':'#0b1220','--surface':'#151f32','--text':'#e6eef8','--accent':'#6ee7b7','--border':'#2e3a50'},light:{'--bg':'#f6f7fb','--surface':'#ffffff','--text':'#1a1a2e','--accent':'#047857','--border':'#d1d5db'}};
+/* themes: the app's real presets (js/themeSystem.js PRESET_THEMES). adj = the minimum contrast adjustments made so text reaches WCAG 4.5:1 (listed in the Notes panel) */
+const VARS=['--bg','--text','--surface','--surface-2','--link','--muted','--primary','--primary-500','--accent','--ring','--border'];
+const mkT=(id,name,d,a,p,adj)=>({id,name,d,v:Object.fromEntries(VARS.map((k,i)=>[k,a[i]])),p,adj:adj||[],preset:true});
 const PRESETS=[
-  {id:'dark',name:'Midnight',d:'The default dark theme',c:['#0b1220','#151f32','#6d28d9','#6ee7b7']},
-  {id:'light',name:'Soft Light',d:'A gentle light theme',c:['#f6f7fb','#ffffff','#6d28d9','#047857']},
-  {id:'x1',name:'Sunset',d:'Warm dusk (mock)',c:['#1f1020','#2f1a33','#db2777','#fbbf24']},
-  {id:'x2',name:'Forest',d:'Deep greens (mock)',c:['#0a1a14','#12281f','#15803d','#a3e635']}];
+  mkT('midnight','Midnight','The default dark theme',['#0b1220','#e6eef8','#151f32','#1c2a42','#60a5fa','#9aa4b8','#6d28d9','#7c3aed','#6ee7b7','#6d28d9','#2e3a50'],{h:220,s:.9,l:.1,opacity:.22},[['--muted','#8892a6','#9aa4b8']]),
+  mkT('soft-light','Soft Light','A gentle light theme',['#f6f7fb','#1a1a2e','#ffffff','#e8eaef','#2460e4','#565d6b','#6d28d9','#7c3aed','#047857','#6d28d9','#d1d5db'],{h:250,s:1,l:.6,opacity:.55},[['--muted','#6b7280','#565d6b'],['--link','#2563eb','#2460e4'],['--accent','#10b981','#047857']]),
+  mkT('solar-warm','Solar Warm','Warm amber tones',['#0f1720','#f8efe8','#1a2332','#252f3f','#fbbf24','#b1bccb','#f59e0b','#fbbf24','#f97316','#f59e0b','#374151'],{h:35,s:.95,l:.15,opacity:.28},[['--muted','#94a3b8','#b1bccb']]),
+  mkT('ocean-depths','Ocean Depths','Deep blue oceanic feel',['#0a1628','#e0f2fe','#0c1f3d','#132a4a','#38bdf8','#7dd3fc','#0284c7','#0ea5e9','#22d3ee','#0284c7','#1e3a5f'],{h:195,s:.85,l:.12,opacity:.25}),
+  mkT('forest-night','Forest Night','Earthy greens and browns',['#0d1512','#d4e8d0','#142018','#1c2e22','#86efac','#96af9a','#16a34a','#22c55e','#a3e635','#16a34a','#2d4a35'],{h:140,s:.7,l:.12,opacity:.22},[['--muted','#6b8f71','#96af9a']]),
+  mkT('rose-garden','Rose Garden','Soft pink and rose tones',['#1a0f14','#fce7f3','#2a1520','#3a1f2d','#f9a8d4','#b097a1','#db2777','#ec4899','#f472b6','#db2777','#4a2639'],{h:330,s:.8,l:.15,opacity:.25},[['--muted','#a78b97','#b097a1']]),
+  mkT('cyberpunk','Cyberpunk','Neon cyan and magenta',['#0a0a0f','#f0f0ff','#12121a','#1a1a26','#00ffff','#9999a7','#ff00ff','#ff44ff','#00ffff','#ff00ff','#333344'],{h:290,s:1,l:.2,opacity:.35},[['--muted','#888899','#9999a7']]),
+  mkT('coffee-house','Coffee House','Cozy brown and cream',['#1c1410','#f5e6d3','#2a1f18','#3a2c22','#d4a574','#b29c8e','#8b5a2b','#a0693d','#c9a66b','#8b5a2b','#4a3828'],{h:30,s:.5,l:.12,opacity:.2},[['--muted','#a89080','#b29c8e']]),
+  mkT('arctic-frost','Arctic Frost','Cool icy blues and whites',['#f0f9ff','#0c4a6e','#ffffff','#e0f2fe','#0273ad','#525f72','#0369a1','#0284c7','#04768a','#0369a1','#bae6fd'],{h:200,s:.6,l:.7,opacity:.5},[['--muted','#64748b','#525f72'],['--link','#0284c7','#0273ad'],['--accent','#06b6d4','#04768a']]),
+  mkT('high-contrast','High Contrast','Maximum readability',['#000000','#ffffff','#1a1a1a','#2a2a2a','#ffff00','#cccccc','#00ff00','#44ff44','#00ffff','#ffffff','#ffffff'],{h:120,s:1,l:.3,opacity:.4})
+];
+S.custom=[]; try{S.custom=(JSON.parse(LS.get('mp.customThemes')||'[]')||[]).filter(t=>t&&t.v&&t.p)}catch(e){}
+S.themeId='midnight'; S.ed=null;
+const allThemes=()=>[...PRESETS,...S.custom];
+const getTheme=id=>allThemes().find(t=>t.id===id)||PRESETS[0];
+const rgbOf=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const isLight=h=>{const c=rgbOf(h);return (0.299*c[0]+0.587*c[1]+0.114*c[2])/255>0.5};
+const relL=h=>{const [r,g,b]=rgbOf(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
+const contrast=(a,b)=>{const x=relL(a),y=relL(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+const onCol=bg=>contrast('#ffffff',bg)>=4.5?'#ffffff':'#000000';
+const hex2=n=>Math.round(n).toString(16).padStart(2,'0');
+function hslToHex(h,s,l){const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((h/60)%2-1)),m=l-c/2;let r=0,g=0,b=0;
+  if(h<60){r=c;g=x}else if(h<120){r=x;g=c}else if(h<180){g=c;b=x}else if(h<240){g=x;b=c}else if(h<300){r=x;b=c}else{r=c;b=x}
+  return '#'+hex2((r+m)*255)+hex2((g+m)*255)+hex2((b+m)*255)}
+function hexToHsl(hx){const [r,g,b]=rgbOf(hx).map(v=>v/255),mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2;let h=0,s=0;
+  if(mx!==mn){const d=mx-mn;s=l>.5?d/(2-mx-mn):d/(mx+mn);h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;h*=60}
+  return {h:Math.round(h),s:+s.toFixed(2),l:+l.toFixed(2)}}
 const curTheme=()=>document.documentElement.dataset.theme;
-function setTheme(t){
-  if(t==='light'&&S.forceDark){toast('Your browser forces dark pages, so light themes are off');t='dark'}
-  const cs=t==='light'?'only light':'dark';
-  document.documentElement.dataset.theme=t; document.documentElement.style.colorScheme=cs; $('#metaCS').content=cs;
-  $('#themeBtn').textContent=t==='dark'?'Midnight':'Soft Light'; $('#themeBtn').setAttribute('aria-pressed',t==='light');
-  buildPresets(); buildEditor(); Particles.theme(t);
+const themeIsLight=t=>isLight(t.v['--bg']);
+function setShadowVar(sh){document.documentElement.style.setProperty('--card-shadow',`${sh.x}px ${sh.y}px ${sh.blur}px ${sh.color}44`)}
+/* one path for every theme change: all CSS vars, colour-scheme, shadow and the particle colour */
+function applyTheme(t){
+  const R=document.documentElement, light=themeIsLight(t)&&!S.forceDark;
+  VARS.forEach(k=>R.style.setProperty(k,t.v[k]));
+  R.style.setProperty('--on-primary',onCol(t.v['--primary'])); R.style.setProperty('--on-primary-500',onCol(t.v['--primary-500']));
+  if(t.shadow) setShadowVar(t.shadow); else R.style.removeProperty('--card-shadow');
+  const cs=light?'only light':'dark';
+  R.dataset.theme=light?'light':'dark'; R.style.colorScheme=cs; $('#metaCS').content=cs;
+  Particles.theme(t.p);
 }
+function setTheme(id){
+  let t=getTheme(id);
+  if(themeIsLight(t)&&S.forceDark){toast('Your browser forces dark pages, so light themes are off');t=PRESETS[0]}
+  S.themeId=t.id; LS.set('mp.theme',t.id); applyTheme(t); loadEditor(t);
+  $('#themeBtn').textContent=t.name; $('#themeBtn').setAttribute('aria-pressed',themeIsLight(t)); buildPresets();
+}
+const toggleLM=()=>setTheme(themeIsLight(getTheme(S.themeId))?'midnight':'soft-light');
 /* Chrome "Force Dark" probe: an element that opts out with `only light` still resolves dark if the browser forces it */
 function probeForceDark(){
   const p=document.createElement('div');
@@ -1148,16 +1218,67 @@ function probeForceDark(){
 const swPaint=c=>{const n=parseInt(c.slice(1),16),l=((n>>16&255)*299+(n>>8&255)*587+(n&255)*114)/1000;
   return l>150?`background:#${(0xffffff^n).toString(16).padStart(6,'0')};filter:invert(1)`:`background:${c}`};
 function buildPresets(){
-  $('#presets').innerHTML=PRESETS.map(p=>`<button type="button" class="preset" data-preset="${p.id}" aria-pressed="${p.id===curTheme()}" ${p.id==='light'&&S.forceDark?'disabled':''}><span class="sw3">${p.c.map(c=>`<i style="${swPaint(c)}"></i>`).join('')}</span><b>${p.name}</b><small>${p.d}</small></button>`).join('');
+  $('#presets').innerHTML=allThemes().map(t=>{
+    const dis=themeIsLight(t)&&S.forceDark;
+    const tile=`<button type="button" class="preset" data-preset="${esc(t.id)}" aria-pressed="${t.id===S.themeId}" ${dis?'disabled':''}><span class="sw3">${['--bg','--surface','--primary','--accent'].map(k=>`<i style="${swPaint(t.v[k])}"></i>`).join('')}</span><b>${esc(t.name)}</b>${t.preset?`<small>${esc(t.d)}</small>`:'<small><span class="cbadge">✦ Custom</span></small>'}</button>`;
+    return t.preset?tile:`<div class="ptw">${tile}<button type="button" class="px" data-rmtheme="${esc(t.id)}" aria-label="Delete theme ${esc(t.name)}">×</button></div>`}).join('');
 }
-function buildEditor(){
-  const T=THEMES[curTheme()], names={'--bg':'Background','--surface':'Surface','--text':'Text','--accent':'Accent','--border':'Border'};
-  $('#ecolors').innerHTML=Object.keys(names).map(k=>`<label><span class="cw"><i style="${swPaint(T[k])}"></i><input type="color" data-var="${k}" value="${T[k]}" aria-label="${names[k]}"></span> ${names[k]}</label>`).join('');
-  syncPv();
+/* ---- theme editor (all 11 vars, particles, shadow picker) ---- */
+const ELABEL={'--bg':'Background','--text':'Text','--surface':'Surface','--surface-2':'Surface 2','--link':'Links','--muted':'Muted','--primary':'Primary','--primary-500':'Primary 500 (hover)','--accent':'Accent','--ring':'Ring','--border':'Border'};
+const EGROUPS=[['Surfaces',['--bg','--surface','--surface-2','--border']],['Text',['--text','--muted','--link']],['Brand',['--primary','--primary-500','--accent','--ring']]];
+const colorRow=(label,val,attrs)=>`<label class="ecol"><span class="cw"><i style="${swPaint(val)}"></i><input type="color" ${attrs} value="${val}" aria-label="${label}"></span>${label}</label>`;
+function loadEditor(t){
+  S.ed={v:{...t.v},p:{...t.p},sh:t.shadow?{...t.shadow}:null};
+  $('#egroupsDyn').innerHTML=EGROUPS.map(([g,ks])=>`<div class="egrp" role="group" aria-label="${g}"><h4>${g}</h4>${ks.map(k=>colorRow(ELABEL[k],S.ed.v[k],`data-var="${k}"`)).join('')}</div>`).join('');
+  const pc=hslToHex(S.ed.p.h,S.ed.p.s,S.ed.p.l); $('#pColor').value=pc; $('#pcSw').setAttribute('style',swPaint(pc));
+  $('#pOp').value=Math.round(S.ed.p.opacity*100); syncSlider();
+  const sc=S.ed.sh?S.ed.sh.color:'#000000'; $('#shColor').value=sc; $('#shSw').setAttribute('style',swPaint(sc));
+  shPlace(S.ed.sh?100+S.ed.sh.x*5:100,S.ed.sh?100+S.ed.sh.y*5:120,false);
+  $('#edHint').textContent=`Editing a copy of “${t.name}”. Changes preview live on the whole page; save to keep them.`;
 }
-function syncPv(){
-  const m={'--bg':'--pbg','--surface':'--psf','--text':'--ptx','--accent':'--pac','--border':'--pb2'};
-  $$('#ecolors input').forEach(i=>$('#pv').style.setProperty(m[i.dataset.var],i.value));
+function liveEd(){applyTheme({v:S.ed.v,p:S.ed.p,shadow:S.ed.sh})}
+function syncSlider(){const s=$('#pOp'),pct=(s.value-s.min)/(s.max-s.min)*100,o=$('#pOpV');o.textContent=s.value+'%';o.style.left=`calc(${pct}% + ${8-pct*0.16}px)`}
+/* shadow-direction picker: same maths as js/shadowPicker.js */
+const SH={SIZE:200,C:100,R:92,drag:false,x:100,y:120};
+function shPlace(sx,sy,write){
+  let dx=sx-SH.C,dy=sy-SH.C,dist=Math.hypot(dx,dy); if(dist>SH.R){dx*=SH.R/dist;dy*=SH.R/dist;dist=SH.R}
+  SH.x=SH.C+dx; SH.y=SH.C+dy; const a=Math.atan2(dy,dx), sh=$('#shShaft'), dot=$('#shDot');
+  sh.setAttribute('x2',SH.C+Math.cos(a)*SH.R); sh.setAttribute('y2',SH.C+Math.sin(a)*SH.R); dot.setAttribute('cx',SH.x); dot.setAttribute('cy',SH.y);
+  if(!write) return;
+  S.ed.sh={x:Math.round(dx/5),y:Math.round(dy/5),blur:12+Math.round(dist/10),color:$('#shColor').value}; liveEd();
+}
+(function(){
+  const svg=$('#shSvg'), pt=e=>{const r=svg.getBoundingClientRect();return [(e.clientX-r.left)*SH.SIZE/r.width,(e.clientY-r.top)*SH.SIZE/r.height]};
+  svg.addEventListener('pointerdown',e=>{SH.drag=true;try{svg.setPointerCapture(e.pointerId)}catch(x){}e.preventDefault();svg.focus();shPlace(...pt(e),true)});
+  svg.addEventListener('pointermove',e=>{if(SH.drag)shPlace(...pt(e),true)});
+  const up=e=>{SH.drag=false;try{svg.releasePointerCapture(e.pointerId)}catch(x){}};
+  svg.addEventListener('pointerup',up); svg.addEventListener('pointercancel',up);
+  svg.addEventListener('keydown',e=>{const d={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[e.key];if(!d)return;e.preventDefault();shPlace(SH.x+d[0],SH.y+d[1],true)});
+})();
+$('#editor').addEventListener('input',e=>{
+  const i=e.target; if(!S.ed) return;
+  if(i.matches('input[type=color]')){
+    i.previousElementSibling.setAttribute('style',swPaint(i.value));
+    if(i.dataset.var) S.ed.v[i.dataset.var]=i.value;
+    else if(i.id==='pColor') Object.assign(S.ed.p,hexToHsl(i.value));
+    else if(i.id==='shColor'){shPlace(SH.x,SH.y,true);return}
+    liveEd();
+  }else if(i.id==='pOp'){S.ed.p.opacity=i.value/100;syncSlider();liveEd()}
+});
+function saveCustomTheme(){
+  const name=$('#themeName').value.trim()||'My theme';
+  const t={id:'custom_'+Date.now(),name,d:'Custom theme',v:{...S.ed.v},p:{...S.ed.p},shadow:S.ed.sh?{...S.ed.sh}:null,adj:[],preset:false};
+  S.custom.push(t); LS.set('mp.customThemes',JSON.stringify(S.custom)); $('#themeName').value=''; setTheme(t.id); toast(`Saved custom theme “${name}”`);
+}
+function removeTheme(id){
+  const i=S.custom.findIndex(t=>t.id===id); if(i<0) return; const t=S.custom[i], was=S.themeId===id;
+  S.custom.splice(i,1); LS.set('mp.customThemes',JSON.stringify(S.custom)); if(was) setTheme('midnight'); else buildPresets();
+  toast(`Deleted theme “${t.name}”`,()=>{S.custom.splice(i,0,t);LS.set('mp.customThemes',JSON.stringify(S.custom));was?setTheme(t.id):buildPresets()});
+}
+function themeNotes(){
+  const adj=PRESETS.flatMap(t=>t.adj.map(([k,a,b])=>`<li><b>${t.name}</b> ${k}: ${a} → ${b}</li>`));
+  const btn=PRESETS.map(t=>{const s=[];if(onCol(t.v['--primary'])!=='#ffffff')s.push('rest');if(onCol(t.v['--primary-500'])!=='#ffffff')s.push('hover');return s.length?`${t.name} (${s.join(' + ')})`:''}).filter(Boolean);
+  return `<h3>Preset theme adjustments</h3><p class="sub">Presets are copied from the app's themeSystem.js. Only what was needed to reach 4.5:1 text contrast was changed:</p><ul>${adj.join('')}<li><b>Button text</b> turns black instead of white where white is under 4.5:1 on --primary / --primary-500: ${btn.join('; ')}.</li></ul>`;
 }
 
 /* ====================== variants + notes ====================== */
@@ -1190,7 +1311,7 @@ f3:{t:'F3 · Focus + Rail',s:'Main column plus a slim rail on wide screens.',l:[
 function setProposal(p){
   document.body.dataset.p=p; closeMenu();
   $$('.switcher [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.p===p));
-  const n=NOTES[p]; $('#notes').innerHTML=`<h2>${n.t}</h2><p class="sub">${n.s}</p><ul>${n.l.map(x=>`<li>${x}</li>`).join('')}</ul>`;
+  const n=NOTES[p]; $('#notes').innerHTML=`<h2>${n.t}</h2><p class="sub">${n.s}</p><ul>${n.l.map(x=>`<li>${x}</li>`).join('')}</ul>${themeNotes()}`;
   $$('.typing-title').forEach(t=>{t.style.animation='none';void t.offsetWidth;t.style.animation=''});
   history.replaceState(null,'','#'+p); renderAll(); syncRail();
 }
@@ -1223,7 +1344,7 @@ function handleAct(a){
     case 'overflow': overflowMenu(a); break;
     case 'search': openSearch(); break;
     case 'dlg': openDlg(a.dataset.dlg); break;
-    case 'theme': setTheme(curTheme()==='dark'?'light':'dark'); break;
+    case 'theme': toggleLM(); break;
     case 'toast': toast(a.dataset.msg); break;
     case 'export': doExport(); break;
   }
@@ -1248,7 +1369,8 @@ document.addEventListener('click',e=>{
   const p=t.closest('.switcher [data-p]'); if(p) return setProposal(p.dataset.p);
   const tab=t.closest('[data-tab]'); if(tab){selectTab(tab.dataset.tab);return}
   const gt=t.closest('[data-gototab]'); if(gt){openDlg('settings');selectTab(gt.dataset.gototab);return}
-  const pr=t.closest('[data-preset]'); if(pr){const id=pr.dataset.preset; if(id==='dark'||id==='light')setTheme(id); else toast('Extra presets are a mock in this page');return}
+  const pr=t.closest('[data-preset]'); if(pr){const id=pr.dataset.preset; setTheme(id);return}
+  const rt=t.closest('[data-rmtheme]'); if(rt){removeTheme(rt.dataset.rmtheme);return}
   const sk=t.closest('#dlgTask .seg [data-kind]'); if(sk){setKind(sk.dataset.kind);$('#tHasTime').checked=sk.dataset.kind==='event'||$('#tHasTime').checked;syncTime();return}
   const fb=t.closest('[data-fb]'); if(fb){$('#dlgFeedback').dataset.kind=fb.dataset.fb;$$('[data-fb]').forEach(b=>b.setAttribute('aria-pressed',b===fb));return}
   const im=t.closest('[data-imp]'); if(im){$$('[data-imp]').forEach(b=>b.setAttribute('aria-pressed',b===im));return}
@@ -1317,7 +1439,7 @@ function reorder(id,targetId,pos){
 document.addEventListener('pointerup',()=>{if(escCancel){escCancel=false;dragEndAt=performance.now()}endDrag(false)});
 document.addEventListener('pointercancel',()=>endDrag(true));
 /* misc wiring */
-$('#themeBtn').onclick=()=>setTheme(curTheme()==='dark'?'light':'dark');
+$('#themeBtn').onclick=toggleLM;
 $('#notesBtn').onclick=e=>{const o=document.body.classList.toggle('notes-open');e.currentTarget.setAttribute('aria-pressed',o)};
 $('#taskSave').onclick=saveTask;
 $('#tHasTime').addEventListener('change',()=>{syncTime();if($('#tHasTime').checked)$('#tTime').focus()});
@@ -1341,7 +1463,10 @@ $('#searchIn').addEventListener('input',e=>{S.q=e.target.value;renderAll()});
 $('#typeSel').onchange=e=>{S.type=e.target.value;renderAll()};
 $('#sortSel').onchange=e=>{S.sort=e.target.value;renderAll()};
 $('#searchClose').onclick=closeSearch;
-$('#ecolors').addEventListener('input',e=>{const i=e.target;if(i.matches('input[type=color]'))i.previousElementSibling.setAttribute('style',swPaint(i.value));syncPv()});
+$('#saveTheme').onclick=saveCustomTheme;
+$('#resetTheme').onclick=()=>{const t=getTheme(S.themeId);applyTheme(t);loadEditor(t);toast(`Editor reset to “${t.name}”`)};
+$('#impTheme').onclick=()=>toast('Import theme: choose a theme .json file (mock, nothing is read)');
+$('#expTheme').onclick=()=>toast(`Exported theme-${(getTheme(S.themeId).name||'theme').toLowerCase().replace(/[^a-z0-9]+/g,'-')}.json (mock, no download)`);
 $('#impBtn').onclick=()=>{const m=$('[data-imp][aria-pressed="true"]').dataset.imp;m==='replace'?withUndo('Replaced all tasks with the imported file (mock)',()=>{}):toast('Merged 4 tasks from the file (mock)')};
 $('#clearDone').onclick=()=>{const n=S.items.filter(i=>i.type==='task'&&i.done).length;if(!n)return toast('Nothing to clear');withUndo(`Cleared ${n} completed task(s)`,()=>{S.items=S.items.filter(i=>!(i.type==='task'&&i.done))})};
 $('#persistBtn').onclick=()=>{$('#persistState').textContent='granted';$('#persistBtn').hidden=true;toast('Persistent storage granted (mock)')};
@@ -1368,8 +1493,7 @@ $$('.bulk-host').forEach(h=>h.innerHTML=BULK);
 
 /* ====================== particles: port of js/particles.js (three.js) ====================== */
 const Particles=(()=>{
-  const st={count:5000,max:10000,on:true,theme:'dark'};
-  const COL={dark:{h:220,s:0.9,l:0.1,opacity:0.22},light:{h:250,s:1,l:0.6,opacity:0.55}};
+  const st={count:5000,max:10000,on:true,col:{h:220,s:0.9,l:0.1,opacity:0.22}};
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
   let renderer=null,scene,camera,targetColor,glowColor,particles=null,geometry,material,orig=null,ripples=[],raf=null,hue=220,mouseX=0,mouseY=0,scrollY=0,lastScrollY=0,tex=null;
   let reason='';
@@ -1391,7 +1515,7 @@ const Particles=(()=>{
       positions[i]=orig[i]=x; positions[i+1]=orig[i+1]=y; positions[i+2]=orig[i+2]=z;
     }
     geometry=new THREE.BufferGeometry(); geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
-    const p=COL[st.theme];
+    const p=st.col;
     material=new THREE.PointsMaterial({map:tex,size:1.5,sizeAttenuation:true,transparent:true,opacity:p.opacity,depthWrite:false,blending:THREE.AdditiveBlending});
     material.color.setHSL(p.h/360,p.s,p.l);
     particles=new THREE.Points(geometry,material); scene.add(particles);
@@ -1429,7 +1553,7 @@ const Particles=(()=>{
     particles.position.x+=(mouseX*0.5-particles.position.x)*0.02;
     particles.position.y+=(-mouseY*0.5-particles.position.y+scrollDiff*0.5)*0.02;
     repel();
-    const base=COL[st.theme]; targetColor.setHSL(hue/360,base.s,base.l); material.color.lerp(targetColor,0.05);
+    const base=st.col; targetColor.setHSL(hue/360,base.s,base.l); material.color.lerp(targetColor,0.05);
     renderer.render(scene,camera);
   }
   if(renderer){
@@ -1444,7 +1568,7 @@ const Particles=(()=>{
     set(n){st.count=Math.max(0,Math.min(Math.round(n)||0,st.max));regenerate();return st.count},
     setMax(m){st.max=Math.max(0,Math.floor(m)||0);if(st.count>st.max){st.count=st.max;regenerate()}return st.count},
     toggle(on){st.on=on;if(!renderer)return;if(!on){dispose();renderer.clear();renderer.render(scene,camera);if(raf){cancelAnimationFrame(raf);raf=null}}else{regenerate();if(!raf&&!reduce)animate()}},
-    theme(t){st.theme=t;if(material){const p=COL[t];material.opacity=p.opacity;material.color.setHSL(p.h/360,p.s,p.l);if(reduce&&renderer)renderer.render(scene,camera)}},
+    theme(p){if(p.h!==st.col.h)hue=p.h;st.col={...p};if(material){material.opacity=p.opacity;material.color.setHSL(p.h/360,p.s,p.l);if(reduce&&renderer)renderer.render(scene,camera)}},
     get count(){return st.count}, get max(){return st.max}
   };
 })();
@@ -1482,13 +1606,13 @@ if(S.forceDark){$('#forceNote').hidden=false;}
 function checkForceDark(){
   const f=probeForceDark(); if(f===S.forceDark) return;
   S.forceDark=f; $('#forceNote').hidden=!f;
-  if(f&&curTheme()==='light') setTheme('dark'); else buildPresets();
+  if(f&&themeIsLight(getTheme(S.themeId))) setTheme('midnight'); else buildPresets();
 }
 addEventListener('focus',checkForceDark);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForceDark()});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',checkForceDark);
-iconTiles(); colorTiles(); buildPresets(); buildEditor();
-setTheme(S.forceDark?'dark':'dark');
+iconTiles(); colorTiles();
+setTheme(LS.get('mp.theme')||'midnight');
 $('#app').dataset.view=S.view; $('#app').dataset.cal=S.mode;
 $$('[data-act="view"]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.view));
 setProposal(['f1','f2','f3'].includes(location.hash.slice(1))?location.hash.slice(1):'f1');
