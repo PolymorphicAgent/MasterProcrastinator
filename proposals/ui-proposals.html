@@ -330,7 +330,9 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .prop{min-height:calc(100vh - var(--sw-h))}
 
 /* ---------- mobile card tuning (all proposals) ---------- */
-body.selecting .chk{pointer-events:none;opacity:.45}
+body.selecting .chk,body.selecting .evmark{display:none}
+.bulk .count{font:600 14px var(--sans);background:none;border:0;padding:0;margin:0 4px 0 0;color:var(--text)}
+[data-toggle][aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:color-mix(in oklab,var(--accent) 14%,transparent)!important}
 .count{font:12px var(--mono);background:var(--surface-2);border:1px solid var(--border);border-radius:99px;padding:1px 8px;color:var(--muted);vertical-align:middle;margin-left:4px}
 .pill{font:12px var(--mono);border:1px solid color-mix(in oklab,var(--accent) 55%,var(--border));color:var(--text);background:color-mix(in oklab,var(--accent) 12%,transparent);border-radius:99px;padding:3px 10px;white-space:nowrap}
 .primary-btn kbd{background:#0004;color:#fff;border-color:#fff5;margin-left:4px;font-size:11px}
@@ -359,7 +361,77 @@ body.selecting .chk{pointer-events:none;opacity:.45}
 /* A: dialogs keep the original soft look */
 body[data-p="a"] dialog{border-radius:18px}
 /*@@CSS-A-END*/
-/*@@CSS-B*/
+/* settings/dialog scroll fix (all) */
+.settings-wrap{overflow:hidden}
+.settings-wrap .dlg-body{flex:1}
+body.selecting .toast{bottom:96px}
+
+/* =============== PROPOSAL B · FOCUS =============== */
+/* one variable drives the column; --wide drives the calendar */
+#pB{--col:clamp(300px,92vw,760px);--wide:min(1100px,94vw)}
+#pB .b-main{width:var(--col);margin:18px auto 0;display:grid;gap:14px;transition:width .25s}
+#pB[data-view="cal"] .b-main{width:var(--wide)}
+#pB .app-header .seg{order:0}
+#pB .b-strip{display:flex;align-items:center;gap:12px}
+#pB .b-prog{font:600 14px var(--sans);white-space:nowrap}
+#pB .b-bar{flex:1;height:8px;border-radius:99px;background:color-mix(in oklab,var(--surface-2) 80%,transparent);border:1px solid var(--border);overflow:hidden}
+#pB .b-bar .prog-fill{border-radius:99px}
+#pB .b-date{font-size:13px;color:var(--muted);white-space:nowrap}
+#pB .b-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#pB .b-toolbar h2{margin:0;font-size:20px}
+#pB .b-tools{display:flex;gap:6px;flex-wrap:wrap}
+#pB .cards{display:block}
+#pB .card{padding:14px 16px;border-radius:18px;background:color-mix(in oklab,var(--card-bg) 90%,transparent);backdrop-filter:blur(4px);gap:14px}
+#pB .card:hover{z-index:6}
+#pB .card.event{background:color-mix(in oklab,var(--c) 9%,var(--card-bg));border-style:dashed;border-color:color-mix(in oklab,var(--c) 45%,var(--border))}
+#pB .evtag{display:inline-block;justify-self:start;font:600 10px/1.6 var(--sans);letter-spacing:.12em;text-transform:uppercase;padding:0 9px;border-radius:99px;border:1px solid var(--c);background:color-mix(in oklab,var(--c) 18%,transparent);color:var(--text)}
+#pB .foot{min-height:0;justify-content:flex-start}
+#pB .acts{position:absolute;top:-15px;right:14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:3px;gap:2px;box-shadow:0 8px 24px #0006;z-index:7}
+#pB .acts button{border:0}
+#pB .ins{height:18px}
+#pB .ins::before{left:20px;right:20px}
+#pB .b-acc{background:color-mix(in oklab,var(--surface-2) 55%,transparent);border:1px solid var(--border);border-radius:16px;margin-top:10px}
+#pB .b-acc summary{cursor:pointer;list-style:none;padding:12px 16px;font-weight:600;display:flex;justify-content:space-between;align-items:center;border-radius:16px}
+#pB .b-acc summary::-webkit-details-marker{display:none}
+#pB .b-acc summary::after{content:"▸";color:var(--muted);transition:transform .2s}
+#pB .b-acc[open] summary::after{transform:rotate(90deg)}
+#pB .b-acc summary:hover{background:color-mix(in oklab,var(--primary) 12%,transparent)}
+#pB .b-acc .cards{padding:2px 12px 14px;display:grid;gap:10px}
+#pB .b-acc .card{box-shadow:none}
+#pB #b-done .acts{top:auto;bottom:-15px}
+#pB .b-cal{display:none;background:color-mix(in oklab,var(--surface-2) 55%,transparent);border:1px solid var(--border);border-radius:20px;box-shadow:var(--card-shadow);padding:18px}
+#pB[data-view="cal"] .b-cal{display:block}
+#pB[data-view="cal"] .v-list,#pB[data-view="cal"] .b-toolbar{display:none}
+#pB .b-cal .cal-cell{min-height:112px}
+#pB .bulk{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;width:min(var(--col),94vw);z-index:120;border-radius:18px;padding:12px 14px;
+  background:color-mix(in oklab,var(--surface) 82%,var(--primary) 18%);box-shadow:0 18px 50px #000a;backdrop-filter:blur(8px)}
+body.selecting #pB .app-footer{padding-bottom:120px}
+@media (max-width:560px){
+  #pB .acts{position:static;background:none;border:0;box-shadow:none;padding:0}
+  #pB .acts button{border:1px solid var(--border)}
+  #pB .card{padding:12px}
+  #pB .b-date{display:none}
+  #pB .b-cal{padding:10px}
+  #pB .b-cal .cal-cell{min-height:54px}
+}
+/* B: roomier dialogs, side-nav settings */
+body[data-p="b"] dialog{border-radius:22px;width:min(780px,94vw)}
+body[data-p="b"] #dlgSettings{width:min(880px,94vw)}
+body[data-p="b"] .dlg-head{background:transparent;border-bottom:0;padding:20px 24px 6px}
+body[data-p="b"] .dlg-head h3{font-size:21px}
+body[data-p="b"] .dlg-body{padding:16px 24px 22px}
+body[data-p="b"] .dlg-actions{border-top:0;padding:8px 24px 20px}
+body[data-p="b"] .settings-wrap{flex-direction:row;min-height:min(500px,62vh)}
+body[data-p="b"] .stabs{flex-direction:column;flex-wrap:nowrap;width:180px;flex:none;border-bottom:0;border-right:1px solid var(--border);padding:8px 12px}
+body[data-p="b"] .stabs button{text-align:left;border-bottom:0;border-radius:10px;border-left:3px solid transparent}
+body[data-p="b"] .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--primary) 22%,transparent)!important;border-left-color:var(--accent)}
+@media (max-width:640px){
+  body[data-p="b"] .settings-wrap{flex-direction:column}
+  body[data-p="b"] .stabs{flex-direction:row;flex-wrap:wrap;width:auto;border-right:0;border-bottom:1px solid var(--border)}
+  body[data-p="b"] .stabs button{border-left:0;border-bottom:2px solid transparent}
+  body[data-p="b"] .stabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
+}
+/*@@CSS-B-END*/
 /*@@CSS-C*/
 </style>
 </head>
@@ -424,8 +496,47 @@ body[data-p="a"] dialog{border-radius:18px}
     <span class="sub"><button class="linkbtn" data-dlg="feedback">Send feedback</button> • Press <kbd>N</kbd> for a new task</span>
   </footer>
 </section>
-<!--@@HTML-B-->
-<!--@@HTML-B-->
+<!-- ===================== PROPOSAL B · FOCUS ===================== -->
+<section class="prop" id="pB" data-view="list" hidden>
+  <header class="app-header">
+    <div class="brand"><img class="logo" src="../img/1920.png" alt=""><div class="typing-title glitch" data-text="Master Procrastinator">Master Procrastinator</div></div>
+    <div class="seg" role="group" aria-label="View"><button data-act="view" data-v="list" aria-pressed="true">List</button><button data-act="view" data-v="cal" aria-pressed="false">Calendar</button></div>
+    <div class="header-actions">
+      <button class="primary-btn" data-act="newtask">＋ New <kbd>N</kbd></button>
+      <button class="ghost-btn icon-btn" data-act="theme" title="Toggle light/dark" aria-label="Toggle light or dark theme">🌗</button>
+      <button class="ghost-btn icon-btn" data-dlg="settings" title="Settings" aria-label="Open settings">⚙️</button>
+    </div>
+    <div class="topprog" role="progressbar" aria-label="Overall progress"><div class="prog-fill"></div></div>
+  </header>
+  <main class="b-main">
+    <div class="b-strip" aria-label="Progress">
+      <b class="b-prog" data-prog-text></b>
+      <div class="b-bar"><div class="prog-fill"></div></div>
+      <span class="b-date">Fri, Dec 4</span>
+    </div>
+    <div class="b-toolbar">
+      <h2>Active <span class="count" data-count="active"></span></h2>
+      <div class="b-tools">
+        <button class="ghost-btn small" data-act="selmode" data-toggle aria-pressed="false">☑ Select</button>
+        <button class="ghost-btn small" data-act="newevent">＋ Event</button>
+        <button class="ghost-btn small icon-btn" data-act="overflow" aria-label="More options" title="More: search, filter, sort, display, feedback">⋯</button>
+      </div>
+    </div>
+    <div class="v-list">
+      <ul class="cards" id="b-list"></ul>
+      <details class="b-acc">
+        <summary><span>Completed (<span data-count="done"></span>)</span></summary>
+        <ul class="cards" id="b-done"></ul>
+      </details>
+    </div>
+    <div class="v-cal cal b-cal" id="b-cal"></div>
+  </main>
+  <div class="bulk bulk-host" aria-live="polite"></div>
+  <footer class="app-footer">
+    <span>A sub-site of <a href="https://polimorph.dev" target="_blank" rel="noopener">polimorph.dev</a> • Static • Open source on <a href="https://github.com/PolymorphicAgent/MasterProcrastinator" target="_blank" rel="noopener">github</a> • <a href="https://github.com/PolymorphicAgent/MasterProcrastinator/issues" target="_blank" rel="noopener">Report a bug or request a feature</a></span>
+    <span class="sub"><button class="linkbtn" data-dlg="feedback">Send feedback</button> • Press <kbd>N</kbd> for a new task</span>
+  </footer>
+</section>
 <!--@@HTML-C-->
 </div>
 
@@ -628,7 +739,7 @@ function cardHTML(it,v){
       <div class="foot"><div class="acts">${acts}</div><span class="created">created ${it.created}</span></div>
     </div></li>`;
 }
-const insHTML=i=>`<li class="ins" data-i="${i}"><button class="ins-btn" data-act="insert">＋ New task here</button></li>`;
+const insHTML=(i,v)=>`<li class="ins" data-i="${i}"><button class="ins-btn" data-act="insert">${v==="c"?"+ new task here":"＋ New task here"}</button></li>`;
 
 /* ====================== render ====================== */
 const BULK=`<span class="count"><b data-selcount>0</b> selected</span>
@@ -639,7 +750,7 @@ const BULK=`<span class="count"><b data-selcount>0</b> selected</span>
 function renderAll(){
   const act=active(), don=S.items.filter(i=>i.done);
   for(const v of ['a','b','c']){
-    const L=$('#'+v+'-list'); if(L) L.innerHTML=act.length?act.map((it,i)=>cardHTML(it,v)+insHTML(i+1)).join(''):'<li class="empty">Nothing here. Suspiciously productive.</li>';
+    const L=$('#'+v+'-list'); if(L) L.innerHTML=act.length?act.map((it,i)=>cardHTML(it,v)+insHTML(i+1,v)).join(''):'<li class="empty">Nothing here. Suspiciously productive.</li>';
     const D=$('#'+v+'-done'); if(D) D.innerHTML=don.map(it=>cardHTML(it,v)).join('')||'<li class="empty">Nothing completed yet.</li>';
   }
   $$('[data-count="active"]').forEach(e=>e.textContent=act.length);
