@@ -1,92 +1,32 @@
-# This file is used to ignore files which are generated
-# ----------------------------------------------------------------------------
+# Master Procrastinator: static site, no build step.
 
-*~
-*.autosave
-*.a
-*.core
-*.moc
-*.o
-*.obj
-*.orig
-*.rej
-*.so
-*.so.*
-*_pch.h.cpp
-*_resource.rc
-*.qm
-.#*
-*.*#
-core
-!core/
-tags
+# OS / editor junk
 .DS_Store
-.directory
-*.debug
-Makefile*
-*.prl
-*.app
-moc_*.cpp
-ui_*.h
-qrc_*.cpp
 Thumbs.db
-*.res
-*.rc
-/.qmake.cache
-/.qmake.stash
-
-# qtcreator generated files
-*.pro.user*
-*.qbs.user*
-CMakeLists.txt.user*
-
-# xemacs temporary files
-*.flc
-
-# Vim temporary files
+desktop.ini
+*~
+*.swp
 .*.swp
+.vscode/
+.idea/
 
-# Visual Studio generated files
-*.ib_pdb_index
-*.idb
-*.ilk
-*.pdb
-*.sln
-*.suo
-*.vcproj
-*vcproj.*.*.user
-*.ncb
-*.sdf
-*.opensdf
-*.vcxproj
-*vcxproj.*
-
-# MinGW generated files
-*.Debug
-*.Release
-
-# Python byte code
-*.pyc
-
-# Binaries
-# --------
-*.dll
-*.exe
-*.zip
-
-# Directories with generated files
-.moc/
-.obj/
-.pch/
-.rcc/
-.uic/
-build/
-
-# Custom files
-sloccount-command.txt
+# Personal data: exports of the task list should never be committed
+todo-list*.json
 homework-list.json
 
-# Custom Directories
-fstruc/
-libs/mingw_64
-libs/old,unrelated,broken
+# Secrets / local config
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Dev tooling (if tests are added later)
+node_modules/
+test-results/
+playwright-report/
+__pycache__/
+*.pyc
+
+# Archives / scratch
+*.zip
+sloccount-command.txt
