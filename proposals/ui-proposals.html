@@ -49,9 +49,10 @@ body.no-particles #bg{display:none}
 .switcher .tabs{display:flex;gap:4px}
 .switcher .grow{flex:1}
 .cbtn{all:unset;box-sizing:border-box;cursor:pointer;padding:7px 12px;border-radius:8px;border:1px solid #2b2b38;color:#d1d5db;background:#14141c;white-space:nowrap;font:13px/1 Inter,system-ui,sans-serif}
-.cbtn:hover{background:#1f1f2b;color:#fff}
+.switcher .cbtn{background:#14141c!important;color:#d1d5db!important;border:1px solid #2b2b38!important;box-shadow:none!important;filter:none!important;text-shadow:none!important}
+.switcher .cbtn:hover{background:#1f1f2b!important;color:#fff!important}
 .cbtn:focus-visible{outline:2px solid #f59e0b;outline-offset:2px}
-.cbtn[aria-pressed="true"],.cbtn[aria-selected="true"]{background:#f59e0b;color:#111;border-color:#f59e0b;font-weight:600}
+.switcher .cbtn[aria-pressed="true"],.switcher .cbtn[aria-selected="true"]{background:#f59e0b!important;color:#111!important;border-color:#f59e0b!important;font-weight:600}
 .switcher .sep{width:1px;height:20px;background:#2b2b38}
 .notes{position:fixed;top:var(--sw-h);right:0;bottom:0;width:min(340px,100vw);z-index:190;background:#0f0f16;color:#d1d5db;border-left:2px solid #f59e0b;
   padding:18px 18px 40px;overflow:auto;font:14px/1.55 Inter,system-ui,sans-serif;transform:translateX(100%);transition:transform .25s}
@@ -282,6 +283,8 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .sec-title{margin:6px 0 -4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .ev-only{display:none}
 #dlgTask[data-kind="event"] .ev-only{display:grid}
+#dlgTask[data-kind="event"] span.ev-only{display:inline}
+#dlgTask[data-kind="event"] input.ev-only{display:block}
 #dlgTask[data-kind="event"] .task-only{display:none}
 #dlgFeedback[data-kind="idea"] .prob-only{display:none}
 /* settings tabs */
@@ -336,7 +339,7 @@ body.selecting .chk,body.selecting .evmark{display:none}
 .count{font:12px var(--mono);background:var(--surface-2);border:1px solid var(--border);border-radius:99px;padding:1px 8px;color:var(--muted);vertical-align:middle;margin-left:4px}
 .pill{font:12px var(--mono);border:1px solid color-mix(in oklab,var(--accent) 55%,var(--border));color:var(--text);background:color-mix(in oklab,var(--accent) 12%,transparent);border-radius:99px;padding:3px 10px;white-space:nowrap}
 .primary-btn kbd{background:#0004;color:#fff;border-color:#fff5;margin-left:4px;font-size:11px}
-@media (max-width:560px){.handle{display:none}.thumb{width:36px;height:36px;border-radius:10px}.card{gap:8px;padding:8px 8px 8px 8px}.datebadge span{font-size:15px;line-height:22px}}
+@media (max-width:560px){.acts [data-act="top"],.acts [data-act="swap"]{display:none}.handle{display:none}.thumb{width:36px;height:36px;border-radius:10px}.card{gap:8px;padding:8px 8px 8px 8px}.datebadge span{font-size:15px;line-height:22px}}
 
 /* =============== PROPOSAL A · REFRESH =============== */
 #pA .a-container{display:grid;grid-template-columns:1fr 1fr;gap:18px;max-width:1100px;margin:20px auto;padding:0 16px;align-items:start}
@@ -432,7 +435,80 @@ body[data-p="b"] .stabs button[aria-selected="true"]{background:color-mix(in okl
   body[data-p="b"] .stabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
 }
 /*@@CSS-B-END*/
-/*@@CSS-C*/
+/* =============== PROPOSAL C · TERMINAL =============== */
+#pC .app-header .ghost-btn,#pC .primary-btn,#pC .small,#pC .seg button,#pC .linkbtn{font-family:var(--mono)}
+#pC .c-main{max-width:1180px;margin:16px auto 0;padding:0 16px;display:grid;gap:14px}
+#pC .c-status{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;font:15px var(--mono);padding:10px 14px;border:1px dashed var(--border);border-radius:10px;
+  background:color-mix(in oklab,var(--surface) 60%,transparent);backdrop-filter:blur(3px)}
+#pC .prompt{color:var(--accent)}
+#pC .blocks{letter-spacing:.14em;color:var(--accent);font-size:16px;overflow-wrap:anywhere}
+:root[data-theme="light"] #pC .prompt,:root[data-theme="light"] #pC .blocks{color:#047857}
+#pC .c-note{color:var(--muted);font-size:12px;margin-left:auto}
+#pC .c-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:980px){#pC .c-grid{grid-template-columns:1fr}}
+#pC[data-view="cal"] .c-active{grid-column:1/-1}
+#pC .panel{position:relative;isolation:isolate;background:color-mix(in oklab,var(--surface-2) 55%,transparent);border:1px solid var(--border);border-radius:10px;box-shadow:var(--card-shadow);min-width:0;backdrop-filter:blur(3px)}
+/* very subtle CRT sheen: scanlines + a faint top glow, always under 4% opacity */
+#pC .panel::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;
+  background:repeating-linear-gradient(0deg,var(--scan) 0 1px,transparent 1px 3px),linear-gradient(180deg,color-mix(in oklab,var(--accent) 5%,transparent),transparent 28%)}
+#pC .panel-header{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px dashed var(--border)}
+#pC .panel-header h2{margin:0;font:600 15px var(--mono);letter-spacing:.08em;color:var(--text)}
+#pC .c-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#pC .seg{border-radius:8px}
+#pC .seg button{border-radius:6px;padding:4px 10px;font-size:13px}
+#pC .cards{padding:6px 12px 12px}
+#pC .cards .card:first-child{margin-top:8px}
+#pC .card{border-radius:10px;padding:9px 12px;box-shadow:none;background:color-mix(in oklab,var(--card-bg) 92%,transparent)}
+#pC .card.event{background:color-mix(in oklab,var(--c) 8%,var(--card-bg));border-style:dashed}
+#pC .kind{display:inline}
+#pC .card.event .kind{color:var(--accent)}
+:root[data-theme="light"] #pC .card.event .kind{color:#047857}
+#pC .due,#pC .created,#pC .loc{font-family:var(--mono);font-size:12.5px}
+#pC .created::before{content:"# "}
+#pC .thumb{border-radius:8px}
+#pC .acts button{font:13px var(--mono);color:var(--link);background:transparent!important;border:0;padding:2px 3px;border-radius:4px;box-shadow:none}
+#pC .acts button::before{content:"["}
+#pC .acts button::after{content:"]"}
+#pC .acts button:hover{background:color-mix(in oklab,var(--link) 16%,transparent)!important;filter:none}
+#pC .acts{gap:4px}
+#pC .ins-btn{font-family:var(--mono);border-radius:6px;border-style:dashed}
+#pC .ins::before{border-top-style:dotted}
+#pC .bulk{margin:10px 12px 0;border-radius:8px;border-style:dashed;font-family:var(--mono)}
+#pC .bulk button{font-family:var(--mono);border-radius:6px}
+#pC .bulk .count{font-family:var(--mono)}
+#pC .bulk .count::before{content:"-- "}
+#pC .bulk .count::after{content:" --"}
+#pC .v-cal{display:none}
+#pC[data-view="cal"] .v-cal{display:block}
+#pC[data-view="cal"] .v-list{display:none}
+#pC .collapse-btn{transition:transform .2s}
+#pC .collapse-btn[aria-expanded="false"]{transform:rotate(-90deg)}
+#pC .app-footer{font-family:var(--mono);font-size:13px}
+#pC .app-footer .sub{color:var(--muted)}
+#pC .cal-title{font-family:var(--mono)}
+#pC .wday{border-radius:8px;background:color-mix(in oklab,var(--surface) 80%,transparent)}
+#pC .wev{border-radius:4px}
+#pC .count{border-radius:4px;font-size:12px}
+/* C: terminal dialogs */
+body[data-p="c"] dialog{border-radius:10px;border-color:color-mix(in oklab,var(--accent) 55%,var(--border));font-family:var(--mono)}
+body[data-p="c"] dialog::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:5;background:repeating-linear-gradient(0deg,var(--scan) 0 1px,transparent 1px 3px)}
+body[data-p="c"] .dlg-head h3{font:600 17px var(--mono);letter-spacing:.04em}
+body[data-p="c"] .dlg-head h3::before{content:"> ";color:var(--accent)}
+:root[data-theme="light"] body[data-p="c"] .dlg-head h3::before{color:#047857}
+body[data-p="c"] .dlg-head{border-bottom-style:dashed}
+body[data-p="c"] .dlg-actions{border-top-style:dashed}
+body[data-p="c"] .field>span:first-child,body[data-p="c"] .sec-title,body[data-p="c"] .flabel{font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em}
+body[data-p="c"] input[type=text],body[data-p="c"] input[type=email],body[data-p="c"] input[type=url],body[data-p="c"] input[type=date],body[data-p="c"] input[type=time],body[data-p="c"] select,body[data-p="c"] textarea{font-family:var(--mono);font-size:14px;border-radius:6px}
+body[data-p="c"] dialog button{font-family:var(--mono);border-radius:6px}
+body[data-p="c"] .seg,body[data-p="c"] .switch,body[data-p="c"] .preset,body[data-p="c"] .upload,body[data-p="c"] .tile{border-radius:6px}
+body[data-p="c"] .stabs button{border-bottom:0;border-radius:6px 6px 0 0}
+body[data-p="c"] .stabs button::before{content:"["}
+body[data-p="c"] .stabs button::after{content:"]"}
+body[data-p="c"] .stabs button[aria-selected="true"]{color:var(--accent);background:color-mix(in oklab,var(--accent) 10%,transparent)!important}
+:root[data-theme="light"] body[data-p="c"] .stabs button[aria-selected="true"]{color:#047857}
+body[data-p="c"] .hint-line,body[data-p="c"] .switch small,body[data-p="c"] .kv{font-family:var(--mono)}
+@media (max-width:560px){#pC .c-note{margin-left:0}}
+/*@@CSS-C-END*/
 </style>
 </head>
 <body data-p="a" class="show-created">
@@ -537,7 +613,49 @@ body[data-p="b"] .stabs button[aria-selected="true"]{background:color-mix(in okl
     <span class="sub"><button class="linkbtn" data-dlg="feedback">Send feedback</button> • Press <kbd>N</kbd> for a new task</span>
   </footer>
 </section>
-<!--@@HTML-C-->
+<!-- ===================== PROPOSAL C · TERMINAL ===================== -->
+<section class="prop" id="pC" data-view="list" hidden>
+  <header class="app-header">
+    <div class="brand"><img class="logo" src="../img/1920.png" alt=""><div class="typing-title glitch" data-text="Master Procrastinator">Master Procrastinator</div></div>
+    <div class="header-actions">
+      <button class="ghost-btn" data-act="cmdk" title="Command palette">⌘ palette <kbd>Ctrl+K</kbd></button>
+      <button class="primary-btn" data-act="newtask">+ new task <kbd>N</kbd></button>
+      <button class="ghost-btn icon-btn" data-act="theme" title="Toggle light/dark" aria-label="Toggle light or dark theme">🌗</button>
+      <button class="ghost-btn icon-btn" data-dlg="settings" title="Settings" aria-label="Open settings">⚙️</button>
+    </div>
+    <div class="topprog" role="progressbar" aria-label="Overall progress"><div class="prog-fill"></div></div>
+  </header>
+  <main class="c-main">
+    <div class="c-status"><span class="prompt">$ mp status</span><span class="blocks" data-prog-blocks aria-label="Progress"></span><span class="c-note">tasks only, events excluded</span></div>
+    <div class="c-grid">
+      <section class="panel c-active" aria-label="Active items">
+        <div class="panel-header">
+          <h2>┌─ ACTIVE [<span data-count="active"></span>]</h2>
+          <div class="c-tools">
+            <div class="seg" role="group" aria-label="View"><button data-act="view" data-v="list" aria-pressed="true">list</button><button data-act="view" data-v="cal" aria-pressed="false">week</button></div>
+            <button class="ghost-btn small" data-act="selmode" data-toggle aria-pressed="false">select</button>
+            <button class="ghost-btn small" data-act="newevent">+event</button>
+            <button class="ghost-btn small icon-btn" data-act="overflow" aria-label="More options" title="More: search, filter, sort, display">⋯</button>
+          </div>
+        </div>
+        <div class="bulk bulk-host" aria-live="polite"></div>
+        <div class="v-list"><ul class="cards" id="c-list"></ul></div>
+        <div class="v-cal cal" id="c-week"></div>
+      </section>
+      <section class="panel c-done" aria-label="Completed items">
+        <div class="panel-header">
+          <h2>┌─ DONE [<span data-count="done"></span>]</h2>
+          <button class="ghost-btn small icon-btn collapse-btn" data-act="collapse" data-target="#c-donewrap" aria-expanded="true" aria-label="Collapse completed">▾</button>
+        </div>
+        <div id="c-donewrap"><ul class="cards" id="c-done"></ul></div>
+      </section>
+    </div>
+  </main>
+  <footer class="app-footer">
+    <span>A sub-site of <a href="https://polimorph.dev" target="_blank" rel="noopener">polimorph.dev</a> • Static • Open source on <a href="https://github.com/PolymorphicAgent/MasterProcrastinator" target="_blank" rel="noopener">github</a> • <a href="https://github.com/PolymorphicAgent/MasterProcrastinator/issues" target="_blank" rel="noopener">Report a bug or request a feature</a></span>
+    <span class="sub"><button class="linkbtn" data-dlg="feedback">Send feedback</button> • <kbd>N</kbd> new task • <kbd>Ctrl+K</kbd> palette</span>
+  </footer>
+</section>
 </div>
 
 <!-- ================= shared dialogs (styled per proposal via body[data-p]) ================= -->
@@ -551,10 +669,10 @@ body[data-p="b"] .stabs button[aria-selected="true"]{background:color-mix(in okl
     <div class="fgrid">
       <label class="field span2"><span>Title</span><input type="text" id="tTitle" placeholder="What needs doing?"></label>
       <label class="field span2 ev-only"><span>Location</span><input type="text" id="tLoc" placeholder="Where? e.g. Schine Student Center"></label>
-      <label class="field"><span><span class="task-only">Due date</span><span class="ev-only" style="display:none">Date</span></span><input type="date" id="tDate" value="2026-12-05"></label>
+      <label class="field"><span><span class="task-only">Due date</span><span class="ev-only">Date</span></span><input type="date" id="tDate" value="2026-12-05"></label>
       <div class="field">
-        <span><label class="check-row" style="display:inline-flex"><input type="checkbox" id="tHasTime" checked> <span class="task-only">Due time (optional)</span><span class="ev-only" style="display:none">Starts at</span></label></span>
-        <div class="row-inline" style="flex-wrap:nowrap"><input type="time" id="tTime" value="23:59"><span class="ev-only" style="display:none;color:var(--muted)">to</span><input type="time" id="tEnd" class="ev-only" value="16:00" style="display:none"></div>
+        <span><label class="check-row" style="display:inline-flex"><input type="checkbox" id="tHasTime" checked> <span class="task-only">Due time (optional)</span><span class="ev-only">Starts at</span></label></span>
+        <div class="row-inline" style="flex-wrap:nowrap"><input type="time" id="tTime" value="23:59"><span class="ev-only" style="color:var(--muted)">to</span><input type="time" id="tEnd" class="ev-only" value="16:00"></div>
       </div>
       <label class="field"><span>Remind me</span><select id="tRemind"><option>No reminder</option><option selected>1 day before</option><option>1 hour before</option><option>15 minutes before</option><option>At the due time</option></select></label>
       <div class="field"><span>Color</span>
@@ -843,6 +961,7 @@ function toggleSel(id,shift){
 function removeItem(it){const i=S.items.indexOf(it);S.items.splice(i,1);renderAll();toast(`Deleted “${it.title}”`,()=>{S.items.splice(i,0,it);renderAll()})}
 function itemMenu(btn,it){
   openMenu(btn,[
+    ...(it.done?[]:[{label:'↑ Move to top',fn:()=>{S.items=[it,...S.items.filter(x=>x!==it)];renderAll();toast('Moved to top')}},{label:'⇄ Swap with…',fn:()=>swapMenu(btn,it)},'-']),
     {label:'Duplicate',fn:()=>{const c={...it,id:++S.nid,title:it.title+' (copy)',done:false,atts:[...it.atts]};S.items.splice(S.items.indexOf(it)+1,0,c);renderAll();toast('Duplicated')}},
     {label:'Set color…'},{swatches:1,fn:c=>{it.color=c;renderAll()}},
     '-',{label:'Delete',danger:1,fn:()=>removeItem(it)}]);
@@ -968,7 +1087,7 @@ c:{t:'C · Terminal',s:'Leans into the mono / glitch vibe. Still usable, still t
  '<b>Ctrl+K palette:</b> New task, New event, Calendar, Export, Import, Settings, Send feedback. Press it, try it.',
  '<b>Calendar</b> is a week agenda strip (today + 6 days) with overdue items called out above it. Toggle with [list] / [week].',
  '<b>Events</b> are tagged [EVT], use a ◷ marker and a date badge; tasks are [TSK] with a checkbox.',
- '<b>Hover:</b> actions in bracket style: [edit] [↑top] [swap…] [⋯]. Insert lines read “+ new task here”.',
+ '<b>Hover:</b> actions in bracket style: [Edit] [↑ Move to top] [⇄ Swap with…] [⋯]. Insert lines read “+ new task here”.',
  '<b>Multi-select:</b> “-- 2 selected --” bar docked under the toolbar with bracket buttons.',
  '<b>Search / sort</b> are gone from the toolbar, reachable via the palette and ⋯. Settings tabs are rendered as [General] [Appearance]…',
  '<b>Same logo, particles and palette</b> as the original; only the voice changes.']}
