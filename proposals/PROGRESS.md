@@ -28,5 +28,5 @@ R2 verified at 1440/1024/390, no console errors, no overflow. Done.
 - [x] REQ-4 [x] REQ-5 [x] REQ-6 [x] REQ-7 [x] REQ-8 [x] REQ-9 [x] REQ-10 [x] REQ-11
 - [x] PAR-1 [x] PAR-2 [x] PAR-3 [x] PAR-4 [x] CAL-4 [x] CAL-5 [x] CAL-7
 - [x] INT-2 [x] INT-3 [x] INT-4 [x] INT-5 [x] INT-6 [x] INT-7 [x] INT-8
-- [ ] THM-1 [ ] THM-3 [ ] THM-4 [ ] THM-6 [ ] THM-7 [ ] THM-8
-- [ ] LAY-1 [ ] LAY-3 [ ] LAY-4 [x] LAY-6 [x] LAY-7
+- [x] THM-1 [x] THM-3 [x] THM-4 [x] THM-6 [x] THM-7 [x] THM-8
+- [x] LAY-1 [x] LAY-3 [x] LAY-4 [x] LAY-6 [x] LAY-7

@@ -14,7 +14,7 @@
    BASE: tokens, reset, shared components (all three proposals use these)
    ===================================================================== */
 :root{
-  --bg:#0b1220; --surface:#151f32; --surface-2:#1c2a42; --text:#e6eef8; --muted:#8892a6;
+  --bg:#0b1220; --surface:#151f32; --surface-2:#1c2a42; --text:#e6eef8; --muted:#9aa4b8;
   --primary:#6d28d9; --primary-500:#7c3aed; --accent:#6ee7b7; --border:#2e3a50; --link:#60a5fa;
   --ring:#7c3aed80; --danger:#f87171; --warn:#fbbf24;
   --card-bg:color-mix(in oklab,var(--surface) 85%,#000 15%);
@@ -26,9 +26,9 @@
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  --bg:#f6f7fb; --surface:#ffffff; --surface-2:#e8eaef; --text:#1a1a2e; --muted:#6b7280;
-  --primary:#6d28d9; --primary-500:#7c3aed; --accent:#10b981; --border:#d1d5db; --link:#2563eb;
-  --ring:#6d28d950; --danger:#dc2626; --warn:#b45309;
+  --bg:#f6f7fb; --surface:#ffffff; --surface-2:#e8eaef; --text:#1a1a2e; --muted:#565d6b;
+  --primary:#6d28d9; --primary-500:#7c3aed; --accent:#047857; --border:#d1d5db; --link:#2563eb;
+  --ring:#6d28d950; --danger:#b91c1c; --warn:#b45309;
   --card-bg:#ffffff; --card-shadow:0 4px 12px #0000001a; --scan:rgba(0,0,0,.035);
   color-scheme:only light;
 }
@@ -64,7 +64,7 @@ body.notes-open .notes{transform:none}
 .notes ul{margin:0;padding-left:18px;display:grid;gap:9px}
 .notes li b{color:#fbbf24;font-weight:600}
 .stage{position:relative;z-index:1;padding-top:var(--sw-h);transition:margin-right .25s}
-@media (min-width:1200px){body.notes-open .stage{margin-right:340px}}
+@media (min-width:1540px){body.notes-open .stage{margin-right:340px}}
 @media (max-width:620px){.switcher .tag,.switcher .opt-long{display:none}.switcher{gap:6px;padding:0 8px}.cbtn{padding:7px 9px}}
 
 /* ---------- buttons ---------- */
@@ -84,10 +84,11 @@ button:disabled{opacity:.5;cursor:not-allowed}
 
 /* ---------- typing + glitch title (from animatedTitle.css) ---------- */
 .typing-title{font-family:var(--mono);font-size:var(--title-size);color:var(--text);position:relative;white-space:nowrap;overflow:hidden;
-  box-sizing:content-box;width:0;max-width:100%;border-right:3px solid #00f5d4;line-height:1.25;
+  box-sizing:content-box;width:0;max-width:100%;padding-right:3px;line-height:1.25;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='3' height='10'%3E%3Crect width='3' height='10' fill='%2300f5d4'/%3E%3C/svg%3E") no-repeat right center/3px 100%;
   animation:typing 3s steps(21,end) forwards,blink .75s step-end infinite}
 @keyframes typing{from{width:0}to{width:21ch}}
-@keyframes blink{50%{border-color:transparent}}
+@keyframes blink{50%{background-size:0 100%}}
 .glitch::after{content:attr(data-text);position:absolute;left:0;top:0;width:100%;color:var(--text);
   text-shadow:3px 0 red,-4px 0 cyan,0 5px blue;mix-blend-mode:screen;pointer-events:none;animation:glitch-color 2.5s infinite ease-in-out alternate}
 :root[data-theme="light"] .glitch::after{color:transparent;mix-blend-mode:multiply;text-shadow:2px 0 rgba(255,0,60,.55),-3px 0 rgba(0,190,210,.6),0 3px rgba(40,60,255,.4)}
@@ -129,11 +130,12 @@ body.selecting .card{cursor:pointer}
   background:var(--surface);border:1px solid color-mix(in oklab,var(--c) 60%,var(--border))}
 .datebadge b{display:block;width:100%;text-align:center;font:600 9px/14px var(--sans);letter-spacing:.08em;background:var(--c);color:#111}
 .datebadge span{font:600 17px/26px var(--sans);color:var(--text)}
-.content{flex:1;min-width:0;display:grid;gap:6px}
+.content{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 .content .row{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
 .title{margin:0;font-size:16px;font-weight:600;overflow-wrap:anywhere;min-width:0}
 .kind{display:none;font:12px var(--mono);color:var(--muted);margin-right:6px;font-weight:400}
 .due{font-size:13px;color:var(--muted);white-space:nowrap}
+@media (max-width:400px){.due{white-space:normal}}
 .due.overdue{color:var(--danger);font-weight:500}
 .due.today{color:var(--warn);font-weight:500}
 .desc{margin:0;color:var(--muted);font-size:15px;overflow-wrap:anywhere;word-break:break-word;min-width:0}
@@ -308,6 +310,11 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .preset[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:1px}
 .preset .sw3{display:flex;height:34px;border-radius:8px;overflow:hidden;border:1px solid #0003}
 .preset .sw3 i{flex:1}
+/* colour inputs: the visible swatch is an <img> (Force Dark does not recolour images); the native input sits on top, invisible */
+.cw{position:relative;display:inline-block;width:34px;height:28px;flex:none;border:1px solid var(--border);border-radius:8px;box-sizing:border-box}
+.cw i{position:absolute;inset:0;border-radius:7px}
+.cw input[type=color]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.cw:focus-within{outline:2px solid var(--primary-500);outline-offset:2px;border-radius:8px}
 .preset b{font-weight:500;font-size:14px}
 .preset small{color:var(--muted);font-size:12px}
 .editor{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
@@ -429,6 +436,9 @@ body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--pri
 .preset{background:var(--surface-2)!important}
 .preset[aria-pressed="true"]{outline:2px solid var(--primary-500);outline-offset:1px;background:color-mix(in oklab,var(--primary) 16%,var(--surface-2))!important}
 .preset:disabled{opacity:.45;cursor:not-allowed}
+.preset:not([aria-pressed="true"]):not(:disabled):hover{border-color:var(--primary-500);background:color-mix(in oklab,var(--primary-500) 18%,var(--surface-2))!important;filter:none}
+.preset[aria-pressed="true"]:hover{background:color-mix(in oklab,var(--primary-500) 28%,var(--surface-2))!important;filter:none}
+.seg button[aria-pressed="true"]:hover{background:var(--primary-500)!important;filter:none}
 /* header never reflows: the title's final width is reserved */
 .brand{flex:none;max-width:100%}
 .title-slot{flex:none;font-family:var(--mono);font-size:var(--title-size);width:calc(21ch + 3px);height:1.25em;line-height:1.25;max-width:calc(100vw - 110px)}
@@ -439,7 +449,7 @@ body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--pri
 #app{--col:clamp(300px,92vw,760px);--wide:min(1100px,94vw);--rail:300px}
 #app .f-layout{display:grid;grid-template-columns:var(--col);justify-content:center;margin:18px auto 0;gap:20px;transition:grid-template-columns .25s}
 #app[data-view="cal"] .f-layout{grid-template-columns:var(--wide)}
-#app .f-main{display:grid;gap:14px;min-width:0;align-content:start}
+#app .f-main{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;align-content:start}
 #app[data-view="cal"] .b-toolbar{display:flex}
 #app[data-view="cal"] [data-act="selmode"],#app[data-view="cal"] .searchbar,#app[data-view="cal"] #searchTool{display:none}
 .searchbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -451,7 +461,7 @@ body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--pri
 #app .b-tools{margin-left:0}
 @media (max-width:480px){#app .b-toolbar h2{width:100%}}
 #app #pastAcc{margin-top:0}
-.card.past{opacity:.78}
+.card.past{opacity:.92}
 .card.past .title{text-decoration:none}
 .metaline{display:inline-flex;gap:10px;align-items:center;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .metaline .completed{color:var(--accent)}
@@ -514,7 +524,7 @@ fieldset:disabled *{cursor:not-allowed}
 .uptxt small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .mw{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .mwd{display:grid;gap:1px;justify-items:center;padding:6px 0;border-radius:10px;background:var(--surface)!important;border:1px solid var(--border);box-shadow:none}
-.mwd small{font-size:10px;color:var(--muted);text-transform:uppercase}
+.mwd small{font-size:11px;color:var(--muted);text-transform:uppercase}
 .mwd b{font-size:14px;font-weight:600}
 .mwd.today{border-color:var(--accent)}
 .mwd .dots{display:flex;gap:2px;height:6px}
@@ -551,7 +561,7 @@ body[data-p="f2"] .datebadge span{font-size:13px;line-height:19px}
 body[data-p="f2"] .desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
 body[data-p="f2"] .card.expanded .desc{display:block;overflow:visible}
 body[data-p="f2"] .ins{height:12px}
-body[data-p="f2"] #app .acts{top:-13px;padding:2px}
+body[data-p="f2"] #app .acts{top:-23px;padding:2px}
 body[data-p="f2"] .acts button{padding:2px 8px}
 body[data-p="f2"] .evtag{font-size:9px}
 @media (max-width:560px){body[data-p="f2"] #app .acts{position:absolute;top:6px;right:8px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:2px;opacity:1}}
@@ -652,7 +662,7 @@ body[data-p="f2"] .evtag{font-size:9px}
         <span><label class="check-row" style="display:inline-flex"><input type="checkbox" id="tHasTime" checked> <span class="task-only">Due time (optional)</span><span class="ev-only">Starts at</span></label></span>
         <div class="row-inline" style="flex-wrap:nowrap"><input type="time" id="tTime" value="23:59" aria-label="Due time"><span class="ev-only" style="color:var(--muted)">to</span><input type="time" id="tEnd" class="ev-only" value="16:00" aria-label="End time"></div>
       </div>
-      <div class="field span2"><span>Remind me <small style="opacity:.7">(pick any number)</small></span><div class="rem-box" id="tRem"></div>
+      <div class="field span2"><span>Remind me <small>(pick any number)</small></span><div class="rem-box" id="tRem"></div>
         <p class="hint-line" id="remLock">Reminders are sent by the reminder server and need an access key. <button type="button" class="linkbtn" data-gototab="notifications">Unlock it in Settings → Notifications</button>.</p></div>
       <div class="field span2"><span>Color</span>
         <div class="row-inline"><input type="color" id="tColor" value="#7c3aed" aria-label="Task color">
@@ -663,7 +673,7 @@ body[data-p="f2"] .evtag{font-size:9px}
           <button type="button" class="ghost-btn small" id="saveIcon">+ Save current</button>
           <button type="button" class="ghost-btn small">Upload…</button></div>
         <p class="hint-line">Hover or focus a saved tile and press × (or Delete) to remove it.</p></div>
-      <label class="field span2"><span>Description <small style="opacity:.7">(markdown supported)</small></span><textarea id="tDesc" placeholder="Details, links, **bold**, _italic_…"></textarea></label>
+      <label class="field span2"><span>Description <small>(markdown supported)</small></span><textarea id="tDesc" placeholder="Details, links, **bold**, _italic_…"></textarea></label>
       <div class="field span2"><span>Attachments</span><div class="upload">Drop files here or <button type="button" class="linkbtn">browse</button> · stored on this device</div></div>
     </div>
   </div>
@@ -774,7 +784,7 @@ body[data-p="f2"] .evtag{font-size:9px}
     </div>
     <label class="field"><span>What do you want to tell us?</span><textarea id="fbMsg" placeholder="Describe the problem or your idea…"></textarea></label>
     <label class="field prob-only"><span>Steps to reproduce</span><textarea placeholder="1. Open…&#10;2. Click…"></textarea></label>
-    <label class="field"><span>Email <small style="opacity:.7">(optional, only if you want a reply)</small></span><input type="email" id="fbEmail" placeholder="you@school.edu"></label>
+    <label class="field"><span>Email <small>(optional, only if you want a reply)</small></span><input type="email" id="fbEmail" placeholder="you@school.edu"></label>
     <p class="hint-line" id="fbErr" role="alert" hidden style="color:var(--danger)"></p>
     <label class="check-row"><input type="checkbox" checked> Include technical details (browser, screen size, app version)</label>
     <p class="hint-line">Your tasks never leave this device. A report holds what you type, plus the technical details if you tick the box, and nothing else.</p>
@@ -1112,10 +1122,10 @@ function openDlg(name){
   if(!d.open) d.showModal();
 }
 /* themes */
-const THEMES={dark:{'--bg':'#0b1220','--surface':'#151f32','--text':'#e6eef8','--accent':'#6ee7b7','--border':'#2e3a50'},light:{'--bg':'#f6f7fb','--surface':'#ffffff','--text':'#1a1a2e','--accent':'#10b981','--border':'#d1d5db'}};
+const THEMES={dark:{'--bg':'#0b1220','--surface':'#151f32','--text':'#e6eef8','--accent':'#6ee7b7','--border':'#2e3a50'},light:{'--bg':'#f6f7fb','--surface':'#ffffff','--text':'#1a1a2e','--accent':'#047857','--border':'#d1d5db'}};
 const PRESETS=[
   {id:'dark',name:'Midnight',d:'The default dark theme',c:['#0b1220','#151f32','#6d28d9','#6ee7b7']},
-  {id:'light',name:'Soft Light',d:'A gentle light theme',c:['#f6f7fb','#ffffff','#6d28d9','#10b981']},
+  {id:'light',name:'Soft Light',d:'A gentle light theme',c:['#f6f7fb','#ffffff','#6d28d9','#047857']},
   {id:'x1',name:'Sunset',d:'Warm dusk (mock)',c:['#1f1020','#2f1a33','#db2777','#fbbf24']},
   {id:'x2',name:'Forest',d:'Deep greens (mock)',c:['#0a1a14','#12281f','#15803d','#a3e635']}];
 const curTheme=()=>document.documentElement.dataset.theme;
@@ -1134,12 +1144,15 @@ function probeForceDark(){
   const m=(bg.match(/[\d.]+/g)||[255,255,255]).map(Number), lum=(m[0]*299+m[1]*587+m[2]*114)/1000;
   return c==='rgb(4, 5, 6)'||lum<128;
 }
+/* Chrome Force Dark darkens light fills. A pre-inverted fill under filter:invert(1) paints the true colour in both modes (dark fills are left alone) */
+const swPaint=c=>{const n=parseInt(c.slice(1),16),l=((n>>16&255)*299+(n>>8&255)*587+(n&255)*114)/1000;
+  return l>150?`background:#${(0xffffff^n).toString(16).padStart(6,'0')};filter:invert(1)`:`background:${c}`};
 function buildPresets(){
-  $('#presets').innerHTML=PRESETS.map(p=>`<button type="button" class="preset" data-preset="${p.id}" aria-pressed="${p.id===curTheme()}" ${p.id==='light'&&S.forceDark?'disabled':''}><span class="sw3">${p.c.map(c=>`<i style="background:${c}"></i>`).join('')}</span><b>${p.name}</b><small>${p.d}</small></button>`).join('');
+  $('#presets').innerHTML=PRESETS.map(p=>`<button type="button" class="preset" data-preset="${p.id}" aria-pressed="${p.id===curTheme()}" ${p.id==='light'&&S.forceDark?'disabled':''}><span class="sw3">${p.c.map(c=>`<i style="${swPaint(c)}"></i>`).join('')}</span><b>${p.name}</b><small>${p.d}</small></button>`).join('');
 }
 function buildEditor(){
   const T=THEMES[curTheme()], names={'--bg':'Background','--surface':'Surface','--text':'Text','--accent':'Accent','--border':'Border'};
-  $('#ecolors').innerHTML=Object.keys(names).map(k=>`<label><input type="color" data-var="${k}" value="${T[k]}" aria-label="${names[k]}"> ${names[k]}</label>`).join('');
+  $('#ecolors').innerHTML=Object.keys(names).map(k=>`<label><span class="cw"><i style="${swPaint(T[k])}"></i><input type="color" data-var="${k}" value="${T[k]}" aria-label="${names[k]}"></span> ${names[k]}</label>`).join('');
   syncPv();
 }
 function syncPv(){
@@ -1328,7 +1341,7 @@ $('#searchIn').addEventListener('input',e=>{S.q=e.target.value;renderAll()});
 $('#typeSel').onchange=e=>{S.type=e.target.value;renderAll()};
 $('#sortSel').onchange=e=>{S.sort=e.target.value;renderAll()};
 $('#searchClose').onclick=closeSearch;
-$('#ecolors').addEventListener('input',syncPv);
+$('#ecolors').addEventListener('input',e=>{const i=e.target;if(i.matches('input[type=color]'))i.previousElementSibling.setAttribute('style',swPaint(i.value));syncPv()});
 $('#impBtn').onclick=()=>{const m=$('[data-imp][aria-pressed="true"]').dataset.imp;m==='replace'?withUndo('Replaced all tasks with the imported file (mock)',()=>{}):toast('Merged 4 tasks from the file (mock)')};
 $('#clearDone').onclick=()=>{const n=S.items.filter(i=>i.type==='task'&&i.done).length;if(!n)return toast('Nothing to clear');withUndo(`Cleared ${n} completed task(s)`,()=>{S.items=S.items.filter(i=>!(i.type==='task'&&i.done))})};
 $('#persistBtn').onclick=()=>{$('#persistState').textContent='granted';$('#persistBtn').hidden=true;toast('Persistent storage granted (mock)')};
@@ -1465,6 +1478,15 @@ const Particles=(()=>{
 /* ====================== init ====================== */
 S.forceDark=probeForceDark();
 if(S.forceDark){$('#forceNote').hidden=false;}
+/* like Folio: re-probe when the tab regains focus/visibility or the colour preference changes */
+function checkForceDark(){
+  const f=probeForceDark(); if(f===S.forceDark) return;
+  S.forceDark=f; $('#forceNote').hidden=!f;
+  if(f&&curTheme()==='light') setTheme('dark'); else buildPresets();
+}
+addEventListener('focus',checkForceDark);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForceDark()});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',checkForceDark);
 iconTiles(); colorTiles(); buildPresets(); buildEditor();
 setTheme(S.forceDark?'dark':'dark');
 $('#app').dataset.view=S.view; $('#app').dataset.cal=S.mode;
