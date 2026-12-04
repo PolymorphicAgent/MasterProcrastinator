@@ -320,12 +320,13 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .editor{display:grid;gap:14px}
 .egroups{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .egrp{display:grid;gap:8px;align-content:start;padding:12px;border:1px solid var(--border);border-radius:12px;background:color-mix(in oklab,var(--surface-2) 50%,transparent);min-width:0}
+.egrp.fx{grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));column-gap:18px}.egrp.fx>h4{grid-column:1/-1}.fxcol{display:grid;gap:8px;align-content:start;min-width:0}
 .egrp h4{margin:0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500}
 .ecol{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);min-width:0}
 .sl{display:grid;gap:4px;font-size:13px}
 .slw{position:relative;padding-top:30px}
 .slv{position:absolute;top:0;transform:translateX(-50%);background:var(--primary);color:var(--on-primary);padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;min-width:38px;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
-.slw:hover .slv,.slw:focus-within .slv{opacity:1}
+.slv{opacity:1!important}.slw:hover .slv,.slw:focus-within .slv{transform:translateX(-50%) scale(1.08)}
 .slinfo{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 .shp{display:grid;gap:4px;font-size:13px;justify-items:start}
 #shSvg{width:132px;height:132px;touch-action:none;cursor:crosshair;border-radius:50%}
@@ -727,10 +728,10 @@ body[data-p="f2"] .evtag{font-size:9px}
         <div class="editor" id="editor">
           <div class="egroups">
             <div id="egroupsDyn" style="display:contents"></div>
-            <div class="egrp" role="group" aria-label="Effects"><h4>Effects</h4>
-              <label class="ecol"><span class="cw"><i id="pcSw"></i><input type="color" id="pColor" value="#1a365d" aria-label="Particle color"></span>Particle color</label>
-              <div class="sl"><span class="flabel">Particle opacity</span><div class="slw"><input type="range" id="pOp" min="0" max="100" value="22" aria-label="Particle opacity"><output id="pOpV" class="slv" for="pOp">22%</output></div><div class="slinfo"><span>0%</span><span>100%</span></div></div>
-              <div class="shp"><span class="flabel">Shadow direction</span>
+            <div class="egrp fx" role="group" aria-label="Effects"><h4>Effects</h4>
+              <div class="fxcol"><label class="ecol"><span class="cw"><i id="pcSw"></i><input type="color" id="pColor" value="#1a365d" aria-label="Particle color"></span>Particle color</label>
+              <div class="sl"><span class="flabel">Particle opacity</span><div class="slw"><input type="range" id="pOp" min="0" max="100" value="22" aria-label="Particle opacity"><output id="pOpV" class="slv" for="pOp">22%</output></div><div class="slinfo"><span>0%</span><span>100%</span></div></div></div>
+              <div class="fxcol"><div class="shp"><span class="flabel">Shadow direction</span>
                 <svg id="shSvg" viewBox="0 0 200 200" tabindex="0" role="application" aria-label="Shadow direction picker. Drag, or use the arrow keys">
                   <defs><marker id="shArrow" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--primary)"/></marker></defs>
                   <circle cx="100" cy="100" r="96" fill="var(--surface)" stroke="var(--border)" stroke-width="2"/>
@@ -738,7 +739,7 @@ body[data-p="f2"] .evtag{font-size:9px}
                   <line id="shShaft" x1="100" y1="100" x2="190" y2="100" stroke="var(--primary)" stroke-width="2" marker-end="url(#shArrow)" stroke-linecap="round"/>
                   <circle id="shDot" cx="100" cy="120" r="10" fill="var(--accent)" cursor="grab"/>
                 </svg></div>
-              <label class="ecol"><span class="cw"><i id="shSw"></i><input type="color" id="shColor" value="#000000" aria-label="Shadow color"></span>Shadow color</label>
+              <label class="ecol"><span class="cw"><i id="shSw"></i><input type="color" id="shColor" value="#000000" aria-label="Shadow color"></span>Shadow color</label></div>
             </div>
           </div>
           <div class="pv" id="pv"><b>Preview</b><div class="pvc">A card sitting on this surface<small>Muted text and <a href="#" data-toast="Links look like this">a link</a></small></div><div class="row-inline"><button type="button" class="primary-btn small">Primary button</button><button type="button" class="small">Default button</button></div></div>
