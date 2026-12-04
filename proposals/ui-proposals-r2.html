@@ -397,21 +397,21 @@ body.selecting #app .app-footer{padding-bottom:120px}
   #app .b-cal .cal-cell{min-height:54px}
 }
 /* B: roomier dialogs, side-nav settings */
-body[data-p="b"] dialog{border-radius:22px;width:min(780px,94vw)}
-body[data-p="b"] #dlgSettings{width:min(880px,94vw)}
-body[data-p="b"] .dlg-head{background:transparent;border-bottom:0;padding:20px 24px 6px}
-body[data-p="b"] .dlg-head h3{font-size:21px}
-body[data-p="b"] .dlg-body{padding:16px 24px 22px}
-body[data-p="b"] .dlg-actions{border-top:0;padding:8px 24px 20px}
-body[data-p="b"] .settings-wrap{flex-direction:row;min-height:min(500px,62vh)}
-body[data-p="b"] .stabs{flex-direction:column;flex-wrap:nowrap;width:180px;flex:none;border-bottom:0;border-right:1px solid var(--border);padding:8px 12px}
-body[data-p="b"] .stabs button{text-align:left;border-bottom:0;border-radius:10px;border-left:3px solid transparent}
-body[data-p="b"] .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--primary) 22%,transparent)!important;border-left-color:var(--accent)}
+body dialog{border-radius:22px;width:min(780px,94vw)}
+body #dlgSettings{width:min(880px,94vw)}
+body .dlg-head{background:transparent;border-bottom:0;padding:20px 24px 6px}
+body .dlg-head h3{font-size:21px}
+body .dlg-body{padding:16px 24px 22px}
+body .dlg-actions{border-top:0;padding:8px 24px 20px}
+body .settings-wrap{flex-direction:row;min-height:min(500px,62vh)}
+body .stabs{flex-direction:column;flex-wrap:nowrap;width:180px;flex:none;border-bottom:0;border-right:1px solid var(--border);padding:8px 12px}
+body .stabs button{text-align:left;border-bottom:0;border-radius:10px;border-left:3px solid transparent}
+body .stabs button[aria-selected="true"]{background:color-mix(in oklab,var(--primary) 22%,transparent)!important;border-left-color:var(--accent)}
 @media (max-width:640px){
-  body[data-p="b"] .settings-wrap{flex-direction:column}
-  body[data-p="b"] .stabs{flex-direction:row;flex-wrap:wrap;width:auto;border-right:0;border-bottom:1px solid var(--border)}
-  body[data-p="b"] .stabs button{border-left:0;border-bottom:2px solid transparent}
-  body[data-p="b"] .stabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
+  body .settings-wrap{flex-direction:column}
+  body .stabs{flex-direction:row;flex-wrap:wrap;width:auto;border-right:0;border-bottom:1px solid var(--border)}
+  body .stabs button{border-left:0;border-bottom:2px solid transparent}
+  body .stabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
 }
 /* =====================================================================
    ROUND 2 · FOCUS variants (F1 classic, F2 compact, F3 rail)

@@ -19,5 +19,6 @@ Single shared app DOM, variants F1/F2/F3 via body[data-p]. Built by assembling p
 - [x] R2.2 Calendar month/week + drag reschedule + localStorage
 - [x] R2.3 Settings (gated notifications, reminders, data, about/classic), task dialog (removable tiles), force-dark probe, Ctrl+S
 - [x] R2.4 Events past/dismissed section, undo toasts, F2 compact cards, F3 rail
-- [ ] R2.5 Verify 1440/1024/390 both themes; final commit
+- [x] R2.5 Verify 1440/1024/390 both themes; final commit
 R2: file assembled and loads (three.js ok). Remaining: verify F2/F3/calendar/drag/dialogs, widths, fixes.
+R2 verified at 1440/1024/390, no console errors, no overflow. Done.
