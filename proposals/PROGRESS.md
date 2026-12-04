@@ -30,3 +30,8 @@ R2 verified at 1440/1024/390, no console errors, no overflow. Done.
 - [x] INT-2 [x] INT-3 [x] INT-4 [x] INT-5 [x] INT-6 [x] INT-7 [x] INT-8
 - [x] THM-1 [x] THM-3 [x] THM-4 [x] THM-6 [x] THM-7 [x] THM-8
 - [x] LAY-1 [x] LAY-3 [x] LAY-4 [x] LAY-6 [x] LAY-7
+
+## Round 2 review fixes (pass 2)
+- [ ] PRT-1 real 10 presets, retheme all vars + particles, notes on adjustments
+- [ ] PRT-2 full theme editor (11 vars, particles, shadow picker, save/reset/import/export)
+- [ ] PRT-3 locked Notifications lead-time chips dimmed
