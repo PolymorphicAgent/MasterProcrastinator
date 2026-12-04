@@ -707,7 +707,7 @@ body[data-p="f2"] .evtag{font-size:9px}
           <label class="field"><span>Amount</span><input type="number" id="setAmount" min="0" max="10000" step="500" value="5000" inputmode="numeric"></label>
           <label class="field"><span>Max</span><input type="number" id="setMax" min="0" step="1000" value="10000" inputmode="numeric"></label>
         </div>
-        <p class="hint-line" id="partHint">Amount is clamped between 0 and Max. The field regenerates live. <button type="button" class="linkbtn" id="partReset">Reset to 5,000</button></p>
+        <p class="hint-line" id="partHint">Amount is clamped between 0 and Max. The field regenerates live. <button type="button" class="linkbtn" id="partReset">Reset to 5,000</button> <span id="partMsg" hidden style="color:var(--warn)"></span></p>
       </div>
       <div class="spanel" data-panel="notifications">
         <div class="sec-title">Reminder server <span id="lockState" style="text-transform:none;letter-spacing:0">· locked</span></div>
@@ -1160,7 +1160,7 @@ f1:{t:'F1 · Classic Focus',s:'Closest to round-1 B. Everything you asked for, s
  '<b>Other:</b> removable saved color/icon tiles (× or Delete key, with Undo), Ctrl+S export, force-dark guard, classic v1 switch and v2.0.0 in About, storage/persistence and Merge | Replace import in Data.']},
 f2:{t:'F2 · Compact Focus',s:'Denser rows for long lists. Same sections and features as F1.',l:[
  '<b>Clamped descriptions:</b> two lines with a ▾ expand button (state survives re-render). Long URLs still wrap.',
- '<b>Smaller icon</b> (32px) and a tighter card, so roughly twice as many tasks fit per screen.',
+ '<b>Smaller icon</b> (32px) and a tighter card, so about a third more tasks fit per screen.',
  '<b>Metadata as chips:</b> due (red when overdue), time, 🔔 reminder count, 📎 attachment count, completed date, and created date when enabled.',
  '<b>Hover actions</b> collapse to icons (✎ ↑ ⇄ ✕ ⋯) floating on the card edge; each has a tooltip and aria-label.',
  '<b>Insert lines</b> and multi-select behave the same; the bulk bar is still fixed at the bottom.',
@@ -1356,16 +1356,20 @@ $$('.bulk-host').forEach(h=>h.innerHTML=BULK);
 /* ====================== particles: port of js/particles.js (three.js) ====================== */
 const Particles=(()=>{
   const st={count:5000,max:10000,on:true,theme:'dark'};
-  const COL={dark:{h:220,s:0.9,l:0.1,opacity:0.22},light:{h:220,s:1.3,l:0.6,opacity:0.72}};
+  const COL={dark:{h:220,s:0.9,l:0.1,opacity:0.22},light:{h:250,s:1,l:0.6,opacity:0.55}};
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
   let renderer=null,scene,camera,targetColor,glowColor,particles=null,geometry,material,orig=null,ripples=[],raf=null,hue=220,mouseX=0,mouseY=0,scrollY=0,lastScrollY=0,tex=null;
+  let reason='';
   try{
-    if(!window.THREE) throw new Error('three.js not loaded');
+    if(!window.THREE){reason='lib';throw new Error('three.js not loaded')}
+    /* probe on a throwaway canvas first: THREE.WebGLRenderer logs console errors when it cannot get a context */
+    let gl=null; try{const pc=document.createElement('canvas');gl=pc.getContext('webgl2')||pc.getContext('webgl')}catch(e){}
+    if(!gl){reason='gl';throw new Error('no WebGL')}
     renderer=new THREE.WebGLRenderer({canvas:$('#bg'),alpha:true});
     scene=new THREE.Scene(); camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,10,1000); camera.position.z=50;
     targetColor=new THREE.Color(); glowColor=new THREE.Color();
     renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(devicePixelRatio);
-    tex=new THREE.TextureLoader().load('../img/circle.png');
+    tex=new THREE.TextureLoader().load('../img/circle.png',()=>{if(reduce||!raf)renderer.render(scene,camera)});
   }catch(err){ renderer=null; const c=$('#bg'); if(c)c.style.display='none'; }
   function init(){
     const n=st.count, positions=new Float32Array(n*3); orig=new Float32Array(n*3);
@@ -1419,13 +1423,13 @@ const Particles=(()=>{
     document.addEventListener('mousemove',e=>{mouseX=(e.clientX/innerWidth-0.5)*2;mouseY=(e.clientY/innerHeight-0.5)*2},{passive:true});
     addEventListener('scroll',()=>{scrollY=scrollY+0*0+(window.scrollY-scrollY)},{passive:true});
     addEventListener('click',e=>{if(!particles)return;const x=(e.clientX/innerWidth-0.5)*2,y=(e.clientY/innerHeight-0.5)*-2;ripples.push({x:x*75,y:y*75,radius:0,maxRadius:80})});
-    addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+    addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);if(reduce||!raf)renderer.render(scene,camera)});
     init(); if(reduce) renderer.render(scene,camera); else animate();
   }
   return {
-    get ok(){return !!renderer},
+    get ok(){return !!renderer}, get reason(){return reason},
     set(n){st.count=Math.max(0,Math.min(Math.round(n)||0,st.max));regenerate();return st.count},
-    setMax(m){st.max=Math.max(0,Math.round(m)||0);if(st.count>st.max){st.count=st.max;regenerate()}return st.count},
+    setMax(m){st.max=Math.max(0,Math.floor(m)||0);if(st.count>st.max){st.count=st.max;regenerate()}return st.count},
     toggle(on){st.on=on;if(!renderer)return;if(!on){dispose();renderer.clear();renderer.render(scene,camera);if(raf){cancelAnimationFrame(raf);raf=null}}else{regenerate();if(!raf&&!reduce)animate()}},
     theme(t){st.theme=t;if(material){const p=COL[t];material.opacity=p.opacity;material.color.setHSL(p.h/360,p.s,p.l);if(reduce&&renderer)renderer.render(scene,camera)}},
     get count(){return st.count}, get max(){return st.max}
@@ -1434,14 +1438,28 @@ const Particles=(()=>{
 /* particle settings: Amount clamped to [0, Max]; Max is editable; regenerates live */
 (()=>{
   const A=$('#setAmount'), M=$('#setMax'); let t=0;
-  const clamp=()=>{let v=parseInt(A.value,10);if(isNaN(v))return null;const mx=Math.max(0,parseInt(M.value,10)||0);v=Math.max(0,Math.min(v,mx));if(String(v)!==A.value)A.value=v;return v};
-  A.addEventListener('input',()=>{const v=clamp();if(v==null)return;clearTimeout(t);t=setTimeout(()=>Particles.set(v),150)});
-  A.addEventListener('change',()=>{if(A.value===''||isNaN(parseInt(A.value,10)))A.value=Particles.count;else{const v=clamp();Particles.set(v)}});
-  M.addEventListener('change',()=>{let m=Math.max(0,parseInt(M.value,10)||0);M.value=m;A.max=m;Particles.setMax(m);A.value=Particles.count});
-  M.addEventListener('input',()=>{if(parseInt(M.value,10)<0)M.value=0});
-  $('#partReset').onclick=()=>{A.value=Math.min(5000,Particles.max);Particles.set(+A.value)};
-  $('#setParticles').onchange=e=>Particles.toggle(e.target.checked);
-  if(!Particles.ok) $('#partHint').textContent='WebGL is not available here, so the particle field is off.';
+  const num=el=>{const s=el.value.trim();return s===''?NaN:Number(s)};
+  const save=()=>{LS.set('mp.pAmount',Particles.count);LS.set('mp.pMax',Particles.max)};
+  const clamp=()=>{let v=num(A);if(!isFinite(v))return null;v=Math.round(Math.max(0,Math.min(v,Particles.max)));if(String(v)!==A.value)A.value=v;return v};
+  A.addEventListener('input',()=>{const v=clamp();if(v==null)return;clearTimeout(t);t=setTimeout(()=>{Particles.set(v);save()},150)});
+  A.addEventListener('change',()=>{clearTimeout(t);const v=clamp();if(v==null)A.value=Particles.count;else{Particles.set(v);save()}});
+  /* Max: an empty, non-numeric, zero or negative entry reverts instead of wiping Amount */
+  M.addEventListener('change',()=>{const m=num(M);if(!isFinite(m)||m<1){M.value=Particles.max;return}
+    const mx=Math.floor(m);M.value=mx;A.max=mx;Particles.setMax(mx);A.value=Particles.count;save()});
+  $('#partReset').onclick=()=>{A.value=Math.min(5000,Particles.max);Particles.set(+A.value);save()};
+  $('#setParticles').onchange=e=>{Particles.toggle(e.target.checked);LS.set('mp.pOn',e.target.checked?'1':'0')};
+  if(!Particles.ok){
+    [A,M,$('#setParticles'),$('#partReset')].forEach(el=>el.disabled=true);
+    $('#setParticles').checked=false;
+    const pm=$('#partMsg'); pm.hidden=false;
+    pm.textContent=Particles.reason==='lib'?'The three.js library could not be loaded, so the particle field is off.':'WebGL is not available here, so the particle field is off.';
+  }else{
+    /* restore remembered settings */
+    const sm=parseInt(LS.get('mp.pMax'),10), sa=parseInt(LS.get('mp.pAmount'),10);
+    if(sm>0){M.value=sm;A.max=sm;Particles.setMax(sm)}
+    if(sa>=0&&sa<=Particles.max){A.value=sa;Particles.set(sa)}
+    if(LS.get('mp.pOn')==='0'){$('#setParticles').checked=false;Particles.toggle(false)}
+  }
 })();
 
 /* ====================== init ====================== */
