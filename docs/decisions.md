@@ -4,10 +4,18 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 
 ## Status
 
-- **Waiting on the owner's review of the round-2 UI proposals** (`proposals/ui-proposals-r2.html`).
-  Do not integrate any UI into the app, and do not start the roadmap, until the owner approves a design.
+- **2026-12-04: the owner approved variant F3 (Focus + Rail)** in `proposals/ui-proposals-r2.html`, with one change
+  (below). The roadmap is `docs/roadmap.md`. Once it passes Opus review, implementation follows it, version by version.
 
-## Instructions to run after the UI is approved (not before)
+## Approved design (round 2)
+
+- **Design reference:** `proposals/ui-proposals-r2.html`, variant **F3 · Rail**. Its cards are the F1 cards. At 1200px and wider,
+  a right rail shows upcoming events (next 7 days) and a mini week strip; below 1200px the rail folds into a collapsible block above the list.
+- **Change from the mockup:** the particle **Amount is a drag bar** (range slider, same custom style and value bubble as the
+  opacity slider), from 0 to Max. **Max is an editable number field** (default 10,000) that sets the slider's upper bound.
+  Default amount 5,000. Lowering Max below the current amount clamps the amount.
+
+## Instructions for after the UI is approved (now active)
 
 1. Write a detailed roadmap document (`docs/roadmap.md`) that plans every change below.
 2. Organize it by version, `v<major>.<minor>.<sub>`. Each step is a branch that is reviewed and tested before it merges to `main`.
