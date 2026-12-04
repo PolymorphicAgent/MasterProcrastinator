@@ -202,12 +202,12 @@ async function showReadme() {
   content.innerHTML = 'Loading...';
 
   try {
-    const resp = await fetch('/README.md');
-    if (!resp.ok) throw new Error('README not found');
+    const resp = await fetch('ABOUT.md');
+    if (!resp.ok) throw new Error('ABOUT.md not found');
     const text = await resp.text();
     content.innerHTML = marked.parse(text);
   } catch (err) {
-    content.innerHTML = `<p style="color:red">Error loading README: ${err.message}</p>`;
+    content.innerHTML = `<p style="color:red">Error loading About page: ${err.message}</p>`;
     title.innerHTML = `Error`;
     title.style = "color:red; "+title.style;
   }
