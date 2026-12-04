@@ -16,7 +16,7 @@ keys or data shapes without a migration.
 py -m http.server 8080
 ```
 
-Then open <http://localhost:8080>. A server is required, not `file://`: `showReadme()` fetches `/README.md`
+Then open <http://localhost:8080>. A server is required, not `file://`: `showReadme()` fetches `ABOUT.md`
 and the version notes with absolute paths. `.claude/launch.json` defines this as the `site` preview.
 
 ## Layout
@@ -32,6 +32,8 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). |
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
 | `css/*.css` | One file per concern. `styles.css` holds the base variables and a legacy `[data-theme="light"]` block. |
+| `ABOUT.md` | The in-app About page (first visit, Settings → About). `README.md` is for GitHub only. |
+| `docs/decisions.md` | The owner's decisions for 2.0 and what to do once the UI is approved. Read before planning. |
 | `version-readmes/<major>.<minor>.md` | "What's new" notes shown once after an upgrade. |
 | `latest.json` | Intended as the remote "latest version" marker (not wired up yet). |
 | `proposals/` | Design mockups (not part of the app). |
