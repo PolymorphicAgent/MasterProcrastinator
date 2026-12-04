@@ -15,8 +15,9 @@ All three proposals done and browser-checked (1440/1024/390, light+dark, dialogs
 
 ## Round 2 (branch design/ui-proposals-r2) -> proposals/ui-proposals-r2.html
 Single shared app DOM, variants F1/F2/F3 via body[data-p]. Built by assembling pieces (CSS from r1 + new body/js).
-- [ ] R2.1 Skeleton: page, switcher, header (reserved title width), toolbar row with List|Calendar, three.js particles
-- [ ] R2.2 Calendar month/week + drag reschedule + localStorage
-- [ ] R2.3 Settings (gated notifications, reminders, data, about/classic), task dialog (removable tiles), force-dark probe, Ctrl+S
-- [ ] R2.4 Events past/dismissed section, undo toasts, F2 compact cards, F3 rail
+- [x] R2.1 Skeleton: page, switcher, header (reserved title width), toolbar row with List|Calendar, three.js particles
+- [x] R2.2 Calendar month/week + drag reschedule + localStorage
+- [x] R2.3 Settings (gated notifications, reminders, data, about/classic), task dialog (removable tiles), force-dark probe, Ctrl+S
+- [x] R2.4 Events past/dismissed section, undo toasts, F2 compact cards, F3 rail
 - [ ] R2.5 Verify 1440/1024/390 both themes; final commit
+R2: file assembled and loads (three.js ok). Remaining: verify F2/F3/calendar/drag/dialogs, widths, fixes.
