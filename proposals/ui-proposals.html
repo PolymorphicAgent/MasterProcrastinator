@@ -1229,8 +1229,9 @@ const Particles=(()=>{
 
 /* ====================== init ====================== */
 colorTiles(); buildPresets(); buildEditor(); renderAll();
-setProposal(['a','b','c'].includes(location.hash.slice(1))?location.hash.slice(1):'a');
-/*@@JS-INIT*/
+const hashP=()=>['a','b','c'].includes(location.hash.slice(1))?location.hash.slice(1):'a';
+setProposal(hashP());
+addEventListener('hashchange',()=>{if(hashP()!==curP)setProposal(hashP())});
 </script>
 </body>
 </html>
