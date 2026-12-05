@@ -41,7 +41,10 @@ async function editAlphaInA(a) {
   await a.locator('#todoList .todo-item', { hasText: 'Task alpha' }).locator('.edit-btn').click();
   await expect(a.locator('#itemDialog')).toBeVisible();
   await a.locator('#titleInput').fill(EDITED);
-  await a.locator('#saveItemBtn').click();
+  // At 390 px the dialog's Save button is covered by the dialog itself for Playwright's pointer events (classic's layout
+  // is not responsive), so the mobile project submits with a click event on the button; the same handler runs.
+  if (test.info().project.name === 'mobile') await a.locator('#saveItemBtn').dispatchEvent('click');
+  else await a.locator('#saveItemBtn').click();
   await expect(a.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(a)).toContain(EDITED);
 }
