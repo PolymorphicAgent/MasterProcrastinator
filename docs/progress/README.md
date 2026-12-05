@@ -1,8 +1,12 @@
 # Progress files
 
 There is one file per sub-version of [the roadmap](../roadmap.md), named `vX.Y.Z.md`, plus a findings file
-`vX.Y.Z.findings.md` once its review has run. Two names differ: the switch-over's file is `v1.3-switch-over.md`
-until it merges (roadmap §2.8), and v2.0.0 fixes use `v2.0.0-fix-<slug>.md`. Both files live **on that version's branch**:
+`vX.Y.Z.findings.md` once its review has run. Two kinds of name differ:
+- the switch-over's branch and file keep the role name `v1.3-switch-over` for good (roadmap §2.8). Its header gets a
+  `Final ID: v1.3.N` line when Finalize fixes the ID;
+- v2.0.0 fixes use `v2.0.0-fix-r<N>-<dimension>.md` for a review round, and `v2.0.0-fix-cp4-<slug>.md` for CP-4.
+
+Both files live **on that version's branch**:
 - the parent creates the progress file with the brief, as the branch's first commit;
 - every agent working on that version keeps it current.
 
@@ -20,6 +24,7 @@ and read these files and `git log` before doing anything else.
 # vX.Y.Z — <title>
 
 Branch: vX.Y.Z-<slug> · Base: main | <branch it stacks on> · Worktree: <path>
+Final ID: v1.3.N (the switch-over only, written by its Finalize step)
 Status: brief | building | review | fixing | waiting to merge | finalizing | merged
 Workflow run (if any): <run id> (resumable only from the session that started it)
 Rollback target: <the previous checkpoint's commit> (+ any special steps)
@@ -62,6 +67,7 @@ review dimensions, ★ or not, and every download the version needs (the parent 
 ## Rules
 
 - Add a Log line after every commit. Keep lines short, and link commits by short hash.
-- A stacked branch logs every base event: merging its base again, and switching its base to `main` once the base has merged.
+- A stacked branch logs every base event: merging its base again, switching its base to `main` once the base has
+  merged, and the stack root merging `main` to bring in main-line work (roadmap §2.6).
 - Never delete history from the log; correct it with a new line.
 - "Untestable here" lists only what no agent could test: real devices, real data, real deployments, subjective feel.

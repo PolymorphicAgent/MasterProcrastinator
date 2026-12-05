@@ -7,8 +7,8 @@ Statuses:
 - **Rejected:** with a reason.
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
-revision 3, round 3 → revision 4. Revisions 3 and 4 renumbered some versions, so an older reference may now point
-elsewhere.
+revision 3, round 3 → revision 4, round 4 → revision 5. Revisions 3 and 4 renumbered some versions, so an older
+reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -405,3 +405,127 @@ file: its P3-1 → **RT3-3**, its DS3-1 → **RT3-4**, its P3-2 → **RT3-5**.
 | R3-SEC-7 | minor | **Accepted.**<br>• The integration surface: `mountReminders(env)` returns `{handler, close, state}`, and `keys.mjs` handles `--new-key`, both through v1.1.5's hook.<br>• `close()` flushes on SIGTERM, and compose has `stop_grace_period: 10s`.<br>• A server test.<br>• MP's `who()` trusts the header only from `TRUSTED_PROXY_CIDRS`. | v1.1.5, v1.1.6, v1.8 header, v1.8.1 |
 
 Nothing was rejected in round 3.
+
+## Round 4 (2026-12-04, on revision 4)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-3 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 4 | none |
+| Data | pass-with-changes | 0 | 1 | 6 | none |
+| Process | pass-with-changes | 0 | 1 | 8 | none |
+| Security | pass | 0 | 0 | 4 | none |
+
+Every round-3 finding, and the reopened N12, is resolved.
+
+### What the planner checked before answering
+
+Both majors rest on facts about the live site, so the planner checked them on 2026-12-04 by reading
+`https://todo.polimorph.dev` in a browser (headers, and git blob hashes of the served files):
+
+- **The live code is commit `8a5ced6`** (2026-11-27). Every JS and CSS file, `README.md` and `latest.json` match its
+  blobs. `index.html` matches apart from one line, the Google Fonts link, which **Cloudflare Fonts** rewrites into an
+  inline `<style>` serving fonts from `/cf-fonts/`. The `v1.0` tag (2025-12-03) is 14 app commits older: it loads
+  `three@0.152.2`, no `marked`, and has neither the 20-minute tick nor the `visibilitychange` save. P4-1 is confirmed.
+- **Caching today:**
+  - HTML is sent with `Last-Modified` and no `Cache-Control`, so browsers cache it heuristically.
+  - JS and CSS carry `max-age=14400` (Cloudflare's default Browser Cache TTL), and Cloudflare's edge caches them
+    (`cf-cache-status: HIT`).
+  - The origin is Apache.
+  - DS4-1 is confirmed, with different numbers: the scripts are fresh for 4 hours, not a month, but documents can
+    stay fresh for days, and the edge would serve 1.0 scripts after the cutover.
+- **The unpinned `marked` URL serves 15.0.12**, as the roadmap assumed.
+
+### New items found by the planner
+
+| ID | What | Resolution |
+|---|---|---|
+| B23 (new bug) | Found while checking P4-1. Classic 1.0's `loadLocal()` awaits `openDB()` before it reads `hw.tasks`, and nothing catches a failed open. `state.tasks` then stays `[]`, and the next `render()` (which saves), tab switch, unload or 20-minute tick writes `[]` over the stored tasks. An IndexedDB failure is uncommon but real (low disk, Safari's lost IndexedDB connection, a corrupt database). | §4.4 "Nothing writes before the load has finished"; v1.1.0 `test.fail('B23')`; fixed in v1.1.2 (read `hw.tasks` before opening IndexedDB, refuse mutations until loaded); v2's store in v1.2.3; §10 row; D13. It goes to the owner with B19–B22. |
+| PN4-1 | §6's CDN rewrite for `/__dev/ref` copies needs `vendor/`, which only arrives in v1.1.1. | The rewrite moves to v1.1.1, with a boot test of the `live1.0` copy. No test uses a ref copy before v1.1.2. |
+| PN4-2 | Cloudflare Fonts is on, and the old check-host compared only scripts, so it would miss a style injection. | Cloudflare Fonts joins the "off" list. check-host compares every served HTML document byte for byte. |
+| PN4-3 | The O17–O20 row said "v1.3.1 (semver)". | Fixed before the revision-4 commit: semver is v1.2.1, the version files v1.3.1. |
+
+### Main changes in revision 5
+
+1. **Classic 1.0 means `8a5ced6`.**
+   - The ref map is `live1.0` → that hash, `cp1` → tag `v1.1`, `cp2b` → tag `v1.3`.
+   - The stale-writer and forward-compatibility tests run against the live code, including its `visibilitychange`
+     and periodic saves.
+
+   (P4-1)
+2. **HTTP caches are handled before CP-1:**
+   - the owner adds `Cache-Control: no-cache` to the old host at least 7 days before the cutover (the drain);
+   - classic 1.1 uses versioned local URLs;
+   - Cloudflare's cache is purged at the cutover;
+   - Browser Cache TTL is set to "Respect existing headers" only then;
+   - check-host verifies the delivered headers and HTML.
+
+   (DS4-1)
+3. **The tombstone's protocol is settled in v1.1.5 and tested there.** A running app reloads through its own safe
+   path, and only pages that don't answer within 10 s are navigated. The `sw` project starts in v1.1.5. (DS4-4,
+   R4-SEC-1)
+4. **Data rules:**
+   - a mutation that meets a seal mismatch is queued, never busy-waited;
+   - the marker load gives a notice, never a one-click Restore;
+   - only `pre2`, `preimport` and `prerestore` are hard gates;
+   - unknown enum values are never written back;
+   - the set of file holders is frozen;
+   - malformed shared keys are never overwritten;
+   - export markers are never stored.
+
+   (DS4-2, DS4-3, DS4-6, DS4-7)
+5. **Process:**
+   - a stack takes `main` only through its root;
+   - the stamp takes the version as an argument and keeps it when the build didn't change;
+   - grouped v2.0.0 fix branches and a `@matrix` tag;
+   - v1.6.0 is ★, and so is any fix that touches a ★ area or stored data;
+   - every download is approved once at the hand-off.
+
+   (RT4-1, P4-4, P4-5, P4-7, P4-8)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT4-1 | minor | **Accepted.**<br>• §2.6: a stacked branch receives `main` only through its base; the root merges `main`, then each branch above merges its base, with Log lines.<br>• A brief checks that its base holds the main-line work its scope needs.<br>• The v1.8 header spells out the merges before v1.8.2 is cut. | §2.6, v1.8 header, progress README |
+| RT4-2 | minor | **Accepted** (checked against the mockup's `itemMenu()` and card actions).<br>• v1.3.6: the F3 card action bar and the card ⋯ menu (Duplicate, Set color…, Delete).<br>• v1.3.7: Edit joins the bar.<br>• v1.4.0: ✕ Dismiss and ↺ Restore.<br>• v1.4.2: ↑ Move to top and ⇄ Swap in the bar (hidden at ≤560 px) and in the menu, with Move to bottom.<br>• §10 O15 updated. | v1.3.6, v1.3.7, v1.4.0, v1.4.2, §10 |
+| RT4-3 | minor | **Accepted.**<br>• D3 now describes the per-build prerelease backups and the hard gates.<br>• The progress README says the role-named files keep their name, and the format has a `Final ID` line. | §9 D3, §2.8, progress README |
+| RT4-4 | minor | **Accepted.**<br>• CP-4 step 1 drops the toast check unless v1.9.x or v2.0.0 changed `net/updates.js` or `sw.js`.<br>• CP-3a's item asks how editing a theme feels. | §8 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS4-1 | major | **Accepted, changed** after measuring the live headers (above). Kept: a drain request at the hand-off, versioned URLs in v1.1.1, a purge at the cutover, the unit test, and a precondition on CP-1.<br>Changed:<br>• the drain must **add** `no-cache`, because switching Browser Cache TTL to "Respect existing headers" first would make files from 2025 heuristically cacheable for weeks;<br>• "Respect existing headers" is set at the cutover, and a drain rule made in Cloudflare is removed then;<br>• the precondition is 7 days after the drain (the computed heuristic window is about a day), not a window added to the switch-over's 14 days;<br>• instead of a cache-priming e2e, an e2e asserts that every same-origin script and style request carries the version query;<br>• check-host compares HTML byte for byte and checks the delivered `Cache-Control` on a script and a stylesheet. | §4.4, v1.1.1, v1.1.5, v1.1.6, §2.9, §8 |
+| DS4-2 | minor | **Accepted.**<br>• Once the seal matches, the step is synchronous.<br>• On a mismatch the mutation is queued in order, with a busy state in classic and the lock held in v2, and it applies after the asynchronous re-read.<br>• Busy-waiting is forbidden.<br>• Tests in v1.1.2 and v1.2.3. | §4.4, v1.1.2, v1.2.3 |
+| DS4-3 | minor | **Accepted.**<br>• A marker load keeps the `foreign` backup and shows a non-blocking notice with both dates and the count of later changes, without a one-click Restore.<br>• A restore's confirmation counts the items changed since the backup.<br>• Unit test. | §4.4, §4.9, v1.2.3, v1.2.5, v1.3.8 |
+| DS4-4 | minor | **Accepted.**<br>• The tombstone posts `mp-retire` and navigates only clients that don't answer `mp-retire-handled` within 10 s.<br>• The v1.7.1 app answers and reloads through `idle()` and dialog deferral.<br>• Settled and tested in v1.1.5, since it is frozen into every checkpoint commit.<br>• v1.7.1's real-rollback e2e covers an open dialog, a slow save and a broken app. | v1.1.5, v1.7.1, §2.9, D23 |
+| DS4-5 | minor | **Accepted.**<br>• The boot watchdog in `src/boot/classic.js` (v1.7.1): after 8 s without a boot signal, or on a module error, it calls `registration.update()` and activates a waiting worker with one guarded reload.<br>• An `sw` e2e.<br>• The runbook says a release that fails to boot is rolled back. | v1.7.1, §2.9 |
+| DS4-6 | minor | **Accepted.**<br>• Only `pre2`, `preimport` and `prerestore` are hard gates.<br>• The others roll off the oldest automatic backups, retry once, then show a persistent notice and continue, keeping `mp.lastBackupBuild` so the next load retries.<br>• Backup deletion works in read-only mode.<br>• Quota-fake unit tests. | §4.9, v1.2.4, v1.3.8, D3 |
+| DS4-7 | minor | **Accepted, all five parts.**<br>• (a) Unknown values in known fields are shown as the default and never written back; future-enum fixtures.<br>• (b) The holder set is frozen from v1.2.2.<br>• (c) The unreadable rule covers every read-modify-write key. Changed: `mp.protectedFiles` is excluded because it is recomputed whole.<br>• (d) Both importers drop `iconOmitted` and `omitted`.<br>• (e) `hw.tasksSealBroken` is in the Never row.<br>Confirmed in code: `loadCustomThemes()` falls back to `[]`. | §4.2, §4.4, §4.8, §4.9, §4.12, §4.13, §6, v1.1.2, v1.2.1–v1.2.5, v1.6.0 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P4-1 | major | **Accepted** (confirmed in git and against the live files, above).<br>• `live1.0` → `8a5ced6` (full hash in §6), `cp1` → tag `v1.1`, `cp2b` → tag `v1.3`.<br>• A name whose tag doesn't exist yet is 404, and its test fails as a setup error.<br>• The tag `v1.0` is a fixture source only.<br>• Ref tests seed `noFirstVisit` and `lastLoadedVersion`, so the absolute fetches (B17) don't happen.<br>• The stale-writer cases cover `visibilitychange` and the periodic tick.<br>• The wording "classic 1.0" now means the live commit throughout. | intro, §2.9, §4.4, §6, v1.1.2, v1.1.6, switch-over, v1.7.1 |
+| P4-2 | minor | **Accepted.**<br>• `/api/health`'s `reminders` field comes from the mounted module's `state` from v1.1.5.<br>• check-host fails on `'misconfigured'` from v1.1.6.<br>• Tested with the fake module, so v1.8 edits neither file. | v1.1.5, v1.1.6, v1.8 header |
+| P4-3 | minor | **Accepted, changed.**<br>• The preview copy's lifecycle (detection, the deletion date, 30-day deletion, a Data-tab row with Export and Delete now) is built in v1.3.8 and tested on `/real.html`, rather than added to the already heavy switch-over.<br>• The switch-over retires the preview-mode tests, except those for the copy's lifecycle.<br>• Entry URLs come from `tests/helpers/urls.js` (v1.3.1). | §4.10, §6, v1.3.1, v1.3.8, switch-over, v1.7.2 |
+| P4-4 | minor | **Accepted.**<br>• `npm run stamp -- <X.Y.Z>`, with the ID from the progress file's header (the switch-over's `Final ID`).<br>• The stamp writes a new version only when `build` changed.<br>• Unit cases for both.<br>• The progress README is fixed. | §2.4, §2.7, §2.8, progress README |
+| P4-5 | minor | **Accepted.**<br>• Every download is listed in the hand-off with its source and size, approved once, and performed before v1.1.0's Build.<br>• `npm cache add` for the vendor tarballs, and `npm ci --offline` in later worktrees. | §2.4, §8, v1.1.0 |
+| P4-6 | minor | **Accepted.**<br>• v1.3.6's two-tab cases use classic edits and v2's complete and duplicate.<br>• The v2 + v2 edit cases move to v1.3.7. | v1.3.6, v1.3.7 |
+| P4-7 | minor | **Accepted.**<br>• v1.6.0 is ★, with the data safety dimension and its classic e2e cases as acceptance criteria.<br>• §2.8: a fix version is ★ when it changes files of a ★ version or code that writes stored data. | v1.6.0, §2.8 |
+| P4-8 | minor | **Accepted.**<br>• Fixes are grouped per round and dimension (`v2.0.0-fix-r<N>-<dimension>`, CP-4: `v2.0.0-fix-cp4-<slug>`).<br>• The screenshot matrix is tagged `@matrix`, skipped by `npm test`, and run by `npm run test:matrix` in Finalize for UI versions and on the rc once per round and before CP-4. | §2.4, §2.8, §6, v2.0.0, progress README |
+| P4-9 | minor | **Accepted.** In v1.1.0, `.claude/launch.json`'s `site` runs `node server/mp-server.mjs --dev --port 8080`, and CLAUDE.md's "Running it" says the same. | v1.1.0 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R4-SEC-1 | minor | **Accepted, changed (with DS4-4).**<br>• The tombstone never navigates a page that answers its retire message, so v1.7.1's `idle()` and dialog protections apply.<br>• Unlike the recommendation, it still navigates pages that don't answer within 10 s, so a release that fails to boot is rescued.<br>• `/sw.js` is network-only in the real worker.<br>• The real-rollback e2e covers the open dialog and the slow save. | v1.1.5, v1.7.1, §2.9, D23 |
+| R4-SEC-2 | minor | **Accepted** (checked in Folio's `feedback.js`: `KEEP_DAYS` 365, `KEEP_DONE_DAYS` 30, `NTFY_FIRST_LINE` defaulting to yes).<br>• For `app: "mp"` reports, Folio's alert names only the kind (a Folio-side change at the v1.9.1 gate).<br>• The fallback ports `retain()` and a kind-only alert.<br>• The privacy promise and the dialog state the retention and the alert, and that both features use the network address only in memory.<br>• The v2.0.0 security dimension checks the text against the deployment. | §5, v1.9.0, v1.9.1 |
+| R4-SEC-3 | minor | **Accepted.**<br>• Turning reminders off deletes the device on the server (queued offline) and clears the token.<br>• "Include titles" off syncs at once.<br>• `DELETE` removes the token hash, topic, schedule and titles.<br>• A server test checks that no trace remains.<br>• One line in the promise and the Notifications tab.<br>• The deploy README warns that old backups of `reminders.json` keep titles. | §5, v1.8.0, v1.8.2, v1.8.3 |
+| R4-SEC-4 | minor | **Accepted.**<br>• Exec-form `CMD ["node", "server/mp-server.mjs"]`, asserted by the agreement test.<br>• check-container asserts that PID 1 is node running `mp-server.mjs`.<br>• The README asks for the shutdown line after a redeploy. | v1.1.6, v1.8.3 |
+
+Nothing was rejected in round 4.
