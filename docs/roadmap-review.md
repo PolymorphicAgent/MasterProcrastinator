@@ -7,8 +7,8 @@ Statuses:
 - **Rejected:** with a reason.
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
-revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6. Revisions 3 and 4 renumbered some
-versions, so an older reference may now point elsewhere.
+revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7. Revisions 3
+and 4 renumbered some versions, so an older reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -635,3 +635,114 @@ findings (DS5-1, DS5-2, DS5-5, P5-1, P5-2, P5-5, P5-7, R5-SEC-1, R5-SEC-3).
 | R5-SEC-5 | minor | **Accepted, changed.** The query string is split off at the first literal `?` of the raw request target, before any decoding, in v1.1.0's dev server and v1.1.5. Not with `new URL()`, as recommended, because it would resolve dot-segments (including `%2e%2e`) before the resolver can reject them. The four recommended server tests are added. | v1.1.0, v1.1.1, v1.1.5 |
 
 Nothing was rejected in round 5.
+
+## Round 6 (2026-12-05, on revision 6)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-5 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 1 | none |
+| Data | pass-with-changes | 0 | 2 | 5 | none |
+| Process | pass | 0 | 0 | 7 | none |
+| Security | pass-with-changes | 0 | 1 | 1 | none |
+
+Every round-5 finding is resolved.
+
+### What the planner checked before answering
+
+All three majors were checked against the code the live site runs (`8a5ced6`):
+
+- **DS6-2 holds, and is a live bug (B24).**
+  - `saveLocal()` deletes `iconDataURL` and rebuilds every attachment as `{id, name, type}`.
+  - `loadLocal()`'s move skips an attachment whose `putFileBlob()` throws, so it is dropped from the item, and a
+    failed icon keeps `iconDataURL` only until the unconditional `saveLocal()` at the end of the load deletes it.
+  - The export calls `getFileRecord(a.id)`, which returns `null` for an attachment without an `id`, so never-moved
+    attachments are skipped.
+  - Only users who still have pre-IndexedDB inline data are affected, but for them the loss is permanent and silent.
+- **R6-SEC-1 holds.** The live `index.html` loads both scripts with no `crossorigin` attribute, and `js/globals.js`
+  line 62 runs `new THREE.Scene()` at top level, outside the `try` that guards the renderer. A blocked three.js would
+  stop every later script.
+- **DS6-1** is about the plan only: the `b_` record shape in §4.9 had no list of the ids it holds, and §4.8 had no
+  rule for an incomplete view.
+
+### New items found by the planner
+
+| ID | What | Resolution |
+|---|---|---|
+| B24 (new bug) | Found while checking DS6-2: classic drops a legacy inline file whose move fails, strips unmoved inline data on every save, and its export skips never-moved attachments. | §4.4 "Inline files are never lost" (frozen); v1.1.0 `test.fail('B24')`; fixed in v1.1.2; v2 in v1.2.3, v1.2.4 and v1.2.5; §10 row; D13; the Oracle fallback notes. It goes to the owner with B19–B23. |
+| PN6-1 | The reviewer's "two of three attachments move" test contradicted its own per-item rule, and retries of a partly stored item would leak copies on a full disk. | The move is atomic per item, and records written for an item whose move failed are deleted at once (nothing ever referenced them; the one immediate deletion in either app). The tests use three one-attachment items, plus a two-attachment item that leaves no record behind. |
+
+### Main changes in revision 7
+
+1. **Files held only by backups stay protected.** Every `b_` record carries `fileIds`. `mp.protectedFiles` shrinks only
+   on a complete view, and is written before any reference leaves `hw.tasks`. A backup with valid `fileIds` never stops
+   deferred deletion. (DS6-1)
+2. **Inline files are never lost** (B24, frozen in both apps). The move is atomic per item, no writer removes unmoved
+   inline data, `hw.tasks` is read-only for the load while any remains, and import and restore fail as a whole. (DS6-2)
+3. **Backups under pressure:**
+   - the roll-off deletes one backup at a time with a retry after each, follows kind rules, and runs at most once per
+     build (`mp.lastRollOff`);
+   - `pre2` comes first and doubles as the switch-over's `prerelease`;
+   - IndexedDB work inside the `mp.tasks` lock has a 10 s deadline, and waiting mutations show the busy state.
+
+   (DS6-3, DS6-4, DS6-5)
+4. **Updates and rollbacks:**
+   - precache entries carry sha256 hashes;
+   - an outdated tab stops background maintenance;
+   - the retire listener lives in `classic.js` from the first moment;
+   - the tombstone decides on a fresh `visibilityState`.
+
+   (DS6-6, DS6-7, R6-SEC-2)
+5. **The optional SRI pin is safe:** `crossorigin` on both tags, hashes checked against what jsDelivr delivers, a local
+   boot test before and a public boot test after, a revert in the same message, and the drain never waits for it.
+   (R6-SEC-1, P6-6)
+6. **Process:**
+   - classic source paths come from `paths.js`, and check-host's probes come from the served HTML;
+   - the first-load dialogs are built in v1.3.3 in real mode;
+   - `src/` is dev-only from v1.1.5, and the guard option exists from v1.1.0;
+   - the manifest and images move to v1.7.0;
+   - tombstone test construction is explicit;
+   - docs-only commits after Finalize;
+   - the rc re-check and CP-4 step 3 are scoped.
+
+   (P6-1 to P6-5, P6-7, RT6-1)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT6-1 | minor | **Accepted, step 3 changed.**<br>• (a) The closing re-check covers only the CP-4 items the shipped fixes touched, which the parent lists with their fix branches.<br>• (b) CP-4 step 3 applies only if v1.9.1 chose Folio's log-line option, and then asks the owner to read that log line rather than `.env`. It is dropped with the pin or with MP's own store. | v2.0.0, §8 CP-4 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS6-1 | major | **Accepted.**<br>• `b_` records carry `fileIds`, computed at creation; for a key that doesn't parse, they come from a conservative `f_[a-z0-9]+` scan.<br>• `refs.js`, deferred deletion and cleanup use `fileIds` and never parse backup blobs.<br>• `mp.protectedFiles` shrinks only on a complete view; otherwise it is a union.<br>• Protection is written before references are removed; a failed write rolls the action back, and a backup whose ids can't be protected is deleted and counts as failed.<br>• `fileIds` joins the frozen holder set.<br>• The three recommended tests are in v1.2.2. | §4.4, §4.8, §4.9, §4.12, v1.2.2 |
+| DS6-2 | major | **Accepted, extended** (confirmed in code; filed as B24).<br>• The rule is frozen in both apps: the move patches only fully stored items; no writer removes unmoved inline data; `hw.tasks` is read-only for that load while any remains, with a notice and Export; the export passes the data through.<br>• Changed: the move is atomic per item, and records written for an item whose move failed are deleted at once, so retries never pile up copies (PN6-1).<br>• Import and restore fail as a whole.<br>• Tests in v1.1.2, v1.2.3, v1.2.4 and v1.2.5.<br>• The §4.2 note on the frozen attachment shape is added. | §4.2, §4.4, §4.8, §4.12, v1.1.0, v1.1.2, v1.2.3–v1.2.5, §10 |
+| DS6-3 | minor | **Accepted, changed.**<br>• At most once per build (`mp.lastRollOff`, a new key in §4.5 and the restore "Never" row).<br>• Kind rules as recommended.<br>• Instead of re-checking `navigator.storage.estimate()`, which is coarse and unreliable in Safari, it deletes one backup at a time and retries the failed write after each, stopping at the first success.<br>• v1.2.4's wording now points to §4.9.<br>• Unit tests. | §4.5, §4.9, v1.2.4 |
+| DS6-4 | minor | **Accepted.**<br>• IndexedDB operations under `mp.tasks` have a deadline of about 10 s, after which the step fails and the lock is released.<br>• Waiting mutations show the busy state after 1 s and an error after the deadline.<br>• The marker and the seal join the re-checks inside the lock.<br>• Harness e2e and a two-tab marker test. | §4.4, §4.9, v1.2.2, v1.2.3 |
+| DS6-5 | minor | **Accepted.**<br>• `pre2` comes first and also counts as that build's `prerelease`, so the switch-over load writes one backup.<br>• A failed `pre2` lists any existing backups with Delete.<br>• Unit tests. | §4.5, §4.9, v1.2.4, switch-over |
+| DS6-6 | minor | **Accepted.**<br>• The stamp writes `{url, sha256}` precache entries.<br>• Install fetches each file with `?b=<build>` and `cache: 'reload'`, hashes it, and fails on any mismatch.<br>• `sw` e2e with a file from another build. | §2.7, v1.7.1 |
+| DS6-7 | minor | **Accepted.** An outdated tab stops deferred deletion, roll-off, cleanup, daily backups and the daily reminder sync, and never shrinks `mp.protectedFiles`. The user's own mutations stay allowed. The rule is triggered by a different build from v1.7.0, and by a waiting worker or `mp-retire` from v1.7.1. E2E in both versions. | v1.7.0, v1.7.1, v1.8.2 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P6-1 | minor | **Accepted.**<br>• `tests/helpers/paths.js` (`CLASSIC_DIR` from v1.1.0, `CLASSIC_DIRS` from v1.3.0), used by every test that reads classic's files; the switch-over moves them to `v1`.<br>• check-host takes its script and stylesheet probes from the served HTML, and probes `/v1/` from the switch-over.<br>• The grep is widened to every `page.goto` and to file reads.<br>• §4.10 no longer counts constants. | §4.10, §6, v1.1.0, v1.1.1, v1.1.3, v1.1.6, v1.3.0, switch-over |
+| P6-2 | minor | **Accepted.**<br>• The Welcome, About and What's new dialogs and their logic are built in v1.3.3, active only in real mode, with the e2e cases on `/real.html`.<br>• Welcome's preview-copy offer joins in v1.3.8 with the copy's lifecycle.<br>• The switch-over only turns them on at the root and re-runs the cases there. | §4.5, v1.3.3, v1.3.8, switch-over, §10 |
+| P6-3 | minor | **Accepted.**<br>• v1.1.5 lists `src/` as a dev-only path from the start, with a production-404 test; no v1.2 version edits a server file.<br>• v1.1.0 builds the guard option with a unit test, before v1.1.5 takes `guard.js`. | §6, v1.1.0, v1.1.5, v1.2 header, v1.2.1 |
+| P6-4 | minor | **Accepted, in part.**<br>• The manifest, the S6 images and their allowlist entries move to v1.7.0, which becomes "Update check, manifest and images".<br>• "Always open classic" offline stays in v1.7.1, since it needs the worker.<br>• §10 S2 and S6 updated. | v1.1.5, v1.7.0, v1.7.1, §10 |
+| P6-5 | minor | **Accepted, with the reload option.**<br>• The dummy worker doesn't claim, like the real one: controlled pages reload after the registration and are asserted controlled, and the uncontrolled page is opened before the registration.<br>• The frozen case asserts `'hidden'` first and is Chromium-only.<br>• The firefox and webkit runs cover the other cases and skip where there is no service worker.<br>• The precondition is repeated in v1.7.1. | v1.1.5, v1.7.1 |
+| P6-6 | minor | **Accepted** (with R6-SEC-1). The drain never waits; the pin is a follow-up after the downloads, boot-tested locally before and publicly after, with the revert in the same message. | §8 |
+| P6-7 | minor | **Accepted.** A commit that touches only `docs/progress/` and §7's checkboxes, after which `check:stamp` still passes, doesn't restart Finalize. The CP-4 sign-off line uses it before the merge. | §2.4, v2.0.0 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R6-SEC-1 | major | **Accepted** (confirmed in code, with P6-6).<br>• Both tags get `integrity` and `crossorigin="anonymous"`, as two exact lines to paste.<br>• The parent compares the sha384 of the bytes jsDelivr delivers with the cached tarballs' files; the two CDN files are listed as downloads.<br>• It boots a patched local copy before sending.<br>• After the edit it loads the public site in a throwaway headless profile: no integrity or CORS errors, `THREE` and `marked` defined, the title animation running, a task rendering. The result is logged.<br>• The original lines come in the same message, to put back at once. | §8 |
+| R6-SEC-2 | minor | **Accepted.**<br>• The retire listener is installed synchronously in `src/boot/classic.js` (`navigator.serviceWorker.onmessage`).<br>• After boot it hands over to the app's safe reload; before boot it waits up to 8 s, then reloads once under the watchdog's guard, which also rescues hidden failed-boot pages.<br>• The tombstone re-queries `matchAll` after 10 s.<br>• The fallback block gets a Reload link.<br>• `sw` e2e for a mid-load activation and a frozen failed-boot tab. | v1.1.5, v1.7.1 |
+
+Nothing was rejected in round 6.
