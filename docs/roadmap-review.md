@@ -7,8 +7,8 @@ Statuses:
 - **Rejected:** with a reason.
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
-revision 3, round 3 → revision 4, round 4 → revision 5. Revisions 3 and 4 renumbered some versions, so an older
-reference may now point elsewhere.
+revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6. Revisions 3 and 4 renumbered some
+versions, so an older reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -529,3 +529,109 @@ Both majors rest on facts about the live site, so the planner checked them on 20
 | R4-SEC-4 | minor | **Accepted.**<br>• Exec-form `CMD ["node", "server/mp-server.mjs"]`, asserted by the agreement test.<br>• check-container asserts that PID 1 is node running `mp-server.mjs`.<br>• The README asks for the shutdown line after a redeploy. | v1.1.6, v1.8.3 |
 
 Nothing was rejected in round 4.
+
+## Round 5 (2026-12-04, on revision 5)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-4 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 4 | none |
+| Data | pass | 0 | 0 | 7 | none |
+| Process | pass-with-changes | 0 | 1 | 7 | none |
+| Security | pass | 0 | 0 | 5 | none |
+
+Every round-4 finding is resolved. The lenses filed the gaps that remained in a few of those resolutions as new
+findings (DS5-1, DS5-2, DS5-5, P5-1, P5-2, P5-5, P5-7, R5-SEC-1, R5-SEC-3).
+
+### Main changes in revision 6
+
+1. **Test entry URLs are constants from the start.** `tests/helpers/urls.js` exists from v1.1.0 with `CLASSIC_URL`, and
+   a grep test forbids literal entry paths in specs. v1.3.0 runs the characterization suite at the root and at `/v1/`.
+   The switch-over moves the classic tests to `/v1/` by changing constants, retires the root run, and deletes the root
+   `js/` and `css/` together with their allowlist, Dockerfile and `.dockerignore` entries. (P5-1)
+2. **The tombstone never claims pages.** It messages only the pages the old worker controlled, and after 10 s navigates
+   only those that didn't answer and are visible. In v1.7.1 the app handles the retire message at any time and
+   reloads with no deadline, and only background saves are capped at 30 s, so an import, restore or export always
+   finishes. Tests cover a frozen tab, an uncontrolled tab and a long import. (DS5-1, R5-SEC-1)
+3. **First load and backups:**
+   - the pressure roll-off deletes only `daily` and non-newest `prerelease` backups, at most once per load, and a failed
+     `shadow` never triggers it;
+   - the first-load steps run inside the `mp.tasks` lock with re-checks, so tabs reloading together take one backup;
+   - IndexedDB opens with a 5 s timeout that counts as a failure;
+   - v2 offers "Put back" or "Export" when it can't write the `foreign` backup.
+
+   (DS5-2, DS5-3, DS5-4)
+4. **Unreadable data:**
+   - a malformed `mp.pendingDeletes` is replaced, never blocking;
+   - a malformed `mp.settings` or `mp.tiles` gets "Export raw data", then "Reset this group to defaults";
+   - Restore and Replace import stay available while `hw.tasks` is unreadable;
+   - "Export raw data" holds only the keys that failed to parse, never the reminder token.
+
+   (DS5-5, R5-SEC-2)
+5. **Owner-facing gaps:** the What's new dialog is built and tested in the switch-over, and the F3 toolbar ⋯ menu is
+   complete (Search, Filter, Sort, Settings, Export, Show date created, Select items, Send feedback). (RT5-1, RT5-2)
+6. **Process:**
+   - B8 moves to v1.1.3;
+   - `npm run stamp -- <X.0.0> --release` for the rc cut;
+   - `src/` is dev-only until v1.3.1;
+   - v1.4.3 is ★;
+   - v1.9.0 makes no request;
+   - vendor sources are saved at the hand-off;
+   - v1.1.5 owns the files its tombstone test needs.
+
+   (P5-2 to P5-8, DS5-7)
+7. **Closing v2.0.0 and Cloudflare:**
+   - the rc gets a last Finalize and, if a CP-4 fix shipped, the owner's sign-off before it merges and is tagged;
+   - the traceability rule exempts rows no test can cover;
+   - Cloudflare changes are Cache Rules scoped to `todo.polimorph.dev`;
+   - CP-4 checks the feedback alert and Folio's retention settings;
+   - an optional SRI pin for the old site.
+
+   (RT5-3, RT5-4, R5-SEC-3, R5-SEC-4)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT5-1 | minor | **Accepted.**<br>• The switch-over builds the What's new dialog: the notes of every minor in (`mp.lastSeenVersion`, current], newest first, once. Never for a first-time visitor, never on the same load as Welcome, never after a rollback.<br>• Three e2e cases as recommended.<br>• v1.3.3's About tab gets "What's new in <version>".<br>• §10 O17–O20 updated. | v1.3.3, switch-over, §10 |
+| RT5-2 | minor | **Accepted** (checked against the mockup's toolbar menu).<br>• v1.3.6: the toolbar ⋯ as in F3 (Search, Filter and Sort under "Where did these go?", and Settings), with an e2e test for every item.<br>• v1.3.8: Export all tasks (Ctrl+S).<br>• v1.4.1: Show date created.<br>• v1.4.3: Select items.<br>• v1.9.0: Send feedback in the footer, the About tab and the toolbar ⋯, with e2e. | v1.3.6, v1.3.8, v1.4.1, v1.4.3, v1.9.0, §10 |
+| RT5-3 | minor | **Accepted, all three parts.**<br>• (1) Each traceability row records its e2e test, or the checkpoint item for feel, deploy and real-data rows; out-of-scope and done rows are exempt.<br>• (2) After the last CP-4 fix, the rc gets a Finalize (`npm test`, `check:stamp`, `test:matrix`); if any CP-4 fix shipped, the owner deploys and signs off that commit; then the `--no-ff` merge and the tag on the merge commit.<br>• (3) §2.1 names the fix branches `v2.0.0-fix-r<N>-<dimension>` and `v2.0.0-fix-cp4-<slug>`. | §2.1, v2.0.0, §8 CP-4 |
+| RT5-4 | minor | **Accepted.** Every Cloudflare change is a Cache Rule scoped to `todo.polimorph.dev`: the bypass rule, and Browser TTL "Respect origin" created at the cutover. The zone-wide Browser Cache TTL is never changed, and a Cloudflare drain rule is scoped the same way. (The security lens notes that Folio sends its own `no-cache`, so it wouldn't have been affected; scoping costs nothing and keeps the zone untouched.) | v1.1.6, §8 hand-off, CP-1 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS5-1 | minor | **Accepted** (with R5-SEC-1).<br>• No `clients.claim()`: the old worker's controlled pages become the tombstone's clients by themselves, and pages it never controlled are never touched (tested with an uncontrolled page holding an open dialog).<br>• Only background saves are capped at 30 s; an import, restore or export holds the reload; the tombstone path has no deadline.<br>• The tombstone test runs in firefox and webkit when installed; otherwise the WebKit reply is an accepted risk in D23. | v1.1.5, v1.7.1, §2.9, D23 |
+| DS5-2 | minor | **Accepted.**<br>• The pressure roll-off deletes only `daily` (oldest first) and non-newest `prerelease`, never `pre2`, `foreign`, `preimport` or `prerestore`, at most once per load.<br>• A failed `shadow` never triggers it.<br>• The switch-over's line now says only `pre2` makes the app read-only.<br>• v1.2.4 unit test: 20 failing `shadow` writes leave the `foreign` backup and the last 30 days of prereleases. | §4.9, v1.2.4, switch-over |
+| DS5-3 | minor | **Accepted.**<br>• The first-load steps (backups, migration, `hw.schema`, `mp.lastBackupBuild`, `mp.lastBackupVersion`) run in the `mp.tasks` Web Lock, with every condition re-checked inside it; the 20-minute `daily` check too.<br>• Harness e2e: three tabs loading a new build take one `prerelease`, at most one `pre2`, and migrate once. | §4.9, v1.2.4 |
+| DS5-4 | minor | **Accepted.**<br>• IndexedDB opens with a timeout of about 5 s that counts as a failure, in classic and v2; file-free edits keep working.<br>• Classic's load finishes once `hw.tasks` is read (or its inline dataURLs are moved).<br>• If v2 can't write the `foreign` backup it offers "Put back the tasks shown here" or "Export them", never a silent adopt.<br>• v1.7.1's boot signal fires when `main.js` has evaluated and the shell is mounted.<br>• v1.1.2's and v1.2.3's tests: after the timeout a title edit saves, and file actions explain. | §4.4, v1.1.2, v1.2.3, v1.7.1 |
+| DS5-5 | minor | **Accepted.**<br>• A malformed `mp.pendingDeletes` is logged and replaced by an array of only the new entries, never blocking (classic in v1.1.3, after the P5-4 split; v2 in v1.2.3).<br>• The refuse rule stays for `hw.tasks`, the themes key, `mp.settings` and `mp.tiles`; for the last three v2 offers "Export raw data", then "Reset this group to defaults" after a `prerestore` backup (UI in v1.3.8).<br>• Added: Restore and Replace import stay available while `hw.tasks` is unreadable, as a way out.<br>• Unit and e2e tests as recommended. | §4.4, §4.12, v1.1.3, v1.2.3, v1.3.8 |
+| DS5-6 | minor | **Accepted.**<br>• Fixture "a classic 1.1 export of v2 data".<br>• v1.2.5 tests: Merge by `updatedAt` (local newer, imported newer, equal), and Replace keeps every field.<br>• §4.13: the export's `version` never changes how item fields are read. | §4.13, §6, v1.2.5 |
+| DS5-7 | minor | **Accepted, changed** (with P5-2). Instead of "a higher version is always written", which would break the rule that server-only versions don't bump, the rc cut uses `npm run stamp -- 2.0.0 --release`, allowed only for `X.0.0`. | §2.7, v2.0.0 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P5-1 | major | **Accepted.**<br>• v1.1.0 creates `tests/helpers/urls.js` with `CLASSIC_URL = '/'`; v1.3.0 adds `V1_URL` and `CHARACTERIZATION_URLS`; v1.3.1 adds `PREVIEW_URL` and `REAL_URL`.<br>• A unit grep test: no spec passes a literal `'/'`, `'/v1/'`, `'/next.html'` or `'/real.html'` to `page.goto` or a new page.<br>• The switch-over sets `CLASSIC_URL = '/v1/'`, `REAL_URL = '/'` and `CHARACTERIZATION_URLS = [V1_URL]`: the root run retires, and every classic coexistence test keeps running against `/v1/`.<br>• The root `js/` and `css/` are deleted, and leave the allowlist, Dockerfile and `.dockerignore` in the same commit, with a 404 test. | §4.10, §6, v1.1.0, v1.3.0, v1.3.1, switch-over |
+| P5-2 | minor | **Accepted** (the flag).<br>• `npm run stamp -- <X.0.0> --release`, allowed only for `X.0.0`, with unit cases (accepted for 2.0.0, refused for 1.9.2).<br>• v2.0.0 fix branches pass `2.0.0`.<br>• §2.5's resume query leaves `v2.0.0-fix-*` out and lists them with `--no-merged v2.0.0-rc`. | §2.5, §2.7, v2.0.0 |
+| P5-3 | minor | **Accepted.** `src/` is served only with `--dev` from v1.2.1 (with a test that production answers 404), and v1.3.1 adds it to production with `next.html`, `styles/` and `version.json`. No v1.2 version touches a deploy file. | v1.1.5, v1.2 header, v1.2.1, v1.3.1 |
+| P5-4 | minor | **Accepted.** Split without renumbering: B8 and its file-lifetime pieces move to v1.1.3, renamed "Classic files and untrusted content" and still ★, with their e2e cases. v1.1.2 keeps the multi-tab work for tasks and themes, the seal, B23, B22, unreadable data, stamps, B13, B10 part 1 and B20. §4.6, §4.8 and §10 updated. | v1.1.2, v1.1.3, §4.6, §4.8, §10 |
+| P5-5 | minor | **Accepted** (the first option). v1.4.3 is ★, with bulk Undo made of inverse patches and two real-mode e2e cases: bulk Delete plus Undo while a `/v1/` tab edits a selected item, and the deleted items' files surviving 24 hours. | v1.4.3 |
+| P5-6 | minor | **Accepted.** v1.9.0 offers only Copy and Download, with no Send button and no request (e2e asserts it); its wording describes only that. v1.9.1 adds Send, and the Feedback line of the privacy promise arrives with it. | §5, v1.9.0, v1.9.1 |
+| P5-7 | minor | **Accepted.** At the hand-off the parent saves the `npm view <pkg>@<ver> dist` output of the four packages and the Google Fonts CSS (fetched with a current Chrome User-Agent) into the dev-only `tests/fixtures/vendor-sources/`, committed with v1.1.1's brief. The implementer extracts with `npm pack <spec> --offline` and makes no network calls. | §2.4, v1.1.1, §8 |
+| P5-8 | minor | **Accepted.** v1.1.5 owns `playwright.config.js`, `tests/harness/sw-*`, `tests/e2e/sw/` and `tests/helpers/guard.js` until it merges. Parallel versions declare their guard allowances in their own specs through a guard option, so they never edit `guard.js`. | v1.1.5, §6 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R5-SEC-1 | minor | **Accepted** (with DS5-1).<br>• After 10 s the tombstone navigates only clients that didn't answer and whose `visibilityState` is `'visible'`.<br>• The v1.7.1 app handles `mp-retire` at any time, also when a frozen tab resumes.<br>• Tests: a page frozen through CDP isn't navigated and gets the message on resume (v1.1.5); the same with an open dialog in v1.7.1's real-rollback e2e.<br>• §2.9 and D23 say "only visible pages that don't answer". | v1.1.5, v1.7.1, §2.9, D23 |
+| R5-SEC-2 | minor | **Accepted.** "Export raw data" writes only the raw strings of the keys that failed to parse, labelled by key, never any other key or `mp.reminders*`, in classic (v1.1.2, frozen) and v2 (v1.2.3). Tests in v1.1.2 and v1.2.3, and v1.8.2's secrets test checks both apps' raw exports with the token seeded. | §4.4, v1.1.2, v1.2.3, v1.8.2 |
+| R5-SEC-3 | minor | **Accepted.**<br>• The fallback hard-codes its retention (365 and 30 days) and the kind-only alert, with no environment override, and unit-tests both.<br>• On Folio's side, the per-app rule pins retention for `mp` reports, or Folio logs its effective values.<br>• CP-4: a `CANARY` report whose alert must show only its kind, and the owner confirms `KEEP_DAYS` and `KEEP_DONE_DAYS` (agents never read `.env`).<br>• The v2.0.0 security dimension checks the wording against the code in both repos. | v1.9.1, v2.0.0, §8 CP-4 |
+| R5-SEC-4 | minor | **Accepted, as an optional request.** The hand-off asks the owner to pin `marked@15.0.12` (and add SRI to `three@0.149.0`) on the Oracle copy, with hashes the parent computes from the cached tarballs. If declined, the interim risk is recorded as accepted in the checkpoint log. No test changes, since the `live1.0` copy already uses the same vendored versions. | §8 hand-off |
+| R5-SEC-5 | minor | **Accepted, changed.** The query string is split off at the first literal `?` of the raw request target, before any decoding, in v1.1.0's dev server and v1.1.5. Not with `new URL()`, as recommended, because it would resolve dot-segments (including `%2e%2e`) before the resolver can reject them. The four recommended server tests are added. | v1.1.0, v1.1.1, v1.1.5 |
+
+Nothing was rejected in round 5.
