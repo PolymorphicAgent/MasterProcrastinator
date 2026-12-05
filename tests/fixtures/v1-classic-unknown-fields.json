@@ -53,14 +53,15 @@
       },
       {
         "id": "t_unknown02",
-        "title": "Attachment with an id only",
+        "title": "Attachment without a type",
         "due": "",
         "description": "",
         "color": "#10b981",
         "iconId": null,
         "attachments": [
           {
-            "id": "f_known_att"
+            "id": "f_known_att",
+            "name": "a.txt"
           }
         ],
         "completed": true,
