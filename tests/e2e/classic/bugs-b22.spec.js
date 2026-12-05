@@ -29,7 +29,7 @@ const storedIds = async (page) => JSON.parse((await readLocal(page, ['hw.tasks']
 async function dragBefore(page, from, onto) {
   const handle = page.locator('#todoList .todo-item', { hasText: from }).locator('.drag-handle');
   const target = page.locator('#todoList .todo-item', { hasText: onto });
-  await handle.dragTo(target, { targetPosition: { x: 40, y: 4 } });
+  await handle.dragTo(target, { force: true, targetPosition: { x: 40, y: 4 } }); // force: a fix may disable the drag through CSS; the test measures storage after the attempt
 }
 
 /** The ids in `order` that are in `subset`, in that order. */
