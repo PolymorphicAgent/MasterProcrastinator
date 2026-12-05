@@ -1,7 +1,14 @@
 // The grep test (roadmap §6). Over every JavaScript file under tests/:
 //   1. every `.goto(` and `window.open(` URL is a urls.js constant (optionally with a query or hash added by a helper),
 //      or starts with /__dev/ or /tests/harness/;
-//   2. no test reads index.html, js/ or css/ from disk except through paths.js (classicPath / CLASSIC_DIR).
+//   2. no test reads index.html, js/ or css/ from disk except through paths.js (classicPath / CLASSIC_DIR). Caught: a read
+//      function called with such a literal (also under an alias: `import { readFileSync as rd }`, `const rd =
+//      fs.readFileSync`), a path built with path.join / path.resolve from a root constant and such literals (even when
+//      the read is on a later line), a shell read (`execSync('type index.html')`);
+//   3. the URL of `.request.get(...)` (and post, put, ...), `location = ...`, `location.href = ...` and
+//      `location.assign/replace(...)` follows rule 1, like .goto( does.
+// A deliberate exception carries a line comment `// paths-ok: <reason>` on its line or the line before.
+// Server tests that request URLs over HTTP are out of scope (they follow urls.js / paths.js by their own rule, R14).
 // The scanner is checked on in-memory sources (a planted page.goto('/'), a planted readFileSync('index.html')), so it
 // can't silently pass everything.
 
@@ -82,6 +89,8 @@ function urlProblem(first) {
   return OK_EXPRESSION.test(a) ? null : `an expression (${a}) that doesn't start with a urls.js constant`;
 }
 
+const SHELL_FUNCTIONS = ['execSync', 'exec', 'execFileSync', 'execFile', 'spawnSync', 'spawn'];
+const REQUEST_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'fetch'];
 const CLASSIC_FILE_LITERAL = /(^|[\\/])(index\.html|js|css)([\\/].*)?$/;
 
 function literals(text) {
@@ -92,24 +101,88 @@ function literals(text) {
   return out;
 }
 
+/** Names a read function is bound to: import { readFileSync as rd }, { readFile: rd } = fs.promises, const rd = fs.readFileSync, promisify(fs.readFile). */
+function readAliases(clean) {
+  const names = READ_FUNCTIONS.join('|');
+  const found = new Set();
+  const patterns = [
+    new RegExp(`\\b(?:${names})\\s+as\\s+([A-Za-z_$][\\w$]*)`, 'g'),
+    new RegExp(`\\b(?:${names})\\s*:\\s*([A-Za-z_$][\\w$]*)`, 'g'),
+    new RegExp(`(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:await\\s+)?(?:[\\w$]+\\.)*(?:${names})\\b(?!\\s*\\()`, 'g'),
+    new RegExp(`([A-Za-z_$][\\w$]*)\\s*=\\s*(?:[\\w$]+\\.)*promisify\\s*\\(\\s*(?:[\\w$]+\\.)*(?:${names})\\b`, 'g'),
+  ];
+  for (const re of patterns) for (const m of clean.matchAll(re)) if (!READ_FUNCTIONS.includes(m[1])) found.add(m[1]);
+  return [...found];
+}
+
+// A root constant in a path.join / path.resolve: the repository, not a throwaway folder (static.test.js builds its own site).
+const ROOT_IDENTIFIER = /(?<![\w$])(?:REPO_ROOT|ROOT|REPO|__dirname|__filename)\b|process\.cwd\s*\(|import\.meta/;
+const PATHS_OK = /\/\/\s*paths-ok:\s*\S/;
+const BUILT_BY_PATHS = /\bclassicPath\s*\(|\bCLASSIC_DIRS?\b/;
+const WINDOW_LIKE = '(?:(?:window|document|globalThis|self|top|parent)\\.)?';
+
 /** Problems in one source file: [{ line, message }]. */
 export function scanSource(src) {
   const clean = stripCommentLines(src);
+  const original = src.split(/\r?\n/);
   const problems = [];
   const lineOf = (index) => clean.slice(0, index).split('\n').length;
+  const add = (index, message) => {
+    const line = lineOf(index);
+    if (PATHS_OK.test(original[line - 1] ?? '') || PATHS_OK.test(original[line - 2] ?? '')) return;
+    problems.push({ line, message });
+  };
+  const urlCall = (re) => {
+    for (const m of clean.matchAll(re)) {
+      const { first } = callArguments(clean, m.index + m[0].length - 1);
+      const p = urlProblem(first);
+      if (p) add(m.index, `${m[0].trim()} with ${p}`);
+    }
+  };
 
-  for (const m of clean.matchAll(/(?:\.goto|window\.open)\s*\(/g)) {
-    const { first } = callArguments(clean, m.index + m[0].length - 1);
-    const p = urlProblem(first);
-    if (p) problems.push({ line: lineOf(m.index), message: `${m[0].trim()} with ${p}` });
+  urlCall(/(?:\.goto|window\.open)\s*\(/g);
+  urlCall(new RegExp(`\\.request\\.(?:${REQUEST_METHODS.join('|')})\\s*\\(`, 'g'));
+  urlCall(new RegExp(`(?<![\\w$.])${WINDOW_LIKE}location\\.(?:assign|replace)\\s*\\(`, 'g'));
+
+  for (const m of clean.matchAll(new RegExp(`(?<![\\w$.])${WINDOW_LIKE}location(?:\\.href)?\\s*=(?![=>])\\s*`, 'g'))) {
+    if (/(?:const|let|var)\s+$/.test(clean.slice(0, m.index))) continue; // a variable that happens to be named location
+    const rest = clean.slice(m.index + m[0].length);
+    const p = urlProblem(rest.slice(0, rest.search(/;|\n|$/)));
+    if (p) add(m.index, `a location assignment with ${p}`);
   }
 
-  const reads = new RegExp(`\\b(?:${READ_FUNCTIONS.join('|')})\\s*\\(`, 'g');
-  for (const m of clean.matchAll(reads)) {
+  const readLines = new Set();
+  const readNames = [...READ_FUNCTIONS, ...readAliases(clean)].map((n) => n.replaceAll('$', '\\$'));
+  for (const m of clean.matchAll(new RegExp(`(?<![\\w$])(?:${readNames.join('|')})\\s*\\(`, 'g'))) {
     const { args } = callArguments(clean, m.index + m[0].length - 1);
-    if (/\bclassicPath\s*\(|\bCLASSIC_DIRS?\b/.test(args)) continue;
+    if (BUILT_BY_PATHS.test(args)) continue;
     const bad = literals(args).find((l) => CLASSIC_FILE_LITERAL.test(l));
-    if (bad) problems.push({ line: lineOf(m.index), message: `${m[0].trim()} reads "${bad}" from disk; build the path with classicPath() from paths.js` });
+    if (bad) {
+      readLines.add(lineOf(m.index));
+      add(m.index, `${m[0].trim()} reads "${bad}" from disk; build the path with classicPath() from paths.js`);
+    }
+  }
+
+  // A path built first and read later: the literals sit in a join / resolve of a root constant, or in new URL(.., import.meta.url).
+  for (const m of clean.matchAll(/(?<![\w$])(?:path\.(?:posix\.|win32\.)?)?(?:join|resolve)\s*\(/g)) {
+    const { args } = callArguments(clean, m.index + m[0].length - 1);
+    if (BUILT_BY_PATHS.test(args) || !ROOT_IDENTIFIER.test(args) || readLines.has(lineOf(m.index))) continue;
+    if (/\bassert\w*[.(][^\n]*$/.test(clean.slice(0, m.index))) continue; // an expected path in an assertion is not a read
+    const bad = literals(args).find((l) => CLASSIC_FILE_LITERAL.test(l));
+    if (bad) add(m.index, `${m[0].trim()} builds a path to "${bad}" from a root constant; use classicPath() from paths.js`);
+  }
+  for (const m of clean.matchAll(/new\s+URL\s*\(/g)) {
+    const { args } = callArguments(clean, m.index + m[0].length - 1);
+    if (!/import\.meta\.url/.test(args) || BUILT_BY_PATHS.test(args) || readLines.has(lineOf(m.index))) continue;
+    const bad = literals(args).find((l) => CLASSIC_FILE_LITERAL.test(l));
+    if (bad) add(m.index, `new URL(...) builds a path to "${bad}" from import.meta.url; use classicPath() from paths.js`);
+  }
+
+  for (const m of clean.matchAll(new RegExp(`(?<![\\w$])(?:${SHELL_FUNCTIONS.join('|')})\\s*\\(`, 'g'))) {
+    const { args } = callArguments(clean, m.index + m[0].length - 1);
+    if (BUILT_BY_PATHS.test(args)) continue;
+    const bad = literals(args).find((l) => /(^|[\s\\/"'=])(index\.html|(js|css)[\\/])/.test(l));
+    if (bad) add(m.index, `${m[0].trim()} runs a command that reads "${bad}" from disk; use classicPath() from paths.js`);
   }
   return problems;
 }
@@ -166,6 +239,30 @@ describe('the scanner itself (planted sources)', () => {
     ["await fs.promises.readFile('js/app.js', 'utf8')", /reads "js\/app\.js"/],
     ["readdirSync(path.join(REPO_ROOT, 'css'))", /reads "css"/],
     ["existsSync('./index.html')", /reads "\.\/index\.html"/],
+    // a path built from a root constant and read on a later line
+    ["const f = path.join(ROOT, 'js', 'app.js');\nreadFileSync(f, 'utf8');", /builds a path to "js"/],
+    ["const f = path.resolve(REPO_ROOT, 'index.html');\nconst t = await fs.promises.readFile(f);", /builds a path to "index\.html"/],
+    ["const f = join(__dirname, '..', 'css', 'styles.css');", /builds a path to "css"/],
+    ["const u = new URL('../../js/app.js', import.meta.url);\nreadFileSync(u);", /builds a path to "\.\.\/\.\.\/js\/app\.js"/],
+    // aliased reads
+    ["import { readFileSync as rd } from 'node:fs';\nrd('index.html');", /rd\( reads "index\.html"/],
+    ["const rd = fs.readFileSync;\nrd('js/app.js');", /rd\( reads "js\/app\.js"/],
+    ["const { readFileSync: slurp } = require('node:fs');\nslurp('css/styles.css');", /slurp\( reads "css\/styles\.css"/],
+    ["const readP = promisify(fs.readFile);\nawait readP('./index.html');", /readP\( reads/],
+    ["const { readFile: rf } = fs.promises;\nawait rf('js/app.js');", /rf\( reads/],
+    // shell reads
+    ["execSync('type index.html');", /runs a command that reads "type index\.html"/],
+    ["execFileSync('cat', ['js/app.js']);", /reads "js\/app\.js"/],
+    ["spawnSync('powershell', ['-c', 'Get-Content css\\\\styles.css']);", /reads/],
+    // request and location URLs
+    ["await page.request.get('/');", /literal URL/],
+    ["await context.request.post('/api', { data: 1 });", /literal URL/],
+    ["await page.request.fetch(url);", /expression/],
+    ["await page.evaluate(() => { location.href = '/'; });", /location assignment with a literal URL/],
+    ["await page.evaluate(() => { window.location = '/x'; });", /location assignment/],
+    ['await page.evaluate(() => (location.href = `/${x}`));', /location assignment with a template URL/],
+    ["await page.evaluate(() => location.assign('/'));", /location\.assign\( with a literal URL/],
+    ["await page.evaluate(() => { window.location.replace('/'); });", /location\.replace\( with a literal URL/],
   ];
   for (const [src, expected] of bad) {
     test(`flags: ${src}`, () => {
@@ -195,12 +292,46 @@ describe('the scanner itself (planted sources)', () => {
     "// await page.goto('/');\n// readFileSync('index.html')",
     "/* await page.goto('/');\n   readFileSync('index.html') */",
     'await context.newPage();',
+    // the same shapes, done right
+    "const f = path.join(ROOT, 'package.json');\nreadFileSync(f);",
+    "const f = classicPath('js', 'app.js');\nreadFileSync(f);",
+    "const f = path.join(CLASSIC_DIR, 'js', 'app.js');",
+    "const f = path.join(root, 'js', 'app.js');", // a throwaway folder, not a root constant
+    "const u = new URL('./fixtures/v1.json', import.meta.url);",
+    "import { readFileSync as rd } from 'node:fs';\nrd(classicPath('index.html'));",
+    "import { readFileSync as rd } from 'node:fs';\nrd('package.json');",
+    "const rd = fs.readFileSync;\nrd(classicPath('js', 'app.js'));",
+    "const rd = fs.readFileSync(path.join(root, 'x'));\nfoo('index.html');",
+    "execSync('git rev-parse HEAD');",
+    "execFileSync('node', ['-e', 'console.log(1)']);",
+    'await page.request.get(CLASSIC_URL);',
+    "await page.request.get('/__dev/ref/live1.0/');",
+    'await page.request.post(`${CLASSIC_URL}x`);',
+    'await page.evaluate(() => { location.href = CLASSIC_URL; });',
+    'await page.evaluate(() => { location.reload(); });',
+    "if (location.href === '/') {}",
+    "const location = '/x';",
+    "assert.equal(r.headers.location, '/x');",
+    "res.headers.location = '/x';",
+    'await page.evaluate(() => location.assign(CLASSIC_URL));',
+    "assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'index.html'));", // an expected value, not a read
+    // a deliberate exception, with its reason
+    "await page.goto('/'); // paths-ok: the seed page is answered by a route",
+    "// paths-ok: the throwaway folder is not classic\nreadFileSync('index.html');",
+    "const f = path.join(ROOT, 'js', 'app.js'); // paths-ok: the test of the scanner",
   ];
   for (const src of good) {
     test(`passes: ${src.split('\n')[0]}`, () => {
       assert.deepEqual(scanSource(src), []);
     });
   }
+
+  test('a paths-ok comment needs a reason, and only covers its own line and the next', () => {
+    assert.equal(scanSource("await page.goto('/'); // paths-ok:").length, 1);
+    assert.equal(scanSource("await page.goto('/'); // paths-ok:   ").length, 1);
+    assert.equal(scanSource("// paths-ok: reason\n\nawait page.goto('/');").length, 1);
+    assert.equal(scanSource("await page.goto('/'); // paths-ok: reason\n\nawait page.goto('/');").length, 1);
+  });
 
   test('reports the line of the problem', () => {
     const problems = scanSource("const a = 1;\n\nawait page.goto('/');\n");
