@@ -170,3 +170,25 @@ export async function exportJson(page) {
   const text = Buffer.concat(chunks).toString('utf8');
   return { name: download.suggestedFilename(), text, json: JSON.parse(text) };
 }
+
+/** The `type` of the Blob inside each file record (a record's own `type` field can differ), as { id: blobType }. */
+export async function blobTypes(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('masterProcrastinator', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction('files').objectStore('files').getAll();
+          all.onsuccess = () => {
+            open.result.close();
+            resolve(Object.fromEntries(all.result.map((r) => [r.id, r.blob.type])));
+          };
+          all.onerror = () => reject(all.error);
+        };
+      }),
+  );
+}
+
+/** classic's in-memory task list (`state.tasks`), as plain JSON. */
+export const memoryTasks = (page) => page.evaluate(() => JSON.parse(JSON.stringify(state.tasks)));
