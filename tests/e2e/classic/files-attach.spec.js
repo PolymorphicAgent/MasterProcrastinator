@@ -1,0 +1,384 @@
+// Characterization of classic's icons and attachments (v1.1.0): add, show, open (download), remove, replace, and what the
+// storage looks like (hw.tasks holds { id, name, type } references, the bytes live in IndexedDB `files`).
+//
+// Steered around on purpose, because other parts own them: removal inside the edit dialog and what Cancel does to it (B9),
+// orphaned blobs after a replaced icon, an overwriting import or "Clear" (B8), and opening HTML/SVG files (B21).
+
+import crypto from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { readFiles } from '../../helpers/seed.js';
+import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
+
+guard();
+
+const ICON_RED = { name: 'red.png', mimeType: 'image/png', buffer: png(8, 8, [220, 38, 38]) };
+const ICON_GREEN = { name: 'green.png', mimeType: 'image/png', buffer: png(10, 10, [22, 163, 74]) };
+const NOTES = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('remember the chain rule\n') };
+const BLUE = { name: 'blue.png', mimeType: 'image/png', buffer: png(12, 6, [37, 99, 235]) };
+const BIN = { name: 'data.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2, 253, 254, 255]) };
+const FILE_ID = /^f_[a-z0-9]{1,8}$/;
+
+const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const b64 = (buf) => Buffer.from(buf).toString('base64');
+
+test.describe('adding', () => {
+  test('a task with an icon and attachments: card, storage and reload', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'With files', icon: ICON_RED, files: [NOTES, BLUE, BIN] });
+
+    const c = card(page, 'With files');
+    // The icon: a blob URL, the real image, alt text is the file name.
+    const icon = c.locator('.icon');
+    await expect(icon).toHaveAttribute('src', /^blob:/);
+    await expect(icon).toHaveAttribute('alt', 'red.png');
+    expect(await icon.evaluate((i) => [i.naturalWidth, i.naturalHeight])).toEqual([8, 8]);
+
+    // Three pills in the order the files were chosen; each has the file name as its label, title and download name.
+    const pills = c.locator('.attachment-pill');
+    await expect(pills).toHaveCount(3);
+    await expect(pills.locator('span')).toHaveText(['notes.txt', 'blue.png', 'data.bin']);
+    for (const [i, name] of ['notes.txt', 'blue.png', 'data.bin'].entries()) {
+      await expect(pills.nth(i)).toHaveAttribute('title', name);
+      await expect(pills.nth(i)).toHaveAttribute('download', name);
+      await expect(pills.nth(i)).toHaveAttribute('href', /^blob:/);
+    }
+    // An image attachment is its own thumbnail; the others get the purple placeholder (a data: SVG).
+    await expect(pills.nth(1).locator('img')).toHaveAttribute('src', /^blob:/);
+    await expect(pills.nth(0).locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml/);
+    await expect(pills.nth(2).locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml/);
+
+    // hw.tasks: references only, no bytes.
+    const [t] = await storedTasks(page);
+    expect(t).toMatchObject({ title: 'With files', due: '', description: '', color: '#6d28d9', completed: false });
+    expect(t.iconId).toMatch(FILE_ID);
+    expect(t.attachments).toEqual([
+      { id: expect.stringMatching(FILE_ID), name: 'notes.txt', type: 'text/plain' },
+      { id: expect.stringMatching(FILE_ID), name: 'blue.png', type: 'image/png' },
+      { id: expect.stringMatching(FILE_ID), name: 'data.bin', type: 'application/octet-stream' },
+    ]);
+    expect(new Set([t.iconId, ...t.attachments.map((a) => a.id)]).size).toBe(4);
+    expect(JSON.stringify(t)).not.toContain('dataURL');
+    expect(Object.keys(t).sort()).toEqual(['attachments', 'color', 'completed', 'createdAt', 'description', 'due', 'iconId', 'id', 'title']);
+
+    // IndexedDB: one record per file with the exact bytes, the name and the type.
+    const files = await storedFiles(page);
+    expect(files).toHaveLength(4);
+    const byId = Object.fromEntries(files.map((f) => [f.id, f]));
+    expect(byId[t.iconId]).toMatchObject({ name: 'red.png', type: 'image/png', base64: b64(ICON_RED.buffer) });
+    expect(byId[t.attachments[0].id]).toMatchObject({ name: 'notes.txt', type: 'text/plain', base64: b64(NOTES.buffer) });
+    expect(byId[t.attachments[1].id]).toMatchObject({ name: 'blue.png', type: 'image/png', base64: b64(BLUE.buffer) });
+    expect(byId[t.attachments[2].id]).toMatchObject({ name: 'data.bin', type: 'application/octet-stream', base64: b64(BIN.buffer) });
+
+    // A reload renders the same thing from storage.
+    await page.reload();
+    const c2 = card(page, 'With files');
+    await expect(c2.locator('.icon')).toHaveAttribute('src', /^blob:/);
+    expect(await c2.locator('.icon').evaluate((i) => i.naturalWidth)).toBe(8);
+    await expect(c2.locator('.attachment-pill span')).toHaveText(['notes.txt', 'blue.png', 'data.bin']);
+    await expect(c2.locator('.attachment-pill').first()).toHaveAttribute('href', /^blob:/);
+    expect(await storedFiles(page)).toEqual(files);
+  });
+
+  test('a task without files shows the placeholder icon, no pills, and writes nothing to IndexedDB', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Plain' });
+    const c = card(page, 'Plain');
+    await expect(c.locator('.icon')).toHaveAttribute('src', 'img/placeholder.png');
+    await expect(c.locator('.attachment-pill')).toHaveCount(0);
+    const [t] = await storedTasks(page);
+    expect(t.iconId).toBeNull();
+    expect(t.attachments).toEqual([]);
+    expect(await readFiles(page)).toEqual([]);
+  });
+
+  test('the dialog offers images for the icon and any number of files for attachments', async ({ page }) => {
+    await boot(page);
+    await press(page, '#newItemBtn');
+    await expect(page.locator('#iconInput')).toHaveAttribute('accept', 'image/*');
+    await expect(page.locator('#iconInput')).not.toHaveAttribute('multiple', /.*/);
+    await expect(page.locator('#filesInput')).toHaveAttribute('multiple', '');
+    await expect(page.locator('#filesInput')).not.toHaveAttribute('accept', /.*/);
+  });
+
+  test('a long attachment name is shortened in the pill and kept whole in the title, the download name and storage', async ({ page }) => {
+    const name = 'a very long attachment name that does not fit in a pill.txt';
+    await boot(page);
+    await addTask(page, { title: 'Long name', files: [{ name, mimeType: 'text/plain', buffer: Buffer.from('x') }] });
+    const pill = card(page, 'Long name').locator('.attachment-pill');
+    // ensurePathLength(name, 35): the first 6 characters, "...", then the tail that makes it 35 characters long.
+    await expect(pill.locator('span')).toHaveText('a very...does not fit in a pill.txt');
+    await expect(pill).toHaveAttribute('title', name);
+    await expect(pill).toHaveAttribute('download', name);
+    expect((await storedTasks(page))[0].attachments[0].name).toBe(name);
+  });
+
+  test('a 1.5 MB binary attachment comes back byte for byte', async ({ page }) => {
+    const buffer = crypto.randomBytes(1_500_000);
+    await boot(page);
+    await addTask(page, { title: 'Big', files: [{ name: 'big.bin', mimeType: 'application/octet-stream', buffer }] });
+    const [f] = await readFiles(page);
+    expect(f).toMatchObject({ name: 'big.bin', type: 'application/octet-stream', size: 1_500_000 });
+    expect(sha(Buffer.from(f.base64, 'base64'))).toBe(sha(buffer));
+  });
+
+  test('Cancel on a new task with files chosen saves nothing and writes no file', async ({ page }) => {
+    await boot(page);
+    await press(page, '#newItemBtn');
+    await page.fill('#titleInput', 'Never saved');
+    await page.setInputFiles('#iconInput', ICON_RED);
+    await page.setInputFiles('#filesInput', [NOTES]);
+    await press(page, '#cancelItemBtn');
+    await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+    await expect(page.locator('.todo-item')).toHaveCount(0);
+    expect(await storedTasks(page)).toEqual([]);
+    expect(await readFiles(page)).toEqual([]);
+  });
+});
+
+test.describe('opening an attachment', () => {
+  test('clicking a pill downloads the file under its own name', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Download me', files: [NOTES, BIN] });
+    const pills = card(page, 'Download me').locator('.attachment-pill');
+    await expect(pills.first()).toHaveAttribute('href', /^blob:/);
+    await expect(pills.nth(1)).toHaveAttribute('href', /^blob:/);
+
+    for (const [i, file] of [NOTES, BIN].entries()) {
+      const [download] = await Promise.all([page.waitForEvent('download'), press(page, pills.nth(i))]);
+      expect(download.suggestedFilename()).toBe(file.name);
+      const chunks = [];
+      for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+      expect(Buffer.concat(chunks).equals(file.buffer)).toBe(true);
+    }
+    // The page itself stays where it was and no dialog opened.
+    await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+  });
+});
+
+test.describe('removing an attachment from the card', () => {
+  test('✕ asks first; "Cancel" keeps it, "OK" removes it and its stored file', async ({ page }) => {
+    const d = dialogs(page, [false, true]);
+    await boot(page);
+    await addTask(page, { title: 'Remove one', files: [NOTES, BIN] });
+    const before = (await storedTasks(page))[0].attachments;
+    const pills = card(page, 'Remove one').locator('.attachment-pill');
+    await expect(pills).toHaveCount(2);
+
+    // Dismissed: nothing changes.
+    await press(page, pills.first().locator('.remove-attachment-btn'));
+    await expect.poll(() => d.seen.length).toBe(1);
+    expect(d.seen[0]).toEqual({ type: 'confirm', message: 'Remove this attachment?' });
+    await expect(pills).toHaveCount(2);
+    expect((await storedTasks(page))[0].attachments).toEqual(before);
+    expect(await readFiles(page)).toHaveLength(2);
+
+    // Accepted: the pill, the reference and the stored file are gone; the other file stays.
+    await press(page, pills.first().locator('.remove-attachment-btn'));
+    await expect(pills).toHaveCount(1);
+    await expect(pills.locator('span')).toHaveText('data.bin');
+    const after = (await storedTasks(page))[0].attachments;
+    expect(after).toEqual([before[1]]);
+    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([before[1].id]);
+  });
+
+  test('removing an attachment keeps a file that a duplicate still uses, and drops it with the last use', async ({ page }) => {
+    dialogs(page); // accept everything
+    await boot(page);
+    await addTask(page, { title: 'Original', files: [NOTES] });
+    await press(page, card(page, 'Original').locator('.duplicate-btn'));
+    const copy = card(page, 'Original (copy)');
+    await expect(copy).toBeVisible();
+
+    // Duplicating copies the references, so both tasks point at the same stored file.
+    const [orig, dup] = await storedTasks(page);
+    expect(orig.title).toBe('Original');
+    expect(dup.title).toBe('Original (copy)');
+    expect(dup.attachments).toEqual(orig.attachments);
+    const fileId = orig.attachments[0].id;
+    expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]);
+
+    await press(page, card(page, 'Original').locator('.remove-attachment-btn'));
+    await expect(card(page, 'Original').locator('.attachment-pill')).toHaveCount(0);
+    await expect(copy.locator('.attachment-pill')).toHaveCount(1);
+    expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]); // the copy still needs it
+
+    await press(page, copy.locator('.remove-attachment-btn'));
+    await expect(copy.locator('.attachment-pill')).toHaveCount(0);
+    await expect.poll(async () => (await readFiles(page)).length).toBe(0);
+  });
+});
+
+test.describe('the edit dialog', () => {
+  test('previews the current icon and the attachments', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Preview me', icon: ICON_RED, files: [NOTES, BLUE] });
+    await openEdit(page, 'Preview me');
+
+    const cards = page.locator('#attachmentPreview .preview-card');
+    await expect(cards).toHaveCount(3);
+    // The icon first, captioned "Current icon", as the real image.
+    await expect(cards.nth(0).locator('div')).toHaveText('Current icon');
+    await expect(cards.nth(0).locator('img')).toHaveAttribute('src', /^blob:/);
+    // Then each attachment: images as themselves, other files as the placeholder; the caption is the (shortened) name.
+    await expect(cards.nth(1).locator('div')).toHaveText('notes.txt');
+    await expect(cards.nth(1).locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml/);
+    await expect(cards.nth(2).locator('div')).toHaveText('blue.png');
+    await expect(cards.nth(2).locator('img')).toHaveAttribute('src', /^blob:/);
+    // Each attachment card has a remove button (what removing does in this dialog is B9's business, not pinned here).
+    await expect(cards.nth(1).locator('.remove-attachment-btn')).toHaveCount(1);
+    await expect(cards.nth(2).locator('.remove-attachment-btn')).toHaveCount(1);
+    // The file inputs start empty.
+    expect(await page.locator('#iconInput').evaluate((i) => i.files.length)).toBe(0);
+    expect(await page.locator('#filesInput').evaluate((i) => i.files.length)).toBe(0);
+  });
+
+  test('saving without choosing files keeps the icon and the attachments (same stored files)', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Keep files', icon: ICON_RED, files: [NOTES] });
+    const [before] = await storedTasks(page);
+    const filesBefore = await storedFiles(page);
+
+    await openEdit(page, 'Keep files');
+    await page.fill('#titleInput', 'Keep files, renamed');
+    await saveDialog(page);
+
+    const [after] = await storedTasks(page);
+    expect(after).toMatchObject({ id: before.id, title: 'Keep files, renamed', iconId: before.iconId, attachments: before.attachments, createdAt: before.createdAt });
+    expect(await storedFiles(page)).toEqual(filesBefore);
+    const c = card(page, 'Keep files, renamed');
+    await expect(c.locator('.icon')).toHaveAttribute('src', /^blob:/);
+    await expect(c.locator('.attachment-pill span')).toHaveText('notes.txt');
+  });
+
+  test('attachments chosen while editing are added after the existing ones', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Grow', files: [NOTES] });
+    const [before] = await storedTasks(page);
+
+    await openEdit(page, 'Grow');
+    await page.setInputFiles('#filesInput', [BLUE, BIN]);
+    await saveDialog(page);
+
+    const c = card(page, 'Grow');
+    await expect(c.locator('.attachment-pill span')).toHaveText(['notes.txt', 'blue.png', 'data.bin']);
+    const [after] = await storedTasks(page);
+    expect(after.attachments.map((a) => a.name)).toEqual(['notes.txt', 'blue.png', 'data.bin']);
+    expect(after.attachments[0]).toEqual(before.attachments[0]); // the first one is the same stored file
+    expect(new Set(after.attachments.map((a) => a.id)).size).toBe(3);
+    expect(await storedFiles(page)).toHaveLength(3);
+  });
+
+  test('a new icon replaces the old one on the card and in the task', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Swap icon', icon: ICON_RED });
+    const [before] = await storedTasks(page);
+
+    await openEdit(page, 'Swap icon');
+    await page.setInputFiles('#iconInput', ICON_GREEN);
+    await saveDialog(page);
+
+    const [after] = await storedTasks(page);
+    expect(after.iconId).toMatch(FILE_ID);
+    expect(after.iconId).not.toBe(before.iconId);
+    const c = card(page, 'Swap icon');
+    await expect(c.locator('.icon')).toHaveAttribute('alt', 'green.png');
+    expect(await c.locator('.icon').evaluate((i) => [i.naturalWidth, i.naturalHeight])).toEqual([10, 10]);
+    // The new file is stored with its bytes. (What happens to the old blob is B8's business and is not pinned here.)
+    const newFile = (await storedFiles(page)).find((f) => f.id === after.iconId);
+    expect(newFile).toMatchObject({ name: 'green.png', type: 'image/png', base64: b64(ICON_GREEN.buffer) });
+  });
+
+  test('Cancel on an edit with new files chosen changes nothing', async ({ page }) => {
+    await boot(page);
+    await addTask(page, { title: 'Cancel edit', icon: ICON_RED, files: [NOTES] });
+    const tasksBefore = await storedTasks(page);
+    const filesBefore = await storedFiles(page);
+
+    await openEdit(page, 'Cancel edit');
+    await page.fill('#titleInput', 'changed but cancelled');
+    await page.setInputFiles('#iconInput', ICON_GREEN);
+    await page.setInputFiles('#filesInput', [BLUE]);
+    await press(page, '#cancelItemBtn');
+    await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+
+    expect(await storedTasks(page)).toEqual(tasksBefore);
+    expect(await storedFiles(page)).toEqual(filesBefore);
+    await expect(card(page, 'Cancel edit')).toBeVisible();
+  });
+});
+
+test.describe('deleting a task', () => {
+  test('deleting a task deletes its icon and attachments from IndexedDB', async ({ page }) => {
+    const d = dialogs(page, [false, true]);
+    await boot(page);
+    await addTask(page, { title: 'Doomed', icon: ICON_RED, files: [NOTES, BIN] });
+    await addTask(page, { title: 'Survivor', files: [BLUE] });
+    expect(await readFiles(page)).toHaveLength(4);
+
+    // Dismissed: the task and its files stay.
+    await press(page, card(page, 'Doomed').locator('.delete-btn'));
+    await expect.poll(() => d.seen.length).toBe(1);
+    expect(d.seen[0]).toEqual({ type: 'confirm', message: 'Delete this task?' });
+    await expect(card(page, 'Doomed')).toBeVisible();
+    expect(await readFiles(page)).toHaveLength(4);
+
+    // Accepted: only the survivor's file is left.
+    await press(page, card(page, 'Doomed').locator('.delete-btn'));
+    await expect(card(page, 'Doomed')).toHaveCount(0);
+    const [survivor] = await storedTasks(page);
+    expect(survivor.title).toBe('Survivor');
+    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([survivor.attachments[0].id]);
+  });
+
+  test('deleting the original keeps the files a duplicate uses; deleting the duplicate then removes them', async ({ page }) => {
+    dialogs(page);
+    await boot(page);
+    await addTask(page, { title: 'Twin', icon: ICON_RED, files: [NOTES] });
+    await press(page, card(page, 'Twin').locator('.duplicate-btn'));
+    await expect(card(page, 'Twin (copy)')).toBeVisible();
+    const [orig, dup] = await storedTasks(page);
+    expect(dup.iconId).toBe(orig.iconId);
+    expect(dup.attachments).toEqual(orig.attachments);
+    expect(await readFiles(page)).toHaveLength(2);
+
+    await press(page, card(page, 'Twin').locator('.delete-btn'));
+    await expect(card(page, 'Twin')).toHaveCount(0);
+    // Give the (not awaited) cleanup time to finish, then check that nothing was deleted.
+    await page.waitForTimeout(300);
+    expect(await readFiles(page)).toHaveLength(2);
+    const copy = card(page, 'Twin (copy)');
+    await expect(copy.locator('.icon')).toHaveAttribute('src', /^blob:/);
+    await expect(copy.locator('.attachment-pill')).toHaveAttribute('href', /^blob:/);
+
+    await press(page, copy.locator('.delete-btn'));
+    await expect(copy).toHaveCount(0);
+    await expect.poll(async () => (await readFiles(page)).length).toBe(0);
+  });
+});
+
+test.describe('references that point nowhere', () => {
+  test('an icon or attachment whose file is missing renders as an empty icon and a pill without a link', async ({ page }) => {
+    await boot(page, {
+      tasks: [task('t_gone', 'Dangling', { iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] })],
+    });
+    const c = card(page, 'Dangling');
+    // The icon keeps the empty src it gets while the blob is fetched, and is shown (display: block).
+    await expect(c.locator('.icon')).toHaveAttribute('src', '');
+    expect(await c.locator('.icon').evaluate((i) => getComputedStyle(i).display)).toBe('block');
+    // The pill is there, but without an href, because there was no blob to point it at.
+    const pill = c.locator('.attachment-pill');
+    await expect(pill.locator('span')).toHaveText('ghost.txt');
+    await expect(pill).not.toHaveAttribute('href', /.*/);
+    // The reference is not repaired or dropped on save.
+    expect((await storedTasks(page))[0]).toMatchObject({ iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] });
+  });
+
+  test('the edit dialog shows no preview card for a missing file', async ({ page }) => {
+    await boot(page, {
+      tasks: [task('t_gone', 'Dangling', { iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] })],
+    });
+    await openEdit(page, 'Dangling');
+    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
+  });
+});
