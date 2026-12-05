@@ -4,13 +4,23 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
-import { ALLOWED_HOSTS, GLOBAL_ALLOW, createGuard } from '../helpers/guard.js';
+import { ALLOWED_HOSTS, GLOBAL_ALLOW, afterEachAction, createGuard, originOf } from '../helpers/guard.js';
 
-/** Just enough of a Playwright BrowserContext: `on`, and a way to emit. */
-function fakeContext() {
+const ORIGIN = 'http://127.0.0.1:5000'; // the page's own origin in these tests
+
+/** Just enough of a Playwright BrowserContext: `on`, `pages`, and a way to emit. Pages are fakes with `on('websocket')`. */
+function fakeContext(existingPages = []) {
   const ee = new EventEmitter();
+  const pages = existingPages.map(() => new EventEmitter());
   return {
+    pages: () => pages,
     on: (event, fn) => ee.on(event, fn),
+    openPage: () => {
+      const page = new EventEmitter();
+      ee.emit('page', page);
+      return page;
+    },
+    websocket: (page, url) => page.emit('websocket', { url: () => url }),
     console: (type, text) => ee.emit('console', { type: () => type, text: () => text }),
     weberror: (name, message) => ee.emit('weberror', { error: () => ({ name, message }) }),
     request: (url) => ee.emit('request', { url: () => url }),
@@ -19,7 +29,7 @@ function fakeContext() {
 
 function run(options, feed) {
   const ctx = fakeContext();
-  const g = createGuard(options).attach(ctx);
+  const g = createGuard({ origin: ORIGIN, ...options }).attach(ctx);
   feed(ctx);
   return g;
 }
@@ -44,6 +54,34 @@ describe('the guard fails on what it should', () => {
     }
   });
 
+  test('a request to another port on the local host, or to localhost when the page is on 127.0.0.1', () => {
+    for (const url of ['http://127.0.0.1:5001/', 'http://localhost:5000/', 'https://127.0.0.1:5000/', 'http://[::1]:5000/', 'http://127.0.0.1/']) {
+      const g = run({}, (c) => c.request(url));
+      assert.throws(() => g.assertClean(), /request: /, url);
+    }
+  });
+
+  test('a guard without the page origin allows no local request at all', () => {
+    const saved = process.env.MP_PORT;
+    delete process.env.MP_PORT;
+    try {
+      const g = run({ origin: undefined }, (c) => c.request('http://127.0.0.1:5000/'));
+      assert.throws(() => g.assertClean(), /request: /);
+    } finally {
+      if (saved !== undefined) process.env.MP_PORT = saved;
+    }
+  });
+
+  test('a WebSocket to an unlisted host or another local port, on a page that exists and on one opened later', () => {
+    const ctx = fakeContext([0]);
+    const g = createGuard({ origin: ORIGIN }).attach(ctx);
+    ctx.websocket(ctx.pages()[0], 'wss://tracker.example/socket');
+    const later = ctx.openPage();
+    ctx.websocket(later, 'ws://127.0.0.1:5001/live');
+    ctx.websocket(later, 'ws://127.0.0.1:5000/own'); // the page's own origin: fine
+    assert.deepEqual(g.problems().map((p) => p.text), ['wss://tracker.example/socket', 'ws://127.0.0.1:5001/live']);
+  });
+
   test('and says everything that went wrong, not only the first problem', () => {
     const g = run({}, (c) => {
       c.console('error', 'one');
@@ -66,7 +104,7 @@ describe('the guard passes what it should', () => {
     g.assertClean();
   });
 
-  test('requests to classic CDN hosts and to the local server', () => {
+  test('requests to classic CDN hosts (https) and to the own origin', () => {
     assert.deepEqual(ALLOWED_HOSTS, ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com']);
     const g = run({}, (c) => {
       for (const url of [
@@ -74,8 +112,7 @@ describe('the guard passes what it should', () => {
         'https://fonts.googleapis.com/css2?family=Inter',
         'https://fonts.gstatic.com/s/inter/x.woff2',
         'http://127.0.0.1:5000/js/app.js',
-        'http://localhost:5000/',
-        'http://[::1]:5000/',
+        'ws://127.0.0.1:5000/live',
         'data:text/plain,hello',
         'blob:http://127.0.0.1:5000/abc',
         'about:blank',
@@ -92,6 +129,37 @@ describe('the guard passes what it should', () => {
     for (const a of GLOBAL_ALLOW) assert.ok(a.reason.length > 10);
     const g = run({}, (c) => c.console('error', '[.WebGL-0x1234] GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels'));
     g.assertClean();
+  });
+});
+
+describe('originOf', () => {
+  test('scheme, host and port, with ws and wss counted as http and https and default ports filled in', () => {
+    assert.equal(originOf('http://127.0.0.1:5000/a?b#c'), 'http://127.0.0.1:5000');
+    assert.equal(originOf('ws://127.0.0.1:5000/'), 'http://127.0.0.1:5000');
+    assert.equal(originOf('https://example.com/'), 'https://example.com:443');
+    assert.equal(originOf('wss://example.com:443/'), 'https://example.com:443');
+    assert.equal(originOf('http://example.com'), 'http://example.com:80');
+    assert.equal(originOf('data:text/plain,x'), null);
+    assert.equal(originOf('not a url'), null);
+  });
+});
+
+describe('afterEachAction: what the guard does when a test has finished (R12)', () => {
+  const passed = { status: 'passed', expectedStatus: 'passed' };
+  test('no problem, or a skipped test: nothing', () => {
+    assert.equal(afterEachAction(passed, 0), 'pass');
+    assert.equal(afterEachAction({ status: 'skipped', expectedStatus: 'passed' }, 3), 'pass');
+  });
+  test('problems in a normal test throw, whatever the status of the body', () => {
+    assert.equal(afterEachAction(passed, 1), 'throw');
+    assert.equal(afterEachAction({ status: 'failed', expectedStatus: 'passed' }, 1), 'throw');
+    assert.equal(afterEachAction({ status: 'timedOut', expectedStatus: 'passed' }, 1), 'throw');
+  });
+  test('a test.fail() whose body passed warns, so Playwright reports the unexpected pass', () => {
+    assert.equal(afterEachAction({ status: 'passed', expectedStatus: 'failed' }, 2), 'warn');
+  });
+  test('a test.fail() whose body failed on its own assertion still throws (the guard problem is not hidden)', () => {
+    assert.equal(afterEachAction({ status: 'failed', expectedStatus: 'failed' }, 1), 'throw');
   });
 });
 
