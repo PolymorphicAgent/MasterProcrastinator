@@ -1,0 +1,7 @@
+{
+  "_comment": "B23: stored tasks that classic must not overwrite with an empty list when IndexedDB fails to open. Plain tasks, no files.",
+  "tasks": [
+    { "id": "t_b23one", "title": "Stored task one", "due": "2030-05-05", "description": "must survive", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1700000000001 },
+    { "id": "t_b23two", "title": "Stored task two", "due": "", "description": "", "color": "#0ea5e9", "iconId": null, "attachments": [], "completed": true, "createdAt": 1700000000002 }
+  ]
+}
