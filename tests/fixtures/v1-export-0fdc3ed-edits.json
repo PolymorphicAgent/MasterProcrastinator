@@ -1,0 +1,58 @@
+{
+  "_note": "Shape after commit 0fdc3ed (2025-09-15, \"Add attachment removal capabilities\"): editing a task works (Object.assign with iconId) and an attachment can be removed, so an exported item can have attachments: [] after its only file was removed, and an edited item keeps its original createdAt. Keys are the same as in fb25c75. Includes a duplicated pair (same createdAt, the copy has a new id and a \"(copy)\" title, each with its own inlined data). Hand-built from the code, not captured from a run.",
+  "version": 1,
+  "exportedAt": "2025-09-16T09:41:07.502Z",
+  "tasks": [
+    {
+      "id": "t_m3n4o5p6",
+      "title": "Lab report",
+      "due": "2025-09-20",
+      "description": "Draft, then edit",
+      "color": "#f59e0b",
+      "iconId": "f_ab12cd34",
+      "attachments": [
+        {
+          "name": "data.csv",
+          "type": "text/csv",
+          "dataURL": "data:text/csv;base64,dCx2CjAsMQoxLDQKMiw5Cg=="
+        }
+      ],
+      "completed": false,
+      "createdAt": 1757440400000,
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMQW+yFFTEMLQkAQD9AwfBN1lkAAAAASUVORK5CYII=",
+      "iconName": "green.png",
+      "iconType": "image/png"
+    },
+    {
+      "id": "t_q7r8s9t0",
+      "title": "Lab report (copy)",
+      "due": "2025-09-20",
+      "description": "Draft, then edit",
+      "color": "#f59e0b",
+      "iconId": "f_ab12cd34",
+      "attachments": [
+        {
+          "name": "data.csv",
+          "type": "text/csv",
+          "dataURL": "data:text/csv;base64,dCx2CjAsMQoxLDQKMiw5Cg=="
+        }
+      ],
+      "completed": false,
+      "createdAt": 1757440400000,
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMQW+yFFTEMLQkAQD9AwfBN1lkAAAAASUVORK5CYII=",
+      "iconName": "green.png",
+      "iconType": "image/png"
+    },
+    {
+      "id": "t_u1v2w3x4",
+      "title": "Attachment removed",
+      "due": "",
+      "description": "The only file was removed in the editor",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1757440500000
+    }
+  ]
+}

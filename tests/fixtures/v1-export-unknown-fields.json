@@ -1,0 +1,105 @@
+{
+  "_note": "Hand-made, not a historical shape: pins what classic does with fields it does not know. Items keep their unknown fields; attachments are rebuilt as { id, name, type } (an attachment with a dataURL becomes a new file, one with only an id is kept as it is, one with neither is dropped); iconDataURL, iconName and iconType are deleted on import; a missing id is generated.",
+  "version": 1,
+  "exportedAt": "2026-12-05T00:00:00.000Z",
+  "extraTopLevel": {
+    "ignored": true
+  },
+  "tasks": [
+    {
+      "id": "t_unk_extra",
+      "title": "Unknown fields are kept",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "priority": "high",
+      "tags": [
+        "a",
+        "b"
+      ],
+      "nested": {
+        "deep": [
+          1,
+          2,
+          {
+            "x": null
+          }
+        ]
+      },
+      "iconId": null,
+      "attachments": []
+    },
+    {
+      "id": "t_unk_icon_fields",
+      "title": "Icon fields without a data URL",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "iconName": "orphan-name.png",
+      "iconType": "image/png",
+      "iconId": null,
+      "attachments": []
+    },
+    {
+      "id": "t_unk_atts",
+      "title": "Attachment kinds",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "attachments": [
+        {
+          "name": "inline.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,aW5saW5lIGJvZHkK",
+          "extra": "dropped by the rebuild"
+        },
+        {
+          "id": "f_unk_ref",
+          "name": "by-id.txt",
+          "type": "text/plain",
+          "note": "kept as it is, including this extra key"
+        },
+        {
+          "name": "neither.txt",
+          "type": "text/plain"
+        },
+        {
+          "name": "no-type.png",
+          "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMQW+yFFTEMLQkAQD9AwfBN1lkAAAAASUVORK5CYII="
+        },
+        {
+          "id": "f_unk_ref2",
+          "dataURL": "data:text/plain;base64,ZGF0YVVSTCB3aW5zIG92ZXIgdGhlIGlkCg==",
+          "name": "both.txt",
+          "type": "text/plain"
+        }
+      ]
+    },
+    {
+      "title": "No id, no other fields"
+    },
+    {
+      "id": "t_unk_noatt",
+      "title": "No attachments key",
+      "color": "#6d28d9",
+      "completed": true,
+      "createdAt": 1757440000000
+    },
+    {
+      "id": "t_unk_plain",
+      "title": "Plain-text data URL",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "attachments": [
+        {
+          "name": "plain.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain,hello%20world"
+        }
+      ]
+    }
+  ]
+}

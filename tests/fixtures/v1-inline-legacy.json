@@ -1,0 +1,85 @@
+{
+  "_note": "Legacy hw.tasks with inline data, from before files lived in IndexedDB (the shape loadLocal migrates: its \"migrate iconDataURL\" and \"migrate attachments array\" blocks). Use: seed(page, { local: { ...fixture.local, noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } } }) (seed JSON-stringifies hw.tasks). Every item has inline data that classic can move: 3 icons (one without iconName/iconType) and 7 attachments (one without name and type, two with the same bytes). Nothing here fails to migrate on its own.",
+  "local": {
+    "hw.tasks": [
+      {
+        "id": "t_leg_1",
+        "title": "Legacy: icon and two files",
+        "due": "2025-09-12",
+        "description": "Inline everything",
+        "color": "#6d28d9",
+        "completed": false,
+        "createdAt": 1757440000000,
+        "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGO4o6aGFTEMLQkAF/tKAS/fz4YAAAAASUVORK5CYII=",
+        "iconName": "red.png",
+        "iconType": "image/png",
+        "attachments": [
+          {
+            "name": "notes.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,bGVnYWN5IG5vdGVzCg=="
+          },
+          {
+            "name": "blue.png",
+            "type": "image/png",
+            "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAGCAIAAAB4jOjWAAAAEUlEQVR4nGNQTX5NEDEMVUUACfloWa8bXp8AAAAASUVORK5CYII="
+          }
+        ]
+      },
+      {
+        "id": "t_leg_2",
+        "title": "Legacy: icon without name and type",
+        "due": "",
+        "description": "",
+        "color": "#10b981",
+        "completed": false,
+        "createdAt": 1757440001000,
+        "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMQW+yFFTEMLQkAQD9AwfBN1lkAAAAASUVORK5CYII=",
+        "attachments": []
+      },
+      {
+        "id": "t_leg_3",
+        "title": "Legacy: attachment without name and type",
+        "due": "",
+        "description": "",
+        "color": "#f59e0b",
+        "completed": true,
+        "createdAt": 1757440002000,
+        "attachments": [
+          {
+            "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMQW+yFFTEMLQkAQD9AwfBN1lkAAAAASUVORK5CYII="
+          },
+          {
+            "name": "binary.pdf",
+            "type": "application/pdf",
+            "dataURL": "data:application/pdf;base64,JVBERi0xLjQKJSBmaXh0dXJlLCBub3QgYSByZWFsIGRvY3VtZW50CgABAv3+/wolJUVPRgo="
+          }
+        ]
+      },
+      {
+        "id": "t_leg_4",
+        "title": "Legacy: same bytes twice",
+        "due": "2025-10-01",
+        "description": "",
+        "color": "#ef4444",
+        "completed": false,
+        "createdAt": 1757440003000,
+        "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAGCAIAAAB4jOjWAAAAEUlEQVR4nGNQTX5NEDEMVUUACfloWa8bXp8AAAAASUVORK5CYII=",
+        "iconName": "blue-icon.png",
+        "iconType": "image/png",
+        "attachments": [
+          {
+            "name": "same-1.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,c2FtZSBieXRlcwo="
+          },
+          {
+            "name": "same-2.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,c2FtZSBieXRlcwo="
+          }
+        ]
+      }
+    ]
+  }
+}

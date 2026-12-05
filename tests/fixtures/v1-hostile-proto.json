@@ -1,0 +1,40 @@
+{
+  "_note": "__proto__, constructor and prototype payloads in the export format. Written as text, because JSON.parse (not JSON.stringify) is what turns the key into an own property.",
+  "version": 1,
+  "exportedAt": "2026-12-05T00:00:00.000Z",
+  "__proto__": { "polluted": "top-level", "tasks": [] },
+  "constructor": { "prototype": { "polluted": "constructor" } },
+  "tasks": [
+    {
+      "id": "t_p_item",
+      "title": "Item with __proto__",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "__proto__": { "polluted": "item", "completed": true, "title": "from the prototype" },
+      "attachments": [
+        { "name": "p.txt", "type": "text/plain", "dataURL": "data:text/plain;base64,cHJvdG8gYXR0YWNobWVudAo=", "__proto__": { "polluted": "attachment" } }
+      ]
+    },
+    {
+      "id": "__proto__",
+      "title": "An id that is __proto__",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "attachments": []
+    },
+    {
+      "id": "t_p_ctor",
+      "title": "constructor and prototype keys",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "constructor": { "prototype": { "polluted": "item-constructor" } },
+      "prototype": { "polluted": "item-prototype" },
+      "toString": "not a function",
+      "hasOwnProperty": 1,
+      "attachments": [ { "id": "__proto__", "name": "__proto__", "type": "constructor" }, { "id": "toString", "name": "toString", "type": "x" } ]
+    }
+  ]
+}
