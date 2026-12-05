@@ -1,0 +1,120 @@
+// Playwright configuration (roadmap §6). Run it with `npm run test:e2e`, or `npx playwright test <files>` for a subset.
+// How specs use the projects, tags, the guard, seeding and fixtures: tests/helpers/README.md.
+//
+// Playwright evaluates this file again in every worker process. The free port is therefore chosen once, in the runner,
+// and handed to the workers through process.env.MP_PORT (workers inherit the runner's environment when they start),
+// so that baseURL is the same everywhere. MP_PORT set by the caller is used as it is.
+
+import { defineConfig, devices } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+
+function pickPort() {
+  if (process.env.MP_PORT) {
+    const n = Number(process.env.MP_PORT);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error(`MP_PORT must be a port number, got ${JSON.stringify(process.env.MP_PORT)}`);
+    return n;
+  }
+  const script = "const s=require('node:net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();});";
+  const port = Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim());
+  process.env.MP_PORT = String(port); // the workers started after this inherit it
+  return port;
+}
+
+const PORT = pickPort();
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+
+// Two passes: the normal one skips tests tagged @timing; `MP_E2E_PASS=timing` runs only those, on one worker
+// (tests/run-e2e.mjs does both, one after the other). No @timing test exists yet; the mechanism is in place for
+// the touch, sw and no-movement tests (roadmap §6).
+const TIMING_PASS = process.env.MP_E2E_PASS === 'timing';
+
+// At most half the CPU cores per run (the parent also runs at most 2 e2e suites at once across worktrees).
+const WORKERS = TIMING_PASS ? 1 : Math.max(1, Math.floor(os.availableParallelism() / 2));
+
+// Software WebGL, so the particle background works in headless Chromium whatever the GPU situation.
+const WEBGL_ARGS = ['--enable-unsafe-swiftshader'];
+
+const desktopChrome = devices['Desktop Chrome'];
+
+// Each project filters by title (tags are part of it). A project-level grep replaces the config-level one rather than
+// adding to it, so every project states its own: the normal pass drops @timing tests; the timing pass keeps only them
+// (and, for forcedark and nowebgl, only those that also carry the project's tag).
+function select(tag) {
+  if (TIMING_PASS) return { grep: new RegExp(`^(?=.*@timing)${tag ? `(?=.*${tag})` : ''}`) };
+  return { ...(tag ? { grep: new RegExp(tag) } : {}), grepInvert: /@timing/ };
+}
+
+export default defineConfig({
+  testDir: 'tests/e2e',
+  testMatch: '**/*.spec.js',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: 0,
+  workers: WORKERS,
+  timeout: 30_000,
+  expect: { timeout: 5_000 },
+  // list only: an HTML report would be overwritten by concurrent runs. --output still sets the artifacts folder.
+  reporter: [['list']],
+  globalSetup: './tests/global-setup.js',
+  use: {
+    baseURL: BASE_URL,
+    serviceWorkers: 'block', // the sw project (v1.1.5) is the only one that allows them
+    trace: 'retain-on-failure',
+  },
+  webServer: {
+    command: `node server/mp-server.mjs --dev --port ${PORT}`,
+    cwd: ROOT,
+    url: `${BASE_URL}/`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+    stdout: 'ignore',
+    stderr: 'pipe',
+  },
+  projects: [
+    // Every spec runs in desktop, tablet and mobile.
+    {
+      name: 'desktop',
+      ...select(),
+      use: { ...desktopChrome, viewport: { width: 1440, height: 900 }, launchOptions: { args: WEBGL_ARGS } },
+    },
+    {
+      name: 'tablet',
+      ...select(),
+      use: { ...desktopChrome, viewport: { width: 1024, height: 768 }, launchOptions: { args: WEBGL_ARGS } },
+    },
+    {
+      name: 'mobile',
+      ...select(),
+      use: {
+        ...desktopChrome,
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        launchOptions: { args: WEBGL_ARGS },
+      },
+    },
+    // The special projects run only the tests tagged for them (@forcedark, @nowebgl); see tests/helpers/README.md.
+    {
+      // Chromium's Force Dark Mode (the new headless, i.e. the full chromium build).
+      name: 'forcedark',
+      ...select('@forcedark'),
+      use: {
+        ...desktopChrome,
+        channel: 'chromium',
+        viewport: { width: 1440, height: 900 },
+        launchOptions: { args: [...WEBGL_ARGS, '--enable-features=WebContentsForceDark'] },
+      },
+    },
+    {
+      // WebGL switched off on purpose (--disable-3d-apis): canvas.getContext('webgl') returns null.
+      name: 'nowebgl',
+      ...select('@nowebgl'),
+      use: { ...desktopChrome, viewport: { width: 1440, height: 900 }, launchOptions: { args: ['--disable-3d-apis'] } },
+    },
+  ],
+});
