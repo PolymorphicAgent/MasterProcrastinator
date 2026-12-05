@@ -6,6 +6,8 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 
 - **2026-12-04: the owner approved variant F3 (Focus + Rail)** in `proposals/ui-proposals-r2.html`, with one change
   (below). The roadmap is `docs/roadmap.md`. Once it passes Opus review, implementation follows it, version by version.
+- **2026-12-05: the roadmap passed Opus review** (in round 9, confirmed in rounds 10 and 11; revision 12 is final) and
+  merged to `main` (1dfe18a). Implementation started with v1.1.0. The owner's answers to the hand-off are below.
 
 ## Approved design (round 2)
 
@@ -39,6 +41,19 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Tests | Dev-only Playwright tests are approved (`package.json`, never served). |
 | Suggestions | All approved: persistent storage + usage readout, vendored three.js/marked + offline PWA, undo toasts, `completedAt` + "overdue N days", dated export names + merge import, smaller images, pointer-based drag with autoscroll. |
 | Bugs | Fix every bug in the kickoff review. Particle count: no negatives; the upper bound is its own editable field (default 10,000); default count 5,000. |
+
+## Hand-off answers (2026-12-05)
+
+| Item | Answer |
+|---|---|
+| Planner additions: backups (D3), the preview on real data (D15), "Clean up unused files" (D4), "Include attachments in exports" (D6) | Approved, all four. |
+| D2: classic gets the safety, security, crash and cheap fixes in 1.1, then is frozen | Agreed, with an addition, in the owner's words: "1.1 also gets the updated setting to stay on v1.1 or move to v2." Planned as **A12** (roadmap v1.1.4 and the switch-over): classic 1.1's Settings offers "Move me to 2.0" (the default) or "Stay on 1.1", saved in the `mp.classic` flag that the new app's "Always open classic" also uses. A "stay" chosen in 1.1 keeps that browser on classic after the switch-over, and at `/v1/` the choice works both ways. |
+| D7, D14, D16, D17, D19, D21, D22, D25 | Agreed. |
+| The drain (`Cache-Control: no-cache` on every response) | The owner set the headers. The parent's check on 2026-12-05 at 14:07 UTC didn't see them delivered yet (`docs/progress/checkpoints.md`). The 7 days before CP-1 count from the first check that does. |
+| The optional SRI pin of classic's two CDN scripts | Yes. The parent prepared the two tag lines and boot-tested them. The owner applies them, then the parent checks the live site. |
+| Playwright's Firefox and WebKit builds | Approved, and installed on 2026-12-05. |
+| Removing the stale round-1 worktree | Approved, and removed on 2026-12-05. |
+| A hotfix of B23 and B24 on the live site before CP-1 | Not answered. They stay planned for classic 1.1 (v1.1.2, v1.1.3) at CP-1. |
 
 ## UI direction (round 1 → round 2)
 

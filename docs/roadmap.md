@@ -33,7 +33,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    (`package.json`, Playwright) is allowed and never served: the server serves an explicit allowlist (v1.1.5).
 4. **`main` always works.** Every merge leaves a deployable site, but the owner deploys only the commit named for a
    checkpoint (§2.8). Agents commit only, never push.
-5. Classic stays available at `/v1/` (A6), with a setting to open it.
+5. Classic stays available at `/v1/` (A6), with a setting to open it. Classic 1.1 has the matching choice between
+   staying on 1.1 and moving to 2.0 (A12).
 6. **The site keeps its origin, `https://todo.polimorph.dev`, for good.** Browser storage belongs to the origin, so a
    new hostname, scheme or port would hide every user's data. Moving hosts means moving that hostname (§2.9), and
    plain http is always redirected to https (v1.1.6).
@@ -605,7 +606,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 | `mp.lastSeenVersion`, `mp.welcomed` | What's new and the one-time Welcome (built in v1.3.3, at the root from the switch-over). |
 | `mp.lastBackupBuild`, `mp.lastBackupVersion` | The build and version that took the last `prerelease` (or `pre2`) backup (§4.9). |
 | `mp.lastRollOff` | `{build, date}` of the last pressure roll-off, which runs at most once per build (§4.9). |
-| `mp.classic` | `'1'` or absent: "Always open classic". **Frozen**. v2 sets it; classic's "Try the new version" clears it. |
+| `mp.classic` | `'1'` or absent: stay on classic (A12). **Frozen**. Only an explicit choice writes it: v2's "Always open classic" and classic 1.1's "Stay on 1.1" set it; v2's toggle and classic's "Move me to 2.0" ("Use 2.0" at `/v1/`) clear it. Only v2's boot script acts on it, from the switch-over on; classic never redirects. |
 | `mp.reminders` | `{enabled, includeTitles, defaults, allDayTime}`. **Never exported or imported.** |
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
@@ -814,7 +815,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
 | `mp.pendingDeletes` | `[{id, notBefore}]`, read-modify-write | both | both |
 | `mp.protectedFiles` | `[id]`; written before a reference is removed, and shrunk only on a complete view (§4.8) | both | v2 |
-| `mp.classic` | `'1'` or absent | both | v2 sets, classic clears |
+| `mp.classic` | `'1'` or absent | both | both, only on an explicit choice (§4.5) |
 | `hw.particlesMax` | integer string | classic (v2 once, to seed) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
@@ -1138,7 +1139,10 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - No app code changes.
 - [ ] **v1.1.1 — Vendored libraries, robust startup, CSP for classic**
   - **Vendoring.** Files come from the registry tarballs the parent cached at the hand-off, extracted with
-    `npm pack <spec> --offline`. Each tarball is checked against the `dist.integrity` (sha512) saved in
+    `npm pack <dist.tarball URL> --offline --allow-remote=all`, checked on 2026-12-05. (npm 12 refuses a tarball URL
+    without `--allow-remote`, and `npm pack <spec> --offline` fails because the cached registry document is the full
+    one that `npm view` stored, not the abbreviated one `npm pack` asks for.) Each tarball is checked against the
+    `dist.integrity` (sha512) saved in
     `tests/fixtures/vendor-sources/` (§8), and the implementer makes no network calls:
     - `three@0.149.0` → `build/three.min.js` (classic) and `build/three.module.js` (the new app);
     - `marked@15.0.12` → `marked.min.js` and `lib/marked.esm.js`. This is the version the live CDN URL serves today, so ABOUT renders the same;
@@ -1306,6 +1310,14 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the default and Reset are 5,000;
     - lowering Max clamps the count.
   - **B7:** the dead "Autosave attachments" checkbox is removed (its stored key is left alone).
+  - **A12, the version choice (owner, 2026-12-05):** Settings gets "When version 2.0 is released: Move me to 2.0
+    (default) / Stay on 1.1", with a line saying that 2.0 isn't out yet and that the choice can be changed at any time.
+    - "Stay on 1.1" sets `mp.classic` to `'1'`, and "Move me to 2.0" removes it (§4.5). Settings shows the stored value
+      each time it opens, so a choice made in another tab is never shown stale.
+    - Classic never redirects on it. From the switch-over on, the new app's boot script reads it.
+    - The 1.1 notes (v1.1.6) mention it.
+    - E2E: each choice writes the key and survives a reload, the page never navigates, and a stored `'1'` shows as
+      "Stay on 1.1".
   - **O3/B16:** export is single-flight with a busy state: the button is disabled and shows "Exporting…" while files are
     encoded. One click gives one download, tested with large attachments too.
     - A timeboxed attempt to reproduce the double click on large fixtures is recorded in the progress file.
@@ -1892,7 +1904,12 @@ table at the switch-over). The root stays classic until the switch-over.
   - **Classic switch:**
     - `src/boot/classic.js` is a plain script loaded first: if `mp.classic` is `'1'`, it goes to `/v1/` before anything else loads;
     - About offers "Open classic version" and "Always open classic" (which sets `mp.classic`);
-    - `/v1/` gets "Try the new version →", which clears `mp.classic` (a compatibility patch).
+    - `/v1/` gets a compatibility patch that puts 1.1's version choice (A12, v1.1.4) in the present tense: "Use 2.0"
+      clears `mp.classic` and opens `/`; "Stay on 1.1" sets it, so `/` keeps opening `/v1/` in this browser. A "Try
+      the new version →" link does the same as "Use 2.0".
+    - E2E: an `mp.classic` of `'1'` saved through classic 1.1's own setting before the switch-over (the `cp1` ref
+      copy, §6) makes `/` open `/v1/`; "Use 2.0" at `/v1/` lands on `/` and stays there after a reload; "Stay on 1.1"
+      at `/v1/` sends the next visit to `/` back to `/v1/`.
   - **First real load** (§4.9, v1.2.4): `pre2` (which also counts as this build's `prerelease`), then the migration.
     If `pre2` can't be written, the app opens read-only with Export, the classic link and any existing backups with
     Delete; other backup failures follow §4.9 (a notice, and the app stays writable).
@@ -2479,8 +2496,11 @@ checkpoint log (§2.8). "While waiting" versions are built as stacks where they 
 
 **Decisions to confirm.** These go to the owner with the roadmap hand-off, before v1.1.0: D2, D7, D14, D16, D17, D19,
 D21, D22 and D25. v1.1.0 depends on none of them. Any still unanswered are asked again at CP-1.
+**Answered on 2026-12-05:** all confirmed, D2 with the addition A12, and the planner's additions D3, D4, D6 and D15
+approved (`docs/decisions.md`).
 
-**Requests in the same hand-off:**
+**Requests in the same hand-off** (answered on 2026-12-05; the outcomes are in `docs/decisions.md` and the checkpoint
+log):
 - **The drain (§4.4 Prevention), needed at least 7 days before the CP-1 cutover.**
   - Make the current host send `Cache-Control: no-cache` on every response of `todo.polimorph.dev`. On the Oracle
     server (Apache) that is a `Header set Cache-Control "no-cache"` for the site; with a Cloudflare rule, it must set
@@ -2512,12 +2532,14 @@ D21, D22 and D25. v1.1.0 depends on none of them. Any still unanswered are asked
 - **Downloads** (§2.4, v1.1.0), each with its source and size: `@playwright/test@1.64.1` and its two dependencies; the
   v1.1.1 vendor tarballs (`three@0.149.0`, `marked@15.0.12`, `@fontsource/share-tech-mono@5.3.0`,
   `@fontsource/inter@5.3.0`) and the Google Fonts CSS they are compared with; the two jsDelivr files of the optional
-  pin, fetched only to compare their hashes; and, separately, Playwright's Firefox and WebKit builds.
+  pin, fetched only to compare their hashes; and, separately, Playwright's Firefox and WebKit builds (approved and
+  installed on 2026-12-05).
   - **Vendor sources for v1.1.1.** The parent also saves the `npm view <pkg>@<ver> dist` output of the four packages
     and the Google Fonts CSS (fetched with a current Chrome User-Agent, so it lists the woff2 subsets and their
     `unicode-range`) into `tests/fixtures/vendor-sources/` (dev-only, never served), committed with v1.1.1's brief.
-    The implementer extracts the tarballs with `npm pack <spec> --offline` and makes no network calls.
-- **Housekeeping:** removing the stale round-1 worktree (§2.4).
+    The implementer extracts the tarballs with `npm pack <dist.tarball URL> --offline --allow-remote=all` (v1.1.1) and
+    makes no network calls.
+- **Housekeeping:** removing the stale round-1 worktree (§2.4). Done on 2026-12-05.
 
 **CP-1 (after v1.1.6): homelab hosting and classic 1.1.** Only once the drain has been in effect for at least 7 days
 (the checkpoint log has the date). While waiting, v1.2.x may be built.
@@ -2601,10 +2623,13 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
 
 ## 9. Decisions the planner made (the owner may overrule any)
 
+On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, and approved D3, D4, D6 and D15
+(`docs/decisions.md`).
+
 | # | Decision | Why |
 |---|---|---|
 | D1 | Classic and the new app share storage under the contract in §4. | Both run on one origin, and "open the old version" has to work on the same data. |
-| D2 | Classic gets the data-safety, security, crash and cheap fixes (v1.1.2–v1.1.4), including staged attachment removal (B9) and Cancel never saving (B10), then is frozen apart from compatibility patches. Removing an icon (part of B9) and B12 (🌗 memory, saved shadow) are fixed only in the new app. | Classic is the fallback. Those two need UI that the rebuild brings. |
+| D2 | Classic gets the data-safety, security, crash and cheap fixes (v1.1.2–v1.1.4), including staged attachment removal (B9) and Cancel never saving (B10), then is frozen apart from compatibility patches. Removing an icon (part of B9) and B12 (🌗 memory, saved shadow) are fixed only in the new app. Classic 1.1 also gets the choice between staying on 1.1 and moving to 2.0 (A12, the owner's addition when confirming D2). | Classic is the fallback. Those two need UI that the rebuild brings. |
 | D3 | Backups live in IndexedDB (§4.9): one before 2.0; one per newly deployed build (the newest 3 plus every one from the last 30 days, none on a rollback); three daily; plus import, restore and safety copies. They keep their files until deleted, and a restore is selective. Only the backups before 2.0, an import and a restore are hard gates; the others never lock the app when storage is full. | Public users: migration bugs, bad releases and mistakes must be recoverable, files included, without undoing later settings. |
 | D4 | Old orphan files are never deleted automatically. A manual, two-phase "Clean up unused files" handles them. | Automatic deletion of user files is the riskiest operation in the app. |
 | D5 | Date-only items remind at a configurable all-day time (default 09:00). | Otherwise "1 hour before" a date with no time means nothing. |
@@ -2690,6 +2715,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | A9 | Calendar drag to reschedule | v1.5.2 |
 | A10 | Playwright dev tests | v1.1.0 |
 | A11 | Design: B, then F3 | v1.3.x, v1.5.3 |
+| A12 | Classic 1.1 gets the choice to stay on 1.1 or move to 2.0 (2026-12-05, with D2) | v1.1.4, switch-over |
 
 **UI notes (U)**
 
