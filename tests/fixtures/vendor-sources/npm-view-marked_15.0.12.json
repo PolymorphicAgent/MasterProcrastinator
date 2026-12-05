@@ -1,0 +1,21 @@
+[
+  {
+    "shasum": "30722c7346e12d0a2d0207ab9b0c4f0102d86c4e",
+    "tarball": "https://registry.npmjs.org/marked/-/marked-15.0.12.tgz",
+    "fileCount": 16,
+    "integrity": "sha512-8dD6FusOQSrpv9Z1rdNMdlSgQOIP880DHqnohobOmYLElGEqAL/JvxvuxZO16r4HtjTlfPRDC1hbvxC9dPN2nA==",
+    "signatures": [
+      {
+        "sig": "MEYCIQCRp/2va+VJSg9mivgEd6SztYxUqZKgtx0bkZq7xPW/mQIhAKIaKmJ5aM6xT81v9UoVydEsQJiGzJUdnDE2BHYCrQ3h",
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+      }
+    ],
+    "attestations": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/marked@15.0.12",
+      "provenance": {
+        "predicateType": "https://slsa.dev/provenance/v1"
+      }
+    },
+    "unpackedSize": 757923
+  }
+]

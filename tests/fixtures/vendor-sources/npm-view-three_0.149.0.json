@@ -1,0 +1,16 @@
+[
+  {
+    "shasum": "a9cf78b17d02f063ffe6dfca1e300eff2eab2927",
+    "tarball": "https://registry.npmjs.org/three/-/three-0.149.0.tgz",
+    "fileCount": 933,
+    "integrity": "sha512-tohpUxPDht0qExRLDTM8sjRLc5d9STURNrdnK3w9A+V4pxaTBfKWWT/IqtiLfg23Vfc3Z+ImNfvRw1/0CtxrkQ==",
+    "signatures": [
+      {
+        "sig": "MEYCIQDAgO3AXp2+8rGCWR82Ez3egtwsbgS9XFRd2fwMihbRkAIhAOhtbNHcNx6FoA0U11qEyCBfANT0+JxZAjE9x4NREX/j",
+        "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA"
+      }
+    ],
+    "unpackedSize": 30152079,
+    "npm-signature": "-----BEGIN PGP SIGNATURE-----\r\nVersion: OpenPGP.js v4.10.10\r\nComment: https://openpgpjs.org\r\n\r\nwsFzBAEBCAAGBQJj0pCwACEJED1NWxICdlZqFiEECWMYAoorWMhJKdjhPU1b\r\nEgJ2VmpaYA/+Ig4ojO0Ii/8nki2gHYrQ6a+xMhLeGmBQJcoSiTYRxhwZ3vaY\r\nYP4oEh8ztj2QaR12XuHfCGEgVOzAM/MZPtOjTJne9w3PU8dwIc3J+6DiPuhM\r\nIZOmePKJq+yU6cFigBiCMUD9W+YvDYNJ8ziT4+IFIux0Rwsl1BqDaDIOrAwc\r\nLCPPoRKtzW7OKkB/F2s/3TwGS4AvrrjXUaCAltcAluRp1/OLYYdlc031ViaO\r\ndwzdfqkJ2a3++9wBcShAiOGvlDDf/ENCdEN0yjwhF5YyxObqdWePwHxynkuH\r\nqveuC/ZBbLMJmrNI67JTgjt1gAOq6q97GNCL9UCYv7IFI0Y4Ypw0HogYh848\r\nSgRmUW91+6E4Q9iwxyfYIURidLYO10f+CidOqi8NjhFWim4YKxJp8ryAUi8D\r\nCv9U+m2XuvKbJSpaZ3uY9VDAO3jkDOQBC47cf/gCdz3xiMDij1PC3Gxw4qjo\r\n/lCE/W0YI7nFHnX7Aiid48mtp72fdedHgSssIG3BC8fE9bas6E2WegRWHn9d\r\nZpneCOmY22tr76pO8h/dNaSzXIgIdkiVX2lN4UKi9f6pS1nZb/ljIEfknxa7\r\nYLBphvBrH4CSVO3GXJRiADCX3yGt4Hl5Ra85yEOu2OT9gvSG4ps3I8XvQf1s\r\nz/DkGYr2WmXhpPDfunD8ItFD8QeAKrfD9dU=\r\n=NzJ7\r\n-----END PGP SIGNATURE-----\r\n"
+  }
+]

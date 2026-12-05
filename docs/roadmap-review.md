@@ -1045,3 +1045,63 @@ Every round-10 finding is resolved, and revision 11 introduced no blocker or maj
 | P11-2 | minor | **Accepted, the second option.** In v1.2.5's post-commit case the fake stays on during Undo. Undo restores the `preimport` tasks, and its `mp.pendingDeletes` append fails, is logged and never escapes, leaving those records to the manual cleanup. That is §4.4's existing rule that the queue never blocks an action, now tested on the full-storage path. | v1.2.5 |
 
 Nothing was rejected in round 11.
+
+## Amendment review (2026-12-05): the owner's answers and A12
+
+Scope: commit 86dd206 on branch `docs/owner-answers`. It records the owner's answers to the hand-off, plans A12 (the
+owner's addition to D2), fixes v1.1.1's offline unpack command and starts the checkpoint log. Two Opus lenses at high
+effort, with an Opus verifier for each blocker or major finding (run wf_3ffce7a0-e9b).
+
+| Lens | Verdict | Blocker | Major | Minor |
+|---|---|---|---|---|
+| Requirements and consistency | pass with changes | 0 | 2 (+1 downgraded to minor by its verifier) | 11 |
+| Data safety, security and process | pass with changes | 0 | 1 (+2 downgraded to minor by their verifiers) | 10 |
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| AM-R1 | major | **Accepted.** The new app reaches users at the switch-over as version 1.3, so no string says "2.0": classic 1.1 offers "Move me to the new version" / "Stay on 1.1", `/v1/` offers "Open the new version" / "Stay on 1.1", and a line says the choice applies to this browser only. The owner confirmed the reading and the timing the same day. Not taken: renaming v2's "Always open classic". | §1, §4.5, v1.1.4, switch-over, §8, §9, §10, decisions.md |
+| AM-R2 | major → minor | **Accepted.** At `/v1/` the two options are radios that save on change and never navigate; a "Try the new version →" link clears `mp.classic` and opens `/`. | switch-over |
+| AM-R3 | major | **Accepted, with the verifier's additions.** v1.8.2's `/v1/` patch shows a reminders line whenever "Stay on 1.1" is shown and reminders are enabled, and tells the user how to reach the new app to pause them. Classic reads only `mp.reminders.enabled` (a new §4.12 row). | v1.8.2, §4.12, §10 |
+| AM-R4 | minor | **Accepted.** The switch-over replaces v1.1.4's A12 spec and updates the `/v1/` Settings pins in the same commit. | switch-over |
+| AM-R5 | minor | **Accepted.** The redirect E2E also asserts that the visit leaves every store untouched. | switch-over |
+| AM-R6 | minor | **Accepted** (with AM-D7). A browser that always goes to `/v1/` keeps its preview copy until it opens the new app; recorded as an accepted residue. | §4.10 |
+| AM-R7 | minor | **Accepted** (with AM-D4): radio inputs, writes only on `change`, the failure path, other stored values, and the E2E cases. | v1.1.4 |
+| AM-R8 | minor | **Accepted.** v1.1.6's notes and `ABOUT.md` introduce the choice in v1.1.4's words. | v1.1.6 |
+| AM-R9 | minor | **Accepted.** A parity row, §6's list of ref-copy tests, §3's description of `boot/classic.js`. | §3, §6, switch-over |
+| AM-R10 | minor | **Accepted.** The owner's words are quoted, with what the owner was told next. | decisions.md, checkpoint log |
+| AM-R11 | minor | **Accepted.** D2's Why points to A12 and D26. | §9 |
+| AM-R12 | minor | **Accepted.** §8 records the unanswered B23/B24 hotfix offer; §2.4's worktree step and the conditional Firefox/WebKit items say they are done or not needed. | §2.4, §8 |
+| AM-R13 | minor | **Accepted.** The checkpoint log holds the exact pinned lines, the originals, and when they were sent, applied and checked. | checkpoint log |
+| AM-R14 | minor | **Accepted** (with AM-D9). | v1.1.1, §8 |
+
+### Data and process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| AM-D1 | major → minor | **Accepted, then settled.** D26 is the §9 decision that §4.12 requires for the new writer, and the owner confirmed the reading the same day, so §8 records A12 as confirmed, not open. | §8, §9, decisions.md |
+| AM-D2 | major | **Accepted** (the same fix as AM-R1). | as AM-R1 |
+| AM-D3 | major → minor | **Accepted in part.** The boot-time question in v2 isn't taken: AM-R3's `/v1/` line covers the path without a new v2 flow or a stored paused state. The flaw it found in v1.8.2's existing guard is fixed: "Always open classic" turns on only after the server acknowledges the pause. | v1.8.2 |
+| AM-D4 | minor | **Accepted** (with AM-R7). The brief names the data-safety dimension, and the frozen-format test gains classic as a writer. | v1.1.4 |
+| AM-D5 | minor | **Accepted.** A `?v2` load is never redirected, and the server's error pages under `/v1/` link to it, with an E2E. | §3, §4.5, switch-over, D26 |
+| AM-D6 | minor | **Accepted.** The "Try the new version →" link is always visible in `/v1/`'s header. | switch-over |
+| AM-D7 | minor | **Accepted** (with AM-R6). | §4.10 |
+| AM-D8 | minor | **Accepted.** The rollback fixture runs with and without the flag, and the written steps cover it. | switch-over |
+| AM-D9 | minor | **Accepted.** The pack destination is outside the worktree, the sha512 is checked before `tar -xzf`, only the listed files are copied, and the command never runs without `--offline`. | v1.1.1, §8 |
+| AM-D10 | minor | **Accepted, done another way:** the vendor sources are committed now, in `tests/fixtures/vendor-sources/`. | §8 |
+| AM-D11 | minor | **Accepted.** §6's `live1.0` row and the checkpoint log record the pinned lines. | §6, checkpoint log |
+| AM-D12 | minor | **Accepted.** §8 records the unanswered hotfix offer, and the log explains the first drain check. The re-check schedule became moot: the drain passed at 19:53 UTC. | §8, checkpoint log |
+| AM-D13 | minor | **Accepted.** This branch merges before v1.1.0's Finalize, and §2.8 describes the "Before CP-N" heading. | §2.8 |
+
+### Parent changes after the review
+
+- **The owner's confirmation:** the owner answered "Yep" to the planned A12, so D26 and §8 record it as confirmed.
+- **The drain as delivered:** after the owner reloaded Apache, HTML, Markdown and JSON carry `no-cache`, but
+  Cloudflare keeps its 4-hour `max-age` on JS, CSS and images. That residue is accepted in §4.4 and §8, because
+  classic 1.1's versioned script and style URLs (v1.1.1) and the cache purge at the cutover (v1.1.6) already cover
+  it. The 7 days count from 2026-12-05 19:53 UTC.
+- **The SRI pin:** applied by the owner and checked live in three browsers (§6, §8, checkpoint log).
+
+**Outcome:** no blocker. The three remaining majors (AM-R1, AM-D2, AM-R3) and every minor are resolved; AM-R1's
+renaming and AM-D3's v2 question are the parts not taken. The branch merges to `main`.
