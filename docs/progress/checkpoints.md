@@ -8,6 +8,15 @@ commit on an open branch, so it reaches `main` with the next merge.
 
 ## Before CP-1
 
+### The hand-off answers (roadmap §8)
+
+- **2026-12-05:** the owner answered the hand-off (`docs/decisions.md`, "Hand-off answers"). The four planner additions
+  were approved. D2 was agreed with an addition: "1.1 also gets the updated setting to stay on v1.1 or move to v2."
+  Every other decision was agreed, and the drain, the SRI pin, the Firefox and WebKit builds and the worktree removal
+  were approved.
+- **2026-12-05:** the owner confirmed the parent's reading of that addition, A12 as planned (D26), with "Yep". The
+  B23/B24 hotfix question got no answer, so both stay in classic 1.1 at CP-1.
+
 ### The drain (roadmap §4.4, §8)
 
 - **2026-12-05 14:07 UTC:** the owner answered "headers should be set". The parent's check found none: `/` and
@@ -17,8 +26,8 @@ commit on an open branch, so it reaches `main` with the next merge.
 - **2026-12-05 19:53 UTC:** the owner had reloaded Apache. `/`, `/index.html`, `/README.md` and `/latest.json` send
   `Cache-Control: no-cache` (Cloudflare status DYNAMIC). JS, CSS and images still get Cloudflare's `max-age=14400`,
   also on a cache-busted miss, so Cloudflare replaces the origin's header on the file types it caches. The parent
-  accepted that (roadmap §8): classic 1.1 requests its scripts and styles with a version query, and Cloudflare's cache
-  is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
+  accepted that (roadmap §8): classic 1.1 requests its scripts and styles with a version query, images carry no code
+  and 1.1 changes none, and Cloudflare's cache is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
   2026-12-12 19:53 UTC.**
 
 ### The SRI pin (roadmap §8)

@@ -12,9 +12,11 @@ v1.1.1, §8). Dev-only, never served.
 | npm-view-_fontsource_inter_5.3.0.json | @fontsource/inter@5.3.0 | sha512-RofMylZmjlJEfELXe… | 4268538 |
 | npm-view-_fontsource_share-tech-mono_5.3.0.json | @fontsource/share-tech-mono@5.3.0 | sha512-hVEzVCzEid/fBfhgg… | 41156 |
 
-The four tarballs are in the npm cache (`npm cache add`, verified with `npm cache verify`). v1.1.1 extracts them with
-`npm pack <dist.tarball URL> --offline --allow-remote=all` (checked 2026-12-05; each tarball's sha512 matched the
-saved `dist.integrity`). `npm pack <spec> --offline` fails under npm 12 (ENOTCACHED: the cached packument is the full
+The four tarballs are in the npm cache (`npm cache add`, verified with `npm cache verify`). v1.1.1 copies each
+tarball out of the cache with
+`npm pack <dist.tarball URL> --offline --allow-remote=all --pack-destination <a new folder outside the worktree>`
+(checked 2026-12-05; each tarball's sha512 matched the saved `dist.integrity`), checks its sha512 against the saved
+`integrity` before unpacking it with `tar -xzf` in that folder, and copies only the listed files (roadmap v1.1.1). `npm pack <spec> --offline` fails under npm 12 (ENOTCACHED: the cached packument is the full
 document from `npm view`), and a tarball URL needs `--allow-remote=all` (EALLOWREMOTE otherwise).
 
 ## Google Fonts CSS (`google-fonts/`)

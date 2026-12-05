@@ -577,10 +577,15 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       2026-12-04). A cached 1.0 document or script could otherwise run 1.0 code after CP-1, or mix 1.0 and 1.1
       scripts in one page. So:
       - the **drain**: the old host sends `Cache-Control: no-cache` on every response at least 7 days before the CP-1
-        cutover (§8). Cloudflare's 4-hour `max-age` on JS, CSS and images is accepted, because of the next point;
+        cutover (§8). Cloudflare's 4-hour `max-age` on JS, CSS and images is accepted: on scripts and styles because of
+        the next point, and on images because they carry no code and classic 1.1 changes none (a later image change
+        ships after the cutover's purge and its "Respect origin" rule). Cloudflare keys its edge cache on the query
+        string: the 2026-12-05 check's cache-busted request missed;
       - classic 1.1 requests its local scripts and styles with a version query (v1.1.1), so a 1.1 page never runs a
-        cached 1.0 script;
-      - Cloudflare's cache is purged right after the cutover (v1.1.6).
+        cached 1.0 script or stylesheet;
+      - Cloudflare's cache is purged right after the cutover (v1.1.6);
+      - back/forward and session restore can still revive a cached 1.0 page, because `no-cache` doesn't stop history
+        loads. That is the stale-tab case, which the seal (above) and the reload-every-tab step cover.
 - **Unreadable data.** If `hw.tasks` can't be parsed or isn't an array, nothing writes it.
   - Classic says "Your saved tasks couldn't be read; nothing was changed", offers "Export raw data", and blocks every mutation.
   - v2 opens read-only with the same offer.
@@ -960,7 +965,7 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
 | Unit | `node --test "tests/unit/**/*.test.js"` (Node 24, no dependencies) | `src/core` through adapters (Map-backed fakes for storage and IndexedDB), the server libs, the tools (stamp, vendor manifest), the frozen formats (§4.12) and the source greps (§3). |
 | Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (`node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
 | E2E | `@playwright/test` pinned to **1.64.1** (it reuses the installed Chromium build 1248), against `mp-server --dev` | Every feature at 1440 / 1024 / 390 px under the production CSP and allowlist. Fixtures seed `localStorage` and IndexedDB. |
-| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`, so `getContext('webgl')` returns null (v1.1.0: the same effect as an init script that nulls `getContext`, without a custom test fixture). **touch:** `hasTouch` and CDP `Input.dispatchTouchEvent`. **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
+| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** `hasTouch` and CDP `Input.dispatchTouchEvent`. **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
@@ -975,7 +980,9 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
   Messages allowed everywhere are listed in the guard, each with a reason. Today the only one is the GPU driver
   performance warning that headless Chromium prints for WebGL. Any other allowance is declared by the spec that needs
   it, through a guard option (`guard({allow: [{match, reason}]})`, built and unit-tested in v1.1.0), with its B-id or
-  reason, so versions built in parallel never edit `guard.js` (v1.1.5 owns it until it merges).
+  reason, so versions built in parallel never edit `guard.js` (v1.1.5 owns it until it merges). A version that fixes
+  a bug deletes every allowance whose reason cites its B-id (grep `tests/` for it) in the commit that removes the
+  bug's `test.fail()`, and its review checks that none is left.
 - **Dev-only server features** (refused in production, and tested to be absent there):
   - `tests/harness/`;
   - `src/`, until v1.3.1 moves it to the production allowlist (it is listed here from v1.1.5, so the v1.2 harness
@@ -1020,8 +1027,9 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
     deploy would. It prints the build it serves when it starts, next to its root (v1.1.0). Production serves the
     committed files byte for byte, with a server test that it never applies the override;
   - `/__dev/fault`, which changes server behaviour where `page.route` can't reach, e.g. behind a service worker: from
-    v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; from v1.7.1 it injects network faults; and
-    from v1.7.2 it can serve the built-in tombstone in place of the real `sw.js`. It
+    v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; from the switch-over, `v1-missing` answers
+    every `/v1/` path as if `v1/` were absent; from v1.7.1 it injects network faults; and from v1.7.2 it can serve the
+    built-in tombstone in place of the real `sw.js`. It
     accepts only POST with the header `X-MP-Dev: 1`, which a cross-site page can't send without a CORS preflight, and
     the server answers no preflight.
 - **Dev mode guards (v1.1.0):** `--dev` binds only to loopback, and rejects any request whose `Host` header isn't
@@ -1128,14 +1136,23 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - reload persistence, first-visit About.
 
     It also pins exactly what classic does with fields it doesn't know: it keeps item fields; it rebuilds attachments
-    as `{id,name,type}`; it deletes `iconDataURL`, `iconName` and `iconType` on save and import; it drops attachments
-    that have neither a dataURL nor an id.
+    as `{id,name,type}`; it deletes `iconDataURL` on save, and `iconDataURL`, `iconName` and `iconType` on import
+    (the load deletes all three only when it moves an inline icon into IndexedDB); it drops attachments that have
+    neither a dataURL nor an id.
   - Known bugs are `test.fail()` with their B-id, so each fix turns its test green.
     - B22's test drags a task while the title filter hides others and asserts that every task is still there.
     - B23's test makes `indexedDB.open` fail (an init script), lets the page hide and show and the 20-minute tick run
       (fake clock), and asserts that `hw.tasks` is unchanged.
     - B24's test seeds the legacy inline fixture, makes the second file put fail (an init script), reloads, and asserts
       that every inline icon and attachment is still in `hw.tasks` or in IndexedDB.
+    - B25's test replaces the build's two pins of today's throw in `look-toggle.spec.js`: from Midnight a click on 🌗
+      switches to Soft Light and a second click back to Midnight, with no page error. Its guard allowance for the
+      throw cites B25.
+    - B26's test (mobile project) waits for the title's typing animation to finish, asserts that `scrollWidth` equals
+      the viewport width (390), then taps with Playwright's `locator.tap()` as v1.1.4 describes.
+    - B12's fix is new-app only (D2), so classic has no B12 test; it belongs to v1.3.3.
+    - Until B26 is fixed, the mobile project clicks through one shared helper that dispatches the click event, and its
+      comment cites B26; v1.1.4 deletes it.
 
     The CDN hosts classic loads today (`cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com`) are allowed in
     the guard until v1.1.1.
@@ -1173,7 +1190,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - **`/__dev/ref/` copies** get their CDN rewrite (§6) now that `vendor/` exists, with a test that the `live1.0` copy
     boots fully and makes no request to another origin.
   - **B5:** `particles.js` no longer throws when WebGL is unavailable (`renderer` is null), and the particle globals are
-    defined before theme code reads them.
+    defined before theme code reads them. `js/globals.js` creates the renderer only after a WebGL context could be
+    made on a scratch canvas (which it then releases), so three.js never logs its own "Error creating WebGL context"
+    and the nowebgl project needs no allowance for it; the `try`/`catch` stays for a renderer that fails anyway.
   - The dev server sends the classic CSP (§3). From here the guard fails on CSP violations and on any request to
     another origin. The firefox and webkit smoke projects start here.
   - E2E: no-WebGL loads without errors; with every external request blocked, the app loads fully, fonts included.
@@ -1320,14 +1339,33 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the default and Reset are 5,000;
     - lowering Max clamps the count.
   - **B7:** the dead "Autosave attachments" checkbox is removed (its stored key is left alone).
-  - **B25 (new, found in v1.1.0):** 🌗 reads `state.themeSystem.activeThemeId` instead of an undefined global, so a
-    click switches to a preset of the other brightness instead of throwing. Remembering the last light and dark
-    themes stays new-app only (B12, D2).
-  - **B26 (new, found in v1.1.0):** at phone widths the page fits the screen. The title scales down with the viewport
-    and keeps its typing and glitch effect in Share Tech Mono, the header actions wrap below it, and nothing is wider
-    than the screen. E2E in the mobile project: `scrollWidth` equals the viewport width at 390 px, and real taps (not
-    dispatched events) reach New Task, 🌗, Settings, Export, Import and the dialogs' close buttons. The specs' mobile
-    click workaround is then removed.
+  - **B25 (new, found in v1.1.0):** 🌗 reads `state.themeSystem.activeThemeId` instead of an undeclared global, so a
+    click no longer throws. It switches to Soft Light from any dark theme and to Midnight from any light one (the
+    first preset of the other brightness, which the handler already picks), through `selectTheme`, which saves
+    `hw.mp_active_theme_v1`. A theme picked in Settings isn't restored on the way back: remembering the last light and
+    dark themes is B12, new-app only (D2). E2E: Midnight → Soft Light → Midnight, a custom dark theme → Soft Light,
+    another light preset → Midnight, with no page error, in desktop, mobile, forcedark and nowebgl. The B25
+    `test.fail()` from v1.1.0 turns green, and its guard allowance is deleted.
+  - **B26 (new, found in v1.1.0):** classic fits the screen at every width below the one where its header stops
+    fitting today (about 900 px). The CSS changes sit in a media query below that width, so the desktop (1440) and
+    tablet (1024) pins don't change.
+    - The title scales down with the viewport (its font size a `clamp()` with `vw`) and keeps its typing, cursor and
+      glitch in Share Tech Mono. The cursor stays right after the last letter (e.g. `max-width: max-content` on the
+      title, or a width in `ch`). The logo may scale with it.
+    - The header actions wrap below the title. At phone widths the header scrolls with the page instead of sticking:
+      wrapped, it is about 190 px tall.
+    - The list panels' filter field and sort menu shrink or wrap, so no panel is wider than the screen.
+    - E2E, after the title's typing animation has finished: `scrollWidth` equals the viewport width at 390, 360 and
+      320 px in the mobile project and at 768 px in the tablet project (`setViewportSize`), also with the long-URL and
+      long-description fixtures; each dialog (settings, item, About) is inside the viewport with no horizontal
+      overflow; and Playwright's `locator.tap()`, never `dispatchEvent`, reaches New Task, 🌗, Settings, Export (a
+      `download`), Import (a `filechooser`) and the dialogs' close buttons. The B26 `test.fail()` from v1.1.0 turns
+      green.
+    - The shared mobile click helper is deleted, and the specs use real taps and clicks. The mobile drag branch, which
+      dispatches drag events, goes too if Playwright's `dragTo` works there after the fix; otherwise it stays, with the
+      reason in a comment.
+    - The parent's look-and-feel check (DoD 5) covers classic here: at 390 px, in Midnight and Soft Light, against
+      1.0's desktop look.
   - **A12, the version choice (owner, 2026-12-05; D26, confirmed by the owner the same day):**
     - Settings gets two radio inputs (not buttons, B11) under "When the new version replaces this one:": "Move me to
       the new version" (the default) and "Stay on 1.1", with the line "The new version isn't out yet. This choice
@@ -1828,7 +1866,8 @@ table at the switch-over). The root stays classic until the switch-over.
       none of them.
 - [ ] **v1.3.4 — Particles**
   - `fx/particles.js` per §5 (U1, U10), seeded as in §4.5.
-    - Without WebGL the controls are disabled with an explanation, and nothing throws (B5).
+    - Without WebGL the controls are disabled with an explanation, and nothing throws or logs an error: the renderer
+      is created only after a WebGL context could be made, as in classic's B5 fix.
     - Reduced motion shows a static field.
   - Appearance › Particles: on/off, the Amount drag bar with its value bubble, the Max field, and Reset to 5,000.
 - [ ] **v1.3.5 — Pointer-drag engine** (O14, S7)
@@ -1933,8 +1972,10 @@ table at the switch-over). The root stays classic until the switch-over.
     - the preview-mode tests retire, except those for detecting and deleting the preview copy (§4.10).
   - **Classic switch:**
     - `src/boot/classic.js` is a plain script loaded first: if `mp.classic` is `'1'`, it goes to `/v1/` before anything
-      else loads. A load whose URL has `?v2` is never redirected, and the server's error pages under `/v1/` link to
-      `/?v2` ("Open the new version"), so a broken `/v1/` can't strand a browser that chose classic (D26);
+      else loads. A load whose URL has `?v2` is never redirected (D26);
+    - the server answers a 404 or 5xx for any path under `/v1/` with a fixed HTML page under the classic CSP, with no
+      script, that links to `/?v2` ("Open the new version"), so a broken `/v1/` can't strand a browser that chose
+      classic. Server test: `GET /v1/missing` returns 404 with that page and its link;
     - About offers "Open classic version" and "Always open classic" (which sets `mp.classic`);
     - `/v1/` gets a compatibility patch (A12):
       - Settings shows "When I open todo.polimorph.dev in this browser:" with two radios, "Open the new version" (the
@@ -1944,6 +1985,9 @@ table at the switch-over). The root stays classic until the switch-over.
         `mp.classic` and opens `/`. Without the clear, the boot script would send the user straight back.
       - v1.1.4's A12 spec is replaced by this patch's spec, and the characterization suite's Settings pins at `/v1/`
         are updated to the patched wording in the same commit.
+      - `v1/ABOUT.md`'s paragraph on the version choice is rewritten in the present tense, in the patch's words ("Open
+        the new version" / "Stay on 1.1", the "Try the new version →" link). `v1/version-readmes/1.1.md` stays as it
+        was (history).
     - E2E:
       - an `mp.classic` of `'1'` saved through classic 1.1's own setting before the switch-over (the `cp1` ref copy,
         §6) makes `/` open `/v1/`, and the visit leaves every `localStorage` key, every `masterProcrastinator` record
@@ -1952,8 +1996,8 @@ table at the switch-over). The root stays classic until the switch-over.
         navigates; "Stay on 1.1" then sends the next visit to `/` back to `/v1/`;
       - with `mp.classic` `'1'`, `/v1/` shows the header link without opening Settings; the link lands on `/`, which
         stays there after a reload, and the key is absent;
-      - with `/v1/` faulted to 404 and `mp.classic` `'1'`, the error page's link opens the new app, and turning off
-        About's "Always open classic" clears the key.
+      - with `/__dev/fault`'s `v1-missing` on (§6) and `mp.classic` `'1'`, `/` lands on `/v1/`'s error page, its link
+        opens the new app, and turning off About's "Always open classic" clears the key.
   - **First real load** (§4.9, v1.2.4): `pre2` (which also counts as this build's `prerelease`), then the migration.
     If `pre2` can't be written, the app opens read-only with Export, the classic link and any existing backups with
     Delete; other backup failures follow §4.9 (a notice, and the app stays writable).
@@ -1961,7 +2005,8 @@ table at the switch-over). The root stays classic until the switch-over.
     with the preview-copy offer from v1.3.8; About for a first-time visitor; What's new) now run at the root.
   - The fallback block now links to `/v1/`.
   - **Parity (RT-1):** every classic capability has a new-app equivalent, each checked by e2e. Each row has already
-    passed in real mode (`/real.html`) in its own version; here the same tests run at the root.
+    passed in real mode (`/real.html`) in its own version; here the same tests run at the root. The exception is the
+    A12 row, which is built and first tested here (the Classic switch E2E above).
 
     | Classic 1.1 | New app at the switch-over |
     |---|---|
@@ -2142,8 +2187,10 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     - **What is served from where.**
       - `version.json`, `/sw.js`, `/api/` and `/v1/` always go to the network and are never cached, so the app's own
         probe of `/sw.js` (below) always sees the server's answer. This list is checked first.
-      - Precached files are served only from the active cache.
-      - Nothing is cached except same-origin GET responses that are `ok` and of type `basic`.
+      - Precached files are served only from the active cache. A navigation is matched without its query
+        (`ignoreSearch` for `mode: 'navigate'`), so `/?v2` is served from the active cache like `/`.
+      - Nothing is cached except same-origin GET responses that are `ok` and of type `basic`. A request whose URL has a
+        query is never cached at run time; install stores each `?b=<build>` response under its URL without the query.
     - **Updates.**
       - A new worker waits until the Reload toast activates it (`skipWaiting`).
       - On `controllerchange` every tab reloads, told through a BroadcastChannel.
@@ -2177,6 +2224,7 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
 
     E2E in the `sw` project:
     - loading offline, and the controller being set after the first reload;
+    - `/?v2` while controlled, online and offline, served from the same build as `/`;
     - **production mode:** `deploy.js` stamps a copy of the worktree, and the test's server runs it without `--dev`:
       register, install, controlled after a reload, and an offline reload serves the app (`test:sw-prod` repeats this
       in Finalize on the committed files);
@@ -2402,7 +2450,7 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - titles with emoji, RTL text and CR/LF, and the 120-character cap;
     - `rid` validation and duplicates;
     - expiry, coalesced writes, and persistence across a restart.
-- [ ] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1)
+- [ ] **v1.8.2 — Reminders in the app** ★ (O24, U3; after v1.8.1; classic coexistence dimension, for the `/v1/` patch)
   - **Notifications tab:**
     - the access key and Unlock. The key field is then cleared, and only the token is stored, in `mp.reminders.device`;
     - the topic, with Generate (16 random bytes from `crypto.getRandomValues`, base64url). Nothing is pre-filled.
@@ -2423,16 +2471,26 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - if the serialized schedule would pass 240 KB, it is sent without titles, and status says so;
     - a 401 shows "This device was forgotten. Enter your access key again."
   - Turning on "Always open classic" while reminders are on asks: "Reminders update only while the new version is open.
-    Pause them?" If the user chooses Pause, the toggle turns on only after the server acknowledges the empty schedule
-    (or answers 401: the device is already gone). If the pause fails or the browser is offline, the toggle stays off
-    with "Couldn't pause reminders. Try again when online."
+    Pause them?", with Pause, "Keep them running" and Cancel.
+    - Pause: the toggle turns on only after the server acknowledges the empty schedule (or answers 401: the device is
+      already gone). If the pause fails or the browser is offline, the toggle stays off with "Couldn't pause
+      reminders. Try again when online."
+    - "Keep them running": the toggle turns on at once, and the last schedule keeps firing without updates (the
+      `/v1/` line below says so).
+    - Cancel or Esc: the toggle stays off, and nothing is sent.
+    - While reminders are locked (no `mp.reminders.device`), this browser has nothing on the server to pause, so the
+      toggle turns on at once without the dialog.
+
+    E2E: each of the three choices, a failed and an offline pause, and the locked state.
   - **`/v1/` compatibility patch (A12):** whenever classic's Settings shows "Stay on 1.1", just chosen or stored, and
     `mp.reminders` parses with `enabled: true`, a line under the choice says: "Reminders are set up in the new version.
-    They keep their last schedule but stop updating while you stay on 1.1. To pause or turn them off, use 'Try the new
-    version →' and open Settings › Notifications." A malformed `mp.reminders` counts as off. Classic reads only this
-    field (§4.12): it never writes `mp.reminders`, never reads `mp.reminders.device` and makes no network call. E2E:
-    with reminders enabled, choosing "Stay on 1.1" at `/v1/` shows the line, also after a reload; with reminders off
-    or `mp.reminders` malformed it doesn't; the raw-export test still finds no `mp.reminders*`.
+    While you stay on 1.1 they don't update, and a schedule that isn't paused keeps firing. To pause or turn them off,
+    open the new version and go to Settings › Notifications." It ends with a link to `/?v2` ("Open the new version
+    without changing this choice"), never the "Try the new version →" link, which would clear the choice. A malformed
+    `mp.reminders` counts as off. Classic reads only this field (§4.12, D26): it never writes `mp.reminders`, never
+    reads `mp.reminders.device` and makes no network call. E2E: with reminders enabled, choosing "Stay on 1.1" at
+    `/v1/` shows the line, also after a reload, and its link opens the new app with `mp.classic` still `'1'`; with
+    reminders off or `mp.reminders` malformed it doesn't; the raw-export test still finds no `mp.reminders*`.
   - The task dialog shows an unlock hint while reminders are locked.
   - **Secrets:** `mp.reminders.device` never appears in exports, backups or feedback, and `mp.reminders` is never
     exported or imported (unit tests). Neither appears in "Export raw data": an e2e test seeds the device token, corrupts
@@ -2578,9 +2636,10 @@ log):
   - The parent checks the headers as delivered and records the date in the checkpoint log.
   - **As delivered (2026-12-05):** Apache sends `no-cache` on every response, and Cloudflare passes it on for HTML,
     Markdown and JSON, which it doesn't cache. On JS, CSS and images, which it does cache, Cloudflare still puts its
-    4-hour `max-age` instead. That residue is accepted: classic 1.1 requests its scripts and styles with a version
-    query (v1.1.1), so no 1.1 page can pick up a cached 1.0 file, and Cloudflare's cache is purged at the cutover
-    (v1.1.6). The 7 days count from the first check that saw `no-cache` on every HTML, Markdown and JSON response.
+    4-hour `max-age` instead. That residue is accepted (§4.4): classic 1.1 requests its scripts and styles with a
+    version query (v1.1.1), so no 1.1 page can pick up a cached 1.0 script or stylesheet; images carry no code, and
+    1.1 changes none; and Cloudflare's cache is purged at the cutover (v1.1.6). The 7 days count from the first check
+    that saw `no-cache` on every HTML, Markdown and JSON response.
 - **Optional, after the downloads: pin the old site's scripts.** Applied and checked live on 2026-12-05 (checkpoint
   log). Until CP-1, and on the Oracle fallback afterwards,
   the live site runs whatever jsDelivr serves for the unversioned `marked`. The drain goes ahead at once and never
@@ -2630,7 +2689,9 @@ log):
 6. On your real profile, all your tasks, icons and attachments are there.
 7. Export your real data once: one click gives one file.
 8. In DevTools on the live site, with your real data loaded, the console shows no errors.
-9. Use the site normally for a few days, then retire the Oracle host.
+9. On your phone: the page fits the screen, the title types and glitches, and New Task, 🌗, Settings, Export, Import
+   and each dialog's close button respond to a tap.
+10. Use the site normally for a few days, then retire the Oracle host.
 
 If Firefox and WebKit couldn't be installed: in Safari or Firefox, open Settings and the task dialog, close them with
 Enter, Esc and the buttons, and open an image attachment. (Not needed: both were installed on 2026-12-05.)
@@ -2727,7 +2788,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D23 | The update check compares build hashes, not version numbers, and a rollback is deploying the previous checkpoint's commit. Every server from v1.1.5 answers `/sw.js` with a built-in tombstone when the site has no worker. The tombstone never claims pages: it messages only the pages the old worker controlled, lets a running app reload through its own safe path (no deadline), and after 10 s navigates only pages that didn't answer and are visible. Accepted risk: if WebKit loses a page's reply (untested when WebKit can't be installed), that page is treated as one that didn't answer. | A rollback must reach open tabs and installed apps the same way an update does, even to a release from before the first service worker, without losing a draft or cutting off an import. |
 | D24 | Reminder sending budgets: per device, per key, and global, with reserved budgets for chosen keys. | One misbehaving key or device can't use up the server's ntfy allowance or the owner's own reminders. |
 | D25 | Six checkpoints rather than "a couple": CP-1 (hosting moves), CP-2a (the preview on your real data), CP-2b (the public switch-over), CP-3a (the first service worker), CP-3b (the first reminder server), CP-4 (final). To have fewer: CP-2b can already follow CP-2a in one sitting when no fixes are needed, and CP-3a and CP-3b can become one deploy, at more risk per deploy. | Each is the first time something risky meets real users, real data or real hosting, and only the owner can test it there. |
-| D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer. |
+| D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. From v1.8.2, classic at `/v1/` also reads `mp.reminders.enabled` (that field only: it never writes `mp.reminders` and never reads `mp.reminders.device`), so that field's name and boolean meaning are frozen too. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer of `mp.classic` and the new reader of `mp.reminders.enabled`. |
 
 ## 10. Traceability
 
@@ -2834,7 +2895,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B9 | Attachment removal applies on Cancel; no icon removal | v1.1.4 (classic attachments), v1.3.7 (D2) |
 | B10 | Double save; Enter saves with Cancel focused | v1.1.2, v1.1.4, v1.3.7 |
 | B11 | Settings Enter / reset / About close the dialog | v1.1.4, v1.3.3 |
-| B12 | 🌗 discards the theme; shadow not saved | v1.3.3, v1.6.0 (D2) |
+| B12 | 🌗 discards the theme (in classic too from 1.1, once B25 makes 🌗 work); shadow not saved | v1.3.3, v1.6.0 (D2) |
 | B13 | Duplicate copies `createdAt` | v1.1.2, v1.3.6 |
 | B14 | Particle count unbounded | v1.1.4, v1.3.4 |
 | B15 | = O2 | |
@@ -2847,8 +2908,8 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B22 | **New:** in classic, dragging a task while the title filter is on deletes every task the filter hides, and a drop in a sorted view overwrites the manual order | v1.1.0 (`test.fail`), v1.1.2, v1.3.6 (§5) |
 | B23 | **New:** in classic, if IndexedDB fails or is slow to open, the task list stays empty in memory, and the next render, tab switch, unload or 20-minute tick saves the empty list over the stored tasks | v1.1.0 (`test.fail`), v1.1.2, v1.2.3 |
 | B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
-| B25 | **New (v1.1.0):** in classic, every click on 🌗 throws (`activeThemeId` is undefined), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
-| B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the typing title stays about 640 px wide, so the page is about 880 px wide and the header buttons and the lists start off-screen | v1.1.0 (`test.fail`), v1.1.4 |
+| B25 | **New (v1.1.0):** in classic, every click on 🌗 throws a ReferenceError (`activeThemeId` is not declared), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
+| B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
 
 ## 11. Out of scope
 
