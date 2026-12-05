@@ -7,7 +7,8 @@ Statuses:
 - **Rejected:** with a reason.
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
-revision 3. Revision 3 renumbered several versions, so a round-1 reference may now point elsewhere.
+revision 3, round 3 → revision 4. Revisions 3 and 4 renumbered some versions, so an older reference may now point
+elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -276,3 +277,131 @@ Verdicts:
 | R2-SEC-10 | minor | **Accepted.**<br>• The proxy authenticates to Folio with `FEEDBACK_PROXY_KEY`, sent as `X-MP-Proxy-Key` and compared with `eq()`. The address header is honoured only with the key, on a named Docker network.<br>• The privacy promise mentions the network address. | §5, v1.9.1 |
 
 Nothing was rejected in round 2.
+
+## Round 3 (2026-12-04, on revision 3)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-2 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass-with-changes | 0 | 1 | 4 | none |
+| Data | pass-with-changes | 0 | 3 | 9 | none |
+| Process | pass-with-changes | 0 | 5 | 9 | N12 |
+| Security | pass-with-changes | 0 | 1 | 6 | none |
+
+The requirements lens reported three findings under other lenses' prefixes. They are renamed here and in the findings
+file: its P3-1 → **RT3-3**, its DS3-1 → **RT3-4**, its P3-2 → **RT3-5**.
+
+### Round-2 item reopened
+
+| ID | What was still wrong | Resolution in revision 4 |
+|---|---|---|
+| N12 | The switch-over may be built during CP-2a, so a branch `v1.3.9-…` and `docs/progress/v1.3.9.md` would exist before any CP-2a fix, and the first fix would claim the same ID. | The switch-over's branch and progress file are named by role (`v1.3-switch-over`) until its Finalize step fixes the ID. Versions are compared numerically, so 1.3.10 > 1.3.9 (§2.1, §2.7, §2.8, switch-over). |
+
+### Main structural changes in revision 4
+
+1. **Stacked branches (§2.6).**
+   - A version may be cut from its predecessor's unmerged branch.
+   - The base is recorded, and reviews cover `<base>...HEAD`.
+   - The base is merged in again after it changes, and `main` replaces it once it merges. Never rebase.
+   - At most 3 unmerged branches per stack.
+   - The chains are marked in §7, and the "while waiting" lines build as stacks.
+
+   (RT3-3, P3-2)
+2. **The switch-over is named by role**, numbering is numeric (`core/semver.js`), and CP-4 fixes stay 2.0.0 on the
+   rc. (RT3-1, N12, P3-3, DS3-9, RT3-4, P3-9)
+3. **Rollback to a release before the first service worker works as is.** From v1.1.5 the server answers `/sw.js` with
+   a built-in tombstone whenever the site has no `sw.js`, so every checkpoint commit retires installed workers when
+   redeployed. v1.7.1 tests the real rollback, restarting the server from the CP-2b commit on the same origin.
+   (DS3-2, P3-5, R3-SEC-1)
+4. **Prerelease backups are keyed by build.**
+   - Every deploy gets one, rc builds included.
+   - A rollback load takes none.
+   - The newest 3 are kept, plus every one from the last 30 days.
+
+   (RT3-4, DS3-7, R3-SEC-3)
+5. **The seal's order is fixed:**
+   - it is checked before a tab adopts a list, and inside every read-modify-write;
+   - a mismatch is re-read after 250 ms, also on load;
+   - the backup is taken from memory that hasn't been replaced yet;
+   - classic leaves a `hw.tasksSealBroken` marker for v2.
+
+   (DS3-1)
+6. **Real-mode testing before the switch-over.** The dev-only `/real.html` runs the new app in real mode on fixture
+   data, so multi-tab, the seal, import, restore, backups and deletion are tested long before CP-2b. (P3-1)
+7. **New bug B22:** classic's drop handler deletes every task the title filter hides. It is fixed in v1.1.2 and
+   pinned by a `test.fail` in v1.1.0. (DS3-3)
+8. **Line endings:** `.gitattributes` in v1.1.0, and the build hash normalizes CRLF. (P3-4)
+9. **Restore, import and deletion details:**
+   - a key-to-group table for restore;
+   - a backup exports as a standard export;
+   - import refuses the internal backup format;
+   - Merge rules for a newer local copy, themes and tiles;
+   - only `f_` ids are ever deleted.
+
+   (DS3-4, DS3-5, DS3-6, DS3-8, R3-SEC-6)
+10. **v1.3.1 is split.** The ★ preview and real-mode infrastructure stays in v1.3.1. The shell moves into v1.3.2,
+    "Shell and UI components", so no other version is renumbered. (P3-12)
+11. **Reminders never take the site down.** A bad reminder configuration leaves the reminder routes dormant and is
+    reported in `/api/health`. v1.1.5's hook means v1.8 adds only new files, and shutdown flushes state. (P3-10,
+    P3-11, R3-SEC-7)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT3-3 (was P3-1) | major | **Accepted.** The stacking rules from the recommendation: the base is recorded, the review diff is `<base>...HEAD`, the base is merged in again after it changes and `main` replaces it once it merges, and a stack has at most 3 unmerged branches. The chains are marked in §7, and the resume procedure uses the recorded base. The depth cap is 3 rather than 2, so CP-1's wait can carry v1.2.1–v1.2.3 alongside v1.2.0. | §2.1, §2.4, §2.5, §2.6, §7 intros, §8, progress README |
+| RT3-1 | minor | **Accepted.**<br>• (1) The switch-over's branch and progress file are named by role. Changed: they keep the role name instead of being renamed at Finalize, which avoids renaming files mid-flight; the progress file records the final ID.<br>• (2) "Every version from v1.3.1 up to the switch-over, CP-2a fixes included" everywhere.<br>• (3) Numeric semver, with the unit cases. | §2.1, §2.3, §2.7, §2.8, §3, §4.10, v1.3 intro, switch-over |
+| RT3-4 (was DS3-1) | minor | **Accepted.** Prerelease backups are keyed by `mp.lastBackupBuild`. The version stays as a label. CP-4 fixes are `v2.0.0-fix-*` on the rc, never v2.0.1. | §2.8, §2.9, §4.5, §4.9, v1.2.4, v2.0.0 |
+| RT3-5 (was P3-2) | minor | **Accepted, with DS3-12 and P3-7.**<br>• `/__dev/ref` copies run as they did live: CDN URLs are rewritten to the same vendored versions, and they are served without a CSP so v1.0's inline `onload` runs.<br>• Each test first asserts a full boot, then exercises the theme, particle and task saves and the periodic save. | §6, v1.1.2, v1.1.6, §2.9 |
+| RT3-2 | minor | **Accepted.** D25 explains the six checkpoints and how to have fewer: CP-2b in the same sitting as CP-2a when no fixes are needed (now allowed in §8), or CP-3a and CP-3b as one deploy. It joins the decisions sent with the hand-off, and the hand-off message lists the sessions and what each involves. | §8, D25 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS3-1 | major | **Accepted.** §4.4 now fixes the order:<br>• the seal is checked before adopting, and inside every read-modify-write (an addition, so a mutation in the 250 ms window can't swallow the evidence);<br>• the 250 ms re-read applies on load too;<br>• the previous state is taken from memory that hasn't been replaced yet;<br>• the `hw.tasksSealBroken` marker is frozen, and `shadow` isn't refreshed while it is set.<br>All three recommended tests are included. | §4.1, §4.4, §4.9, §4.12, v1.1.2, v1.2.3 |
+| DS3-2 | major | **Accepted, changed.** Instead of a rollback build tool, the built-in tombstone from R3-SEC-1: every commit from v1.1.5 serves it when it has no `sw.js`, so a rollback is the old commit as it is. The tombstone navigates no `/v1/` page. The real rollback is tested with the CP-2b commit's own server, and the CP-3a message names the rollback commit. | §2.9, v1.1.5, v1.7.1, v1.7.2, §8, D23 |
+| DS3-3 | major | **Accepted.** B22 (new, D13):<br>• v1.1.2 disables drag while the title filter or a non-manual sort is active;<br>• a drop is a by-id move patch on the freshly read list;<br>• v1.1.0 adds the `test.fail('B22')` characterization test.<br>Confirmed in code: `js/utils.js` rebuilds `state.tasks` from the visible items. | v1.1.0, v1.1.2, §10, D13 |
+| DS3-4 | minor | **Accepted.**<br>• A key-to-group table, with `hw.tasksSeal` and the classic keys never restored.<br>• Restored tasks go through the inline-dataURL step.<br>• Deleting a backup queues its own files, like roll-off.<br>• Unit tests. | §4.8, §4.9, v1.2.2, v1.2.5 |
+| DS3-5 | minor | **Accepted.**<br>• Both apps' processors delete only `^f_[a-z0-9]+$` ids.<br>• Both importers keep a bare reference only if it is an `f_` id whose record exists.<br>• Frozen in §4.12, set in v1.1.2.<br>Confirmed in code: classic import keeps `{...t}`, so a bare `iconId` survives. | §4.1, §4.8, §4.12, §4.13, v1.1.2, v1.2.2 |
+| DS3-6 | minor | **Accepted.**<br>• A backup's Export is a standard export v2 with its files, named `todo-backup-<kind>-<date>.json`.<br>• The Safari/iOS line is in the Data tab and ABOUT.<br>• The persistent-storage status is already in the Data tab (S1). | §4.9, v1.2.5, v1.3.8 |
+| DS3-7 | minor | **Accepted, changed (with R3-SEC-3).** The newest 3 plus 30 days, and a rollback load takes no backup. The "never roll off the backup before a replaced version" rule is left out: the 30-day window and the skipped rollback cover the case more simply. | §4.9, v1.2.2, v1.2.4 |
+| DS3-8 | minor | **Accepted.**<br>• "Local strictly newer → kept (yours is newer)".<br>• A theme with the same id and different content becomes an " (imported)" copy.<br>• Tiles: union.<br>• Undo reverts every group the import wrote.<br>• Unit tests. | §4.13, v1.2.5 |
+| DS3-9 | minor | **Accepted.** `core/semver.js` is used by the stamp, What's new and backups, and `mp.lastSeenVersion` only moves up. | §2.7, v1.2.1 |
+| DS3-10 | minor | **Accepted.**<br>• `masterProcrastinator` is opened only with the literal `1` (grep test).<br>• The isolation snapshot includes the database version.<br>• The preview-existence check uses `indexedDB.databases()`, or an aborted upgrade.<br>• The deletion date lives in `mpPreview`'s `kv`. | §4.1, §4.10, v1.2.2 |
+| DS3-11 | minor | **Accepted, extended.**<br>• v2's Clear completed removes tasks only, and "Clear past & dismissed events" is separate (v1.4.0).<br>• Instead of only documenting classic's behaviour, classic 1.1's Clear completed also keeps `kind: 'event'` items (a frozen behaviour set in v1.1.2), so classic never deletes events that way. | §4.6, §4.12, §5, v1.1.2, v1.3.8, v1.4.0 |
+| DS3-12 | minor | **Accepted, with RT3-5.** Changed: the CDN URLs are rewritten by the server rather than routed per test, so the copy also works when opened by hand. | §6 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P3-1 | major | **Accepted.**<br>• The dev-only `/real.html` is `next.html` with real storage mode, generated by the dev server and refused in production.<br>• Every v1.3.x data-path e2e test runs there, including v1.3.6's and v1.3.7's multi-tab and v2 + classic tests, and v1.3.8's Data tab.<br>• The switch-over's parity rows have already passed in real mode.<br>• The CP-2b message says real mode was tested on fixtures only. | §3, §4.10, §6, v1.3 intro, v1.3.1, v1.3.6–v1.3.8, switch-over, §8 |
+| P3-2 | major | **Accepted:** same as RT3-3. | §2.6 |
+| P3-3 | major | **Accepted, changed.** Instead of fixing the switch-over at v1.3.10 (which leaves no room for a second CP-2a fix round), the switch-over is named by role until its Finalize step (see N12). Numeric comparison is required everywhere. | §2.1, §2.7, §2.8, switch-over |
+| P3-4 | major | **Accepted.**<br>• v1.1.0 commits `.gitattributes` (`* text=auto eol=lf`, `vendor/** -text`, binary types) with `git add --renormalize .`.<br>• The build hash normalizes line endings and leaves out the stamped files.<br>• The vendor test hashes raw bytes.<br>• A fresh-worktree `check:stamp` test.<br>Confirmed on this machine: the system gitconfig sets `core.autocrlf=true`, and there is no `.gitattributes`. | §2.7, §3, v1.1.0, v1.1.1, v1.3.1 |
+| P3-5 | major | **Accepted, changed:** the built-in tombstone (R3-SEC-1) makes a `rollback/pre-sw` branch unnecessary, because every commit from v1.1.5 already serves it. The real rollback is tested against the CP-2b commit's own server. | §2.9, v1.1.5, v1.7.1, v1.7.2 |
+| P3-6 | minor | **Accepted** (the second option): v1.2.1, the first version whose harness pages import `src/`, adds it to the allowlist, the Dockerfile and `.dockerignore`. Nothing deploys between v1.2.1 and CP-2a. | v1.1.5, v1.2 intro, v1.2.1 |
+| P3-7 | minor | **Accepted, with RT3-5.** The guard's allowances are per test, each with its B-id. | §6 |
+| P3-8 | minor | **Accepted.**<br>• check-host `--origin` and `--public`.<br>• The pre-check mounts the repo read-only.<br>• check-container runs through a mount and tests symlink refusal in a `/tmp` root through the server's own resolver.<br>• The data folder is created at CP-1.<br>• A unit test checks the paths in the README's commands. | v1.1.6, v1.8.3, §8 CP-1 |
+| P3-9 | minor | **Accepted.**<br>• Finalize merges `main` (or the rc) first, then does the quick check and look-and-feel.<br>• Finalize runs only when the version is next to merge.<br>• `stamp` and `check:stamp` are placeholders until v1.3.1.<br>• The v2.0.0 fix mechanics (progress-file names, merging the rc, stamping 2.0.0 at rc cut). | §2.4, §2.8, v1.1.0, v2.0.0 |
+| P3-10 | minor | **Accepted.**<br>• (a) `theme/usercolor.js` `applyUserColor()` is created in v1.3.6 and used by tiles and chips. v1.6.1 changes only the helper, and its probe starts from the theme engine, not from v1.5's boot code.<br>• (b) v1.1.5's optional-module hook. | v1.1.5, v1.3.6, v1.4.4, v1.5, v1.6, v1.8 header |
+| P3-11 | minor | **Accepted.**<br>• An invalid reminder configuration leaves the reminder routes dormant, with one error line, and the site keeps serving.<br>• `/api/health` reports `'off' \| 'on' \| 'misconfigured'`, and check-host fails on `'misconfigured'`.<br>• Server tests. | v1.1.5, v1.8 header, v1.8.0, v1.8.1, v1.8.3, §8 CP-3b |
+| P3-12 | minor | **Accepted, changed.** v1.3.1 keeps the ★ infrastructure (preview mode, `/real.html`, CSP and Trusted Types, version files and stamp, greps). The shell moves into v1.3.2, now "Shell and UI components", so nothing after it is renumbered. | v1.3.1, v1.3.2, §10 |
+| P3-13 | minor | **Accepted.** From v1.7.1, `check-host --public` checks `cf-cache-status` and `Cache-Control` on `/sw.js`, `/version.json` and `/`, so CP-3a's first step covers the Cache Rule. | v1.7.1, §8 CP-3a |
+| P3-14 | minor | **Accepted.**<br>• (a) In v2.0.0, Opus covers five dimensions, and from round 2 only re-verifies its own open majors.<br>• (b) Playwright uses at most half the cores, at most 2 concurrent e2e runs, and one worker for timing-sensitive tests. | §6, v2.0.0 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R3-SEC-1 | major | **Accepted.**<br>• v1.1.5's built-in tombstone, served when the site has no `sw.js`.<br>• The client unregisters on a 404.<br>• The e2e restarts the CP-2b commit's own server on the same port.<br>• §2.9.3 and the README say a rollback is just deploying the previous checkpoint commit.<br>The tombstone navigates no `/v1/` page (from DS3-2). `tools/sw-tombstone.js` is dropped. | §2.9, §3, v1.1.5, v1.7.1, D23 |
+| R3-SEC-2 | minor | **Accepted.** check-host `--origin` and `--public`, both commands in the README, and a Cloudflare check on a temporary, unlisted hostname before the CP-1 cutover. Later checkpoints run `--public`. | v1.1.6, §8 |
+| R3-SEC-3 | minor | **Accepted:** same as DS3-7, plus "Before <version>" labels. | §4.9, v1.2.4, v1.3.8 |
+| R3-SEC-4 | minor | **Accepted.**<br>• Device default 20 and key default 50.<br>• Reminders are `'misconfigured'` (instead of refusing to start, per P3-11) unless the device budget is below every key's budget.<br>• A server test. | v1.8.1, v1.8.3 |
+| R3-SEC-5 | minor | **Accepted, changed.**<br>• The fixed name map, `execFile` with an argument array, and the `Host` check against DNS rebinding.<br>• Instead of a per-run token on every `/__dev/*` path, `/__dev/fault`, the one that changes behaviour, accepts only POST with an `X-MP-Dev` header, which no cross-site page can send without a preflight. `/__dev/ref` only serves fixed, read-only copies.<br>• Server tests. | §6, v1.1.0 |
+| R3-SEC-6 | minor | **Accepted.**<br>• Import refuses every format that isn't an export, including `mp-backup`, and never writes raw keys.<br>• A backup's Export is a standard export (DS3-6).<br>• A unit test. | §4.9, §4.13, v1.2.5 |
+| R3-SEC-7 | minor | **Accepted.**<br>• The integration surface: `mountReminders(env)` returns `{handler, close, state}`, and `keys.mjs` handles `--new-key`, both through v1.1.5's hook.<br>• `close()` flushes on SIGTERM, and compose has `stop_grace_period: 10s`.<br>• A server test.<br>• MP's `who()` trusts the header only from `TRUSTED_PROXY_CIDRS`. | v1.1.5, v1.1.6, v1.8 header, v1.8.1 |
+
+Nothing was rejected in round 3.
