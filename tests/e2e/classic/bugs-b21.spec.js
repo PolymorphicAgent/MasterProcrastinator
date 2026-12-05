@@ -5,7 +5,7 @@
 // (SVG included) are drawn into a canvas.
 //
 // The user's way to open these URLs in a tab is the browser's own menu ("Open link/image in new tab"), which a test can't
-// click. The test takes the real URL from the page and opens it from the page with window.open, which is the same
+// click. The test takes the real URL from the page and opens it from the page with a target=_blank link click, which is the same
 // navigation. The files' scripts set a localStorage flag: it is set only if the file ran as a page on the site's origin.
 // Both files are in IndexedDB as an import stores them (seed()).
 
@@ -35,7 +35,12 @@ const flags = async (page) => {
 async function openInNewTab(page, url) {
   const [popup] = await Promise.all([
     page.waitForEvent('popup', { timeout: 5000 }).catch(() => null), // a download opens no page
-    page.evaluate((u) => void window.open(u), url),
+    page.evaluate((u) => {
+      const a = document.createElement('a');
+      a.href = u;
+      a.target = '_blank';
+      a.click();
+    }, url),
   ]);
   if (popup) await popup.waitForLoadState('load').catch(() => {}); // inline scripts have run by 'load'
   return popup;
