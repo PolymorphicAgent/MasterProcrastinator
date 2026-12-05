@@ -1,0 +1,138 @@
+# Test helpers
+
+How to write a spec against classic without reading the helpers' code. The rules come from roadmap §6.
+
+## Running things
+
+| Command | What it runs |
+|---|---|
+| `npm test` | unit, server, then e2e |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
+| `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
+| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through: `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
+| `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
+| `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
+
+- **Ports.** The config picks one free port per run (or uses `MP_PORT`) and starts `mp-server --dev` on it. It never
+  reuses a running server. Never bind 8080, 8090 or 8191 from a test. Specs use relative URLs (`baseURL` is set), never a
+  port.
+- **Several runs at once** (several worktrees, or several spec authors): give each its own `--output=<dir>`. The reporter
+  is `list`, so no HTML report gets overwritten.
+- **Load.** At most half the CPU cores are used as workers. Don't add `--workers`.
+- A global setup checks the `X-MP-Root` header of the server against this worktree and stops the run with a clear message
+  when another tree answers.
+
+## Projects, and how a spec opts in
+
+| Project | Browser setup | Runs |
+|---|---|---|
+| `desktop` | 1440x900 | every spec |
+| `tablet` | 1024x768 | every spec |
+| `mobile` | 390x844, touch, mobile emulation | every spec |
+| `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
+| `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
+
+Tags are **additive**: a test tagged `@nowebgl` runs in desktop, tablet and mobile as well as in nowebgl. A test that
+makes sense in one project only skips itself elsewhere:
+
+```js
+test('without WebGL the particle controls say so', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'nowebgl', 'only meaningful without WebGL');
+  ...
+});
+```
+
+Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
+`@forcedark` at the end of the title); the project filters match against the full title.
+
+**Timing-sensitive tests** (the touch and sw projects, the no-movement test; none yet) get the tag `@timing`. The normal
+pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in a second pass. `@timing` combines with the
+other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
+
+The WebGL in the three normal projects is software WebGL (`--enable-unsafe-swiftshader`), so the particle background works
+in headless Chromium. In `nowebgl`, three.js logs `THREE.WebGLRenderer: ...` console errors itself, and classic hits B5
+(see `tests/e2e/classic/smoke.spec.js` for the allowances).
+
+## The console guard (`guard.js`)
+
+Call it once at the top of a spec file, or inside a `test.describe` to scope it:
+
+```js
+import { guard } from '../../helpers/guard.js';
+guard();   // every test in the file fails on a console error, a page error, or a request to an unlisted host
+```
+
+It fails a test on:
+
+- a console error (`console.error`, and the browser's own errors, such as a failed resource load);
+- an uncaught page error;
+- a request to any host other than `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com` (allowed until v1.1.1)
+  and the local server. `data:`, `blob:` and `about:` are ignored.
+
+Warnings and logs are not problems. Headless Chromium's GPU performance warning is allowed everywhere (`GLOBAL_ALLOW` in
+`guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
+
+```js
+guard({ allow: [{ match: /PARTICLE_COLORS is not defined/, reason: 'B5: particle globals are never defined' }] });
+
+// only in one project:
+guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 'setSize', reason: 'B5' }] : []) });
+```
+
+- `match` is a substring (string) or a `RegExp`, tested against the message, the page error (`Name: message`) or the request
+  URL. An allowance silences only what it matches, and every allowance needs a `reason` (its B-id).
+- A bug test that is a `test.fail()` fails on its assertion. If the page also logs the bug's console error, allow that
+  message in the spec, so the failure comes from the assertion and not from the guard.
+- A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
+  `createGuard({ allow }).attach(context)` and call `.assertClean()` yourself at the end.
+
+## Seeding and reading storage (`seed.js`)
+
+```js
+import { seed, readLocal, readFiles } from '../../helpers/seed.js';
+import { CLASSIC_URL } from '../../helpers/urls.js';
+
+await seed(page, {
+  local: {
+    'hw.tasks': [ /* task objects */ ],              // non-strings are JSON.stringify'd; null or undefined skips the key
+    noFirstVisit: 'true',                            // classic stores the string "true"
+    lastLoadedVersion: { major: 1, minor: 0, ver: 1 },   // classic's VERSION object, as JSON
+  },
+  files: [{ id: 'f_1', name: 'a.txt', type: 'text/plain', text: 'hello' }],   // or base64 / bytes / dataURL
+});
+await page.goto(CLASSIC_URL);                        // classic boots on the seeded data
+```
+
+- Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) classic
+  throws at start-up, which is the legacy-user case from CLAUDE.md (a fixture of its own).
+- `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
+  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
+- `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
+  `[{ id, name, type, size, base64 }]` sorted by id. Both need the page on the app's origin (after `seed` or `goto`).
+- A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
+- Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
+
+## Entry URLs and paths (`urls.js`, `paths.js`)
+
+- `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and
+  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out.
+- To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
+  Never `readFileSync('index.html')` or a path you built from `'js'` yourself.
+- `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line.
+
+## Fixtures (`tests/fixtures/`)
+
+- Files are named `v1-*.json` (classic data, hostile input, exports) and, from v1.2.1, `v2-*.json`. `.gitignore` has
+  `!tests/fixtures/**`, so even a name like `todo-list-x.json` is committed.
+- A fixture is data, never code: don't run strings from it anywhere but in the browser under test (they can be hostile).
+- Load one in a spec with `JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-example.json', import.meta.url), 'utf8'))`.
+  (The grep test only flags `index.html`, `js/` and `css/` reads; fixtures are fine.)
+- Fixtures for storage (a `hw.tasks` array, a files list) go to `seed(page, ...)`. Export fixtures are what the import test
+  uploads: `page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer })`.
+
+## Server tests (`mpserver.js`)
+
+`startServer({ dev, root })` starts a real `mp-server` process on a free port and returns `{ port, url, root, stop() }`;
+`request(server, rawPath, { method, headers })` sends the path exactly as given (no normalising), so traversal and
+encoding cases reach the server raw. `runServer({ args, env })` runs it to completion, for start-up failures. Always
+`await server.stop()` in an `after` hook.
