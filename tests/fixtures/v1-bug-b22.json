@@ -1,0 +1,9 @@
+{
+  "_comment": "B22: dragging a task while the title filter hides others, or while a sort is on. Manual order is Alpha one, Beta one, Alpha two, Beta two. Due dates make 'Due date up' order Beta two, Alpha two, Alpha one, Beta one (Beta two is due first).",
+  "tasks": [
+    { "id": "t_b22a1", "title": "Alpha one", "due": "2030-03-03", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1700000000001 },
+    { "id": "t_b22b1", "title": "Beta one", "due": "2030-04-04", "description": "", "color": "#0ea5e9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1700000000002 },
+    { "id": "t_b22a2", "title": "Alpha two", "due": "2030-02-02", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1700000000003 },
+    { "id": "t_b22b2", "title": "Beta two", "due": "2030-01-01", "description": "", "color": "#0ea5e9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1700000000004 }
+  ]
+}
