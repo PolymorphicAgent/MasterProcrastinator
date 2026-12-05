@@ -14,6 +14,14 @@ export function isLoopbackHost(host) {
 }
 
 /**
+ * True if a bound address (server.address().address: always numeric) is loopback: 127.0.0.0/8, ::1 or ::ffff:127.x.x.x.
+ * Unlike isLoopbackHost it is not satisfied by a name: this is the check after bind(), on what the name resolved to.
+ */
+export function isLoopbackAddress(address) {
+  return typeof address === 'string' && address.trim().toLowerCase() !== 'localhost' && isLoopbackHost(address);
+}
+
+/**
  * Is this request's Host header one of the three loopback names with the server's own port?
  * A DNS-rebinding page reaches the server with its own domain name in Host, so it fails here.
  * `rawHeaders` is req.rawHeaders: a request with more than one Host header is refused.

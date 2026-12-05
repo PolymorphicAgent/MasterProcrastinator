@@ -101,19 +101,32 @@ export function parseTar(buf) {
   return { files, dirs };
 }
 
-/** Lazy per-server store of archive copies, keyed by commit hash. */
-export function createRefStore(cwd) {
+/**
+ * Lazy per-server store of archive copies, keyed by commit hash.
+ * A name that resolved to a commit keeps that hash for the life of the server (a commit hash never changes, and a tag
+ * that exists is not moved during a run), so a page with fifteen files costs one `git rev-parse`, not fifteen. Requests
+ * that arrive while the first one is still resolving share it. A miss (an unknown name, a tag that doesn't exist yet,
+ * a git failure) is never kept: a tag created later (v1.1 at CP-1) is found by the next request.
+ * `resolve` and `archive` are for tests; they default to git.
+ */
+export function createRefStore(cwd, { resolve = resolveRef, archive = (hash) => git(['archive', '--format=tar', hash], cwd) } = {}) {
   const loaded = new Map();
+  const hashes = new Map(); // name -> Promise<hash|null>, dropped again when it didn't resolve to a hash
+  const hashOf = (name) => {
+    if (!hashes.has(name)) {
+      const pending = resolve(name, cwd);
+      hashes.set(name, pending);
+      pending.then((hash) => hash || hashes.delete(name), () => hashes.delete(name));
+    }
+    return hashes.get(name);
+  };
   return {
     /** Resolves to { hash, files, dirs } or null when the name is unknown, its tag is missing, or git fails. */
     async get(name) {
-      const hash = await resolveRef(name, cwd);
+      const hash = await hashOf(name).catch(() => null);
       if (!hash) return null;
       if (!loaded.has(hash)) {
-        loaded.set(
-          hash,
-          git(['archive', '--format=tar', hash], cwd).then(parseTar),
-        );
+        loaded.set(hash, Promise.resolve(archive(hash)).then(parseTar));
         loaded.get(hash).catch(() => loaded.delete(hash));
       }
       try {

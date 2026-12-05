@@ -33,11 +33,13 @@ export function securityHeaders({ production }) {
 
 /**
  * Which CSP a document gets: 'classic', 'newapp', or null (none).
+ * `pathname` should be the path of the file that was served (the server passes the resolved file's path relative to the
+ * root), not the spelling of the request: the match ignores case because Windows and macOS file systems do.
  * `isRefCopy` is a /__dev/ref/ copy of an old commit: those run as they did live, without a CSP.
  */
 export function cspKindFor(pathname, { isRefCopy = false } = {}) {
   if (isRefCopy) return null;
-  return /(^|\/)next\.html$/.test(pathname) ? 'newapp' : 'classic';
+  return /(^|\/)next\.html$/.test(String(pathname).toLowerCase()) ? 'newapp' : 'classic';
 }
 
 /** The CSP value for a kind, or undefined while CSP_ENABLED is false. */

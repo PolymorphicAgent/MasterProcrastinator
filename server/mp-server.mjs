@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isLoopbackAddress } from './lib/addr.mjs';
 import { createMpServer } from './lib/create-server.mjs';
 
 const USAGE = 'usage: node server/mp-server.mjs [--dev] [--port N] [--host ADDR] [--root DIR]';
@@ -61,7 +62,7 @@ const { server } = mp;
 server.on('error', (err) => fail(`cannot listen on ${opts.host}:${opts.port}: ${err.message}`, 1));
 server.listen(opts.port, opts.host, () => {
   const { address, port } = server.address();
-  if (opts.dev && !isLoopback(address)) {
+  if (opts.dev && !isLoopbackAddress(address)) {
     server.close();
     fail(`--dev bound to ${address}, which is not a loopback address; refusing to serve`, 1);
   }
@@ -71,10 +72,6 @@ server.listen(opts.port, opts.host, () => {
   console.log(`url: http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
   if (opts.dev) console.log('dev-only features on: X-MP-Root header, tests/harness/, /__dev/ref/<name>/');
 });
-
-function isLoopback(address) {
-  return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
-}
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {

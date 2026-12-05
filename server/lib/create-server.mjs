@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { isLoopbackHost, hostHeaderAllowed } from './addr.mjs';
 import { securityHeaders, cspKindFor, cspFor } from './headers.mjs';
 import { createRefStore } from './gitref.mjs';
@@ -92,7 +93,6 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1' }) {
     const parsed = parsePath(rawPath);
     if (!parsed.ok) return text(res, req, parsed.status, parsed.reason);
     const { segments, trailingSlash } = parsed;
-    const pathname = '/' + segments.join('/');
 
     // Dev-only features: absent (404) without --dev.
     if (segments.length && segments[0].toLowerCase() === '__dev') {
@@ -116,16 +116,19 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1' }) {
     if (r.redirect) return redirect(res, req, r.redirect, query);
 
     const mime = mimeFor(r.file);
+    // The CSP kind follows the file that is served (its canonical, root-relative path), not how the request spelled it.
+    const served = path.relative(realRoot, r.file).split(path.sep).join('/');
     res.writeHead(200, {
       ...baseHeaders(),
-      ...documentHeaders(pathname, mime),
+      ...documentHeaders(served, mime),
       'Content-Length': r.size,
       'Last-Modified': new Date(r.mtimeMs).toUTCString(),
     });
     if (headOnly) return res.end();
-    const stream = fs.createReadStream(r.file);
-    stream.on('error', () => res.destroy());
-    stream.pipe(res);
+    // pipeline, not pipe: when the client aborts, pipe leaves the file stream (and its handle) open; pipeline destroys both.
+    pipeline(fs.createReadStream(r.file), res, (err) => {
+      if (err && !res.destroyed) res.destroy();
+    });
   }
 
   async function serveRef(req, res, segments, trailingSlash, query) {

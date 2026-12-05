@@ -2,14 +2,14 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { hostHeaderAllowed, isLoopbackHost } from '../../server/lib/addr.mjs';
-import { REF_MAP, isRefName, parseTar } from '../../server/lib/gitref.mjs';
+import { hostHeaderAllowed, isLoopbackAddress, isLoopbackHost } from '../../server/lib/addr.mjs';
+import { REF_MAP, createRefStore, isRefName, parseTar } from '../../server/lib/gitref.mjs';
 import {
   CLASSIC_CSP, CSP_ENABLED, NEWAPP_CSP, cspFor, cspKindFor, securityHeaders,
 } from '../../server/lib/headers.mjs';
 import { mimeFor } from '../../server/lib/mime.mjs';
 import { isInside, parsePath, splitTarget, startsWithSegments } from '../../server/lib/paths.mjs';
-import { CLASSIC_URL, SEED_URL, withHash, withQuery } from '../helpers/urls.js';
+import { CLASSIC_URL, SEED_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
 import { CLASSIC_DIR, REPO_ROOT, classicPath } from '../helpers/paths.js';
 import path from 'node:path';
 
@@ -66,6 +66,12 @@ describe('addr', () => {
       assert.ok(!isLoopbackHost(h), String(h));
     }
   });
+  test('a bound address is loopback only as a number (the check after bind())', () => {
+    for (const a of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1']) assert.ok(isLoopbackAddress(a), a);
+    for (const a of ['0.0.0.0', '::', '192.168.1.20', '10.0.0.1', '::ffff:10.0.0.1', '127.0.0.256', '127.0.0.1.evil.com', 'localhost', 'LOCALHOST', '', undefined, null, 127]) {
+      assert.ok(!isLoopbackAddress(a), String(a));
+    }
+  });
   test('Host header check', () => {
     const headers = (...hosts) => hosts.flatMap((h) => ['Host', h]);
     assert.ok(hostHeaderAllowed(headers('localhost:8080'), 8080));
@@ -93,6 +99,11 @@ describe('headers', () => {
     assert.equal(dev['Strict-Transport-Security'], undefined);
     assert.equal(prod['Strict-Transport-Security'], 'max-age=31536000');
   });
+  test('the CSP kind ignores case: the file systems of Windows and macOS serve /NEXT.HTML as next.html', () => {
+    for (const p of ['/NEXT.HTML', '/Next.html', '/next.HTML', 'NEXT.html', '/Sub/Next.Html']) assert.equal(cspKindFor(p), 'newapp', p);
+    assert.equal(cspKindFor('/NEXT.HTML', { isRefCopy: true }), null);
+    assert.equal(cspKindFor('/INDEX.HTML'), 'classic');
+  });
   test('the CSP is defined (roadmap §3) and off until v1.1.1', () => {
     assert.equal(CSP_ENABLED, false);
     assert.equal(cspFor('classic'), undefined);
@@ -103,6 +114,10 @@ describe('headers', () => {
     assert.equal(NEWAPP_CSP, `${CLASSIC_CSP}; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`);
     assert.equal(cspKindFor('/index.html'), 'classic');
     assert.equal(cspKindFor('/next.html'), 'newapp');
+    assert.equal(cspKindFor('next.html'), 'newapp', 'a root-relative path, as the server passes it');
+    assert.equal(cspKindFor('/sub/next.html'), 'newapp');
+    assert.equal(cspKindFor('/xnext.html'), 'classic');
+    assert.equal(cspKindFor('/next.html.bak'), 'classic');
     assert.equal(cspKindFor('/index.html', { isRefCopy: true }), null);
   });
 });
@@ -130,6 +145,40 @@ describe('gitref', () => {
     );
     assert.ok(isRefName('live1.0') && isRefName('cp1') && isRefName('cp2b'));
     for (const n of ['nope', '__proto__', 'constructor', 'toString', 'hasOwnProperty', '', undefined, 'LIVE1.0']) assert.ok(!isRefName(n), String(n));
+  });
+
+  test('the ref store resolves a name once it has found a commit, shares a resolution in flight, and never keeps a miss', async () => {
+    const hash = 'a'.repeat(40);
+    const calls = [];
+    let answer = null; // the tag does not exist yet
+    let archives = 0;
+    const store = createRefStore('/nowhere', {
+      resolve: async (name) => {
+        calls.push(name);
+        return answer;
+      },
+      archive: async () => {
+        archives++;
+        return Buffer.alloc(1024);
+      },
+    });
+    assert.equal(await store.get('cp1'), null);
+    assert.equal(await store.get('cp1'), null);
+    assert.equal(calls.length, 2, 'a miss is looked up again, so a tag created later (v1.1 at CP-1) is found');
+    answer = hash;
+    const found = await store.get('cp1');
+    assert.equal(found.hash, hash);
+    assert.equal(calls.length, 3);
+    await Promise.all([store.get('cp1'), store.get('cp1'), store.get('cp1')]);
+    assert.equal(calls.length, 3, 'once found, the name is not resolved (no git process) again');
+    assert.equal(archives, 1, 'and the archive is built once');
+    // concurrent first requests share one resolution
+    calls.length = 0;
+    await Promise.all([store.get('cp2b'), store.get('cp2b'), store.get('cp2b')]);
+    assert.equal(calls.length, 1);
+    // a failure of resolve is a miss too
+    const failing = createRefStore('/nowhere', { resolve: async () => Promise.reject(new Error('git is gone')) });
+    assert.equal(await failing.get('cp1'), null);
   });
 
   test('parseTar reads ustar entries and pax long names', () => {
@@ -175,6 +224,13 @@ describe('urls.js and paths.js', () => {
     assert.equal(CLASSIC_DIR, '.');
     assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'index.html'));
     assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'js', 'app.js'));
+  });
+  test('classicUrl builds a URL inside the classic folder from CLASSIC_URL', () => {
+    assert.equal(classicUrl(), CLASSIC_URL);
+    assert.equal(classicUrl('index.html'), `${CLASSIC_URL}index.html`);
+    assert.equal(classicUrl('/js/app.js?v=1'), `${CLASSIC_URL}js/app.js?v=1`);
+    assert.equal(classicUrl('css/'), `${CLASSIC_URL}css/`);
+    assert.equal(classicUrl('css'), `${CLASSIC_URL}css`);
   });
   test('withQuery and withHash', () => {
     assert.equal(withQuery(CLASSIC_URL, { a: 1, b: 'x y' }), '/?a=1&b=x+y');
