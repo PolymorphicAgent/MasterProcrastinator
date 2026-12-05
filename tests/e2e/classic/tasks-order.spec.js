@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import {
-  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task,
+  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task, tap, setChecked,
 } from './tasks-support.js';
 
 guard();
@@ -211,7 +211,7 @@ test.describe('filter', () => {
     await addTask(page, { title: 'Pay rent' });
     await expectLists(page, ['Buy milk'], ['Milk the cow']);
     expect((await storedTasks(page))[0].title).toBe('Pay rent');
-    await card(page, 'Buy milk').locator('.check').check();
+    await setChecked(card(page, 'Buy milk').locator('.check'), true);
     await expectLists(page, [], ['Buy milk', 'Milk the cow']);
   });
 
@@ -234,7 +234,7 @@ test.describe('clear completed', () => {
   test('asks "Clear all completed tasks?"; Cancel keeps everything', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     const seen = answerDialogs(page, false);
-    await page.click('#clearCompletedBtn');
+    await tap(page.locator('#clearCompletedBtn'));
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'confirm', message: 'Clear all completed tasks?' });
     await expectLists(page, ['Active one', 'Active two'], ['Done one', 'Done two']);
@@ -244,7 +244,7 @@ test.describe('clear completed', () => {
   test('OK removes every completed task and keeps the active ones in order', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     answerDialogs(page, true);
-    await page.click('#clearCompletedBtn');
+    await tap(page.locator('#clearCompletedBtn'));
     await expectLists(page, ['Active one', 'Active two'], []);
     expect((await storedTasks(page)).map((t) => t.id)).toEqual(['t_clr00001', 't_clr00003']);
     expect(await progress(page)).toBe('0%');
@@ -255,7 +255,7 @@ test.describe('clear completed', () => {
     answerDialogs(page, true);
     await page.fill('#searchInput', 'e one'); // not "one": "Done two" contains it
     await expectLists(page, ['Active one'], ['Done one']);
-    await page.click('#clearCompletedBtn');
+    await tap(page.locator('#clearCompletedBtn'));
     await expectLists(page, ['Active one'], []);
     await page.fill('#searchInput', '');
     await expectLists(page, ['Active one', 'Active two'], []); // "Done two" was hidden and is gone as well
@@ -264,7 +264,7 @@ test.describe('clear completed', () => {
   test('with nothing completed it still asks, and changes nothing', async ({ page }) => {
     await boot(page, { tasks: [task('t_clr00001', 'Only active')] });
     const seen = answerDialogs(page, true);
-    await page.click('#clearCompletedBtn');
+    await tap(page.locator('#clearCompletedBtn'));
     await expect.poll(() => seen.length).toBe(1);
     await expectLists(page, ['Only active'], []);
     expect(await storedTasks(page)).toEqual([task('t_clr00001', 'Only active')]);

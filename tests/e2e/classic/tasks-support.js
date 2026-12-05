@@ -3,7 +3,7 @@
 // the add and edit dialogs, and dialog (confirm) handling.
 
 import fs from 'node:fs';
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 
@@ -21,6 +21,21 @@ export function fixture(name) {
 /** A task as classic's add dialog stores it, for seeding. */
 export function task(id, title, extra = {}) {
   return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra };
+}
+
+/**
+ * Click an element. On the mobile project classic's page is about 879 px wide on the 390 px screen (the header's buttons
+ * sit right of the visible area, and the header's own box covers them at their click point), so a real click is refused
+ * as "intercepted". There the click event is dispatched on the element itself; elsewhere it is a real click.
+ */
+export function tap(locator) {
+  return test.info().project.name === 'mobile' ? locator.dispatchEvent('click') : locator.click();
+}
+
+/** Tick or untick a checkbox (a click event on mobile, see tap). */
+export async function setChecked(locator, checked) {
+  if ((await locator.isChecked()) !== checked) await tap(locator);
+  await expect(locator).toBeChecked({ checked });
 }
 
 /** Wait until classic's first render has run (render() always sets the progress bar's width). */
@@ -77,16 +92,16 @@ export async function fillDialog(page, { title, due, description, color } = {}) 
 
 /** New Task, fill, Save (a click on Save, never Enter: B10). */
 export async function addTask(page, fields) {
-  await page.click('#newItemBtn');
+  await tap(page.locator('#newItemBtn'));
   await expect(page.locator('#itemDialog')).toBeVisible();
   await fillDialog(page, fields);
-  await page.click('#saveItemBtn');
+  await tap(page.locator('#saveItemBtn'));
   await expect(page.locator('#itemDialog')).toBeHidden();
 }
 
 /** Open the edit dialog of the card with this title. */
 export async function openEdit(page, title) {
-  await card(page, title).locator('.edit-btn').click();
+  await tap(card(page, title).locator('.edit-btn'));
   await expect(page.locator('#itemDialog')).toBeVisible();
   await expect(page.locator('#dialogTitle')).toHaveText('Edit Task');
 }
@@ -107,17 +122,29 @@ export function answerDialogs(page, accept = true) {
   return seen;
 }
 
-/** Drag the handle of one card onto a list (or onto a card), dropping above or below the middle of the target. */
+/**
+ * Drag the handle of one card onto a list (a selector such as '#completedList': dropped below its last card) or onto
+ * another card (dropped above or below its middle). Desktop and tablet use a real mouse drag.
+ *
+ * Mobile: classic's page is wider than the screen and its two lists are stacked, so the cards move under the pointer as
+ * soon as the dragged card leaves its place, and Playwright's real drag refuses the drop ("intercepts pointer events").
+ * There the same dragstart, dragover and drop events that a browser sends are dispatched on the elements, with the
+ * clientY that a drop at that place would have (classic's handlers read only clientY and the DOM).
+ */
 export async function dragCard(page, fromTitle, target, { where = 'above' } = {}) {
-  const source = card(page, fromTitle).locator('.drag-handle');
-  if (typeof target === 'string' && target.startsWith('#')) {
-    // a list: drop at its end (below every card)
-    const list = page.locator(target);
-    const box = await list.boundingBox();
-    await source.dragTo(list, { targetPosition: { x: box.width / 2, y: Math.max(box.height - 4, 2) } });
+  const handle = card(page, fromTitle).locator('.drag-handle');
+  const onList = typeof target === 'string' && target.startsWith('#');
+  const list = onList ? page.locator(target) : card(page, target).locator('xpath=ancestor::ul[1]');
+  const dest = onList ? list : card(page, target);
+  const box = await dest.boundingBox();
+  const offset = onList ? Math.max(box.height - 4, 2) : where === 'above' ? 3 : box.height - 3;
+
+  if (test.info().project.name !== 'mobile') {
+    await handle.dragTo(dest, { targetPosition: { x: box.width / 2, y: offset } });
     return;
   }
-  const dest = card(page, target);
-  const box = await dest.boundingBox();
-  await source.dragTo(dest, { targetPosition: { x: box.width / 2, y: where === 'above' ? 3 : box.height - 3 } });
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await handle.dispatchEvent('dragstart', { dataTransfer });
+  await list.dispatchEvent('dragover', { dataTransfer, clientY: box.y + offset });
+  await list.dispatchEvent('drop', { dataTransfer, clientY: box.y + offset });
 }

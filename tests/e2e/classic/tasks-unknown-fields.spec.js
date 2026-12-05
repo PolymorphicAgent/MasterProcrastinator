@@ -14,7 +14,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import {
-  answerDialogs, boot, bootFixture, card, expectLists, fixture, fillDialog, openEdit, storedTasks, waitForApp,
+  answerDialogs, boot, dragCard, bootFixture, card, expectLists, fixture, fillDialog, openEdit, storedTasks, waitForApp, tap, setChecked,
 } from './tasks-support.js';
 
 guard();
@@ -40,7 +40,7 @@ test.describe('fields classic does not know, as stored', () => {
     const t1 = fx.local['hw.tasks'][0];
     await openEdit(page, 'Unknown fields kept');
     await fillDialog(page, { title: 'Edited', description: 'edited' });
-    await page.click('#saveItemBtn');
+    await tap(page.locator('#saveItemBtn'));
     await expect(page.locator('#itemDialog')).toBeHidden();
     const stored = await storedTasks(page);
     expect(stored[0]).toEqual({
@@ -53,7 +53,7 @@ test.describe('fields classic does not know, as stored', () => {
   test('duplicate copies unknown fields (deeply), and complete and drag keep them', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-unknown-fields.json');
     const t1 = fx.local['hw.tasks'][0];
-    await card(page, 'Unknown fields kept').locator('.duplicate-btn').click();
+    await tap(card(page, 'Unknown fields kept').locator('.duplicate-btn'));
     await expectLists(page, ['Unknown fields kept', 'Unknown fields kept (copy)'], ['Attachment without a type']);
     const [orig, copy] = await storedTasks(page);
     const { id: _i, title: _t, ...origRest } = orig;
@@ -63,11 +63,11 @@ test.describe('fields classic does not know, as stored', () => {
     expect(copy.kind).toBe('note');
     expect(copy.nested).toEqual(t1.nested);
 
-    await card(page, 'Unknown fields kept (copy)').locator('.check').check();
+    await setChecked(card(page, 'Unknown fields kept (copy)').locator('.check'), true);
     const after = (await storedTasks(page)).find((t) => t.id === copy.id);
     expect(after).toEqual({ ...copy, completed: true });
 
-    await card(page, 'Unknown fields kept (copy)').locator('.drag-handle').dragTo(page.locator('#todoList'));
+    await dragCard(page, 'Unknown fields kept (copy)', '#todoList');
     const dragged = (await storedTasks(page)).find((t) => t.id === copy.id);
     expect(dragged).toEqual({ ...copy, completed: false });
   });
