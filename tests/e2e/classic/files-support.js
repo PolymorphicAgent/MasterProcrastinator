@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { press } from './mobile-click.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
 export const KNOWN = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
@@ -56,7 +57,7 @@ export async function bootInline(page, name) {
   return fx;
 }
 
-export { press } from './mobile-click.js'; // B26's workaround on the mobile project lives in one place
+export { press }; // B26's workaround on the mobile project lives in mobile-click.js
 
 /** The parsed hw.tasks, or null if the key is missing. */
 export async function storedTasks(page) {
