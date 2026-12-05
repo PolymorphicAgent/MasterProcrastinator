@@ -8,7 +8,7 @@ Statuses:
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
 revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7, round 7 →
-revision 8. Revisions 3 and 4 renumbered some versions, so an older reference may now point elsewhere.
+revision 8, round 8 → revision 9. Revisions 3 and 4 renumbered some versions, so an older reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -829,3 +829,77 @@ text before answering:
 | R7-SEC-2 | minor | **Accepted.**<br>• (a) The listener is installed only where `'serviceWorker' in navigator`, so the redirect and the watchdog run without it. E2E with `delete Navigator.prototype.serviceWorker`.<br>• (b) The watchdog's guard is cleared when the boot signal fires. Before boot, `classic.js` answers only when it will really reload; otherwise the tombstone's navigate stays the fallback, with an `sw` e2e. | v1.7.2 |
 
 Nothing was rejected in round 7.
+
+## Round 8 (2026-12-05, on revision 8)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-7 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 2 | none |
+| Data | pass | 0 | 0 | 2 | none |
+| Process | pass-with-changes | 0 | 1 | 2 | none |
+| Security | pass | 0 | 0 | 1 | none |
+
+Every round-7 finding is resolved. The one major was confirmed in the plan text before answering:
+- **P8-1:** §2.7 left `sw.js` out of `build` entirely. A fix that changes only the worker's logic would keep the
+  version, the build and the cache name, so it would never show the Reload toast. The waiting worker would also make
+  every open tab "outdated", which stops their background maintenance.
+
+### Main changes in revision 9
+
+1. **`build` covers `sw.js`** with its generated block replaced by a fixed placeholder, so worker logic changes the
+   build, and re-stamping doesn't. (P8-1)
+2. **The dev server serves all three stamped files live** (`sw.js`, `version.json`, `src/version.js`), computed for
+   the root it serves through the stamp's one exported function.
+   - So every tree it serves is consistent, and an edit during a manual check shows the Reload toast as a deploy would.
+   - Simulated deploys go through `tests/helpers/deploy.js`.
+   - v1.7.1's Build commits a placeholder block, which the agreement test accepts and `check:stamp` refuses.
+
+   (P8-2, R8-SEC-1)
+3. **The committed worker is checked before users get it:**
+   - a unit test that dev mode serves a stamped tree byte for byte;
+   - `check:stamp` and check-host compile `sw.js`;
+   - `npm run test:sw-prod` installs it from a production-mode server in Finalize.
+
+   (R8-SEC-1)
+4. **v2's inline-data move runs in the background** after the first render. Its puts run outside the `mp.tasks` lock,
+   and each put has a deadline (10 s in v2, 5 s in classic); the first expiry ends the move for that load. (DS8-2)
+5. **Items with unmoved inline data:**
+   - they can be deleted after their own confirmation, which v2 can undo;
+   - the v2 UI shows their state on cards, in the dialog, in bulk toasts and on refused calendar drags.
+
+   (RT8-1, RT8-2)
+6. **Imports and restores commit when they write `hw.tasks`.** Any failure before that, including that write, deletes
+   the records the attempt wrote. (DS8-1)
+7. **The mid-load tombstone test asserts what it can observe.** (P8-3)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT8-1 | minor | **Accepted.**<br>• v1.3.6: the card shows "Files not in storage yet" (or "Moving files…"). Its checkbox, drag handle, Duplicate and Set color are disabled with that reason, and so is every item-changing control added later. Real-mode e2e on the legacy inline fixture with an always-failing quota fake.<br>• v1.3.7: the dialog opens such an item read-only, with the reason.<br>• v1.3.8: the notice, with Export, "Manage backups" and the storage readout.<br>• v1.4.2: no move or swap, and the item can't be a swap target.<br>• v1.4.3: bulk actions skip such items and the toast counts them.<br>• v1.5.2: a refused drag explains why. | v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
+| RT8-2 | minor | **Accepted.**<br>• Deleting such an item is allowed after its own confirmation: its files were never moved into storage and will be lost with it, and it offers Export first. Classic uses a `confirm()` with that text. v2 makes it undoable within the session.<br>• Bulk Delete and Clear completed still skip such items.<br>• E2E in v1.1.3 and v1.3.6, and a unit case in v1.2.3. | §4.4, §4.12, v1.1.3, v1.2.3, v1.3.6 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS8-1 | minor | **Accepted.**<br>• Import and restore commit when they write `hw.tasks`. A failure before that, a put or that write itself, changes nothing in storage or on screen and deletes the records the attempt wrote. Once `hw.tasks` references them, nothing deletes them at once.<br>• Tests with a `localStorage` fake that throws on the `hw.tasks` write after every put succeeded, in v1.1.3 and v1.2.5. | §4.4, §4.8, §4.12, v1.1.3, v1.2.5 |
+| DS8-2 | minor | **Accepted, extended to classic.**<br>• v2's load finishes once `hw.tasks` is read and the first-load steps have run. The move runs in the background after the first render (§3: migrate → render → inline move). Its puts run outside the `mp.tasks` lock, and only each item's compare-and-swap patch takes it.<br>• Each put has a deadline (10 s in v2), and the first expiry ends the move for that load.<br>• Classic keeps its move inside the load but gets a 5 s put deadline with the same rule, so its load takes seconds at most.<br>• Tests: a v1.2.4 unit and harness case with `f_` puts that never settle and 10 inline items; a v1.1.3 e2e. | §3, §4.4, §4.9, §4.12, v1.1.3, v1.2.4 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P8-1 | major | **Accepted.**<br>• `build` counts `sw.js` with its generated block replaced by a fixed placeholder; only `src/version.js` and `version.json` are left out.<br>• Stamp unit cases: a change outside the block changes `build`, and re-stamping doesn't.<br>• An `sw` e2e: a deploy that differs only in worker logic shows Reload and activates under a new cache name. | §2.7, v1.7.1 |
+| P8-2 | minor | **Accepted, extended.**<br>• Instead of a live `sw.js` block alone, dev mode serves `sw.js`, `version.json` and `src/version.js` as the stamp would write them for the served root. The version comes from that root's `version.json`, and `build` and the block are computed from its files. So a deploy copy is consistent by construction, and a manual check after an edit shows the Reload toast instead of a silently waiting worker.<br>• `tests/helpers/deploy.js` copies the allowlisted files, applies the change, stamps the copy with the case's version, and restarts the dev server on the same port.<br>• The first block: v1.7.1's Build commits a fixed placeholder that the agreement test accepts and `check:stamp` refuses, and its Finalize writes the first real block. | §2.7, §6, v1.7.1 |
+| P8-3 | minor | **Accepted, changed.** Reordered as recommended: pause at the first statement of `main.js`, trigger the update from the old worker or through CDP, wait for the activation plus a short delay, resume about 3 s later, then assert one reload before the 10 s mark, no navigation through 15 s, and an uncontrolled, booted page.<br>• Not adopted: asserting that the not-yet-booted path handled the message. A message queued while the page is paused there is dispatched only after `main.js` finishes evaluating, so it normally takes the booted path.<br>• The not-yet-booted path is covered by the failed-boot cases and the spent-guard case. | v1.7.2 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R8-SEC-1 | minor | **Accepted, all three checks.**<br>• (1) One exported function returns the full text of all three stamped files, with the file list from the allowlist module. The stamp writes it and dev mode serves it, and a unit test checks byte identity for a stamped fixture tree.<br>• (2) `check:stamp` compiles the committed `sw.js`, and check-host (both modes) the served one, with `new vm.Script` (`sw.js` is a classic worker script with no `importScripts`).<br>• (3) `npm run test:sw-prod` in Finalize from v1.7.1, in the DoD and in v2.0.0's fix and closing steps.<br>• CP-4 step 1 now names `net/updates.js`, `sw.js` outside its generated block, or `tools/stamp.mjs`. | §2.3, §2.4, §2.7, §6, v1.7.1, v2.0.0, §8 CP-4 |
+
+Nothing was rejected in round 8.
