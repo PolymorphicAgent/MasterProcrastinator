@@ -1,0 +1,83 @@
+{
+  "description": "Tasks that share file ids, as classic duplicates leave them: one icon shared by three tasks, one attachment shared by two, one attachment used once. Files are in the seed list.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_shared001",
+        "title": "Shares icon and attachment",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": "f_sharedico",
+        "attachments": [
+          {
+            "id": "f_sharedatt",
+            "name": "shared.txt",
+            "type": "text/plain"
+          },
+          {
+            "id": "f_solo0001",
+            "name": "solo.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450000000
+      },
+      {
+        "id": "t_shared002",
+        "title": "Shares icon and attachment (copy)",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": "f_sharedico",
+        "attachments": [
+          {
+            "id": "f_sharedatt",
+            "name": "shared.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450000000
+      },
+      {
+        "id": "t_shared003",
+        "title": "Shares the icon only",
+        "due": "",
+        "description": "",
+        "color": "#10b981",
+        "iconId": "f_sharedico",
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1757450002000
+      }
+    ]
+  },
+  "files": [
+    {
+      "id": "f_sharedico",
+      "name": "dot.png",
+      "type": "image/png",
+      "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "f_sharedatt",
+      "name": "shared.txt",
+      "type": "text/plain",
+      "text": "shared bytes"
+    },
+    {
+      "id": "f_solo0001",
+      "name": "solo.txt",
+      "type": "text/plain",
+      "text": "solo bytes"
+    }
+  ]
+}

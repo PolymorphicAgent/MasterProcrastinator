@@ -1,0 +1,86 @@
+{
+  "description": "Items with fields classic does not know (and with fields it rewrites), as stored in hw.tasks. Seed with seed(page, { local, files }); the same tasks go into an export envelope for the import test.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_unknown01",
+        "title": "Unknown fields kept",
+        "due": "",
+        "description": "x",
+        "color": "#6d28d9",
+        "iconId": "f_known_ico",
+        "iconName": "kept-icon-name.png",
+        "iconType": "image/png",
+        "attachments": [
+          {
+            "id": "f_known_att",
+            "name": "a.txt",
+            "type": "text/plain",
+            "size": 5,
+            "extra": {
+              "deep": [
+                1,
+                2
+              ]
+            }
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450000000,
+        "updatedAt": 1757450009000,
+        "completedAt": null,
+        "kind": "note",
+        "tags": [
+          "a",
+          "b"
+        ],
+        "priority": 3,
+        "nested": {
+          "x": {
+            "y": [
+              true,
+              null
+            ]
+          }
+        },
+        "unicode": "café ☕"
+      },
+      {
+        "id": "t_unknown02",
+        "title": "Attachment with an id only",
+        "due": "",
+        "description": "",
+        "color": "#10b981",
+        "iconId": null,
+        "attachments": [
+          {
+            "id": "f_known_att"
+          }
+        ],
+        "completed": true,
+        "createdAt": 1757450001000,
+        "futureField": "still here"
+      }
+    ]
+  },
+  "files": [
+    {
+      "id": "f_known_ico",
+      "name": "dot.png",
+      "type": "image/png",
+      "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "f_known_att",
+      "name": "a.txt",
+      "type": "text/plain",
+      "text": "hello"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "description": "A brand-new visitor: nothing in localStorage and an empty IndexedDB. Classic shows the About dialog and then writes noFirstVisit and lastLoadedVersion.",
+  "local": {},
+  "files": []
+}
