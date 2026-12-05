@@ -7,8 +7,8 @@ Statuses:
 - **Rejected:** with a reason.
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
-revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7. Revisions 3
-and 4 renumbered some versions, so an older reference may now point elsewhere.
+revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7, round 7 →
+revision 8. Revisions 3 and 4 renumbered some versions, so an older reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -746,3 +746,86 @@ All three majors were checked against the code the live site runs (`8a5ced6`):
 | R6-SEC-2 | minor | **Accepted.**<br>• The retire listener is installed synchronously in `src/boot/classic.js` (`navigator.serviceWorker.onmessage`).<br>• After boot it hands over to the app's safe reload; before boot it waits up to 8 s, then reloads once under the watchdog's guard, which also rescues hidden failed-boot pages.<br>• The tombstone re-queries `matchAll` after 10 s.<br>• The fallback block gets a Reload link.<br>• `sw` e2e for a mid-load activation and a frozen failed-boot tab. | v1.1.5, v1.7.1 |
 
 Nothing was rejected in round 6.
+
+## Round 7 (2026-12-05, on revision 7)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-6 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 1 | none |
+| Data | pass-with-changes | 0 | 1 | 4 | none |
+| Process | pass-with-changes | 0 | 1 | 4 | none |
+| Security | pass | 0 | 0 | 2 | none |
+
+Every round-6 finding is resolved. Both majors are defects revision 7 introduced, and both were confirmed in the plan
+text before answering:
+- **DS7-1:** §4.9's "Migration runs once" counted a `b_pre2` record as "already migrated", and the inline move was
+  step 2 of that migration.
+- **P7-1:** the stamp runs only in Finalize (§2.4), while the `sw` project runs in every `npm test`.
+
+### Main changes in revision 8
+
+1. **The v2 inline-data move runs on every load**, separate from the run-once migration (`core/inline.js`), so a
+   failed move is retried, as in classic. (DS7-1)
+2. **The dev server serves a live `/sw.js`**, whose precache block is computed from the worktree by the stamp's own
+   function. Implementers never stamp, `check:stamp` checks the precache list, and production serves the committed
+   file. (P7-1)
+3. **Precache hashes come from the raw bytes as served**, and check-host and check-container re-hash every entry.
+   (R7-SEC-1)
+4. **Inline-data rules:**
+   - only the affected items are read-only, and the rest of the list stays writable;
+   - the notice names the cause (and offers "Manage backups" in v2);
+   - the move's patch is a compare-and-swap per entry;
+   - a failed import or restore deletes the records it wrote;
+   - a complete view also requires `mp.tiles` and `mp.settings` to parse.
+
+   (RT7-1, DS7-2 to DS7-5)
+5. **Smaller ★ versions:**
+   - B24 moves to v1.1.3;
+   - v1.7.1 splits into "Service worker" and a new "v1.7.2 — Retire and boot watchdog", and storage tools become
+     v1.7.3 (CP-3a);
+   - v1.7.0 is ★, with negative tests for the outdated-tab rule.
+
+   (P7-2, P7-3)
+6. **Test and hand-off details:**
+   - the mid-load retire case pauses the page through CDP against the current dev server;
+   - the retire listener checks for the service-worker API and replies only when it will reload;
+   - the pin's local boot uses `git archive` and `py -m http.server`.
+
+   (P7-4, P7-5, R7-SEC-2)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT7-1 | minor | **Accepted, changed** (with DS7-5).<br>• Instead of a "keep working" switch after an Export, only the items that still hold unmoved inline data are read-only for that load (no edit, completion, deletion, duplication or move). The rest of the list stays writable, since no writer can strip that data. Whole-list actions skip those items.<br>• The notice names the cause and offers Export; in v2 also "Manage backups" and the storage readout.<br>• E2E: with a quota fake that always fails, another task's completion saves and survives a reload, with the inline data byte-identical. | §4.4, §4.12, v1.1.3, v1.2.3, v1.2.4 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS7-1 | major | **Accepted.**<br>• "Already migrated" gates only `pre2` and `hw.schema`.<br>• The inline move is its own module (`core/inline.js`) and runs on every load where a loaded item still holds inline data, after the backups and inside the `mp.tasks` lock.<br>• A unit test and harness e2e (and the preview-mode case): the first load writes `pre2`, one item's put fails, a reload with storage freed moves it, and the item becomes writable. | §3, §4.4, §4.9, v1.2.4 |
+| DS7-2 | minor | **Accepted.** A view is complete only if `hw.tasks`, `mp.tiles` and `mp.settings` parse, as well as the IndexedDB conditions; otherwise the recompute is a union, plus a conservative `f_` scan of any raw string that didn't parse. Unit case in v1.2.2. | §4.8, v1.2.2 |
+| DS7-3 | minor | **Accepted.** A failed import or restore deletes the records it wrote during that attempt, named as the second exception in §4.8. It is frozen for classic 1.1 (v1.1.3) and in v1.2.5, with tests that the set of `f_` records is unchanged. | §4.4, §4.8, v1.1.3, v1.2.5 |
+| DS7-4 | minor | **Accepted.** The move's patch is a compare-and-swap per inline entry on the freshly read item; a tab that loses the race deletes the records it wrote. Two-page e2e in v1.1.3 and a unit case in v1.2.4. | §4.4, §4.12, v1.1.3, v1.2.4 |
+| DS7-5 | minor | **Accepted, the narrowing option** (with RT7-1). The notice names the cause, offers "Manage backups" in v2, and the lock covers only the affected items. | §4.4, v1.1.3, v1.2.3 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P7-1 | major | **Accepted.**<br>• `sw.js` carries its precache list and cache name in one generated block. `mp-server --dev` recomputes it live with the stamp's own function, loaded from `tools/stamp.mjs` only in dev mode, since `tools/` isn't in the image. Production serves the committed file byte for byte, and server tests cover both modes.<br>• `check:stamp` checks the precache URL set and every hash.<br>• §2.4: implementers never run the stamp. | §2.4, §2.7, §6, v1.7.1 |
+| P7-2 | minor | **Accepted.**<br>• B24 moves to v1.1.3, with its tests; v1.1.2 notes that inline data is protected from v1.1.3, which merges before anything deploys.<br>• v1.7.1 splits: "v1.7.1 — Service worker" and "v1.7.2 — Retire and boot watchdog", both ★; storage tools become v1.7.3 🚩 CP-3a.<br>• Every reference was updated: §2.9, §3, §6's ref map, v1.1.5, the v1.8 header, CP-3a, §10 B8, B24 and S2. | v1.1.2, v1.1.3, v1.7.1–v1.7.3, §8, §10 |
+| P7-3 | minor | **Accepted.**<br>• v1.7.0 is ★ with the data-safety dimension.<br>• A tab is outdated only after a successful, well-formed check returns a different build.<br>• E2E: failed, offline and malformed checks leave maintenance running, and a matching build still takes its daily backup and processes deletions. | v1.7.0 |
+| P7-4 | minor | **Accepted.** The mid-load case runs against the current dev server, with `/__dev/fault` serving the built-in tombstone in place of `sw.js` (a v1.7.2 switch). It pauses the page through CDP right after `classic.js` runs, asserts that the page counts as answered, then resumes it and asserts a safe reload. | §6, v1.7.2 |
+| P7-5 | minor | **Accepted.** The local boot is `git archive 8a5ced6` into a scratch folder, patched, served with `py -m http.server`, and loaded in headless Chromium through the installed Python Playwright. It needs nothing from v1.1.0. | §8 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R7-SEC-1 | minor | **Accepted.**<br>• Precache sha256 values are computed from the raw bytes as served (`build` stays normalized), with a CR unit case.<br>• check-host (both modes) and check-container re-hash every entry against the served `/sw.js`.<br>• CP-3a step 1 runs both. | §2.7, v1.7.1, §8 CP-3a |
+| R7-SEC-2 | minor | **Accepted.**<br>• (a) The listener is installed only where `'serviceWorker' in navigator`, so the redirect and the watchdog run without it. E2E with `delete Navigator.prototype.serviceWorker`.<br>• (b) The watchdog's guard is cleared when the boot signal fires. Before boot, `classic.js` answers only when it will really reload; otherwise the tombstone's navigate stays the fallback, with an `sw` e2e. | v1.7.2 |
+
+Nothing was rejected in round 7.
