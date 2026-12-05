@@ -1,0 +1,65 @@
+{
+  "_comment": "B24: legacy classic items with inline data (iconDataURL, attachments[].dataURL) that classic moves into IndexedDB on load, in this order: one icon, one.txt, two-a.txt, two-b.txt, three icon, three.txt (six puts). Every payload is distinct.",
+  "tasks": [
+    {
+      "id": "t_b24one",
+      "title": "Legacy one",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "completed": false,
+      "iconDataURL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSIjZmYwMDAwIi8+PC9zdmc+",
+      "iconName": "one.svg",
+      "iconType": "image/svg+xml",
+      "attachments": [
+        {
+          "name": "one.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cGF5bG9hZCBvbmU="
+        }
+      ],
+      "createdAt": 1700000000001
+    },
+    {
+      "id": "t_b24two",
+      "title": "Legacy two",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "completed": false,
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "two-a.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cGF5bG9hZCB0d28gYQ=="
+        },
+        {
+          "name": "two-b.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cGF5bG9hZCB0d28gYg=="
+        }
+      ],
+      "createdAt": 1700000000002
+    },
+    {
+      "id": "t_b24three",
+      "title": "Legacy three",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "completed": false,
+      "iconDataURL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSIjMDAwMGZmIi8+PC9zdmc+",
+      "iconName": "three.svg",
+      "iconType": "image/svg+xml",
+      "attachments": [
+        {
+          "name": "three.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cGF5bG9hZCB0aHJlZQ=="
+        }
+      ],
+      "createdAt": 1700000000003
+    }
+  ]
+}
