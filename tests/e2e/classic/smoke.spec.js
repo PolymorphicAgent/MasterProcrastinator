@@ -57,3 +57,22 @@ test('classic loads: the title types out and the particle canvas is there', { ta
     expect(gl).toEqual({ hasRenderer: true, canvasHasContext: true, freshCanvasHasWebgl: true });
   }
 });
+
+// Nothing else proves that the forcedark project really is dark: a white block on a blank page is painted dark under
+// Chromium's Force Dark Mode and white everywhere else. A screenshot pixel is what the browser painted.
+test('the forcedark project paints a white block dark, the others paint it white', { tag: '@forcedark' }, async ({ page }, testInfo) => {
+  await page.setContent('<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#fff}div{width:200px;height:200px;background:#fff}</style><div></div>');
+  const png = await page.screenshot({ clip: { x: 20, y: 20, width: 20, height: 20 } });
+  const [r, g, b] = await page.evaluate(async (base64) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    return Array.from(ctx.getImageData(10, 10, 1, 1).data).slice(0, 3);
+  }, png.toString('base64'));
+  const channels = [r, g, b];
+  if (testInfo.project.name === 'forcedark') channels.forEach((c) => expect(c).toBeLessThan(60));
+  else channels.forEach((c) => expect(c).toBeGreaterThan(240));
+});
