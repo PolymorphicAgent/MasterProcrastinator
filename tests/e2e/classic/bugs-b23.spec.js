@@ -33,8 +33,8 @@ async function loadWithBrokenIndexedDB(page, { clock = false } = {}) {
   if (clock) await page.clock.install(); // the 20-minute setInterval runs on a fake clock
   await page.goto(CLASSIC_URL);
   await expect(page.locator('#newItemBtn')).toBeVisible();
-  // Precondition: classic never got a list (it throws before render()), but nothing has written yet either.
-  await expect(page.locator('#todoList .todo-item')).toHaveCount(0);
+  // Precondition: nothing has written yet. What the tests assert is the byte-identical hw.tasks after each writer, whether
+  // or not the list shows (it stays empty today and is drawn once v1.1.2 reads hw.tasks first).
   expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(SEEDED);
 }
 
