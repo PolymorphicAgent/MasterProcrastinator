@@ -8,7 +8,8 @@ Statuses:
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
 revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7, round 7 →
-revision 8, round 8 → revision 9. Revisions 3 and 4 renumbered some versions, so an older reference may now point elsewhere.
+revision 8, round 8 → revision 9, round 9 → revision 10. Revisions 3 and 4 renumbered some versions, so an older
+reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -903,3 +904,74 @@ Every round-7 finding is resolved. The one major was confirmed in the plan text 
 | R8-SEC-1 | minor | **Accepted, all three checks.**<br>• (1) One exported function returns the full text of all three stamped files, with the file list from the allowlist module. The stamp writes it and dev mode serves it, and a unit test checks byte identity for a stamped fixture tree.<br>• (2) `check:stamp` compiles the committed `sw.js`, and check-host (both modes) the served one, with `new vm.Script` (`sw.js` is a classic worker script with no `importScripts`).<br>• (3) `npm run test:sw-prod` in Finalize from v1.7.1, in the DoD and in v2.0.0's fix and closing steps.<br>• CP-4 step 1 now names `net/updates.js`, `sw.js` outside its generated block, or `tools/stamp.mjs`. | §2.3, §2.4, §2.7, §6, v1.7.1, v2.0.0, §8 CP-4 |
 
 Nothing was rejected in round 8.
+
+## Round 9 (2026-12-05, on revision 9)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-8 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 1 | none |
+| Data | pass | 0 | 0 | 3 | none |
+| Process | pass | 0 | 0 | 3 | none |
+| Security | pass | 0 | 0 | 2 | none |
+
+**Every lens passes, with no blocker or major finding: revision 9 passed the Opus review.** Every round-8 finding is
+resolved. Revision 10 takes all nine minors, and one more Opus round checks revision 10's changes before the roadmap
+merges.
+
+### Main changes in revision 10
+
+1. **A write that timed out never lingers.** Every record's id is chosen before its write. On expiry the transaction
+   is aborted, and the id is deleted in a transaction that runs after it, so a late commit leaves no orphan. This covers
+   the inline move in both apps and every IndexedDB write under the lock. (DS9-1)
+2. **The pressure roll-off runs only on a quota error.** A timeout or other error shows the notice with its cause and
+   deletes no backup. (DS9-2)
+3. **Import and restore write in a fixed order:** file puts, then `hw.tasks` (the commit), then the other groups. A
+   failure after the commit re-reads storage and reports a partial result; Undo still covers every group, and the
+   failed group's records go to deferred deletion. (DS9-3)
+4. **Service-worker tests and checks:**
+   - each `sw` test owns its server (`tests/helpers/swserver.js`), and faults and deploys never touch the shared one;
+   - a production-mode install runs in `npm test`;
+   - the precache set is one export (`precacheFiles`) without `sw.js`, `version.json` and `v1/`, and the network-only
+     list is checked first;
+   - check-host and check-container refuse the placeholder block.
+
+   (P9-1, P9-2, R9-SEC-1, R9-SEC-2)
+5. **Process:**
+   - a failed Finalize check goes back to Fix and review;
+   - from v1.7.1, manual checks run without a stale worker and confirm the build shown in About;
+   - the B24 row lists every UI version.
+
+   (P9-2, P9-3, RT9-1)
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT9-1 | minor | **Accepted.** The B24 row now lists v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4 and v1.2.5, and for the UI v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3 and v1.5.2. | §10 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS9-1 | minor | **Accepted, generalized.**<br>• Every record's id is chosen before its write; classic 1.1 passes it into `putFileBlob`. On a deadline the transaction is aborted and the id is deleted in a new transaction, which IndexedDB runs after the aborted one.<br>• Stated for the inline move in both apps and for every IndexedDB write under the `mp.tasks` lock, so a backup that commits late is removed too and never sits unprotected.<br>• Tests: a put that commits 2 s after its deadline, in v1.1.3 and v1.2.4, and a late `prerelease` in v1.2.4. | §4.4, §4.12, v1.1.3, v1.2.4 |
+| DS9-2 | minor | **Accepted.** The roll-off runs only when the write failed with `QuotaExceededError`, and stops if a retry fails with anything else. A timeout or other error shows "Couldn't save a safety backup" with its cause ("storage didn't respond") and leaves `mp.lastBackupBuild` unchanged. v1.2.4 unit case: a `prerelease` put that never settles deletes nothing and doesn't write `mp.lastRollOff`. | §4.9, v1.2.4, v1.3.8 |
+| DS9-3 | minor | **Accepted.**<br>• The order is fixed: file puts (tasks and tiles), then `hw.tasks` (the commit), then themes, `mp.tiles` and `mp.settings`.<br>• A failure after the commit isn't rolled back: the tab re-reads storage and reports what was saved, Undo still reverts every group written, and the failed group's records are queued in `mp.pendingDeletes`. They are deferred and re-checked, not deleted at once, because the committed tasks may share a record.<br>• §4.11 states the post-commit rule.<br>• v1.2.5 test: a fake that throws on the `mp.tiles` write after `hw.tasks` succeeded. | §4.4, §4.11, §4.13, v1.2.5 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P9-1 | minor | **Accepted.** Each `sw` test gets its own `mp-server` from `tests/helpers/swserver.js`, on a free port it keeps for every restart within the test, with a short `EADDRINUSE` retry for Windows. `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. Stated in §6 and v1.1.5, used by v1.7.1's deploy helper; v1.7.2's parenthesis is removed. | §6, v1.1.5, v1.7.1, v1.7.2 |
+| P9-2 | minor | **Accepted.**<br>• (1) v1.7.1's `sw` e2e has a production-mode case: `deploy.js` stamps a copy and the test's server runs it without `--dev`. `test:sw-prod` stays in Finalize for the committed bytes.<br>• (2) §2.4: if a Finalize check fails, the branch goes back to Fix, the fix's diff is reviewed on the brief's dimensions (plus Opus for ★), and Finalize starts again. | §2.4, v1.7.1 |
+| P9-3 | minor | **Accepted, without a new endpoint.** From v1.7.1, Finalize's manual checks run in a context with service workers blocked, or after unregistering the worker and deleting its caches, and only once About shows the build that the dev server printed. About shows the version and build (v1.7.0), and the dev server prints its build at start (§6). A `/__dev/reset-sw` page isn't added: the worker's scope covers it, and a console call does the same. | §2.4, §6, v1.7.0 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R9-SEC-1 | minor | **Accepted.**<br>• The precache list is the allowlist module's `precacheFiles` export: the shipped client files except `sw.js`, `version.json` and `v1/`. The stamp, `check:stamp` and check-container use it.<br>• A unit case that none of the three is listed, and a server test that every entry is served as itself (200, not redirected).<br>• The worker checks its network-only list first.<br>• An `sw` e2e: while the page is controlled, a changed `version.json` reaches the app's probe. | §2.7, v1.7.1 |
+| R9-SEC-2 | minor | **Accepted.** check-host (both modes) and check-container fail on the placeholder block and on an empty list, check-container also compares the listed set with the image's `precacheFiles`, and each tool has a unit case on a placeholder fixture. | v1.7.1 |
+
+Nothing was rejected in round 9.
