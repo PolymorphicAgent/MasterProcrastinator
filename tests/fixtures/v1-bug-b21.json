@@ -1,0 +1,42 @@
+{
+  "_comment": "B21: hostile files, as an import would store them. DATA ONLY, never run outside the browser under test. The HTML attachment and the SVG icon each set a localStorage flag when their script runs on the site's origin.",
+  "tasks": [
+    {
+      "id": "t_b21html",
+      "title": "Has an HTML attachment",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [{ "id": "f_b21html", "name": "page.html", "type": "text/html" }],
+      "completed": false,
+      "createdAt": 1700000000001
+    },
+    {
+      "id": "t_b21svg",
+      "title": "Has an SVG icon",
+      "due": "",
+      "description": "",
+      "color": "#0ea5e9",
+      "iconId": "f_b21svg",
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1700000000002
+    }
+  ],
+  "files": [
+    {
+      "id": "f_b21html",
+      "name": "page.html",
+      "type": "text/html",
+      "text": "<!doctype html><title>b21</title><script>localStorage.setItem('B21_html_ran', '1')</script><p>attachment</p>"
+    },
+    {
+      "id": "f_b21svg",
+      "name": "icon.svg",
+      "type": "image/svg+xml",
+      "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><script>localStorage.setItem('B21_svg_ran', '1')</script><rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>"
+    }
+  ],
+  "flags": ["B21_html_ran", "B21_svg_ran"]
+}
