@@ -70,7 +70,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: `node server/mp-server.mjs --dev --port ${PORT}`,
+    // --host: an ambient HOST (set by some dev tools) must not move the bind away from the baseURL above.
+    command: `node server/mp-server.mjs --dev --host 127.0.0.1 --port ${PORT}`,
     cwd: ROOT,
     url: `${BASE_URL}/`,
     reuseExistingServer: false,

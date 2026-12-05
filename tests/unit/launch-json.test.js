@@ -1,11 +1,14 @@
 // .claude/launch.json: the `site` configuration runs this worktree's own mp-server in dev mode on port 8080 (roadmap §7,
 // v1.1.0). The test never binds 8080 (the owner's port): it runs the configured command with the port swapped for 0 and
-// checks that the server starts, prints its root, and serves classic's index.html.
+// checks that the server starts, prints its root, and serves classic's index.html. It runs with the sanitised environment
+// of tests/helpers/mpserver.js (an ambient HOST or PORT from the machine never reaches the child), and sets HOST to
+// 0.0.0.0 in this process on purpose: without the sanitising, --dev would refuse to start.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
+import { childEnv } from '../helpers/mpserver.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 const launch = JSON.parse(fs.readFileSync(new URL('../../.claude/launch.json', import.meta.url), 'utf8'));
@@ -18,9 +21,25 @@ test('launch.json has a `site` configuration that runs mp-server --dev on port 8
   assert.equal(site.port, 8080);
 });
 
-test('the `site` command starts, prints this checkout as its root, and serves the page', async () => {
+test('the e2e webServer command binds 127.0.0.1 explicitly (an ambient HOST must not move it away from the baseURL)', () => {
+  const config = fs.readFileSync(new URL('../../playwright.config.js', import.meta.url), 'utf8');
+  assert.ok(config.includes('command: `node server/mp-server.mjs --dev --host 127.0.0.1 --port '), 'webServer command has no --host 127.0.0.1');
+});
+
+test('the `site` command starts, prints this checkout as its root, and serves the page, whatever HOST is set to here', async () => {
+  const ambientHost = process.env.HOST;
+  process.env.HOST = '0.0.0.0';
+  try {
+    await runSite();
+  } finally {
+    if (ambientHost === undefined) delete process.env.HOST;
+    else process.env.HOST = ambientHost;
+  }
+});
+
+async function runSite() {
   const args = site.runtimeArgs.map((a, i, all) => (all[i - 1] === '--port' ? '0' : a));
-  const child = spawn(process.execPath, args, { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, { cwd: REPO_ROOT, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   child.stderr.on('data', (d) => (out += d));
@@ -45,4 +64,4 @@ test('the `site` command starts, prints this checkout as its root, and serves th
   } finally {
     child.kill();
   }
-});
+}

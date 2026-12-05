@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SERVER_SCRIPT = path.join(REPO_ROOT, 'server', 'mp-server.mjs');
 
-/** Environment for a child server: HOST and PORT from the parent never leak in. */
-function childEnv(extra) {
+/** Environment for a child server: HOST and PORT from the parent never leak in. Exported for tests that spawn mp-server themselves. */
+export function childEnv(extra) {
   const env = { ...process.env, ...extra };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   if (!('HOST' in (extra ?? {}))) delete env.HOST;
