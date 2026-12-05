@@ -1,0 +1,16 @@
+{
+  "_comment": "B13: classic's Duplicate copies createdAt. One task with an old, fixed createdAt (2023-11-14) that a duplicate must not inherit.",
+  "tasks": [
+    {
+      "id": "t_b13orig1",
+      "title": "Original task",
+      "due": "2030-01-15",
+      "description": "Duplicate me",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1700000000000
+    }
+  ]
+}
