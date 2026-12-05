@@ -56,8 +56,11 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers: WORKERS,
-  timeout: 30_000,
-  expect: { timeout: 5_000 },
+  // Generous on purpose: eight workers on one machine make a two-tab test with a context teardown take 30 s now and then,
+  // and a timeout inside a test.fail() is reported as a failure of the run (found in the v1.1.0 integration runs). The
+  // limits catch a hang, not a slow assertion.
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
   // list only: an HTML report would be overwritten by concurrent runs. --output still sets the artifacts folder.
   reporter: [['list']],
   globalSetup: './tests/global-setup.js',

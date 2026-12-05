@@ -36,6 +36,24 @@ async function twoTabs({ page, context }, data = {}, { clockInB = false } = {}) 
   return { a: page, b: other };
 }
 
+/**
+ * localStorage written by another tab's renderer reaches this tab's renderer a moment later. A read from tab A right after
+ * tab B wrote can therefore still see the old value, which would let a test.fail() pass by accident (it did, once, in a
+ * repeat run). Start listening in A before B acts; `settled(a)` then waits (up to 3 s) for the storage event of a write to
+ * hw.tasks. Where B writes nothing or the same text (a fixed app), no event comes and the 3 s pass.
+ */
+async function listenForTasksWrite(a) {
+  await a.evaluate(() => {
+    window.__tasksWrites = 0;
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'hw.tasks') window.__tasksWrites++;
+    });
+  });
+}
+async function settled(a) {
+  await a.waitForFunction(() => window.__tasksWrites > 0, null, { timeout: 3000 }).catch(() => {});
+}
+
 /** In tab A: rename "Task alpha" through the edit dialog and wait until it is stored. */
 async function editAlphaInA(a) {
   await a.locator('#todoList .todo-item', { hasText: 'Task alpha' }).locator('.edit-btn').click();
@@ -47,6 +65,7 @@ async function editAlphaInA(a) {
   else await a.locator('#saveItemBtn').click();
   await expect(a.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(a)).toContain(EDITED);
+  await listenForTasksWrite(a);
 }
 
 test.describe("a stale tab writes its old list over the other tab's edit", () => {
@@ -58,6 +77,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
     await expect(b.locator('#completedList .todo-item')).toHaveCount(1);
 
     // Both changes belong in the stored list. Today it is B's whole list, so "Task alpha" is back.
+    await settled(a);
     const tasks = await storedTasks(a);
     expect(tasks.find((t) => t.id === 't_b19beta').completed).toBe(true); // B's own change (holds today)
     expect(tasks.map((t) => t.title)).toContain(EDITED);
@@ -71,6 +91,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
     await b.locator('#searchInput').fill('task');
     await expect(b.locator('#todoList .todo-item')).toHaveCount(2);
 
+    await settled(a);
     expect(await storedTitles(a)).toContain(EDITED);
   });
 
@@ -84,6 +105,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
+    await settled(a);
     expect(await storedTitles(a)).toContain(EDITED);
   });
 
@@ -97,6 +119,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
+    await settled(a);
     expect(await storedTitles(a)).toContain(EDITED);
   });
 
@@ -106,6 +129,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
 
     await b.close({ runBeforeUnload: true }); // beforeunload saves the list the tab holds
 
+    await settled(a);
     expect(await storedTitles(a)).toContain(EDITED);
   });
 
@@ -115,6 +139,7 @@ test.describe("a stale tab writes its old list over the other tab's edit", () =>
 
     await b.clock.fastForward('20:30'); // periodicTasks() calls render(), which saves
 
+    await settled(a);
     expect(await storedTitles(a)).toContain(EDITED);
   });
 });

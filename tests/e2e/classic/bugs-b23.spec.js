@@ -74,6 +74,16 @@ test.fail('B23: with IndexedDB failing, closing the page (unload) does not overw
   await loadWithBrokenIndexedDB(page);
   const reader = await context.newPage();
   await reader.goto(CLASSIC_URL); // a second page on the origin, to read storage after the first one is gone
+  // A write by the closing page reaches the reader's renderer a moment later, and a read in between would see the seeded
+  // text and let this test.fail() pass by accident. So the reader listens for the storage event first (up to 3 s; a fixed
+  // app writes nothing, and no event comes).
+  await reader.evaluate(() => {
+    window.__tasksWrites = 0;
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'hw.tasks') window.__tasksWrites++;
+    });
+  });
   await page.close({ runBeforeUnload: true });
+  await reader.waitForFunction(() => window.__tasksWrites > 0, null, { timeout: 3000 }).catch(() => {});
   expect(await stored(reader)).toBe(SEEDED);
 });
