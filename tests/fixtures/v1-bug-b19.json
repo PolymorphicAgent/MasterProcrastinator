@@ -1,0 +1,43 @@
+{
+  "_comment": "B19: a stale classic tab overwrites changes made in another tab. 'tasks' are two plain tasks; 'withFile' is one task with one stored file, for the stale-delete-of-a-file case.",
+  "tasks": [
+    {
+      "id": "t_b19alpha",
+      "title": "Task alpha",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "t_b19beta",
+      "title": "Task beta",
+      "due": "",
+      "description": "",
+      "color": "#0ea5e9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1700000001000
+    }
+  ],
+  "withFile": {
+    "tasks": [
+      {
+        "id": "t_b19file1",
+        "title": "Task with a file",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [{ "id": "f_b19file1", "name": "notes.txt", "type": "text/plain" }],
+        "completed": false,
+        "createdAt": 1700000000000
+      }
+    ],
+    "files": [{ "id": "f_b19file1", "name": "notes.txt", "type": "text/plain", "text": "notes that must survive" }]
+  }
+}
