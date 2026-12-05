@@ -6,7 +6,8 @@ Statuses:
 - **Accepted, changed:** the problem is fixed, but differently from the recommendation, for the reason given.
 - **Rejected:** with a reason.
 
-Section and version references are to roadmap revision 2.
+Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
+revision 3. Revision 3 renumbered several versions, so a round-1 reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -144,3 +145,134 @@ Nothing was rejected outright in round 1.
 | PR-1 | Classic already deletes files immediately when a task is deleted or an attachment is removed (`js/app.js:257`, `:277`), checking only its own, possibly stale, in-memory list. | v1.1.2 turns these deletions into deferred ones as well, not only the actions that leave orphans today. |
 | PR-2 | The live site's unpinned `marked/marked.min.js` resolves to **marked 15.0.12**. Newer majors (18.x) ship no root `marked.min.js`. | Pinned to 15.0.12 (v1.1.1, D10), so rendering doesn't change. |
 | PR-3 | Classic's `render()` calls `saveLocal()` on every render (`js/app.js:24`), and its 20-minute task re-renders. Any render in a stale tab therefore writes. | Named explicitly in B19 (v1.1.2): no saves on render. |
+
+## Round 2 (2026-12-04, on revision 2)
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-1 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass-with-changes | 0 | 2 | 8 | none |
+| Data | pass-with-changes | 0 | 6 | 5 | none |
+| Process | pass-with-changes | 0 | 7 | 10 | P7 |
+| Security | pass-with-changes | 0 | 2 | 8 | SEC-3 |
+
+### Round-1 items reopened
+
+| ID | What was still wrong | Resolution in revision 3 |
+|---|---|---|
+| P7 | The stamp couldn't work as written:<br>• Finalize ran `npm test` before the stamp, so the hash check would fail on every branch that touches a precached file;<br>• parallel merges could make the version go backwards. | Closed by N1 and N3:<br>• merges in §7 order;<br>• the stamp never writes a lower version;<br>• `npm test` checks agreement only, and `npm run check:stamp` checks the hash right after the stamp in the reordered Finalize step. |
+| SEC-3 | The per-key reminder budget equalled the global one, so one key could use up the whole server's ntfy allowance. | Closed by R2-SEC-1: per-device, per-key and global budgets, with reserved budgets (D24). |
+
+### Main structural changes in revision 3
+
+1. **A checkpoint pauses merges, not work (D22).**
+   - While a checkpoint is open, later versions are built and reviewed on their branches. Nothing but that
+     checkpoint's fixes merges until sign-off, so `main` equals what the owner is testing.
+   - Merges happen in §7 order; ∥ only means "built in parallel".
+   - Checkpoint fixes take the next free ID. "The switch-over" names that version by role, whatever its final ID.
+
+   (RT2-1, N1, N12)
+2. **The seal (`hw.tasksSeal`) replaces the field-loss detector** for writes by pre-1.1 code. (DS2-1)
+3. **The preview has its own IndexedDB** (`mpPreview`) and writes nothing to `localStorage`. Isolation is enforced by
+   read-only real adapters that throw, and by a byte-equality fixture in every preview test. (DS2-2, N5, RT2-10)
+4. **Read-modify-write for every shared key**, including classic 1.1's theme saves. (DS2-3)
+5. **Backups:**
+   - a `prerelease` kind;
+   - every automatic backup is taken before the first write;
+   - restore is grouped and selective;
+   - `mp.protectedFiles` is recomputed inside the lock, and backups that roll off release their files.
+
+   (DS2-4, DS2-5, DS2-10)
+6. **Updates compare build hashes (D23).** A rollback is deploying the previous checkpoint's commit, followed by a
+   roll-forward revert sub-version. (DS2-6)
+7. **Finalize is reordered**, and `npm run check:stamp` is split off from `npm test`. (N3, closes P7)
+8. **Smaller sub-versions and one new checkpoint:**
+   - v1.2 starts with the adapters (N4);
+   - several versions are split (N15);
+   - CP-3a, for features and offline, comes after v1.7.2, and the reminders checkpoint becomes CP-3b (N7).
+9. **v1.8 owns only new files**, so the main line keeps the headers, allowlist and Dockerfile. (N2, R2-SEC-2)
+
+**Renumbering, revision 2 → revision 3:**
+
+| Revision 2 | Revision 3 |
+|---|---|
+| v1.2.0 IndexedDB, files, references, backups | v1.2.2 |
+| v1.2.1 Store, schema, migration, undo | v1.2.1 adapters, schema, ids, locks · v1.2.3 store · v1.2.4 migration and undo |
+| v1.2.2 Time and Markdown | v1.2.0 |
+| v1.2.3 Import, export, restore, storage | v1.2.5 |
+| v1.3.5 Cards, list, drag, sort and filter | v1.3.5 pointer-drag engine · v1.3.6 cards, list, sort and filter |
+| v1.3.6 Task dialog · v1.3.7 Data tab (CP-2a) · v1.3.8 Switch-over (CP-2b) | v1.3.7 · v1.3.8 (CP-2a) · v1.3.9 (CP-2b) |
+| v1.4.0 Tasks vs events, due times, reminder fields | v1.4.0 events · v1.4.1 task dates and reminder fields |
+| v1.4.1 · v1.4.2 · v1.4.3 | v1.4.2 · v1.4.3 · v1.4.4 (now ★) |
+| CP-3 (after v1.8.3) | CP-3a (after v1.7.2) · CP-3b (after v1.8.3) |
+
+### Requirements lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| RT2-1 | major | **Accepted.**<br>• While a checkpoint is open, only its fixes merge (D22).<br>• Fix sub-versions take the next free ID after the checkpoint's version. CP-2a's take v1.3.9 onward, and the switch-over moves to the next free ID.<br>• The text says "the switch-over" instead of a fixed number.<br>• The stamp refuses a lower version. | §2.6, §2.7, §2.8, §8, D22 |
+| RT2-2 | major | **Accepted.** v2.0.0 gains two dimensions:<br>• **requirements and traceability:** every §10 row is checked on the rc against the owner's words, with its covering e2e test, in `docs/progress/v2.0.0.traceability.md`. A row without a passing test is a major finding;<br>• **F3 fidelity and feel:** screenshots of every view and dialog at 1440 / 1024 / 390 in every preset, compared with F3, plus the original-feel checklist. | v2.0.0 |
+| RT2-3 | minor | **Accepted.** Classic gets:<br>• B10 part 2: Cancel gets `type="button"`, and Enter never activates it;<br>• B9's attachment part: removals are staged until Save.<br>D2 now excludes only icon removal and B12. | v1.1.4, D2, §10 |
+| RT2-4 | minor | **Accepted.** v1.7.2 is "(D4, B8)". The B7 row points at v1.1.4 and at the "Include attachments in exports" option, which is in the Data tab (v1.3.8). | v1.7.2, §10 |
+| RT2-5 | minor | **Accepted.**<br>• List \| Calendar sits directly after Active (n) and before Select, below the labelled progress strip, as in F3.<br>• The no-movement test from v1.3.1 (toolbar bounding boxes during the whole typing + glitch animation, at every width) covers it. | v1.3.1, v1.5.0 |
+| RT2-6 | minor | **Accepted.**<br>• Light themes declare `color-scheme: only light` and dark ones `dark`, on `:root` and in the meta tag, as in Folio.<br>• Under detected forcing, user colors are painted pre-inverted with Folio's thresholds, and the forcedark e2e asserts the computed colors. | §5, v1.3.1, v1.6.1 |
+| RT2-7 | minor | **Accepted.**<br>• A checkpoint log, `docs/progress/checkpoints.md`.<br>• Owner events go into the memory note at once and into the log with the next branch commit.<br>• The resume procedure reads both first.<br>• Finalize updates the log and the memory note. | §2.4, §2.5, §2.8, §8 |
+| RT2-8 | minor | **Accepted, changed.** D17, D21 and the new D22 join the decisions to confirm, and all of them go to the owner with the roadmap hand-off. Changed: v1.1.0 doesn't wait for the answers, because it depends on none of them. Any still open are asked again at CP-1. If the owner rejects D22, checkpoints become full stops. | §8, D22 |
+| RT2-9 | minor | **Accepted, with N7.** The new CP-3a has a feel check of the new pieces at the owner's window sizes, plus the phone checks (the always-visible "+ New task here", multi-select, calendar drag). | §8 CP-3a |
+| RT2-10 | minor | **Accepted, changed.** Instead of a size check on a `localStorage` copy, the preview keeps its copy in its own IndexedDB (`mpPreview`): in memory at run time, written back after each change. It uses no `localStorage` at all, so it can't push the real data toward the quota. After the switch-over the Welcome dialog offers to delete it; otherwise it is deleted 30 days later, and Settings › Data lists it until then. | §4.10 |
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS2-1 | major | **Accepted, changed.** Instead of an `updatedAt` digest, **the seal**:<br>• `hw.tasksSeal` holds the length and FNV-1a hash of the exact `hw.tasks` string. Every 1.1+ writer writes the seal first, then `hw.tasks`.<br>• Both apps check it on load and after each `hw.tasks` storage event (again after 250 ms).<br>• A mismatch means pre-1.1 code or a hand edit wrote the list. v2 keeps a `foreign` backup (from memory, or from the `shadow` backup on load) and offers Restore. Classic 1.1 asks whether to put its tasks back.<br>Why changed: v1.0 writes no `updatedAt`, so a digest can't reliably tell a stale v1.0 write from a legitimate one. Any write by code that doesn't know the seal breaks it, and 1.1+ writers never do. | §4.1, §4.4, §4.9, v1.1.2, v1.2.3 |
+| DS2-2 | major | **Accepted.**<br>• (a) A source-grep test: only `src/core/adapters.js` touches browser storage (from v1.2.1).<br>• (b) Every e2e test that opens `/next.html` snapshots every `localStorage` key and every `masterProcrastinator` record before and after, and asserts byte equality.<br>• In preview mode the real adapters are read-only and throw on writes.<br>• Preview isolation is a review dimension for v1.3.1–v1.3.8. | §2.3, §3, §4.10, v1.2.1, v1.3.1 |
+| DS2-3 | major | **Accepted.**<br>• Read-modify-write covers `hw.tasks`, `hw.mp_custom_themes_v1`, `mp.settings`, `mp.tiles`, `mp.pendingDeletes` and `mp.protectedFiles`.<br>• In v2 this runs under the `mp.tasks` lock, and `mp.protectedFiles` is recomputed inside the same critical section.<br>• Classic 1.1's theme save, delete and import re-read the key, patch by id and merge `vars`.<br>• v2's theme additions are top-level fields, which classic's merge keeps. | §4.4, §4.7, §4.12, v1.1.2, v1.2.3 |
+| DS2-4 | major | **Accepted.** Restore is grouped and selective:<br>• tasks are always restored (Replace, through the patch path);<br>• themes, tiles and defaults, and settings are checkboxes, off by default, merged by id;<br>• a fixed never-restored list;<br>• a `prerestore` backup, counts per group, and one Undo. | §4.9, v1.2.5 |
+| DS2-5 | major | **Accepted.**<br>• A `prerelease` kind (newest 3) on the first load of each new version, tracked by `mp.lastBackupVersion`.<br>• Every automatic backup is taken before the store accepts writes, before the migration and before the deletion tick.<br>• `daily` is taken on the first load or 20-minute tick of each local day, so long-lived tabs make one too. | §2.9, §4.5, §4.9, v1.2.4 |
+| DS2-6 | major | **Accepted.**<br>• `version.json` is `{version, build}`, and the update check prompts when the build hash differs, never on a semver comparison.<br>• A rollback is deploying the previous checkpoint's commit, then a revert sub-version (roll forward).<br>• The tombstone calls `skipWaiting()` and `clients.claim()`, deletes the caches and unregisters itself. It is served for a target without `sw.js`. | §2.7, §2.9, v1.7.0, v1.7.1, D23 |
+| DS2-7 | minor | **Accepted.**<br>• The store has a pending-operations counter and `idle()`.<br>• Both reload paths wait for it (30 s cap).<br>• The two-tab update e2e includes a save on a slow fake IndexedDB. | v1.2.3, v1.7.1 |
+| DS2-8 | minor | **Accepted.**<br>• An unparseable or non-array `hw.tasks` is never written.<br>• Classic blocks mutations and offers "Export raw data"; v2 opens read-only.<br>• Classic writes at load only if its migration changed something.<br>• A corrupt fixture. | §4.4, §6, v1.1.2, v1.2.3 |
+| DS2-9 | minor | **Accepted.**<br>• No conflict copy if any local item already has identical content.<br>• `importedFrom` records the source id.<br>• A test: importing the same file twice adds nothing the second time. | §4.2, §4.13, v1.2.5 |
+| DS2-10 | minor | **Accepted.**<br>• `mp.protectedFiles` is recomputed inside the lock from a fresh listing: on load, every 20 minutes and on every holder change.<br>• v2's processor also checks backup records directly.<br>• Roll-off queues the ids only that backup held.<br>• Unit tests for concurrent recomputes and roll-off. | §4.8, v1.2.2 |
+| DS2-11 | minor | **Accepted.**<br>• The "Always open classic" redirect happens only when online.<br>• Offline, or if `/v1/` fails, the new app loads with "Classic needs a connection — showing the new version".<br>• An offline e2e case. | §3, v1.7.1 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| N1 | major | **Accepted.**<br>• Merges in §7 order.<br>• The stamp refuses a lower version.<br>• Server-only versions (v1.8.0, v1.8.1) leave `src/version.js` alone. "Shipped client files" means the allowlisted site paths.<br>• Every checkpoint deploys the commit the parent names, recorded in the checkpoint log.<br>• The reminder server is dormant without `MP_KEYS` (tested). | §2.6, §2.7, §2.8, v1.8.0 |
+| N2 | major | **Accepted.**<br>• v1.8.0–v1.8.1 own only new files, plus one route-registration hunk.<br>• `headers.mjs`, `allowlist.mjs`, the static serving code, the Dockerfile and `.dockerignore` stay with the main line.<br>• They merge after v1.7.2 and CP-3a.<br>• Server tests at the switch-over (the CSP per document, `/next.html` 308) and in v1.7.1 (`/sw.js`). | v1.3.9, v1.7.1, v1.8 header |
+| N3 | major | **Accepted.**<br>• `npm test` checks that the version files agree; `npm run check:stamp` checks the hash.<br>• Finalize order: quick check and look-and-feel → merge `main` → stamp → `npm test` → `check:stamp` → ticks, Summary, checkpoint log and memory note → commit.<br>• The merge is a separate step, and any change restarts Finalize. | §2.3, §2.4, §2.7 |
+| N4 | major | **Accepted.**<br>• v1.2.1 is adapters (real, Map fake, preview), the Web Lock helper with a fallback, `schema.js` and `ids.js`.<br>• Everything after imports them.<br>• The source grep from §3. | §3, v1.2.1 |
+| N5 | major | **Accepted, with DS2-2.**<br>• The isolation fixture and the throwing adapters.<br>• v1.3.1 is ★.<br>• Preview isolation is a mandatory review dimension for v1.3.1–v1.3.8. | §2.3, §4.10, v1.3.1 |
+| N6 | major | **Accepted.**<br>• v1.3.0 starts only after CP-1 sign-off and any CP-1 fixes.<br>• A byte-equality test between `v1/` and the root classic runs until the switch-over. | v1.3.0, v1.3.9, §8 |
+| N7 | major | **Accepted, changed name.** The new checkpoint after v1.7.2 is **CP-3a** (features and offline) instead of CP-2c, and the reminders checkpoint becomes CP-3b. Its list:<br>• the feel of the rail, calendar, events and theme editor;<br>• calendar drag on the phone;<br>• install and offline.<br>CP-3b includes the first real update test, with the CP-3a build open in a tab. v1.8.0–v1.8.2 may be built meanwhile but merge after sign-off (D22). | v1.7.2, §8 |
+| N8 | minor | **Accepted.** The pre-check runs on the homelab host against `http://172.18.0.1:8385`, through `docker run … node:24-slim`, so the host needs no Node. CP-1 matches. | v1.1.6, §8 CP-1 |
+| N9 | minor | **Accepted.**<br>• Platform-aware tests: a junction on Windows and a symlink on POSIX; file modes asserted only on POSIX.<br>• `tools/check-container.mjs` runs inside the container. Its command is on the CP-1 and CP-3b lists. | §6, v1.1.5, v1.1.6, §8 |
+| N10 | minor | **Accepted.**<br>• The ESM builds (`three.module.js`, `marked.esm.js`) come from the same verified tarballs.<br>• Every brief lists its downloads, and the parent performs them in the main session. | §2.4, v1.1.1 |
+| N11 | minor | **Accepted.**<br>• Every Playwright project except `sw` sets `serviceWorkers: 'block'`, and a test asserts those pages stay uncontrolled.<br>• The `sw` project injects faults through `/__dev/fault`. | §6, v1.7.1 |
+| N12 | minor | **Accepted:** same as RT2-1. Tags go on the signed-off merge commit, checkpoint fixes included. | §2.1, §2.8 |
+| N13 | minor | **Accepted, changed.**<br>• (a) The rollback test uses `/__dev/ref/cp1/`: the dev server serves a `git archive` copy of the CP-1 commit on the **same origin**. An alternate root on another port would be another origin with empty storage, so it couldn't test coexistence, and the X-MP-Root check stays as it is.<br>• (b) v1.1.6 adds an e2e test of classic 1.0 (`/__dev/ref/v1.0/`) over 1.1-written fixtures. The runbook warns that falling back to Oracle brings B19 back. | §2.9, §6, v1.1.6, v1.3.9 |
+| N14 | minor | **Accepted.**<br>• v1.4.4 (tiles and defaults) is ★, with the acceptance test "a classic tab deletes the last task using a tiled icon; 25 hours later the file is still there".<br>• v1.8.2 is ★. | v1.4.4, v1.8.2 |
+| N15 | minor | **Accepted.**<br>• v1.1.0 makes only the `v1-*` and hostile fixtures. The `v2-*` and future fixtures come with `schema.js` in v1.2.1, with Haiku doing the permutations.<br>• The splits are in the renumbering table above. | §6, §7 |
+| N16 | minor | **Accepted.**<br>• The allowlist applies in every mode; `--dev` only adds the dev-only features.<br>• Production refuses them (server test).<br>• Numeric merge order already puts v1.2.x after v1.1.5. | v1.1.5, §6 |
+| N17 | minor | **Accepted.**<br>• "Before v1.1.0": merge `docs/roadmap`, then remove the stale worktree with the owner's OK.<br>• Fix branches are `v2.0.0-fix-<slug>`, listed against `v2.0.0-rc` on resume. | §2.1, §2.4, §2.5, v2.0.0 |
+
+### Security lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| R2-SEC-1 | major | **Accepted.**<br>• Budgets reset at 00:00 UTC: 50 per device, 50 per key, 200 overall.<br>• An `MP_KEYS` entry can reserve its own budget. Reserved budgets are guaranteed, and the server refuses to start if they add up to more than the global one.<br>• Status says "daily limit reached, n dropped".<br>• The README sets the global budget to the ntfy tier's limit minus Folio's alerts.<br>• Server tests isolate keys and devices. | v1.8.0, v1.8.1, v1.8.3, D24 |
+| R2-SEC-2 | major | **Accepted:** same as N2. | v1.8 header, v1.3.9, v1.7.1 |
+| R2-SEC-3 | minor | **Accepted.**<br>• The new-app CSP is `trusted-types mp-md mp-sw` from v1.3.1, so the pinned string never changes.<br>• `mp-sw` has only `createScriptURL` and accepts exactly `'/sw.js'`.<br>• `createPolicy` appears in two modules only (grep test).<br>• Trusted Types may be dropped only with a written reason the parent approves, never to work around our own sinks.<br>• The v1.7.1 e2e checks that the controller is set after the first reload. | §3, v1.3.1, v1.7.1, D20 |
+| R2-SEC-4 | minor | **Accepted.**<br>• `mp.reminders` is never exported or imported.<br>• Imported settings are validated by the `mp.settings` schema and clamped, and a particle max above the user's own is ignored.<br>• Nothing that turns on a data-sending feature is imported.<br>• The preview lists the settings that would change.<br>• A test: importing `includeTitles: true` changes nothing. | §4.5, §4.13, v1.2.5 |
+| R2-SEC-5 | minor | **Accepted.**<br>• `.env.example` sets `TRUSTED_PROXY_CIDRS` to the tunnel subnet, with the reason.<br>• Headers from untrusted peers are counted, and one warning line carries only the count.<br>• CP-3b checks `docker logs` for it.<br>• The pre-check runs on the host (N8). | v1.1.6, v1.8.0, §8 |
+| R2-SEC-6 | minor | **Accepted.**<br>• The parent installs Playwright's Firefox and WebKit in v1.1.0. Smoke projects run from v1.1.1. If the install fails, the smoke list goes to CP-1 and CP-2a for Safari/Firefox.<br>• In v1.1.3 the parent checks PDFs in headed Chromium. If the CSP blocks them, they download instead, and the CSP isn't loosened. | §6, v1.1.0, v1.1.1, v1.1.3, §8 |
+| R2-SEC-7 | minor | **Accepted, all five:**<br>• (a) a per-device limiter (60 per 10 minutes), and writes coalesced to one per 2 s;<br>• (b) a strict `rid` format with duplicates rejected, `Map`s, and only known fields copied;<br>• (c) a 409 for an 11th device, and a device list with last sync;<br>• (d) expiry at the later of 30 days after the last sync and 1 day after the last `fireAt`, with "expires on" in status and a re-unlock message on 401;<br>• (e) over 240 KB the schedule is sent without titles, and status says so. | v1.8.0, v1.8.1, v1.8.2 |
+| R2-SEC-8 | minor | **Accepted.**<br>• "Always Use HTTPS" in the Cloudflare settings.<br>• The server sends HSTS (`max-age=31536000`) in production.<br>• check-host checks the http → https 301, HSTS, and a Report-Only CSP without an enforced one. | §3, v1.1.5, v1.1.6, §8 CP-1 |
+| R2-SEC-9 | minor | **Accepted.**<br>• `--dev` refuses a non-loopback HOST.<br>• The allowlist applies in every mode, and production refuses the dev-only features.<br>• `/v1` gets a 301 to `/v1/`.<br>• Compose hardening: `read_only`, tmpfs, `cap_drop`, `no-new-privileges`, only the data volume writable.<br>• Folio's chown step goes in the README. | v1.1.0, v1.1.5, v1.1.6, v1.3.0, v1.8.3 |
+| R2-SEC-10 | minor | **Accepted.**<br>• The proxy authenticates to Folio with `FEEDBACK_PROXY_KEY`, sent as `X-MP-Proxy-Key` and compared with `eq()`. The address header is honoured only with the key, on a named Docker network.<br>• The privacy promise mentions the network address. | §5, v1.9.1 |
+
+Nothing was rejected in round 2.

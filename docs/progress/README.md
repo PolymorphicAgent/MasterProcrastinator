@@ -5,8 +5,13 @@ There is one file per sub-version of [the roadmap](../roadmap.md), named `vX.Y.Z
 - the parent creates the progress file with the brief, as the branch's first commit;
 - every agent working on that version keeps it current.
 
-**If you are resuming interrupted work, follow the resume procedure in roadmap §2.5.** It lists the unmerged `v*`
-branches and has you read these files and `git log` before doing anything else.
+The **checkpoint log**, `checkpoints.md` in this folder, records each checkpoint: the commit deployed, the deploy
+and sign-off dates, and any fix versions (format in roadmap §2.8). The parent adds owner events to it in the next
+commit on an open branch, so it reaches `main` with the next merge.
+
+**If you are resuming interrupted work, follow the resume procedure in roadmap §2.5.** It has you read the agent
+memory note and the checkpoint log, list the unmerged `v*` branches (and, during v2.0.0, the `v2.0.0-fix-*` branches),
+and read these files and `git log` before doing anything else.
 
 ## Progress file format
 
@@ -15,11 +20,11 @@ branches and has you read these files and `git log` before doing anything else.
 
 Branch: vX.Y.Z-<slug> · Worktree: <path> · Status: brief | building | review | fixing | finalizing | merged
 Workflow run (if any): <run id> (resumable only from the session that started it)
-Rollback target: <tag or merge commit> (+ any special steps)
+Rollback target: <the previous checkpoint's commit> (+ any special steps)
 
 ## Brief
 <scope copied from the roadmap, acceptance criteria, files likely touched, files this branch owns (for ∥ work),
-review dimensions, ★ or not>
+review dimensions, ★ or not, and every download the version needs (the parent performs them before Build)>
 
 ## Log
 - <date time> <role/model>: <what was done> (<commit>) · next: <what comes next>
