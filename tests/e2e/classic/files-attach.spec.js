@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
+import { countFileDeletions } from './file-deletes.js';
 import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
 
 guard();
@@ -342,10 +343,11 @@ test.describe('deleting a task', () => {
     expect(dup.attachments).toEqual(orig.attachments);
     expect(await readFiles(page)).toHaveLength(2);
 
+    const deletions = await countFileDeletions(page);
     await press(page, card(page, 'Twin').locator('.delete-btn'));
     await expect(card(page, 'Twin')).toHaveCount(0);
-    // Give the (not awaited) cleanup time to finish, then check that nothing was deleted.
-    await page.waitForTimeout(300);
+    // deleteTask decides synchronously which files to delete, so a wrong deletion has been called by now.
+    expect(await deletions()).toEqual([]);
     expect(await readFiles(page)).toHaveLength(2);
     const copy = card(page, 'Twin (copy)');
     await expect(copy.locator('.icon')).toHaveAttribute('src', /^blob:/);
@@ -354,6 +356,7 @@ test.describe('deleting a task', () => {
     await press(page, copy.locator('.delete-btn'));
     await expect(copy).toHaveCount(0);
     await expect.poll(async () => (await readFiles(page)).length).toBe(0);
+    expect(await deletions()).toHaveLength(2); // the counter does see real deletions
   });
 });
 

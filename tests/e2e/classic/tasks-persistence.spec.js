@@ -8,6 +8,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import {
   DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked,
@@ -357,13 +358,15 @@ test.describe('tasks that share file ids', () => {
     expect(copy.attachments.map((a) => a.id)).toEqual(['f_sharedatt', 'f_solo0001']);
 
     // delete the three originals: the copy still uses all three files
+    const deletions = await countFileDeletions(page);
     for (const id of ['t_shared001', 't_shared002', 't_shared003']) await tap(byId(id).locator('.delete-btn'));
     await expect(page.locator('.todo-item')).toHaveCount(1);
-    await page.waitForTimeout(300); // deletions are asynchronous: give a wrong one time to happen
+    expect(await deletions()).toEqual([]); // deleteTask decides synchronously: a wrong deletion would have been called by now
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
     await tap(byId(copy.id).locator('.delete-btn'));
     await expect.poll(() => fileIds(page)).toEqual([]);
+    expect((await deletions()).sort()).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // the counter does see real deletions
   });
 
   test('editing a task keeps its icon and attachments', async ({ page }) => {
