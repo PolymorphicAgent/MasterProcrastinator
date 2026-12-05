@@ -1,0 +1,24 @@
+{
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_b06",
+        "title": "Raw HTML",
+        "due": "",
+        "description": "before <b id=\"b06-injected\">bold</b> <img id=\"b06-img\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==\" onload=\"window.__b06 = 1\"> after",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1767225600000
+      }
+    ]
+  },
+  "files": []
+}

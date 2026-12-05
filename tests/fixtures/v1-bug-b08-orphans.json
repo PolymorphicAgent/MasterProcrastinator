@@ -1,0 +1,54 @@
+{
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_b08a",
+        "title": "Done with a file",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [
+          {
+            "id": "f_b08att",
+            "name": "notes.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": true,
+        "createdAt": 1767225600000
+      },
+      {
+        "id": "t_b08b",
+        "title": "Active with an icon",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": "f_b08icon",
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1767225600000
+      }
+    ]
+  },
+  "files": [
+    {
+      "id": "f_b08att",
+      "name": "notes.txt",
+      "type": "text/plain",
+      "text": "attachment of the completed task"
+    },
+    {
+      "id": "f_b08icon",
+      "name": "icon.png",
+      "type": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    }
+  ]
+}
