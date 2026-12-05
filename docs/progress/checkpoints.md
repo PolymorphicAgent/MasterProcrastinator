@@ -12,10 +12,10 @@ commit on an open branch, so it reaches `main` with the next merge.
 
 - **2026-12-05:** the owner answered the hand-off (`docs/decisions.md`, "Hand-off answers"). The four planner additions
   were approved. D2 was agreed with an addition: "1.1 also gets the updated setting to stay on v1.1 or move to v2."
-  Every other decision was agreed, and the drain, the SRI pin, the Firefox and WebKit builds and the worktree removal
-  were approved.
+  D7, D14, D16, D17, D19, D21, D22 and D25 were agreed, and the drain, the SRI pin, the Firefox and WebKit builds and
+  the worktree removal were approved.
 - **2026-12-05:** the owner confirmed the parent's reading of that addition, A12 as planned (D26), with "Yep". The
-  B23/B24 hotfix question got no answer, so both stay in classic 1.1 at CP-1.
+  B23/B24 hotfix question got no answer, so both fixes wait for classic 1.1 at CP-1 (roadmap §8).
 
 ### The drain (roadmap §4.4, §8)
 
