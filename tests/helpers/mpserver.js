@@ -3,12 +3,14 @@
 //   const srv = await startServer({ dev: true });          // serves this checkout, on a free port
 //   const srv = await startServer({ dev: true, root });    // --root <dir>
 //   const res = await request(srv, '/index.html?v=1');     // { status, headers, body (Buffer), text }
+//   const raw = await rawRequest(srv, 'OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n');   // raw bytes: { raw, status, closed }
 //   await srv.stop();
 //
 // `request` sends the path exactly as given (no normalising), so traversal and encoding cases reach the server raw.
 
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -103,5 +105,42 @@ export function request(server, rawPath, { method = 'GET', headers = {} } = {}) 
     );
     req.on('error', reject);
     req.end();
+  });
+}
+
+/**
+ * Send raw bytes to a started server over a plain socket (for request shapes node's http client refuses to build:
+ * CONNECT, an absolute-form target, a raw 0xFF byte, a second Host header). `payload` is a string (latin1) or a Buffer.
+ * Resolves { raw (latin1 string), status (the number in the status line, or null when nothing came back), closed
+ * (true when the server ended the connection; false when we gave up after `timeout` ms) }.
+ */
+export function rawRequest(server, payload, { timeout = 3000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let closed = false;
+    const sock = net.connect(server.port, '127.0.0.1', () => sock.write(typeof payload === 'string' ? Buffer.from(payload, 'latin1') : payload));
+    const finish = () => {
+      clearTimeout(timer);
+      sock.destroy();
+      const raw = Buffer.concat(chunks).toString('latin1');
+      const m = /^HTTP\/1\.[01] (\d{3}) /.exec(raw);
+      resolve({ raw, status: m ? Number(m[1]) : null, closed });
+    };
+    const timer = setTimeout(finish, timeout);
+    sock.on('data', (d) => chunks.push(d));
+    sock.on('close', () => {
+      closed = true;
+      finish();
+    });
+    sock.on('error', (err) => {
+      // A reset after the server refused the request still counts as "closed".
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') {
+        closed = true;
+        finish();
+      } else {
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
   });
 }

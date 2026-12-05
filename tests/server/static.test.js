@@ -1,12 +1,19 @@
 // mp-server --dev: static serving, safe paths, query handling, MIME types, headers (brief item 3).
 // Real HTTP against real server processes on free ports.
+//
+// A request that expects classic's content (the document, js/, css/, img/, ABOUT.md) builds its URL from
+// tests/helpers/urls.js, so it follows classic to /v1/ at the switch-over; the rest are facts about the root
+// (dotfiles, traversal, headers, methods) or run against the throwaway makeSite() folder.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { REPO_ROOT, request, startServer } from '../helpers/mpserver.js';
+import { createMpServer } from '../../server/lib/create-server.mjs';
+import { REPO_ROOT, rawRequest, request, startServer } from '../helpers/mpserver.js';
+import { CLASSIC_URL, classicUrl } from '../helpers/urls.js';
 
 /** A throwaway site: index.html, js/app.js, a secret outside the root, and links that try to escape. */
 function makeSite() {
@@ -50,7 +57,7 @@ describe('mp-server --dev on this checkout', () => {
   });
 
   test('serves classic index.html at / and /index.html', async () => {
-    for (const p of ['/', '/index.html']) {
+    for (const p of [CLASSIC_URL, classicUrl('index.html')]) {
       const r = await request(srv, p);
       assert.equal(r.status, 200, p);
       assert.match(r.headers['content-type'], /^text\/html; charset=utf-8$/);
@@ -59,31 +66,31 @@ describe('mp-server --dev on this checkout', () => {
   });
 
   test('the query is split off at the first literal "?" of the raw target', async () => {
-    const plain = await request(srv, '/index.html');
-    const a = await request(srv, '/index.html?v=1');
+    const plain = await request(srv, classicUrl('index.html'));
+    const a = await request(srv, classicUrl('index.html?v=1'));
     assert.equal(a.status, 200);
     assert.deepEqual(a.body, plain.body);
-    const b = await request(srv, '/index.html?../../.git/config');
+    const b = await request(srv, classicUrl('index.html?../../.git/config'));
     assert.equal(b.status, 200);
     assert.deepEqual(b.body, plain.body);
-    const c = await request(srv, '/index.html?%2e%2e%2f%00');
+    const c = await request(srv, classicUrl('index.html?%2e%2e%2f%00'));
     assert.equal(c.status, 200);
   });
 
   test('a %3F is an ordinary character after decoding, never a query split', async () => {
-    const r = await request(srv, '/js/app.js%3Fv=1.1');
+    const r = await request(srv, classicUrl('js/app.js%3Fv=1.1'));
     assert.equal(r.status, 404);
-    const r2 = await request(srv, '/js/app.js%3f');
+    const r2 = await request(srv, classicUrl('js/app.js%3f'));
     assert.equal(r2.status, 404);
   });
 
   test('MIME types come from the path without the query', async () => {
-    const js = await request(srv, '/js/app.js?v=1.1');
+    const js = await request(srv, classicUrl('js/app.js?v=1.1'));
     assert.equal(js.status, 200);
     assert.equal(js.headers['content-type'], 'text/javascript; charset=utf-8');
-    assert.equal((await request(srv, '/css/styles.css?v=1.1')).headers['content-type'], 'text/css; charset=utf-8');
-    assert.equal((await request(srv, '/img/1920.png')).headers['content-type'], 'image/png');
-    assert.equal((await request(srv, '/ABOUT.md')).headers['content-type'], 'text/markdown; charset=utf-8');
+    assert.equal((await request(srv, classicUrl('css/styles.css?v=1.1'))).headers['content-type'], 'text/css; charset=utf-8');
+    assert.equal((await request(srv, classicUrl('img/1920.png'))).headers['content-type'], 'image/png');
+    assert.equal((await request(srv, classicUrl('ABOUT.md'))).headers['content-type'], 'text/markdown; charset=utf-8');
   });
 
   test('traversal is refused in every encoding', async () => {
@@ -147,22 +154,22 @@ describe('mp-server --dev on this checkout', () => {
   });
 
   test('a directory without a trailing slash redirects to a path built from clean segments', async () => {
-    const r = await request(srv, '/css');
+    const r = await request(srv, classicUrl('css'));
     assert.equal(r.status, 301);
-    assert.equal(r.headers.location, '/css/');
-    const twice = await request(srv, '//css');
+    assert.equal(r.headers.location, classicUrl('css/'));
+    const twice = await request(srv, `/${classicUrl('css')}`);
     assert.equal(twice.status, 301);
-    assert.equal(twice.headers.location, '/css/', 'must not become //css/ (a protocol-relative URL)');
-    const q = await request(srv, '/css?x=1');
-    assert.equal(q.headers.location, '/css/?x=1');
-    assert.equal((await request(srv, '/css/')).status, 404, 'no directory listings');
+    assert.equal(twice.headers.location, classicUrl('css/'), 'must not become //css/ (a protocol-relative URL)');
+    const q = await request(srv, classicUrl('css?x=1'));
+    assert.equal(q.headers.location, `${classicUrl('css/')}?x=1`);
+    assert.equal((await request(srv, classicUrl('css/'))).status, 404, 'no directory listings');
   });
 
   test('only GET and HEAD; HEAD has headers and no body', async () => {
-    const post = await request(srv, '/index.html', { method: 'POST' });
+    const post = await request(srv, classicUrl('index.html'), { method: 'POST' });
     assert.equal(post.status, 405);
     assert.equal(post.headers.allow, 'GET, HEAD');
-    const head = await request(srv, '/index.html', { method: 'HEAD' });
+    const head = await request(srv, classicUrl('index.html'), { method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(head.body.length, 0);
     assert.ok(Number(head.headers['content-length']) > 1000);
@@ -218,6 +225,17 @@ describe('mp-server on a --root folder', () => {
     assert.equal((await request(srv, '/escape/secret.txt')).status, 403);
   });
 
+  test('a junction or symlink created after the server started is refused too (the real path is checked per request)', async () => {
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'late-escape'), kind);
+    for (const p of ['/late-escape/secret.txt', '/late-escape/', '/late-escape']) {
+      const r = await request(srv, p);
+      assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
+      assert.doesNotMatch(r.text, /outside secret/, p);
+    }
+    assert.equal((await request(srv, '/late-escape/secret.txt')).status, 403);
+  });
+
   test('a link that stays inside the root is served', async () => {
     const r = await request(srv, '/jslink/app.js');
     assert.equal(r.status, 200);
@@ -263,6 +281,10 @@ describe('mp-server without --dev', () => {
       '/__dev/ref/nope/',
       '/__dev/',
       '/__DEV/ref/live1.0/',
+      '/%5f%5fdev/ref/live1.0/', // the prefix is matched after decoding, in any case
+      '/%5F%5FDEV/ref/live1.0/',
+      '//__dev/ref/live1.0/',
+      '/__dev//ref/live1.0',
       '/tests/harness/page.html',
       '/Tests/Harness/page.html',
       '/tests/harness./page.html',
@@ -276,6 +298,38 @@ describe('mp-server without --dev', () => {
     }
   });
 
+  test('links created after start-up: one out of the root is 403, one to tests/harness/ is 404 in production', async () => {
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'late-escape'), kind);
+    fs.symlinkSync(path.join(site.root, 'tests', 'harness'), path.join(site.root, 'late-alias'), kind);
+    fs.symlinkSync(site.root, path.join(site.root, 'late-self'), kind);
+    assert.equal((await request(srv, '/late-escape/secret.txt')).status, 403);
+    assert.equal((await request(srv, '/late-alias/page.html')).status, 404);
+    assert.equal((await request(srv, '/late-self/tests/harness/page.html')).status, 404, 'a link to the root itself is no way around the dev-only folder');
+    assert.equal((await request(srv, '/late-self/js/app.js')).status, 200, 'but it serves what is allowed');
+  });
+
+  test('odd request shapes over a raw socket: no crash, a 400 or 405 or a closed socket, and the server still answers', async () => {
+    const lines = (...l) => l.join('\r\n') + '\r\n\r\n';
+    const host = `Host: 127.0.0.1:${srv.port}`;
+    const withByte = (before, after) => Buffer.concat([Buffer.from(before, 'latin1'), Buffer.from([0xff]), Buffer.from(after, 'latin1')]);
+    const tail = lines(' HTTP/1.1', host, 'Connection: close');
+    const shapes = {
+      // Node's parser may answer the CONNECT with a 400 or just close the socket; either is fine.
+      CONNECT: [lines('CONNECT example.com:443 HTTP/1.1', 'Host: example.com:443'), [null, 400]],
+      'absolute-form': [lines('GET http://evil.example/index.html HTTP/1.1', host, 'Connection: close'), [400]],
+      'OPTIONS *': [lines('OPTIONS * HTTP/1.1', host, 'Connection: close'), [405]],
+      'raw 0xFF byte in the query': [withByte('GET /index.html?a=', tail), [200, 400]],
+      'raw 0xFF byte in the path': [withByte('GET /', tail), [400, 404]],
+    };
+    for (const [name, [payload, allowed]] of Object.entries(shapes)) {
+      const r = await rawRequest(srv, payload);
+      assert.ok(allowed.includes(r.status), `${name} -> ${r.status} (${JSON.stringify(r.raw.slice(0, 80))}); allowed: ${allowed}`);
+      assert.ok(r.status !== null || r.closed, `${name}: the socket must be closed when there is no answer`);
+      assert.equal((await request(srv, '/')).status, 200, `the server must still answer after ${name}`);
+    }
+  });
+
   test('no Host check outside --dev (it sits behind a proxy there)', async () => {
     const r = await request(srv, '/', { headers: { Host: 'todo.polimorph.dev' } });
     assert.equal(r.status, 200);
@@ -285,5 +339,48 @@ describe('mp-server without --dev', () => {
     assert.equal((await request(srv, '/escape/secret.txt')).status, 403);
     assert.equal((await request(srv, '/..%2foutside%2fsecret.txt')).status, 403);
     assert.equal((await request(srv, '/.env')).status, 403);
+  });
+});
+
+describe('a client that aborts a large file', () => {
+  test('leaves no open file stream behind (every stream the server opened is closed)', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-abort-'));
+    const root = path.join(base, 'site');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(root, 'big.bin'), Buffer.alloc(8 * 1024 * 1024)); // far over the stream's 64 KB chunk, so the client aborts mid-file
+    // In-process (the handler's streams can't be seen from another process): watch the streams createReadStream returns.
+    const streams = [];
+    const realCreateReadStream = fs.createReadStream;
+    fs.createReadStream = (...args) => {
+      const stream = realCreateReadStream.apply(fs, args);
+      streams.push(stream);
+      return stream;
+    };
+    const { server } = createMpServer({ root, dev: false });
+    try {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+      for (let i = 0; i < 5; i++) {
+        await new Promise((resolve) => {
+          const req = http.get({ host: '127.0.0.1', port, path: '/big.bin', agent: false }, (res) => {
+            res.once('data', () => {
+              req.destroy(); // the abort, with most of the file still unsent
+              resolve();
+            });
+          });
+          req.on('error', () => {});
+        });
+      }
+      assert.equal(streams.length, 5);
+      const deadline = Date.now() + 5000;
+      while (streams.some((st) => !st.closed) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+      assert.deepEqual(streams.map((st) => st.closed), [true, true, true, true, true], 'a file stream was left open after its client went away');
+    } finally {
+      fs.createReadStream = realCreateReadStream;
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 });
