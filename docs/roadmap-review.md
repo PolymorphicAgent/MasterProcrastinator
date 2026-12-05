@@ -8,8 +8,8 @@ Statuses:
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
 revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7, round 7 →
-revision 8, round 8 → revision 9, round 9 → revision 10. Revisions 3 and 4 renumbered some versions, so an older
-reference may now point elsewhere.
+revision 8, round 8 → revision 9, round 9 → revision 10, round 10 → revision 11. Revisions 3 and 4 renumbered
+some versions, so an older reference may now point elsewhere.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -975,3 +975,36 @@ merges.
 | R9-SEC-2 | minor | **Accepted.** check-host (both modes) and check-container fail on the placeholder block and on an empty list, check-container also compares the listed set with the image's `precacheFiles`, and each tool has a unit case on a placeholder fixture. | v1.7.1 |
 
 Nothing was rejected in round 9.
+
+## Round 10 (2026-12-05, confirmation round on revision 10)
+
+A confirmation round, scoped to revision 10's changes, since revision 9 had already passed.
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-9 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 0 | none |
+| Data | pass | 0 | 0 | 2 | none |
+| Process | pass | 0 | 0 | 3 | none |
+| Security | pass | 0 | 0 | 0 | none |
+
+Every round-9 finding is resolved, and revision 10 introduced no blocker or major problem. Revision 11 takes the five
+minors, which are small, exact additions.
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS10-1 | minor | **Accepted, simplified.**<br>• After a failure past the commit, still inside the `mp.tasks` lock, the action deletes at once the records it wrote that nothing it wrote references. They are fresh ids that no other key has held, so this is the third exception in §4.8. Records that the committed `hw.tasks` or a saved group references are in use and stay.<br>• Nothing goes to `mp.pendingDeletes`, so no `localStorage` write is needed, and a full `localStorage` can't leave orphans.<br>• v1.2.5's fake throws on every key-growing `localStorage` write after `hw.tasks`, and the test asserts that unreferenced tile records are gone and a shared one remains. | §4.4, §4.8, §4.12, v1.2.5 |
+| DS10-2 | minor | **Accepted.**<br>• `abort()` is called inside try/catch; an `InvalidStateError` means the write is committing, and it counts as written.<br>• The delete of the pre-chosen id is started before the `mp.tasks` lock is released, so every later transaction on `files`, from any tab, runs after it.<br>• v1.2.4 unit case: a `pre2` whose `abort()` throws and which then commits; a second tab's check after the release finds no `b_pre2`. | §4.4, v1.2.4 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P10-1 | minor | **Accepted.** Before a failed Finalize goes back to Fix, the parent discards the uncommitted stamp output (`git restore src/version.js version.json sw.js`), so only Finalize's own commit ever contains it. | §2.4 |
+| P10-2 | minor | **Accepted, changed.**<br>• `mp-server` serves the folder that contains its own `server/` directory by default (or `--root <dir>`), and prints its absolute root and port at start, plus its build from v1.7.1.<br>• To check a version, the parent runs that worktree's own server, so both the server code and the root come from the worktree.<br>• §2.4: the printed root must be the version's worktree. This replaces the recommended cwd default, which would serve the main checkout whenever the parent starts the server from there. | §2.4, §6, v1.1.0 |
+| P10-3 | minor | **Accepted.** v1.7.1 now lists the `precacheFiles` export with its unit case and server test, so the brief copies them. | v1.7.1 |
+
+Nothing was rejected in round 10.

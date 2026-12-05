@@ -10,7 +10,7 @@ The plan for every change in the 2.0 overhaul, from today's classic 1.0 to **v2.
   - the owner's long-standing TODO list.
 
   Item IDs (O1, B4, …) are defined in [§10 Traceability](#10-traceability).
-- **Revision 10**, after nine rounds of Opus review (requirements, data, process and security lenses). Every finding and
+- **Revision 11**, after ten rounds of Opus review (requirements, data, process and security lenses). Every finding and
   how it was resolved is in [roadmap-review.md](roadmap-review.md).
 - **Classic 1.0** means the code the live site serves today: commit `8a5ced6` (checked on 2026-12-04 against the live
   files, §6). The `v1.0` tag is an older commit (2025-12-03) and is used only as a source of legacy data shapes.
@@ -124,9 +124,10 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
 5. **Finalize** (parent, on the branch). It runs only when the version is next to merge (§2.6), in this order:
    1. merge `main` into the branch (during v2.0.0, `v2.0.0-rc`);
    2. a quick check of the full diff against `main` (or the rc), and the look-and-feel check for UI versions, so both
-      see the code that will merge. From v1.7.1, manual checks run in a browser context with service workers blocked,
-      or after unregistering the worker and deleting its caches, and only once About shows the build that the dev
-      server printed for this worktree;
+      see the code that will merge. The dev server for a manual check runs from this version's worktree, and the root
+      it prints at start must be that worktree (§6). From v1.7.1, manual checks also run in a browser context with
+      service workers blocked, or after unregistering the worker and deleting its caches, and only once About shows
+      the build that the server printed;
    3. `npm run stamp -- <X.Y.Z>` (from v1.3.1, §2.7);
    4. `npm test`, then `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1), and
       `npm run test:matrix` for UI versions (from v1.3.3);
@@ -137,8 +138,10 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    §7's checkboxes, after which `npm run check:stamp` still passes (no shipped file, so no `build`, changed). v2.0.0's
    closing uses it to record the CP-4 sign-off before the merge.
 
-   **If a Finalize check fails,** the branch goes back to step 4 (Fix): the fix's diff is reviewed on the brief's
-   dimensions (with the Opus reviewer for ★ versions), and Finalize then starts again from its first step.
+   **If a Finalize check fails,** the parent first discards the uncommitted stamp output
+   (`git restore src/version.js version.json sw.js`), so only Finalize's own commit ever contains it. The branch then
+   goes back to step 4 (Fix): the fix's diff is reviewed on the brief's dimensions (with the Opus reviewer for ★
+   versions), and Finalize starts again from its first step.
 6. **Merge** (parent): `git merge --no-ff` only, then remove the worktree. Merged branches are kept.
 
 **Before v1.1.0:** once the roadmap passes its Opus review, the parent merges `docs/roadmap` into `main`. The stale
@@ -461,11 +464,15 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     is removed, and shrunk only on a complete view).
   - **Deadlines inside the lock.** Every IndexedDB operation started while `mp.tasks` is held has a deadline of about
     10 s. On expiry the transaction is aborted, the step counts as failed (soft backups as in §4.9, hard gates refuse,
-    a deletion waits for the next tick), and the lock is released. **A write that timed out never lingers:** every
-    record's id is chosen before its write, and on expiry that id is deleted in a new transaction, which IndexedDB
-    runs only after the aborted one has finished, so a write that commits late leaves nothing behind. A mutation
-    waiting for the lock shows the busy state after 1 s, and after the deadline an error that says why; it never waits
-    silently.
+    a deletion waits for the next tick), and the lock is released once the clean-up below has started.
+    - **A write that timed out never lingers.** Every record's id is chosen before its write. On expiry `abort()` is
+      called inside try/catch (an `InvalidStateError` means the write is already committing, and it counts as
+      written), and a delete of that id is started in a new transaction before the lock is released. IndexedDB runs
+      that delete only after the aborted transaction has finished, and every later transaction on `files`, from any
+      tab, only after the delete. So a write that commits late leaves nothing behind, and no other tab ever sees it (a
+      late `b_pre2` can never pass for "already migrated").
+    - A mutation waiting for the lock shows the busy state after 1 s, and after the deadline an error that says why;
+      it never waits silently.
   - Nothing writes these keys except a mutation: no saves on render, focus, visibility change or unload.
   - **Nothing writes before the load has finished.** A tab reads `hw.tasks` before it opens IndexedDB, and a failed or
     slow IndexedDB open never leaves it holding an empty list that a later write could save (B23). Until the load has
@@ -494,8 +501,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       that load: the item it was moving and every item not yet tried count as failed. The expired put's transaction is
       aborted, and since every id is chosen before its put (classic 1.1 passes it into `putFileBlob`), the timed-out
       put counts as written for its item and its id is deleted with the item's other records, in a transaction that
-      runs only after the aborted one has finished. v2 runs the puts outside the `mp.tasks` lock and takes the lock
-      only for each item's compare-and-swap patch, so a slow disk never holds up other tabs or the rest of the list.
+      runs only after the aborted one has finished (`abort()` inside try/catch, and the delete started at once, as
+      above). v2 runs the puts outside the `mp.tasks` lock and takes the lock only for each item's compare-and-swap
+      patch, so a slow disk never holds up other tabs or the rest of the list.
     - No writer removes inline data that hasn't been moved: `iconDataURL` goes only once `iconId` is set, and an
       attachment with a `dataURL` but no `id` is kept exactly as it is. Export passes such data through unchanged.
     - **The items that still hold unmoved inline data are read-only** (no edit, completion, duplication or move) until
@@ -515,8 +523,10 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
         and the `preimport` or `prerestore` backup stays.
       - A failure after the commit isn't rolled back (§4.11). The tab re-reads storage and reports what was saved
         ("Tasks imported; tiles and themes couldn't be saved: storage is full", with Export). The action's Undo still
-        reverts every group it wrote, and the records written for a group that failed are queued in
-        `mp.pendingDeletes`, deferred and re-checked as usual, since the committed tasks may share them.
+        reverts every group it wrote. Still inside the `mp.tasks` lock, it deletes at once the records it wrote that
+        nothing it wrote references (§4.8: fresh ids no other key has ever held); records that the committed
+        `hw.tasks` or a saved group references are in use and stay. No `localStorage` write is needed for this, so a
+        full `localStorage` can't leave them behind.
   - Classic 1.1 does this for `hw.tasks`, its theme saves (§4.7) and `mp.pendingDeletes`.
 - **Another tab wrote (a `storage` event).**
   - For `hw.tasks` and `hw.tasksSeal`, the tab checks the seal first (below) and adopts the stored list only once it matches.
@@ -655,9 +665,10 @@ behaviour, v1.1.3), so clearing tasks in classic never deletes events.
   (through their `fileIds`). A rolled-back build recomputes `mp.protectedFiles` from the holders it knows, so a holder
   added later would lose its protection. A new holder therefore needs a §9 decision and must be visible to the rollback
   floor's `refs.js`.
-- **Deferred deletion.** Nothing is deleted at the moment of an action. There are two exceptions, both records that
-  nothing ever referenced (§4.4): those written for an item whose inline-data move failed or lost its compare-and-swap,
-  and those written by an import or restore attempt that failed before it wrote `hw.tasks`.
+- **Deferred deletion.** Nothing is deleted at the moment of an action. There are three exceptions, all records that
+  nothing ever referenced (§4.4): those written for an item whose inline-data move failed or lost its compare-and-swap;
+  those written by an import or restore attempt that failed before it wrote `hw.tasks`; and, after a failure past that
+  commit, the records the action wrote that nothing it wrote references.
   - An action that stops using a file appends `{id, notBefore: now + 24 h}` to `mp.pendingDeletes` (**frozen** format).
   - Any tab of either app (classic from v1.1.3) processes due entries on load and every 20 minutes.
   - For each due entry it re-reads `hw.tasks` and `mp.protectedFiles` (v2 also checks the tiles, the default icon and
@@ -807,7 +818,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped (§4.8) | both | both |
 | File references on import | a bare id (no dataURL) is kept only if it is an `f_` id whose record exists; otherwise it is dropped. The export markers `iconOmitted` and `attachments[].omitted` are dropped and never stored | both | both |
 | File holders | `hw.tasks`, the icon tiles, the default icon, the `b_` records through their `fileIds` (§4.8, §4.9); a new holder needs a §9 decision | both | — |
-| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation; an import or restore that fails before writing `hw.tasks` deletes the records it wrote (§4.4) | both | both |
+| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation; an import or restore that fails before writing `hw.tasks` deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
 | Unreadable shared keys | `hw.tasks` and the themes key, if they don't parse to their type, are never overwritten by a patch, and the mutation is refused; a malformed `mp.pendingDeletes` is replaced by a fresh array (§4.4) | both | both |
 | "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*` | — | both |
 | Classic "Clear completed" | removes completed tasks only; items with `kind: 'event'` stay (§4.6) | — | classic |
@@ -994,8 +1005,8 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
     from that root's `version.json`, and `build` and the precache block computed from its files, through the stamp's
     one exported function (§2.7), loaded from `tools/stamp.mjs` only with `--dev`. So every tree it serves is
     consistent with no stamping before Finalize, and an edit made during a manual check brings the Reload toast as a
-    deploy would. It prints the build it serves when it starts. Production serves the committed files byte for byte,
-    with a server test that it never applies the override;
+    deploy would. It prints the build it serves when it starts, next to its root (v1.1.0). Production serves the
+    committed files byte for byte, with a server test that it never applies the override;
   - `/__dev/fault`, which changes server behaviour where `page.route` can't reach, e.g. behind a service worker: from
     v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; from v1.7.1 it injects network faults; and
     from v1.7.2 it can serve the built-in tombstone in place of the real `sw.js`. It
@@ -1072,8 +1083,12 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     loudly instead of downloading.
   - **Running it.** `.claude/launch.json`'s `site` configuration becomes `node server/mp-server.mjs --dev --port 8080`,
     and CLAUDE.md's "Running it" says the same, so the parent's manual and look-and-feel checks see the production
-    headers, CSP and allowlist and the dev features (`/real.html`, `/__dev/ref/`).
+    headers, CSP and allowlist and the dev features (`/real.html`, `/__dev/ref/`). To check a version, the parent runs
+    that worktree's own `server/mp-server.mjs` (a launch configuration per worktree, or the command line), which
+    serves that worktree by default.
   - **`server/mp-server.mjs`, dev grade:**
+    - it serves the folder that contains its own `server/` directory, or `--root <dir>`, and prints its absolute root
+      and port at start;
     - static files with safe path resolution; the query string is split off at the first literal `?` of the raw
       target before decoding (the rule v1.1.5 keeps);
     - `--dev` refuses to start unless HOST is a loopback address, and applies the `Host` check (§6);
@@ -1619,6 +1634,9 @@ chain. Merged after CP-1 sign-off, in order.
       run one roll-off; 20 failing `shadow` writes in a row delete nothing, so a `foreign` backup and the prereleases
       of the last 30 days survive; a `prerelease` put that never settles (fake clock) deletes no backup and doesn't
       write `mp.lastRollOff`, and if it commits after its deadline, its record is deleted again;
+    - a `pre2` put whose `abort()` throws `InvalidStateError` and which then commits: the deadline handler doesn't
+      throw, the delete is started before the lock callback settles, and a second tab whose check runs after the
+      release finds no `b_pre2` and takes its own `pre2`;
     - the switch-over load writes exactly one backup (`pre2`), and the next new build writes a `prerelease`; with a
       quota fake that fails `pre2`, the notice lists the existing backups with Delete;
     - a quota fake that fails one item's put: that item keeps its inline data, the others move, and no new record is
@@ -1646,8 +1664,8 @@ chain. Merged after CP-1 sign-off, in order.
     - inline data and write order (§4.4): import and restore move inline data per item and write in the fixed order:
       file puts, then `hw.tasks` (the commit), then the other groups. A failure before the commit (a put, or that
       write) fails the whole action, which changes nothing and deletes the records it wrote during that attempt. A
-      failure after it reports a partial result, keeps Undo, and queues the failed group's records for deferred
-      deletion. Export passes a legacy item's unmoved inline data through.
+      failure after it reports a partial result, keeps Undo, and deletes at once the records it wrote that nothing it
+      wrote references (§4.4). Export passes a legacy item's unmoved inline data through.
   - `core/themeschema.js`: the theme value validators (§4.7), shared by the theme engine and theme import.
   - `core/storage.js`: `navigator.storage.persist()` and `estimate()` (S1).
   - Tests:
@@ -1666,9 +1684,9 @@ chain. Merged after CP-1 sign-off, in order.
     - during an import and during a restore, a quota fake that fails a put, and a `localStorage` fake that throws on
       the `hw.tasks` write after every put succeeded: the action fails, `hw.tasks` and the in-memory state are
       unchanged, the `preimport` or `prerestore` backup remains, and the set of `f_` records is the same as before;
-    - a fake that throws on the `mp.tiles` write after `hw.tasks` succeeded: the list shown equals storage, the
-      partial-result message appears, Undo restores the `preimport` state, and the tile records are queued in
-      `mp.pendingDeletes`;
+    - a fake that throws on every `localStorage` write that grows a key once `hw.tasks` has succeeded: the list shown
+      equals storage, the partial-result message appears, Undo restores the `preimport` state, the tile records that
+      nothing references are gone, a record shared with an imported task remains, and no exception escapes;
     - the round trip classic export → v2 import → v2 export → classic import (e2e, with classic at the root).
 
 ### v1.3 — The new UI at parity, in preview, then the switch-over
@@ -2066,6 +2084,9 @@ because a service-worker bug can strand tabs on a broken build, and v1.7.3 becau
     `src/version.js` without stamping; `check:stamp`'s precache and compile checks, and `npm run test:sw-prod` (§2.7).
   - `sw.js` is a classic worker script (no `importScripts`; its precache list is inline). Its Build commits the fixed
     placeholder block (§2.7), and its Finalize writes the first real one.
+  - **`precacheFiles`** (§2.7), a new export of the allowlist module: the shipped client files minus `sw.js`,
+    `version.json` and `v1/`. The stamp, `check:stamp` and check-container use it. A unit case checks that none of the
+    three is listed, and a server test that every entry is served as itself (200, not redirected).
   - The outdated-tab rule (v1.7.0) now also applies once a worker is waiting.
   - If `version.json`'s `build` differs and a `cache: 'no-store'` fetch of `/sw.js` answers 404 (a host without the
     tombstone), the app unregisters its worker and deletes its caches before it shows Reload. That is safe: data lives
