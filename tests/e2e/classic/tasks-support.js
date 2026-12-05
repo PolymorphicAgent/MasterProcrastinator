@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { tap } from './mobile-click.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
 export const KNOWN = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
@@ -23,14 +24,7 @@ export function task(id, title, extra = {}) {
   return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra };
 }
 
-/**
- * Click an element. On the mobile project classic's page is about 879 px wide on the 390 px screen (the header's buttons
- * sit right of the visible area, and the header's own box covers them at their click point), so a real click is refused
- * as "intercepted". There the click event is dispatched on the element itself; elsewhere it is a real click.
- */
-export function tap(locator) {
-  return test.info().project.name === 'mobile' ? locator.dispatchEvent('click') : locator.click();
-}
+export { tap }; // B26's workaround on the mobile project lives in mobile-click.js
 
 /** Tick or untick a checkbox (a click event on mobile, see tap). */
 export async function setChecked(locator, checked) {
@@ -130,6 +124,9 @@ export function answerDialogs(page, accept = true) {
  * soon as the dragged card leaves its place, and Playwright's real drag refuses the drop ("intercepts pointer events").
  * There the same dragstart, dragover and drop events that a browser sends are dispatched on the elements, with the
  * clientY that a drop at that place would have (classic's handlers read only clientY and the DOM).
+ * This branch stands in for a real drag for the same reason as mobile-click.js (B26: classic is about 880 px wide at
+ * 390 px). After the B26 fix, v1.1.4 tries Playwright's own dragTo in the mobile project and removes the branch if it
+ * works there; otherwise it keeps the branch and states the reason.
  */
 export async function dragCard(page, fromTitle, target, { where = 'above' } = {}) {
   const handle = card(page, fromTitle).locator('.drag-handle');

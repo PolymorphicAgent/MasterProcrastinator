@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { press } from './mobile-click.js';
 
 // A negative count makes `new Float32Array(count * 3)` in particles.js throw a RangeError (in a change handler when
 // the field is edited, and in the start-up chain when it is loaded). That error is the bug's own symptom.
@@ -21,19 +22,9 @@ async function openClassic(page, extraLocal = {}) {
   await expect(page.locator('#newItemBtn')).toBeVisible();
 }
 
-/**
- * At 390 px classic's header is wider than the screen and its title overlays the buttons (pointer events never reach
- * them), so in the mobile project the header buttons are activated with a click event on the element itself.
- * The handler that runs is the same one.
- */
-async function pressHeaderButton(page, selector) {
-  if (test.info().project.name === 'mobile') await page.locator(selector).dispatchEvent('click');
-  else await page.locator(selector).click();
-}
-
 /** Type a count into Settings > Particle Amount and leave the field, which fires its `change` handler. */
 async function typeCount(page, text) {
-  await pressHeaderButton(page, '#settingsBtn');
+  await press(page, '#settingsBtn');
   await expect(page.locator('#settingsModal')).toBeVisible();
   const field = page.locator('#particleCount');
   await field.fill(text);
@@ -64,7 +55,7 @@ test.fail('B14: a count above the default maximum (10,000) is not stored', async
 test.fail('B14: a negative count saved earlier loads as a valid one', async ({ page }) => {
   // Data an old classic wrote: the field must not show a negative count after loading.
   await openClassic(page, { 'hw.particlesCount': '-5' });
-  await pressHeaderButton(page, '#settingsBtn');
+  await press(page, '#settingsBtn');
   await expect(page.locator('#particleCount')).toBeVisible();
 
   const shown = Number(await page.locator('#particleCount').inputValue());

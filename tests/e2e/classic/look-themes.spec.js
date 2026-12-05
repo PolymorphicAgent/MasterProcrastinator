@@ -15,6 +15,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { press } from './mobile-click.js';
 
 guard({
   allow: (info) =>
@@ -48,19 +49,6 @@ const PRESETS = [
 const byId = (id) => PRESETS.find((p) => p.id === id);
 
 /** Seed storage, load classic, and wait until its start-up (loadLocal) is done. */
-/**
- * Click something in the page. At 390 px classic's page is wider than the screen (the layout viewport is about 880 px, the
- * visual one 390) and its title block (.brand.center-screen) overlaps the header buttons, so on the mobile project
- * Playwright's hit test finds another element on top of the header buttons and the dialogs' close buttons. That layout
- * problem is reported as an open issue and not asserted here. On mobile the click is dispatched to the element instead:
- * the same handler runs. `target` is a selector or a Locator.
- */
-async function press(page, target) {
-  const locator = typeof target === 'string' ? page.locator(target) : target;
-  if (test.info().project.name === 'mobile') await locator.dispatchEvent('click');
-  else await locator.click();
-}
-
 async function boot(page, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
   await page.goto(CLASSIC_URL);

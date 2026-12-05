@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { press } from './mobile-click.js';
 
 const HOSTILE = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-themes.json', import.meta.url), 'utf8'));
 
@@ -83,19 +84,6 @@ const DAWN = {
 };
 
 /** Seed custom themes (an array, or a raw string for corrupt data) plus other keys, load classic and wait for start-up. */
-/**
- * Click something in the page. At 390 px classic's page is wider than the screen (the layout viewport is about 880 px, the
- * visual one 390) and its title block (.brand.center-screen) overlaps the header buttons, so on the mobile project
- * Playwright's hit test finds another element on top of the header buttons and the dialogs' close buttons. That layout
- * problem is reported as an open issue and not asserted here. On mobile the click is dispatched to the element instead:
- * the same handler runs. `target` is a selector or a Locator.
- */
-async function press(page, target) {
-  const locator = typeof target === 'string' ? page.locator(target) : target;
-  if (test.info().project.name === 'mobile') await locator.dispatchEvent('click');
-  else await locator.click();
-}
-
 async function boot(page, themes, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, [THEMES_KEY]: themes, ...local } });
   await page.goto(CLASSIC_URL);

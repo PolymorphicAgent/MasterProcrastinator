@@ -56,17 +56,7 @@ export async function bootInline(page, name) {
   return fx;
 }
 
-/**
- * Click an element (a selector or a locator). On the mobile project classic's layout is 879 px wide on the 390 px screen
- * (the header's buttons sit at x=741, outside the header's own box), and once the visual viewport has been panned to a
- * button, Playwright's pointer clicks on the page and its dialogs land on whatever sits at that point (the header, the
- * dialog's own box). There, the click event is dispatched on the element itself; elsewhere a real click is made.
- */
-export async function press(page, target) {
-  const loc = typeof target === 'string' ? page.locator(target) : target;
-  if (test.info().project.name === 'mobile') await loc.dispatchEvent('click');
-  else await loc.click();
-}
+export { press } from './mobile-click.js'; // B26's workaround on the mobile project lives in one place
 
 /** The parsed hw.tasks, or null if the key is missing. */
 export async function storedTasks(page) {
