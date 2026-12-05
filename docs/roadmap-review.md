@@ -8,8 +8,12 @@ Statuses:
 
 Each round's section and version references are to the revision that answered it: round 1 → revision 2, round 2 →
 revision 3, round 3 → revision 4, round 4 → revision 5, round 5 → revision 6, round 6 → revision 7, round 7 →
-revision 8, round 8 → revision 9, round 9 → revision 10, round 10 → revision 11. Revisions 3 and 4 renumbered
-some versions, so an older reference may now point elsewhere.
+revision 8, round 8 → revision 9, round 9 → revision 10, round 10 → revision 11, round 11 → revision 12.
+Revisions 3 and 4 renumbered some versions, so an older reference may now point elsewhere.
+
+**Outcome:** the roadmap passed in round 9 (every lens with no blocker or major finding). Rounds 10 and 11 confirmed
+the revisions that applied the remaining minors, and revision 12, the final one, applies round 11's three one-line
+fixes.
 
 ## Round 1 (2026-12-04, on revision 1)
 
@@ -1008,3 +1012,36 @@ minors, which are small, exact additions.
 | P10-3 | minor | **Accepted.** v1.7.1 now lists the `precacheFiles` export with its unit case and server test, so the brief copies them. | v1.7.1 |
 
 Nothing was rejected in round 10.
+
+## Round 11 (2026-12-05, final confirmation round on revision 11)
+
+Scoped to revision 11's changes, like round 10.
+
+Verdicts:
+
+| Lens | Verdict | Blocker | Major | Minor | Round-10 items still open |
+|---|---|---|---|---|---|
+| Requirements | pass | 0 | 0 | 0 | none |
+| Data | pass | 0 | 0 | 1 | none |
+| Process | pass | 0 | 0 | 2 | none |
+| Security | pass | 0 | 0 | 0 | none |
+
+Every round-10 finding is resolved, and revision 11 introduced no blocker or major problem. **The review ends here.**
+- The three minors are exact one-line fixes, so revision 12 applies them directly, with no further round.
+- Leaving them for the version briefs would have kept text in the roadmap that is slightly wrong.
+- The versions they touch (v1.1.3, v1.2.4, v1.2.5 and every Finalize) are reviewed again when they are built.
+
+### Data lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| DS11-1 | minor | **Accepted.**<br>• §4.4 now reads: an `InvalidStateError` means the write may already be committing, so its id is deleted all the same, and the step still counts as failed.<br>• The inline-move bullet says that the timed-out put's id joins the item's records to delete.<br>• v1.2.4's case also asserts that the first tab doesn't migrate (`hw.schema` unchanged, the no-backup notice).<br>• v1.1.3's late-put fake makes `abort()` throw, and asserts that the handler doesn't throw and the late record is deleted. | §4.4, v1.1.3, v1.2.4 |
+
+### Process lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| P11-1 | minor | **Accepted.** The restore is `git restore src/version.js version.json`, plus `sw.js` from v1.7.1, because naming a missing file makes git restore nothing. It is followed by a `git status --porcelain` check. | §2.4 |
+| P11-2 | minor | **Accepted, the second option.** In v1.2.5's post-commit case the fake stays on during Undo. Undo restores the `preimport` tasks, and its `mp.pendingDeletes` append fails, is logged and never escapes, leaving those records to the manual cleanup. That is §4.4's existing rule that the queue never blocks an action, now tested on the full-storage path. | v1.2.5 |
+
+Nothing was rejected in round 11.

@@ -10,8 +10,8 @@ The plan for every change in the 2.0 overhaul, from today's classic 1.0 to **v2.
   - the owner's long-standing TODO list.
 
   Item IDs (O1, B4, …) are defined in [§10 Traceability](#10-traceability).
-- **Revision 11**, after ten rounds of Opus review (requirements, data, process and security lenses). Every finding and
-  how it was resolved is in [roadmap-review.md](roadmap-review.md).
+- **Revision 12**, after eleven rounds of Opus review (requirements, data, process and security lenses). Every finding
+  and how it was resolved is in [roadmap-review.md](roadmap-review.md).
 - **Classic 1.0** means the code the live site serves today: commit `8a5ced6` (checked on 2026-12-04 against the live
   files, §6). The `v1.0` tag is an older commit (2025-12-03) and is used only as a source of legacy data shapes.
 - **Status** lives in this file (the checkboxes in §7), in one progress file per sub-version under
@@ -138,8 +138,10 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    §7's checkboxes, after which `npm run check:stamp` still passes (no shipped file, so no `build`, changed). v2.0.0's
    closing uses it to record the CP-4 sign-off before the merge.
 
-   **If a Finalize check fails,** the parent first discards the uncommitted stamp output
-   (`git restore src/version.js version.json sw.js`), so only Finalize's own commit ever contains it. The branch then
+   **If a Finalize check fails,** the parent first discards the uncommitted stamp output with
+   `git restore src/version.js version.json`, plus `sw.js` from v1.7.1 (before that, naming the missing file would make
+   git restore nothing), and checks that `git status --porcelain` lists none of them. Only Finalize's own commit ever
+   contains the stamp output. The branch then
    goes back to step 4 (Fix): the fix's diff is reviewed on the brief's dimensions (with the Opus reviewer for ★
    versions), and Finalize starts again from its first step.
 6. **Merge** (parent): `git merge --no-ff` only, then remove the worktree. Merged branches are kept.
@@ -466,8 +468,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     10 s. On expiry the transaction is aborted, the step counts as failed (soft backups as in §4.9, hard gates refuse,
     a deletion waits for the next tick), and the lock is released once the clean-up below has started.
     - **A write that timed out never lingers.** Every record's id is chosen before its write. On expiry `abort()` is
-      called inside try/catch (an `InvalidStateError` means the write is already committing, and it counts as
-      written), and a delete of that id is started in a new transaction before the lock is released. IndexedDB runs
+      called inside try/catch (an `InvalidStateError` means the write may already be committing, so its id is deleted
+      all the same; the step still counts as failed), and a delete of that id is started in a new transaction before
+      the lock is released. IndexedDB runs
       that delete only after the aborted transaction has finished, and every later transaction on `files`, from any
       tab, only after the delete. So a write that commits late leaves nothing behind, and no other tab ever sees it (a
       late `b_pre2` can never pass for "already migrated").
@@ -500,7 +503,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     - **Deadlines.** Each put has a deadline, about 5 s in classic and 10 s in v2. The first expiry ends the move for
       that load: the item it was moving and every item not yet tried count as failed. The expired put's transaction is
       aborted, and since every id is chosen before its put (classic 1.1 passes it into `putFileBlob`), the timed-out
-      put counts as written for its item and its id is deleted with the item's other records, in a transaction that
+      put's id joins the item's records to delete and is deleted with them, in a transaction that
       runs only after the aborted one has finished (`abort()` inside try/catch, and the delete started at once, as
       above). v2 runs the puts outside the `mp.tasks` lock and takes the lock only for each item's compare-and-swap
       patch, so a slow disk never holds up other tabs or the rest of the list.
@@ -1281,8 +1284,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
         completion is kept. Deleting an inline item shows its own confirmation, and after OK it is gone after a
         reload, with the other items unchanged;
       - puts that never settle: the load finishes after the first deadline (fake clock), the inline items are
-        read-only and byte-identical, and another task's completion saves. A put that commits 2 s after its deadline
-        leaves the set of `f_` records unchanged;
+        read-only and byte-identical, and another task's completion saves. A put whose `abort()` throws
+        `InvalidStateError` and which commits 2 s after its deadline: the handler doesn't throw, and the late record is
+        deleted, so the set of `f_` records is unchanged;
       - a quota fake that fails a put during an import, and a `localStorage` fake that throws on the `hw.tasks` write
         after every put succeeded: each import fails, `hw.tasks` and the list shown are unchanged, and the set of `f_`
         records is the same as before.
@@ -1635,8 +1639,9 @@ chain. Merged after CP-1 sign-off, in order.
       of the last 30 days survive; a `prerelease` put that never settles (fake clock) deletes no backup and doesn't
       write `mp.lastRollOff`, and if it commits after its deadline, its record is deleted again;
     - a `pre2` put whose `abort()` throws `InvalidStateError` and which then commits: the deadline handler doesn't
-      throw, the delete is started before the lock callback settles, and a second tab whose check runs after the
-      release finds no `b_pre2` and takes its own `pre2`;
+      throw, the delete is started before the lock callback settles, the first tab doesn't migrate (`hw.schema` is
+      unchanged and it shows the no-backup notice), and a second tab whose check runs after the release finds no
+      `b_pre2` and takes its own `pre2`;
     - the switch-over load writes exactly one backup (`pre2`), and the next new build writes a `prerelease`; with a
       quota fake that fails `pre2`, the notice lists the existing backups with Delete;
     - a quota fake that fails one item's put: that item keeps its inline data, the others move, and no new record is
@@ -1685,8 +1690,10 @@ chain. Merged after CP-1 sign-off, in order.
       the `hw.tasks` write after every put succeeded: the action fails, `hw.tasks` and the in-memory state are
       unchanged, the `preimport` or `prerestore` backup remains, and the set of `f_` records is the same as before;
     - a fake that throws on every `localStorage` write that grows a key once `hw.tasks` has succeeded: the list shown
-      equals storage, the partial-result message appears, Undo restores the `preimport` state, the tile records that
-      nothing references are gone, a record shared with an imported task remains, and no exception escapes;
+      equals storage, the partial-result message appears, the tile records that nothing references are gone, a record
+      shared with an imported task remains, and no exception escapes. With the fake still on, Undo restores the
+      `preimport` tasks; its `mp.pendingDeletes` append fails, is logged and never escapes, and those records are left
+      to the manual cleanup (§4.4: the queue never blocks an action);
     - the round trip classic export → v2 import → v2 export → classic import (e2e, with classic at the root).
 
 ### v1.3 — The new UI at parity, in preview, then the switch-over
