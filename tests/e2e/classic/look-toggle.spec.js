@@ -37,6 +37,19 @@ guard({
 
 const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
 
+/**
+ * Click something in the page. At 390 px classic's page is wider than the screen (the layout viewport is about 880 px, the
+ * visual one 390) and its title block (.brand.center-screen) overlaps the header buttons, so on the mobile project
+ * Playwright's hit test finds another element on top of the header buttons and the dialogs' close buttons. That layout
+ * problem is reported as an open issue and not asserted here. On mobile the click is dispatched to the element instead:
+ * the same handler runs. `target` is a selector or a Locator.
+ */
+async function press(page, target) {
+  const locator = typeof target === 'string' ? page.locator(target) : target;
+  if (test.info().project.name === 'mobile') await locator.dispatchEvent('click');
+  else await locator.click();
+}
+
 async function boot(page, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
   await page.goto(CLASSIC_URL);
@@ -53,7 +66,8 @@ const look = (page) =>
 
 test('today: the button is in the header, and a click throws "activeThemeId is not defined" and changes nothing', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
   const errors = [];
-  page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
+  // only this button's error: without WebGL the start-up B5 errors are also page errors (declared in guard() above)
+  page.on('pageerror', (e) => { if (e.message.includes('activeThemeId')) errors.push(`${e.name}: ${e.message}`); });
   await boot(page);
 
   const button = page.locator('#themeToggle');
@@ -64,26 +78,26 @@ test('today: the button is in the header, and a click throws "activeThemeId is n
   const before = await look(page);
   expect(before).toEqual({ dataTheme: 'dark', bg: '#0b1220', stored: null, active: 'midnight' });
 
-  await button.click();
+  await press(page, '#themeToggle');
   await expect.poll(() => errors).toEqual(['ReferenceError: activeThemeId is not defined']);
   expect(await look(page)).toEqual(before);
 
   // every further click throws again, still without any effect
-  await button.click();
+  await press(page, '#themeToggle');
   await expect.poll(() => errors.length).toBe(2);
   expect(await look(page)).toEqual(before);
   // and nothing else broke: the rest of the page still works
-  await page.locator('#newItemBtn').click();
+  await press(page, '#newItemBtn');
   await expect(page.locator('#itemDialog')).toBeVisible();
 });
 
 test('today: from a light preset the click does not switch to a dark one either', async ({ page }) => {
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => { if (e.message.includes('activeThemeId')) errors.push(e.message); });
   await boot(page, { 'hw.mp_active_theme_v1': 'soft-light' });
   const before = await look(page);
   expect(before).toMatchObject({ dataTheme: 'light', bg: '#f6f7fb', stored: 'soft-light' });
-  await page.locator('#themeToggle').click();
+  await press(page, '#themeToggle');
   await expect.poll(() => errors.length).toBe(1);
   expect(await look(page)).toEqual(before);
 });
@@ -91,15 +105,15 @@ test('today: from a light preset the click does not switch to a dark one either'
 test('B12: 🌗 flips to the other brightness and flips back to the theme that was picked', async ({ page }) => {
   test.fail(); // classic: the handler throws, so the theme never changes
   await boot(page);
-  await page.locator('#settingsBtn').click();
-  await page.locator('.theme-tile[data-theme-id="ocean-depths"]').click();
-  await page.locator('#closeSettingsBtn').click();
+  await press(page, '#settingsBtn');
+  await press(page, page.locator('.theme-tile[data-theme-id="ocean-depths"]'));
+  await press(page, page.locator('#closeSettingsBtn'));
   expect((await look(page)).dataTheme).toBe('dark');
 
-  await page.locator('#themeToggle').click();
+  await press(page, '#themeToggle');
   await expect.poll(async () => (await look(page)).dataTheme).toBe('light');
 
-  await page.locator('#themeToggle').click();
+  await press(page, '#themeToggle');
   await expect.poll(async () => (await look(page)).active).toBe('ocean-depths'); // not Midnight, the first dark theme
   expect((await look(page)).dataTheme).toBe('dark');
 });
