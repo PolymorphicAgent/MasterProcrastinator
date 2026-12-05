@@ -960,7 +960,7 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
 | Unit | `node --test "tests/unit/**/*.test.js"` (Node 24, no dependencies) | `src/core` through adapters (Map-backed fakes for storage and IndexedDB), the server libs, the tools (stamp, vendor manifest), the frozen formats (§4.12) and the source greps (§3). |
 | Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (`node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
 | E2E | `@playwright/test` pinned to **1.64.1** (it reuses the installed Chromium build 1248), against `mp-server --dev` | Every feature at 1440 / 1024 / 390 px under the production CSP and allowlist. Fixtures seed `localStorage` and IndexedDB. |
-| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** an init script nulls `getContext`. **touch:** `hasTouch` and CDP `Input.dispatchTouchEvent`. **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
+| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`, so `getContext('webgl')` returns null (v1.1.0: the same effect as an init script that nulls `getContext`, without a custom test fixture). **touch:** `hasTouch` and CDP `Input.dispatchTouchEvent`. **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
@@ -1320,6 +1320,14 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the default and Reset are 5,000;
     - lowering Max clamps the count.
   - **B7:** the dead "Autosave attachments" checkbox is removed (its stored key is left alone).
+  - **B25 (new, found in v1.1.0):** 🌗 reads `state.themeSystem.activeThemeId` instead of an undefined global, so a
+    click switches to a preset of the other brightness instead of throwing. Remembering the last light and dark
+    themes stays new-app only (B12, D2).
+  - **B26 (new, found in v1.1.0):** at phone widths the page fits the screen. The title scales down with the viewport
+    and keeps its typing and glitch effect in Share Tech Mono, the header actions wrap below it, and nothing is wider
+    than the screen. E2E in the mobile project: `scrollWidth` equals the viewport width at 390 px, and real taps (not
+    dispatched events) reach New Task, 🌗, Settings, Export, Import and the dialogs' close buttons. The specs' mobile
+    click workaround is then removed.
   - **A12, the version choice (owner, 2026-12-05; D26, confirmed by the owner the same day):**
     - Settings gets two radio inputs (not buttons, B11) under "When the new version replaces this one:": "Move me to
       the new version" (the default) and "Stay on 1.1", with the line "The new version isn't out yet. This choice
@@ -2706,7 +2714,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning. They are fixed in v1.1.2 and v1.1.3, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, and B21 can run foreign script. |
+| D13 | B19 to B24 are new bugs found while planning, and B25 and B26 while building v1.1.0. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, and B26 makes classic hard to use on a phone. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -2839,6 +2847,8 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B22 | **New:** in classic, dragging a task while the title filter is on deletes every task the filter hides, and a drop in a sorted view overwrites the manual order | v1.1.0 (`test.fail`), v1.1.2, v1.3.6 (§5) |
 | B23 | **New:** in classic, if IndexedDB fails or is slow to open, the task list stays empty in memory, and the next render, tab switch, unload or 20-minute tick saves the empty list over the stored tasks | v1.1.0 (`test.fail`), v1.1.2, v1.2.3 |
 | B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
+| B25 | **New (v1.1.0):** in classic, every click on 🌗 throws (`activeThemeId` is undefined), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
+| B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the typing title stays about 640 px wide, so the page is about 880 px wide and the header buttons and the lists start off-screen | v1.1.0 (`test.fail`), v1.1.4 |
 
 ## 11. Out of scope
 
