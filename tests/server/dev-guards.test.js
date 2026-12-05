@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { REPO_ROOT, request, runServer, startServer } from '../helpers/mpserver.js';
+import { REPO_ROOT, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
 
 const LIVE_1_0 = '8a5ced6cd1fb22e17640323fd145ccae3582c13b';
 
@@ -117,6 +117,29 @@ describe('the Host check (DNS rebinding)', () => {
       sock.on('error', reject);
     });
     assert.match(reply, /^HTTP\/1\.1 (400|403) /);
+  });
+
+  test('an absolute-form target: a good Host gives 400, a bad Host gives 403', async () => {
+    const lines = (...l) => l.join('\r\n') + '\r\n\r\n';
+    const good = await rawRequest(srv, lines('GET http://evil.example/index.html HTTP/1.1', `Host: 127.0.0.1:${srv.port}`, 'Connection: close'));
+    assert.equal(good.status, 400);
+    const bad = await rawRequest(srv, lines(`GET http://127.0.0.1:${srv.port}/index.html HTTP/1.1`, 'Host: evil.example', 'Connection: close'));
+    assert.equal(bad.status, 403, 'the Host header decides, not the authority in the target');
+    assert.doesNotMatch(bad.raw, /Master Procrastinator<\/title>/);
+  });
+
+  test('HTTP/1.0: with a good Host it is served, without a Host (or with a bad one) it is 403', async () => {
+    const lines = (...l) => l.join('\r\n') + '\r\n\r\n';
+    assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0', `Host: 127.0.0.1:${srv.port}`))).status, 200);
+    assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0'))).status, 403);
+    assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0', 'Host: evil.example'))).status, 403);
+  });
+
+  test('a trailing-dot Host is refused (localhost. is a different name for the check)', async () => {
+    for (const host of [`localhost.:${srv.port}`, `127.0.0.1.:${srv.port}`, `LOCALHOST.:${srv.port}`]) {
+      const r = await rawRequest(srv, `GET /index.html HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      assert.equal(r.status, 403, host);
+    }
   });
 });
 
