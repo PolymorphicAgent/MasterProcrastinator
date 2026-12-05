@@ -33,23 +33,34 @@ async function typeCount(page, text) {
 
 const storedCount = async (page) => (await readLocal(page, ['hw.particlesCount']))['hw.particlesCount'] ?? null;
 
+/**
+ * Right after the change: the stored count is absent or an integer from 0 to 10,000, and so is what the field shows.
+ * Classic's change handler runs synchronously, so there is nothing to wait for; the assertion holds for a fix that
+ * clamps, one that rejects the value, and one that stores nothing at all.
+ */
+async function expectValidCount(page) {
+  const stored = await storedCount(page);
+  if (stored !== null) {
+    expect(Number.isInteger(Number(stored)), `stored count ${stored} is an integer`).toBe(true);
+    expect(Number(stored)).toBeGreaterThanOrEqual(0);
+    expect(Number(stored)).toBeLessThanOrEqual(10000);
+  }
+  const shown = Number(await page.locator('#particleCount').inputValue());
+  expect(Number.isInteger(shown), 'the field shows an integer').toBe(true);
+  expect(shown).toBeGreaterThanOrEqual(0);
+  expect(shown).toBeLessThanOrEqual(10000);
+}
+
 test.fail('B14: a negative particle count is not stored', async ({ page }) => {
   await openClassic(page);
   await typeCount(page, '-5');
-  // The handler has run: today it stores the typed value as it is.
-  await expect.poll(() => storedCount(page)).not.toBeNull();
-
-  const stored = await storedCount(page);
-  expect(Number(stored)).toBeGreaterThanOrEqual(0);
+  await expectValidCount(page); // today the handler stores -5 as it is
 });
 
 test.fail('B14: a count above the default maximum (10,000) is not stored', async ({ page }) => {
   await openClassic(page);
   await typeCount(page, '20000');
-  await expect.poll(() => storedCount(page)).not.toBeNull();
-
-  const stored = await storedCount(page);
-  expect(Number(stored)).toBeLessThanOrEqual(10000);
+  await expectValidCount(page); // today the handler stores 20000 as it is
 });
 
 test.fail('B14: a negative count saved earlier loads as a valid one', async ({ page }) => {
