@@ -174,12 +174,15 @@ test('a picked preset survives a reload: variables, active tile and stored id', 
   expect(t.stored).toBe('rose-garden');
   expect(t.activeTiles).toEqual(['rose-garden']);
   if (!noWebgl(testInfo)) {
-    // The particle material is created (from PARTICLE_COLORS[state.theme]) after the theme is applied on load, and a
-    // preset's particle settings only recolour a material that already exists. So after a reload the particles use
-    // classic's built-in dark entry, not the preset's: the opacity is 0.22, not Rose Garden's 0.25. Odd, pinned as is.
+    // A preset's particle settings only recolour a material that already exists, and on load that is a race in classic:
+    // initThemeSystem runs on DOMContentLoaded, while initApp creates the material after an async loadLocal. Usually the
+    // theme comes first, so the material starts from classic's built-in dark entry (opacity 0.22, not Rose Garden's 0.25).
+    // When loadLocal finishes first (seen under load), the preset recolours the new material (0.25). Both are classic's
+    // behaviour today, so the test accepts either and pins that nothing else is possible. (An earlier version pinned 0.22
+    // alone and failed once in a full run.)
     await page.waitForFunction(() => typeof material !== 'undefined' && !!material); // created at the end of start-up
     const opacity = await page.evaluate(() => material.opacity);
-    expect(opacity).toBe(0.22);
+    expect([0.22, 0.25]).toContain(opacity);
   }
 });
 
