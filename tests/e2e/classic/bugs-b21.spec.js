@@ -31,32 +31,60 @@ const flags = async (page) => {
   return Object.fromEntries(fixture.flags.map((k) => [k, stored[k] ?? null]));
 };
 
-/** Open `url` in a new tab from the page (same navigation as the browser's "open in new tab"), and let it load. */
+/**
+ * Wait (up to 3 s) for the flag `key` to appear in the opener's localStorage, then return it. A write made by the popup's
+ * renderer reaches another renderer's localStorage a moment later, so a read straight after the popup's 'load' can still
+ * see null (it did, once in a repeat run). Where the file does not run (a fixed app), the 3 s pass and the flag is null.
+ */
+async function flagAfterOpen(page, key) {
+  await expect
+    .poll(async () => (await flags(page))[key], { timeout: 3000 })
+    .not.toBeNull()
+    .catch(() => {});
+  return (await flags(page))[key];
+}
+
+/**
+ * Open `url` in a new tab from the page (same navigation as the browser's "open in new tab"), and let it load.
+ * The outcome is a popup page (a document the site would run), a download, or nothing; the first of the two events ends the
+ * wait (up to 10 s, which a loaded machine needs: a 5 s wait once missed a slow popup and the test passed by accident).
+ * The popup event fires for the initial about:blank, so the wait is for its real URL, and then for 'load', by which time
+ * its inline scripts have run.
+ */
 async function openInNewTab(page, url) {
-  const [popup] = await Promise.all([
-    page.waitForEvent('popup', { timeout: 5000 }).catch(() => null), // a download opens no page
-    page.evaluate((u) => {
-      const a = document.createElement('a');
-      a.href = u;
-      a.target = '_blank';
-      a.click();
-    }, url),
-  ]);
-  if (popup) await popup.waitForLoadState('load').catch(() => {}); // inline scripts have run by 'load'
-  return popup;
+  const first = Promise.race([
+    page.waitForEvent('popup', { timeout: 10_000 }).then((popup) => ({ popup })),
+    page.waitForEvent('download', { timeout: 10_000 }).then((download) => ({ download })),
+  ]).catch(() => ({}));
+  await page.evaluate((u) => {
+    const a = document.createElement('a');
+    a.href = u;
+    a.target = '_blank';
+    a.click();
+  }, url);
+  const { popup } = await first;
+  if (popup) {
+    await popup.waitForURL(/^(blob|https?|data):/, { timeout: 10_000 }).catch(() => {}); // a download never gets a URL
+    await popup.waitForLoadState('load').catch(() => {});
+  }
+  return popup ?? null;
 }
 
 test.fail('B21: opening an imported HTML attachment from its pill does not run its script on the site', async ({ page }) => {
   await open(page);
   const pill = page.locator('#todoList .todo-item', { hasText: 'Has an HTML attachment' }).locator('a.attachment-pill');
-  // classic fills href in once it has read the file (a later version may leave it empty or use another kind of URL)
+  // classic fills href in once it has read the file from IndexedDB (a later version may leave it empty or use another kind of
+  // URL). A read of the same record through classic's own getFileRecord comes after theirs in IndexedDB's queue, so once it
+  // returns, the href is there if it ever will be. (A fixed 3 s wait for it once ran out on a loaded machine, the click was
+  // skipped, and the test passed by accident.)
+  await page.evaluate(() => getFileRecord('f_b21html'));
   await expect.poll(() => pill.getAttribute('href'), { timeout: 3000 }).not.toBeNull().catch(() => {});
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
   const href = await pill.getAttribute('href');
   if (href) await openInNewTab(page, href);
 
-  expect((await flags(page)).B21_html_ran).toBeNull(); // today the file runs as a page of the site
+  expect(await flagAfterOpen(page, 'B21_html_ran')).toBeNull(); // today the file runs as a page of the site
 });
 
 test.fail('B21: opening an imported SVG icon in a tab does not run its script on the site', async ({ page }) => {
@@ -70,5 +98,5 @@ test.fail('B21: opening an imported SVG icon in a tab does not run its script on
   const src = await icon.getAttribute('src');
   await openInNewTab(page, src);
 
-  expect((await flags(page)).B21_svg_ran).toBeNull();
+  expect(await flagAfterOpen(page, 'B21_svg_ran')).toBeNull();
 });
