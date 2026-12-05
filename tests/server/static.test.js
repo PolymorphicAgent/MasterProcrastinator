@@ -138,7 +138,7 @@ describe('mp-server --dev on this checkout', () => {
   });
 
   test('Windows path tricks are refused (drive letters, streams, trailing dots, short names)', async () => {
-    for (const p of ['/index.html::$DATA', '/C:/Windows/win.ini', '/index.html.', '/index.html%20', '/GIT~1/config', '/PROGRA~1/x']) {
+    for (const p of ['/NUL', '/aux.txt', '/COM1', '/index.html::$DATA', '/C:/Windows/win.ini', '/index.html.', '/index.html%20', '/GIT~1/config', '/PROGRA~1/x']) {
       const r = await request(srv, p);
       assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
     }
