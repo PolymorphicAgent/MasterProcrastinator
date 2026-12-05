@@ -33,7 +33,10 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
 | `css/*.css` | One file per concern. `styles.css` holds the base variables and a legacy `[data-theme="light"]` block. |
 | `ABOUT.md` | The in-app About page (first visit, Settings → About). `README.md` is for GitHub only. |
-| `docs/decisions.md` | The owner's decisions for 2.0 and what to do once the UI is approved. Read before planning. |
+| `docs/decisions.md` | The owner's decisions for 2.0. Read before planning. |
+| `docs/roadmap.md` | The plan to v2.0.0, one branch per sub-version. Agents follow its §2 (process) exactly; §4 is the storage contract between classic and the new app. |
+| `docs/roadmap-review.md` | The Opus review rounds of the roadmap and how every finding was resolved. |
+| `docs/progress/` | One progress file per sub-version (format in its README) and the checkpoint log `checkpoints.md`. Resume interrupted work from here (roadmap §2.5). |
 | `version-readmes/<major>.<minor>.md` | "What's new" notes shown once after an upgrade. |
 | `latest.json` | Intended as the remote "latest version" marker (not wired up yet). |
 | `proposals/` | Design mockups (not part of the app). |
@@ -56,6 +59,10 @@ Delete a blob only when no task still references it.
 
 Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURLs (`iconDataURL`, `attachments[].dataURL`).
 **Keep import backward compatible with every export ever made.**
+
+From 1.1 on, classic and the new app share this storage under roadmap §4 (read-modify-write for every shared key, the
+`hw.tasksSeal`, deferred file deletion through `mp.pendingDeletes` and `mp.protectedFiles`, and legacy inline files
+that are never dropped). Read §4 before changing any code that writes storage.
 
 ## Conventions
 
