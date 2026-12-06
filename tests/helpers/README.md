@@ -53,6 +53,11 @@ The WebGL in the three normal projects is software WebGL (`--enable-unsafe-swift
 in headless Chromium. In `nowebgl`, three.js logs `THREE.WebGLRenderer: ...` console errors itself, and classic hits B5
 (see `tests/e2e/classic/smoke.spec.js` for the allowances).
 
+**Clicking classic on the mobile project (B26).** At 390 px classic is about 880 px wide and the header intercepts real taps, so
+the classic specs click through `tap(locator)` or `press(page, target)` from `tests/e2e/classic/mobile-click.js`: a click event
+is dispatched on the mobile project, a real click elsewhere. `bugs-b26.spec.js` is the one spec with real taps. v1.1.4 fixes
+B26 and deletes that helper.
+
 ## The console guard (`guard.js`)
 
 Call it once at the top of a spec file, or inside a `test.describe` to scope it:
@@ -66,8 +71,10 @@ It fails a test on:
 
 - a console error (`console.error`, and the browser's own errors, such as a failed resource load);
 - an uncaught page error;
-- a request to any host other than `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com` (allowed until v1.1.1)
-  and the local server. `data:`, `blob:` and `about:` are ignored.
+- a request, or a WebSocket, to any host other than `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com`
+  (allowed until v1.1.1, over https only) and the page's own origin: the scheme, host and port of the project's `baseURL`.
+  Another port on 127.0.0.1, or `localhost` when the page is on `127.0.0.1`, is a foreign request. `data:`, `blob:` and
+  `about:` are ignored.
 
 Warnings and logs are not problems. Headless Chromium's GPU performance warning is allowed everywhere (`GLOBAL_ALLOW` in
 `guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
@@ -83,20 +90,30 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
   URL. An allowance silences only what it matches, and every allowance needs a `reason` (its B-id).
 - A bug test that is a `test.fail()` fails on its assertion. If the page also logs the bug's console error, allow that
   message in the spec, so the failure comes from the assertion and not from the guard.
+- A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
+  annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
+  Everything else with a problem throws.
+- **A version that fixes a bug deletes every guard allowance whose reason cites that B-id** (`grep -rn "B25" tests/`) in the same
+  commit that removes the `test.fail()`. A leftover allowance can hide a regression, so the review checks it.
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
-  `createGuard({ allow }).attach(context)` and call `.assertClean()` yourself at the end.
+  `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
+  test's own context is covered, WebSockets included.)
+- Every spec must call `guard()` at its top level or in every top-level `test.describe`, and a spec that opens its own context
+  (`newContext`, `browser.newPage`, `launch`, `launchPersistentContext`) must call `createGuard(`:
+  `tests/unit/specs-guard.test.js` fails otherwise. `tests/e2e/infra/guard.spec.js` tests the guard itself and attaches its own.
 
 ## Seeding and reading storage (`seed.js`)
 
 ```js
 import { seed, readLocal, readFiles } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 await seed(page, {
   local: {
     'hw.tasks': [ /* task objects */ ],              // non-strings are JSON.stringify'd; null or undefined skips the key
     noFirstVisit: 'true',                            // classic stores the string "true"
-    lastLoadedVersion: { major: 1, minor: 0, ver: 1 },   // classic's VERSION object, as JSON
+    lastLoadedVersion: classicVersion(),                 // classic's VERSION object, as JSON (classic-version.js; the literal would go stale)
   },
   files: [{ id: 'f_1', name: 'a.txt', type: 'text/plain', text: 'hello' }],   // or base64 / bytes / dataURL
 });
@@ -118,7 +135,13 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out.
 - To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
   Never `readFileSync('index.html')` or a path you built from `'js'` yourself.
-- `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line.
+- `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line. It also catches a classic
+  path built first and read later (`path.join(ROOT, 'js', 'app.js')`, `new URL('../js/x.js', import.meta.url)`), a read through
+  an alias (`import { readFileSync as rd }`), a shell read (`execSync('type index.html')`), and a literal URL in
+  `page.request.get(...)` or a `location` assignment. A deliberate exception carries a line comment
+  `// paths-ok: <reason>` on its line or the line before.
+- A seed meant as "a known user, no version notes" takes classic's VERSION from `classic-version.js`
+  (`knownUser()`, `classicVersion()`, and `withCurrentVersion(fixture)` for fixtures), never from a literal: v1.1.6 bumps VERSION.
 
 ## Fixtures (`tests/fixtures/`)
 
