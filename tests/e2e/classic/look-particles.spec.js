@@ -17,11 +17,12 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
 guard(); // nothing to allow: with WebGL available classic's console stays clean
 
-const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+const RETURNING_USER = knownUser();
 
 /** Seed, load, and wait until start-up is done (the particles exist, or are known to be off). */
 async function boot(page, local = {}) {

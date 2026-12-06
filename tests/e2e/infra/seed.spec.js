@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 guard();
 
@@ -47,7 +48,7 @@ test('classic boots on seeded storage and shows the seeded task', async ({ page 
     local: {
       'hw.tasks': [{ id: 't_1', title: 'A seeded task', due: '', description: '', color: '#7c3aed', iconId: null, attachments: [], completed: false, createdAt: 1700000000000 }],
       noFirstVisit: 'true',
-      lastLoadedVersion: { major: 1, minor: 0, ver: 1 }, // classic's VERSION object, stored as JSON
+      lastLoadedVersion: classicVersion(), // classic's VERSION object, stored as JSON
     },
   });
   await page.goto(CLASSIC_URL);

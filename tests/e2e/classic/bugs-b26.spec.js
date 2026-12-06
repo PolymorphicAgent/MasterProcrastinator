@@ -14,6 +14,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser } from '../../helpers/classic-version.js';
 
 guard({
   allow: [
@@ -24,7 +25,7 @@ guard({
   ],
 });
 
-const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+const RETURNING_USER = knownUser();
 
 // A tap that is refused ("intercepts pointer events") retries until its timeout; two seconds is enough for a real tap.
 const TAP = { timeout: 2000 };

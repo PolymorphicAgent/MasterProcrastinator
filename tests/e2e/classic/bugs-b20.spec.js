@@ -6,11 +6,12 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 // Today the failure only reaches console.error('saveLocal failed', err); that line is the "silent" part of the bug.
 guard({ allow: [{ match: /saveLocal failed/, reason: 'B20: classic only logs a failed save' }] });
 
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 const task = { id: 't_b20one', title: 'Save me', due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1700000000000 };
 
 test.fail('B20: when storage is full the user is told that the change was not saved', async ({ page }) => {

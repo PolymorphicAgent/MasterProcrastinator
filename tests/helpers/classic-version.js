@@ -1,0 +1,39 @@
+// Classic's VERSION (js/globals.js), for seeds that mean "a known user, no version notes". A literal {major: 1, minor: 0, ver: 1}
+// would open the notes dialog in every test as soon as a release bumps VERSION (v1.1.6 does).
+//
+//   await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: classicVersion() } });
+//   await seed(page, { local: { ...KNOWN_USER } });                 // the same two keys
+//   const fx = withCurrentVersion(JSON.parse(fs.readFileSync(...)));    // a fixture's `lastLoadedVersion` marks a known user
+//
+// Tests of the notes logic itself (look-about.spec.js) seed explicit versions instead.
+
+import fs from 'node:fs';
+import { classicPath } from './paths.js';
+
+let cached;
+
+/** The VERSION object of classic's js/globals.js, e.g. { major: 1, minor: 0, ver: 1 } (a fresh copy each call). */
+export function classicVersion() {
+  if (!cached) {
+    const src = fs.readFileSync(classicPath('js', 'globals.js'), 'utf8');
+    const m = /\bconst\s+VERSION\s*=\s*(\{[^}]*\})/.exec(src);
+    if (!m) throw new Error('classic-version: no `const VERSION = {...}` in js/globals.js');
+    cached = JSON.parse(JSON.stringify(new Function(`return (${m[0].slice(m[0].indexOf('{'))});`)()));
+  }
+  return { ...cached };
+}
+
+/** `local` entries of a known user at classic's current version: no About dialog, no version notes. */
+export function knownUser(extra = {}) {
+  return { noFirstVisit: 'true', lastLoadedVersion: classicVersion(), ...extra };
+}
+
+/**
+ * A fixture ({ local, files, ... }) whose `local.lastLoadedVersion` was written as "known user" when VERSION was 1.0: the
+ * same fixture with the current VERSION in its place. A fixture without that key (a first visit, a legacy user with no
+ * `lastLoadedVersion`) is returned as it is.
+ */
+export function withCurrentVersion(fx) {
+  if (!fx || typeof fx !== 'object' || !fx.local || !('lastLoadedVersion' in fx.local)) return fx;
+  return { ...fx, local: { ...fx.local, lastLoadedVersion: classicVersion() } };
+}

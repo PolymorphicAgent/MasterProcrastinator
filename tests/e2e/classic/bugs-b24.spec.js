@@ -12,12 +12,13 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 // A failed move only logs console.warn('icon/attachment migration failed'), which is not a guard problem.
 guard();
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b24.json', import.meta.url), 'utf8'));
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
 const base64Of = (dataURL) => dataURL.slice(dataURL.indexOf(',') + 1);
 

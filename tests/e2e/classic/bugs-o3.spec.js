@@ -11,6 +11,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 import { tap } from './bugs1-support.js';
 
 guard();
@@ -35,7 +36,7 @@ async function boot(page) {
     };
   });
   await seed(page, {
-    local: { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 }, 'hw.tasks': [task] },
+    local: { noFirstVisit: 'true', lastLoadedVersion: classicVersion(), 'hw.tasks': [task] },
     files: [{ id: 'f_o3big', name: 'big.bin', type: 'application/octet-stream', bytes: new Uint8Array(4 * 1024 * 1024) }],
   });
   await page.goto(CLASSIC_URL);

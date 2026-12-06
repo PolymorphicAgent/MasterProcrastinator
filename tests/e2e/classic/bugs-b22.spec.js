@@ -10,11 +10,12 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 guard();
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b22.json', import.meta.url), 'utf8'));
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 const MANUAL = ['t_b22a1', 't_b22b1', 't_b22a2', 't_b22b2'];
 
 async function open(page) {

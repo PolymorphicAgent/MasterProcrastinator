@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
 // A negative count makes `new Float32Array(count * 3)` in particles.js throw a RangeError (in a change handler when
@@ -14,7 +15,7 @@ guard({
   allow: [{ match: /Invalid typed array length/, reason: 'B14: a negative particle count reaches new Float32Array(count * 3)' }],
 });
 
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
 async function openClassic(page, extraLocal = {}) {
   await seed(page, { local: { 'hw.tasks': [], noFirstVisit: 'true', lastLoadedVersion: LOADED, ...extraLocal } });

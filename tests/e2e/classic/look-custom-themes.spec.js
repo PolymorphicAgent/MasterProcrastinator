@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
 const HOSTILE = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-themes.json', import.meta.url), 'utf8'));
@@ -49,7 +50,7 @@ guard({
   ],
 });
 
-const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+const RETURNING_USER = knownUser();
 const THEMES_KEY = 'hw.mp_custom_themes_v1';
 const ACTIVE_KEY = 'hw.mp_active_theme_v1';
 

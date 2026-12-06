@@ -10,13 +10,14 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 
 // The failed open rejects loadLocal(), which makes the start-up async function reject: an unhandled rejection that is
 // part of the bug (the load never reaches render() or the particles).
 guard({ allow: [{ match: /Simulated IndexedDB failure/, reason: 'B23: openDB() rejects, and nothing in the start-up chain handles it' }] });
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b23.json', import.meta.url), 'utf8'));
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 const SEEDED = JSON.stringify(fixture.tasks); // what seed() writes: JSON.stringify of the array
 
 /** Seed, make indexedDB.open fail from now on, and load classic. Returns the stored hw.tasks. */

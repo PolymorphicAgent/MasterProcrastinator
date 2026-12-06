@@ -10,6 +10,7 @@ import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 import {
   DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked,
 } from './tasks-support.js';
@@ -153,7 +154,7 @@ test.describe('the empty first visit', () => {
 
     const local = await readLocal(page);
     expect(local.noFirstVisit).toBe('true');
-    expect(JSON.parse(local.lastLoadedVersion)).toEqual({ major: 1, minor: 0, ver: 1 });
+    expect(JSON.parse(local.lastLoadedVersion)).toEqual(classicVersion());
     expect(local['hw.tasks']).toBe('[]');
     expect(await readFiles(page)).toEqual([]);
   });

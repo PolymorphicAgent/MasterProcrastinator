@@ -15,6 +15,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
 guard({
@@ -31,7 +32,7 @@ guard({
       : [],
 });
 
-const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+const RETURNING_USER = knownUser();
 
 /** The ten presets, in tile order. Hard-coded on purpose: this is what classic ships today. */
 const PRESETS = [

@@ -10,12 +10,13 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 import { tap } from './mobile-click.js';
 
 guard(); // covers both pages: they are in the same context
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b19.json', import.meta.url), 'utf8'));
-const LOADED = { major: 1, minor: 0, ver: 1 }; // classic's VERSION, so no version notes open
+const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 const EDITED = 'Alpha edited in tab A';
 
 const storedTasks = async (page) => JSON.parse((await readLocal(page, ['hw.tasks']))['hw.tasks']);

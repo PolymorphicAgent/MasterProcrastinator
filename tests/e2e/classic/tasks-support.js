@@ -6,17 +6,18 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
 import { tap } from './mobile-click.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
-export const KNOWN = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+export const KNOWN = knownUser();
 
 export const TODO = '#todoList .todo-item';
 export const DONE = '#completedList .todo-item';
 
 /** A fixture from tests/fixtures (data, never code: its strings only go into the browser under test). */
 export function fixture(name) {
-  return JSON.parse(fs.readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8'));
+  return withCurrentVersion(JSON.parse(fs.readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8'))); // a known user's lastLoadedVersion is classic's current VERSION
 }
 
 /** A task as classic's add dialog stores it, for seeding. */

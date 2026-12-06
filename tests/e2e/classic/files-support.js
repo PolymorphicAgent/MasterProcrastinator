@@ -6,10 +6,11 @@ import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
-export const KNOWN = { noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } };
+export const KNOWN = knownUser();
 
 export const TODO = '#todoList .todo-item';
 export const DONE = '#completedList .todo-item';
@@ -18,7 +19,7 @@ export const DONE = '#completedList .todo-item';
 export function fixtureText(name) {
   return fs.readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8');
 }
-export const fixture = (name) => JSON.parse(fixtureText(name));
+export const fixture = (name) => withCurrentVersion(JSON.parse(fixtureText(name))); // a known user's lastLoadedVersion is classic's current VERSION
 
 /** What `setInputFiles` takes for a fixture used as the import file. */
 export function importPayload(name, as = 'todo-list.json') {
