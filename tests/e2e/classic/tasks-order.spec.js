@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import {
-  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task, tap, setChecked,
+  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task, tap, setChecked, waitForApp,
 } from './tasks-support.js';
 
 guard();
@@ -151,12 +151,15 @@ test.describe('sort', () => {
     expect((await storedTasks(page))[0].title).toBe('Blueberry'); // stored: still unshifted
   });
 
-  test('after a reload the saved sort is applied, but the select is back on "Manual" (odd: loadLocal never sets it)', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (B27, brief items 5 and 11): the select used to be back on "Manual" after a reload while the saved
+  // sort was applied; the load now sets it from the stored sort, before IndexedDB is opened.
+  test('after a reload the saved sort is applied and the select shows it', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     await page.selectOption('#sortSelect', 'title');
     await page.reload();
+    await waitForApp(page);
     await expectLists(page, ['Apple', 'banana', 'cherry', 'Date'], ['zz done B', 'aa done A']);
-    await expect(page.locator('#sortSelect')).toHaveValue('manual');
+    await expect(page.locator('#sortSelect')).toHaveValue('title');
     expect(await page.evaluate(() => state.sort)).toBe('title');
     expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('title');
   });

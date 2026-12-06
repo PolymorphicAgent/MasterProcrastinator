@@ -100,6 +100,8 @@ async function loadLocal() {
   const begin = storeLoadBegin(); // reads hw.tasks and checks its seal; sets state.tasks and state.unreadable
   if (begin.error) console.warn('loadLocal error', begin.error);
   state.sort = localStorage.getItem('hw.sort') || 'manual';
+  // B27: the sort menu shows the stored sort (it used to stay on "Manual" while the saved sort was applied)
+  if ([...els.sortSelect.options].some(o => o.value === state.sort)) els.sortSelect.value = state.sort;
 
   const as = localStorage.getItem('hw.autosaveAttachments');
   state.autosaveAttachments = as !== '0';
