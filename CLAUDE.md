@@ -136,13 +136,15 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
 
 - **Projects.** `desktop` 1440, `tablet` 1024 and `mobile` 390x844 (touch) run every spec. `forcedark` (Chromium Force Dark) and
   `nowebgl` (`--disable-3d-apis`) run only the tests tagged `@forcedark` or `@nowebgl`. `firefox` and `webkit` (both 1440x900)
-  run only the tests tagged `@smoke`: classic loads under the CSP, Settings and the item dialog open and close, a task
+  run only the tests tagged `@smoke`: classic loads under the CSP, Settings and the item dialog open and close, a real
+  `<form method="dialog">` submit closes its dialog (so `form-action 'none'` is exercised), a task
   survives a reload, an image thumbnail shows (`blob:` under `img-src`), the vendored fonts load, and the blocked-network load
   and the guard's own planted-script tests pass in every engine. Tags are additive, so a `@smoke` test also runs in desktop,
-  tablet and mobile. A check an engine cannot run for a reason outside our code is skipped there with its reason.
+  tablet and mobile. A check an engine cannot run for a reason outside our code is skipped there with its reason, or run
+  reduced with an `untestable` annotation; either way it is listed under "Untestable here" in the progress file.
 - **The CSP is on in every test.** The e2e server is `mp-server --dev`, which sends classic's CSP (see Running it), so a
-  violation is a failing test. The few allowances (B21's blob: documents, and the hostile theme value in
-  `look-custom-themes`) say why in their spec; none loosens the policy.
+  violation is a failing test. The few allowances (B21's blob: documents, the hostile theme value in
+  `look-custom-themes`, and three.js's own error in the one `bugs-b05` test where the renderer fails on purpose) say why in their spec; none loosens the policy.
 - **The characterization suite** (`tests/e2e/classic/`) pins what classic does today: `tasks-*` (list, order, persistence,
   unknown fields), `files-*` (icons, attachments, export and import, historical shapes, hostile input), `look-*` (themes,
   particles, About, the toggle). Behaviour that is a bug in roadmap §10 is a `test.fail()` whose title starts with its
@@ -152,8 +154,11 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   page error, `securitypolicyviolation` (in any frame or popup), or request to any origin but the page's own: since v1.1.1 no
   host is allowed, the CDN hosts included. Only headless Chromium's GPU warning is allowed everywhere. Anything else is allowed
   **in the spec that needs it**, with its reason (the B-id): `guard({ allow: [{ match: /text/, reason: 'B21: ...' }] })`. An
-  allowance silences only its match, and a violation is usually two problems (the guard's line and the engine's own message),
-  so its allowance matches both. A bug's fix commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`).
+  allowance silences only its match, and only the problem kinds it is for: its optional `kind` (`console.error`, `page error`,
+  `request`, `csp violation`, or a list) defaults to console errors and page errors, so a text meant for a console message
+  can't silence a foreign request or a violation. A violation is usually two problems (the guard's line and the engine's own
+  message), so its allowance matches both and names both kinds (`kind: ['console.error', 'csp violation']`). A bug's fix
+  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`).
   Never edit `guard.js` to allow something; v1.1.5 owns that file.
 - **Fixtures** (`tests/fixtures/v1-*.json`; `.gitignore` has `!tests/fixtures/**`) are data, never code, and can be hostile:
   classic data (legacy shapes, inline data, 300 tasks, shared files, corrupt `hw.tasks`), hostile input (HTML/SVG files,

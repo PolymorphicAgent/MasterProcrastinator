@@ -45,14 +45,25 @@ test('without WebGL the particle controls say so', { tag: '@nowebgl' }, async ({
 ```
 
 **`@smoke`** is the small set that must hold in every engine: classic loads under the CSP without a violation or an error, the
-Settings and item dialogs open and close (Esc and their close buttons: Settings' X, the item dialog's X and Cancel, where Cancel
-is a submit button of a `<form method="dialog">` that `form-action 'none'` must not block), a task added through the dialog
+Settings and item dialogs open and close (Esc and their close buttons: Settings' X, the item dialog's X and Cancel; none of these
+submits a dialog form: the X buttons are `type="button"` and Cancel's click handler calls `preventDefault()` and then `close()`),
+a real `<form method="dialog">` submit button closes its dialog with its value (the one test that builds such a form, with DOM
+calls on classic's page, so that `form-action 'none'` is exercised in every engine), a task added through the dialog
 survives a reload, an image attachment's thumbnail shows (a `blob:` URL under `img-src`), the vendored fonts load, and the guard
 and the blocked-network load work. Tags are additive, so it runs in `desktop`, `tablet` and `mobile` too (and in `nowebgl` when
 also tagged `@nowebgl`, as the blocked-network test is), as well as in `firefox` and `webkit`. Headless
-Firefox and WebKit may have no WebGL; since B5 that is a normal load, and a check that cannot run in an engine for a reason
-outside our code is skipped there with its reason (`test.skip(testInfo.project.name === 'webkit', '...')`). Run one engine with
-`npx playwright test --project=firefox --output=<dir>`.
+Firefox and WebKit may have no WebGL; since B5 that is a normal load. A check that cannot run in an engine for a reason
+outside our code is handled in one of two ways, and either way it gets an entry under "Untestable here" in the version's progress
+file:
+
+- skip it in that project with its reason: `test.skip(testInfo.project.name === 'webkit', '...')`;
+- or run a reduced check there and add an annotation: `testInfo.annotations.push({ type: 'untestable', description: '...' })`.
+  The WebKit thumbnail test in `smoke-engines.spec.js` does this (WebKit on Windows cannot store a Blob in IndexedDB, so it
+  checks a `blob:` image under `img-src` instead of classic's own thumbnail path), and so does `blocked-network.spec.js`: it
+  probes WebGL on its own scratch canvas and requires a renderer and drawn pixels wherever the probe succeeds, and accepts a
+  missing renderer only in an engine whose probe also fails (firefox, webkit), with the annotation.
+
+Run one engine with `npx playwright test --project=firefox --output=<dir>`.
 
 Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
 `@forcedark` at the end of the title); the project filters match against the full title.
@@ -65,8 +76,11 @@ The WebGL in the three normal projects is software WebGL (`--enable-unsafe-swift
 in headless Chromium. In `nowebgl` classic has no renderer (`renderer === null`): since v1.1.1 (B5) `js/globals.js` probes for
 WebGL on a scratch canvas before it asks three.js for a renderer, so three.js never logs its `THREE.WebGLRenderer: ...`
 errors, and `particles.js` does nothing that needs a renderer. A load without WebGL is a normal load: no console output, no
-page error, no allowance (there are none for B5), the particle controls work as settings and there is no background.
-`bugs-b05.spec.js` covers it, including the check that the stored keys and values of a load are the same in every project.
+page error, no allowance, the particle controls work as settings and there is no background. `bugs-b05.spec.js` covers it,
+including the check that the stored keys and values of a load (a known user's, and a first visit's) are the same in every
+project, and a load where the probe succeeds and the renderer then fails (an init script makes every WebGL context after the
+probe `null`): classic carries on without the background. That one test has an allowance, for three.js's own console error,
+scoped to it by title; nothing else in the spec has one.
 
 **Clicking classic on the mobile project (B26).** At 390 px classic is about 880 px wide and the header intercepts real taps, so
 the classic specs click through `tap(locator)` or `press(page, target)` from `tests/e2e/classic/mobile-click.js`: a click event
@@ -99,9 +113,10 @@ It fails a test on:
   document and writes a `console.error` line with a fixed prefix; the guard turns it into a problem of kind `csp violation`
   with a text such as `CSP violation: script-src-elem blocked inline (document http://127.0.0.1:5000/, enforce, sample "...")`.
   The engine's own message about the same violation (its wording differs in Chromium, Firefox and WebKit) is a console error
-  too, so a violation is usually **two** problems, and an allowance for it must match both texts (one regular expression with
-  an alternative for each: see `bugs-b21.spec.js`). A popup made with `window.open(blob:)` can be created before the init
-  script is in its first document (Chromium, Firefox), so only the engine's own message reports it; a link with
+  too, so a violation is usually **two** problems, and an allowance for it must match both texts and name both kinds (one regular
+  expression with an alternative for each, and `kind: ['console.error', 'csp violation']`: see `bugs-b21.spec.js`). A popup made
+  with `window.open(blob:)` can be created before the init script is in its first document (Chromium, Firefox), so only the
+  engine's own message reports it; a link with
   `target=_blank` carries the event. `createGuard(...).attach(context)` starts the init script: `await handle.ready` before the
   first navigation (`guard()` does it in its hook).
 
@@ -109,14 +124,28 @@ Warnings and logs are not problems. Headless Chromium's GPU performance warning 
 `guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
 
 ```js
-guard({ allow: [{ match: /Executing inline script/, reason: 'B21: the opened file runs as a page and the CSP blocks its inline script' }] });
+// a CSP violation: two texts (the engine's, the guard's), so two alternatives and two kinds (this is bugs-b21.spec.js's allowance)
+guard({ allow: [{
+  match: /Executing inline script violates|CSP violation: script-src-elem blocked inline \(document blob[:,]/,
+  kind: ['console.error', 'csp violation'],
+  reason: 'B21: the fixture opens as a page (a blob: document) and the CSP blocks its inline script',
+}] });
 
 // only in one project (the message and the B-id here are made up):
 guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 'some message', reason: 'B99: only without WebGL' }] : []) });
 ```
 
 - `match` is a substring (string) or a `RegExp`, tested against the message, the page error (`Name: message`) or the request
-  URL. An allowance silences only what it matches, and every allowance needs a `reason` (its B-id).
+  URL, and only for the kinds the allowance is for. An allowance silences only what it matches, and every allowance needs a
+  `reason` (its B-id).
+- `kind` (optional) says which problems an allowance is for: one of `console.error`, `page error`, `request`,
+  `csp violation`, or a list of them (`guard.js` exports them as `PROBLEM_KINDS`; an unknown kind throws when the guard is
+  created). Without it an allowance is for console errors and page errors only, so a text meant for a console message can't
+  silence a foreign request or a CSP violation. `GLOBAL_ALLOW`'s entries name their kind too.
+- In the B21 example the first alternative is Chromium's own console message. It names no document, so it can't be narrowed, and
+  the other engines word it differently. The second is the guard's line for the event, scoped to a `blob:` document: Chromium
+  reports that document's `documentURI` as just `blob`, so the pattern accepts `blob:` and `blob,`. An inline-script violation on
+  classic's own page (an `http:` document) is still a problem.
 - A bug test that is a `test.fail()` fails on its assertion. If the page also logs the bug's console error, allow that
   message in the spec, so the failure comes from the assertion and not from the guard.
 - A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
@@ -128,8 +157,8 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
   "B17, live1.0") and is kept. The guard's own tests (`tests/e2e/infra/guard.spec.js`, `tests/unit/guard.test.js`) and the
   examples in this README are not allowances. The review checks that every remaining hit is a kept one, because a leftover
   allowance can hide a regression.
-- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `VIOLATION_PREFIX`, `describeViolation(line)`,
-  `originOf(url)` and `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
+- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `PROBLEM_KINDS` (the kinds an allowance's `kind` is chosen from),
+  `VIOLATION_PREFIX`, `describeViolation(line)`, `originOf(url)` and `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
   `createGuard`.
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
   `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
@@ -166,7 +195,9 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   once, most likely a short lock on a fresh blob file; classic was not involved). It reads the whole store again in a new
   transaction, at most 3 attempts, 100 ms apart. If all 3 fail it throws an error that says so ("failed with
   NotReadableError in all 3 attempts"); any other error is thrown at once. `tests/e2e/infra/seed.spec.js` covers all three
-  cases by making `Blob.prototype.arrayBuffer` reject from an init script.
+  cases by making `Blob.prototype.arrayBuffer` reject from an init script. It also counts the `getAll` calls on the `files`
+  store (a delta around `readFiles`): 2 after one failure, 3 after three, 1 after an error that is not retried. That tells a
+  retry that reads the store again in a new transaction from one that reuses the first result.
 - A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
 - Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
 
@@ -231,6 +262,14 @@ version (`server/lib/refrewrite.mjs`, the `CDN_REWRITES` table):
 | `https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js` | `/vendor/three/0.149.0/build/three.min.js` |
 | `https://cdn.jsdelivr.net/npm/marked/marked.min.js` (unpinned; it served 15.0.12 on 2026-12-04) | `/vendor/marked/15.0.12/marked.min.js` |
 | `https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap` | `/vendor/fonts/2026-12-05/fonts.css` |
+
+The rewrite is a tag-shaped textual match over the raw HTML, not a parser. It does not know comments or script text, and it does not
+know which attribute a `src=` or `href=` belongs to. So a CDN tag inside an HTML comment or a script string is rewritten too, and so
+is a known URL written as `src=` or `href=` inside another attribute's value of a script or link tag; an unquoted value and an
+upper-cased URL are not rewritten. That is harmless: it only ever turns one of three known CDN URLs into its vendored same-origin
+path, and its input is a fixed git ref, never the request. `tests/server/ref-rewrite.test.js` pins each of these cases, and
+`server/lib/refrewrite.mjs` says the same in its header. It finds the tags with a linear scan, so a long run of unterminated tags
+comes back unchanged and costs no more than its length.
 
 Any other URL (another version, another host, a query added, a link or a string that is not a script `src` or a stylesheet `href`)
 is left alone, and so is every other byte of every other file of the copy (`tests/server/ref-rewrite.test.js`). To teach it a URL,
