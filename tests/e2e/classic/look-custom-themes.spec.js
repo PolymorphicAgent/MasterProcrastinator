@@ -11,7 +11,7 @@
 //  - @nowebgl: the markup-in-names test and the basic pick/delete tests. They only touch the DOM and localStorage, which is
 //    what must keep working without WebGL. The B5 errors without WebGL are declared below (the bugs1 part owns B5's test).
 //  - not @forcedark: Force Dark changes painting only, and everything here is DOM, CSS-variable and storage bookkeeping
-//    (themes.spec covers the light/dark bookkeeping under Force Dark).
+//    (look-themes.spec covers the light/dark bookkeeping under Force Dark).
 
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
