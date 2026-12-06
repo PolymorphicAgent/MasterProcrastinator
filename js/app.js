@@ -443,7 +443,9 @@ els.itemForm.addEventListener('submit', async (e) => {
         // The task is gone from the stored list. A prompt ends the step: OK starts a new commit from the top (fresh read), so a
         // write from another tab that landed while the question was open survives, and so does the new task.
         if (confirm(SAVE_AS_NEW_QUESTION)) {
-          commitSave(true);
+          // in a later task: the storage events of the writes that landed while the question was open are queued behind this
+          // one, and the fresh read must see them
+          setTimeout(() => commitSave(true), 0);
         } else {
           discardNewFiles(newFileIds); // nothing ever referenced them
           els.itemDialog.close();
