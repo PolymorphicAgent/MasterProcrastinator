@@ -93,8 +93,12 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
 - A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
   annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
   Everything else with a problem throws.
-- **A version that fixes a bug deletes every guard allowance whose reason cites that B-id** (`grep -rn "B25" tests/`) in the same
-  commit that removes the `test.fail()`. A leftover allowance can hide a regression, so the review checks it.
+- **Deleting allowances.** The version that fixes a bug in one app deletes, in its fix commit, the allowances in `tests/e2e/`
+  that cite only that B-id for that app, and narrows any that also cite another open bug. A whole-word search finds them:
+  `grep -rnw B25 tests/e2e`. An allowance for a `/__dev/ref/` copy of an older commit names the ref in its reason (for example
+  "B17, live1.0") and is kept. The guard's own tests (`tests/e2e/infra/guard.spec.js`, `tests/unit/guard.test.js`) and the
+  examples in this README are not allowances. The review checks that every remaining hit is a kept one, because a leftover
+  allowance can hide a regression.
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
   `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
   test's own context is covered, WebSockets included.)
