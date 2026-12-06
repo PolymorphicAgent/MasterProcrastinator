@@ -398,7 +398,10 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 1. **`hw.tasks` stays the single item store:** a JSON array whose order is the manual order, with active and completed
    items mixed. v2 only **adds** fields; it never renames or removes them.
 2. **`hw.tasksSeal`** (**frozen**) is a short fingerprint of the exact `hw.tasks` string: length and FNV-1a hash, as
-   `"<length>:<8 hex>"`. It is written by every writer from 1.1 on (§4.4). **`hw.tasksSealBroken`** (**frozen**, a
+   `"<length>:<8 hex>"`. The length is the JavaScript string length of the stored string; the hash is 32-bit FNV-1a
+   over its UTF-16 code units (start at `0x811c9dc5`; for each `charCodeAt(i)`, XOR it in, then multiply by
+   `0x01000193` modulo 2^32), as 8 lowercase hex digits. The vectors in `tests/fixtures/seal-vectors.json` (**frozen**,
+   from v1.1.2) are read by classic's seal test and by v2's (v1.2.1). It is written by every writer from 1.1 on (§4.4). **`hw.tasksSealBroken`** (**frozen**, a
    timestamp in ms) tells v2 that classic found a broken seal on load (§4.4).
 3. **IndexedDB stays `masterProcrastinator` version 1 with the single `files` store.** Raising the version would make
    classic's `open(…, 1)` fail with `VersionError`. v2 opens it only with the literal `1`, enforced by a grep test.
@@ -550,10 +553,13 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     storage event, and inside every read-modify-write before its patch applies.
     - A mismatch is read again after 250 ms, because another tab's two writes may not both have landed, and only then
       declared. This holds on load too.
-    - A missing seal is simply written.
+    - A missing seal is written on load when `hw.tasks` is present, readable and not `''`. An absent or `''`
+      `hw.tasks` writes nothing at load; a seal left over without `hw.tasks` is ignored (the list is empty, nothing to
+      check), and the first mutation writes both.
     - A confirmed mismatch means code older than 1.1 (a classic 1.0 tab still open) or a hand edit wrote the list.
   - **Order on a confirmed mismatch:**
-    1. the tab keeps the list it held in memory, not yet replaced, as the previous state;
+    1. the tab keeps, as the previous state, the last list it adopted under a matching seal. That is what it shows,
+       unless it deferred an adoption for a dialog with unsaved input or a drag; then it shows that list first;
     2. it responds (below);
     3. only then does it adopt the stored list. A mutation that was waiting runs after that, on the adopted list.
   - **v2's response:** it keeps a `foreign` backup of the previous state (§4.9), reseals, and shows "An older tab
@@ -821,7 +827,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | Key, record or behaviour | Format | Read by | Written by |
 |---|---|---|---|
 | `hw.tasks` | item array (§4.2), read-modify-write | both | both |
-| `hw.tasksSeal` | `"<length>:<8 hex FNV-1a>"`, written before `hw.tasks` | both | both |
+| `hw.tasksSeal` | `"<length>:<8 hex>"`: 32-bit FNV-1a over the UTF-16 code units of the exact `hw.tasks` string (§4.1; vectors in `tests/fixtures/seal-vectors.json`), written before `hw.tasks` | both | both |
 | `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | v2 | classic sets, v2 clears |
 | `attachments[]` | `{id,name,type}`; a legacy attachment with a `dataURL` and no `id` is kept as it is until moved | both | both |
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
@@ -1279,15 +1285,17 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - "Clear completed" removes completed tasks only and keeps events (§4.6).
     - No automatic cleanup of old orphans (D4).
   - **B24 (new): inline files are never lost (§4.4, frozen).** Today the move drops an attachment whose put fails,
-    `saveLocal()` deletes `iconDataURL` and rebuilds attachments on every save, and the export skips an attachment
-    without an `id`. It builds on v1.1.2's load order (B23).
+    and the export skips an attachment without an `id` (until v1.1.2, `saveLocal()` also deleted `iconDataURL` and
+    rebuilt attachments on every save). It builds on v1.1.2's load order (B23).
     - The move runs on every load where inline data remains, atomically per item, with a compare-and-swap patch per
       entry and a deadline of about 5 s per put (the first expiry ends the move for that load). A failed put leaves the
       item's inline fields as they were, and the records written for that item are deleted at once. Ids are chosen
       before the put (passed into `putFileBlob`), so an expired put is aborted and its id deleted too (§4.4).
-    - The serializer removes `iconDataURL` only once `iconId` is set, and keeps an attachment that has a `dataURL` but
-      no `id` exactly as it is. The export passes such data through. v1.1.0's pin of the old `iconDataURL` deletion
-      (it cites B24) is replaced in the same commit.
+    - v1.1.2 removed the whole-list serializer: a write patches only what a mutation changes, and its item normalizer
+      never touches `iconDataURL`, so an unmoved inline icon already survives every save (B24's icon test became a
+      plain test in v1.1.2, and v1.1.0's pin of the old deletion changed there). The normalizer already keeps an
+      attachment that has a `dataURL` but no `id` exactly as it is; any further B24 rule goes there, not into a new
+      whole-list pass. The export passes such data through.
     - The items still holding unmoved inline data are read-only for that load, and Clear completed skips them and says
       how many it skipped; the rest of the list stays writable. The notice names the cause (storage full, or file
       storage unavailable) and offers Export. Deleting such an item asks its own confirmation: "This task still holds
@@ -1328,7 +1336,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       - Clear completed keeps events;
       - two loads move the same legacy item while one tab adds an attachment to it: nothing is lost, and the losing
         tab leaves no record behind.
-    - B24 (its `test.fail` turns green):
+    - B24 (its two remaining `test.fail()`s turn green; v1.1.2 made the inline-icon one a plain test):
       - the legacy inline fixture with the open failing, and with it never settling: the inline items refuse edits and
         stay byte-identical, another task's completion saves, and Export contains every inline icon and attachment;
       - three legacy items with one inline attachment each, and a quota fake that fails the second put: the first and
@@ -2850,7 +2858,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning, and B25 and B26 while building v1.1.0. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, and B26 makes classic hard to use on a phone. |
+| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2 and B28 in v1.1.1's look check. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, and B28 makes description links unreadable on dark themes. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -2982,9 +2990,10 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B21 | **New:** an imported HTML or SVG file, opened from its pill or icon, runs script on the site | v1.1.3, v1.2.2, v1.3.7 |
 | B22 | **New:** in classic, dragging a task while the title filter is on deletes every task the filter hides, and a drop in a sorted view overwrites the manual order | v1.1.0 (`test.fail`), v1.1.2, v1.3.6 (§5) |
 | B23 | **New:** in classic, if IndexedDB fails or is slow to open, the task list stays empty in memory, and the next render, tab switch, unload or 20-minute tick saves the empty list over the stored tasks | v1.1.0 (`test.fail`), v1.1.2, v1.2.3 |
-| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
+| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.2 (the icon half), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
 | B25 | **New (v1.1.0):** in classic, every click on 🌗 throws a ReferenceError (`activeThemeId` is not declared), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
+| B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
 | B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
 
 ## 11. Out of scope
