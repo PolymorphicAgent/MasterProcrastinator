@@ -8,14 +8,22 @@
 //     document and reports each event through console.error with a fixed prefix (VIOLATION_PREFIX), which the guard
 //     turns into a problem of kind 'csp violation'. The event is engine-neutral, so it is what the guard relies on. Every
 //     engine also logs its own message as a console error, so a violation is usually two problems and an allowance
-//     for it must match both texts (see tests/helpers/README.md).
+//     for it must match both texts and name both kinds (see tests/helpers/README.md).
 //
 //   guard();                                                              // nothing allowed
-//   guard({ allow: [{ match: /Executing inline script/, reason: 'B21: the fixture opens as a page and the CSP blocks its script' }] });
+//   guard({ allow: [{
+//     // the first alternative is Chromium's own console message (the other engines word it differently, and it names no
+//     // document, so it can't be narrowed); the second is the guard's line for the event, scoped to a blob: document
+//     match: /Executing inline script violates|CSP violation: script-src-elem blocked inline \(document blob[:,]/,
+//     kind: ['console.error', 'csp violation'],
+//     reason: 'B21: the fixture opens as a page (a blob: document) and the CSP blocks its inline script',
+//   }] });
 //   guard({ allow: (testInfo) => testInfo.project.name === 'mobile' ? [{ match: 'some text', reason: 'why it is expected' }] : [] });
 //
-// An allowance silences only the problems whose text matches (a string is a substring, a RegExp is tested), and every
-// allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
+// An allowance silences only the problems whose text matches (a string is a substring, a RegExp is tested) and whose kind
+// it is for. `kind` is one of the problem kinds below or a list of them; without it an allowance is for console errors and
+// page errors only, so a text meant for a console message can never silence a foreign request or a CSP violation.
+// Every allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
 // this file lists only what is allowed everywhere (GLOBAL_ALLOW), so specs built in parallel never edit it.
 
 import { test } from '@playwright/test';
@@ -95,9 +103,16 @@ export function afterEachAction({ status, expectedStatus }, problemCount) {
   return expectedStatus === 'failed' && status === 'passed' ? 'warn' : 'throw';
 }
 
+/** The kinds of problem the guard reports: the names `report()` uses, and what an allowance's `kind` is chosen from. */
+export const PROBLEM_KINDS = ['console.error', 'page error', 'request', 'csp violation'];
+
+/** The kinds an allowance without a `kind` is for. */
+const DEFAULT_KINDS = ['console.error', 'page error'];
+
 /** Messages allowed in every spec, each with its reason. */
 export const GLOBAL_ALLOW = [
   {
+    kind: 'console.error',
     match: /GPU stall due to ReadPixels|GL Driver Message \(OpenGL, Performance/,
     reason: "headless Chromium's GPU driver performance warning for WebGL (software rendering); not an app problem",
   },
@@ -110,10 +125,21 @@ function checkAllowance(a) {
   if (typeof a.reason !== 'string' || a.reason.trim() === '') {
     throw new Error(`guard: the allowance for ${String(a.match)} needs a \`reason\` (its B-id, or why it is expected)`);
   }
+  if (a.kind !== undefined) {
+    const kinds = Array.isArray(a.kind) ? a.kind : [a.kind];
+    const bad = kinds.filter((k) => !PROBLEM_KINDS.includes(k));
+    if (kinds.length === 0 || bad.length > 0) {
+      throw new Error(
+        `guard: the allowance for ${String(a.match)} has an unknown \`kind\` (${bad.length ? bad.map(String).join(', ') : 'an empty list'}); use one of ${PROBLEM_KINDS.join(', ')}, or a list of them`,
+      );
+    }
+  }
   return a;
 }
 
-function matches(allowance, text) {
+function matches(allowance, kind, text) {
+  const kinds = allowance.kind === undefined ? DEFAULT_KINDS : [].concat(allowance.kind);
+  if (!kinds.includes(kind)) return false;
   return typeof allowance.match === 'string' ? text.includes(allowance.match) : allowance.match.test(text);
 }
 
@@ -129,7 +155,7 @@ export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
   const found = [];
 
   function report(kind, text) {
-    const hit = all.find((a) => matches(a, text));
+    const hit = all.find((a) => matches(a, kind, text));
     if (hit) {
       used.add(hit);
       return;
@@ -196,7 +222,7 @@ export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
 }
 
 /**
- * Register the guard for the tests in this scope. `allow` is an array of { match, reason }, or a function that returns
+ * Register the guard for the tests in this scope. `allow` is an array of { match, reason, kind? }, or a function that returns
  * one from the test's TestInfo (e.g. to allow something only in one project).
  */
 export function guard(options = {}) {

@@ -26,6 +26,7 @@ import {
 const HTML_BLOB_IMAGE = {
   // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
   match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"|CSP violation: connect-src blocked blob /,
+  kind: ['console.error', 'csp violation'],
   reason: 'B21: an HTML file is drawn as an <img> from a blob: URL (task icon, or a pill thumbnail typed image/png)',
 };
 

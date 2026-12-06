@@ -154,7 +154,7 @@ test.describe('the guard and the CSP (v1.1.1)', () => {
     // An allowance silences that violation (the event's line, and the engine's own message about it: its wording differs in
     // each engine), and nothing else: an image the policy refuses is still a problem.
     const inlineScript = /CSP violation: script-src-elem blocked inline|inline script|Refused to execute a script/;
-    const allowed = createGuard({ origin: baseURL, allow: [{ match: inlineScript, reason: 'test: planted on purpose' }] }).attach(context);
+    const allowed = createGuard({ origin: baseURL, allow: [{ match: inlineScript, kind: ['console.error', 'csp violation'], reason: 'test: planted on purpose' }] }).attach(context);
     await allowed.ready;
     await page.evaluate(() => {
       const f = document.createElement('iframe');
