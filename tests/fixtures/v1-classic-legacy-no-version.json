@@ -1,0 +1,32 @@
+{
+  "description": "A user from before 2026-01-14: noFirstVisit is set but lastLoadedVersion never was. The version check in onPageLoad then throws (B4) after the app has started; the tasks load and render normally.",
+  "local": {
+    "noFirstVisit": "true",
+    "hw.tasks": [
+      {
+        "id": "t_oldusr001",
+        "title": "Old user task one",
+        "due": "2099-02-03",
+        "description": "from 2025",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1757450000000
+      },
+      {
+        "id": "t_oldusr002",
+        "title": "Old user task two",
+        "due": "",
+        "description": "",
+        "color": "#10b981",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1757450001000
+      }
+    ],
+    "hw.sort": "manual"
+  },
+  "files": []
+}

@@ -1,0 +1,220 @@
+// The console guard itself (tests/helpers/guard.js), against a fake browser context: it must fail on what it claims to
+// fail on, pass what it claims to pass, and an allowance must silence only its own match.
+
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { describe, test } from 'node:test';
+import { ALLOWED_HOSTS, GLOBAL_ALLOW, afterEachAction, createGuard, originOf } from '../helpers/guard.js';
+
+const ORIGIN = 'http://127.0.0.1:5000'; // the page's own origin in these tests
+
+/** Just enough of a Playwright BrowserContext: `on`, `pages`, and a way to emit. Pages are fakes with `on('websocket')`. */
+function fakeContext(existingPages = []) {
+  const ee = new EventEmitter();
+  const pages = existingPages.map(() => new EventEmitter());
+  return {
+    pages: () => pages,
+    on: (event, fn) => ee.on(event, fn),
+    openPage: () => {
+      const page = new EventEmitter();
+      ee.emit('page', page);
+      return page;
+    },
+    websocket: (page, url) => page.emit('websocket', { url: () => url }),
+    console: (type, text) => ee.emit('console', { type: () => type, text: () => text }),
+    weberror: (name, message) => ee.emit('weberror', { error: () => ({ name, message }) }),
+    request: (url) => ee.emit('request', { url: () => url }),
+  };
+}
+
+function run(options, feed) {
+  const ctx = fakeContext();
+  const g = createGuard({ origin: ORIGIN, ...options }).attach(ctx);
+  feed(ctx);
+  return g;
+}
+
+describe('the guard fails on what it should', () => {
+  test('a console error', () => {
+    const g = run({}, (c) => c.console('error', 'Failed to load resource: the server responded with a status of 404'));
+    assert.equal(g.problems().length, 1);
+    assert.throws(() => g.assertClean(), /Console guard: 1 problem/);
+    assert.throws(() => g.assertClean(), /console\.error: Failed to load resource/);
+  });
+
+  test('a page error', () => {
+    const g = run({}, (c) => c.weberror('TypeError', "Cannot read properties of null (reading 'setSize')"));
+    assert.throws(() => g.assertClean(), /page error: TypeError: Cannot read properties of null/);
+  });
+
+  test('a request to an unlisted host (http, https and websockets)', () => {
+    for (const url of ['https://evil.example/x.js', 'http://example.com/', 'wss://tracker.example/socket', 'https://cdn.jsdelivr.net.evil.example/a.js', 'https://notcdn.jsdelivr.net/a.js']) {
+      const g = run({}, (c) => c.request(url));
+      assert.throws(() => g.assertClean(), /request: /, url);
+    }
+  });
+
+  test('a request to another port on the local host, or to localhost when the page is on 127.0.0.1', () => {
+    for (const url of ['http://127.0.0.1:5001/', 'http://localhost:5000/', 'https://127.0.0.1:5000/', 'http://[::1]:5000/', 'http://127.0.0.1/']) {
+      const g = run({}, (c) => c.request(url));
+      assert.throws(() => g.assertClean(), /request: /, url);
+    }
+  });
+
+  test('a guard without the page origin allows no local request at all', () => {
+    const saved = process.env.MP_PORT;
+    delete process.env.MP_PORT;
+    try {
+      const g = run({ origin: undefined }, (c) => c.request('http://127.0.0.1:5000/'));
+      assert.throws(() => g.assertClean(), /request: /);
+    } finally {
+      if (saved !== undefined) process.env.MP_PORT = saved;
+    }
+  });
+
+  test('a WebSocket to an unlisted host or another local port, on a page that exists and on one opened later', () => {
+    const ctx = fakeContext([0]);
+    const g = createGuard({ origin: ORIGIN }).attach(ctx);
+    ctx.websocket(ctx.pages()[0], 'wss://tracker.example/socket');
+    const later = ctx.openPage();
+    ctx.websocket(later, 'ws://127.0.0.1:5001/live');
+    ctx.websocket(later, 'ws://127.0.0.1:5000/own'); // the page's own origin: fine
+    assert.deepEqual(g.problems().map((p) => p.text), ['wss://tracker.example/socket', 'ws://127.0.0.1:5001/live']);
+  });
+
+  test('and says everything that went wrong, not only the first problem', () => {
+    const g = run({}, (c) => {
+      c.console('error', 'one');
+      c.weberror('Error', 'two');
+      c.request('https://evil.example/');
+    });
+    assert.equal(g.problems().length, 3);
+    assert.throws(() => g.assertClean(), /3 problem/);
+  });
+});
+
+describe('the guard passes what it should', () => {
+  test('an empty page, and logs, warnings and info', () => {
+    const g = run({}, (c) => {
+      c.console('log', 'hello');
+      c.console('warning', 'WebGL unavailable; background particles disabled.');
+      c.console('info', 'x');
+      c.console('debug', 'x');
+    });
+    g.assertClean();
+  });
+
+  test('requests to classic CDN hosts (https) and to the own origin', () => {
+    assert.deepEqual(ALLOWED_HOSTS, ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com']);
+    const g = run({}, (c) => {
+      for (const url of [
+        'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js',
+        'https://fonts.googleapis.com/css2?family=Inter',
+        'https://fonts.gstatic.com/s/inter/x.woff2',
+        'http://127.0.0.1:5000/js/app.js',
+        'ws://127.0.0.1:5000/live',
+        'data:text/plain,hello',
+        'blob:http://127.0.0.1:5000/abc',
+        'about:blank',
+        'chrome-error://chromewebdata/',
+      ]) {
+        c.request(url);
+      }
+    });
+    g.assertClean();
+  });
+
+  test("headless Chromium's GPU performance warning is allowed everywhere, with a reason", () => {
+    assert.ok(GLOBAL_ALLOW.length >= 1);
+    for (const a of GLOBAL_ALLOW) assert.ok(a.reason.length > 10);
+    const g = run({}, (c) => c.console('error', '[.WebGL-0x1234] GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels'));
+    g.assertClean();
+  });
+});
+
+describe('originOf', () => {
+  test('scheme, host and port, with ws and wss counted as http and https and default ports filled in', () => {
+    assert.equal(originOf('http://127.0.0.1:5000/a?b#c'), 'http://127.0.0.1:5000');
+    assert.equal(originOf('ws://127.0.0.1:5000/'), 'http://127.0.0.1:5000');
+    assert.equal(originOf('https://example.com/'), 'https://example.com:443');
+    assert.equal(originOf('wss://example.com:443/'), 'https://example.com:443');
+    assert.equal(originOf('http://example.com'), 'http://example.com:80');
+    assert.equal(originOf('data:text/plain,x'), null);
+    assert.equal(originOf('not a url'), null);
+  });
+});
+
+describe('afterEachAction: what the guard does when a test has finished (R12)', () => {
+  const passed = { status: 'passed', expectedStatus: 'passed' };
+  test('no problem, or a skipped test: nothing', () => {
+    assert.equal(afterEachAction(passed, 0), 'pass');
+    assert.equal(afterEachAction({ status: 'skipped', expectedStatus: 'passed' }, 3), 'pass');
+  });
+  test('problems in a normal test throw, whatever the status of the body', () => {
+    assert.equal(afterEachAction(passed, 1), 'throw');
+    assert.equal(afterEachAction({ status: 'failed', expectedStatus: 'passed' }, 1), 'throw');
+    assert.equal(afterEachAction({ status: 'timedOut', expectedStatus: 'passed' }, 1), 'throw');
+  });
+  test('a test.fail() whose body passed warns, so Playwright reports the unexpected pass', () => {
+    assert.equal(afterEachAction({ status: 'passed', expectedStatus: 'failed' }, 2), 'warn');
+  });
+  test('a test.fail() whose body failed on its own assertion still throws (the guard problem is not hidden)', () => {
+    assert.equal(afterEachAction({ status: 'failed', expectedStatus: 'failed' }, 1), 'throw');
+  });
+});
+
+describe('a spec-level allowance silences only its match', () => {
+  test('the matching message is silenced, a different one still fails', () => {
+    const g = run({ allow: [{ match: /setSize/, reason: 'B5' }] }, (c) => {
+      c.weberror('TypeError', "Cannot read properties of null (reading 'setSize')");
+      c.weberror('TypeError', "Cannot read properties of undefined (reading 'foo')");
+    });
+    assert.equal(g.problems().length, 1);
+    assert.match(g.problems()[0].text, /foo/);
+    assert.throws(() => g.assertClean(), /foo/);
+    assert.throws(() => g.assertClean(), (e) => !/setSize/.test(e.message));
+  });
+
+  test('a string allowance is a substring match', () => {
+    const g = run({ allow: [{ match: 'PARTICLE_COLORS', reason: 'B5' }] }, (c) => {
+      c.weberror('ReferenceError', 'PARTICLE_COLORS is not defined');
+      c.console('error', 'something else');
+    });
+    assert.deepEqual(g.problems().map((p) => p.text), ['something else']);
+  });
+
+  test('an allowance for one kind of message does not silence a bad request or another error', () => {
+    const g = run({ allow: [{ match: 'B5 text', reason: 'B5' }] }, (c) => {
+      c.console('error', 'B5 text');
+      c.request('https://evil.example/');
+      c.console('error', 'unrelated');
+    });
+    assert.deepEqual(g.problems().map((p) => p.kind), ['request', 'console.error']);
+  });
+
+  test('an allowance can silence a request host when its match says so', () => {
+    const g = run({ allow: [{ match: 'tracker.example', reason: 'B17: classic fetches it' }] }, (c) => {
+      c.request('https://tracker.example/a');
+      c.request('https://other.example/a');
+    });
+    assert.deepEqual(g.problems().map((p) => p.text), ['https://other.example/a']);
+  });
+
+  test('allowances apply to one guard only: the next test starts strict', () => {
+    run({ allow: [{ match: /x/, reason: 'r' }] }, (c) => c.console('error', 'x'));
+    const strict = run({}, (c) => c.console('error', 'x'));
+    assert.throws(() => strict.assertClean());
+  });
+
+  test('an allowance needs a match and a reason', () => {
+    assert.throws(() => createGuard({ allow: [{ match: /x/ }] }), /needs a `reason`/);
+    assert.throws(() => createGuard({ allow: [{ match: /x/, reason: '  ' }] }), /needs a `reason`/);
+    assert.throws(() => createGuard({ allow: [{ reason: 'r' }] }), /needs a `match`/);
+    assert.throws(() => createGuard({ allow: ['x'] }), /needs a `match`/);
+  });
+
+  test('allowances that silenced nothing are reported (a fixed bug leaves a stale one)', () => {
+    const g = run({ allow: [{ match: 'used', reason: 'r' }, { match: 'never', reason: 'r' }] }, (c) => c.console('error', 'used'));
+    assert.deepEqual(g.unusedAllowances().map((a) => a.match), ['never']);
+  });
+});

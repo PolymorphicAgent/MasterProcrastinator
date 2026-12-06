@@ -1,0 +1,58 @@
+{
+  "_note": "Legacy hw.tasks, odd shapes (same use as v1-inline-legacy.json): attachments with neither dataURL nor id are dropped by the load, an attachment with only an id is kept, an item with iconName/iconType but no iconDataURL keeps them (saveLocal only deletes iconDataURL), unknown fields are kept, a plain-text data URL has no \";\" so its blob type is application/octet-stream. Use: seed(page, { local: { ...fixture.local, noFirstVisit: 'true', lastLoadedVersion: { major: 1, minor: 0, ver: 1 } } }) (seed JSON-stringifies hw.tasks).",
+  "local": {
+    "hw.tasks": [
+      {
+        "id": "t_odd_1",
+        "title": "Odd: attachment kinds",
+        "color": "#6d28d9",
+        "completed": false,
+        "createdAt": 1757440000000,
+        "extra": {
+          "keep": "me"
+        },
+        "attachments": [
+          {
+            "name": "neither.txt",
+            "type": "text/plain"
+          },
+          {
+            "id": "f_odd_ref",
+            "name": "by-id.txt",
+            "type": "text/plain"
+          },
+          {
+            "name": "inline.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,aW5saW5lCg=="
+          },
+          {
+            "name": "plain.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain,hello%20world"
+          }
+        ]
+      },
+      {
+        "id": "t_odd_2",
+        "title": "Odd: icon fields without data",
+        "color": "#6d28d9",
+        "completed": false,
+        "createdAt": 1757440000000,
+        "iconName": "left-over.png",
+        "iconType": "image/png",
+        "attachments": []
+      },
+      {
+        "id": "t_odd_3",
+        "title": "Odd: empty iconDataURL",
+        "color": "#6d28d9",
+        "completed": false,
+        "createdAt": 1757440000000,
+        "iconDataURL": "",
+        "iconName": "x.png",
+        "attachments": []
+      }
+    ]
+  }
+}

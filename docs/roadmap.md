@@ -1089,7 +1089,7 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
 Classic gets its fixes and moves to the homelab. The live UI is unchanged apart from the fixes. The v1.2 core work may
 be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges after CP-1 sign-off.
 
-- [ ] **v1.1.0 — Dev tooling, shared headers, characterization tests**
+- [x] **v1.1.0 — Dev tooling, shared headers, characterization tests**
   - `package.json`:
     - private, `"type": "module"`, devDependency `@playwright/test@1.64.1` only, `package-lock.json` committed;
     - scripts `test`, `test:unit`, `test:server` and `test:e2e` (globs quoted, §6), `serve`

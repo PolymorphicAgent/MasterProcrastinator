@@ -1,0 +1,49 @@
+{
+  "_note": "Shape after commit 4ec1bc9 (2025-09-18, \"Add new items to top of list rather than bottom\"): new tasks are put first (state.tasks.unshift), so the newest comes first; createdAt decreases along the array. Same keys as before. Hand-built from the code, not captured from a run.",
+  "version": 1,
+  "exportedAt": "2025-09-19T20:15:48.000Z",
+  "tasks": [
+    {
+      "id": "t_y5z6a7b8",
+      "title": "Newest task",
+      "due": "2025-09-30",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1757440900000,
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAGCAIAAAB4jOjWAAAAEUlEQVR4nGNQTX5NEDEMVUUACfloWa8bXp8AAAAASUVORK5CYII=",
+      "iconName": "blue.png",
+      "iconType": "image/png"
+    },
+    {
+      "id": "t_c9d0e1f2",
+      "title": "Middle task",
+      "due": "",
+      "description": "# Heading\n**bold** and a https://example.com/page link",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "a very long attachment name that does not fit in a pill.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,bG9uZyBuYW1lCg=="
+        }
+      ],
+      "completed": false,
+      "createdAt": 1757440800000
+    },
+    {
+      "id": "t_g3h4i5j6",
+      "title": "Oldest task",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": true,
+      "createdAt": 1757440700000
+    }
+  ]
+}

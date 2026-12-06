@@ -21,9 +21,10 @@ homework-list.json
 .claude/settings.local.json
 .claude/worktrees/
 
-# Dev tooling (if tests are added later)
+# Dev tooling
 node_modules/
 test-results/
+test-results-*/
 playwright-report/
 __pycache__/
 *.pyc
@@ -31,3 +32,6 @@ __pycache__/
 # Archives / scratch
 *.zip
 sloccount-command.txt
+
+# Test fixtures are committed, even when their names look like personal exports (todo-list*.json)
+!tests/fixtures/**

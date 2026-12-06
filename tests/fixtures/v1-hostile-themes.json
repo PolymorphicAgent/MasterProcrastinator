@@ -1,0 +1,112 @@
+{
+  "_note": "Hostile and odd custom themes, as classic stores them under localStorage 'hw.mp_custom_themes_v1' (a JSON array of themes). Each group below is an array of such themes (or of raw entries) that a spec seeds on its own. DATA ONLY: never run these strings anywhere but in the browser under test. The only script marker is window.__themeXss, which a spec checks stays undefined.",
+
+  "markup": [
+    {
+      "id": "custom_markup_1",
+      "name": "<img src=x onerror=\"window.__themeXss=1\">",
+      "description": "<script>window.__themeXss=2</script>",
+      "isPreset": false,
+      "vars": { "--bg": "#101820", "--text": "#eeeeee", "--primary": "#ff0000", "--accent": "#00ff00" },
+      "particles": { "h": 10, "s": 0.5, "l": 0.2, "opacity": 0.3 }
+    },
+    {
+      "id": "custom_markup_2",
+      "name": "\"><svg onload=window.__themeXss=3> & </title><b>bold</b>",
+      "description": "'\"><img src=x onerror=window.__themeXss=4>",
+      "isPreset": false,
+      "vars": { "--bg": "#182010", "--text": "#fafafa" },
+      "particles": { "h": 100, "s": 0.4, "l": 0.2, "opacity": 0.3 }
+    }
+  ],
+
+  "cssValues": [
+    {
+      "id": "custom_css_values",
+      "name": "CSS values",
+      "description": "values that are not colours",
+      "isPreset": false,
+      "vars": {
+        "--bg": "url(\"javascript:window.__themeXss=5\")",
+        "--text": "red; background: blue",
+        "--primary": "expression(window.__themeXss=6)",
+        "--accent": "</style><script>window.__themeXss=7</script>",
+        "--link": "var(--link)",
+        "--surface": "",
+        "--muted": 12345
+      },
+      "particles": { "h": 20, "s": 0.5, "l": 0.2, "opacity": 0.3 }
+    }
+  ],
+
+  "propertyNames": [
+    {
+      "id": "custom_property_names",
+      "name": "Property names",
+      "description": "var names that are not --custom-properties",
+      "isPreset": false,
+      "vars": {
+        "--bg": "#202020",
+        "--extra": "13px",
+        "border-top-width": "9px",
+        "border-top-style": "solid",
+        "__proto__": { "polluted": true },
+        "constructor": "x",
+        "not a name": "x"
+      },
+      "particles": { "h": 30, "s": 0.5, "l": 0.2, "opacity": 0.3 }
+    }
+  ],
+
+  "luminance": [
+    { "id": "custom_lum_3digit", "name": "Lum 3-digit white", "vars": { "--bg": "#fff", "--text": "#000" }, "particles": { "h": 0, "s": 0, "l": 0.9, "opacity": 0.5 } },
+    { "id": "custom_lum_named", "name": "Lum named white", "vars": { "--bg": "white", "--text": "black" }, "particles": { "h": 0, "s": 0, "l": 0.9, "opacity": 0.5 } },
+    { "id": "custom_lum_rgb", "name": "Lum rgb white", "vars": { "--bg": "rgb(255, 255, 255)", "--text": "rgb(0, 0, 0)" }, "particles": { "h": 0, "s": 0, "l": 0.9, "opacity": 0.5 } },
+    { "id": "custom_lum_upper", "name": "Lum uppercase white", "vars": { "--bg": "#FFFFFF", "--text": "#000000" }, "particles": { "h": 0, "s": 0, "l": 0.9, "opacity": 0.5 } },
+    { "id": "custom_lum_nohash", "name": "Lum no hash white", "vars": { "--bg": "ffffff", "--text": "#000000" }, "particles": { "h": 0, "s": 0, "l": 0.9, "opacity": 0.5 } },
+    { "id": "custom_lum_edge", "name": "Lum just dark", "vars": { "--bg": "#7f7f7f", "--text": "#ffffff" }, "particles": { "h": 0, "s": 0, "l": 0.5, "opacity": 0.5 } },
+    { "id": "custom_lum_edge_light", "name": "Lum just light", "vars": { "--bg": "#808080", "--text": "#000000" }, "particles": { "h": 0, "s": 0, "l": 0.5, "opacity": 0.5 } }
+  ],
+
+  "partial": [
+    { "id": "custom_partial", "name": "Partial vars", "description": "only two variables, no particles", "vars": { "--bg": "#f4f4f4", "--accent": "#ff7700" } },
+    { "id": "custom_empty_vars", "name": "Empty vars", "description": "vars is an empty object", "vars": {}, "particles": { "h": 40, "s": 0.5, "l": 0.2, "opacity": 0.3 } }
+  ],
+
+  "particleValues": [
+    {
+      "id": "custom_particle_values",
+      "name": "Particle values",
+      "description": "text, null, negative and huge particle settings",
+      "vars": { "--bg": "#0c0c14", "--text": "#dddddd" },
+      "particles": { "h": "abc", "s": null, "l": -5, "opacity": 99 }
+    }
+  ],
+
+  "idEdges": [
+    { "id": "midnight", "name": "Impostor of a preset id", "description": "same id as the Midnight preset", "vars": { "--bg": "#ffffff", "--text": "#000000" }, "particles": { "h": 1, "s": 1, "l": 0.5, "opacity": 0.5 } },
+    { "id": "custom_dup", "name": "Duplicate id, first", "vars": { "--bg": "#112233", "--text": "#ffffff" }, "particles": { "h": 200, "s": 0.5, "l": 0.2, "opacity": 0.3 } },
+    { "id": "custom_dup", "name": "Duplicate id, second", "vars": { "--bg": "#332211", "--text": "#ffffff" }, "particles": { "h": 20, "s": 0.5, "l": 0.2, "opacity": 0.3 } },
+    { "id": "quote\"and'space <b>", "name": "Id with markup and quotes", "vars": { "--bg": "#221133", "--text": "#ffffff" }, "particles": { "h": 280, "s": 0.5, "l": 0.2, "opacity": 0.3 } },
+    { "id": "custom_preset_flag", "name": "Claims to be a preset", "description": "stored with isPreset true", "isPreset": true, "vars": { "--bg": "#123456", "--text": "#ffffff" }, "particles": { "h": 210, "s": 0.5, "l": 0.2, "opacity": 0.3 } }
+  ],
+
+  "nameEdges": [
+    { "id": "custom_name_empty", "name": "", "vars": { "--bg": "#101010", "--text": "#ffffff" }, "particles": { "h": 0, "s": 0, "l": 0.1, "opacity": 0.3 } },
+    { "id": "custom_name_number", "name": 42, "vars": { "--bg": "#101010", "--text": "#ffffff" }, "particles": { "h": 0, "s": 0, "l": 0.1, "opacity": 0.3 } },
+    { "id": "custom_name_rtl", "name": "‮evil‬ 🦄 \u0000nul", "vars": { "--bg": "#101010", "--text": "#ffffff" }, "particles": { "h": 0, "s": 0, "l": 0.1, "opacity": 0.3 } }
+  ],
+
+  "crashers": {
+    "noVars": [
+      { "id": "custom_no_vars", "name": "No vars at all", "description": "has no vars property" }
+    ],
+    "nullEntry": [
+      { "id": "custom_before_null", "name": "Before the null", "vars": { "--bg": "#101010", "--text": "#ffffff" } },
+      null,
+      { "id": "custom_after_null", "name": "After the null", "vars": { "--bg": "#101010", "--text": "#ffffff" } }
+    ],
+    "notAnArray": { "id": "custom_object_not_array", "name": "An object, not an array", "vars": { "--bg": "#101010" } },
+    "corruptJson": "[{\"id\":\"custom_cut\",\"name\":\"cut off"
+  }
+}

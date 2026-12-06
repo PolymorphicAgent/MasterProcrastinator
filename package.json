@@ -1,0 +1,17 @@
+{
+  "name": "master-procrastinator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:unit && npm run test:server && npm run test:e2e",
+    "test:unit": "node --test \"tests/unit/**/*.test.js\"",
+    "test:server": "node --test \"tests/server/**/*.test.js\"",
+    "test:e2e": "node tests/run-e2e.mjs",
+    "serve": "node server/mp-server.mjs --dev",
+    "stamp": "node -e \"console.log('not yet (v1.3.1)')\"",
+    "check:stamp": "node -e \"console.log('not yet (v1.3.1)')\""
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1"
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "description": "Odd shapes from hand edits and imports, plus the full current shape; the historical inline shape is in v1-classic-legacy-inline.json: a missing createdAt, missing fields, null attachments, a truthy non-boolean completed, a missing id. Dates are far in the past or future so the due text is stable. Seed with seed(page, { local, files }).",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_full0001",
+        "title": "Full current shape",
+        "due": "2099-06-15",
+        "description": "All fields present",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1757450000000
+      },
+      {
+        "id": "t_nocreate",
+        "title": "No createdAt",
+        "due": "2000-01-02",
+        "description": "created long ago",
+        "color": "#10b981",
+        "iconId": null,
+        "attachments": [],
+        "completed": false
+      },
+      {
+        "id": "t_minimal1",
+        "title": "Only id and title"
+      },
+      {
+        "id": "t_notitle1",
+        "due": "2099-01-01",
+        "description": "no title at all",
+        "completed": false
+      },
+      {
+        "id": "t_nullatt1",
+        "title": "Null attachments",
+        "due": "",
+        "description": "",
+        "color": "#ef4444",
+        "iconId": null,
+        "attachments": null,
+        "completed": false,
+        "createdAt": 1757450001000
+      },
+      {
+        "id": "t_truthy01",
+        "title": "Completed is the number 1",
+        "due": "",
+        "description": "",
+        "color": "#3b82f6",
+        "iconId": null,
+        "attachments": [],
+        "completed": 1,
+        "createdAt": 1757450002000
+      },
+      {
+        "id": "t_donefull",
+        "title": "Completed full shape",
+        "due": "2000-03-04",
+        "description": "done",
+        "color": "#f59e0b",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1757450003000
+      },
+      {
+        "title": "No id at all",
+        "due": "",
+        "description": "a stored task without an id",
+        "color": "#6d28d9",
+        "completed": false
+      }
+    ]
+  },
+  "files": []
+}

@@ -1,0 +1,37 @@
+{
+  "description": "Values of hw.tasks that do not parse to a task array. `base` is the rest of the storage; `cases` are the raw hw.tasks strings.",
+  "base": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "truncated JSON",
+      "raw": "[{\"id\":\"t_trunc001\",\"title\":\"cut off\",\"due\":\"\",\"descr"
+    },
+    {
+      "name": "not JSON at all",
+      "raw": "this is not json"
+    },
+    {
+      "name": "a JSON object",
+      "raw": "{\"id\":\"t_obj00001\",\"title\":\"an object, not a list\"}"
+    },
+    {
+      "name": "a JSON string",
+      "raw": "\"just a string\""
+    },
+    {
+      "name": "JSON null",
+      "raw": "null"
+    },
+    {
+      "name": "the empty string",
+      "raw": ""
+    }
+  ]
+}

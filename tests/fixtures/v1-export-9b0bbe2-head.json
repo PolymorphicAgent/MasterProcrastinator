@@ -1,0 +1,43 @@
+{
+  "_note": "Shape of the export code in 9b0bbe2 (2026-11-27, \"Experimental theme stuff\", the code at 8a5ced6 that the live site serves). The nested listener is gone, so one click exports. Same JSON shape as fb25c75: { version: 1, exportedAt, tasks }, iconId kept next to iconDataURL/iconName/iconType, attachments as { name, type, dataURL }. Hand-built from the code; the round-trip spec checks that a real export of classic has these keys.",
+  "version": 1,
+  "exportedAt": "2026-11-27T12:00:00.000Z",
+  "tasks": [
+    {
+      "id": "t_k7l8m9n0",
+      "title": "Current: icon and two files",
+      "due": "2026-12-24",
+      "description": "Plain text",
+      "color": "#7c3aed",
+      "iconId": "f_cc99dd00",
+      "attachments": [
+        {
+          "name": "blue.png",
+          "type": "image/png",
+          "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAGCAIAAAB4jOjWAAAAEUlEQVR4nGNQTX5NEDEMVUUACfloWa8bXp8AAAAASUVORK5CYII="
+        },
+        {
+          "name": "notes.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,dHdvIGZpbGVzCg=="
+        }
+      ],
+      "completed": false,
+      "createdAt": 1764230000000,
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGO4o6aGFTEMLQkAF/tKAS/fz4YAAAAASUVORK5CYII=",
+      "iconName": "red.png",
+      "iconType": "image/png"
+    },
+    {
+      "id": "t_o1p2q3r4",
+      "title": "Current: no files",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": true,
+      "createdAt": 1764230100000
+    }
+  ]
+}

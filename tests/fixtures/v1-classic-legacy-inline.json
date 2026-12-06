@@ -1,0 +1,69 @@
+{
+  "description": "The oldest stored shape: icons and attachments inlined as data URLs (iconDataURL, iconName, iconType, attachments[].dataURL). Classic moves them into IndexedDB on load. Includes an attachment with neither dataURL nor id, and a task without inline data. Seed with seed(page, { local, files }).",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 0,
+      "ver": 1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_inline001",
+        "title": "Inline icon and two attachments",
+        "due": "",
+        "description": "legacy",
+        "color": "#6d28d9",
+        "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "iconName": "dot.png",
+        "iconType": "image/png",
+        "attachments": [
+          {
+            "name": "note.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,aGVsbG8gaW5saW5l"
+          },
+          {
+            "name": "second.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,c2Vjb25kIGlubGluZQ=="
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450000000
+      },
+      {
+        "id": "t_inline002",
+        "title": "Attachment-only, one dropped",
+        "due": "",
+        "description": "",
+        "color": "#10b981",
+        "attachments": [
+          {
+            "name": "only.txt",
+            "type": "text/plain",
+            "dataURL": "data:text/plain;base64,b25seSBvbmU="
+          },
+          {
+            "name": "nothing.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450001000
+      },
+      {
+        "id": "t_inline003",
+        "title": "Plain task",
+        "due": "",
+        "description": "",
+        "color": "#ef4444",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1757450002000
+      }
+    ]
+  },
+  "files": []
+}

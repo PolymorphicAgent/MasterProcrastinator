@@ -1,0 +1,187 @@
+# Test helpers
+
+How to write a spec against classic without reading the helpers' code. The rules come from roadmap §6.
+
+## Running things
+
+| Command | What it runs |
+|---|---|
+| `npm test` | unit, server, then e2e |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
+| `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
+| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through: `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
+| `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
+| `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
+
+- **Ports.** The config picks one free port per run (or uses `MP_PORT`) and starts `mp-server --dev` on it. It never
+  reuses a running server. Never bind 8080, 8090 or 8191 from a test. Specs use relative URLs (`baseURL` is set), never a
+  port.
+- **Several runs at once** (several worktrees, or several spec authors): give each its own `--output=<dir>`. The reporter
+  is `list`, so no HTML report gets overwritten.
+- **Load.** At most half the CPU cores are used as workers. Don't add `--workers`.
+- A global setup checks the `X-MP-Root` header of the server against this worktree and stops the run with a clear message
+  when another tree answers.
+
+## Projects, and how a spec opts in
+
+| Project | Browser setup | Runs |
+|---|---|---|
+| `desktop` | 1440x900 | every spec |
+| `tablet` | 1024x768 | every spec |
+| `mobile` | 390x844, touch, mobile emulation | every spec |
+| `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
+| `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
+
+Tags are **additive**: a test tagged `@nowebgl` runs in desktop, tablet and mobile as well as in nowebgl. A test that
+makes sense in one project only skips itself elsewhere:
+
+```js
+test('without WebGL the particle controls say so', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'nowebgl', 'only meaningful without WebGL');
+  ...
+});
+```
+
+Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
+`@forcedark` at the end of the title); the project filters match against the full title.
+
+**Timing-sensitive tests** (the touch and sw projects, the no-movement test; none yet) get the tag `@timing`. The normal
+pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in a second pass. `@timing` combines with the
+other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
+
+The WebGL in the three normal projects is software WebGL (`--enable-unsafe-swiftshader`), so the particle background works
+in headless Chromium. In `nowebgl`, three.js logs `THREE.WebGLRenderer: ...` console errors itself, and classic's
+`particles.js` throws at `renderer.setSize`. Both are B5's: v1.1.1 probes for WebGL before it creates the renderer, so
+neither happens, and it deletes both allowances (see `tests/e2e/classic/smoke.spec.js` for them).
+
+**Clicking classic on the mobile project (B26).** At 390 px classic is about 880 px wide and the header intercepts real taps, so
+the classic specs click through `tap(locator)` or `press(page, target)` from `tests/e2e/classic/mobile-click.js`: a click event
+is dispatched on the mobile project, a real click elsewhere. `bugs-b26.spec.js` is the one spec with real taps. v1.1.4 fixes
+B26 and deletes that helper.
+
+**Checking that no file was deleted.** `countFileDeletions(page)` in `tests/e2e/classic/file-deletes.js` wraps classic's
+`deleteFileById` after the page has loaded and returns an async function that gives the ids it was called with so far.
+`deleteTask` decides synchronously which files to delete, so reading it right after the click needs no fixed wait.
+
+## The console guard (`guard.js`)
+
+Call it once at the top of a spec file, or inside a `test.describe` to scope it:
+
+```js
+import { guard } from '../../helpers/guard.js';
+guard();   // every test in the file fails on a console error, a page error, or a request to an unlisted host
+```
+
+It fails a test on:
+
+- a console error (`console.error`, and the browser's own errors, such as a failed resource load);
+- an uncaught page error;
+- a request, or a WebSocket, to any host other than `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com`
+  (allowed until v1.1.1, over https only) and the page's own origin: the scheme, host and port of the project's `baseURL`.
+  Another port on 127.0.0.1, or `localhost` when the page is on `127.0.0.1`, is a foreign request. `data:`, `blob:` and
+  `about:` are ignored.
+
+Warnings and logs are not problems. Headless Chromium's GPU performance warning is allowed everywhere (`GLOBAL_ALLOW` in
+`guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
+
+```js
+guard({ allow: [{ match: /PARTICLE_COLORS is not defined/, reason: 'B5: particle globals are never defined' }] });
+
+// only in one project:
+guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 'setSize', reason: 'B5' }] : []) });
+```
+
+- `match` is a substring (string) or a `RegExp`, tested against the message, the page error (`Name: message`) or the request
+  URL. An allowance silences only what it matches, and every allowance needs a `reason` (its B-id).
+- A bug test that is a `test.fail()` fails on its assertion. If the page also logs the bug's console error, allow that
+  message in the spec, so the failure comes from the assertion and not from the guard.
+- A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
+  annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
+  Everything else with a problem throws.
+- **Deleting allowances.** The version that fixes a bug in one app deletes, in its fix commit, the allowances in `tests/e2e/`
+  that cite only that B-id for that app, and narrows any that also cite another open bug. A whole-word search finds them:
+  `grep -rnw B25 tests/e2e`. An allowance for a `/__dev/ref/` copy of an older commit names the ref in its reason (for example
+  "B17, live1.0") and is kept. The guard's own tests (`tests/e2e/infra/guard.spec.js`, `tests/unit/guard.test.js`) and the
+  examples in this README are not allowances. The review checks that every remaining hit is a kept one, because a leftover
+  allowance can hide a regression.
+- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `ALLOWED_HOSTS`, `originOf(url)` and
+  `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
+  `createGuard`.
+- A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
+  `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
+  test's own context is covered, WebSockets included.)
+- Every spec must call `guard()` at its top level or in every top-level `test.describe`, and a spec that opens its own context
+  (`newContext`, `browser.newPage`, `launch`, `launchPersistentContext`) must call `createGuard(`:
+  `tests/unit/specs-guard.test.js` fails otherwise. `tests/e2e/infra/guard.spec.js` tests the guard itself and attaches its own.
+
+## Seeding and reading storage (`seed.js`)
+
+```js
+import { seed, readLocal, readFiles } from '../../helpers/seed.js';
+import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
+
+await seed(page, {
+  local: {
+    'hw.tasks': [ /* task objects */ ],              // non-strings are JSON.stringify'd; null or undefined skips the key
+    noFirstVisit: 'true',                            // classic stores the string "true"
+    lastLoadedVersion: classicVersion(),                 // classic's VERSION object, as JSON (classic-version.js; the literal would go stale)
+  },
+  files: [{ id: 'f_1', name: 'a.txt', type: 'text/plain', text: 'hello' }],   // or base64 / bytes / dataURL
+});
+await page.goto(CLASSIC_URL);                        // classic boots on the seeded data
+```
+
+- Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) classic
+  throws at start-up, which is the legacy-user case from CLAUDE.md (a fixture of its own).
+- `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
+  `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
+- `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
+  `[{ id, name, type, size, base64 }]` sorted by id. Both need the page on the app's origin (after `seed` or `goto`).
+- A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
+- Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
+
+## Entry URLs and paths (`urls.js`, `paths.js`)
+
+- `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and
+  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out.
+- A test that requests classic's files over HTTP (`page.request.get`, a fetch of a script or stylesheet) takes the URL from
+  `classicUrl(rel)` in `urls.js`: `classicUrl('js/app.js')`, `classicUrl('css/')`. It is a URL inside classic's folder and
+  follows `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it.
+- `SEED_URL` (`urls.js`) is the blank same-origin page that `seed()` serves through `page.route`; a spec has no reason to
+  navigate to it itself.
+- To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
+  Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root) and
+  `CLASSIC_DIR` (the folder holding classic, relative to it) are exported from `paths.js` too, for a helper that needs them.
+- `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line. It also catches a classic
+  path built first and read later (`path.join(ROOT, 'js', 'app.js')`, `new URL('../js/x.js', import.meta.url)`), a read through
+  an alias (`import { readFileSync as rd }`), a shell read (`execSync('type index.html')`), and a literal URL in
+  `page.request.get(...)` or a `location` assignment. A deliberate exception carries a line comment
+  `// paths-ok: <reason>` on its line or the line before.
+- A seed meant as "a known user, no version notes" takes classic's VERSION from `classic-version.js`
+  (`knownUser()`, `classicVersion()`, and `withCurrentVersion(fixture)` for fixtures), never from a literal: v1.1.6 bumps VERSION.
+
+## Fixtures (`tests/fixtures/`)
+
+- Files are named `v1-*.json` (classic data, hostile input, exports) and, from v1.2.1, `v2-*.json`. `.gitignore` has
+  `!tests/fixtures/**`, so even a name like `todo-list-x.json` is committed.
+- A fixture is data, never code: don't run strings from it anywhere but in the browser under test (they can be hostile).
+- Load one in a spec with `JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-example.json', import.meta.url), 'utf8'))`.
+  (The grep test only flags `index.html`, `js/` and `css/` reads; fixtures are fine.)
+- Fixtures for storage (a `hw.tasks` array, a files list) go to `seed(page, ...)`. Export fixtures are what the import test
+  uploads: `page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer })`.
+
+## Server tests (`mpserver.js`)
+
+`startServer({ dev, root, args, env, port })` starts a real `mp-server` process on a free port and returns
+`{ port, url, root, stop() }`. `request(server, rawPath, { method, headers })` sends the path exactly as given (no
+normalising), so traversal and encoding cases reach the server raw. `rawRequest(server, payload, { timeout })` sends raw
+bytes over a plain socket, for request shapes node's http client refuses to build (CONNECT, an absolute-form target, a
+raw 0xFF byte, a second Host header): `payload` is a latin1 string or a Buffer, and it resolves `{ raw, status, closed }`
+(`status` is null when nothing came back, `closed` is false when the test gave up after `timeout` ms, 3000 by default).
+`runServer({ args, env })` runs it to completion, for start-up failures, and resolves `{ code, stdout, stderr }`. Always
+`await server.stop()` in an `after` hook.
+
+A test that spawns `mp-server` itself builds the child's environment with `childEnv(extra)`: the parent's environment plus
+`extra` (an `undefined` value removes a variable), with `HOST` and `PORT` of the parent left out unless `extra` sets them.
+`SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.

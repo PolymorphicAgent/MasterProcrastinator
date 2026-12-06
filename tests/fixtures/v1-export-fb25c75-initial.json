@@ -1,0 +1,60 @@
+{
+  "_note": "Shape of the first export code: commit fb25c75 (2025-09-09, \"Upload Initial Files\"). New tasks were appended (state.tasks.push), so the oldest task comes first. The export copies each item as it is, so iconId stays next to the inlined iconDataURL/iconName/iconType, and attachments become { name, type, dataURL } without an id. In that commit the export listener was nested inside a click listener (the first click only registered it) and editing a task threw a ReferenceError, so no exported item was ever edited. Hand-built from the code, not captured from a run.",
+  "version": 1,
+  "exportedAt": "2025-09-10T14:03:22.114Z",
+  "tasks": [
+    {
+      "id": "t_a1b2c3d4",
+      "title": "Calc homework 1",
+      "due": "2025-09-12",
+      "description": "Chapter 3, problems 1 to 10",
+      "color": "#6d28d9",
+      "iconId": "f_9x8y7z6w",
+      "attachments": [
+        {
+          "name": "worksheet.pdf",
+          "type": "application/pdf",
+          "dataURL": "data:application/pdf;base64,JVBERi0xLjQKJSBmaXh0dXJlLCBub3QgYSByZWFsIGRvY3VtZW50CgABAv3+/wolJUVPRgo="
+        },
+        {
+          "name": "notes.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cmVtZW1iZXIgdGhlIGNoYWluIHJ1bGUK"
+        }
+      ],
+      "completed": false,
+      "createdAt": 1757440000000,
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGO4o6aGFTEMLQkAF/tKAS/fz4YAAAAASUVORK5CYII=",
+      "iconName": "red.png",
+      "iconType": "image/png"
+    },
+    {
+      "id": "t_e5f6g7h8",
+      "title": "Buy graph paper",
+      "due": "",
+      "description": "",
+      "color": "#10b981",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1757440060000
+    },
+    {
+      "id": "t_i9j0k1l2",
+      "title": "Email the TA",
+      "due": "2025-09-10",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "draft.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,SGksIHF1aWNrIHF1ZXN0aW9uIGFib3V0IG9mZmljZSBob3Vycy4K"
+        }
+      ],
+      "completed": true,
+      "createdAt": 1757440120000
+    }
+  ]
+}

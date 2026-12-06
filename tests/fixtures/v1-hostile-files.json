@@ -1,0 +1,88 @@
+{
+  "_note": "Hostile files and names in the export format: HTML and SVG as attachments and icons (script and event-handler payloads that set window.__pwned), a PNG that is really HTML, markup and a path in attachment names, a 300-character name, markup in a title and a color. Never open these outside the browser under test.",
+  "version": 1,
+  "exportedAt": "2026-12-05T00:00:00.000Z",
+  "tasks": [
+    {
+      "id": "t_h_html",
+      "title": "HTML attachment",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "page.html",
+          "type": "text/html",
+          "dataURL": "data:text/html;base64,PCFkb2N0eXBlIGh0bWw+PHRpdGxlPmhvc3RpbGU8L3RpdGxlPjxzY3JpcHQ+d2luZG93Ll9fcHduZWQgPSAiaHRtbC1hdHRhY2htZW50IjsgZmV0Y2goImh0dHA6Ly9ldmlsLmludmFsaWQveCIpPC9zY3JpcHQ+PGgxPm93bmVkPC9oMT4="
+        }
+      ]
+    },
+    {
+      "id": "t_h_svg",
+      "title": "SVG attachment and SVG icon",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "iconDataURL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgb25sb2FkPSJ3aW5kb3cuX19wd25lZD0nc3ZnLWljb24nIj48c2NyaXB0PndpbmRvdy5fX3B3bmVkPSdzdmctaWNvbi1zY3JpcHQnPC9zY3JpcHQ+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiIGZpbGw9InB1cnBsZSIvPjwvc3ZnPg==",
+      "iconName": "icon.svg",
+      "iconType": "image/svg+xml",
+      "attachments": [
+        {
+          "name": "image.svg",
+          "type": "image/svg+xml",
+          "dataURL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCIgb25sb2FkPSJ3aW5kb3cuX19wd25lZD0nc3ZnLW9ubG9hZCciPjxzY3JpcHQ+d2luZG93Ll9fcHduZWQ9J3N2Zy1zY3JpcHQnPC9zY3JpcHQ+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSJyZWQiLz48L3N2Zz4="
+        }
+      ]
+    },
+    {
+      "id": "t_h_icon_html",
+      "title": "HTML as the icon",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "iconDataURL": "data:text/html;base64,PCFkb2N0eXBlIGh0bWw+PHRpdGxlPmhvc3RpbGU8L3RpdGxlPjxzY3JpcHQ+d2luZG93Ll9fcHduZWQgPSAiaHRtbC1hdHRhY2htZW50IjsgZmV0Y2goImh0dHA6Ly9ldmlsLmludmFsaWQveCIpPC9zY3JpcHQ+PGgxPm93bmVkPC9oMT4=",
+      "iconName": "icon.html",
+      "iconType": "text/html",
+      "attachments": []
+    },
+    {
+      "id": "t_h_names",
+      "title": "Hostile names and types",
+      "color": "#6d28d9",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "attachments": [
+        {
+          "name": "<img src=x onerror=\"window.__pwned='name'\">.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,bmFtZSBpcyBtYXJrdXAK"
+        },
+        {
+          "name": "..\\..\\Windows\\System32\\evil.html",
+          "type": "text/html",
+          "dataURL": "data:text/html;base64,PCFkb2N0eXBlIGh0bWw+PHRpdGxlPmhvc3RpbGU8L3RpdGxlPjxzY3JpcHQ+d2luZG93Ll9fcHduZWQgPSAiaHRtbC1hdHRhY2htZW50IjsgZmV0Y2goImh0dHA6Ly9ldmlsLmludmFsaWQveCIpPC9zY3JpcHQ+PGgxPm93bmVkPC9oMT4="
+        },
+        {
+          "name": "looks-like-png.png",
+          "type": "image/png",
+          "dataURL": "data:image/png;base64,PCFkb2N0eXBlIGh0bWw+PHRpdGxlPmhvc3RpbGU8L3RpdGxlPjxzY3JpcHQ+d2luZG93Ll9fcHduZWQgPSAiaHRtbC1hdHRhY2htZW50IjsgZmV0Y2goImh0dHA6Ly9ldmlsLmludmFsaWQveCIpPC9zY3JpcHQ+PGgxPm93bmVkPC9oMT4="
+        },
+        {
+          "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,dmVyeSBsb25nIG5hbWUK"
+        }
+      ]
+    },
+    {
+      "id": "t_h_title",
+      "title": "<b>bold?</b> <img src=x onerror=\"window.__pwned='title'\">",
+      "color": "red; background: url(javascript:window.__pwned=1)",
+      "due": "2026-12-31",
+      "completed": false,
+      "createdAt": 1757440000000,
+      "attachments": []
+    }
+  ]
+}
