@@ -18,7 +18,7 @@ guard({
           { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
           {
             match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'three.js logs this itself when WebGL is off, which is what this project does on purpose; classic catches the throw',
+            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); classic catches the throw; v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
           },
         ]
       : [],
