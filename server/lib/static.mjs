@@ -152,6 +152,8 @@ export function createStatic({ baseHeaders, csp = () => ({}), memoryFileLimit = 
   // real path -> { size, mtimeMs, entry }, in insertion order (oldest first out).
   const cache = new Map();
   let cacheBytes = 0;
+  // constant bodies sent by serveBody (at most a few: the tombstone and the fault workers) -> their prepared entries.
+  const bodies = new Map();
   // real path + size + mtime -> the read in progress, so concurrent requests for a cold file read and compress it once.
   const loading = new Map();
 
@@ -257,8 +259,13 @@ export function createStatic({ baseHeaders, csp = () => ({}), memoryFileLimit = 
    * CACHE_DEFAULT; `headers` are added to the base headers.
    */
   async function serveBody(req, res, { body, mime, cacheControl = CACHE_DEFAULT, headers = {} }) {
-    const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
-    const entry = await prepare(bytes, mime);
+    // A string is a constant of the server (the tombstone, a fault worker): its gzip body is made once, not on every request.
+    const key = typeof body === 'string' ? `${mime} ${body}` : null;
+    let entry = key === null ? undefined : bodies.get(key);
+    if (entry === undefined) {
+      entry = await prepare(typeof body === 'string' ? Buffer.from(body, 'utf8') : body, mime);
+      if (key !== null && bodies.size < 16) bodies.set(key, entry);
+    }
     if (res.destroyed) return;
     return sendEntry(req, res, entry, { mime, cacheControl, extraHeaders: headers });
   }

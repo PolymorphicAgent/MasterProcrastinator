@@ -303,7 +303,11 @@ for (const dev of [false, true]) {
 
     test('request order: a refused path is answered before the method check, and the method check before everything else that is a route', async () => {
       for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
-        for (const p of ['/', '/index.html', '/js/probe.js', '/js/', '/js', '/nope', '/server/x.txt', '/package.json', '/api/health', '/sw.js', '/__dev/fault', '/__dev/ref/live1.0/']) {
+        // /__dev/fault is the one route that runs before the method check (step 3, so that its POST can work): in dev it answers
+        // for itself (403 without the header, tests/server/fault.test.js), and in production it is no route and is 405 like the rest.
+        const paths = ['/', '/index.html', '/js/probe.js', '/js/', '/js', '/nope', '/server/x.txt', '/package.json', '/api/health', '/sw.js', '/__dev/ref/live1.0/'];
+        if (!dev) paths.push('/__dev/fault');
+        for (const p of paths) {
           const r = await get(p, { method });
           assert.equal(r.status, 405, `${method} ${p} -> ${r.status}`);
           assert.equal(r.headers.allow, 'GET, HEAD', `${method} ${p}`);

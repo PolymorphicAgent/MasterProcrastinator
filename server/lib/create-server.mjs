@@ -5,13 +5,15 @@
 //   1. --dev only: the Host check (403).
 //   2. Split the query at the first literal "?" and decode the path into clean segments (400 if it can't be decoded,
 //      404 for the segment refusals of paths.mjs).
-//   3. --dev only: /__dev/fault.
+//   3. --dev only: /__dev/fault (fault.mjs; POST with X-MP-Dev: 1, so it runs before the method check).
 //   4. The optional module (/api/reminders...), any method, only while its state is 'on' (else 404).
 //   5. The method check: anything but GET and HEAD is 405 with Allow.
 //   6. /api/health.
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
 //      falls through to the static files like any other path (GET 404, POST 405).
-//   8. /sw.js.
+//   8. /sw.js: the first active fault worker (dev), else the root's own sw.js when it is a regular file whose real path is
+//      <real root>/sw.js, else the built-in tombstone (tombstone.mjs). It is a route, not an allowlist entry: sw.js joins the
+//      allowlist only in v1.7.1, and then the real file wins with no change here.
 //   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file.
 //
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
@@ -25,6 +27,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
+import { createFaultState, handleFault } from './fault.mjs';
 import { CACHE_API, CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
 import { errorLabel, isClientGone } from './log.mjs';
 import { readState } from './modules.mjs';
@@ -33,9 +36,13 @@ import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
 import { isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
 import { createStatic } from './static.mjs';
+import { TOMBSTONE_JS } from './tombstone.mjs';
 
 /** The server's timeouts (as Folio's), in milliseconds. Node looks at them only every connectionsCheckingInterval. */
 export const TIMEOUTS = Object.freeze({ requestTimeout: 15_000, headersTimeout: 10_000, keepAliveTimeout: 5_000, connectionsCheckingInterval: 1_000 });
+
+// Windows and macOS file systems ignore case: a file named SW.js is the sw.js of the root there.
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
 export function encodeHeaderValue(value) {
@@ -51,6 +58,7 @@ export function encodeHeaderValue(value) {
  *     failed to load, or null/undefined for none. Its routes (/api/reminders...) reach handler(req, res) only while its state
  *     is 'on'; /api/health reports the state. Closing it is the caller's business (lifecycle.mjs).
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
+ * With `dev` the result also holds `faults`, the in-memory state of /__dev/fault (fault.mjs), for in-process tests.
  * Throws if `dev` is set and `host` isn't a loopback address, or if `cspMode` is not one of the valid values.
  */
 export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null }) {
@@ -68,6 +76,9 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   // The canonical root, found once it exists. A miss or an error is never kept: the next request asks again.
   let realRoot = null;
   const getRealRoot = async () => (realRoot ??= await realpathOrNull(rootDisplay));
+
+  // The /__dev/fault switches: dev only, per server, in memory.
+  const faults = dev ? createFaultState() : null;
 
   // Every response under /api/ that the server itself sends carries CACHE_API (brief item 10).
   const apiResponses = new WeakSet();
@@ -130,7 +141,11 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     // Everything the server itself sends under /api/ is no-store (the module's own writeHead may still override it).
     if (segments[0] === 'api') apiResponses.add(res);
 
-    // 3. /__dev/fault: added by a later part of v1.1.5, before the method check.
+    // 3. /__dev/fault (dev only): exactly /__dev/fault, whatever the method (the route answers POST, and says 405 itself for
+    // the rest). The /__dev/ prefix keeps its case-insensitive match; the name does not. In production this is no route.
+    if (dev && segments.length === 2 && !trailingSlash && segments[0].toLowerCase() === '__dev' && segments[1] === 'fault') {
+      return serveFault(req, res);
+    }
 
     // 4. The optional module: any method, matched on the clean segments (case-sensitive; step 2's refusals came first). The
     // handler gets req unchanged (the raw req.url, query included) and handles its own methods, bodies and errors. It is
@@ -160,7 +175,8 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       return notFound(res, req);
     }
 
-    // 8. /sw.js: a later part of v1.1.5.
+    // 8. /sw.js, exactly and case-sensitively (a trailing slash or another case is no route: step 9 says 404).
+    if (segments.length === 1 && segments[0] === 'sw.js' && !trailingSlash) return serveWorker(req, res);
 
     // 9. The static files. First check: the decoded segments, before the file system is touched, so a private directory
     // gets no redirect that would reveal it exists. The second check runs inside resolveFile on every canonical real
@@ -199,6 +215,41 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       if (res.headersSent) return res.destroy();
       return isNotFoundError(err) ? notFound(res, req) : unavailable(res, req, err);
     }
+  }
+
+  /** POST /__dev/fault (fault.mjs): 204, or the fixed text of 400, 403 or 405. No Access-Control-* header is ever sent. */
+  async function serveFault(req, res) {
+    const answer = await handleFault(req, faults);
+    if (answer.status !== 204) return text(res, req, answer.status, answer.message, answer.headers);
+    res.writeHead(204, baseHeaders());
+    res.end();
+  }
+
+  /**
+   * GET /sw.js: in dev, the worker of the first active fault mode that has one; else the root's own sw.js, when it is a
+   * regular file whose real path is <real root>/sw.js (a link elsewhere, a directory or a missing file does not count), served
+   * like any static file; else the built-in tombstone. Each goes through the static responder (content-hash ETag, 304, gzip
+   * and Vary, no-cache). No CSP: it is not HTML.
+   */
+  async function serveWorker(req, res) {
+    const mime = mimeFor('sw.js');
+    const faultWorker = faults?.swScript() ?? null;
+    if (faultWorker !== null) return files.serveBody(req, res, { body: faultWorker, mime });
+    const allow = (relPath) => (CASE_INSENSITIVE_FS ? relPath.toLowerCase() : relPath) === 'sw.js';
+    try {
+      const resolved = await withFsRetry(async () => {
+        const root = await getRealRoot();
+        return root ? await resolveFile(root, ['sw.js'], { allow }) : null;
+      });
+      if (resolved?.ok && resolved.file) {
+        return await files.serveFile(req, res, { file: resolved.file, size: resolved.size, mtimeMs: resolved.mtimeMs, requestPath: 'sw.js', servedPath: 'sw.js', mime });
+      }
+    } catch (err) {
+      // The file went away between the check and the read: there is none, so the tombstone answers.
+      if (res.headersSent) return res.destroy();
+      if (!isNotFoundError(err)) return unavailable(res, req, err);
+    }
+    return files.serveBody(req, res, { body: TOMBSTONE_JS, mime });
   }
 
   /** /api/health: the bytes of {"ok":true,"reminders":"<state>"}, nothing else. v1.1.6's check-host fails on "misconfigured". */
@@ -251,5 +302,5 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  return { server, root: rootDisplay, dev };
+  return { server, root: rootDisplay, dev, faults };
 }
