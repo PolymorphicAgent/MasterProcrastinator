@@ -18,6 +18,16 @@
 //    most three times, then the test throws; neither a document nor a download in time throws too.
 // "No URL at all" is the one outcome without a popup. Today the element always has a URL, so that branch can't be taken by
 // accident; it is what a fixed app gives (v1.1.3: pills of unsafe types lose their blob: href, an SVG icon becomes a PNG).
+//
+// B21 under the CSP (v1.1.1). A blob: document inherits the CSP of the page that created its URL, so classic's
+// `script-src 'self'` stops the fixture files' inline scripts in the popup (established in Chromium: the flags stay unset, the
+// popup's document dispatches a `securitypolicyviolation` with effectiveDirective script-src-elem and blockedURI inline, and
+// the browser logs "Executing inline script violates ... script-src 'self'" as a console error, which the guard sees). The
+// flag therefore no longer tells a fixed app from today's, and the two bug tests assert what the CSP doesn't change and v1.1.3
+// does: neither file is *loaded as an HTML or SVG document on the site's origin* (the outcome's `kind`, and the popup's
+// `document.contentType`). A fixed app gives a download, or no URL, or (for the icon) a PNG. A third, plain test pins what the
+// CSP does: the script is blocked and the violation is reported. Its console error is the allowance below, for all three tests
+// (each opens the page and logs it): B21's, deleted by v1.1.3 when nothing opens as a page any more.
 
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -26,7 +36,14 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 
-guard();
+guard({
+  allow: [
+    {
+      match: /Executing inline script violates the following Content Security Policy directive 'script-src 'self''/,
+      reason: "B21: the HTML or SVG file opened in a new tab runs as a page of the site (blob: inherits the CSP), and the CSP blocks its inline script",
+    },
+  ],
+});
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b21.json', import.meta.url), 'utf8'));
 const LOADED = classicVersion(); // classic's VERSION, so no version notes open
@@ -35,6 +52,14 @@ const OPEN_TIMEOUT = 10_000; // a loaded machine needs this: a 5 s wait once mis
 const ATTEMPTS = 3;
 
 async function open(page) {
+  // Every document of the context records the CSP violations it gets, so the popup's can be read: the init script runs
+  // before the document's own scripts, and the browser (not the page) injects it, so the CSP doesn't block it.
+  await page.context().addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push({ effectiveDirective: e.effectiveDirective, blockedURI: e.blockedURI, disposition: e.disposition });
+    });
+  });
   await seed(page, { local: { 'hw.tasks': fixture.tasks, noFirstVisit: 'true', lastLoadedVersion: LOADED }, files: fixture.files });
   await page.goto(CLASSIC_URL);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
@@ -74,7 +99,8 @@ function clickUrlOf(page, target) {
 }
 
 /**
- * What a popup turned into: { kind: 'page', flag } for a document on the site's origin (the flag read inside it),
+ * What a popup turned into: { kind: 'page', flag, contentType, violations } for a document on the site's origin (the flag read
+ * inside it, `document.contentType`, and the `securitypolicyviolation` events it dispatched),
  * { kind: 'foreign' } for a document elsewhere, { kind: 'dead' } for the browser's error page or a popup that can't be read.
  * A popup that stays blank (a download takes its place) or closes never resolves: the caller's timeout decides.
  */
@@ -90,7 +116,10 @@ async function readPopup(popup, origin, flag) {
     const where = await popup.evaluate(() => ({ protocol: location.protocol, origin: location.origin }));
     if (!/^(blob|https?):$/.test(where.protocol)) return { kind: 'dead' };
     if (where.origin !== origin) return { kind: 'foreign' };
-    return { kind: 'page', flag: await popup.evaluate((key) => localStorage.getItem(key), flag) };
+    return {
+      kind: 'page',
+      ...(await popup.evaluate((key) => ({ flag: localStorage.getItem(key), contentType: document.contentType, violations: window.__cspViolations ?? [] }), flag)),
+    };
   } catch {
     return { kind: 'dead' }; // an error page's document can't be evaluated
   }
@@ -98,7 +127,7 @@ async function readPopup(popup, origin, flag) {
 
 /**
  * Open the element's URL in a new tab and say what came of it: { kind: 'none' } (no URL), { kind: 'download' },
- * { kind: 'foreign' } or { kind: 'page', flag }. Throws when neither a document nor a download arrives in time, and when the
+ * { kind: 'foreign' } or { kind: 'page', flag, contentType, violations }. Throws when neither a document nor a download arrives in time, and when the
  * URL was dead on every attempt.
  */
 async function openInNewTab(page, target, flag) {
@@ -135,31 +164,51 @@ async function openInNewTab(page, target, flag) {
   throw new Error(`B21: the URL was dead (the browser's error page) on all ${ATTEMPTS} attempts`);
 }
 
-test.fail('B21: opening an imported HTML attachment from its pill does not run its script on the site', async ({ page }) => {
+const HTML_PILL = { rowText: 'Has an HTML attachment', selector: 'a.attachment-pill', attr: 'href', fileId: 'f_b21html' };
+const SVG_ICON = { rowText: 'Has an SVG icon', selector: 'img.icon', attr: 'src', fileId: 'f_b21svg' };
+
+/** What a page of the site may not be loaded as: a document that can run script. A PNG, or a download, is what a fixed app gives. */
+const SCRIPTABLE = ['text/html', 'application/xhtml+xml', 'image/svg+xml'];
+const loadedAs = (outcome) => (outcome.kind === 'page' ? outcome.contentType : null);
+
+test('B21 under the CSP: opened in a new tab, each file runs as a page of the site, its script is blocked and the violation is reported', async ({ page }) => {
   await open(page);
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
-  const outcome = await openInNewTab(
-    page,
-    { rowText: 'Has an HTML attachment', selector: 'a.attachment-pill', attr: 'href', fileId: 'f_b21html' },
-    'B21_html_ran',
-  );
-
-  expect(outcome.kind === 'page' ? outcome.flag : null).toBeNull(); // today the file runs as a page of the site
+  for (const [target, flag, contentType] of [
+    [HTML_PILL, 'B21_html_ran', 'text/html'],
+    [SVG_ICON, 'B21_svg_ran', 'image/svg+xml'],
+  ]) {
+    const outcome = await openInNewTab(page, target, flag);
+    expect(outcome.kind, target.fileId).toBe('page'); // today the file still opens as a document of the site (v1.1.3 changes that)
+    expect(outcome.contentType, target.fileId).toBe(contentType);
+    expect(outcome.flag, `${target.fileId}: the script did not run`).toBeNull();
+    expect(outcome.violations, `${target.fileId}: the popup reported the blocked script`).toEqual([
+      { effectiveDirective: 'script-src-elem', blockedURI: 'inline', disposition: 'enforce' },
+    ]);
+  }
+  expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 });
 
-test.fail('B21: opening an imported SVG icon in a tab does not run its script on the site', async ({ page }) => {
+test.fail('B21: opening an imported HTML attachment from its pill does not load it as a page of the site', async ({ page }) => {
+  await open(page);
+  expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
+
+  const outcome = await openInNewTab(page, HTML_PILL, 'B21_html_ran');
+
+  expect(outcome.kind === 'page' ? outcome.flag : null).toBeNull(); // the CSP already keeps this true
+  expect(SCRIPTABLE).not.toContain(loadedAs(outcome)); // today: text/html
+});
+
+test.fail('B21: opening an imported SVG icon in a tab does not load it as a page of the site', async ({ page }) => {
   await open(page);
   // Drawn as an <img>, the SVG's script never runs; it is the page it is opened as that is the problem.
   const icon = page.locator('#todoList .todo-item', { hasText: 'Has an SVG icon' }).locator('img.icon');
   await expect.poll(() => icon.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
-  const outcome = await openInNewTab(
-    page,
-    { rowText: 'Has an SVG icon', selector: 'img.icon', attr: 'src', fileId: 'f_b21svg' },
-    'B21_svg_ran',
-  );
+  const outcome = await openInNewTab(page, SVG_ICON, 'B21_svg_ran');
 
   expect(outcome.kind === 'page' ? outcome.flag : null).toBeNull();
+  expect(SCRIPTABLE).not.toContain(loadedAs(outcome)); // today: image/svg+xml
 });
