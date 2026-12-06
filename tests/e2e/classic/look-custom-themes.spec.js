@@ -463,13 +463,15 @@ test.describe('stored custom themes that break start-up code or are not a list',
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
-  test('a null entry in the list drops every custom theme (a warning, not an error); the stored text is untouched', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (brief item 6): an entry that is not an object with a string id is skipped on display, and only
+  // that entry (it used to drop every custom theme). It stays in storage as it is, and the loader warns once, with the same prefix.
+  test('a null entry in the list hides only itself (one warning, not an error); the stored text is untouched', async ({ page }) => {
     const warnings = problem(page);
     await boot(page, HOSTILE.crashers.nullEntry);
     await openSettings(page);
     const t = await readTheme(page);
-    expect(t.tileIds).toEqual(PRESET_IDS);
-    expect(warnings.some((w) => w.startsWith('Failed to load custom themes:'))).toBe(true);
+    expect(t.tileIds).toEqual([...PRESET_IDS, 'custom_before_null', 'custom_after_null']);
+    expect(warnings.filter((w) => w.startsWith('Failed to load custom themes:'))).toHaveLength(1);
     await press(page, page.locator('.theme-tile', { hasText: 'Cyberpunk' }));
     expect(JSON.parse(await page.evaluate((k) => localStorage.getItem(k), THEMES_KEY))).toEqual(HOSTILE.crashers.nullEntry);
   });
