@@ -14,8 +14,13 @@ const GOOGLE_CSS = path.join(REPO_ROOT, 'tests', 'fixtures', 'vendor-sources', '
 
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** The @font-face rules of a stylesheet, comments removed: [{ family, style, weight, display, range, src }]. */
+/**
+ * The @font-face rules of a stylesheet: [{ subset, family, style, weight, display, range, src }]. `subset` is the first word of the
+ * comment right before the rule (`/* latin-ext *\/`; fonts.css's exception comment goes on after a full stop), read before the
+ * comments are stripped; a rule without such a comment fails here, so every rule has one.
+ */
 function rules(css) {
+  const subsets = [...css.matchAll(/\/\*\s*([a-z-]+)\s*(?:\.[^*]*)?\*\/\s*@font-face\b/g)].map((m) => m[1]);
   const out = [];
   for (const m of stripComments(css).matchAll(/@font-face\s*\{([^}]*)\}/g)) {
     const decl = {};
@@ -24,6 +29,7 @@ function rules(css) {
       if (i > 0) decl[d.slice(0, i).trim()] = d.slice(i + 1).trim();
     }
     out.push({
+      subset: subsets[out.length],
       family: decl['font-family'].replace(/['"]/g, ''),
       style: decl['font-style'],
       weight: decl['font-weight'],
@@ -32,6 +38,7 @@ function rules(css) {
       src: decl.src,
     });
   }
+  assert.equal(subsets.length, out.length, 'every @font-face rule has a `/* subset */` comment right before it');
   return out;
 }
 
@@ -68,6 +75,7 @@ describe('vendor/fonts/2026-12-05/fonts.css', () => {
       const m = mine[i];
       const label = `rule ${i + 1} (${g.family} ${g.weight})`;
       assert.equal(m.family, g.family, label);
+      assert.equal(m.subset, g.subset, `${label}: fonts.css's subset comment is Google's`);
       assert.equal(m.style, g.style, label);
       assert.equal(m.weight, g.weight, label);
       assert.equal(m.display, g.display, label);
@@ -99,10 +107,11 @@ describe('vendor/fonts/2026-12-05/fonts.css', () => {
       assert.ok(!seen.has(rel), `${rel} is used twice`);
       seen.add(rel);
       // The file belongs to the rule's family and weight.
+      // ... and to the rule's own subset (its comment, which the first test ties to Google's): a latin / latin-ext swap fails.
       if (r.family === 'Inter') {
-        assert.match(rel, /^@fontsource\/inter\/5\.3\.0\/files\/inter-[a-z-]+-\d{3}-normal\.woff2$/);
-        assert.ok(rel.includes(`-${r.weight}-normal`), `${rel} is not weight ${r.weight}`);
+        assert.equal(rel, `@fontsource/inter/5.3.0/files/inter-${r.subset}-${r.weight}-normal.woff2`, `${r.subset} ${r.weight}`);
       } else {
+        assert.equal(r.subset, 'latin');
         assert.equal(rel, '@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2');
       }
     }
