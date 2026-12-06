@@ -10,10 +10,14 @@ import { describe, test } from 'node:test';
 import { classicVersion } from '../helpers/classic-version.js';
 import { classicPath } from '../helpers/paths.js';
 
-/** Every tag of the document, with its attributes: [{ name, attrs: { href: '…' }, text }]. */
+/**
+ * Every tag of the document, with its attributes: [{ name, attrs: { href: '…' } }]. As in HTML, `/` between attributes is
+ * whitespace (`<button/onclick=x()>`) and a quoted value needs no space after it. `untokenised()` counts the tags this
+ * can't read, so a tag that slips through is a failure, never silence.
+ */
 function tags(html) {
   const out = [];
-  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>/g)) {
+  for (const m of html.matchAll(/<([a-zA-Z][\w-]*)((?:(?:[\s/]+|(?<=["']))[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)[\s/]*>/g)) {
     const attrs = {};
     for (const a of m[2].matchAll(/([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
       attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? a[4] ?? '';
@@ -33,16 +37,32 @@ function codeUrls(html) {
   return urls;
 }
 
-const hasScheme = (url) => /^\s*[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) || url.trim().startsWith('//');
+/** Tag openings (`<` and a letter) in the raw text minus the tags `tags()` parsed: 0 unless a tag is too odd to tokenise. */
+const untokenised = (html) => (html.match(/<[a-zA-Z]/g) ?? []).length - tags(html).length;
+
+/** Whether a URL has a scheme or starts with `//`, read as a browser does: leading and trailing C0 controls and spaces dropped, tabs and newlines deleted, `\` turned into `/`. */
+function hasScheme(url) {
+  const u = url.replace(/^[\u0000- ]+|[\u0000- ]+$/g, '').replace(/[\t\n\r]/g, '').replace(/\\/g, '/');
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u) || u.startsWith('//');
+}
 
 /** Problems of rule 1: inline event handlers, and script/stylesheet URLs that leave the origin. */
 export function findLocalOnlyProblems(html) {
   const problems = [];
+  let tagsWithHandler = 0;
   for (const t of tags(html)) {
-    for (const name of Object.keys(t.attrs)) {
-      if (/^on[a-z]+$/.test(name)) problems.push(`<${t.name}> has the inline handler ${name}=`);
-    }
+    const handlers = Object.keys(t.attrs).filter((name) => /^on[a-z]+$/.test(name));
+    for (const name of handlers) problems.push(`<${t.name}> has the inline handler ${name}=`);
+    if (handlers.length) tagsWithHandler++;
   }
+  // A second pass over the raw text, which doesn't parse: a handler after whitespace, `/`, a quote or a backtick inside a tag.
+  // It finds one per tag, so it only adds a problem when it finds more tags than the parse above reported.
+  const rawHandlers = [...html.matchAll(/<[a-zA-Z][^>]*[\s/"'`]on[a-z]+\s*=/g)];
+  if (rawHandlers.length > tagsWithHandler) {
+    problems.push(`${rawHandlers.length - tagsWithHandler} tag(s) have an inline handler the tag parse did not see, e.g. ${rawHandlers[0][0].slice(0, 60)}`);
+  }
+  // A tag the scanner can't tokenise could hide anything.
+  if (untokenised(html) !== 0) problems.push(`${untokenised(html)} tag opening(s) could not be tokenised`);
   // An inline <script> body is code under the CSP too.
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') problems.push('an inline <script> with code');
@@ -91,6 +111,32 @@ describe("classic's index.html loads only local files, with no inline handler", 
     assert.equal(findLocalOnlyProblems('<link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet">').length, 2);
     assert.equal(findLocalOnlyProblems('<link rel="stylesheet" href="HTTP://x/y.css">').length, 2);
     assert.deepEqual(findLocalOnlyProblems('<script src="js/a.js?v=1.0"></script><link rel="stylesheet" href="css/a.css?v=1.0"/><a href="https://polimorph.dev">x</a>'), []);
+    // HTML reads `/` as whitespace between attributes and needs none after a quoted value; a browser reads `\` as `/` and
+    // ignores tabs and newlines inside a URL.
+    assert.deepEqual(findLocalOnlyProblems('<button/onclick="x()">'), ['<button> has the inline handler onclick=']);
+    assert.deepEqual(findLocalOnlyProblems('<body/onload=x()>'), ['<body> has the inline handler onload=']);
+    assert.deepEqual(findLocalOnlyProblems('<img/onerror=alert(1)>'), ['<img> has the inline handler onerror=']);
+    assert.deepEqual(findLocalOnlyProblems('<img src="a.png"onerror="x()">'), ['<img> has the inline handler onerror=']);
+    assert.equal(findLocalOnlyProblems('<script async/src="//cdn.example/x.js"></script>').length, 2);
+    assert.equal(findLocalOnlyProblems('<script src="\\\\cdn.example/x.js?v=1.0"></script>').length, 2);
+    assert.equal(findLocalOnlyProblems('<script src="/\t/cdn.example/x.js?v=1.0"></script>').length, 2);
+    assert.equal(findLocalOnlyProblems('<script src="ja\nva\tscript:x"></script>').length, 2);
+    assert.equal(findLocalOnlyProblems('<link rel="stylesheet" href="\\/cdn.example/x.css">').length, 2);
+    // Rule 2 leaves those URLs to rule 1.
+    assert.deepEqual(findVersionQueryProblems('<script src="\\\\cdn.example/x.js?v=1.0"></script><script src="/\t/cdn.example/x.js?v=1.0"></script>', { major: 1, minor: 1 }), []);
+  });
+
+  test("the raw-text passes find what the tag parse can't: a handler it misses and a tag it can't read", () => {
+    // An attribute name that starts with a quote is parsed as a name, not as a handler; the raw pass still sees `"onclick=`.
+    const odd = findLocalOnlyProblems('<div "onclick=x()">');
+    assert.equal(odd.length, 1);
+    assert.match(odd[0], /1 tag\(s\) have an inline handler the tag parse did not see/);
+    // Two openings, one tag parsed (the second `<b` is read as an attribute name of the first).
+    assert.equal(untokenised('<a href="x" <b onclick=x()>'), 1);
+    assert.ok(findLocalOnlyProblems('<a href="x" <b onclick=x()>').some((p) => /could not be tokenised/.test(p)));
+    // An unterminated tag counts too, and every tag of the real page is parsed.
+    assert.equal(untokenised('<div class="a'), 1);
+    assert.equal(untokenised(html), 0);
   });
 });
 
