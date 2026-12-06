@@ -108,8 +108,11 @@ describe('mp-server --dev on this checkout', () => {
       assert.equal(withQuery.headers['content-type'], type, url);
       const bare = await request(srv, url.split('?')[0]);
       assert.equal(bare.status, 200, url);
-      assert.equal(withQuery.body.length, bare.body.length, `${url}: the query changes nothing`);
-      assert.equal(withQuery.body.length, fs.statSync(path.join(REPO_ROOT, 'vendor', file)).size, `${url}: the bytes of the file on disk`);
+      // Byte for byte, not by length: the bare and the query responses, and both against the file on disk.
+      const onDisk = fs.readFileSync(path.join(REPO_ROOT, 'vendor', file));
+      assert.equal(Buffer.compare(withQuery.body, bare.body), 0, `${url}: the query changes nothing`);
+      assert.equal(Buffer.compare(withQuery.body, onDisk), 0, `${url}: the bytes of the file on disk`);
+      assert.equal(Buffer.compare(bare.body, onDisk), 0, `${url}: the bare URL serves the bytes of the file on disk`);
     }
   });
 
