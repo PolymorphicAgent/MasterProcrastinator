@@ -65,16 +65,13 @@ const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHei
 // Can a WebGL context be made at all? Asked on a scratch canvas, with the same three context names in the same order as
 // three.js r149 (webgl2, webgl, experimental-webgl) and default attributes (never failIfMajorPerformanceCaveat), so
 // that three.js is only asked for a renderer when it can get one, and never logs its own "Error creating WebGL
-// context". The probe context is released at once.
+// context". The scratch canvas and its context are simply dropped: calling loseContext() on the probe would release it
+// at once, but Firefox logs "WebGL context was lost." for it on every load.
 function webglAvailable() {
   try {
     const probe = document.createElement('canvas');
     for (const type of ['webgl2', 'webgl', 'experimental-webgl']) {
-      const gl = probe.getContext(type);
-      if (gl) {
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
-        return true;
-      }
+      if (probe.getContext(type)) return true;
     }
   } catch (err) {
     // getContext threw: treat it as no WebGL
