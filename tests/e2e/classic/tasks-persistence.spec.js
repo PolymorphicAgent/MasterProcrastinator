@@ -38,15 +38,16 @@ test.describe('reload persistence', () => {
     await expect(card(page, 'First').locator('.color-strip')).toHaveCSS('background-color', 'rgb(0, 255, 0)');
   });
 
-  test('the keys classic writes on load, for a known user with no tasks', async ({ page }) => {
+  test('a known user with no tasks: after load, localStorage holds exactly these keys', async ({ page }) => {
     await boot(page);
     const local = await readLocal(page);
+    // boot() seeds noFirstVisit and lastLoadedVersion; classic itself writes the other four on load. The theme system and
+    // the particle count write nothing until the user changes them (the key set is from an observed run).
+    expect(Object.keys(local).sort()).toEqual(['hw.autosaveAttachments', 'hw.particles', 'hw.sort', 'hw.tasks', 'lastLoadedVersion', 'noFirstVisit']);
     expect(local['hw.tasks']).toBe('[]');
     expect(local['hw.sort']).toBe('manual');
     expect(local['hw.autosaveAttachments']).toBe('1');
     expect(local['hw.particles']).toBe('1');
-    expect(local.noFirstVisit).toBe('true');
-    expect(JSON.parse(local.lastLoadedVersion)).toEqual({ major: 1, minor: 0, ver: 1 });
   });
 
   test('every edit is in hw.tasks at once (no wait for unload)', async ({ page }) => {
