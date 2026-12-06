@@ -34,6 +34,7 @@ Then open <http://localhost:8080>. In VS Code, the Live Server extension works t
 | `index.html` | All markup: header, lists, dialogs, task card template |
 | `js/` | `globals` → `utils` → `slider` → `particles` → `themeSystem` → `shadowPicker` → `triggers` → `app`, loaded in that order as plain scripts |
 | `css/` | One stylesheet per concern |
+| `vendor/` | The bundled libraries and fonts, with a manifest of their sources and checksums |
 | `version-readmes/` | "What's new" notes shown once after an update |
 | `proposals/` | Design mockups for 2.0 (not part of the app) |
 | `docs/` | Planning: decisions, and the roadmap once the UI is approved |
@@ -58,7 +59,7 @@ Version 2.0.0 is a full overhaul that keeps the original look and feel. The plan
 
 ## Privacy
 
-Out of the box the app sends nothing anywhere. Its only network requests are for the three.js and `marked` libraries and the fonts; 2.0 bundles those locally. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
+Out of the box the app sends nothing anywhere. Version 1.1 bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The live site gets 1.1 when it is deployed there; until then it still serves 1.0, which loads those libraries from jsDelivr and the fonts from Google Fonts. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
 
 ## Bugs and ideas
 

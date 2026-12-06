@@ -45,9 +45,11 @@ test('without WebGL the particle controls say so', { tag: '@nowebgl' }, async ({
 ```
 
 **`@smoke`** is the small set that must hold in every engine: classic loads under the CSP without a violation or an error, the
-Settings and item dialogs open and close (Esc and their `<form method="dialog">` buttons), a task added through the dialog
+Settings and item dialogs open and close (Esc and their close buttons: Settings' X, the item dialog's X and Cancel, where Cancel
+is a submit button of a `<form method="dialog">` that `form-action 'none'` must not block), a task added through the dialog
 survives a reload, an image attachment's thumbnail shows (a `blob:` URL under `img-src`), the vendored fonts load, and the guard
-and the blocked-network load work. It runs in all five Chromium projects too, so it also runs in Firefox and WebKit. Headless
+and the blocked-network load work. Tags are additive, so it runs in `desktop`, `tablet` and `mobile` too (and in `nowebgl` when
+also tagged `@nowebgl`, as the blocked-network test is), as well as in `firefox` and `webkit`. Headless
 Firefox and WebKit may have no WebGL; since B5 that is a normal load, and a check that cannot run in an engine for a reason
 outside our code is skipped there with its reason (`test.skip(testInfo.project.name === 'webkit', '...')`). Run one engine with
 `npx playwright test --project=firefox --output=<dir>`.
@@ -107,10 +109,10 @@ Warnings and logs are not problems. Headless Chromium's GPU performance warning 
 `guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
 
 ```js
-guard({ allow: [{ match: /PARTICLE_COLORS is not defined/, reason: 'B5: particle globals are never defined' }] });
+guard({ allow: [{ match: /Executing inline script/, reason: 'B21: the opened file runs as a page and the CSP blocks its inline script' }] });
 
-// only in one project:
-guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 'setSize', reason: 'B5' }] : []) });
+// only in one project (the message and the B-id here are made up):
+guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 'some message', reason: 'B99: only without WebGL' }] : []) });
 ```
 
 - `match` is a substring (string) or a `RegExp`, tested against the message, the page error (`Name: message`) or the request
