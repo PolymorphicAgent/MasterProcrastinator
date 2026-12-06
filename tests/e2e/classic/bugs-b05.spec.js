@@ -2,7 +2,7 @@
 // the particle globals were never defined, and the start-up code then read PARTICLE_COLORS. Fixed in v1.1.1: js/globals.js
 // creates the renderer only after a WebGL context could be made on a scratch canvas (so three.js never logs its own
 // "Error creating WebGL context"), and particles.js does nothing that needs a renderer when there is none.
-// (The CDN-offline half of B5 is covered by the blocked-network spec: classic has no CDN dependency any more.)
+// (The CDN-offline half of B5 went with v1.1.1's vendoring: classic loads no CDN file any more.)
 //
 // Runs in the nowebgl project (--disable-3d-apis); the tests that need no WebGL are tagged @nowebgl too and run in every
 // project, so the stored data of a load without WebGL is compared with the same expectation as a load with it.
