@@ -124,6 +124,10 @@ function onPageLoad(){
     }
 }
 
+// Run on the window's load event. This was an inline onload="onPageLoad()" on <body>; the CSP has no inline event
+// handlers, so index.html carries none.
+window.addEventListener('load', onPageLoad);
+
 async function periodicTasks() {
     //console.log('Running at:', new Date().toLocaleTimeString());
 

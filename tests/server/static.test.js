@@ -93,6 +93,26 @@ describe('mp-server --dev on this checkout', () => {
     assert.equal((await request(srv, classicUrl('ABOUT.md'))).headers['content-type'], 'text/markdown; charset=utf-8');
   });
 
+  test('a vendor/ file with the version query is served as the file, with its MIME type (v1.1.1)', async () => {
+    // vendor/ is at the repository root, a sibling of classic's folder, not inside it (so no classicUrl()): classic's
+    // index.html reaches it as `vendor/…?v=1.0` today and as `../vendor/…` from /v1/ later.
+    const cases = [
+      ['/vendor/three/0.149.0/build/three.min.js?v=1.0', 'text/javascript; charset=utf-8', 'three/0.149.0/build/three.min.js'],
+      ['/vendor/marked/15.0.12/marked.min.js?v=1.0', 'text/javascript; charset=utf-8', 'marked/15.0.12/marked.min.js'],
+      ['/vendor/fonts/2026-12-05/fonts.css?v=1.0', 'text/css; charset=utf-8', 'fonts/2026-12-05/fonts.css'],
+      ['/vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2?v=1.0', 'font/woff2', '@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2'],
+    ];
+    for (const [url, type, file] of cases) {
+      const withQuery = await request(srv, url);
+      assert.equal(withQuery.status, 200, url);
+      assert.equal(withQuery.headers['content-type'], type, url);
+      const bare = await request(srv, url.split('?')[0]);
+      assert.equal(bare.status, 200, url);
+      assert.equal(withQuery.body.length, bare.body.length, `${url}: the query changes nothing`);
+      assert.equal(withQuery.body.length, fs.statSync(path.join(REPO_ROOT, 'vendor', file)).size, `${url}: the bytes of the file on disk`);
+    }
+  });
+
   test('traversal is refused in every encoding', async () => {
     const refused = [
       '/../package.json',
