@@ -39,7 +39,8 @@ import { classicVersion } from '../../helpers/classic-version.js';
 guard({
   allow: [
     {
-      match: /Executing inline script violates the following Content Security Policy directive 'script-src 'self''/,
+      // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
+      match: /Executing inline script violates the following Content Security Policy directive 'script-src 'self''|CSP violation: script-src-elem blocked inline/,
       reason: "B21: the HTML or SVG file opened in a new tab runs as a page of the site (blob: inherits the CSP), and the CSP blocks its inline script",
     },
   ],

@@ -31,6 +31,8 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `mobile` | 390x844, touch, mobile emulation | every spec |
 | `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
 | `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
+| `firefox` | Desktop Firefox, 1440x900 (v1.1.1) | tests tagged `@smoke` |
+| `webkit` | Desktop Safari (WebKit), 1440x900 (v1.1.1) | tests tagged `@smoke` |
 
 Tags are **additive**: a test tagged `@nowebgl` runs in desktop, tablet and mobile as well as in nowebgl. A test that
 makes sense in one project only skips itself elsewhere:
@@ -41,6 +43,14 @@ test('without WebGL the particle controls say so', { tag: '@nowebgl' }, async ({
   ...
 });
 ```
+
+**`@smoke`** is the small set that must hold in every engine: classic loads under the CSP without a violation or an error, the
+Settings and item dialogs open and close (Esc and their `<form method="dialog">` buttons), a task added through the dialog
+survives a reload, an image attachment's thumbnail shows (a `blob:` URL under `img-src`), the vendored fonts load, and the guard
+and the blocked-network load work. It runs in all five Chromium projects too, so it also runs in Firefox and WebKit. Headless
+Firefox and WebKit may have no WebGL; since B5 that is a normal load, and a check that cannot run in an engine for a reason
+outside our code is skipped there with its reason (`test.skip(testInfo.project.name === 'webkit', '...')`). Run one engine with
+`npx playwright test --project=firefox --output=<dir>`.
 
 Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
 `@forcedark` at the end of the title); the project filters match against the full title.
@@ -71,17 +81,27 @@ Call it once at the top of a spec file, or inside a `test.describe` to scope it:
 
 ```js
 import { guard } from '../../helpers/guard.js';
-guard();   // every test in the file fails on a console error, a page error, or a request to an unlisted host
+guard();   // every test in the file fails on a console error, a page error, a CSP violation, or a request to another origin
 ```
 
 It fails a test on:
 
 - a console error (`console.error`, and the browser's own errors, such as a failed resource load);
 - an uncaught page error;
-- a request, or a WebSocket, to any host other than `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com`
-  (allowed until v1.1.1, over https only) and the page's own origin: the scheme, host and port of the project's `baseURL`.
-  Another port on 127.0.0.1, or `localhost` when the page is on `127.0.0.1`, is a foreign request. `data:`, `blob:` and
-  `about:` are ignored.
+- a request, or a WebSocket, to any origin but the page's own: the scheme, host and port of the project's `baseURL`. Since
+  v1.1.1 no host is allowed (classic loads nothing from the network), so `https://cdn.jsdelivr.net/` and the Google Fonts hosts
+  are problems like any other. Another port on 127.0.0.1, or `localhost` when the page is on `127.0.0.1`, is a foreign request.
+  `data:`, `blob:` and `about:` are ignored;
+- a `securitypolicyviolation` event in any frame or popup of the context (v1.1.1; every test runs under classic's CSP, so a
+  blocked inline script, image or request is a failure). An init script (`context.addInitScript`) listens on `window` in every
+  document and writes a `console.error` line with a fixed prefix; the guard turns it into a problem of kind `csp violation`
+  with a text such as `CSP violation: script-src-elem blocked inline (document http://127.0.0.1:5000/, enforce, sample "...")`.
+  The engine's own message about the same violation (its wording differs in Chromium, Firefox and WebKit) is a console error
+  too, so a violation is usually **two** problems, and an allowance for it must match both texts (one regular expression with
+  an alternative for each: see `bugs-b21.spec.js`). A popup made with `window.open(blob:)` can be created before the init
+  script is in its first document (Chromium, Firefox), so only the engine's own message reports it; a link with
+  `target=_blank` carries the event. `createGuard(...).attach(context)` starts the init script: `await handle.ready` before the
+  first navigation (`guard()` does it in its hook).
 
 Warnings and logs are not problems. Headless Chromium's GPU performance warning is allowed everywhere (`GLOBAL_ALLOW` in
 `guard.js`, with its reason). **Do not edit `guard.js` to allow anything else.** Declare it in your spec, with its reason:
@@ -106,8 +126,8 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
   "B17, live1.0") and is kept. The guard's own tests (`tests/e2e/infra/guard.spec.js`, `tests/unit/guard.test.js`) and the
   examples in this README are not allowances. The review checks that every remaining hit is a kept one, because a leftover
   allowance can hide a regression.
-- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `ALLOWED_HOSTS`, `originOf(url)` and
-  `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
+- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `VIOLATION_PREFIX`, `describeViolation(line)`,
+  `originOf(url)` and `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
   `createGuard`.
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
   `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the

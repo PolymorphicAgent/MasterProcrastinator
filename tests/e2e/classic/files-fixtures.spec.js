@@ -24,7 +24,8 @@ import {
 // the blob: URL, which it reports as a console error. The image stays broken as before; nothing runs. v1.1.3 stops drawing
 // unsafe files from blob: URLs, and this allowance then goes by §6's rule.
 const HTML_BLOB_IMAGE = {
-  match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"/,
+  // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
+  match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"|CSP violation: connect-src blocked blob /,
   reason: 'B21: an HTML file is drawn as an <img> from a blob: URL (task icon, or a pill thumbnail typed image/png)',
 };
 
