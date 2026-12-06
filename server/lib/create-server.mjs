@@ -17,17 +17,16 @@
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
 // tells a probe what exists.
 
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { pipeline } from 'node:stream';
 import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
-import { securityHeaders, cspKindFor, cspFor } from './headers.mjs';
+import { CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
 import { createRefStore } from './gitref.mjs';
 import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
-import { parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
+import { isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
+import { createStatic } from './static.mjs';
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
 export function encodeHeaderValue(value) {
@@ -37,10 +36,15 @@ export function encodeHeaderValue(value) {
 /**
  * Build (but don't start) a server.
  *   root: the folder to serve. dev: dev-only features and guards. host: the address it will be bound to.
+ *   cspMode: 'enforce' (also unset or '') sends the Content-Security-Policy header; 'report-only' sends the same policy as
+ *     Content-Security-Policy-Report-Only instead (the emergency switch, CSP_MODE in the environment).
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
- * Throws if `dev` is set and `host` isn't a loopback address.
+ * Throws if `dev` is set and `host` isn't a loopback address, or if `cspMode` is not one of the valid values.
  */
-export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null }) {
+export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined }) {
+  const cspParsed = parseCspMode(cspModeOption);
+  if (!cspParsed.ok) throw new Error(cspParsed.usage);
+  const cspMode = cspParsed.mode;
   if (dev && !isLoopbackHost(host)) {
     throw new Error(
       `--dev refuses to bind to HOST=${JSON.stringify(host)}: dev mode has dev-only features and may only listen on a ` +
@@ -62,7 +66,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   });
 
   const baseHeaders = () => {
-    const h = { ...securityHeaders({ production: !dev }), 'Cache-Control': 'no-cache' };
+    const h = { ...securityHeaders({ production: !dev }), 'Cache-Control': CACHE_DEFAULT };
     if (dev) h['X-MP-Root'] = encodeHeaderValue(rootDisplay);
     return h;
   };
@@ -88,14 +92,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     return text(res, req, 503, 'Service unavailable', { 'Retry-After': '1' });
   }
 
-  function documentHeaders(pathname, mime, { isRefCopy = false } = {}) {
-    const headers = { 'Content-Type': mime };
-    if (mime.startsWith('text/html')) {
-      const csp = cspFor(cspKindFor(pathname, { isRefCopy }));
-      if (csp) headers['Content-Security-Policy'] = csp;
-    }
-    return headers;
-  }
+  const files = createStatic({ baseHeaders, csp: (pathname, mime) => cspHeaders(pathname, mime, { cspMode }) });
 
   function redirect(res, req, location, query) {
     const safeQuery = query && /^[\x21-\x7e]*$/.test(query) ? `?${query}` : '';
@@ -103,8 +100,6 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
 
   async function handle(req, res) {
-    const headOnly = req.method === 'HEAD';
-
     // 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered.
     if (dev && !hostHeaderAllowed(req.rawHeaders, server.address()?.port)) {
       return text(res, req, 403, 'Forbidden: the Host header must be localhost, 127.0.0.1 or [::1] with this server\'s port (--dev)');
@@ -156,20 +151,23 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     if (!r.ok) return notFound(res, req);
     if (r.redirect) return redirect(res, req, r.redirect, query);
 
-    const mime = mimeFor(r.file);
-    // The CSP kind follows the file that is served (its canonical, root-relative path), not how the request spelled it.
+    // The CSP kind and the Cache-Control rule follow the file that is served (its canonical, root-relative path) as well as
+    // the request's own path, never only how the request spelled it (static.mjs).
     const served = path.relative(realRootNow, r.file).split(path.sep).join('/');
-    res.writeHead(200, {
-      ...baseHeaders(),
-      ...documentHeaders(served, mime),
-      'Content-Length': r.size,
-      'Last-Modified': new Date(r.mtimeMs).toUTCString(),
-    });
-    if (headOnly) return res.end();
-    // pipeline, not pipe: when the client aborts, pipe leaves the file stream (and its handle) open; pipeline destroys both.
-    pipeline(fs.createReadStream(r.file), res, (err) => {
-      if (err && !res.destroyed) res.destroy();
-    });
+    try {
+      await files.serveFile(req, res, {
+        file: r.file,
+        size: r.size,
+        mtimeMs: r.mtimeMs,
+        requestPath: segments.join('/'),
+        servedPath: served,
+        mime: mimeFor(r.file),
+      });
+    } catch (err) {
+      // Raised before any header was sent: the file went away (404), or a file-system error outlived its retry (503).
+      if (res.headersSent) return res.destroy();
+      return isNotFoundError(err) ? notFound(res, req) : unavailable(res, req, err);
+    }
   }
 
   async function serveRef(req, res, segments, trailingSlash, query) {
@@ -190,7 +188,8 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     const body = mime.startsWith('text/html') ? rewriteCdnUrls(file) : file;
     res.writeHead(200, {
       ...baseHeaders(),
-      ...documentHeaders(target, mime, { isRefCopy: true }),
+      'Content-Type': mime,
+      ...cspHeaders(target, mime, { isRefCopy: true, cspMode }),
       'Content-Length': body.length,
     });
     res.end(req.method === 'HEAD' ? undefined : body);

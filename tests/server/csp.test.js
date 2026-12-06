@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
-import { request, startServer } from '../helpers/mpserver.js';
+import { request, runServer, startServer } from '../helpers/mpserver.js';
 import { CLASSIC_URL, classicUrl } from '../helpers/urls.js';
 
 const CLASSIC =
@@ -171,5 +171,127 @@ describe('a /__dev/ref/ copy has no CSP', () => {
       assert.equal(r.headers[CSP], undefined, p);
     }
     assert.equal((await request(srv, CLASSIC_URL)).headers[CSP], CLASSIC);
+  });
+});
+
+// CSP_MODE (v1.1.5 brief item 7): the emergency switch. Unset or empty or "enforce": the enforced header. "report-only": the
+// same policy string, per document kind, in Content-Security-Policy-Report-Only and no enforced header. Anything else
+// refuses to start. It applies in dev too, so it is testable here.
+const REPORT_ONLY = 'content-security-policy-report-only';
+describe('CSP_MODE', () => {
+  let base;
+  before(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cspmode-'));
+    fs.mkdirSync(path.join(base, 'js'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
+    fs.writeFileSync(path.join(base, 'js', 'next.html'), '<!doctype html><title>x</title>');
+    fs.writeFileSync(path.join(base, 'js', 'app.js'), 'let a;');
+  });
+  after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  for (const dev of [false, true]) {
+    const mode = dev ? 'dev' : 'production';
+    test(`report-only (${mode}): the same policy per document kind in the Report-Only header, no enforced header, no report-uri`, async () => {
+      const srv = await startServer({ dev, root: base, env: { CSP_MODE: 'report-only' } });
+      try {
+        for (const [p, policy] of [['/', CLASSIC], ['/index.html', CLASSIC], ['/js/next.html', NEWAPP]]) {
+          for (const method of ['GET', 'HEAD']) {
+            const r = await request(srv, p, { method });
+            assert.equal(r.status, 200, p);
+            assert.equal(r.headers[REPORT_ONLY], policy, `${p} ${method}`);
+            assert.equal(r.headers[CSP], undefined, `${p} ${method}: no enforced header`);
+          }
+        }
+        assert.doesNotMatch(NEWAPP, /report-uri|report-to/);
+        // a 304 keeps the header the browser will merge in; other files and errors still have none
+        const first = await request(srv, '/index.html');
+        const cond = await request(srv, '/index.html', { headers: { 'If-None-Match': first.headers.etag } });
+        assert.equal(cond.status, 304);
+        assert.equal(cond.headers[REPORT_ONLY], CLASSIC);
+        assert.equal(cond.headers[CSP], undefined);
+        for (const p of ['/js/app.js', '/nope']) {
+          const r = await request(srv, p);
+          assert.equal(r.headers[REPORT_ONLY], undefined, p);
+          assert.equal(r.headers[CSP], undefined, p);
+        }
+      } finally {
+        await srv.stop();
+      }
+    });
+
+    for (const value of ['enforce', '']) {
+      test(`CSP_MODE=${JSON.stringify(value)} (${mode}) is the enforced header, and exit 2 is not what happens`, async () => {
+        const srv = await startServer({ dev, root: base, env: { CSP_MODE: value } });
+        try {
+          const r = await request(srv, '/');
+          assert.equal(r.status, 200);
+          assert.equal(r.headers[CSP], CLASSIC);
+          assert.equal(r.headers[REPORT_ONLY], undefined);
+          assert.equal((await request(srv, '/js/next.html')).headers[CSP], NEWAPP);
+        } finally {
+          await srv.stop();
+        }
+      });
+    }
+  }
+
+  test('a /__dev/ref/ copy has no CSP in report-only mode either', async () => {
+    const srv = await startServer({ dev: true, env: { CSP_MODE: 'report-only' } });
+    try {
+      const ref = await request(srv, '/__dev/ref/live1.0/');
+      assert.equal(ref.status, 200);
+      assert.equal(ref.headers[REPORT_ONLY], undefined);
+      assert.equal(ref.headers[CSP], undefined);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('an inherited CSP_MODE of the parent never reaches a test server (childEnv strips it)', async () => {
+    const saved = process.env.CSP_MODE;
+    process.env.CSP_MODE = 'report-only';
+    let srv;
+    try {
+      srv = await startServer({ root: base });
+      const r = await request(srv, '/');
+      assert.equal(r.headers[CSP], CLASSIC);
+      assert.equal(r.headers[REPORT_ONLY], undefined);
+    } finally {
+      if (saved === undefined) delete process.env.CSP_MODE;
+      else process.env.CSP_MODE = saved;
+      await srv?.stop();
+    }
+  });
+
+  test('any other non-empty value refuses to start: exit 2, nothing listening, the valid values named', async () => {
+    for (const dev of [false, true]) {
+      for (const value of ['report', 'Report-Only', 'off', ' report-only', '0']) {
+        const r = await runServer({ args: [...(dev ? ['--dev'] : []), '--port', '0', '--root', base], env: { CSP_MODE: value } });
+        assert.equal(r.code, 2, JSON.stringify(value));
+        assert.equal(r.stdout, '', 'no start line');
+        assert.match(r.stderr, /^mp-server: invalid CSP_MODE /);
+        assert.match(r.stderr, /enforce/);
+        assert.match(r.stderr, /report-only/);
+      }
+    }
+  });
+
+  test('createMpServer: cspMode "report-only", "enforce", "" and undefined work; anything else throws, naming the valid values', async () => {
+    for (const cspMode of ['report-only', 'enforce', '', undefined]) {
+      const { server } = createMpServer({ root: base, dev: false, cspMode });
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const r = await request({ port: server.address().port }, '/');
+        const [present, absent] = cspMode === 'report-only' ? [REPORT_ONLY, CSP] : [CSP, REPORT_ONLY];
+        assert.equal(r.headers[present], CLASSIC, `cspMode ${JSON.stringify(cspMode)}`);
+        assert.equal(r.headers[absent], undefined);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+    for (const cspMode of ['nope', 'REPORT-ONLY', 'report-only ', 0, false]) {
+      assert.throws(() => createMpServer({ root: base, dev: false, cspMode }), /CSP_MODE.*enforce.*report-only/, String(cspMode));
+    }
   });
 });

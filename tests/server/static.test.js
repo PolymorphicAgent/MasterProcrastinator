@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
+import { MEMORY_FILE_LIMIT } from '../../server/lib/static.mjs';
 import { REPO_ROOT, rawRequest, request, startServer } from '../helpers/mpserver.js';
 import { CLASSIC_URL, classicUrl } from '../helpers/urls.js';
 
@@ -414,9 +415,10 @@ describe('a client that aborts a large file', () => {
     fs.mkdirSync(root);
     fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
     fs.mkdirSync(path.join(root, 'img'));
-    // Over the stream's 64 KB chunk, so the client aborts mid-file; under img/ because only allowlisted paths are served. 8 MiB + 1
-    // so that it stays on the streamed path when the in-memory limit is added (static.mjs's MEMORY_FILE_LIMIT, brief item 6).
-    fs.writeFileSync(path.join(root, 'img', 'big.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
+    // Over the stream's 64 KB chunk, so the client aborts mid-file; under img/ because only allowlisted paths are served.
+    // MEMORY_FILE_LIMIT + 1 bytes, so that a later change of the limit can't move it to the in-memory path (this test is about the
+    // streamed one).
+    fs.writeFileSync(path.join(root, 'img', 'big.bin'), Buffer.alloc(MEMORY_FILE_LIMIT + 1));
     // In-process (the handler's streams can't be seen from another process): watch the streams createReadStream returns.
     const streams = [];
     const realCreateReadStream = fs.createReadStream;
@@ -445,6 +447,111 @@ describe('a client that aborts a large file', () => {
       while (streams.some((st) => !st.closed) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
       assert.deepEqual(streams.map((st) => st.closed), [true, true, true, true, true], 'a file stream was left open after its client went away');
     } finally {
+      fs.createReadStream = realCreateReadStream;
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a client that aborts an in-memory file', () => {
+  test('the server keeps answering, opens no stream and leaves nothing behind', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-abort-mem-'));
+    const root = path.join(base, 'site');
+    fs.mkdirSync(path.join(root, 'img'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
+    // The biggest file that is kept in memory, so the response is many chunks of a socket buffer and the client leaves in the middle.
+    fs.writeFileSync(path.join(root, 'img', 'mem.bin'), Buffer.alloc(MEMORY_FILE_LIMIT, 1));
+    let opened = 0;
+    const realCreateReadStream = fs.createReadStream;
+    fs.createReadStream = (...args) => {
+      opened++;
+      return realCreateReadStream.apply(fs, args);
+    };
+    const { server } = createMpServer({ root, dev: false });
+    try {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+      for (let i = 0; i < 5; i++) {
+        await new Promise((resolve) => {
+          const req = http.get({ host: '127.0.0.1', port, path: '/img/mem.bin', agent: false }, (res) => {
+            res.once('data', () => {
+              req.destroy();
+              resolve();
+            });
+          });
+          req.on('error', () => {});
+        });
+      }
+      // the server still answers, the same bytes as before
+      const ok = await new Promise((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/', agent: false }, (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode));
+        }).on('error', reject);
+      });
+      assert.equal(ok, 200);
+      const whole = await new Promise((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/img/mem.bin', agent: false }, (res) => {
+          let n = 0;
+          res.on('data', (c) => (n += c.length));
+          res.on('end', () => resolve(n));
+        }).on('error', reject);
+      });
+      assert.equal(whole, MEMORY_FILE_LIMIT);
+      assert.equal(opened, 0, 'an in-memory file is never streamed from disk');
+    } finally {
+      fs.createReadStream = realCreateReadStream;
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a client that leaves before a streamed file is opened', () => {
+  test('the stream that opens afterwards is closed, nothing is piped, and the server keeps answering', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-abort-open-'));
+    const root = path.join(base, 'site');
+    fs.mkdirSync(path.join(root, 'img'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(root, 'img', 'big.bin'), Buffer.alloc(MEMORY_FILE_LIMIT + 1));
+    // A stream whose open() takes 300 ms, so the client can leave in between (the real open of a busy disk, in miniature).
+    const streams = [];
+    const realCreateReadStream = fs.createReadStream;
+    fs.createReadStream = (p, ...rest) => {
+      const slow = { open: (...a) => setTimeout(() => fs.open(...a), 300), close: fs.close, read: fs.read };
+      const stream = String(p).endsWith('big.bin') ? realCreateReadStream(p, { fs: slow }) : realCreateReadStream(p, ...rest);
+      if (String(p).endsWith('big.bin')) streams.push(stream);
+      return stream;
+    };
+    const errors = [];
+    const realConsoleError = console.error;
+    console.error = (...a) => errors.push(a.map(String).join(' '));
+    const { server } = createMpServer({ root, dev: false });
+    try {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+      const req = http.get({ host: '127.0.0.1', port, path: '/img/big.bin', agent: false });
+      req.on('error', () => {});
+      const deadline = Date.now() + 5000;
+      while (streams.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(streams.length, 1, 'the server asked for the stream');
+      req.destroy(); // gone before the stream has opened
+      const closeDeadline = Date.now() + 5000;
+      while (!streams[0].closed && Date.now() < closeDeadline) await new Promise((r) => setTimeout(r, 25));
+      assert.equal(streams[0].closed, true, 'the stream that opened for a client that had left was left open');
+      const ok = await new Promise((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/', agent: false }, (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode));
+        }).on('error', reject);
+      });
+      assert.equal(ok, 200);
+      assert.deepEqual(errors, [], 'a client that leaves is not an error');
+    } finally {
+      console.error = realConsoleError;
       fs.createReadStream = realCreateReadStream;
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));

@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
+import { MEMORY_FILE_LIMIT } from '../../server/lib/static.mjs';
 
 const WIN = process.platform === 'win32';
 
@@ -232,5 +233,176 @@ describe('file-system errors while resolving a path', () => {
       cold.server.closeAllConnections();
       await new Promise((resolve) => cold.server.close(resolve));
     }
+  });
+});
+
+// The cases that read a file's bytes (v1.1.5 brief item 6, static.mjs): fs.promises.readFile for a file kept in memory and
+// fs.createReadStream for a streamed one. Same rule: a not-found code is a 404 after one call, anything else is retried once
+// after 50 ms and then answered 503 with one log line that names the code and never the path. Every test gets a file of its
+// own, because a file that was read once is served from memory afterwards.
+describe('file-system errors while a file is read', () => {
+  let base;
+  let server;
+  let port;
+  let serial = 0;
+  const originalConsoleError = console.error;
+  const realReadFile = fs.promises.readFile;
+  const realCreateReadStream = fs.createReadStream;
+  let logged;
+  const fresh = (bytes) => {
+    const name = `rf-${++serial}.js`;
+    fs.writeFileSync(path.join(base, 'js', name), bytes);
+    return { name, url: `/js/${name}` };
+  };
+  before(async () => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fserr-read-'));
+    fs.mkdirSync(path.join(base, 'js'));
+    fs.mkdirSync(path.join(base, 'img'));
+    fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
+    ({ server } = createMpServer({ root: base, dev: false }));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = server.address().port;
+  });
+  after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  afterEach(() => {
+    fs.promises.readFile = realReadFile;
+    fs.createReadStream = realCreateReadStream;
+    console.error = originalConsoleError;
+  });
+  const capture = () => {
+    logged = [];
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+  };
+  const patchReadFile = (name, fail) => {
+    const calls = [];
+    fs.promises.readFile = async (p, ...rest) => {
+      if (!String(p).endsWith(name)) return realReadFile(p, ...rest);
+      calls.push(p);
+      const err = fail(calls.length);
+      if (err) throw err;
+      return realReadFile(p, ...rest);
+    };
+    return calls;
+  };
+  /**
+   * createReadStream whose stream really fails to open when fail(n) gives an error: it is made with an `fs` whose open()
+   * reports that error, so it emits 'error' and never 'open', as a stream does when the operating system refuses the open.
+   */
+  const patchStream = (name, fail) => {
+    const calls = [];
+    fs.createReadStream = (p, ...rest) => {
+      if (!String(p).endsWith(name)) return realCreateReadStream(p, ...rest);
+      const err = fail(calls.length + 1);
+      const stream = err
+        ? realCreateReadStream(p, { fs: { open: (_p, _flags, _mode, cb) => process.nextTick(cb, err), close: (_fd, cb) => process.nextTick(cb), read: fs.read } })
+        : realCreateReadStream(p, ...rest);
+      calls.push(stream);
+      return stream;
+    };
+    return calls;
+  };
+  const big = () => {
+    const name = `big-${++serial}.bin`;
+    fs.writeFileSync(path.join(base, 'img', name), Buffer.alloc(MEMORY_FILE_LIMIT + 1, 5));
+    return { name, url: `/img/${name}` };
+  };
+
+  test('EBUSY once on readFile is retried: 200 with the bytes, two calls, nothing logged', async () => {
+    capture();
+    const f = fresh('let a = 1;');
+    const calls = patchReadFile(f.name, (n) => (n === 1 ? errorWith('EBUSY') : null));
+    const r = await get(port, f.url);
+    assert.equal(r.status, 200);
+    assert.equal(r.text, 'let a = 1;');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(logged, []);
+  });
+
+  for (const code of ['EBUSY', 'EPERM', 'EMFILE', 'EIO']) {
+    test(`${code} on every readFile call is 503 with Retry-After: 1 and one log line that names the code and not the path`, async () => {
+      capture();
+      const f = fresh('let a = 1;');
+      const calls = patchReadFile(f.name, () => errorWith(code));
+      const r = await get(port, f.url);
+      assert.equal(r.status, 503);
+      assert.equal(r.text, 'Service unavailable\n');
+      assert.equal(r.headers['retry-after'], '1');
+      assert.equal(r.headers['cache-control'], 'no-cache');
+      assert.equal(r.headers.etag, undefined, 'a 503 is no file response');
+      assert.equal(calls.length, 2, 'one call and one retry');
+      assert.deepEqual(logged, [`mp-server: file read failed (${code})`]);
+      assert.doesNotMatch(JSON.stringify([r, logged]), /secret-folder|rf-\d/, 'the path is never echoed');
+      // nothing was kept: the next request, with fs healthy again, reads and serves the file
+      fs.promises.readFile = realReadFile;
+      assert.equal((await get(port, f.url)).status, 200);
+    });
+  }
+
+  test('ENOENT, ENOTDIR, ENAMETOOLONG, ELOOP and EINVAL on readFile are a 404 after one call: no retry, nothing logged', async () => {
+    for (const code of ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'ELOOP', 'EINVAL']) {
+      capture();
+      const f = fresh('let a = 1;');
+      const calls = patchReadFile(f.name, () => errorWith(code));
+      const r = await get(port, f.url);
+      assert.equal(r.status, 404, code);
+      assert.equal(r.text, 'Not found\n');
+      assert.equal(r.headers['cache-control'], 'no-cache');
+      assert.equal(calls.length, 1, code);
+      assert.deepEqual(logged, [], code);
+    }
+  });
+
+  test('HEAD of an in-memory file whose read fails is a 503 without a body', async () => {
+    capture();
+    const f = fresh('let a = 1;');
+    patchReadFile(f.name, () => errorWith('EBUSY'));
+    const r = await get(port, f.url, 'HEAD');
+    assert.equal(r.status, 503);
+    assert.equal(r.text, '');
+  });
+
+  test('a streamed file whose open fails once is retried: 200 with every byte, two streams, nothing logged', async () => {
+    capture();
+    const f = big();
+    const calls = patchStream(f.name, (n) => (n === 1 ? errorWith('EBUSY') : null));
+    const r = await get(port, f.url);
+    assert.equal(r.status, 200);
+    assert.equal(r.text.length, MEMORY_FILE_LIMIT + 1);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].destroyed, 'the failed stream is destroyed');
+    assert.deepEqual(logged, []);
+  });
+
+  for (const code of ['EBUSY', 'EPERM']) {
+    test(`a streamed file whose open fails twice (${code}) is 503 with Retry-After: 1 and one log line that names the code`, async () => {
+      capture();
+      const f = big();
+      const calls = patchStream(f.name, () => errorWith(code));
+      const r = await get(port, f.url);
+      assert.equal(r.status, 503);
+      assert.equal(r.text, 'Service unavailable\n');
+      assert.equal(r.headers['retry-after'], '1');
+      assert.equal(r.headers['cache-control'], 'no-cache');
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every((s) => s.destroyed), 'both streams are closed');
+      assert.deepEqual(logged, [`mp-server: file read failed (${code})`]);
+      assert.doesNotMatch(JSON.stringify([r, logged]), /secret-folder|big-\d/);
+      fs.createReadStream = realCreateReadStream;
+      assert.equal((await get(port, f.url, 'HEAD')).status, 200);
+    });
+  }
+
+  test('a streamed file that is gone when it is opened is a 404 after one try', async () => {
+    capture();
+    const f = big();
+    const calls = patchStream(f.name, () => errorWith('ENOENT'));
+    const r = await get(port, f.url);
+    assert.equal(r.status, 404);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(logged, []);
   });
 });

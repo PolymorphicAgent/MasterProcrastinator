@@ -5,7 +5,8 @@
 //
 // It serves the folder that contains its own server/ directory (the checkout it runs from), or --root DIR, and prints
 // its absolute root and port when it starts. --port 0 picks a free port. HOST and PORT environment variables are the
-// defaults for --host and --port.
+// defaults for --host and --port. CSP_MODE=report-only (default and "enforce": the enforced policy) is the emergency
+// switch that sends the Content-Security-Policy as Report-Only; any other non-empty value refuses to start (exit 2).
 //
 // --dev turns on the dev-only features (the X-MP-Root header, tests/harness/, /__dev/ref/<name>/) and the dev guards:
 // it refuses to start unless HOST is a loopback address, and it answers only requests whose Host header is localhost,
@@ -16,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isLoopbackAddress } from './lib/devguard.mjs';
 import { createMpServer } from './lib/create-server.mjs';
+import { parseCspMode } from './lib/headers.mjs';
 
 const USAGE = 'usage: node server/mp-server.mjs [--dev] [--port N] [--host ADDR] [--root DIR]';
 
@@ -43,6 +45,9 @@ function parseArgs(argv, env) {
   const port = Number(opts.port);
   if (!/^\d+$/.test(String(opts.port)) || port > 65535) fail(`invalid port ${JSON.stringify(opts.port)}\n${USAGE}`);
   opts.port = port;
+  const csp = parseCspMode(env.CSP_MODE);
+  if (!csp.ok) fail(`${csp.usage}\n${USAGE}`);
+  opts.cspMode = csp.mode;
   return opts;
 }
 
@@ -53,7 +58,7 @@ if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail(`root is not 
 
 let mp;
 try {
-  mp = createMpServer({ root, dev: opts.dev, host: opts.host });
+  mp = createMpServer({ root, dev: opts.dev, host: opts.host, cspMode: opts.cspMode });
 } catch (err) {
   fail(err.message);
 }

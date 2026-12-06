@@ -17,12 +17,16 @@ import { fileURLToPath } from 'node:url';
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SERVER_SCRIPT = path.join(REPO_ROOT, 'server', 'mp-server.mjs');
 
-/** Environment for a child server: HOST and PORT from the parent never leak in. Exported for tests that spawn mp-server themselves. */
+/**
+ * Environment for a child server: HOST, PORT and CSP_MODE from the parent never leak in (a value in an agent's shell can't
+ * change the CSP tests). Exported for tests that spawn mp-server themselves.
+ */
 export function childEnv(extra) {
   const env = { ...process.env, ...extra };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   if (!('HOST' in (extra ?? {}))) delete env.HOST;
   if (!('PORT' in (extra ?? {}))) delete env.PORT;
+  if (!('CSP_MODE' in (extra ?? {}))) delete env.CSP_MODE;
   return env;
 }
 
