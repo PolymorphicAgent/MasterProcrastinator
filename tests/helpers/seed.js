@@ -20,6 +20,8 @@ import { SEED_URL } from './urls.js';
 const DB_NAME = 'masterProcrastinator';
 const DB_VERSION = 1;
 const STORE = 'files';
+const READ_ATTEMPTS = 3; // readFiles: attempts on a NotReadableError
+const READ_RETRY_MS = 100; // readFiles: pause between attempts
 
 /** Turn a file spec into { id, name, type, base64 }. */
 function encodeFile(f) {
@@ -97,30 +99,54 @@ export async function readLocal(page, keys) {
   }, keys ?? null);
 }
 
-/** Every record of the `files` store as [{ id, name, type, size, base64 }], sorted by id. */
+/**
+ * Every record of the `files` store as [{ id, name, type, size, base64 }], sorted by id.
+ *
+ * Reading a blob can fail once with a `NotReadableError` (seen when two suites ran at once: most likely a short lock on
+ * the fresh blob file; classic is not involved). On that error the whole store is read again in a new transaction, at most
+ * READ_ATTEMPTS times, READ_RETRY_MS apart. If every attempt fails it throws, and the message says so. Any other error is
+ * thrown at once.
+ */
 export async function readFiles(page) {
-  return page.evaluate(async ({ name, version, store }) => {
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open(name, version);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: 'id' });
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    const records = await new Promise((resolve, reject) => {
-      const r = db.transaction(store).objectStore(store).getAll();
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-    db.close();
-    const out = [];
-    for (const rec of records) {
-      const buf = rec.blob ? new Uint8Array(await rec.blob.arrayBuffer()) : new Uint8Array();
-      let bin = '';
-      for (const b of buf) bin += String.fromCharCode(b);
-      out.push({ id: rec.id, name: rec.name, type: rec.type, size: buf.length, base64: btoa(bin) });
+  return page.evaluate(async ({ name, version, store, attempts, delayMs }) => {
+    const readStore = async () => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open(name, version);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: 'id' });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      let records;
+      try {
+        records = await new Promise((resolve, reject) => {
+          const r = db.transaction(store).objectStore(store).getAll();
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error);
+        });
+      } finally {
+        db.close();
+      }
+      const out = [];
+      for (const rec of records) {
+        const buf = rec.blob ? new Uint8Array(await rec.blob.arrayBuffer()) : new Uint8Array();
+        let bin = '';
+        for (const b of buf) bin += String.fromCharCode(b);
+        out.push({ id: rec.id, name: rec.name, type: rec.type, size: buf.length, base64: btoa(bin) });
+      }
+      return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    };
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await readStore();
+      } catch (e) {
+        if (!e || e.name !== 'NotReadableError') throw e;
+        if (attempt >= attempts) {
+          throw new Error(`readFiles: reading the files store failed with NotReadableError in all ${attempts} attempts (last: ${e.message})`);
+        }
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
     }
-    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  }, { name: DB_NAME, version: DB_VERSION, store: STORE });
+  }, { name: DB_NAME, version: DB_VERSION, store: STORE, attempts: READ_ATTEMPTS, delayMs: READ_RETRY_MS });
 }

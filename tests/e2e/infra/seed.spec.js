@@ -54,3 +54,55 @@ test('classic boots on seeded storage and shows the seeded task', async ({ page 
   await page.goto(CLASSIC_URL);
   await expect(page.locator('#todoList')).toContainText('A seeded task');
 });
+
+// readFiles retries a blob read that fails with a NotReadableError (v1.1.1, item 13): the whole store again in a new
+// transaction, 3 attempts at most, 100 ms apart. Any other error is thrown at once.
+// `Blob.prototype.arrayBuffer` is made to reject from an init script, so the first `seed` navigation already has it.
+// `window.__injected` counts the rejections the page made, `window.__reads` every call, so a test proves the failure
+// really happened and that readFiles went back for more.
+async function failBlobReads(page, { times, error }) {
+  await page.addInitScript(({ times, error }) => {
+    const original = Blob.prototype.arrayBuffer;
+    window.__injected = 0;
+    window.__reads = 0;
+    Blob.prototype.arrayBuffer = function () {
+      window.__reads++;
+      if (window.__injected < times) {
+        window.__injected++;
+        const e = error === 'NotReadableError' ? new DOMException('injected read failure', 'NotReadableError') : new TypeError('injected other failure');
+        return Promise.reject(e);
+      }
+      return original.call(this);
+    };
+  }, { times, error });
+}
+
+const TWO_FILES = [
+  { id: 'f_1', name: 'one.txt', type: 'text/plain', text: 'one' },
+  { id: 'f_2', name: 'two.txt', type: 'text/plain', text: 'two' },
+];
+
+test('readFiles retries once after a NotReadableError and returns the whole store', async ({ page }) => {
+  await failBlobReads(page, { times: 1, error: 'NotReadableError' });
+  await seed(page, { files: TWO_FILES });
+  const files = await readFiles(page);
+  expect(files.map((f) => [f.id, Buffer.from(f.base64, 'base64').toString('utf8')])).toEqual([['f_1', 'one'], ['f_2', 'two']]);
+  expect(await page.evaluate(() => window.__injected)).toBe(1); // the failure happened
+  expect(await page.evaluate(() => window.__reads)).toBe(3); // 1 failed read, then the store again: 2 reads
+});
+
+test('readFiles gives up after 3 NotReadableErrors 100 ms apart, and says so', async ({ page }) => {
+  await failBlobReads(page, { times: 1e9, error: 'NotReadableError' });
+  await seed(page, { files: [TWO_FILES[0]] });
+  const started = Date.now();
+  await expect(readFiles(page)).rejects.toThrow(/failed with NotReadableError in all 3 attempts/);
+  expect(Date.now() - started).toBeGreaterThanOrEqual(190); // two pauses of 100 ms
+  expect(await page.evaluate(() => window.__injected)).toBe(3); // one read per attempt, not more
+});
+
+test('readFiles throws any other error at once', async ({ page }) => {
+  await failBlobReads(page, { times: 1e9, error: 'TypeError' });
+  await seed(page, { files: [TWO_FILES[0]] });
+  await expect(readFiles(page)).rejects.toThrow(/injected other failure/);
+  expect(await page.evaluate(() => window.__injected)).toBe(1); // no retry
+});

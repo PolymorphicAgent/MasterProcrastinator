@@ -160,6 +160,11 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
 - `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
   `[{ id, name, type, size, base64 }]` sorted by id. Both need the page on the app's origin (after `seed` or `goto`).
+- `readFiles` retries a blob read that fails with a `NotReadableError` (v1.1.1; it happened once when two suites ran at
+  once, most likely a short lock on a fresh blob file; classic was not involved). It reads the whole store again in a new
+  transaction, at most 3 attempts, 100 ms apart. If all 3 fail it throws an error that says so ("failed with
+  NotReadableError in all 3 attempts"); any other error is thrown at once. `tests/e2e/infra/seed.spec.js` covers all three
+  cases by making `Blob.prototype.arrayBuffer` reject from an init script.
 - A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
 - Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
 
