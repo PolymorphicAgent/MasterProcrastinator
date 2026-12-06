@@ -15,7 +15,17 @@ import { classicVersion } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
 import { press } from './mobile-click.js';
 
-guard(); // no allowance: without WebGL classic's console stays clean, three.js's own WebGL log included
+// The probe-succeeds-and-the-renderer-fails test is the one place where three.js logs its own error for a failed context;
+// that allowance is for that test alone. Everywhere else classic's console stays clean, three.js's own WebGL log included.
+const RENDERER_FAILS = 'B5: when the probe succeeds and the renderer then fails, classic carries on without the background';
+guard({
+  allow: (testInfo) => (testInfo.title === RENDERER_FAILS
+    ? [{
+        match: /THREE\.WebGLRenderer: Error creating WebGL context/,
+        reason: 'B5: the test makes every WebGL context after the probe fail on purpose, and three.js logs its own error before globals.js catches it',
+      }]
+    : []),
+});
 
 test('B5: without WebGL the page loads without a single page error', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'nowebgl', 'only meaningful without WebGL');
@@ -67,6 +77,73 @@ for (const particles of ['1', '0']) {
     });
   });
 }
+
+// A first visit has no storage at all: classic writes its defaults and the version, and a load without WebGL writes the
+// same. This is the set main writes (checked against /__dev/ref/live1.0/ with and without WebGL); there is no
+// hw.particlesCount because nothing stored it.
+test('B5: a first visit stores exactly the default keys and values', { tag: '@nowebgl' }, async ({ page }) => {
+  await page.goto(CLASSIC_URL); // a fresh context: no seed, no storage
+  await expect(page.locator('#newItemBtn')).toBeVisible();
+  await settle(page, 500); // onPageLoad (on load) and the rest of start-up have run
+
+  expect(await readLocal(page)).toEqual({
+    noFirstVisit: 'true',
+    lastLoadedVersion: JSON.stringify(classicVersion()),
+    'hw.tasks': '[]',
+    'hw.sort': 'manual',
+    'hw.autosaveAttachments': '1',
+    'hw.particles': '1',
+  });
+});
+
+// The probe is the first WebGL getContext call on any canvas; here it gets a stub that satisfies webglAvailable(), and
+// every later WebGL call (three.js asking for its renderer's context) gets null, so `new THREE.WebGLRenderer` throws.
+// 2D contexts are untouched. globals.js catches that, warns, and leaves renderer null.
+test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
+  await page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    let webglCalls = 0;
+    window.__webglCalls = () => webglCalls;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      if (!/^(experimental-)?webgl2?$/.test(type)) return real.call(this, type, ...rest);
+      webglCalls += 1;
+      return webglCalls === 1 ? { getExtension: () => null } : null;
+    };
+  });
+  const version = JSON.stringify(classicVersion());
+  await seed(page, {
+    local: {
+      noFirstVisit: 'true',
+      lastLoadedVersion: version,
+      'hw.tasks': JSON.stringify([TASK]),
+      'hw.sort': 'title',
+      'hw.autosaveAttachments': '0',
+      'hw.particles': '1',
+      'hw.particlesCount': '1234',
+    },
+  });
+  await page.goto(CLASSIC_URL);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(1); // classic carries on: the seeded task renders
+  await expect(page.locator('#particleCount')).toHaveValue('1234'); // the particle settings show what is stored
+  await expect(page.locator('#particlesToggle')).toBeChecked();
+  await settle(page, 500);
+
+  expect(await page.evaluate(() => window.__webglCalls())).toBeGreaterThan(1); // three.js did ask, after the probe
+  expect(await page.evaluate(() => renderer === null)).toBe(true); // and the renderer failed
+  expect(await page.evaluate(() => typeof particles !== 'undefined' && !!particles)).toBe(false);
+  expect(errors).toEqual([]);
+  expect(await readLocal(page)).toEqual({
+    noFirstVisit: 'true',
+    lastLoadedVersion: version,
+    'hw.tasks': JSON.stringify([TASK]),
+    'hw.sort': 'title',
+    'hw.autosaveAttachments': '0',
+    'hw.particles': '1',
+    'hw.particlesCount': '1234',
+  });
+});
 
 test('B5: without WebGL the particle controls are settings: shown, stored, and there is no background', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'nowebgl', 'only meaningful without WebGL');
