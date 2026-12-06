@@ -6,13 +6,19 @@
 //   const raw = await rawRequest(srv, 'OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n');   // raw bytes: { raw, status, closed }
 //   await srv.stop();
 //
+// Options: `script` runs another mp-server.mjs (a copy of server/, an older commit's); `srv.stderr()` is what the child
+// wrote on stderr; `request(srv, path, { method, body })` sends a body. `copyServer(dest)` makes a production-shaped folder:
+// server/ and the files of the allowlist (listSiteFiles), nothing else.
+//
 // `request` sends the path exactly as given (no normalising), so traversal and encoding cases reach the server raw.
 
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listSiteFiles } from '../../server/lib/allowlist.mjs';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SERVER_SCRIPT = path.join(REPO_ROOT, 'server', 'mp-server.mjs');
@@ -31,17 +37,17 @@ export function childEnv(extra) {
 }
 
 /** Run mp-server to completion (for failures at start-up). Resolves { code, stdout, stderr }. */
-export function runServer({ args = [], env } = {}) {
+export function runServer({ args = [], env, script = SERVER_SCRIPT, timeout = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SERVER_SCRIPT, ...args], { env: childEnv(env), windowsHide: true });
+    const child = spawn(process.execPath, [script, ...args], { env: childEnv(env), windowsHide: true });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error(`mp-server did not exit within 10 s\nstdout: ${stdout}\nstderr: ${stderr}`));
-    }, 10_000);
+      reject(new Error(`mp-server did not exit within ${timeout / 1000} s\nstdout: ${stdout}\nstderr: ${stderr}`));
+    }, timeout);
     child.on('exit', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
@@ -50,8 +56,8 @@ export function runServer({ args = [], env } = {}) {
 }
 
 /** Start mp-server and wait until it has printed its root and port. */
-export function startServer({ dev = false, root, args = [], env, port = 0 } = {}) {
-  const argv = [SERVER_SCRIPT, ...(dev ? ['--dev'] : []), '--port', String(port), ...(root ? ['--root', root] : []), ...args];
+export function startServer({ dev = false, root, args = [], env, port = 0, script = SERVER_SCRIPT } = {}) {
+  const argv = [script, ...(dev ? ['--dev'] : []), '--port', String(port), ...(root ? ['--root', root] : []), ...args];
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, argv, { env: childEnv(env), windowsHide: true });
     let stdout = '';
@@ -80,6 +86,7 @@ export function startServer({ dev = false, root, args = [], env, port = 0 } = {}
         port: Number(portMatch[1]),
         url: `http://127.0.0.1:${portMatch[1]}`,
         output: () => stdout,
+        stderr: () => stderr,
         stop: () =>
           new Promise((done) => {
             if (child.exitCode !== null) return done();
@@ -94,7 +101,7 @@ export function startServer({ dev = false, root, args = [], env, port = 0 } = {}
 }
 
 /** One request to a started server. `headers` can override Host. Resolves { status, headers, body, text }. */
-export function request(server, rawPath, { method = 'GET', headers = {} } = {}) {
+export function request(server, rawPath, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: '127.0.0.1', port: server.port, path: rawPath, method, headers, agent: false },
@@ -108,8 +115,35 @@ export function request(server, rawPath, { method = 'GET', headers = {} } = {}) 
       },
     );
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
+}
+
+/**
+ * A production-shaped copy of the server in `dest` (created if needed): server/ (every file under it, as it is) and the
+ * files of the allowlist (listSiteFiles), nothing else (no package.json, node_modules/ or tests/), as v1.1.6's image has it.
+ * Returns the path of the copy's mp-server.mjs, for the `script` option of startServer and runServer. `extra` adds files:
+ * { 'server/routes/reminders.mjs': 'source text' } (root-relative path to text).
+ */
+export function copyServer(dest, { extra = {} } = {}) {
+  const copy = (rel) => {
+    fs.mkdirSync(path.dirname(path.join(dest, rel)), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, rel), path.join(dest, rel));
+  };
+  const walk = (rel) => {
+    for (const e of fs.readdirSync(path.join(REPO_ROOT, rel), { withFileTypes: true })) {
+      const child = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(child);
+      else if (e.isFile()) copy(child);
+    }
+  };
+  walk('server');
+  for (const rel of listSiteFiles(REPO_ROOT)) copy(rel);
+  for (const [rel, text] of Object.entries(extra)) {
+    fs.mkdirSync(path.dirname(path.join(dest, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dest, rel), text);
+  }
+  return path.join(dest, 'server', 'mp-server.mjs');
 }
 
 /**

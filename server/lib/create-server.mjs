@@ -6,7 +6,7 @@
 //   2. Split the query at the first literal "?" and decode the path into clean segments (400 if it can't be decoded,
 //      404 for the segment refusals of paths.mjs).
 //   3. --dev only: /__dev/fault.
-//   4. The optional module (/api/reminders...), any method.
+//   4. The optional module (/api/reminders...), any method, only while its state is 'on' (else 404).
 //   5. The method check: anything but GET and HEAD is 405 with Allow.
 //   6. /api/health.
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
@@ -16,17 +16,26 @@
 //
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
 // tells a probe what exists.
+//
+// Logging (brief item 12): no access log. The only lines this file prints are errors, "mp-server: " + a fixed message +
+// at most the error's code or name (log.mjs), never a message, a URL, a header or an address; a client that left prints
+// nothing.
 
 import http from 'node:http';
 import path from 'node:path';
 import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
-import { CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
+import { CACHE_API, CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
+import { errorLabel, isClientGone } from './log.mjs';
+import { readState } from './modules.mjs';
 import { createRefStore } from './gitref.mjs';
 import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
 import { isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
 import { createStatic } from './static.mjs';
+
+/** The server's timeouts (as Folio's), in milliseconds. Node looks at them only every connectionsCheckingInterval. */
+export const TIMEOUTS = Object.freeze({ requestTimeout: 15_000, headersTimeout: 10_000, keepAliveTimeout: 5_000, connectionsCheckingInterval: 1_000 });
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
 export function encodeHeaderValue(value) {
@@ -38,10 +47,13 @@ export function encodeHeaderValue(value) {
  *   root: the folder to serve. dev: dev-only features and guards. host: the address it will be bound to.
  *   cspMode: 'enforce' (also unset or '') sends the Content-Security-Policy header; 'report-only' sends the same policy as
  *     Content-Security-Policy-Report-Only instead (the emergency switch, CSP_MODE in the environment).
+ *   reminders: the optional module as mounted (modules.mjs): { state, handler, close }, { state: 'misconfigured' } when it
+ *     failed to load, or null/undefined for none. Its routes (/api/reminders...) reach handler(req, res) only while its state
+ *     is 'on'; /api/health reports the state. Closing it is the caller's business (lifecycle.mjs).
  *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
  * Throws if `dev` is set and `host` isn't a loopback address, or if `cspMode` is not one of the valid values.
  */
-export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined }) {
+export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null, cspMode: cspModeOption = undefined, reminders = null }) {
   const cspParsed = parseCspMode(cspModeOption);
   if (!cspParsed.ok) throw new Error(cspParsed.usage);
   const cspMode = cspParsed.mode;
@@ -57,9 +69,12 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   let realRoot = null;
   const getRealRoot = async () => (realRoot ??= await realpathOrNull(rootDisplay));
 
-  const server = http.createServer((req, res) => {
+  // Every response under /api/ that the server itself sends carries CACHE_API (brief item 10).
+  const apiResponses = new WeakSet();
+
+  const server = http.createServer({ ...TIMEOUTS }, (req, res) => {
     handle(req, res).catch((err) => {
-      console.error('mp-server: unexpected error:', err);
+      if (!isClientGone(err, res)) console.error(`mp-server: unexpected error (${errorLabel(err)})`);
       if (!res.headersSent) respond(res, 500, {}, 'Internal server error\n', req.method === 'HEAD');
       else res.destroy();
     });
@@ -75,6 +90,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     const payload = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
     res.writeHead(status, {
       ...baseHeaders(),
+      ...(apiResponses.has(res) ? { 'Cache-Control': CACHE_API } : {}),
       'Content-Type': 'text/plain; charset=utf-8',
       ...headers,
       'Content-Length': payload.length,
@@ -87,7 +103,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
   /** A file-system error that outlived its retry (paths.mjs's withFsRetry): 503, and one line that names the code, never the path. */
   function unavailable(res, req, err) {
-    console.error(`mp-server: file read failed (${err?.code ?? err?.name ?? 'unknown'})`);
+    console.error(`mp-server: file read failed (${errorLabel(err)})`);
     if (res.headersSent) return res.destroy();
     return text(res, req, 503, 'Service unavailable', { 'Retry-After': '1' });
   }
@@ -111,14 +127,29 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     if (!parsed.ok) return parsed.status === 400 ? text(res, req, 400, 'Bad request') : notFound(res, req);
     const { segments, trailingSlash } = parsed;
 
-    // 3. /__dev/fault and 4. the optional module: added by later parts of v1.1.5, before the method check.
+    // Everything the server itself sends under /api/ is no-store (the module's own writeHead may still override it).
+    if (segments[0] === 'api') apiResponses.add(res);
+
+    // 3. /__dev/fault: added by a later part of v1.1.5, before the method check.
+
+    // 4. The optional module: any method, matched on the clean segments (case-sensitive; step 2's refusals came first). The
+    // handler gets req unchanged (the raw req.url, query included) and handles its own methods, bodies and errors. It is
+    // reached only while its state is 'on', read now; in any other state its routes are 404 for every method.
+    if (segments[0] === 'api' && segments[1] === 'reminders') {
+      if (readState(reminders) !== 'on' || typeof reminders.handler !== 'function') return notFound(res, req);
+      return callModule(req, res, reminders.handler);
+    }
 
     // 5. Only GET and HEAD.
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return text(res, req, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
     }
 
-    // 6. /api/health: a later part of v1.1.5.
+    // 6. /api/health: GET and HEAD only (the method check above), exactly this path (no trailing slash, case-sensitive).
+    if (segments.length === 2 && segments[0] === 'api' && segments[1] === 'health') {
+      if (trailingSlash) return notFound(res, req);
+      return health(req, res);
+    }
 
     // 7. Dev-only routes. In production /__dev/ is no route: it falls through to step 9 and is 404 there, like any path
     // the allowlist doesn't list. The match is case-insensitive (v1.1.0), after decoding.
@@ -167,6 +198,31 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       // Raised before any header was sent: the file went away (404), or a file-system error outlived its retry (503).
       if (res.headersSent) return res.destroy();
       return isNotFoundError(err) ? notFound(res, req) : unavailable(res, req, err);
+    }
+  }
+
+  /** /api/health: the bytes of {"ok":true,"reminders":"<state>"}, nothing else. v1.1.6's check-host fails on "misconfigured". */
+  function health(req, res) {
+    const body = JSON.stringify({ ok: true, reminders: readState(reminders) });
+    respond(res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, body, req.method === 'HEAD');
+  }
+
+  /**
+   * Hand a request to the optional module. The base headers are set on `res` first (the security headers, no-store and, in
+   * dev, X-MP-Root), so the module's own writeHead merges with them and may override Cache-Control. The handler may return a
+   * promise. If it throws before it sent headers the answer is 500, after that the connection is destroyed; either way one
+   * line, unless the client was the one that left.
+   */
+  async function callModule(req, res, handler) {
+    for (const [name, value] of Object.entries({ ...baseHeaders(), 'Cache-Control': CACHE_API })) res.setHeader(name, value);
+    try {
+      await handler(req, res);
+    } catch (err) {
+      if (!isClientGone(err, res)) console.error(`mp-server: reminders handler failed (${errorLabel(err, 'Error')})`);
+      if (res.headersSent) return res.destroy();
+      // Whatever the module set before it failed must not leak into the 500 (its Content-Length, its cookies).
+      for (const name of res.getHeaderNames()) res.removeHeader(name);
+      respond(res, 500, {}, 'Internal server error\n', req.method === 'HEAD');
     }
   }
 
