@@ -1,8 +1,10 @@
 // The @smoke subset (v1.1.1): what must hold in every engine, so it runs in firefox and webkit (which run only @smoke) as well
 // as in the Chromium projects. It replaces CP-1's manual Safari and Firefox list:
 //   - classic loads under the CSP with no violation and no console or page error (the guard, in every test here);
-//   - Settings and the item dialog open, and close with Esc and with their buttons; the item dialog's Cancel and Save are submit
-//     buttons of a `<form method="dialog">`, which the policy's `form-action 'none'` must not block;
+//   - Settings and the item dialog open, and close with Esc and with their buttons (classic's Cancel closes through its own
+//     handler: `preventDefault()`, then `close()`, and its X buttons are `type="button"`); a real `<form method="dialog">`
+//     submit button, built on classic's page, closes its dialog with its value, which the policy's `form-action 'none'`
+//     must not block (the one test here that exercises that directive);
 //   - a task added through the dialog survives a reload;
 //   - an image attachment's thumbnail shows (a blob: URL under `img-src`);
 //   - the vendored fonts load.
@@ -59,7 +61,7 @@ test('the item dialog opens, and closes with Esc, with its X and with Cancel', S
   for (const close of [
     () => page.keyboard.press('Escape'),
     () => press(page, '#closeDialogBtn'),
-    () => press(page, '#cancelItemBtn'), // a submit button of <form method="dialog">
+    () => press(page, '#cancelItemBtn'), // closes through its click handler (preventDefault, then close()), not by submitting the form
   ]) {
     await press(page, '#newItemBtn');
     await expect(dialog).toHaveJSProperty('open', true);
@@ -68,6 +70,33 @@ test('the item dialog opens, and closes with Esc, with its X and with Cancel', S
     await expect(dialog).toHaveJSProperty('open', false);
   }
   await expect(page.locator('.todo-item')).toHaveCount(0); // nothing was saved by closing
+});
+
+// Classic's own buttons never submit a dialog form (Cancel's handler prevents it, the X buttons are type="button", and Save's
+// submit is handled by the page's own submit listener), so this builds the real thing with DOM calls: a modal <dialog> with a
+// <form method="dialog"> whose submit button has a value. Clicking it must close the dialog with that returnValue, and the
+// guard (every test here) fails the test if `form-action 'none'` reports a violation in any engine.
+test('a form method="dialog" submit button closes its dialog with its value under form-action none', SMOKE, async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    dialog.id = 'smokeFormDialog';
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const button = document.createElement('button');
+    button.id = 'smokeFormDialogBtn';
+    button.value = 'x';
+    button.textContent = 'OK';
+    form.append(button);
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  const dialog = page.locator('#smokeFormDialog');
+  await expect(dialog).toHaveJSProperty('open', true);
+  await press(page, '#smokeFormDialogBtn');
+  await expect(dialog).toHaveJSProperty('open', false);
+  await expect(dialog).toHaveJSProperty('returnValue', 'x');
 });
 
 test('a task added through the dialog is still there after a reload', SMOKE, async ({ page }) => {
