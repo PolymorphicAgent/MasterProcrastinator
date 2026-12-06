@@ -525,7 +525,10 @@ function setupDragAndDrop(listEl, completedFlag) {
     listEl.addEventListener(evt, (e) => {
       e.preventDefault();
       const dragging = document.querySelector('.todo-item.dragging');
-      if (!dragging) return;
+      // Drag is off while the filter is non-empty and in the active list while it is sorted (B22): a dispatched event moves
+      // nothing. (A card that is already being dragged when this turns on is cancelled by the filter or sort change itself,
+      // cancelDrag in app.js.)
+      if (!dragging || !dragAllowed(completedFlag)) return;
 
       const after = getDragAfterElement(listEl, e.clientY);
 

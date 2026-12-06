@@ -2,7 +2,8 @@
 // drop handler rebuilds the list from the visible cards), and a drop in a sorted view overwrites the manual order with
 // the sorted one. Fixed in v1.1.2: drag is off while filtered or sorted, and a drop is a by-id move on the fresh list.
 // The by-id move is what the two tests below need (the commit of js/store.js: the dragged task moves, nothing else is
-// rebuilt), so they are plain tests since the store part; the drag-disabling half and its tests are the later part's.
+// rebuilt), so they are plain tests since the store part. Since the rest part drag is also off in both views, so the real drag
+// attempted here moves nothing (rest-drag.spec.js tests the disabling itself: the attributes, the handlers, cancelling).
 //
 // The assertions hold for either fix: "all tasks are still there" and "the tasks the drag did not touch keep their
 // manual order", whether the drag is disabled or moves exactly one task.

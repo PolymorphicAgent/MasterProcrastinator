@@ -1,4 +1,7 @@
 // ---------- Rendering ----------
+// The sorts that reorder the active list (render() applies them; any other stored value shows the stored order).
+const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
+
 function render() {
   
   revokeAllObjectURLs(); // clean up any old object URLs
@@ -34,7 +37,15 @@ function renderItem(task, isCompleted=false) {
 
   li.querySelector('.color-strip').style.background = task.color || 'var(--primary)';
   const handle = li.querySelector('.drag-handle');
-  handle.setAttribute('draggable', 'true');
+  // B22 (item 12): drag is off while the title filter is non-empty, and in the active list while the sort isn't manual. Both
+  // the li (the template gives it draggable) and the handle then lose the attribute; the handlers below check as well.
+  if (dragAllowed(isCompleted)) {
+    li.setAttribute('draggable', 'true');
+    handle.setAttribute('draggable', 'true');
+  } else {
+    li.removeAttribute('draggable');
+    handle.removeAttribute('draggable');
+  }
 
   const checkbox = li.querySelector('.check');
   checkbox.checked = !!task.completed;
@@ -148,6 +159,8 @@ function renderItem(task, isCompleted=false) {
 
   // Drag events
   li.addEventListener('dragstart', e => {
+    // a dispatched dragstart (the mobile project's test path) must not start a drag that is off either
+    if (!dragAllowed(isCompleted)) { e.preventDefault(); return; }
     li.classList.add('dragging');
     e.dataTransfer.setData('text/plain', task.id);
     e.dataTransfer.effectAllowed = 'move';
@@ -155,6 +168,9 @@ function renderItem(task, isCompleted=false) {
   li.addEventListener('dragend', () => {
     li.classList.remove('dragging');
     storeFlush(); // an adopted list or a Put back question that waited for the drag (item 3)
+    // A cancelled drag (Esc, a drop outside a list) puts the DOM back: dragover moved the card, storage didn't change. After
+    // a drop the commit has drawn the list again, so this card is no longer in the page and nothing is drawn twice.
+    if (li.isConnected) render();
   });
 
   return li;
@@ -162,6 +178,25 @@ function renderItem(task, isCompleted=false) {
 
 setupDragAndDrop(els.todoList, false);     // Active list
 setupDragAndDrop(els.completedList, true); // Completed list
+
+/**
+ * Is dragging a card allowed now (B22, item 12)? Not while the title filter is non-empty (the view shows only some of the tasks),
+ * and not in the active list while it is sorted (the sorted order isn't the stored order); the completed list is never sorted.
+ * `completedList` says which list the card is in, or is dropped on.
+ */
+function dragAllowed(completedList) {
+  if (els.searchInput.value.trim() !== '') return false;
+  if (!completedList && SORTS_ACTIVE.includes(state.sort)) return false;
+  return true;
+}
+
+/** A filter or sort change during a drag cancels it: the dragged card loses its mark, so the events still to come move nothing. */
+function cancelDrag() {
+  const dragging = document.querySelectorAll('.todo-item.dragging');
+  if (!dragging.length) return;
+  dragging.forEach(el => el.classList.remove('dragging'));
+  storeFlush(); // what waited for the drag (an adopted list, the Put back question) no longer has to
+}
 
 // ---------- CRUD ----------
 // Every change to hw.tasks is a mutation through tasksCommit (js/store.js): it re-reads the stored list, applies a patch to
@@ -575,8 +610,12 @@ function toggleComplete(ref, isDone) {
 }
 
 // ---------- Sorting & Filtering ----------
-els.searchInput.addEventListener('input', render);
+els.searchInput.addEventListener('input', () => {
+  cancelDrag();
+  render();
+});
 els.sortSelect.addEventListener('change', (e) => {
+  cancelDrag();
   state.sort = e.target.value;
   writeSetting('hw.sort', state.sort);
   render();
