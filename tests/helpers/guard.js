@@ -6,13 +6,13 @@
 //     (another port on 127.0.0.1 is foreign, and since v1.1.1 so are the CDN hosts classic used to load from),
 //   - a `securitypolicyviolation` event in any frame or popup of the context (v1.1.1). An init script listens in every
 //     document and reports each event through console.error with a fixed prefix (VIOLATION_PREFIX), which the guard
-//     turns into a problem of kind 'csp violation'. Firefox and WebKit don't log violations to the console the way
-//     Chromium does, so the event, not the browser's own message, is what the guard relies on. Chromium logs its message
-//     as well, so an allowance for a violation must match both texts (see tests/helpers/README.md).
+//     turns into a problem of kind 'csp violation'. The event is engine-neutral, so it is what the guard relies on. Every
+//     engine also logs its own message as a console error, so a violation is usually two problems and an allowance
+//     for it must match both texts (see tests/helpers/README.md).
 //
 //   guard();                                                              // nothing allowed
-//   guard({ allow: [{ match: /setSize/, reason: 'B5: particles.js throws without WebGL' }] });
-//   guard({ allow: (testInfo) => testInfo.project.name === 'nowebgl' ? [{ match: 'setSize', reason: 'B5' }] : [] });
+//   guard({ allow: [{ match: /Executing inline script/, reason: 'B21: the fixture opens as a page and the CSP blocks its script' }] });
+//   guard({ allow: (testInfo) => testInfo.project.name === 'mobile' ? [{ match: 'some text', reason: 'why it is expected' }] : [] });
 //
 // An allowance silences only the problems whose text matches (a string is a substring, a RegExp is tested), and every
 // allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
