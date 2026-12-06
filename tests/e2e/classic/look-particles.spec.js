@@ -3,9 +3,8 @@
 //
 // Project choice:
 //  - desktop, tablet, mobile: everything.
-//  - not @nowebgl: every test here needs a WebGL renderer. Without one, particles.js dies on its first line (B5), the
-//    particle globals never exist, and the toggle handler dereferences a null renderer. B5 belongs to the bugs1 part, which
-//    owns its test.fail() and the nowebgl allowances; this spec doesn't touch that path.
+//  - not @nowebgl: every test here needs a WebGL renderer (the scene graph, the material, the animation). Without WebGL
+//    (since v1.1.1's B5 fix) the particle settings still work and nothing is drawn; bugs-b05.spec.js covers that.
 //  - not @forcedark: particles are WebGL pixels, and every assertion reads state (storage, scene graph, globals), which
 //    Force Dark does not change.
 //

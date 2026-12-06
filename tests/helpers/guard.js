@@ -2,22 +2,77 @@
 // every test in that scope then fails if the page produces
 //   - a console error (console.error, and the browser's own errors such as a failed resource load),
 //   - an uncaught page error,
-//   - a request or a WebSocket to a host other than classic's CDN hosts (allowed until v1.1.1, over https only) or the
-//     page's own origin: the scheme, host and port of the project's baseURL (another port on 127.0.0.1 is foreign).
-// From v1.1.1 it also fails on `securitypolicyviolation` events and on any other-origin request.
+//   - a request or a WebSocket to any origin but the page's own: the scheme, host and port of the project's baseURL
+//     (another port on 127.0.0.1 is foreign, and since v1.1.1 so are the CDN hosts classic used to load from),
+//   - a `securitypolicyviolation` event in any frame or popup of the context (v1.1.1). An init script listens in every
+//     document and reports each event through console.error with a fixed prefix (VIOLATION_PREFIX), which the guard
+//     turns into a problem of kind 'csp violation'. The event is engine-neutral, so it is what the guard relies on. Every
+//     engine also logs its own message as a console error, so a violation is usually two problems and an allowance
+//     for it must match both texts and name both kinds (see tests/helpers/README.md).
 //
 //   guard();                                                              // nothing allowed
-//   guard({ allow: [{ match: /setSize/, reason: 'B5: particles.js throws without WebGL' }] });
-//   guard({ allow: (testInfo) => testInfo.project.name === 'nowebgl' ? [{ match: 'setSize', reason: 'B5' }] : [] });
+//   guard({ allow: [{
+//     // the first alternative is Chromium's own console message (the other engines word it differently, and it names no
+//     // document, so it can't be narrowed); the second is the guard's line for the event, scoped to a blob: document
+//     match: /Executing inline script violates|CSP violation: script-src-elem blocked inline \(document blob[:,]/,
+//     kind: ['console.error', 'csp violation'],
+//     reason: 'B21: the fixture opens as a page (a blob: document) and the CSP blocks its inline script',
+//   }] });
+//   guard({ allow: (testInfo) => testInfo.project.name === 'mobile' ? [{ match: 'some text', reason: 'why it is expected' }] : [] });
 //
-// An allowance silences only the problems whose text matches (a string is a substring, a RegExp is tested), and every
-// allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
+// An allowance silences only the problems whose text matches (a string is a substring, a RegExp is tested) and whose kind
+// it is for. `kind` is one of the problem kinds below or a list of them; without it an allowance is for console errors and
+// page errors only, so a text meant for a console message can never silence a foreign request or a CSP violation.
+// Every allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
 // this file lists only what is allowed everywhere (GLOBAL_ALLOW), so specs built in parallel never edit it.
 
 import { test } from '@playwright/test';
 
-/** Hosts classic loads from today. v1.1.1 vendors them and empties this list. */
-export const ALLOWED_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+/** Prefix of the console.error line that the init script writes for a securitypolicyviolation event; the rest is JSON. */
+export const VIOLATION_PREFIX = '__mp_csp_violation__ ';
+
+/**
+ * Runs in every document of the context (an init script: the browser injects it before the page's own scripts, so the CSP
+ * does not block it). The handler is registered on `window` in the capture phase, where an event fired at the document
+ * or at any element arrives (Firefox fires the event of a srcdoc frame so that a listener on `document` misses it). console.error is captured now, so a page that replaces it later cannot hide a violation.
+ */
+function reportViolations(prefix) {
+  const marker = Symbol.for('mp.cspViolationReporter');
+  if (window[marker]) return; // two guards on one context install the script twice; one listener is enough, both guards hear it
+  Object.defineProperty(window, marker, { value: true });
+  const log = console.error.bind(console);
+  window.addEventListener(
+    'securitypolicyviolation',
+    (e) => {
+      let line;
+      try {
+        line = prefix + JSON.stringify({
+          directive: e.effectiveDirective || e.violatedDirective,
+          blocked: e.blockedURI,
+          document: e.documentURI,
+          disposition: e.disposition,
+          sample: String(e.sample || '').slice(0, 60),
+        });
+      } catch {
+        line = prefix + '{}';
+      }
+      log(line);
+    },
+    true,
+  );
+}
+
+/** The readable text of a violation line (what allowances match): `CSP violation: <directive> blocked <uri> ...`. */
+export function describeViolation(consoleText) {
+  let v;
+  try {
+    v = JSON.parse(consoleText.slice(VIOLATION_PREFIX.length));
+  } catch {
+    return `CSP violation: ${consoleText.slice(VIOLATION_PREFIX.length)}`;
+  }
+  const sample = v.sample ? `, sample ${JSON.stringify(v.sample)}` : '';
+  return `CSP violation: ${v.directive} blocked ${v.blocked} (document ${v.document}, ${v.disposition}${sample})`;
+}
 
 /** scheme://host:port of a URL, with ws and wss counted as http and https; null for any other kind of URL. */
 export function originOf(url) {
@@ -48,9 +103,16 @@ export function afterEachAction({ status, expectedStatus }, problemCount) {
   return expectedStatus === 'failed' && status === 'passed' ? 'warn' : 'throw';
 }
 
+/** The kinds of problem the guard reports: the names `report()` uses, and what an allowance's `kind` is chosen from. */
+export const PROBLEM_KINDS = ['console.error', 'page error', 'request', 'csp violation'];
+
+/** The kinds an allowance without a `kind` is for. */
+const DEFAULT_KINDS = ['console.error', 'page error'];
+
 /** Messages allowed in every spec, each with its reason. */
 export const GLOBAL_ALLOW = [
   {
+    kind: 'console.error',
     match: /GPU stall due to ReadPixels|GL Driver Message \(OpenGL, Performance/,
     reason: "headless Chromium's GPU driver performance warning for WebGL (software rendering); not an app problem",
   },
@@ -63,10 +125,21 @@ function checkAllowance(a) {
   if (typeof a.reason !== 'string' || a.reason.trim() === '') {
     throw new Error(`guard: the allowance for ${String(a.match)} needs a \`reason\` (its B-id, or why it is expected)`);
   }
+  if (a.kind !== undefined) {
+    const kinds = Array.isArray(a.kind) ? a.kind : [a.kind];
+    const bad = kinds.filter((k) => !PROBLEM_KINDS.includes(k));
+    if (kinds.length === 0 || bad.length > 0) {
+      throw new Error(
+        `guard: the allowance for ${String(a.match)} has an unknown \`kind\` (${bad.length ? bad.map(String).join(', ') : 'an empty list'}); use one of ${PROBLEM_KINDS.join(', ')}, or a list of them`,
+      );
+    }
+  }
   return a;
 }
 
-function matches(allowance, text) {
+function matches(allowance, kind, text) {
+  const kinds = allowance.kind === undefined ? DEFAULT_KINDS : [].concat(allowance.kind);
+  if (!kinds.includes(kind)) return false;
   return typeof allowance.match === 'string' ? text.includes(allowance.match) : allowance.match.test(text);
 }
 
@@ -74,7 +147,7 @@ function matches(allowance, text) {
  * The guard itself, without Playwright's hooks. `attach(context)` starts listening to a browser context (every page in
  * it, and its service workers), `problems()` is what was not allowed, `assertClean()` throws if there is any.
  */
-export function createGuard({ allow = [], allowedHosts = ALLOWED_HOSTS, origin = defaultOrigin() } = {}) {
+export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
   const ownOrigin = origin ? originOf(origin) : null; // without the page's origin no local request is allowed
   const specific = allow.map(checkAllowance);
   const all = [...GLOBAL_ALLOW, ...specific];
@@ -82,7 +155,7 @@ export function createGuard({ allow = [], allowedHosts = ALLOWED_HOSTS, origin =
   const found = [];
 
   function report(kind, text) {
-    const hit = all.find((a) => matches(a, text));
+    const hit = all.find((a) => matches(a, kind, text));
     if (hit) {
       used.add(hit);
       return;
@@ -98,9 +171,14 @@ export function createGuard({ allow = [], allowedHosts = ALLOWED_HOSTS, origin =
       return;
     }
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; // data:, blob:, about:, chrome-error:
-    if (ownOrigin && originOf(url) === ownOrigin) return;
-    if (['https:', 'wss:'].includes(u.protocol) && allowedHosts.includes(u.hostname)) return; // the CDN hosts, over https
+    if (ownOrigin && originOf(url) === ownOrigin) return; // the only origin there is
     report('request', url); // a WebSocket is reported as a request too: its URL is what matters
+  }
+
+  function onConsole(msg) {
+    const text = msg.text();
+    if (text.startsWith(VIOLATION_PREFIX)) report('csp violation', describeViolation(text));
+    else if (msg.type() === 'error') report('console.error', text);
   }
 
   function watchPage(page) {
@@ -108,12 +186,14 @@ export function createGuard({ allow = [], allowedHosts = ALLOWED_HOSTS, origin =
   }
 
   const handle = {
+    /** Settles when the violation reporter is installed in the context. `guard()` awaits it; a spec that attaches by hand does too. */
+    ready: Promise.resolve(),
     attach(context) {
       for (const page of context.pages?.() ?? []) watchPage(page);
       context.on('page', watchPage);
-      context.on('console', (msg) => {
-        if (msg.type() === 'error') report('console.error', msg.text());
-      });
+      context.on('console', onConsole);
+      // Every document, in every frame and popup, loaded from now on. (The unit tests' fake context has no addInitScript.)
+      if (typeof context.addInitScript === 'function') handle.ready = Promise.resolve(context.addInitScript(reportViolations, VIOLATION_PREFIX));
       context.on('weberror', (webError) => {
         const err = webError.error();
         report('page error', err ? `${err.name}: ${err.message}` : 'unknown page error');
@@ -142,14 +222,16 @@ export function createGuard({ allow = [], allowedHosts = ALLOWED_HOSTS, origin =
 }
 
 /**
- * Register the guard for the tests in this scope. `allow` is an array of { match, reason }, or a function that returns
+ * Register the guard for the tests in this scope. `allow` is an array of { match, reason, kind? }, or a function that returns
  * one from the test's TestInfo (e.g. to allow something only in one project).
  */
 export function guard(options = {}) {
   const handles = new WeakMap();
   test.beforeEach(async ({ context }, testInfo) => {
     const allow = typeof options.allow === 'function' ? options.allow(testInfo) : options.allow ?? [];
-    handles.set(testInfo, createGuard({ allow, origin: testInfo.project.use.baseURL }).attach(context));
+    const handle = createGuard({ allow, origin: testInfo.project.use.baseURL }).attach(context);
+    handles.set(testInfo, handle);
+    await handle.ready; // no document may load before the violation reporter is in place
   });
   test.afterEach(async ({}, testInfo) => {
     const handle = handles.get(testInfo);

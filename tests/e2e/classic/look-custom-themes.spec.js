@@ -9,7 +9,7 @@
 // Project choice:
 //  - desktop, tablet, mobile: everything.
 //  - @nowebgl: the markup-in-names test and the basic pick/delete tests. They only touch the DOM and localStorage, which is
-//    what must keep working without WebGL. The B5 errors without WebGL are declared below (the bugs1 part owns B5's test).
+//    what must keep working without WebGL.
 //  - not @forcedark: Force Dark changes painting only, and everything here is DOM, CSS-variable and storage bookkeeping
 //    (look-themes.spec covers the light/dark bookkeeping under Force Dark).
 
@@ -29,24 +29,18 @@ const NO_VARS_ERROR = {
 };
 
 const JAVASCRIPT_URL_ERROR = {
-  match: "net::ERR_UNKNOWN_URL_SCHEME",
-  reason: 'the fixture puts url("javascript:...") in --bg; the browser refuses the scheme and logs it. Pinned: classic hands theme values to the CSS engine unchecked',
+  match: /net::ERR_UNKNOWN_URL_SCHEME|Loading the image 'javascript:window.__themeXss=5' violates the following Content Security Policy directive: "img-src |CSP violation: img-src blocked javascript /,
+  kind: ['console.error', 'csp violation'],
+  reason:
+    'the fixture puts url("javascript:...") in --bg, which a background shorthand loads as an image. Without a CSP the browser refuses the scheme and logs ' +
+    'net::ERR_UNKNOWN_URL_SCHEME; under the CSP (v1.1.1) img-src refuses it first, which is the policy doing its job, and logs the violation instead. ' +
+    'Pinned: classic hands theme values to the CSS engine unchecked',
 };
 
 guard({
   allow: (info) => [
     ...(info.title.startsWith('values that are not colours') ? [JAVASCRIPT_URL_ERROR] : []),
     ...(info.title.startsWith('a theme without vars') || info.title.startsWith('a stored active id') ? [NO_VARS_ERROR] : []),
-    ...(info.project.name === 'nowebgl'
-      ? [
-          { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-          { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-          {
-            match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-          },
-        ]
-      : []),
   ],
 });
 
@@ -279,6 +273,8 @@ test.describe('hostile and odd theme values', () => {
     await press(page, t2);
     await page.waitForTimeout(200); // a broken onerror / onload would have fired by now
     const t = await readTheme(page);
+    // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever classic does; the element count above and the
+    // script count below are what discriminate.
     expect(t.xss).toBeUndefined();
     expect(t.stored).toBe(two.id);
     expect(t.vars).toMatchObject({ '--bg': '#182010' });
@@ -293,6 +289,8 @@ test.describe('hostile and odd theme values', () => {
     await press(page, tileByName(page, 'CSS values'));
     await page.waitForTimeout(200);
     const t = await readTheme(page);
+    // The only evidence here is this flag, and a javascript: URL in a CSS value never runs in any engine (the browser refuses the scheme;
+    // under the CSP, img-src refuses it first, see JAVASCRIPT_URL_ERROR). So it pins what classic hands to the CSS engine, not a defence.
     expect(t.xss).toBeUndefined();
     expect(t.stored).toBe('custom_css_values');
     // --bg is not a hex colour, so isLightColor() gives false and the theme counts as dark

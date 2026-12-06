@@ -1,12 +1,16 @@
 // ---------- Particle Driver ------------
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(window.devicePixelRatio);
-document.body.appendChild(renderer.domElement);
-
+// Everything below works with renderer === null (no WebGL, see globals.js): the globals are defined first, nothing
+// here throws, and the functions that need a renderer do nothing without one.
 PARTICLE_COLORS = {
   dark: { h: 220, s: 0.9, l: 0.1, opacity: 0.22 },
   light: { h: 220, s: 1.3, l: 0.6, opacity: 0.72 },
 };
+
+if (renderer) {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  document.body.appendChild(renderer.domElement);
+}
 
 function init() {
     // Create particles
@@ -48,6 +52,7 @@ function init() {
 }
 
 function regenerateParticles() {
+  if (!renderer) return; // no WebGL: the count is only a setting
   scene.remove(particles);
   geometry.dispose();
   material.dispose();
@@ -70,6 +75,7 @@ window.addEventListener('scroll', () => {
 });
 
 window.addEventListener('click', (e) => {
+  if (!renderer) return; // nothing animates the ripples without a renderer
   const x = (e.clientX / window.innerWidth - 0.5) * 2;
   const y = (e.clientY / window.innerHeight - 0.5) * -2;
 
@@ -192,7 +198,7 @@ function animate() {
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  if (renderer) renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
 document.getElementById('particleCount').value = state.particlesCount;
@@ -207,11 +213,13 @@ document.getElementById('particleCount').addEventListener('change', (e) => {
 });
 
 function initParticles() {
+  if (!renderer) return; // no WebGL: no particle background
   init();
   animate();
 }
 
 function toggleParticles(on) {  
+  if (!renderer) return; // no WebGL: the toggle is only a setting
   if (on) {
     // Turn ON: clean, then start
     if (!particles) {

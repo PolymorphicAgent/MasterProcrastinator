@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream';
 import { isLoopbackHost, hostHeaderAllowed } from './addr.mjs';
 import { securityHeaders, cspKindFor, cspFor } from './headers.mjs';
 import { createRefStore } from './gitref.mjs';
+import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
 import { parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments } from './paths.mjs';
 
@@ -22,9 +23,10 @@ export function encodeHeaderValue(value) {
 /**
  * Build (but don't start) a server.
  *   root: the folder to serve. dev: dev-only features and guards. host: the address it will be bound to.
+ *   refStore: for tests only, a stand-in for the git-backed store of /__dev/ref/ copies ({ get(name) -> { files, dirs } | null }).
  * Throws if `dev` is set and `host` isn't a loopback address.
  */
-export function createMpServer({ root, dev = false, host = '127.0.0.1' }) {
+export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore = null }) {
   if (dev && !isLoopbackHost(host)) {
     throw new Error(
       `--dev refuses to bind to HOST=${JSON.stringify(host)}: dev mode has dev-only features and may only listen on a ` +
@@ -32,7 +34,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1' }) {
     );
   }
   const rootDisplay = path.resolve(root);
-  const refs = createRefStore(rootDisplay);
+  const refs = refStore ?? createRefStore(rootDisplay);
   let realRootPromise = null;
   const getRealRoot = () => (realRootPromise ??= realpathOrNull(rootDisplay));
 
@@ -145,12 +147,14 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1' }) {
     if (file === undefined) return text(res, req, 404, 'Not found');
     const target = rel && copy.files.has(rel) ? rel : rel ? `${rel}/index.html` : 'index.html';
     const mime = mimeFor(target);
+    // An HTML document of a copy gets the CDN-to-vendored rewrite (server/lib/refrewrite.mjs); everything else is served as git has it.
+    const body = mime.startsWith('text/html') ? rewriteCdnUrls(file) : file;
     res.writeHead(200, {
       ...baseHeaders(),
       ...documentHeaders(target, mime, { isRefCopy: true }),
-      'Content-Length': file.length,
+      'Content-Length': body.length,
     });
-    res.end(req.method === 'HEAD' ? undefined : file);
+    res.end(req.method === 'HEAD' ? undefined : body);
   }
 
   return { server, root: rootDisplay, dev };

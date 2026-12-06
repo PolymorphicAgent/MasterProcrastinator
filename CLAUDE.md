@@ -24,25 +24,32 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
   `server/mp-server.mjs`**, never the main checkout's. `--port 0` picks a free port.
 - `--dev` binds only to loopback (it refuses a non-loopback `HOST`), answers only requests whose `Host` header is
   `localhost`, `127.0.0.1` or `[::1]` with its own port, and turns on the dev-only features: the `X-MP-Root` header,
-  `tests/harness/` and `/__dev/ref/<name>/` (`live1.0`, `cp1`, `cp2b`: a `git archive` copy of an older commit).
-  Without `--dev` none of them exists. Nothing deploys this server before CP-1.
+  `tests/harness/` and `/__dev/ref/<name>/` (`live1.0`, `cp1`, `cp2b`: a `git archive` copy of an older commit; its HTML
+  documents get the CDN-to-`vendor/` rewrite of `server/lib/refrewrite.mjs`, exact URLs only, so an old commit runs without
+  the network). Without `--dev` none of them exists. Nothing deploys this server before CP-1.
+- Every response carries the header set of `server/lib/headers.mjs`, **dev mode included**, so the tests run under the
+  production policy. Classic's documents get the classic CSP (`default-src 'self'; script-src 'self'; style-src 'self'
+  'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none';
+  frame-ancestors 'none'; form-action 'none'`): no inline script and no inline event handler, and nothing from another origin.
+  `next.html` gets the stricter new-app CSP, and the `/__dev/ref/` copies get none (they run as they did live).
 - Port 8080 is the owner's. Agents and tests use `--port 0` or `MP_PORT`, and never bind 8080, 8090 or 8191.
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, and the `#itemTemplate` card template. Loads three.js 0.149 and `marked` from jsDelivr. |
-| `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera/renderer (try/catch for WebGL failure). |
-| `js/utils.js` | Persistence (`saveLocal`, `loadLocal` + migration of inlined dataURLs into IndexedDB), `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
+| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
+| `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera, and the renderer: created only after `webglAvailable()` could make a context on a scratch canvas (and in a `try`/`catch`), so `renderer` is `null` without WebGL. |
+| `js/utils.js` | Persistence (`saveLocal`, `loadLocal` + migration of inlined dataURLs into IndexedDB), `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
 | `js/app.js` | `render()` / `renderItem()`, CRUD (`openEditor`, the submit handler, `deleteTask`, `duplicateTask`, `toggleComplete`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
 | `js/triggers.js` | Button/checkbox wiring, import, save on `beforeunload` / `visibilitychange`. |
 | `js/themeSystem.js` | Preset + custom themes (CSS variables written inline on `<html>`), tiles, editor, theme import/export. |
-| `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). |
+| `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). It does nothing that needs a renderer when `renderer` is `null`; the particle settings still work as settings. |
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
 | `css/*.css` | One file per concern. `styles.css` holds the base variables and a legacy `[data-theme="light"]` block. |
-| `server/mp-server.mjs`, `server/lib/` | The dev-grade static server (safe paths, the `Host` check, dev-only features) and its libraries: `create-server.mjs`, `paths.mjs` (path resolution), `headers.mjs` (the header set; its CSP part is off until v1.1.1), `gitref.mjs` (`/__dev/ref/`), `addr.mjs`, `mime.mjs`. |
-| `tests/` | `unit/` and `server/` (`node --test`), `e2e/classic/` and `e2e/infra/` (Playwright), `helpers/` (guard, seed, urls, paths, mpserver; see its README), `fixtures/` (`v1-*.json`), `global-setup.js`, `run-e2e.mjs`. |
+| `vendor/` | The libraries and fonts classic loads, copied from their npm tarballs and never edited: `three/0.149.0/build/{three.min.js,three.module.js}`, `marked/15.0.12/{marked.min.js,lib/marked.esm.js}`, `@fontsource/{inter,share-tech-mono}/5.3.0/` (the woff2 files), each with its license, and `fonts/2026-12-05/fonts.css` (the 22 `@font-face` rules of the Google Fonts CSS of that date, pointing at the local woff2 files). `vendor/MANIFEST.json` records every file's package, version, tarball URL, license and sha256; unit tests check that the manifest and the folder agree. `.gitattributes` marks `vendor/**` as `-text`, so the bytes stay as packed. |
+| `server/mp-server.mjs`, `server/lib/` | The dev-grade static server (safe paths, the `Host` check, the response headers including the CSP, dev-only features) and its libraries: `create-server.mjs`, `paths.mjs` (path resolution), `headers.mjs` (the header set and the two CSPs, `CSP_ENABLED = true`), `gitref.mjs` (`/__dev/ref/`), `refrewrite.mjs` (the CDN-to-`vendor/` rewrite of those copies), `addr.mjs`, `mime.mjs`. |
+| `tests/` | `unit/` and `server/` (`node --test`), `e2e/classic/` and `e2e/infra/` (Playwright), `helpers/` (guard, seed, urls, paths, mpserver; see its README), `fixtures/` (`v1-*.json`, and `vendor-sources/`: the saved `npm view` metadata and Google Fonts CSS that `vendor/` was made from), `global-setup.js`, `run-e2e.mjs`. |
 | `package.json`, `playwright.config.js` | Dev tooling only (not served): the scripts below, and the one devDependency, `@playwright/test` 1.64.1. `package-lock.json` is committed. |
 | `ABOUT.md` | The in-app About page (first visit, Settings → About). `README.md` is for GitHub only. |
 | `docs/decisions.md` | The owner's decisions for 2.0. Read before planning. |
@@ -84,12 +91,20 @@ that are never dropped). Read §4 before changing any code that writes storage.
 - Theme colors come from CSS variables (`--bg`, `--surface`, `--surface-2`, `--text`, `--muted`, `--primary`, `--primary-500`, `--accent`, `--ring`, `--border`, `--link`, `--card-shadow`). Never hard-code colors in new UI.
 - Task text is user content: render it escaped or sanitized. Never feed raw strings to `innerHTML`.
 - Bump `VERSION` in `js/globals.js` and add `version-readmes/<major>.<minor>.md` for each user-visible release.
-- The app makes no network requests except the CDN scripts and fonts. Any feature that sends data (feedback, ntfy) must be opt-in and say so in the UI and the README.
+- `index.html` loads **only local files**: the libraries and fonts come from `vendor/` (never from a CDN), there is no inline
+  event handler (`window.addEventListener('load', onPageLoad)` in `js/utils.js` replaced the last one), and the only inline thing the CSP
+  allows is styling (`style` attributes, `style-src 'unsafe-inline'`). To change a library, pack the new version
+  from npm, check its sha512 against the registry's `dist.integrity` before unpacking, add the files and the manifest rows
+  under `vendor/` (the unit tests check the manifest), and point `index.html` at them.
+- Every local `<script src>` and stylesheet `<link href>` in `index.html` ends in `?v=<major>.<minor>` of `VERSION` (today
+  `?v=1.0`), the vendored files included, so a changed file is fetched anew (roadmap §4.4). When `VERSION`'s major or minor
+  changes, change every one of them: `tests/unit/index-html.test.js` fails otherwise. The favicon and images are not versioned.
+- The app makes **no network requests at all**: no CDN, no fonts host, nothing to another origin. The CSP and the console
+  guard both fail on one. Any feature that sends data (feedback, ntfy) must be opt-in and say so in the UI and the README.
 
 ## Known pitfalls
 
 - `<form id="theme-editor">` is nested inside the settings `<form>`, so the HTML parser drops it and `getElementById('theme-editor')` is `null`. The theme editor's listeners never attach.
-- `particles.js` calls `renderer.setSize` at top level, so the whole file throws when WebGL is unavailable (`renderer === null`).
 - `state.autosaveAttachments` is saved and shown in settings but never read.
 - Buttons inside `<form method="dialog">` without `type="button"` close the dialog.
 
@@ -107,30 +122,43 @@ that are never dropped). Read §4 before changing any code that writes storage.
 ## Testing
 
 Everything runs from the repository root with Node 24 and the pinned dev dependency (`node_modules` from `npm ci --offline`;
-never `npm install` something new, never `npx playwright install`: Chromium 1248 is already installed). On Windows npm runs
+never `npm install` something new, never `npx playwright install`: Chromium 1248, Firefox and WebKit are already installed). On Windows npm runs
 scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must pass from both Git Bash and PowerShell.
 
 | Command | What it runs |
 |---|---|
 | `npm test` | unit, then server, then e2e |
-| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep. No browser, no server. |
-| `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports (traversal, query rule, `Host` check, dev-only features, global setup). |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`. No browser, no server. |
+| `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports (traversal, query rule, `Host` check, dev-only features, the CSP, the ref-copy rewrite, global setup). |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker (empty so far). Extra arguments go through. |
 | `npx playwright test <files> --project=desktop --output=<dir>` | One spec in one project, without the timing pass. |
 | `npm run stamp`, `npm run check:stamp` | Print "not yet (v1.3.1)" and exit 0 until the stamp tool exists. |
 
 - **Projects.** `desktop` 1440, `tablet` 1024 and `mobile` 390x844 (touch) run every spec. `forcedark` (Chromium Force Dark) and
-  `nowebgl` (`--disable-3d-apis`) run only the tests tagged `@forcedark` or `@nowebgl`. Tags are additive.
-  Firefox and WebKit projects start in v1.1.1.
+  `nowebgl` (`--disable-3d-apis`) run only the tests tagged `@forcedark` or `@nowebgl`. `firefox` and `webkit` (both 1440x900)
+  run only the tests tagged `@smoke`: classic loads under the CSP, Settings and the item dialog open and close, a real
+  `<form method="dialog">` submit closes its dialog (so `form-action 'none'` is exercised), a task
+  survives a reload, an image thumbnail shows (`blob:` under `img-src`), the vendored fonts load, and the blocked-network load
+  and the guard's own planted-script tests pass in every engine. Tags are additive, so a `@smoke` test also runs in desktop,
+  tablet and mobile. A check an engine cannot run for a reason outside our code is skipped there with its reason, or run
+  reduced with an `untestable` annotation; either way it is listed under "Untestable here" in the progress file.
+- **The CSP is on in every test.** The e2e server is `mp-server --dev`, which sends classic's CSP (see Running it), so a
+  violation is a failing test. The few allowances (B21's blob: documents, the hostile theme value in
+  `look-custom-themes`, and three.js's own error in the one `bugs-b05` test where the renderer fails on purpose) say why in their spec; none loosens the policy.
 - **The characterization suite** (`tests/e2e/classic/`) pins what classic does today: `tasks-*` (list, order, persistence,
   unknown fields), `files-*` (icons, attachments, export and import, historical shapes, hostile input), `look-*` (themes,
   particles, About, the toggle). Behaviour that is a bug in roadmap §10 is a `test.fail()` whose title starts with its
   B-id (`bugs-*.spec.js`), so its fix turns it green (Playwright then demands removing `.fail()`). Anything odd that is
   not a numbered bug is pinned as it is, with a comment. A spec never changes app code.
 - **The console guard** (`tests/helpers/guard.js`): call `guard()` at the top of a spec. A test fails on any console error,
-  page error, or request to a host other than `cdn.jsdelivr.net`, `fonts.googleapis.com` and `fonts.gstatic.com` (allowed
-  until v1.1.1). Only headless Chromium's GPU warning is allowed everywhere. Anything else is allowed **in the spec that needs it**,
-  with its reason (the B-id): `guard({ allow: [{ match: /text/, reason: 'B5: ...' }] })`. An allowance silences only its match.
+  page error, `securitypolicyviolation` (in any frame or popup), or request to any origin but the page's own: since v1.1.1 no
+  host is allowed, the CDN hosts included. Only headless Chromium's GPU warning is allowed everywhere. Anything else is allowed
+  **in the spec that needs it**, with its reason (the B-id): `guard({ allow: [{ match: /text/, reason: 'B21: ...' }] })`. An
+  allowance silences only its match, and only the problem kinds it is for: its optional `kind` (`console.error`, `page error`,
+  `request`, `csp violation`, or a list) defaults to console errors and page errors, so a text meant for a console message
+  can't silence a foreign request or a violation. A violation is usually two problems (the guard's line and the engine's own
+  message), so its allowance matches both and names both kinds (`kind: ['console.error', 'csp violation']`). A bug's fix
+  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`).
   Never edit `guard.js` to allow something; v1.1.5 owns that file.
 - **Fixtures** (`tests/fixtures/v1-*.json`; `.gitignore` has `!tests/fixtures/**`) are data, never code, and can be hostile:
   classic data (legacy shapes, inline data, 300 tasks, shared files, corrupt `hw.tasks`), hostile input (HTML/SVG files,

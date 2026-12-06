@@ -5,8 +5,8 @@
 // Project choice:
 //  - desktop, tablet, mobile: everything.
 //  - @forcedark and @nowebgl: the first-visit test. It is the first thing every new user meets, in any browser setup, and
-//    it must work with Force Dark on and with WebGL off. The About fetch and dialog don't depend on WebGL; without it the
-//    B5 errors are declared below (the bugs1 part owns B5's test). The other tests add nothing for those projects.
+//    it must work with Force Dark on and with WebGL off. The About fetch and dialog don't depend on WebGL. The other tests
+//    add nothing for those projects.
 //
 // Settings -> About is a <button> without type inside the settings <form method="dialog">, so it also closes the settings
 // dialog (B11, bugs1). The test for it therefore only asserts that the About dialog opens.
@@ -23,16 +23,6 @@ guard({
   allow: (info) => [
     ...(info.title.startsWith('when ABOUT.md cannot be loaded')
       ? [{ match: 'status of 404', reason: 'the test makes ABOUT.md answer 404 on purpose; the browser logs the failed load' }]
-      : []),
-    ...(info.project.name === 'nowebgl'
-      ? [
-          { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-          { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-          {
-            match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-          },
-        ]
       : []),
   ],
 });

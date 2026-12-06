@@ -150,14 +150,45 @@ describe('/__dev/ref/<name>/ (dev only)', () => {
   });
   after(() => srv.stop());
 
-  test('live1.0 serves the index.html of 8a5ced6, byte for byte', async () => {
+  // The CDN URLs classic 1.0 writes in its index.html and the vendored files they become (server/lib/refrewrite.mjs).
+  // Spelled out here on purpose, not imported: the test must not follow a mistake in the table.
+  const LIVE_1_0_REWRITES = [
+    ['src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"', 'src="/vendor/three/0.149.0/build/three.min.js"'],
+    ['src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"', 'src="/vendor/marked/15.0.12/marked.min.js"'],
+    [
+      'href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap"',
+      'href="/vendor/fonts/2026-12-05/fonts.css"',
+    ],
+  ];
+
+  test('live1.0 serves the index.html of 8a5ced6, byte for byte except the three CDN URLs (rewritten to vendor/)', async () => {
     const r = await request(srv, '/__dev/ref/live1.0/');
     assert.equal(r.status, 200);
     assert.match(r.headers['content-type'], /^text\/html/);
-    assert.deepEqual(r.body, gitShow(LIVE_1_0, 'index.html'));
+    let expected = gitShow(LIVE_1_0, 'index.html').toString('latin1');
+    for (const [from, to] of LIVE_1_0_REWRITES) {
+      assert.equal(expected.split(from).length, 2, `${from} occurs once in classic 1.0`);
+      expected = expected.replace(from, () => to);
+    }
+    assert.deepEqual(r.body, Buffer.from(expected, 'latin1'));
+    assert.equal(Number(r.headers['content-length']), r.body.length, 'Content-Length is the rewritten length');
     const same = await request(srv, '/__dev/ref/live1.0/index.html');
     assert.deepEqual(same.body, r.body);
+    const head = await request(srv, '/__dev/ref/live1.0/', { method: 'HEAD' });
+    assert.equal(Number(head.headers['content-length']), r.body.length);
+    assert.equal(head.body.length, 0);
     assert.match(r.text, /onload="onPageLoad\(\)"/, 'classic 1.0 still has its inline onload');
+    assert.doesNotMatch(r.text, /cdn\.jsdelivr|fonts\.googleapis|fonts\.gstatic/, 'no CDN URL is left in the copy');
+    assert.match(r.text, /href="https:\/\/polimorph\.dev"/, 'an ordinary link to another site is left alone');
+  });
+
+  test('the vendored files the rewrite points at are served by the same server, with their MIME types', async () => {
+    for (const [, to] of LIVE_1_0_REWRITES) {
+      const url = to.replace(/^(src|href)="|"$/g, '');
+      const r = await request(srv, url);
+      assert.equal(r.status, 200, url);
+      assert.match(r.headers['content-type'], url.endsWith('.css') ? /^text\/css/ : /^text\/javascript/, url);
+    }
   });
 
   test('live1.0 serves its other files, with the right types', async () => {

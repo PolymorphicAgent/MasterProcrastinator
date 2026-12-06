@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
-import { ALLOWED_HOSTS, GLOBAL_ALLOW, afterEachAction, createGuard, originOf } from '../helpers/guard.js';
+import { GLOBAL_ALLOW, PROBLEM_KINDS, VIOLATION_PREFIX, afterEachAction, createGuard, describeViolation, originOf } from '../helpers/guard.js';
 
 const ORIGIN = 'http://127.0.0.1:5000'; // the page's own origin in these tests
 
@@ -25,6 +25,11 @@ function fakeContext(existingPages = []) {
     weberror: (name, message) => ee.emit('weberror', { error: () => ({ name, message }) }),
     request: (url) => ee.emit('request', { url: () => url }),
   };
+}
+
+/** The console line the guard's init script writes for a securitypolicyviolation event. */
+function violationLine(v) {
+  return VIOLATION_PREFIX + JSON.stringify(v);
 }
 
 function run(options, feed) {
@@ -51,6 +56,21 @@ describe('the guard fails on what it should', () => {
     for (const url of ['https://evil.example/x.js', 'http://example.com/', 'wss://tracker.example/socket', 'https://cdn.jsdelivr.net.evil.example/a.js', 'https://notcdn.jsdelivr.net/a.js']) {
       const g = run({}, (c) => c.request(url));
       assert.throws(() => g.assertClean(), /request: /, url);
+    }
+  });
+
+  // v1.1.1: classic loads nothing from the network, so the hosts it used to load from are foreign like any other.
+  test('a request to a CDN host that classic used to load from (v1.1.1: no host is allowed any more)', () => {
+    for (const url of [
+      'https://cdn.jsdelivr.net/',
+      'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js',
+      'https://fonts.googleapis.com/css2?family=Inter',
+      'https://fonts.gstatic.com/s/inter/x.woff2',
+      'wss://cdn.jsdelivr.net/socket',
+    ]) {
+      const g = run({}, (c) => c.request(url));
+      assert.throws(() => g.assertClean(), /request: /, url);
+      assert.equal(g.problems()[0].text, url);
     }
   });
 
@@ -82,6 +102,26 @@ describe('the guard fails on what it should', () => {
     assert.deepEqual(g.problems().map((p) => p.text), ['wss://tracker.example/socket', 'ws://127.0.0.1:5001/live']);
   });
 
+  test('a securitypolicyviolation (reported by the init script) in any frame or popup', () => {
+    const g = run({}, (c) => c.console('error', violationLine({ directive: 'script-src-elem', blocked: 'inline', document: 'http://127.0.0.1:5000/', disposition: 'enforce', sample: 'window.x=1' })));
+    assert.equal(g.problems().length, 1);
+    assert.equal(g.problems()[0].kind, 'csp violation');
+    assert.throws(() => g.assertClean(), (e) => e.message.includes('csp violation: CSP violation: script-src-elem blocked inline (document http://127.0.0.1:5000/, enforce, sample "window.x=1")'));
+  });
+
+  test('a violation line counts whatever the console type is (Firefox and WebKit may type it differently), and a report-only one counts too', () => {
+    for (const type of ['error', 'log', 'warning']) {
+      const g = run({}, (c) => c.console(type, violationLine({ directive: 'img-src', blocked: 'https://evil.example/p.png', document: 'http://127.0.0.1:5000/', disposition: 'report' })));
+      assert.deepEqual(g.problems().map((p) => p.kind), ['csp violation'], type);
+    }
+  });
+
+  test('a violation line that is not valid JSON is still a problem, and the raw line is not reported twice', () => {
+    const g = run({}, (c) => c.console('error', VIOLATION_PREFIX + '{not json'));
+    assert.deepEqual(g.problems().map((p) => p.kind), ['csp violation']);
+    assert.equal(g.problems()[0].text, 'CSP violation: {not json');
+  });
+
   test('and says everything that went wrong, not only the first problem', () => {
     const g = run({}, (c) => {
       c.console('error', 'one');
@@ -104,13 +144,9 @@ describe('the guard passes what it should', () => {
     g.assertClean();
   });
 
-  test('requests to classic CDN hosts (https) and to the own origin', () => {
-    assert.deepEqual(ALLOWED_HOSTS, ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com']);
+  test('requests to the own origin, and data:, blob: and about: URLs', () => {
     const g = run({}, (c) => {
       for (const url of [
-        'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js',
-        'https://fonts.googleapis.com/css2?family=Inter',
-        'https://fonts.gstatic.com/s/inter/x.woff2',
         'http://127.0.0.1:5000/js/app.js',
         'ws://127.0.0.1:5000/live',
         'data:text/plain,hello',
@@ -129,6 +165,13 @@ describe('the guard passes what it should', () => {
     for (const a of GLOBAL_ALLOW) assert.ok(a.reason.length > 10);
     const g = run({}, (c) => c.console('error', '[.WebGL-0x1234] GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels'));
     g.assertClean();
+  });
+});
+
+describe('describeViolation', () => {
+  test('a readable line with the directive, the blocked URI, the document and the disposition', () => {
+    const line = violationLine({ directive: 'connect-src', blocked: 'blob:http://127.0.0.1:5000/abc', document: 'http://127.0.0.1:5000/', disposition: 'enforce', sample: '' });
+    assert.equal(describeViolation(line), 'CSP violation: connect-src blocked blob:http://127.0.0.1:5000/abc (document http://127.0.0.1:5000/, enforce)');
   });
 });
 
@@ -193,11 +236,62 @@ describe('a spec-level allowance silences only its match', () => {
   });
 
   test('an allowance can silence a request host when its match says so', () => {
-    const g = run({ allow: [{ match: 'tracker.example', reason: 'B17: classic fetches it' }] }, (c) => {
+    const g = run({ allow: [{ match: 'tracker.example', kind: 'request', reason: 'B17: classic fetches it' }] }, (c) => {
       c.request('https://tracker.example/a');
       c.request('https://other.example/a');
     });
     assert.deepEqual(g.problems().map((p) => p.text), ['https://other.example/a']);
+  });
+
+  test('an allowance can silence a violation by its directive and blocked URI, and silences nothing else', () => {
+    const g = run({ allow: [{ match: /CSP violation: connect-src blocked blob:/, kind: 'csp violation', reason: 'B21: test' }] }, (c) => {
+      c.console('error', violationLine({ directive: 'connect-src', blocked: 'blob:http://127.0.0.1:5000/x', document: 'http://127.0.0.1:5000/', disposition: 'enforce' }));
+      c.console('error', violationLine({ directive: 'script-src-elem', blocked: 'inline', document: 'http://127.0.0.1:5000/', disposition: 'enforce' }));
+    });
+    assert.deepEqual(g.problems().map((p) => p.text.split(' ').slice(2, 5).join(' ')), ['script-src-elem blocked inline']);
+  });
+
+  // R7: an allowance is for the kinds it names; without `kind` that is console errors and page errors only.
+  describe('an allowance silences only the kinds it is for (R7)', () => {
+    const violation = violationLine({ directive: 'script-src-elem', blocked: 'inline', document: 'http://127.0.0.1:5000/', disposition: 'enforce' });
+    const feedAll = (c) => {
+      c.console('error', 'one text');
+      c.weberror('Error', 'one text');
+      c.request('https://one.example/one text');
+      c.console('error', violation);
+    };
+    const kindsLeft = (options) => run(options, feedAll).problems().map((p) => p.kind);
+
+    test('the default (no kind): console errors and page errors, never a request or a violation', () => {
+      assert.deepEqual(kindsLeft({ allow: [{ match: /one text|one\.example|script-src-elem/, reason: 'r' }] }), ['request', 'csp violation']);
+    });
+
+    test('a text allowance silences neither a foreign request nor a violation whose text it happens to match', () => {
+      const g = run({ allow: [{ match: 'tracker.example', reason: 'r' }] }, (c) => c.request('https://tracker.example/a'));
+      assert.deepEqual(g.problems().map((p) => p.kind), ['request']);
+      const v = run({ allow: [{ match: /script-src-elem blocked inline/, reason: 'r' }] }, (c) => c.console('error', violation));
+      assert.deepEqual(v.problems().map((p) => p.kind), ['csp violation']);
+    });
+
+    test('a request allowance silences only requests', () => {
+      assert.deepEqual(kindsLeft({ allow: [{ match: /one text|one\.example|script-src-elem/, kind: 'request', reason: 'r' }] }), ['console.error', 'page error', 'csp violation']);
+    });
+
+    test('a violation allowance silences only violations, and a list of kinds is each of them', () => {
+      assert.deepEqual(kindsLeft({ allow: [{ match: /one text|one\.example|script-src-elem/, kind: 'csp violation', reason: 'r' }] }), ['console.error', 'page error', 'request']);
+      assert.deepEqual(kindsLeft({ allow: [{ match: /one text|one\.example|script-src-elem/, kind: ['console.error', 'csp violation'], reason: 'r' }] }), ['page error', 'request']);
+    });
+
+    test('the global allowance (the GPU warning) is for console errors, as the guard sees it', () => {
+      for (const a of GLOBAL_ALLOW) assert.equal(a.kind, 'console.error');
+    });
+
+    test('a kind that is not one of the guard own kinds is refused, so a typo cannot silence nothing quietly', () => {
+      for (const kind of ['console', 'csp-violation', 'violation', [], ['request', 'nope'], 5, null]) {
+        assert.throws(() => createGuard({ allow: [{ match: /x/, kind, reason: 'r' }] }), /unknown `kind`/, String(kind));
+      }
+      assert.deepEqual(PROBLEM_KINDS, ['console.error', 'page error', 'request', 'csp violation']);
+    });
   });
 
   test('allowances apply to one guard only: the next test starts strict', () => {

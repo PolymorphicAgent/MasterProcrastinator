@@ -1171,7 +1171,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the conventions name F3 as the design reference and solid buttons in presets;
     - tags as in §2.1.
   - No app code changes.
-- [ ] **v1.1.1 — Vendored libraries, robust startup, CSP for classic**
+- [x] **v1.1.1 — Vendored libraries, robust startup, CSP for classic**
   - **Vendoring.** Files come from the registry tarballs the parent cached at the hand-off. For each package,
     `npm pack <dist.tarball URL> --offline --allow-remote=all --pack-destination <a new folder outside the worktree>`
     copies the cached `.tgz` out of the npm cache; it unpacks nothing. (Checked on 2026-12-05 with npm 12.2.0:
@@ -1304,13 +1304,22 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       the check below passes), through an object URL of that type.
     - Every other attachment downloads as `application/octet-stream` under its file name.
     - Icons of any other type (SVG included) are drawn off-screen into a canvas and shown as PNG. The stored file is unchanged.
+    - Pill thumbnails too: a thumbnail is drawn only for a safe image type whose bytes decode as an image (a record typed
+      `image/png` over HTML bytes shows the generic file icon). No `<img>` ever gets a `blob:` URL of bytes that aren't
+      an image of a safe type, so v1.1.1's `files-fixtures` "hostile input" allowance (`HTML_BLOB_IMAGE`, B21) is
+      deleted (found in v1.1.1: under the CSP such an image logs a `connect-src` violation).
   - **PDF check.** The parent checks in headed Chromium whether a PDF opened this way renders under the CSP
     (`object-src 'none'` is inherited). If it doesn't, PDFs download instead; the CSP is not loosened.
   - Error messages in the About and notes dialogs are shown as text.
   - Tests:
     - an XSS corpus for the mini-Markdown (OWASP filter-evasion strings, entity-encoded schemes, `[a](b)` inside a bare
       URL), loading classic's code through `paths.js` (§6);
-    - e2e: an imported HTML attachment and an imported SVG icon, opened in a new page, run nothing (a window flag stays unset);
+    - e2e (B21): since v1.1.1 the CSP blocks inline script, so "runs nothing" can't tell a fixed app from today's. An
+      imported HTML attachment opened from its pill gives a download (no popup document); an imported SVG icon is a PNG
+      (its `<img>` src is a `data:image/png` URL or a blob of type `image/png`) or has no URL; in no case does a document
+      whose `document.contentType` is text/html, application/xhtml+xml or image/svg+xml load on the site's origin.
+      v1.1.1's two rewritten `test.fail()`s in `bugs-b21.spec.js` lose `.fail`; its pin of the blocked inline script
+      and its B21 allowance are deleted. The popups are checked in Firefox and WebKit too (v1.1.1 checked Chromium only);
     - e2e with two pages:
       - deferred deletion honouring `mp.protectedFiles`;
       - an imported `b_…` reference that is never deleted;
@@ -1338,9 +1347,16 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
         records is the same as before.
 - [ ] **v1.1.4 — Classic crash, render and input fixes**
   - **B3, O4, O13:** long URLs wrap (`overflow-wrap: anywhere`, `min-width: 0`). The description textarea gets a thin styled scrollbar.
+  - **B28 (new, found in v1.1.1):** links in a task's description use the theme's `--link` colour, visited ones too
+    (`.desc a`, `.desc a:visited`). Today no rule colours them, so they are the browser's default blue (visited:
+    purple), nearly unreadable on the dark presets; `--link` reaches only the attachment pill and the checkbox tick.
+    E2E: in Midnight and Soft Light, a description link's computed colour equals the theme's `--link`, before and
+    after it is visited.
   - **B4:** a missing `lastLoadedVersion` no longer throws; pre-2026 users see the 1.1 notes once. **B17:** version notes
     are fetched by relative path.
-  - **B1:** the nested theme-editor form becomes a `<div>`, so the editor works. **B11:** settings buttons get
+  - **B1:** the nested theme-editor form becomes a `<div>`, so the editor works, and Settings' bottom Close button closes
+    the dialog (today the nested form's end tag leaves it outside the settings form, so it does nothing in any engine;
+    found in v1.1.1); an E2E checks it. **B11:** settings buttons get
     `type="button"`, and Enter in a settings field doesn't close the dialog.
   - **B10, part 2:** the item dialog's Cancel gets `type="button"`, and Enter in a field never activates Cancel.
   - **B9, classic part:** removing an attachment in Edit is staged until Save and discarded on Cancel. Removing an icon
@@ -1838,7 +1854,9 @@ table at the switch-over). The root stays classic until the switch-over.
     through the store. `tests/helpers/urls.js` gains `PREVIEW_URL` and `REAL_URL` (§6).
   - `next.html`, `src/`, `styles/` and `version.json` join the production allowlist, the Dockerfile and `.dockerignore`
     in one commit (v1.1.5). Until now `src/` was served only with `--dev`.
-  - **The v2 CSP** with Trusted Types (`mp-md mp-sw`) applies from the first commit.
+  - **The v2 CSP** with Trusted Types (`mp-md mp-sw`) applies from the first commit, `/real.html` included:
+    `cspKindFor` (`server/lib/headers.mjs`) names it, and any later entry that serves the new app, `newapp`, with a
+    server test. Until then every HTML file but `next.html` gets the classic CSP (found in v1.1.1's review).
   - `src/version.js` (`{version, build}`), `version.json` and `tools/stamp.mjs`, with the agreement, `check:stamp` and
     fresh-checkout tests (§2.7).
   - Unit tests: the source greps (§3).
@@ -2967,6 +2985,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
 | B25 | **New (v1.1.0):** in classic, every click on 🌗 throws a ReferenceError (`activeThemeId` is not declared), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
+| B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
 
 ## 11. Out of scope
 

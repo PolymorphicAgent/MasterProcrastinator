@@ -93,6 +93,29 @@ describe('mp-server --dev on this checkout', () => {
     assert.equal((await request(srv, classicUrl('ABOUT.md'))).headers['content-type'], 'text/markdown; charset=utf-8');
   });
 
+  test('a vendor/ file with the version query is served as the file, with its MIME type (v1.1.1)', async () => {
+    // vendor/ is at the repository root, a sibling of classic's folder, not inside it (so no classicUrl()): classic's
+    // index.html reaches it as `vendor/…?v=1.0` today and as `../vendor/…` from /v1/ later.
+    const cases = [
+      ['/vendor/three/0.149.0/build/three.min.js?v=1.0', 'text/javascript; charset=utf-8', 'three/0.149.0/build/three.min.js'],
+      ['/vendor/marked/15.0.12/marked.min.js?v=1.0', 'text/javascript; charset=utf-8', 'marked/15.0.12/marked.min.js'],
+      ['/vendor/fonts/2026-12-05/fonts.css?v=1.0', 'text/css; charset=utf-8', 'fonts/2026-12-05/fonts.css'],
+      ['/vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2?v=1.0', 'font/woff2', '@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2'],
+    ];
+    for (const [url, type, file] of cases) {
+      const withQuery = await request(srv, url);
+      assert.equal(withQuery.status, 200, url);
+      assert.equal(withQuery.headers['content-type'], type, url);
+      const bare = await request(srv, url.split('?')[0]);
+      assert.equal(bare.status, 200, url);
+      // Byte for byte, not by length: the bare and the query responses, and both against the file on disk.
+      const onDisk = fs.readFileSync(path.join(REPO_ROOT, 'vendor', file));
+      assert.equal(Buffer.compare(withQuery.body, bare.body), 0, `${url}: the query changes nothing`);
+      assert.equal(Buffer.compare(withQuery.body, onDisk), 0, `${url}: the bytes of the file on disk`);
+      assert.equal(Buffer.compare(bare.body, onDisk), 0, `${url}: the bare URL serves the bytes of the file on disk`);
+    }
+  });
+
   test('traversal is refused in every encoding', async () => {
     const refused = [
       '/../package.json',
@@ -175,7 +198,7 @@ describe('mp-server --dev on this checkout', () => {
     assert.ok(Number(head.headers['content-length']) > 1000);
   });
 
-  test('the security headers (CSP is off until v1.1.1), no HSTS in dev, no Clear-Site-Data', async () => {
+  test('the security headers (the CSP itself: csp.test.js), no HSTS in dev, no Clear-Site-Data', async () => {
     const r = await request(srv, '/index.html');
     assert.equal(r.headers['x-content-type-options'], 'nosniff');
     assert.equal(r.headers['referrer-policy'], 'no-referrer');
@@ -185,7 +208,7 @@ describe('mp-server --dev on this checkout', () => {
     assert.match(r.headers['permissions-policy'], /geolocation=\(\)/);
     assert.equal(r.headers['strict-transport-security'], undefined);
     assert.equal(r.headers['clear-site-data'], undefined);
-    assert.equal(r.headers['content-security-policy'], undefined);
+    assert.ok(r.headers['content-security-policy'], 'classic documents carry the CSP (v1.1.1)');
   });
 
   test('X-MP-Root is sent on every response, errors included', async () => {

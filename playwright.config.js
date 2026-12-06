@@ -102,7 +102,7 @@ export default defineConfig({
         launchOptions: { args: WEBGL_ARGS },
       },
     },
-    // The special projects run only the tests tagged for them (@forcedark, @nowebgl); see tests/helpers/README.md.
+    // The special projects run only the tests tagged for them (@forcedark, @nowebgl, and @smoke in firefox and webkit); see tests/helpers/README.md.
     {
       // Chromium's Force Dark Mode (the new headless, i.e. the full chromium build).
       name: 'forcedark',
@@ -119,6 +119,18 @@ export default defineConfig({
       name: 'nowebgl',
       ...select('@nowebgl'),
       use: { ...desktopChrome, viewport: { width: 1440, height: 900 }, launchOptions: { args: ['--disable-3d-apis'] } },
+    },
+    {
+      // Firefox and WebKit run only the @smoke tests (v1.1.1): the CSP and the dialogs in the other engines. WebGL is whatever
+      // the headless engine has; since B5's fix, classic loads without it. See tests/helpers/README.md.
+      name: 'firefox',
+      ...select('@smoke'),
+      use: { ...devices['Desktop Firefox'], viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: 'webkit',
+      ...select('@smoke'),
+      use: { ...devices['Desktop Safari'], viewport: { width: 1440, height: 900 } },
     },
   ],
 });
