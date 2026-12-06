@@ -1,0 +1,21 @@
+HTTP/1.1 200 OK
+Content-Type: text/css; charset=utf-8
+Access-Control-Allow-Origin: *
+Timing-Allow-Origin: *
+Link: <https://fonts.gstatic.com>; rel=preconnect; crossorigin
+Strict-Transport-Security: max-age=31536000
+Expires: Sat, 05 Dec 2026 09:41:33 GMT
+Date: Sat, 05 Dec 2026 09:41:33 GMT
+Cache-Control: private, max-age=86400, stale-while-revalidate=604800
+Last-Modified: Sat, 05 Dec 2026 09:41:33 GMT
+Cross-Origin-Resource-Policy: cross-origin
+Cross-Origin-Opener-Policy: same-origin-allow-popups
+Server: ESF
+X-XSS-Protection: 0
+X-Frame-Options: SAMEORIGIN
+X-Content-Type-Options: nosniff
+Alt-Svc: h3=":443"; ma=2592000,h3-29=":443"; ma=2592000
+Accept-Ranges: none
+Vary: Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site,Accept-Encoding
+Transfer-Encoding: chunked
+

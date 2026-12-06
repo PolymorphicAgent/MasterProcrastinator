@@ -1,0 +1,21 @@
+[
+  {
+    "integrity": "sha512-hVEzVCzEid/fBfhggMyvkfDzn9ODrMihxC0EiOeQK3BuQNvdjmith2ERnoDNUkbW8zhufbKNuCgaSoT8LUNpuQ==",
+    "shasum": "21a8f64d1c5130bef4b1541d40759a1fc02c03a3",
+    "tarball": "https://registry.npmjs.org/@fontsource/share-tech-mono/-/share-tech-mono-5.3.0.tgz",
+    "fileCount": 15,
+    "unpackedSize": 41156,
+    "attestations": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/@fontsource%2fshare-tech-mono@5.3.0",
+      "provenance": {
+        "predicateType": "https://slsa.dev/provenance/v1"
+      }
+    },
+    "signatures": [
+      {
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+        "sig": "MEUCIFUNN3JHAUOAKAZYS48OrscdQlBSUeaDxJtCHustnMcfAiEAm60YrPS1xGYhtX1LhliMF4YOKIdyilYUHmfHYh2RGb8="
+      }
+    ]
+  }
+]

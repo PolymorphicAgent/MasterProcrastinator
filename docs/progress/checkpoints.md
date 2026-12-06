@@ -1,0 +1,57 @@
+# Checkpoint log
+
+Format: roadmap §2.8. The parent records each owner event in the agent memory note at once, and here in the next
+commit on an open branch, so it reaches `main` with the next merge.
+
+| CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
+|---|---|---|---|---|---|
+
+## Before CP-1
+
+### The hand-off answers (roadmap §8)
+
+- **2026-12-05:** the owner answered the hand-off (`docs/decisions.md`, "Hand-off answers"). The four planner additions
+  were approved. D2 was agreed with an addition: "1.1 also gets the updated setting to stay on v1.1 or move to v2."
+  D7, D14, D16, D17, D19, D21, D22 and D25 were agreed, and the drain, the SRI pin, the Firefox and WebKit builds and
+  the worktree removal were approved.
+- **2026-12-05:** the owner confirmed the parent's reading of that addition, A12 as planned (D26), with "Yep". The
+  B23/B24 hotfix question got no answer, so both fixes wait for classic 1.1 at CP-1 (roadmap §8).
+
+### The drain (roadmap §4.4, §8)
+
+- **2026-12-05 14:07 UTC:** the owner answered "headers should be set". The parent's check found none: `/` and
+  `/index.html` sent no `Cache-Control`, and the files under `js/`, `css/` and `img/` sent Cloudflare's
+  `max-age=14400`. Cloudflare doesn't cache HTML, so the origin itself wasn't sending the header yet. The owner was
+  told to check Apache (`mod_headers`, an ignored `.htaccess`, a reload) or the Cloudflare rule.
+- **2026-12-05 19:53 UTC:** the owner had reloaded Apache. `/`, `/index.html`, `/README.md` and `/latest.json` send
+  `Cache-Control: no-cache` (Cloudflare status DYNAMIC). JS, CSS and images still get Cloudflare's `max-age=14400`,
+  also on a cache-busted miss, so Cloudflare replaces the origin's header on the file types it caches. The parent
+  accepted that (roadmap §8): classic 1.1 requests its scripts and styles with a version query, images carry no code
+  and 1.1 changes none, and Cloudflare's cache is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
+  2026-12-12 19:53 UTC.**
+
+### The SRI pin (roadmap §8)
+
+- **2026-12-05:** approved by the owner, prepared and checked by the parent, sent to the owner, and applied by the
+  owner the same day. Lines 7–8 of the live `index.html`:
+
+  ```html
+    <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js" integrity="sha384-RRHfJ6w1mTlKUBMYT/hvnRiOzEB/vyRV3DrQOseb6oYfvaZSfdd0byS4bHps0k2R" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
+  ```
+
+  The originals, to put back if the site ever looks wrong:
+
+  ```html
+    <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  ```
+
+  - **Before sending:** jsDelivr's bytes have the same sha384 as the files in the npm tarballs, whose sha512 matches
+    the registry's `dist.integrity`, and the unversioned marked URL the site loaded serves the same 15.0.12 bytes. A
+    patched copy of `8a5ced6` booted fully in headless Chromium, Firefox and WebKit, the same as the unpatched copy,
+    and a copy with a wrong hash was blocked in all three.
+  - **Live check after it was applied (about 19:56 UTC):** the live `index.html` is `8a5ced6` plus exactly those two
+    lines (and Cloudflare Fonts' rewrite of line 23). In headless Chromium, Firefox and WebKit with fresh profiles: no
+    integrity or CORS error, `THREE` (r149) and `marked` defined, the title animation running (typing, blink and
+    glitch), About rendered, and a task added in that profile renders.
