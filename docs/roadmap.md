@@ -1171,7 +1171,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the conventions name F3 as the design reference and solid buttons in presets;
     - tags as in §2.1.
   - No app code changes.
-- [ ] **v1.1.1 — Vendored libraries, robust startup, CSP for classic**
+- [x] **v1.1.1 — Vendored libraries, robust startup, CSP for classic**
   - **Vendoring.** Files come from the registry tarballs the parent cached at the hand-off. For each package,
     `npm pack <dist.tarball URL> --offline --allow-remote=all --pack-destination <a new folder outside the worktree>`
     copies the cached `.tgz` out of the npm cache; it unpacks nothing. (Checked on 2026-12-05 with npm 12.2.0:
