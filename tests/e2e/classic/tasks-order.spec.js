@@ -1,6 +1,10 @@
 // Characterization of classic's task list, part 2 (v1.1.0): drag between lists, reorder, sort, filter, clear completed.
 // B22 (dragging while the title filter hides tasks, and dropping in a sorted view) belongs to the bugs2 spec, so every
 // drag here happens in the manual view with an empty filter.
+//
+// Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (tasks-crud.spec.js has it).
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -17,6 +21,7 @@ const progress = (page) => page.evaluate(() => document.getElementById('progress
 test.describe('drag between lists and reorder', () => {
   const abcd = () => [task('t_drg00001', 'A'), task('t_drg00002', 'B'), task('t_drg00003', 'C'), task('t_drg00004', 'D', { completed: true }), task('t_drg00005', 'E', { completed: true })];
 
+  // Changes on purpose in v1.1.2 (B22): a drop becomes a by-id move on the fresh list, so storage is no longer regrouped.
   test('dragging an active task onto the Completed list completes it, and storage regroups: active first, then completed', async ({ page }) => {
     await boot(page, { tasks: abcd() });
     await dragCard(page, 'B', 'E', { where: 'below' }); // below the last completed card
@@ -64,6 +69,7 @@ test.describe('drag between lists and reorder', () => {
     expect(await flags(page)).toEqual(['A', 'B', 'C', 'E*', 'D*']);
   });
 
+  // Changes on purpose in v1.1.2 (B22): a drop becomes a by-id move on the fresh list, so storage is no longer regrouped.
   test('any drop regroups storage, even a drop that changes nothing: an interleaved stored order becomes active-then-completed', async ({ page }) => {
     // stored order D*, A, E*, B: the lists show A, B and D, E
     await boot(page, { tasks: [task('t_drg00004', 'D', { completed: true }), task('t_drg00001', 'A'), task('t_drg00005', 'E', { completed: true }), task('t_drg00002', 'B')] });

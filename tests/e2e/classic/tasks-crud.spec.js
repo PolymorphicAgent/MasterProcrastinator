@@ -2,6 +2,12 @@
 // Pins what classic does today (js/app.js). Bugs of roadmap §10 belong to the bugs specs; this file steers around them:
 // no Enter key (B10), no `n` shortcut (O2), no createdAt of a duplicate (B13), no markdown links or HTML in descriptions
 // (B2, B6).
+//
+// Project choice: desktop, tablet and mobile run everything.
+// @nowebgl: two cheap tests ("Save adds the task ..." and "completed state survives a reload"): they prove the task list works
+// with no WebGL renderer, and the rest of this part never touches WebGL.
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -9,7 +15,17 @@ import {
   TODO, addTask, answerDialogs, boot, card, expectLists, fillDialog, openEdit, storedTasks, task, tap, setChecked,
 } from './tasks-support.js';
 
-guard();
+// Without WebGL classic hits B5: particles.js calls renderer.setSize at top level and renderer is null, so the whole file
+// throws. v1.1.1 fixes it; the bugs1 part owns B5's test.fail(), this spec only declares the errors the @nowebgl tests expect.
+const NOWEBGL_ALLOW = [
+  { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
+  { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
+  {
+    match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
+    reason: 'three.js logs this itself when WebGL is off, which is what the nowebgl project does on purpose; classic catches the throw',
+  },
+];
+guard({ allow: (info) => (info.project.name === 'nowebgl' ? NOWEBGL_ALLOW : []) });
 
 test.describe('start', () => {
   test('a known user with no tasks sees two empty lists and an empty progress bar', async ({ page }) => {
@@ -36,7 +52,8 @@ test.describe('add', () => {
     await expect(page.locator('#attachmentPreview')).toBeEmpty();
   });
 
-  test('Save adds the task at the top of Active and stores its exact shape', async ({ page }) => {
+  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
+  test('Save adds the task at the top of Active and stores its exact shape', { tag: '@nowebgl' }, async ({ page }) => {
     await boot(page);
     const before = await page.evaluate(() => Date.now());
     await addTask(page, { title: '  First task  ', due: '2099-12-31', description: 'plain words', color: '#ff0000' });
@@ -162,6 +179,7 @@ test.describe('edit', () => {
     await expect(page.locator('#attachmentPreview')).toBeEmpty();
   });
 
+  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
   test('Save updates the task in place and keeps its id, createdAt, completed state and position', async ({ page }) => {
     await boot(page, { tasks: three() });
     await openEdit(page, 'Beta');
@@ -208,6 +226,7 @@ test.describe('edit', () => {
     await expectLists(page, ['Brand new', 'Alpha', 'Beta'], ['Gamma']);
   });
 
+  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
   test('a legacy task with missing fields is completed on save: the missing fields appear, createdAt and completed do not', async ({ page }) => {
     await boot(page, { tasks: [{ id: 't_minimal1', title: 'Only id and title' }] });
     await openEdit(page, 'Only id and title');
@@ -321,6 +340,7 @@ test.describe('delete', () => {
 test.describe('complete', () => {
   const tasks = () => [task('t_cmp00001', 'A'), task('t_cmp00002', 'B'), task('t_cmp00003', 'C', { completed: true }), task('t_cmp00004', 'D')];
 
+  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
   test('ticking the checkbox moves the task to Completed, in stored order, and nothing else changes in storage', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     await setChecked(card(page, 'A').locator('.check'), true);
@@ -355,7 +375,7 @@ test.describe('complete', () => {
     expect(await width()).toBe('75%');
   });
 
-  test('completed state survives a reload', async ({ page }) => {
+  test('completed state survives a reload', { tag: '@nowebgl' }, async ({ page }) => {
     await boot(page, { tasks: tasks() });
     await setChecked(card(page, 'B').locator('.check'), true);
     await page.reload();

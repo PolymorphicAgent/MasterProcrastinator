@@ -4,6 +4,10 @@
 //
 // B4 (the version check throws for noFirstVisit without lastLoadedVersion) is declared with an allowance where a
 // scenario cannot avoid its page error; its test.fail() belongs to the bugs1 spec.
+//
+// Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (tasks-crud.spec.js has it).
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -39,6 +43,7 @@ test.describe('reload persistence', () => {
     await expect(card(page, 'First').locator('.color-strip')).toHaveCSS('background-color', 'rgb(0, 255, 0)');
   });
 
+  // Changes on purpose in v1.1.2: classic writes its keys only when they change, so a load of unchanged data writes less.
   test('a known user with no tasks: after load, localStorage holds exactly these keys', async ({ page }) => {
     await boot(page);
     const local = await readLocal(page);
@@ -64,6 +69,7 @@ test.describe('reload persistence', () => {
 test.describe('legacy item shapes', () => {
   guard();
 
+  // Changes on purpose in v1.1.2: the load-time write happens only when the dataURL migration changed something.
   test('every shape renders, and the first load rewrites storage only by giving every task an attachments array', async ({ page }) => {
     const fx = fixture('v1-classic-legacy-shapes.json');
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
@@ -121,6 +127,7 @@ test.describe('legacy item shapes', () => {
   });
 });
 
+// Changes on purpose in v1.1.4 (B4): the missing lastLoadedVersion no longer throws, and these users see the 1.1 notes once (the hidden readme dialog and the B4 allowance go).
 test.describe('users from before lastLoadedVersion existed', () => {
   // B4: the onload version check does JSON.parse(undefined) and throws, after the app has started.
   guard({ allow: [{ match: /"undefined" is not valid JSON/, reason: 'B4: noFirstVisit without lastLoadedVersion makes onPageLoad throw' }] });
@@ -174,6 +181,7 @@ test.describe('the empty first visit', () => {
   });
 });
 
+// Changes on purpose in v1.1.2 (§4.4): a corrupt hw.tasks blocks mutations and offers "Export raw data"; it is no longer overwritten with [].
 test.describe('a corrupt hw.tasks', () => {
   guard();
   const { base, cases } = fixture('v1-classic-corrupt-tasks.json');
@@ -333,6 +341,7 @@ test.describe('tasks that share file ids', () => {
     }
   });
 
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('deleting tasks removes a file only when the last task using it is gone', async ({ page }) => {
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
@@ -347,6 +356,7 @@ test.describe('tasks that share file ids', () => {
     expect(await storedTasks(page)).toEqual([]);
   });
 
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('a duplicate shares the files of its original: no blob is copied, and none is deleted while a copy uses it', async ({ page }) => {
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);

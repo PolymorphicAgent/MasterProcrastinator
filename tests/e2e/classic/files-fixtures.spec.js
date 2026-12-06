@@ -7,6 +7,10 @@
 // The failure of that move (a put that fails) is B24 and belongs to the bugs part; opening an HTML or SVG file from its
 // pill is B21 and belongs to the bugs part too. Nothing here opens a hostile file: they are imported, rendered, previewed
 // in the editor and exported, and a canary (window.__pwned, plus the guard's request check) says whether anything ran.
+//
+// Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (files-attach and files-export-import have it).
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -85,6 +89,7 @@ test.describe('historical export shapes, imported', () => {
   ];
 
   for (const shape of SHAPES) {
+    // Changes on purpose in v1.1.3 (B21): pills of types outside the safe list no longer have a blob: href (they download as octet-stream).
     test(`${shape.file}: imports as the fixture says, files stored, cards drawn, and today's export gives the same content back`, async ({ page }) => {
       const fx = fixture(shape.file);
       const d = dialogs(page);
@@ -147,6 +152,7 @@ test.describe('historical export shapes, imported', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('fields classic does not know', () => {
+  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is an f_ id whose record exists.
   test('import keeps unknown item fields, rebuilds attachments as {id,name,type}, deletes the icon fields and drops attachments with neither dataURL nor id', async ({ page }) => {
     const fx = fixture('v1-export-unknown-fields.json');
     const d = dialogs(page);
@@ -215,6 +221,7 @@ test.describe('fields classic does not know', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('hostile input', () => {
+  // Changes on purpose in v1.1.3 (B21): an SVG or HTML icon is no longer drawn from a blob: URL (it is rasterised to PNG), and unsafe attachments download as octet-stream.
   test('HTML and SVG attachments and icons, markup in names and titles: imported as data, nothing runs, nothing is requested', async ({ page }) => {
     const fx = fixture('v1-hostile-files.json');
     const d = dialogs(page);

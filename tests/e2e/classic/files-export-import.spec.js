@@ -6,6 +6,11 @@
 //
 // What the historical export shapes and hostile files do on import is files-fixtures.spec.js. Not asserted here, because other
 // parts own them: orphaned blobs after an overwriting import (B8), the legacy inline load (B24).
+//
+// Project choice: desktop, tablet and mobile run everything.
+// @nowebgl: the export, wipe, import round trip (the whole file path: IndexedDB, data URLs, the download and the file chooser).
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -13,7 +18,17 @@ import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { KNOWN, boot, bytesOfDataURL, card, dialogs, exportJson, fixture, png, press, storedFiles, storedTasks, task } from './files-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 
-guard();
+// Without WebGL classic hits B5: particles.js calls renderer.setSize at top level and renderer is null, so the whole file
+// throws. v1.1.1 fixes it; the bugs1 part owns B5's test.fail(), this spec only declares the errors the @nowebgl tests expect.
+const NOWEBGL_ALLOW = [
+  { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
+  { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
+  {
+    match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
+    reason: 'three.js logs this itself when WebGL is off, which is what the nowebgl project does on purpose; classic catches the throw',
+  },
+];
+guard({ allow: (info) => (info.project.name === 'nowebgl' ? NOWEBGL_ALLOW : []) });
 
 const RED = png(8, 8, [220, 38, 38]);
 const BLUE = png(12, 6, [37, 99, 235]);
@@ -142,7 +157,8 @@ test.describe('Export', () => {
 });
 
 test.describe('Round trip', () => {
-  test('export, wipe, import: the same tasks come back, with new stored files and clean hw.tasks', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (B21): pills of types outside the safe list no longer have a blob: href (they download as octet-stream).
+  test('export, wipe, import: the same tasks come back, with new stored files and clean hw.tasks', { tag: '@nowebgl' }, async ({ page }) => {
     const { files, tasks } = sample();
     await boot(page, { tasks, files });
     const first = await exportJson(page);

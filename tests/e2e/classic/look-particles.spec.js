@@ -58,6 +58,7 @@ function readParticles(page) {
   }));
 }
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('with nothing stored: particles on, 3500 of them, the amount is not stored until changed', async ({ page }) => {
   await boot(page);
   const p = await readParticles(page);
@@ -95,6 +96,7 @@ test('hw.particles = 0 starts with no particles, the toggle off and the amount f
   expect((await readLocal(page))['hw.particles']).toBe('0');
 });
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('toggling off removes the particles, hides the amount field and stores 0; toggling on brings them back', async ({ page }) => {
   await boot(page);
   await openSettings(page);
@@ -125,6 +127,7 @@ test('particles switched off stay off after a reload', async ({ page }) => {
   expect(p).toMatchObject({ hasParticles: false, sceneChildren: 0, animating: false, toggleChecked: false, optsHidden: true });
 });
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('typing a new amount makes exactly that many particles, stores it, and keeps it after a reload', async ({ page }) => {
   await boot(page);
   await openSettings(page);
@@ -146,6 +149,7 @@ test('typing a new amount makes exactly that many particles, stores it, and keep
   expect(p.originalPositions).toBe(100 * 3);
 });
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('Reset puts the amount back to 3500 in the field, the state, storage and the scene', async ({ page }) => {
   await boot(page, { 'hw.particlesCount': '250' });
   expect((await readParticles(page)).points).toBe(250);
@@ -163,6 +167,7 @@ test('a stored amount is used at start-up', async ({ page }) => {
   expect(p).toMatchObject({ points: 250, stateCount: 250, countValue: '250' });
 });
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('a stored amount that is text or empty falls back to 3500 (and is left in storage)', async ({ page }) => {
   for (const bad of ['abc', '']) {
     await boot(page, { 'hw.particlesCount': bad });
@@ -172,6 +177,7 @@ test('a stored amount that is text or empty falls back to 3500 (and is left in s
   }
 });
 
+// Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
 test('text in the amount field is ignored: nothing is stored and the particles are not rebuilt', async ({ page }) => {
   await boot(page);
   await openSettings(page);

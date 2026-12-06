@@ -9,6 +9,10 @@
 //   * the import deletes all three on every item;
 //   * an attachment with neither a dataURL nor an id is dropped, by the load and by the import.
 // B24 (a failed move into IndexedDB loses the inline data) belongs to the bugs2 spec.
+//
+// Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (tasks-crud.spec.js has it).
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -35,6 +39,7 @@ test.describe('fields classic does not know, as stored', () => {
     expect(Object.keys(stored[0]).sort()).toEqual(Object.keys(t1).sort());
   });
 
+  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
   test('edit keeps unknown fields and the icon, and Object.assign touches only the five edited fields plus attachments', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-unknown-fields.json');
     const t1 = fx.local['hw.tasks'][0];
@@ -174,6 +179,7 @@ test.describe('import', () => {
     expect(await page.locator('#importFile').inputValue()).toBe(''); // the input is cleared, so the same file can be chosen again
   });
 
+  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is an f_ id whose record exists.
   test('OK replaces the tasks: unknown fields kept, icon and attachment fields rebuilt, missing ids made', async ({ page }) => {
     await seedExisting(page);
     const seen = answerDialogs(page, true);

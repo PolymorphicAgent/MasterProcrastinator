@@ -3,6 +3,12 @@
 //
 // Steered around on purpose, because other parts own them: removal inside the edit dialog and what Cancel does to it (B9),
 // orphaned blobs after a replaced icon, an overwriting import or "Clear" (B8), and opening HTML/SVG files (B21).
+//
+// Project choice: desktop, tablet and mobile run everything.
+// @nowebgl: the test that adds a task with an icon and attachments (card, storage and reload): files go through IndexedDB
+// and blob: URLs, which must work without WebGL.
+// Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
+// text, never anything that depends on painting.
 
 import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -11,7 +17,17 @@ import { readFiles } from '../../helpers/seed.js';
 import { countFileDeletions } from './file-deletes.js';
 import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
 
-guard();
+// Without WebGL classic hits B5: particles.js calls renderer.setSize at top level and renderer is null, so the whole file
+// throws. v1.1.1 fixes it; the bugs1 part owns B5's test.fail(), this spec only declares the errors the @nowebgl tests expect.
+const NOWEBGL_ALLOW = [
+  { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
+  { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
+  {
+    match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
+    reason: 'three.js logs this itself when WebGL is off, which is what the nowebgl project does on purpose; classic catches the throw',
+  },
+];
+guard({ allow: (info) => (info.project.name === 'nowebgl' ? NOWEBGL_ALLOW : []) });
 
 const ICON_RED = { name: 'red.png', mimeType: 'image/png', buffer: png(8, 8, [220, 38, 38]) };
 const ICON_GREEN = { name: 'green.png', mimeType: 'image/png', buffer: png(10, 10, [22, 163, 74]) };
@@ -24,7 +40,8 @@ const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const b64 = (buf) => Buffer.from(buf).toString('base64');
 
 test.describe('adding', () => {
-  test('a task with an icon and attachments: card, storage and reload', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (B21): pills of types outside the safe list no longer have a blob: href (they download as octet-stream).
+  test('a task with an icon and attachments: card, storage and reload', { tag: '@nowebgl' }, async ({ page }) => {
     await boot(page);
     await addTask(page, { title: 'With files', icon: ICON_RED, files: [NOTES, BLUE, BIN] });
 
@@ -138,6 +155,7 @@ test.describe('adding', () => {
 });
 
 test.describe('opening an attachment', () => {
+  // Changes on purpose in v1.1.3 (B21): attachments of a safe type (plain text, images) open in a new tab; the others download as octet-stream.
   test('clicking a pill downloads the file under its own name', async ({ page }) => {
     await boot(page);
     await addTask(page, { title: 'Download me', files: [NOTES, BIN] });
@@ -158,6 +176,7 @@ test.describe('opening an attachment', () => {
 });
 
 test.describe('removing an attachment from the card', () => {
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('✕ asks first; "Cancel" keeps it, "OK" removes it and its stored file', async ({ page }) => {
     const d = dialogs(page, [false, true]);
     await boot(page);
@@ -183,6 +202,7 @@ test.describe('removing an attachment from the card', () => {
     await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([before[1].id]);
   });
 
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('removing an attachment keeps a file that a duplicate still uses, and drops it with the last use', async ({ page }) => {
     dialogs(page); // accept everything
     await boot(page);
@@ -310,6 +330,7 @@ test.describe('the edit dialog', () => {
 });
 
 test.describe('deleting a task', () => {
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('deleting a task deletes its icon and attachments from IndexedDB', async ({ page }) => {
     const d = dialogs(page, [false, true]);
     await boot(page);
@@ -332,6 +353,7 @@ test.describe('deleting a task', () => {
     await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([survivor.attachments[0].id]);
   });
 
+  // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('deleting the original keeps the files a duplicate uses; deleting the duplicate then removes them', async ({ page }) => {
     dialogs(page);
     await boot(page);

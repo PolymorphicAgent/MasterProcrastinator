@@ -132,6 +132,7 @@ test('Settings -> About opens the About dialog with the same content', async ({ 
   await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
 });
 
+// Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
 test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
   await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
   await boot(page, {});
