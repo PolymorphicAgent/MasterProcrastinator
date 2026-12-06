@@ -109,6 +109,23 @@ test.describe('Export', () => {
     expect(json.tasks).toEqual([]);
   });
 
+  test('a task whose icon and attachment files are missing exports with attachments [], its iconId kept and no icon fields', async ({ page }) => {
+    // Classic 1.1 keeps this: the attachment is silently dropped from the file and the dangling iconId stays. The new app's
+    // export handles missing files its own way (roadmap §4.12).
+    const dangling = task('t_dang', 'Files are gone', {
+      iconId: 'f_gone0001',
+      attachments: [{ id: 'f_gone0002', name: 'gone.txt', type: 'text/plain' }],
+    });
+    await boot(page, { tasks: [dangling] }); // no files seeded: both records are missing
+    expect(await storedFiles(page)).toEqual([]);
+    const { json } = await exportJson(page);
+    expect(json.tasks).toEqual([{ ...dangling, attachments: [] }]);
+    expect(json.tasks[0].iconId).toBe('f_gone0001');
+    for (const k of ['iconDataURL', 'iconName', 'iconType']) expect(json.tasks[0]).not.toHaveProperty(k);
+    // and the export changed nothing in storage
+    expect(await storedTasks(page)).toEqual([dangling]);
+  });
+
   test('a real export has the keys of the 9b0bbe2 fixture (the shape the live code writes)', async ({ page }) => {
     const { files, tasks } = sample();
     await boot(page, { tasks, files });
