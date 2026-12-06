@@ -15,7 +15,9 @@
 //    a revoked URL or an href that is still empty;
 //  - a popup on the site's origin (blob: or http) means the flag is read inside that popup, which is its own write;
 //  - a download means nothing ran; a popup on the browser's error page (a URL revoked in the meantime) is opened again, at
-//    most three times, then the test throws; neither a document nor a download in time throws too.
+//    most three times, then the test throws. An attempt that gives neither a document nor a download in time is opened again
+//    the same way (under eight workers a popup can stay blank for a long while: the full run of v1.1.1 saw one miss a 10 s
+//    wait, and the same test passed 135 of 135 alone); the tests get three times the default timeout (test.slow()) to afford it.
 // "No URL at all" is the one outcome without a popup. Today the element always has a URL, so that branch can't be taken by
 // accident; it is what a fixed app gives (v1.1.3: pills of unsafe types lose their blob: href, an SVG icon becomes a PNG).
 //
@@ -54,7 +56,7 @@ guard({
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b21.json', import.meta.url), 'utf8'));
 const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
-const OPEN_TIMEOUT = 10_000; // a loaded machine needs this: a 5 s wait once missed a slow popup
+const OPEN_TIMEOUT = 15_000; // per attempt: a loaded machine needs this (a 5 s wait once missed a slow popup, a 10 s one did too)
 const ATTEMPTS = 3;
 
 async function open(page) {
@@ -133,11 +135,12 @@ async function readPopup(popup, origin, flag) {
 
 /**
  * Open the element's URL in a new tab and say what came of it: { kind: 'none' } (no URL), { kind: 'download' },
- * { kind: 'foreign' } or { kind: 'page', flag, contentType, violations }. Throws when neither a document nor a download arrives in time, and when the
- * URL was dead on every attempt.
+ * { kind: 'foreign' } or { kind: 'page', flag, contentType, violations }. An attempt that gives nothing in time (no document, no download)
+ * or a dead URL is repeated with a fresh click; it throws when that happens on every attempt.
  */
 async function openInNewTab(page, target, flag) {
   const origin = new URL(page.url()).origin;
+  let last = 'dead';
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const popups = [];
     let settle;
@@ -158,8 +161,8 @@ async function openInNewTab(page, target, flag) {
         first,
         new Promise((resolve) => (timer = setTimeout(() => resolve({ kind: 'timeout' }), OPEN_TIMEOUT))),
       ]);
-      if (outcome.kind === 'timeout') throw new Error(`B21: opening ${url} gave neither a document on the site nor a download within ${OPEN_TIMEOUT / 1000} s`);
-      if (outcome.kind !== 'dead') return outcome;
+      if (outcome.kind !== 'dead' && outcome.kind !== 'timeout') return outcome;
+      last = outcome.kind === 'timeout' ? `gave neither a document on the site nor a download within ${OPEN_TIMEOUT / 1000} s` : "was dead (the browser's error page)";
     } finally {
       clearTimeout(timer);
       page.off('download', onDownload);
@@ -167,7 +170,7 @@ async function openInNewTab(page, target, flag) {
       await Promise.all(popups.map((popup) => popup.close().catch(() => {})));
     }
   }
-  throw new Error(`B21: the URL was dead (the browser's error page) on all ${ATTEMPTS} attempts`);
+  throw new Error(`B21: opening the URL ${last} on all ${ATTEMPTS} attempts (the last one shown)`);
 }
 
 const HTML_PILL = { rowText: 'Has an HTML attachment', selector: 'a.attachment-pill', attr: 'href', fileId: 'f_b21html' };
@@ -178,6 +181,7 @@ const SCRIPTABLE = ['text/html', 'application/xhtml+xml', 'image/svg+xml'];
 const loadedAs = (outcome) => (outcome.kind === 'page' ? outcome.contentType : null);
 
 test('B21 under the CSP: opened in a new tab, each file runs as a page of the site, its script is blocked and the violation is reported', async ({ page }) => {
+  test.slow(); // up to three attempts of OPEN_TIMEOUT per file, on a loaded machine
   await open(page);
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
@@ -197,6 +201,7 @@ test('B21 under the CSP: opened in a new tab, each file runs as a page of the si
 });
 
 test.fail('B21: opening an imported HTML attachment from its pill does not load it as a page of the site', async ({ page }) => {
+  test.slow(); // up to three attempts of OPEN_TIMEOUT per file, on a loaded machine
   await open(page);
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
@@ -207,6 +212,7 @@ test.fail('B21: opening an imported HTML attachment from its pill does not load 
 });
 
 test.fail('B21: opening an imported SVG icon in a tab does not load it as a page of the site', async ({ page }) => {
+  test.slow(); // up to three attempts of OPEN_TIMEOUT per file, on a loaded machine
   await open(page);
   // Drawn as an <img>, the SVG's script never runs; it is the page it is opened as that is the problem.
   const icon = page.locator('#todoList .todo-item', { hasText: 'Has an SVG icon' }).locator('img.icon');
