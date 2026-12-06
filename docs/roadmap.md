@@ -1035,7 +1035,9 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
     every `/v1/` path as if `v1/` were absent; from v1.7.1 it injects network faults; and from v1.7.2 it can serve the
     built-in tombstone in place of the real `sw.js`. It
     accepts only POST with the header `X-MP-Dev: 1`, which a cross-site page can't send without a CORS preflight, and
-    the server answers no preflight.
+    the server answers no preflight. Its body is `{"mode": "<name>", "on": true|false}`; it answers 204 when done,
+    403 without the header, 400 for a bad body or an unknown mode and 405 for any other method. The modes are a table
+    in `server/lib/fault.mjs` (v1.1.5's one row is `dummy-sw`; later versions add theirs).
 - **Dev mode guards (v1.1.0):** `--dev` binds only to loopback, and rejects any request whose `Host` header isn't
   `localhost`, `127.0.0.1` or `[::1]` with the server's port, so a DNS-rebinding page can't reach it.
 - **Fixtures** (`tests/fixtures/`, named `v1-*.json` and `v2-*.json`; `.gitignore` gets `!tests/fixtures/**`):
@@ -1483,7 +1485,8 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       (`clients.matchAll({type: 'window'})`) and posts `{type: 'mp-retire'}` to each one outside `/v1/`;
     - a client that answers `{type: 'mp-retire-handled'}` within 10 s is left alone: from v1.7.2 the app reloads
       through its own safe path, after saves and imports finish and open dialogs close;
-    - after 10 s it calls `clients.matchAll({type: 'window'})` again and navigates, to its own URL, only the clients
+    - after 10 s it calls `clients.matchAll({type: 'window'})` again and navigates, to its own URL without its fragment
+      (navigating to the same URL with a `#fragment` reloads nothing), only the clients
       that haven't answered **and** whose `visibilityState` is `'visible'` at that moment (an app that failed to boot,
       in front of the user). A hidden or frozen page is left alone: it gets
       the message when it resumes, and once the registration is gone a manual reload reaches the server. `/v1/` pages
@@ -1543,7 +1546,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - only the data volume is writable (used from v1.8);
     - a restart policy, and `stop_grace_period: 10s` so a shutdown can finish (v1.1.5).
 
-    Plus `deploy/.env.example`. Inside the container the server listens on `HOST=0.0.0.0`; the port binding decides who
+    Plus `deploy/.env.example`, which shows the emergency switch commented out (`# CSP_MODE=report-only`). Inside the container the server listens on `HOST=0.0.0.0`; the port binding decides who
     can reach it.
   - **`deploy/README.md`**, in the style of Folio's:
     - setup and updating, including creating the data folder with Folio's step
@@ -1580,7 +1583,8 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - **`--origin <url>`**, for the server itself:
       - Content-Types and Cache-Control;
       - the CSP and the other headers, HSTS included as the server sends it;
-      - that a Report-Only CSP is never there without an enforced one;
+      - that a Report-Only CSP is never there without an enforced one, so while the emergency switch
+        `CSP_MODE=report-only` is on this check fails on purpose (the switch is never the normal state);
       - that private paths are 404, and that `/sw.js` answers (the tombstone until v1.7.1);
       - that each served HTML document is byte for byte the repo's file (`--repo`, default the current folder);
       - that `/api/health` doesn't report `reminders: 'misconfigured'` (the field exists from v1.1.5).
@@ -2399,8 +2403,12 @@ the main line.
 
 **Integration surface.**
 - `routes/reminders.mjs` exports `mountReminders(env)`. It validates the whole reminder configuration and returns
-  `{handler, close, state}`, where `state` is `'off'` (no `MP_KEYS`), `'on'` or `'misconfigured'`.
-- `keys.mjs` exports the `--new-key` command.
+  `{handler, close, state}`, where `state` is `'off'` (no `MP_KEYS`), `'on'` or `'misconfigured'`. As v1.1.5 fixes
+  the contract: the server awaits it at start, before listening, for at most 5 s (later counts as `'misconfigured'`,
+  and a late result is closed); it reads `state` on every request; and the reminder routes reach `handler` only
+  while `state` is `'on'` (404 otherwise).
+- `keys.mjs` exports `runNewKey(label, {env, stdout, stderr, args})`, which returns the exit code; `mp-server.mjs
+  --new-key <label>` calls it (v1.1.5 fixes the call).
 - `close()` stops the scheduler and writes any pending state synchronously.
 
 **Reminders never take the site down.**
