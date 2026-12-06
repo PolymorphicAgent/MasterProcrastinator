@@ -518,6 +518,22 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     assert.deepEqual(s.confirms[0].shown.map((x) => x.title), ['one', 'two']);
   });
 
+  test('a confirmed mismatch during a drag asks only at dragend', () => {
+    const s = stale();
+    s.run('storeLoadBegin()');
+    oldTabWrites(s, [t('t_8', 'eight')]);
+    s.run('storeSync()');
+    s.sandbox.dragging = true;
+    s.advance(250);
+    assert.equal(s.confirms.length, 0);
+    s.run('storeFlush()');
+    assert.equal(s.confirms.length, 0);
+    s.sandbox.dragging = false;
+    s.run('storeFlush()');
+    assert.equal(s.confirms.length, 1);
+    assert.deepEqual(s.confirms[0].shown.map((x) => x.title), ['one', 'two']);
+  });
+
   test('an adoption deferred by a dialog still updates the last sealed list: Put back then keeps the other tab\'s legitimate edit', () => {
     const s = stale();
     s.run('storeLoadBegin()');
@@ -630,7 +646,7 @@ describe('storage events (storeSync)', () => {
     assert.equal(s.confirms.length, 0);
   });
 
-  test('while a dialog or a drag holds adoption back the list is not adopted; the flush adopts it', () => {
+  test('while a dialog with unsaved input holds adoption back the list is not adopted; the flush adopts it', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
     s.sandbox.blocked = true;
@@ -640,6 +656,37 @@ describe('storage events (storeSync)', () => {
     s.sandbox.blocked = false;
     s.run('storeFlush()');
     assert.deepEqual(s.titles(), ['one', 'from B']);
+  });
+
+  test('during a drag an adopted list updates state.tasks but its render is deferred; the flush at dragend renders once', () => {
+    const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
+    s.run('storeLoadBegin()');
+    s.sandbox.dragging = true;
+    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
+    s.events.length = 0;
+    s.run('storeSync()');
+    assert.deepEqual(s.titles(), ['one', 'from B']); // adopted in memory
+    assert.ok(!s.events.includes('render')); // not drawn
+    s.run('storeFlush()');
+    assert.ok(!s.events.includes('render')); // still dragging: nothing happens
+    s.sandbox.dragging = false;
+    s.run('storeFlush()');
+    assert.equal(s.events.filter((e) => e === 'render').length, 1); // one render at dragend
+    s.run('storeFlush()');
+    assert.equal(s.events.filter((e) => e === 'render').length, 1); // and only one
+  });
+
+  test('a render deferred by a drag is dropped when a later render draws the list anyway', () => {
+    const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
+    s.run('storeLoadBegin()');
+    s.sandbox.dragging = true;
+    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
+    s.run('storeSync()');
+    s.run('tasksCommit({ apply(list) { list.push({ id: "t_3", title: "own" }); return list; } })'); // the drop's own commit renders
+    s.sandbox.dragging = false;
+    s.events.length = 0;
+    s.run('storeFlush()');
+    assert.ok(!s.events.includes('render'));
   });
 
   test('a corrupt list arriving live: no Put back, the unreadable state, the last readable list stays', () => {

@@ -36,8 +36,12 @@ const storeUI = {
   setBusy(on) {
     if (typeof document !== 'undefined' && document.body) document.body.classList.toggle('busy', !!on);
   },
-  // true while the item dialog has unsaved input or a drag is in progress: adoption and the Put back question wait
+  // true while the item dialog has unsaved input: an adopted list is not taken over (state.tasks stays as it is) and the Put
+  // back question waits, until storeFlush() is called when the dialog has closed
   adoptBlocked() { return false; },
+  // true while a card is being dragged: an adopted list updates state.tasks but its render() is deferred, and the Put back
+  // question waits, until storeFlush() is called at dragend
+  dragging() { return false; },
   // the stored list can't be read (also called again when a live read finds it unreadable)
   onUnreadable() {},
   // the stored list is readable again after the tab had entered the unreadable state live
@@ -272,8 +276,10 @@ const storeQueue = [];
 // A mismatch is being re-read and decided (or its prompt waits for a dialog or a drag).
 let storeDeciding = false;
 let storeWaitingBlocked = false;
-// An adopted list that state.tasks doesn't hold yet because a dialog or a drag holds it back.
+// An adopted list that state.tasks doesn't hold yet because the item dialog holds it back.
 let storeDeferred = false;
+// state.tasks holds an adopted list that is not drawn yet because a drag is in progress.
+let storeRenderDeferred = false;
 let storeTimer = null;
 
 function storeBusyUpdate() {
@@ -288,8 +294,18 @@ function storeAdoptList(raw, list) {
   }
   storeDeferred = false;
   state.tasks = taskEntries(list);
-  storeUI.render();
+  storeDrawAdopted();
   return true;
+}
+
+/** Draw an adopted list, unless a drag is in progress: then dragend draws it once (storeFlush). */
+function storeDrawAdopted() {
+  if (storeUI.dragging()) {
+    storeRenderDeferred = true;
+    return;
+  }
+  storeRenderDeferred = false;
+  storeUI.render();
 }
 
 /** Adopt a read that matches (or is accepted): the list is the stored one, an absent or empty key is []. */
@@ -384,6 +400,7 @@ function storeApply(spec, read) {
   const written = JSON.parse(newRaw);
   storeLastSealed = { raw: newRaw };
   storeDeferred = false;
+  storeRenderDeferred = false;
   state.tasks = taskEntries(written);
   storeUI.render();
   return storeFinish(spec, { status: 'written', ctx, list: written });
@@ -448,13 +465,14 @@ function storeRespond(read) {
     storeFinishDecision();
     return;
   }
-  if (storeUI.adoptBlocked()) {
+  if (storeUI.adoptBlocked() || storeUI.dragging()) {
     storeWaitingBlocked = true; // storeFlush() resumes once the dialog has closed or the drag has ended
     return;
   }
   // 1. the previous state is the last sealed list, and the tab shows it before the prompt
   state.tasks = taskEntries(parseStoredList(storeLastSealed.raw).list || []);
   storeDeferred = false;
+  storeRenderDeferred = false;
   storeUI.render();
   // 2. respond
   if (confirm(STORE_PUT_BACK_QUESTION)) {
@@ -483,17 +501,20 @@ function storeRespond(read) {
 }
 
 /**
- * A dialog has closed or a drag has ended: do what was held back (the Put back question, or an adopted list).
- * Nothing happens while storeUI.adoptBlocked() is still true.
+ * A dialog has closed or a drag has ended: do what was held back (the Put back question, an adopted list, or the draw of one).
+ * Nothing happens while storeUI.adoptBlocked() or storeUI.dragging() is still true.
  */
 function storeFlush() {
-  if (storeUI.adoptBlocked()) return;
+  if (storeUI.adoptBlocked() || storeUI.dragging()) return;
   if (storeWaitingBlocked) {
     storeWaitingBlocked = false;
     storeDecide();
   } else if (storeDeferred) {
     storeDeferred = false;
     storeSync();
+  } else if (storeRenderDeferred) {
+    storeRenderDeferred = false;
+    storeUI.render();
   }
 }
 

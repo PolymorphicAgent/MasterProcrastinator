@@ -6,7 +6,7 @@
 // The context has a Map-backed `localStorage` (every write attempt is in `s.log`, failed ones marked), a `confirm` and an
 // `alert` that record their calls, a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read), and a `state`
 // and a `uid` as classic's globals.js has them. `storeUI` is stubbed: the hooks record into `s.events`, and
-// `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers. Values that come out of the context are made of the
+// `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers (the dialog with unsaved input) and `s.sandbox.dragging` what `storeUI.dragging()` answers (a card is being dragged). Values that come out of the context are made of the
 // context's own Array and Object, so compare them through `s.plain(value)` (a JSON round trip) with `assert.deepEqual`.
 //
 // store.js is read through paths.js (classicPath), like every test that reads classic's files.
@@ -52,6 +52,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) 
   const sandbox = {
     localStorage: storage.api,
     blocked: false,
+    dragging: false,
     events,
     confirm: (message) => {
       confirms.push({ message, shown: JSON.parse(vm.runInContext('JSON.stringify(state.tasks)', ctx)) });
@@ -72,6 +73,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) 
     storeUI.render = () => events.push('render');
     storeUI.setBusy = (on) => events.push(on ? 'busy' : 'idle');
     storeUI.adoptBlocked = () => blocked;
+    storeUI.dragging = () => dragging;
     storeUI.onUnreadable = () => events.push('unreadable');
     storeUI.onReadable = () => events.push('readable');
     storeUI.onSealBroken = () => events.push('sealBroken');
