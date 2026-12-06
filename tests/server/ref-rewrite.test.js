@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
+import { rewriteCdnUrls } from '../../server/lib/refrewrite.mjs';
 import { REPO_ROOT, request } from '../helpers/mpserver.js';
 
 const THREE = 'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js';
@@ -90,6 +91,75 @@ describe('/__dev/ref/ CDN rewrite', () => {
     assert.match(page.text, /\/vendor\/three\/0\.149\.0\/build\/three\.min\.js/, 'any HTML document of a copy is rewritten');
     for (const p of ['/__dev/ref/live1.0/', '/__dev/ref/live1.0/page.html']) {
       assert.equal((await request(base, p)).headers['content-security-policy'], undefined, p);
+    }
+  });
+});
+
+// The match is a tag-shaped textual match over the raw HTML: it does not know comments, script text or which attribute a
+// `src=` sits in. That is harmless, because the only thing it ever does is turn one of the three known CDN URLs into its
+// vendored same-origin path. These near-misses pin what it does today, so a change to the match shows up here.
+describe('rewriteCdnUrls: near-misses, pinned as they are', () => {
+  const rewrite = (html) => rewriteCdnUrls(Buffer.from(html, 'latin1')).toString('latin1');
+  const THREE_LOCAL = '/vendor/three/0.149.0/build/three.min.js';
+  const FONTS_LOCAL = '/vendor/fonts/2026-12-05/fonts.css';
+
+  test('rewritten: a CDN tag inside an HTML comment', () => {
+    assert.equal(rewrite(`<!-- <script src="${THREE}"></script> -->`), `<!-- <script src="${THREE_LOCAL}"></script> -->`);
+  });
+
+  test('rewritten: a CDN tag inside a script string', () => {
+    assert.equal(
+      rewrite(`<script>document.write('<script src="${THREE}"><\\/script>');</script>`),
+      `<script>document.write('<script src="${THREE_LOCAL}"><\\/script>');</script>`,
+    );
+  });
+
+  test("rewritten: a known URL inside another attribute's value, when it is written as src= or href= there", () => {
+    assert.equal(
+      rewrite(`<link rel="stylesheet" title='see href="${FONTS}" here'>`),
+      `<link rel="stylesheet" title='see href="${FONTS_LOCAL}" here'>`,
+    );
+  });
+
+  test('rewritten: an upper-cased tag and attribute name, with spaces around the equals sign', () => {
+    assert.equal(rewrite(`<SCRIPT SRC = "${THREE}"></SCRIPT>`), `<SCRIPT SRC = "${THREE_LOCAL}"></SCRIPT>`);
+  });
+
+  test('left alone: an unquoted value and an upper-cased URL', () => {
+    const unquoted = `<script src=${THREE}></script>`;
+    const upper = `<script src="${THREE.toUpperCase()}"></script>`;
+    assert.equal(rewrite(unquoted), unquoted);
+    assert.equal(rewrite(upper), upper);
+  });
+
+  test('a document with nothing to rewrite comes back as the same Buffer', () => {
+    const html = Buffer.from('<script src="js/a.js"></script>');
+    assert.equal(rewriteCdnUrls(html), html);
+  });
+});
+
+describe('rewriteCdnUrls: unterminated tags', () => {
+  test('a long run of unterminated tags comes back unchanged, in linear time', () => {
+    // `/<script\b[^>]*>/gi` re-scans to the end of the input for every `<script`: this input (1.6 MB) took minutes.
+    for (const open of ['<script ', '<link ', '<SCRIPT\n']) {
+      const html = Buffer.from(open.repeat(200000));
+      const started = performance.now();
+      const out = rewriteCdnUrls(html);
+      const ms = performance.now() - started;
+      assert.equal(out, html, `${JSON.stringify(open)}: the same Buffer, unchanged`);
+      assert.ok(ms < 2000, `${JSON.stringify(open)} took ${Math.round(ms)} ms`);
+    }
+  });
+
+  test('a tag before an unterminated one is still rewritten, and the rest is kept', () => {
+    const html = `<script src="${THREE}"></script><script src="${THREE}"`;
+    const out = rewriteCdnUrls(Buffer.from(html)).toString('latin1');
+    assert.equal(out, `<script src="/vendor/three/0.149.0/build/three.min.js"></script><script src="${THREE}"`);
+  });
+
+  test('a tag name that merely starts with script or link is not a script or link tag', () => {
+    for (const html of [`<scripts src="${THREE}">`, `<link2 href="${FONTS}">`, `<scriptsrc="${THREE}">`]) {
+      assert.equal(rewriteCdnUrls(Buffer.from(html)).toString('latin1'), html);
     }
   });
 });
