@@ -1,5 +1,6 @@
-// mp-server --dev: static serving, safe paths, query handling, MIME types, headers (brief item 3).
-// Real HTTP against real server processes on free ports.
+// mp-server: static serving, safe paths, query handling, MIME types, headers (v1.1.0's brief item 3, rewritten for v1.1.5's
+// allowlist: every refusal is the same 404, links are checked by their real path). The allowlist's own cases are in
+// allowlist.test.js. Real HTTP against real server processes on free ports.
 //
 // A request that expects classic's content (the document, js/, css/, img/, ABOUT.md) builds its URL from
 // tests/helpers/urls.js, so it follows classic to /v1/ at the switch-over; the rest are facts about the root
@@ -15,12 +16,17 @@ import { createMpServer } from '../../server/lib/create-server.mjs';
 import { REPO_ROOT, rawRequest, request, startServer } from '../helpers/mpserver.js';
 import { CLASSIC_URL, classicUrl } from '../helpers/urls.js';
 
-/** A throwaway site: index.html, js/app.js, a secret outside the root, and links that try to escape. */
+/**
+ * A throwaway site: index.html, js/app.js, a secret outside the root, and links that try to escape. The links sit inside an
+ * allowed folder (js/, vendor/), so they reach the allowlist's second check (the real path); the same names at the root
+ * are 404 at the first check, before the file system is touched.
+ */
 function makeSite() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-site-'));
   const root = path.join(base, 'site');
   const outside = path.join(base, 'outside');
   fs.mkdirSync(path.join(root, 'js'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'vendor'), { recursive: true });
   fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
   fs.mkdirSync(path.join(root, 'tests', 'harness'), { recursive: true });
   fs.mkdirSync(path.join(root, '.git'));
@@ -34,10 +40,14 @@ function makeSite() {
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside secret');
   // A directory junction on Windows, a symlink elsewhere: both resolve outside the root.
   const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(outside, path.join(root, 'js', 'escape'), kind);
+  // A link inside an allowed folder to another allowed folder is fine (its real path is allowlisted too).
+  fs.symlinkSync(path.join(root, 'js'), path.join(root, 'vendor', 'jslink'), kind);
+  // An alias of the dev-only folder: production must refuse it by real path, not only by spelling; dev serves it.
+  fs.symlinkSync(path.join(root, 'tests', 'harness'), path.join(root, 'js', 'alias'), kind);
+  // The same three links at the root: not allowlisted names, so 404 at the first check, in both modes.
   fs.symlinkSync(outside, path.join(root, 'escape'), kind);
-  // A link that stays inside the root is fine.
   fs.symlinkSync(path.join(root, 'js'), path.join(root, 'jslink'), kind);
-  // An alias of the dev-only folder: production must refuse it by real path, not only by spelling.
   fs.symlinkSync(path.join(root, 'tests', 'harness'), path.join(root, 'alias'), kind);
   return { base, root };
 }
@@ -116,7 +126,7 @@ describe('mp-server --dev on this checkout', () => {
     }
   });
 
-  test('traversal is refused in every encoding', async () => {
+  test('traversal is refused in every encoding (404, like a missing file)', async () => {
     const refused = [
       '/../package.json',
       '/js/../../package.json',
@@ -133,10 +143,11 @@ describe('mp-server --dev on this checkout', () => {
     ];
     for (const p of refused) {
       const r = await request(srv, p);
-      assert.ok([400, 403].includes(r.status), `${p} must be refused outright, got ${r.status}`);
+      assert.equal(r.status, 404, `${p} must be refused as a missing file, got ${r.status}`);
+      assert.equal(r.text, 'Not found\n', p);
       assert.doesNotMatch(r.text, /"name": "master-procrastinator"/, p);
     }
-    // Double-encoded: decodes once to the ordinary (missing) file name "%2e%2e", so it is a plain 404.
+    // Double-encoded: decodes once to the ordinary (missing) file name "%2e%2e", so it is a plain 404 as well.
     assert.equal((await request(srv, '/%252e%252e/package.json')).status, 404);
   });
 
@@ -147,7 +158,7 @@ describe('mp-server --dev on this checkout', () => {
     assert.equal((await request(srv, '*')).status, 400);
   });
 
-  test('dotfiles and .git are refused, whatever the spelling', async () => {
+  test('dotfiles and .git are 404, whatever the spelling', async () => {
     const attempts = [
       '/.git/config',
       '/.git/',
@@ -163,17 +174,22 @@ describe('mp-server --dev on this checkout', () => {
     ];
     for (const p of attempts) {
       const r = await request(srv, p);
-      assert.equal(r.status, 403, `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
+      assert.equal(r.text, 'Not found\n', p);
     }
   });
 
   test('Windows path tricks are refused (drive letters, streams, trailing dots, short names)', async () => {
     for (const p of ['/NUL', '/aux.txt', '/COM1', '/index.html::$DATA', '/C:/Windows/win.ini', '/index.html.', '/index.html%20', '/GIT~1/config', '/PROGRA~1/x']) {
       const r = await request(srv, p);
-      assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
     }
-    assert.equal((await request(srv, '/.GIT~1/config')).status, 403);
-    assert.equal((await request(srv, '/GIT~1/config')).status, 403);
+    assert.equal((await request(srv, '/.GIT~1/config')).status, 404);
+    assert.equal((await request(srv, '/GIT~1/config')).status, 404);
+    // inside an allowed folder too, where the first check can't refuse them by their directory
+    for (const p of ['/js/GIT~1', '/js/app.js.', '/js/app.js%20', '/js/a:b', '/js/app.js::$DATA', '/js/NUL', '/js/aux.txt']) {
+      assert.equal((await request(srv, classicUrl(p.slice(1)))).status, 404, p);
+    }
   });
 
   test('a directory without a trailing slash redirects to a path built from clean segments', async () => {
@@ -236,42 +252,59 @@ describe('mp-server on a --root folder', () => {
     assert.equal(path.resolve(srv.root), path.resolve(site.root));
     const r = await request(srv, '/');
     assert.match(r.text, /<title>site<\/title>/);
-    assert.equal((await request(srv, '/docs/')).text, 'docs index');
+    // docs/ exists in the folder but is not on the allowlist: a 404 case, with its slash, without it and by file.
+    for (const p of ['/docs/', '/docs', '/docs/index.html']) {
+      const d = await request(srv, p);
+      assert.equal(d.status, 404, p);
+      assert.equal(d.headers.location, undefined, `${p}: a private directory gets no redirect`);
+      assert.doesNotMatch(d.text, /docs index/, p);
+    }
   });
 
-  test('a junction (win32) or symlink (POSIX) that leads out of the root is refused', async () => {
-    for (const p of ['/escape/secret.txt', '/escape/', '/escape', '/escape/../secret.txt', '/escape%2fsecret.txt']) {
+  test('a junction (win32) or symlink (POSIX) inside an allowed folder that leads out of the root is 404 by the second check', async () => {
+    for (const p of ['/js/escape/secret.txt', '/js/escape/', '/js/escape', '/js/escape/../secret.txt', '/js/escape%2fsecret.txt']) {
       const r = await request(srv, p);
-      assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
+      assert.equal(r.headers.location, undefined, p);
       assert.doesNotMatch(r.text, /outside secret/, p);
     }
-    assert.equal((await request(srv, '/escape/secret.txt')).status, 403);
+  });
+
+  test('the same links at the root are 404 at the first check', async () => {
+    for (const p of ['/escape/secret.txt', '/escape/', '/escape', '/escape/../secret.txt', '/escape%2fsecret.txt', '/jslink/app.js', '/alias/page.html']) {
+      const r = await request(srv, p);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
+      assert.doesNotMatch(r.text, /outside secret/, p);
+    }
   });
 
   test('a junction or symlink created after the server started is refused too (the real path is checked per request)', async () => {
     const kind = process.platform === 'win32' ? 'junction' : 'dir';
-    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'late-escape'), kind);
-    for (const p of ['/late-escape/secret.txt', '/late-escape/', '/late-escape']) {
+    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'js', 'late-escape'), kind);
+    for (const p of ['/js/late-escape/secret.txt', '/js/late-escape/', '/js/late-escape']) {
       const r = await request(srv, p);
-      assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
       assert.doesNotMatch(r.text, /outside secret/, p);
     }
-    assert.equal((await request(srv, '/late-escape/secret.txt')).status, 403);
   });
 
-  test('a link that stays inside the root is served', async () => {
-    const r = await request(srv, '/jslink/app.js');
+  test('a link inside an allowed folder to another allowed folder is served, and its directory form redirects', async () => {
+    const r = await request(srv, '/vendor/jslink/app.js');
     assert.equal(r.status, 200);
     assert.equal(r.text, 'console.log(1);');
+    const d = await request(srv, '/vendor/jslink');
+    assert.equal(d.status, 301);
+    assert.equal(d.headers.location, '/vendor/jslink/');
   });
 
-  test('dotfiles and .git in the served folder are refused', async () => {
-    assert.equal((await request(srv, '/.git/config')).status, 403);
-    assert.equal((await request(srv, '/.env')).status, 403);
+  test('dotfiles and .git in the served folder are 404', async () => {
+    assert.equal((await request(srv, '/.git/config')).status, 404);
+    assert.equal((await request(srv, '/.env')).status, 404);
   });
 
-  test('tests/harness/ is served in dev mode', async () => {
+  test('tests/harness/ is served in dev mode, also through a link inside an allowed folder', async () => {
     assert.equal((await request(srv, '/tests/harness/page.html')).text, 'harness page');
+    assert.equal((await request(srv, '/js/alias/page.html')).text, 'harness page');
   });
 });
 
@@ -297,7 +330,7 @@ describe('mp-server without --dev', () => {
     assert.equal((await request(srv, '/')).status, 200);
   });
 
-  test('no dev-only feature responds', async () => {
+  test('no dev-only feature responds: every one is a plain 404, the same as a missing file', async () => {
     for (const p of [
       '/__dev/ref/live1.0/',
       '/__dev/ref/live1.0/index.html',
@@ -313,23 +346,30 @@ describe('mp-server without --dev', () => {
       '/tests/harness./page.html',
       '/tests/%68arness/page.html',
       '/tests/harness',
-      '/alias/page.html', // a link to the dev-only folder is refused by its real path
+      '/alias/page.html', // a link at the root: not allowlisted, 404 at the first check
+      '/js/alias/page.html', // a link inside an allowed folder to the dev-only folder is refused by its real path
+      '/js/alias/',
+      '/js/alias',
     ]) {
       const r = await request(srv, p);
-      assert.ok(r.status === 404 || r.status === 403, `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
+      assert.equal(r.text, 'Not found\n', p);
+      assert.equal(r.headers.location, undefined, p);
       assert.doesNotMatch(r.text, /harness page/, p);
     }
   });
 
-  test('links created after start-up: one out of the root is 403, one to tests/harness/ is 404 in production', async () => {
+  test('links created after start-up inside js/: one out of the root and one to tests/harness/ are 404, a link to the root only serves what is allowed', async () => {
     const kind = process.platform === 'win32' ? 'junction' : 'dir';
-    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'late-escape'), kind);
-    fs.symlinkSync(path.join(site.root, 'tests', 'harness'), path.join(site.root, 'late-alias'), kind);
-    fs.symlinkSync(site.root, path.join(site.root, 'late-self'), kind);
-    assert.equal((await request(srv, '/late-escape/secret.txt')).status, 403);
-    assert.equal((await request(srv, '/late-alias/page.html')).status, 404);
-    assert.equal((await request(srv, '/late-self/tests/harness/page.html')).status, 404, 'a link to the root itself is no way around the dev-only folder');
-    assert.equal((await request(srv, '/late-self/js/app.js')).status, 200, 'but it serves what is allowed');
+    fs.symlinkSync(path.join(site.base, 'outside'), path.join(site.root, 'js', 'late-escape'), kind);
+    fs.symlinkSync(path.join(site.root, 'tests', 'harness'), path.join(site.root, 'js', 'late-alias'), kind);
+    fs.symlinkSync(site.root, path.join(site.root, 'js', 'late-self'), kind);
+    assert.equal((await request(srv, '/js/late-escape/secret.txt')).status, 404);
+    assert.equal((await request(srv, '/js/late-alias/page.html')).status, 404);
+    assert.equal((await request(srv, '/js/late-self/js/app.js')).status, 200, 'a link to the root serves what is allowed');
+    assert.equal((await request(srv, '/js/late-self/docs/index.html')).status, 404, 'but not docs/: the second check');
+    assert.equal((await request(srv, '/js/late-self/tests/harness/page.html')).status, 404, 'a link to the root is no way around the dev-only folder');
+    assert.equal((await request(srv, '/js/late-self/.env')).status, 404);
   });
 
   test('odd request shapes over a raw socket: no crash, a 400 or 405 or a closed socket, and the server still answers', async () => {
@@ -341,7 +381,8 @@ describe('mp-server without --dev', () => {
       // Node's parser may answer the CONNECT with a 400 or just close the socket; either is fine.
       CONNECT: [lines('CONNECT example.com:443 HTTP/1.1', 'Host: example.com:443'), [null, 400]],
       'absolute-form': [lines('GET http://evil.example/index.html HTTP/1.1', host, 'Connection: close'), [400]],
-      'OPTIONS *': [lines('OPTIONS * HTTP/1.1', host, 'Connection: close'), [405]],
+      // v1.1.5: the target is checked (400) before the method (405)
+      'OPTIONS *': [lines('OPTIONS * HTTP/1.1', host, 'Connection: close'), [400]],
       'raw 0xFF byte in the query': [withByte('GET /index.html?a=', tail), [200, 400]],
       'raw 0xFF byte in the path': [withByte('GET /', tail), [400, 404]],
     };
@@ -358,10 +399,11 @@ describe('mp-server without --dev', () => {
     assert.equal(r.status, 200);
   });
 
-  test('the junction/symlink escape and traversal are refused here too', async () => {
-    assert.equal((await request(srv, '/escape/secret.txt')).status, 403);
-    assert.equal((await request(srv, '/..%2foutside%2fsecret.txt')).status, 403);
-    assert.equal((await request(srv, '/.env')).status, 403);
+  test('the junction/symlink escape and traversal are 404 here too', async () => {
+    assert.equal((await request(srv, '/js/escape/secret.txt')).status, 404);
+    assert.equal((await request(srv, '/escape/secret.txt')).status, 404);
+    assert.equal((await request(srv, '/..%2foutside%2fsecret.txt')).status, 404);
+    assert.equal((await request(srv, '/.env')).status, 404);
   });
 });
 
@@ -371,7 +413,10 @@ describe('a client that aborts a large file', () => {
     const root = path.join(base, 'site');
     fs.mkdirSync(root);
     fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
-    fs.writeFileSync(path.join(root, 'big.bin'), Buffer.alloc(8 * 1024 * 1024)); // far over the stream's 64 KB chunk, so the client aborts mid-file
+    fs.mkdirSync(path.join(root, 'img'));
+    // Over the stream's 64 KB chunk, so the client aborts mid-file; under img/ because only allowlisted paths are served. 8 MiB + 1
+    // so that it stays on the streamed path when the in-memory limit is added (static.mjs's MEMORY_FILE_LIMIT, brief item 6).
+    fs.writeFileSync(path.join(root, 'img', 'big.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
     // In-process (the handler's streams can't be seen from another process): watch the streams createReadStream returns.
     const streams = [];
     const realCreateReadStream = fs.createReadStream;
@@ -386,7 +431,7 @@ describe('a client that aborts a large file', () => {
       const { port } = server.address();
       for (let i = 0; i < 5; i++) {
         await new Promise((resolve) => {
-          const req = http.get({ host: '127.0.0.1', port, path: '/big.bin', agent: false }, (res) => {
+          const req = http.get({ host: '127.0.0.1', port, path: '/img/big.bin', agent: false }, (res) => {
             res.once('data', () => {
               req.destroy(); // the abort, with most of the file still unsent
               resolve();

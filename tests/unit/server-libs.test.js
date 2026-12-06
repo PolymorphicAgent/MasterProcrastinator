@@ -1,16 +1,20 @@
 // The server libraries (server/lib/*.mjs) and the URL helpers, without starting a server.
 
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { hostHeaderAllowed, isLoopbackAddress, isLoopbackHost } from '../../server/lib/devguard.mjs';
 import { REF_MAP, createRefStore, isRefName, parseTar } from '../../server/lib/gitref.mjs';
 import {
   CLASSIC_CSP, CSP_ENABLED, NEWAPP_CSP, cspFor, cspKindFor, securityHeaders,
 } from '../../server/lib/headers.mjs';
 import { mimeFor } from '../../server/lib/mime.mjs';
-import { isInside, parsePath, splitTarget, startsWithSegments } from '../../server/lib/paths.mjs';
+import {
+  NOT_FOUND_CODES, checkSegment, isInside, isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments, withFsRetry,
+} from '../../server/lib/paths.mjs';
 import { CLASSIC_URL, SEED_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
 import { CLASSIC_DIR, REPO_ROOT, classicPath } from '../helpers/paths.js';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 describe('splitTarget: the query starts at the first literal "?" of the raw target', () => {
@@ -32,16 +36,39 @@ describe('parsePath', () => {
     assert.deepEqual(parsePath('/js//./app.js'), { ok: true, segments: ['js', 'app.js'], trailingSlash: false });
     assert.deepEqual(parsePath('/docs/'), { ok: true, segments: ['docs'], trailingSlash: true });
     assert.deepEqual(parsePath('/a%20b.txt').segments, ['a b.txt']);
+    // a final "." names the directory, so a file asked for that way is not served either; a "." inside is just dropped
+    assert.deepEqual(parsePath('/js/.'), { ok: true, segments: ['js'], trailingSlash: true });
+    assert.deepEqual(parsePath('/.'), { ok: true, segments: [], trailingSlash: true });
+    assert.deepEqual(parsePath('/js/./app.js'), { ok: true, segments: ['js', 'app.js'], trailingSlash: false });
+    assert.deepEqual(parsePath('/js/app.js/.'), { ok: true, segments: ['js', 'app.js'], trailingSlash: true });
+    assert.deepEqual(parsePath('/js/a.b'), { ok: true, segments: ['js', 'a.b'], trailingSlash: false });
   });
-  test('refuses what it must', () => {
+  test('refuses what it must: 404 for everything that decodes (v1.1.5), 400 for a target that is not a path or does not decode', () => {
     const refused = {
-      '/..': 403, '/a/../b': 403, '/..%2f': 403, '/%2e%2e': 403, '/a%5cb': 403, '/.git/config': 403, '/.env': 403,
-      '/a%00': 400, '/%': 400, 'no-slash': 400, '*': 400, '/a/b.': 403, '/GIT~1': 403, '/a:b': 404, '/a%3Fb': 404,
+      // not served: the answer of a missing file, whatever the reason
+      '/..': 404, '/a/../b': 404, '/..%2f': 404, '/%2e%2e': 404, '/a%5cb': 404, '/\\': 404, '/.git/config': 404, '/.env': 404,
+      '/a%00': 404, '/%00': 404, '/a%01b': 404, '/a%1f': 404, '/a%7f': 404, '/a/b.': 404, '/a/b%20': 404, '/GIT~1': 404, '/a~2/b': 404,
+      '/a:b': 404, '/a%3Fb': 404, '/a*': 404, '/a%22b': 404, '/a<b': 404, '/a>b': 404, '/a|b': 404, '/c:/x': 404, '/x::$DATA': 404,
+      // not a path, or not decodable: 400
+      '/%': 400, '/%zz': 400, '/%e0%a4%a': 400, 'no-slash': 400, '*': 400, '': 400, 'http://evil.example/x': 400,
     };
     for (const [p, status] of Object.entries(refused)) {
       const r = parsePath(p);
       assert.equal(r.ok, false, p);
       assert.equal(r.status, status, p);
+    }
+    assert.equal(parsePath(undefined).status, 400);
+    assert.equal(parsePath(null).status, 400);
+  });
+  test('"~" without a digit, a dot inside a name, and non-ASCII names are ordinary', () => {
+    assert.deepEqual(parsePath('/a~b/c.d.e/ü%C3%A9').segments, ['a~b', 'c.d.e', 'üé']);
+  });
+  test('checkSegment gives a reason for what is never served, null for the rest', () => {
+    for (const bad of ['..', '.git', '.env', '.', 'a\\b', 'a\0b', 'a\nb', 'a:b', 'a*', 'a?', 'a"', 'a<', 'a>', 'a|', 'a.', 'a ', 'GIT~1', 'x~9y']) {
+      assert.equal(typeof checkSegment(bad), 'string', JSON.stringify(bad));
+    }
+    for (const ok of ['app.js', 'index.html', 'a b.js', '50%.js', 'three.min.js', '@fontsource', '0.149.0', 'ü', 'a~b', 'a-b_c']) {
+      assert.equal(checkSegment(ok), null, ok);
     }
   });
   test('prefix test is case-insensitive', () => {
@@ -125,17 +152,199 @@ describe('headers', () => {
 });
 
 describe('mime', () => {
-  test('types, with the query already gone', () => {
-    assert.equal(mimeFor('/x/app.js'), 'text/javascript; charset=utf-8');
+  test('exactly the fixed list of roadmap §7 v1.1.5, written out here (not imported), with the query already gone', () => {
+    const table = {
+      html: 'text/html; charset=utf-8',
+      js: 'text/javascript; charset=utf-8',
+      mjs: 'text/javascript; charset=utf-8',
+      css: 'text/css; charset=utf-8',
+      md: 'text/markdown; charset=utf-8',
+      json: 'application/json; charset=utf-8',
+      webmanifest: 'application/manifest+json; charset=utf-8',
+      woff2: 'font/woff2',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      webp: 'image/webp',
+      svg: 'image/svg+xml',
+      ico: 'image/x-icon',
+    };
+    for (const [ext, type] of Object.entries(table)) {
+      assert.equal(mimeFor(`/x/a.${ext}`), type, ext);
+      assert.equal(mimeFor(`a.${ext.toUpperCase()}`), type, `${ext} in capitals`);
+      assert.equal(mimeFor(`C:\\site\\a.${ext}`), type, `${ext} on a Windows path`);
+    }
     assert.equal(mimeFor('/x/APP.JS'), 'text/javascript; charset=utf-8');
-    assert.equal(mimeFor('a.mjs'), 'text/javascript; charset=utf-8');
-    assert.equal(mimeFor('a.css'), 'text/css; charset=utf-8');
-    assert.equal(mimeFor('a.html'), 'text/html; charset=utf-8');
-    assert.equal(mimeFor('a.json'), 'application/json; charset=utf-8');
-    assert.equal(mimeFor('a.svg'), 'image/svg+xml');
-    assert.equal(mimeFor('a.woff2'), 'font/woff2');
-    assert.equal(mimeFor('a'), 'application/octet-stream');
-    assert.equal(mimeFor('a.unknown'), 'application/octet-stream');
+  });
+  test('everything else is application/octet-stream: the types v1.1.0 knew and v1.1.5 dropped, no extension, a dot in a folder name', () => {
+    for (const p of [
+      'a.htm', 'a.txt', 'a.gif', 'a.jpeg', 'a.woff', 'a.ttf', 'a.otf', 'a.map', 'a.unknown', 'a', 'LICENSE', 'a.', '.js.bak', 'a.js.map', 'a.json5', 'a.mdx',
+      'some.dir/LICENSE', 'C:\\some.js\\LICENSE', 'a.constructor', 'a.__proto__', 'a.toString', 'a.hasOwnProperty',
+    ]) {
+      assert.equal(mimeFor(p), 'application/octet-stream', p);
+    }
+  });
+});
+
+describe('not-found codes and the retry', () => {
+  test('exactly ENOENT, ENOTDIR, ENAMETOOLONG, ELOOP and EINVAL mean not found', () => {
+    assert.deepEqual([...NOT_FOUND_CODES], ['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'ELOOP', 'EINVAL']);
+    for (const code of NOT_FOUND_CODES) assert.ok(isNotFoundError(Object.assign(new Error('x'), { code })), code);
+    for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'EIO', 'EISDIR', 'ENOSPC', undefined]) {
+      assert.ok(!isNotFoundError(Object.assign(new Error('x'), { code })), String(code));
+    }
+    assert.ok(!isNotFoundError(null) && !isNotFoundError(undefined) && !isNotFoundError('ENOENT'));
+  });
+  test('withFsRetry retries any other error once, after the delay, and gives the second failure to the caller', async () => {
+    const busy = () => Object.assign(new Error('busy'), { code: 'EBUSY' });
+    let calls = 0;
+    assert.equal(await withFsRetry(async () => (++calls === 1 ? Promise.reject(busy()) : 'ok'), { delayMs: 1 }), 'ok');
+    assert.equal(calls, 2);
+    calls = 0;
+    await assert.rejects(withFsRetry(async () => { calls++; throw busy(); }, { delayMs: 1 }), { code: 'EBUSY' });
+    assert.equal(calls, 2, 'one retry, not more');
+    calls = 0;
+    await assert.rejects(withFsRetry(async () => { calls++; throw Object.assign(new Error('gone'), { code: 'ENOENT' }); }, { delayMs: 1 }), { code: 'ENOENT' });
+    assert.equal(calls, 1, 'a not-found error is not retried');
+    calls = 0;
+    const started = Date.now();
+    await withFsRetry(async () => { if (++calls === 1) throw busy(); }, { delayMs: 60 });
+    assert.ok(Date.now() - started >= 50, 'the default retry waits (50 ms by default)');
+    // the default delay is 50 ms
+    calls = 0;
+    const t0 = Date.now();
+    await withFsRetry(async () => { if (++calls === 1) throw busy(); });
+    assert.ok(Date.now() - t0 >= 45, 'default delay');
+  });
+});
+
+describe('resolveFile and realpathOrNull (a throwaway tree)', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-resolve-'));
+  const outside = path.join(base, 'outside');
+  const site = path.join(base, 'site');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  let real;
+  test('setup', async () => {
+    for (const d of ['pub/sub', 'priv', 'outside']) fs.mkdirSync(path.join(base, d === 'outside' ? d : path.join('site', d)), { recursive: true });
+    fs.writeFileSync(path.join(site, 'index.html'), 'root index');
+    fs.writeFileSync(path.join(site, 'pub', 'a.js'), 'a');
+    fs.writeFileSync(path.join(site, 'pub', 'index.html'), 'pub index');
+    fs.writeFileSync(path.join(site, 'pub', 'sub', 'b.js'), 'b');
+    fs.writeFileSync(path.join(site, 'priv', 'secret.txt'), 'secret');
+    fs.writeFileSync(path.join(site, 'pub', '.hidden'), 'dot');
+    fs.writeFileSync(path.join(outside, 'o.txt'), 'outside');
+    fs.symlinkSync(outside, path.join(site, 'pub', 'out'), kind);
+    fs.symlinkSync(path.join(site, 'priv'), path.join(site, 'pub', 'to-priv'), kind);
+    fs.symlinkSync(path.join(site, 'pub', 'sub'), path.join(site, 'pub', 'to-sub'), kind);
+    fs.symlinkSync(site, path.join(site, 'pub', 'to-root'), kind);
+    real = await realpathOrNull(site);
+    assert.ok(real);
+  });
+  after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const allowPub = (rel) => rel === '' || rel === 'index.html' || rel === 'pub' || rel.startsWith('pub/');
+  const asked = [];
+  const spy = (rel) => {
+    asked.push(rel);
+    return allowPub(rel);
+  };
+
+  test('realpathOrNull: the canonical path, null for a missing one, a throw for any other error', async () => {
+    assert.equal(await realpathOrNull(path.join(site, 'pub', 'to-sub')), await realpathOrNull(path.join(site, 'pub', 'sub')));
+    assert.equal(await realpathOrNull(path.join(site, 'nope')), null);
+    assert.equal(await realpathOrNull(path.join(site, 'pub', 'a.js', 'x')), null, 'ENOTDIR is not found');
+    assert.equal(await realpathOrNull(path.join(site, 'x'.repeat(5000))), null, 'ENAMETOOLONG is not found');
+    const native = process.platform === 'win32';
+    const original = native ? fs.realpath.native : fs.promises.realpath;
+    const boom = Object.assign(new Error('E:\\secret\\path busy'), { code: 'EBUSY' });
+    try {
+      if (native) fs.realpath.native = (p, cb) => cb(boom);
+      else fs.promises.realpath = async () => { throw boom; };
+      await assert.rejects(realpathOrNull(site), { code: 'EBUSY' });
+    } finally {
+      if (native) fs.realpath.native = original;
+      else fs.promises.realpath = original;
+    }
+  });
+
+  test('a file, a directory index, and the root', async () => {
+    const f = await resolveFile(real, ['pub', 'a.js'], { allow: allowPub });
+    assert.equal(f.ok, true);
+    assert.equal(fs.readFileSync(f.file, 'utf8'), 'a');
+    assert.equal(f.size, 1);
+    assert.equal(typeof f.mtimeMs, 'number');
+    assert.equal(fs.readFileSync((await resolveFile(real, [], { trailingSlash: true, allow: allowPub })).file, 'utf8'), 'root index');
+    assert.equal(fs.readFileSync((await resolveFile(real, ['pub'], { trailingSlash: true, allow: allowPub })).file, 'utf8'), 'pub index');
+  });
+
+  test('a directory without its slash is a redirect built from clean segments, with its real path; the root is never redirected', async () => {
+    const r = await resolveFile(real, ['pub', 'sub'], { allow: allowPub });
+    assert.deepEqual(r, { ok: true, redirect: '/pub/sub/', real: await realpathOrNull(path.join(site, 'pub', 'sub')) });
+    assert.equal((await resolveFile(real, [], { allow: allowPub })).ok, true);
+    assert.equal((await resolveFile(real, [], { allow: allowPub })).redirect, undefined);
+    const odd = await resolveFile(real, ['pub', 'a b'], { allow: allowPub });
+    assert.equal(odd.ok, false);
+    assert.equal((await resolveFile(real, ['pub', 'to-sub'], { allow: allowPub })).redirect, '/pub/to-sub/', 'the redirect keeps the request spelling, the real path is the target');
+  });
+
+  test('everything refused is the same 404, whatever the reason', async () => {
+    const cases = [
+      ['a missing file', ['pub', 'nope.js'], {}],
+      ['a file asked for with a trailing slash', ['pub', 'a.js'], { trailingSlash: true }],
+      ['a private directory', ['priv'], {}],
+      ['a private directory with its slash', ['priv'], { trailingSlash: true }],
+      ['a private file', ['priv', 'secret.txt'], {}],
+      ['a link out of the root', ['pub', 'out', 'o.txt'], {}],
+      ['a link out of the root, as a directory', ['pub', 'out'], {}],
+      ['a link out of the root, with its slash', ['pub', 'out'], { trailingSlash: true }],
+      ['a link to a private directory', ['pub', 'to-priv'], {}],
+      ['a link to a private directory, with its slash', ['pub', 'to-priv'], { trailingSlash: true }],
+      ['a file behind a link to a private directory', ['pub', 'to-priv', 'secret.txt'], {}],
+      ['a dotfile inside an allowed folder', ['pub', '.hidden'], {}],
+      ['a directory without an index.html', ['pub', 'sub'], { trailingSlash: true }],
+    ];
+    for (const [label, segments, opts] of cases) {
+      const r = await resolveFile(real, segments, { ...opts, allow: allowPub });
+      assert.deepEqual({ ok: r.ok, status: r.status, redirect: r.redirect }, { ok: false, status: 404, redirect: undefined }, label);
+      assert.equal(typeof r.reason, 'string', label);
+    }
+  });
+
+  test('a link to an allowed place is served, and a link to the root only reaches what is allowed', async () => {
+    assert.equal(fs.readFileSync((await resolveFile(real, ['pub', 'to-sub', 'b.js'], { allow: allowPub })).file, 'utf8'), 'b');
+    assert.equal(fs.readFileSync((await resolveFile(real, ['pub', 'to-root', 'pub', 'a.js'], { allow: allowPub })).file, 'utf8'), 'a');
+    assert.equal((await resolveFile(real, ['pub', 'to-root', 'priv', 'secret.txt'], { allow: allowPub })).ok, false);
+  });
+
+  test('the allowlist is asked about the real path, root-relative, before a redirect is decided', async () => {
+    asked.length = 0;
+    const r = await resolveFile(real, ['pub', 'to-priv'], { allow: spy });
+    assert.equal(r.ok, false);
+    assert.deepEqual(asked, ['priv'], 'the link was asked about by its target, and no redirect followed');
+    asked.length = 0;
+    await resolveFile(real, ['pub', 'to-sub'], { allow: spy });
+    assert.deepEqual(asked, ['pub/sub']);
+  });
+
+  test('it refuses to run without an allow function (nothing is served by default)', async () => {
+    await assert.rejects(resolveFile(real, ['pub', 'a.js']), TypeError);
+    await assert.rejects(resolveFile(real, ['pub', 'a.js'], { allow: true }), TypeError);
+  });
+
+  test('a file-system error that is not "not found" is thrown, not turned into a 404', async () => {
+    const boom = Object.assign(new Error('busy'), { code: 'EBUSY' });
+    const original = fs.promises.stat;
+    fs.promises.stat = async () => { throw boom; };
+    try {
+      await assert.rejects(resolveFile(real, ['pub', 'a.js'], { allow: allowPub }), { code: 'EBUSY' });
+    } finally {
+      fs.promises.stat = original;
+    }
+    fs.promises.stat = async () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }); };
+    try {
+      assert.equal((await resolveFile(real, ['pub', 'a.js'], { allow: allowPub })).status, 404);
+    } finally {
+      fs.promises.stat = original;
+    }
   });
 });
 

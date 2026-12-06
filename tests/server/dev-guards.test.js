@@ -230,7 +230,9 @@ describe('/__dev/ref/<name>/ (dev only)', () => {
       '/__dev/ref/HEAD/',
       '/__dev/ref/main/',
       '/__dev/other/',
-      '/__dev/fault',
+      '/__dev/other',
+      '/__dev/',
+      '/__dev',
     ]) {
       const r = await request(srv, p);
       assert.equal(r.status, 404, `${p} -> ${r.status}`);
@@ -247,10 +249,11 @@ describe('/__dev/ref/<name>/ (dev only)', () => {
     assert.equal(r.status, tagExists('v1.3') ? 200 : 404);
   });
 
-  test('traversal and dotfiles inside a ref are refused', async () => {
+  test('traversal and dotfiles inside a ref are 404, like a missing file (v1.1.5)', async () => {
     for (const p of ['/__dev/ref/live1.0/../../package.json', '/__dev/ref/live1.0/..%2f..%2fpackage.json', '/__dev/ref/live1.0/.git/config', '/__dev/ref/live1.0/%2e%2e/']) {
       const r = await request(srv, p);
-      assert.equal(r.status, 403, `${p} -> ${r.status}`);
+      assert.equal(r.status, 404, `${p} -> ${r.status}`);
+      assert.equal(r.text, 'Not found\n', p);
     }
     assert.equal((await request(srv, '/__dev/ref/live1.0/no-such-file.js')).status, 404);
     assert.equal((await request(srv, '/__dev/ref/live1.0/package.json')).status, 404, 'the copy holds commit 8a5ced6, not the working tree');

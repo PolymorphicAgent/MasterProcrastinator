@@ -1,19 +1,33 @@
 // The request handler and server factory behind server/mp-server.mjs (dev grade, v1.1.0).
-// Node only, no dependencies. v1.1.5 adds the production allowlist; nothing deploys this before CP-1.
+// Node only, no dependencies. Nothing deploys this before CP-1 (v1.1.6).
+//
+// Request order (v1.1.5, brief item 3). Later parts of v1.1.5 slot into the numbered places; do not reorder:
+//   1. --dev only: the Host check (403).
+//   2. Split the query at the first literal "?" and decode the path into clean segments (400 if it can't be decoded,
+//      404 for the segment refusals of paths.mjs).
+//   3. --dev only: /__dev/fault.
+//   4. The optional module (/api/reminders...), any method.
+//   5. The method check: anything but GET and HEAD is 405 with Allow.
+//   6. /api/health.
+//   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
+//      falls through to the static files like any other path (GET 404, POST 405).
+//   8. /sw.js.
+//   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file.
+//
+// A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
+// tells a probe what exists.
 
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
 import { securityHeaders, cspKindFor, cspFor } from './headers.mjs';
 import { createRefStore } from './gitref.mjs';
 import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
-import { parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments } from './paths.mjs';
-
-/** Directories that exist only with --dev. In production their files are 404, whatever the path spelling. */
-const DEV_ONLY_DIRS = [['tests', 'harness']];
+import { parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
 export function encodeHeaderValue(value) {
@@ -35,8 +49,9 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
   const rootDisplay = path.resolve(root);
   const refs = refStore ?? createRefStore(rootDisplay);
-  let realRootPromise = null;
-  const getRealRoot = () => (realRootPromise ??= realpathOrNull(rootDisplay));
+  // The canonical root, found once it exists. A miss or an error is never kept: the next request asks again.
+  let realRoot = null;
+  const getRealRoot = async () => (realRoot ??= await realpathOrNull(rootDisplay));
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {
@@ -64,6 +79,14 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
 
   const text = (res, req, status, message, extra = {}) => respond(res, status, extra, `${message}\n`, req.method === 'HEAD');
+  const notFound = (res, req) => text(res, req, 404, 'Not found');
+
+  /** A file-system error that outlived its retry (paths.mjs's withFsRetry): 503, and one line that names the code, never the path. */
+  function unavailable(res, req, err) {
+    console.error(`mp-server: file read failed (${err?.code ?? err?.name ?? 'unknown'})`);
+    if (res.headersSent) return res.destroy();
+    return text(res, req, 503, 'Service unavailable', { 'Retry-After': '1' });
+  }
 
   function documentHeaders(pathname, mime, { isRefCopy = false } = {}) {
     const headers = { 'Content-Type': mime };
@@ -82,44 +105,60 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   async function handle(req, res) {
     const headOnly = req.method === 'HEAD';
 
-    // DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered.
+    // 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered.
     if (dev && !hostHeaderAllowed(req.rawHeaders, server.address()?.port)) {
       return text(res, req, 403, 'Forbidden: the Host header must be localhost, 127.0.0.1 or [::1] with this server\'s port (--dev)');
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return text(res, req, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
-    }
 
-    // The query string is split off once, at the first literal "?" of the raw target, before any decoding.
+    // 2. The query string is split off once, at the first literal "?" of the raw target, before any decoding.
     const { rawPath, query } = splitTarget(req.url);
     const parsed = parsePath(rawPath);
-    if (!parsed.ok) return text(res, req, parsed.status, parsed.reason);
+    if (!parsed.ok) return parsed.status === 400 ? text(res, req, 400, 'Bad request') : notFound(res, req);
     const { segments, trailingSlash } = parsed;
 
-    // Dev-only features: absent (404) without --dev.
-    if (segments.length && segments[0].toLowerCase() === '__dev') {
-      if (!dev) return text(res, req, 404, 'Not found');
+    // 3. /__dev/fault and 4. the optional module: added by later parts of v1.1.5, before the method check.
+
+    // 5. Only GET and HEAD.
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return text(res, req, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
+    }
+
+    // 6. /api/health: a later part of v1.1.5.
+
+    // 7. Dev-only routes. In production /__dev/ is no route: it falls through to step 9 and is 404 there, like any path
+    // the allowlist doesn't list. The match is case-insensitive (v1.1.0), after decoding.
+    if (dev && segments.length && segments[0].toLowerCase() === '__dev') {
       if (segments[1] === 'ref' && segments.length >= 3) {
         return serveRef(req, res, segments.slice(2), trailingSlash, query);
       }
-      return text(res, req, 404, 'Not found');
-    }
-    if (!dev && DEV_ONLY_DIRS.some((d) => startsWithSegments(segments, d))) {
-      return text(res, req, 404, 'Not found');
+      return notFound(res, req);
     }
 
-    const realRoot = await getRealRoot();
-    if (!realRoot) return text(res, req, 500, 'The root folder is missing');
-    const r = await resolveFile(realRoot, segments, {
-      trailingSlash,
-      denyDirs: dev ? [] : DEV_ONLY_DIRS.map((d) => path.join(...d)),
-    });
-    if (!r.ok) return text(res, req, r.status, r.reason === 'not found' ? 'Not found' : `Refused: ${r.reason}`);
+    // 8. /sw.js: a later part of v1.1.5.
+
+    // 9. The static files. First check: the decoded segments, before the file system is touched, so a private directory
+    // gets no redirect that would reveal it exists. The second check runs inside resolveFile on every canonical real
+    // path, before a redirect is decided, so a link inside an allowed folder can't reach a private one.
+    const allow = (relPath) => isAllowed(relPath, { dev });
+    if (!allow(segments.join('/'))) return notFound(res, req);
+    let resolved;
+    try {
+      resolved = await withFsRetry(async () => {
+        const root = await getRealRoot();
+        if (!root) return { rootMissing: true };
+        return { root, r: await resolveFile(root, segments, { trailingSlash, allow }) };
+      });
+    } catch (err) {
+      return unavailable(res, req, err);
+    }
+    if (resolved.rootMissing) return text(res, req, 500, 'Internal server error');
+    const { root: realRootNow, r } = resolved;
+    if (!r.ok) return notFound(res, req);
     if (r.redirect) return redirect(res, req, r.redirect, query);
 
     const mime = mimeFor(r.file);
     // The CSP kind follows the file that is served (its canonical, root-relative path), not how the request spelled it.
-    const served = path.relative(realRoot, r.file).split(path.sep).join('/');
+    const served = path.relative(realRootNow, r.file).split(path.sep).join('/');
     res.writeHead(200, {
       ...baseHeaders(),
       ...documentHeaders(served, mime),
