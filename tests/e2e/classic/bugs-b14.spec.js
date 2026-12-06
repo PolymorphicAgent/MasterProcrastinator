@@ -20,7 +20,13 @@ const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 async function openClassic(page, extraLocal = {}) {
   await seed(page, { local: { 'hw.tasks': [], noFirstVisit: 'true', lastLoadedVersion: LOADED, ...extraLocal } });
   await page.goto(CLASSIC_URL);
-  await expect(page.locator('#newItemBtn')).toBeVisible();
+  await expect(page.locator('#newItemBtn')).toBeVisible(); // visible at parse time, so this does not wait for loadLocal
+  // loadLocal() awaits openDB() and only then sets #particleCount (to the stored count or 3500). A programmatic set
+  // after the test typed into the field fires no change event: nothing is stored, the field shows 3500, and
+  // expectValidCount() passes with the bug present. openDB() returns one shared promise, and loadLocal's continuation
+  // was registered on it first, so once this resolves loadLocal has run its synchronous tail (these fixtures have no
+  // tasks, so it has no later await).
+  await page.evaluate(() => openDB());
 }
 
 /** Type a count into Settings > Particle Amount and leave the field, which fires its `change` handler. */
