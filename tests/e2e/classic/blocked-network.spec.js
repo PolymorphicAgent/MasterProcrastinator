@@ -46,10 +46,16 @@ test('with every request to another origin blocked, classic loads fully, fonts a
   expect(await page.locator('#readmeContent strong').count()).toBeGreaterThan(0); // the **bold** of ABOUT.md is markup
   await expect(page.locator('#newItemBtn')).toBeAttached();
 
-  // The particle canvas: drawn where there is WebGL, no renderer and no context without it.
+  // The particle canvas: drawn where there is WebGL, no renderer and no context without it. Whether this engine has WebGL
+  // is asked here on a scratch canvas of our own (the same three context names as classic's probe), not by looking at classic's
+  // renderer, so that a renderer that is missing although WebGL works fails the test in every engine.
   const noWebgl = testInfo.project.name === 'nowebgl';
   const canvas = await page.evaluate(() => {
-    const out = { hasRenderer: renderer !== null, drawnPixels: 0 };
+    const scratch = document.createElement('canvas');
+    const probe = ['webgl2', 'webgl', 'experimental-webgl'].some((type) => {
+      try { return !!scratch.getContext(type); } catch { return false; }
+    });
+    const out = { webglProbe: probe, hasRenderer: renderer !== null, drawnPixels: 0 };
     if (renderer) {
       renderer.render(scene, camera); // and read the canvas in the same task, before the browser clears the drawing buffer
       const c = document.getElementById('three-canvas');
@@ -64,13 +70,15 @@ test('with every request to another origin blocked, classic loads fully, fonts a
     return out;
   });
   if (noWebgl) {
-    expect(canvas).toEqual({ hasRenderer: false, drawnPixels: 0 });
-  } else if (!canvas.hasRenderer) {
-    // Headless Firefox or WebKit without WebGL is a normal load (B5), and nothing is drawn.
-    expect(['firefox', 'webkit']).toContain(testInfo.project.name);
-    testInfo.annotations.push({ type: 'untestable', description: `${testInfo.project.name}: no WebGL here, so the particle drawing was not checked` });
-  } else {
+    expect(canvas).toEqual({ webglProbe: false, hasRenderer: false, drawnPixels: 0 });
+  } else if (canvas.webglProbe) {
+    expect(canvas.hasRenderer, 'this engine can make a WebGL context, so classic must have a renderer').toBe(true);
     expect(canvas.drawnPixels).toBeGreaterThan(100);
+  } else {
+    // Headless Firefox or WebKit that cannot make a WebGL context is a normal load (B5): no renderer, nothing drawn.
+    expect(['firefox', 'webkit']).toContain(testInfo.project.name);
+    expect(canvas).toEqual({ webglProbe: false, hasRenderer: false, drawnPixels: 0 });
+    testInfo.annotations.push({ type: 'untestable', description: `${testInfo.project.name}: no WebGL here, so the particle drawing was not checked` });
   }
 
   // The fonts, as in the smoke test: Share Tech Mono (the title) and Inter 400 loaded from the vendored files.
