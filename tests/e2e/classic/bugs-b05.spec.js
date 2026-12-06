@@ -22,7 +22,7 @@ guard({
   allow: (testInfo) => (testInfo.title === RENDERER_FAILS
     ? [{
         match: /THREE\.WebGLRenderer: Error creating WebGL context/,
-        reason: 'B5: the test makes every WebGL context after the probe fail on purpose, and three.js logs its own error before globals.js catches it',
+        reason: 'not a bug: the test makes every WebGL context after the probe fail on purpose, and three.js logs its own error before globals.js catches it',
       }]
     : []),
 });
