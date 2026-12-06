@@ -201,6 +201,33 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
 - Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
 
+## Readiness, two tabs and the store (v1.1.2)
+
+- **Readiness.** `waitForLoaded(page)` and `gotoClassic(page)` (`tests/e2e/classic/ready.js`) wait for classic's first render and for
+  `state.loaded === true`: since v1.1.2 a render no longer means the app has loaded, and the commit of `js/store.js` refuses every
+  mutation until it has. `waitForApp` of `tasks-support.js` and `files-support.js` wait for the same. A spec that does
+  `page.goto(CLASSIC_URL)` or `page.reload()` itself waits with one of them. The tests of the time before the load has finished (B23's)
+  do not use it for that step. Under a paused clock (`page.clock.pauseAt`) Playwright's `waitForFunction` polls with
+  `requestAnimationFrame`, which the clock holds back: poll from the test side with `expect.poll(() => page.evaluate(...))`.
+- **Two pages in one context** share localStorage and IndexedDB. To keep a tab stale on purpose, add an init script that stops its
+  `storage` events in the capture phase (`holdStale` in `tests/e2e/classic/store-support.js`): its in-memory list then stays old while
+  its localStorage updates. Before a stale tab acts, wait in it, with no swallowed timeout, until its localStorage holds the other
+  tab's write. Read results where the write happened (in the writing tab, or in a fresh page after a close), never after a wait that
+  swallows its timeout.
+- **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
+  `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
+- **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
+  `state.loaded`). Its render, `visibilitychange`, unload and 20-minute tick write its in-memory list, unsealed.
+- **A `Storage` spy** reports through `context.exposeBinding` (see `store-no-writes.spec.js`). The binding calls of a page that is being
+  *closed* do not reach the test (a write in `beforeunload` under `page.close()` is not reported): a close is judged by comparing all of
+  storage afterwards, and a navigation away (`about:blank`) shows the writes of the unload handlers.
+- **Seals in tests.** `tests/helpers/seal.js` has `sealOf(text)` and `sealedLocal(list)`, a second implementation, independent of
+  `js/store.js`, checked against `tests/fixtures/seal-vectors.json` by `tests/unit/store.test.js`. `seedSealed(page, list)` in
+  `store-support.js` seeds a known user with a sealed list.
+- **Unit tests of the storage layer** load `js/store.js` into a `vm` context with `tests/helpers/store-vm.js`: a Map-backed `localStorage`
+  that logs every write (and can make chosen ones throw), `confirm` and `alert` that record, a manual clock (`advance(ms)` runs the
+  250 ms re-read) and stubbed `storeUI` hooks. Compare values that come out of the context through `s.plain(...)`.
+
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
 - `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and

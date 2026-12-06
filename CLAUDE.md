@@ -40,9 +40,10 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 |---|---|
 | `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
 | `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera, and the renderer: created only after `webglAvailable()` could make a context on a scratch canvas (and in a `try`/`catch`), so `renderer` is `null` without WebGL. |
-| `js/utils.js` | Persistence (`saveLocal`, `loadLocal` + migration of inlined dataURLs into IndexedDB), `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
-| `js/app.js` | `render()` / `renderItem()`, CRUD (`openEditor`, the submit handler, `deleteTask`, `duplicateTask`, `toggleComplete`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
-| `js/triggers.js` | Button/checkbox wiring, import, save on `beforeunload` / `visibilitychange`. |
+| `js/store.js` | Classic's storage layer (v1.1.2), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, "Put back"), `storeLoadBegin` / `storeSync` / `storeFlush` (the load check, `storage` events, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
+| `js/utils.js` | `loadLocal` (reads the list through the store, then `moveInlineFiles`: inlined dataURLs into IndexedDB through the commit's load-only entry; there is no `saveLocal` any more), `writeSetting`, `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
+| `js/app.js` | `render()` (read-only) / `renderItem()` (a card resolves to its task object, not to `data-id`), CRUD (`openEditor` with its form snapshot, the submit handler, `removeAttachment`, `deleteTask`, `duplicateTask`, `toggleComplete`: each a mutation through `tasksCommit`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
+| `js/triggers.js` | Button/checkbox wiring, import, the settings toggles, the `storage` listener. Nothing saves on `beforeunload` or `visibilitychange`. |
 | `js/themeSystem.js` | Preset + custom themes (CSS variables written inline on `<html>`), tiles, editor, theme import/export. |
 | `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). It does nothing that needs a renderer when `renderer` is `null`; the particle settings still work as settings. |
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
@@ -61,13 +62,18 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `proposals/` | Design mockups (not part of the app). |
 
 Script order matters: they are plain globals loaded in sequence from `index.html`
-(`globals → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
+(`globals → store → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
 
 ## Data model
 
 `localStorage` keys (all prefixed `hw.`, from the app's "homework" origins):
 
-- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt }`
+- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt }`.
+  Entries that are not objects (a `null`) are kept in place on every write and not shown. **Unreadable** = present, not `''`, and not
+  parseable to an array; an unreadable list is never written (mutations are refused), `''` and an absent key are an empty list.
+- `hw.tasksSeal`: `"<length>:<8 hex>"`, the JS string length and the 32-bit FNV-1a hash (over UTF-16 code units) of the exact `hw.tasks`
+  string (frozen, vectors in `tests/fixtures/seal-vectors.json`). Every writer writes the seal first and then the list; a missing seal is
+  written on load. `hw.tasksSealBroken`: a timestamp, written when classic finds a broken seal on load (a classic 1.0 tab wrote the list).
 - `hw.sort`, `hw.autosaveAttachments` ('1'/'0'), `hw.particles` ('1'/'0'), `hw.particlesCount`
 - `hw.mp_custom_themes_v1`, `hw.mp_active_theme_v1`
 - `noFirstVisit`, `lastLoadedVersion` (un-prefixed). Users from before 2026-01-14 have `noFirstVisit` but **no** `lastLoadedVersion`.
@@ -84,6 +90,13 @@ From 1.1 on, classic and the new app share this storage under roadmap §4 (read-
 that are never dropped). Read §4 before changing any code that writes storage.
 
 ## Conventions
+
+- **`hw.tasks` is written only by `tasksCommit` in `js/store.js`** (a unit test greps for it). A mutation passes `apply(list, ctx)`, which
+  patches the **freshly read** list by id (or by object, for a task without a string id) and returns it; it never writes from the in-memory
+  `state.tasks`, never `await`s, `confirm`s or `alert`s between the read and the write, and never copies a task with `Object.assign`
+  (spread, or `defineData`, so a key named `__proto__` stays data). Only the items a mutation writes go through the normalizer; every other
+  item is written back as read. `render()` only reads, and nothing writes on focus, visibility, unload or the 20-minute tick.
+  `state.loaded` (the load has finished) and `state.unreadable` gate every mutation.
 
 - No frameworks, bundlers or npm runtime dependencies in the shipped site. Dev-only tooling (e.g. Playwright tests) is fine if kept out of the served files.
 - Keep the original **feel**: the typing + glitch title in Share Tech Mono, the particle background, translucent rounded panels, purple→mint gradient buttons. Refactors should look like the same app, grown up.
@@ -177,4 +190,9 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   mobile (`tap` or `press` in each spec group's support file). A real touch tap is untested here.
 - The look and feel, real phones and real user data are checked by the owner at the checkpoints. When a change touches the UI,
   also check it by hand in a browser (add, edit, drag, export and import, themes, a reload, the console), with WebGL on and off.
+- **Readiness (v1.1.2).** A render no longer means classic has loaded: the commit refuses every mutation until `state.loaded` is true.
+  `waitForApp` (in `tasks-support.js` and `files-support.js`), `waitForLoaded` and `gotoClassic` (`tests/e2e/classic/ready.js`) wait for
+  the first render **and** `state.loaded`; a spec that goes to classic by hand uses one of them. The two-page, stale-tab, classic 1.0
+  and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
+  `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`).
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.
