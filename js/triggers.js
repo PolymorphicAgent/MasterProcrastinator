@@ -121,9 +121,14 @@ document.addEventListener("visibilitychange", () => {
     }
 });
 
-// Another tab wrote hw.tasks or its seal (or cleared all of storage, an event with no key): check the seal and adopt the stored list
-// (storeSync in js/store.js). Every other key is ignored here. The sync part of v1.1.2 adds the theme keys, and holds
-// adoption back while the item dialog has unsaved input or a drag is in progress (storeUI.adoptBlocked, storeFlush).
+// Another tab wrote (a storage event). Classic acts only on the keys it owns:
+//   hw.tasks, hw.tasksSeal  the seal check, then adopt the stored list (storeSync in js/store.js), which holds adoption back
+//                           while the item dialog has unsaved input or a card is being dragged;
+//   the two theme keys      refresh the custom themes and the tiles, apply the stored active theme (never writes);
+//   key === null            another tab cleared all of storage: both of the above.
+// Every other key is ignored (the settings keys are applied on the next load, as before).
 window.addEventListener('storage', (e) => {
+  if (e.storageArea && e.storageArea !== localStorage) return;
   if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') storeSync();
+  if (e.key === null || e.key === THEME_STORAGE_KEY || e.key === ACTIVE_THEME_KEY) refreshThemesFromStorage();
 });

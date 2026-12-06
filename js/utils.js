@@ -1,7 +1,81 @@
+// Revokes the list's object URLs (icons, attachment pills). The item dialog's previews are not among them (item 3: a render
+// triggered by another tab's write must not blank an open dialog).
 function revokeAllObjectURLs() {
   for (const u of _objectURLs) URL.revokeObjectURL(u);
   _objectURLs.clear();
 }
+
+function revokeDialogObjectURLs() {
+  for (const u of _dialogObjectURLs) URL.revokeObjectURL(u);
+  _dialogObjectURLs.clear();
+}
+
+// ---------- The notice (v1.1.2, item 14) ----------
+// One element at the top of the main area (#notice) that lists what the user should know: unreadable data, file storage
+// unavailable, a broken seal on load. A translucent rounded panel in the theme's variables; its buttons are styled like the
+// existing ones and get their handlers here (no inline handler: the CSP forbids them). Text is set with textContent.
+
+const NOTICE_UNREADABLE = "Your saved tasks couldn't be read; nothing was changed.";
+const NOTICE_FILES = "File storage isn't available right now, so icons and attachments can't be shown or added. Your tasks are safe. Reload to try again.";
+const NOTICE_SEAL_BROKEN = "Another tab running an older version changed your tasks. Close the site's other tabs, then reload.";
+
+const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
+
+/** Show (or update) one notice entry. */
+function setNotice(id, text, action = null) {
+  noticeEntries.set(id, { text, action });
+  renderNotice();
+}
+
+function clearNotice(id) {
+  if (noticeEntries.delete(id)) renderNotice();
+}
+
+function renderNotice() {
+  const el = document.getElementById('notice');
+  if (!el) return;
+  el.textContent = '';
+  for (const [id, entry] of noticeEntries) {
+    const row = document.createElement('div');
+    row.className = 'notice-entry';
+    row.dataset.notice = id;
+    const p = document.createElement('p');
+    p.textContent = entry.text;
+    row.appendChild(p);
+    if (entry.action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary-btn';
+      btn.textContent = entry.action.label;
+      btn.addEventListener('click', entry.action.onClick);
+      row.appendChild(btn);
+    }
+    el.appendChild(row);
+  }
+  el.hidden = noticeEntries.size === 0;
+}
+
+/**
+ * "Export raw data" (frozen, item 6): the raw strings of the keys that are unreadable at this moment, as a JSON file. It needs
+ * neither `state` nor IndexedDB. If no key is unreadable it says so and writes no file.
+ */
+function exportRawData() {
+  const out = buildRawExport((key) => localStorage.getItem(key), Date.now());
+  if (!out) {
+    alert('None of your saved data is unreadable right now, so there is nothing to export.');
+    return;
+  }
+  const blob = new Blob([out.text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = out.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+/** The page's hooks for js/store.js: the notices, adoption held back by the dialog or a drag (app.js adds the rest). */
+storeUI.onUnreadable = () => setNotice('unreadable', NOTICE_UNREADABLE, { label: 'Export raw data', onClick: exportRawData });
+storeUI.onReadable = () => clearNotice('unreadable');
+storeUI.onSealBroken = () => setNotice('sealBroken', NOTICE_SEAL_BROKEN);
 
 // ---------- Persistence ----------
 // hw.tasks is written only by the commit in js/store.js (tasksCommit): never from render, focus, visibility, unload or the
@@ -17,8 +91,12 @@ function writeSetting(key, value) {
   }
 }
 
+// The load (v1.1.2, item 5). hw.tasks is read and parsed before IndexedDB is opened, so a failed or slow open never leaves
+// this tab holding an empty list. The list is drawn as soon as it is read; until the load has finished (`state.loaded`) the
+// `loading` class makes the list's controls and New Task inert, and the commit refuses (js/store.js). IndexedDB opens in the
+// background: the load waits for it only when an item holds inline data (the move needs it).
 async function loadLocal() {
-  await openDB(); // ensure DB exists
+  document.body.classList.add('loading');
   const begin = storeLoadBegin(); // reads hw.tasks and checks its seal; sets state.tasks and state.unreadable
   if (begin.error) console.warn('loadLocal error', begin.error);
   state.sort = localStorage.getItem('hw.sort') || 'manual';
@@ -41,9 +119,25 @@ async function loadLocal() {
     if(!clst.contains("hidden"))clst.add("hidden");
   }
 
+  render(); // the list shows as soon as it is read
+  openDB().catch(() => {}); // opens in the background; icons and attachments fill in when it has; a failure is noticed by openDB
+
   if (begin.pending) await begin.pending; // a seal mismatch is read again after 250 ms before it is declared
-  if (!state.unreadable) await moveInlineFiles();
+  if (!state.unreadable && state.tasks.some(holdsInlineData)) {
+    try {
+      await openDB(); // the move needs IndexedDB; a failure or a timeout skips it for this load
+      await moveInlineFiles();
+    } catch (err) {
+      console.warn('inline files were not moved: file storage is unavailable', err);
+    }
+  }
   state.loaded = true;
+  document.body.classList.remove('loading'); // in the same step
+}
+
+/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
+function holdsInlineData(task) {
+  return !!task.iconDataURL || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
 }
 
 // Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
@@ -292,10 +386,30 @@ function updateProgress() {
 }
 
 /* ---------- IndexedDB helpers for storing file Blobs ---------- */
+// IndexedDB opens with a timeout (Safari has shipped opens that never settle). A failure or a timeout means file storage is
+// unavailable for this page load: the promise settles (rejected) and is cached, nothing retries until a reload.
+const DB_OPEN_TIMEOUT_MS = 5000;
+
 function openDB() {
   if (_dbPromise) return _dbPromise;
   _dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let settled = false;
+    let timer = null;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fileStorageFailed();
+      reject(error || new Error('IndexedDB open failed'));
+    };
+    timer = setTimeout(() => fail(new Error('IndexedDB open timed out')), DB_OPEN_TIMEOUT_MS);
+    let req;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      fail(err);
+      return;
+    }
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains('files')) {
@@ -303,10 +417,33 @@ function openDB() {
         db.createObjectStore('files', { keyPath: 'id' });
       }
     };
-    req.onsuccess = e => resolve(e.target.result);
-    req.onerror = e => reject(e.target.error);
+    req.onsuccess = e => {
+      if (settled) { // it opened after the timeout: file storage stays unavailable for this load
+        try { e.target.result.close(); } catch (err) { /* nothing to do */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(e.target.result);
+    };
+    req.onerror = e => fail(e.target.error);
   });
+  _dbPromise.catch(() => {}); // callers handle the rejection; this one only keeps it from being reported as unhandled
   return _dbPromise;
+}
+
+const FILE_STORAGE_ALERT = NOTICE_FILES;
+
+function fileStorageFailed() {
+  state.filesUnavailable = true;
+  setNotice('files', NOTICE_FILES);
+}
+
+/** For a file action: if file storage has failed, say why (an alert) and return true. */
+function alertIfFilesUnavailable() {
+  if (!state.filesUnavailable) return false;
+  alert(FILE_STORAGE_ALERT);
+  return true;
 }
 
 function generateFileId() {

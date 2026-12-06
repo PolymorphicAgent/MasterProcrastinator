@@ -5,7 +5,10 @@ const VERSION = {
     ver: 1.0
 };
 
+// The object URLs of the list's icons and attachment pills (render() revokes these) and, apart from them, the item dialog's
+// previews (revoked when the preview is rebuilt and when the dialog closes), so a list render never blanks an open dialog.
 const _objectURLs = new Set();
+const _dialogObjectURLs = new Set();
 
 const uid = () => 't_' + Math.random().toString(36).slice(2,10);
 
@@ -54,6 +57,9 @@ let state = {
   // are refused).
   loaded: false,
   unreadable: false,
+  // true once IndexedDB has failed to open (or timed out) for this page load: icons and attachments show as unavailable and
+  // the file actions say why (v1.1.2, item 5). Nothing retries until a reload.
+  filesUnavailable: false,
 };
 // The copy of the task that the item dialog was opened on (null for New Task); see js/app.js (openEditor).
 let editingTask = null;

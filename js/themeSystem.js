@@ -244,20 +244,36 @@ function initThemeSystem() {
 /* ─────────────────────────────────────────────────────────────────────────────
    PERSISTENCE
    ───────────────────────────────────────────────────────────────────────────── */
+// The in-memory custom themes are what is stored, for display: entries that are not objects with a string id are skipped (and
+// stay in storage as they are; a write patches by id and never drops them), and an unreadable key shows no custom themes and
+// is never written by a save (item 6). The stored objects are copied, never marked in place.
 function loadCustomThemes() {
-    try {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY);
-        state.themeSystem.customThemes = stored ? JSON.parse(stored) : [];
-        // Mark all loaded themes as custom (not preset)
-        state.themeSystem.customThemes.forEach(t => t.isPreset = false);
-    } catch (e) {
-        console.warn('Failed to load custom themes:', e);
-        //TODO: custom push notification
+    const read = readStoredThemes();
+    if (read.kind === 'unreadable') {
+        console.warn('Failed to load custom themes:', read.error || new Error('the saved value is not a list'));
         state.themeSystem.customThemes = [];
+        return;
     }
+    const themes = read.list.filter(t => isObj(t) && typeof t.id === 'string');
+    if (themes.length !== read.list.length) {
+        console.warn('Failed to load custom themes: skipped ' + (read.list.length - themes.length) + ' entries that are not themes');
+    }
+    // Mark all loaded themes as custom (not preset), on copies
+    state.themeSystem.customThemes = themes.map(t => ({ ...t, isPreset: false }));
+}
+
+const THEMES_UNREADABLE_QUESTION = "Your saved custom themes couldn't be read, so this change wasn't saved. Export the raw data?";
+
+/** A theme save that is refused because the themes key is unreadable asks whether to export the raw data (item 6). */
+function askExportForUnreadableThemes() {
+    if (confirm(THEMES_UNREADABLE_QUESTION)) exportRawData();
 }
 
 function saveCustomThemes() {
+    if (readStoredThemes().kind === 'unreadable') { // never written over (item 6)
+        askExportForUnreadableThemes();
+        return;
+    }
     try {
         localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.themeSystem.customThemes));
     } catch (e) {
@@ -275,6 +291,19 @@ function loadActiveTheme() {
     if (theme) {
         applyThemeToDOM(theme);
     }
+}
+
+/**
+ * Another tab wrote one of the theme keys (or cleared storage): refresh the in-memory custom themes and the tiles from storage,
+ * and apply the stored active theme to the page. This never writes: an unknown active id shows Midnight without writing (§4.7).
+ */
+function refreshThemesFromStorage() {
+    loadCustomThemes();
+    state.themeSystem.activeThemeId = localStorage.getItem(ACTIVE_THEME_KEY) || 'midnight';
+    const theme = getThemeById(state.themeSystem.activeThemeId);
+    applyThemeToDOM(theme);
+    renderThemeTiles();
+    populateEditorFromTheme(theme);
 }
 
 function saveActiveTheme(themeId) {
@@ -495,9 +524,22 @@ function selectTheme(themeId) {
 
 function deleteCustomTheme(themeId) {
     if (!confirm('Delete this custom theme?')) return;
-    
-    state.themeSystem.customThemes = state.themeSystem.customThemes.filter(t => t.id !== themeId);
-    saveCustomThemes();
+
+    // Read-modify-write at the moment of the write, after the confirm: the theme is removed by id from the freshly read list;
+    // every other entry is written back as read.
+    const result = themesCommit((list) => {
+        const next = list.filter(e => !(isObj(e) && e.id === themeId));
+        return next.length === list.length ? null : next;
+    });
+    if (result.status === 'unreadable') {
+        askExportForUnreadableThemes();
+        return;
+    }
+    if (result.status === 'failed') {
+        alert("Couldn't save the theme: browser storage is full.");
+        return;
+    }
+    loadCustomThemes(); // the in-memory list is refreshed from storage
     
     // If the deleted theme was active, switch to default
     if (state.themeSystem.activeThemeId === themeId) {

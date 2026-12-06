@@ -109,3 +109,52 @@ export async function renameIn(page, title, newTitle) {
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toContain(newTitle);
 }
+
+// ---- Helpers of the sync part (storage events, the item dialog's hold, drags, notices) ----
+
+/** A 1x1 PNG, for a file that is an image (a dialog preview and a card thumbnail). */
+export const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+/**
+ * Record the keys of the `storage` events that `page` receives, after classic's own listener has run (this one is added later,
+ * so it runs after it): `heardKey(page, key)` then waits, with no swallowed timeout, until classic has handled that key's event.
+ */
+export const listenStorage = (page) => page.evaluate(() => {
+  window.__storageKeys = [];
+  window.addEventListener('storage', (e) => window.__storageKeys.push(e.key));
+});
+export const heardKey = (page, key) => page.waitForFunction((k) => window.__storageKeys.includes(k), key);
+
+/**
+ * Wait until `page` has taken in another tab's write of hw.tasks: it has heard the event, the seal decision is over (another
+ * tab's seal write arrives before its list write, so a first read can see a mismatch that the 250 ms re-read settles), and the
+ * tab's last sealed list is the stored one. After that an adoption has happened or is being held back on purpose.
+ */
+export const settledOnStored = (page) => page.waitForFunction(
+  () => window.__storageKeys.includes('hw.tasks') && !storeDeciding && storeLastSealed !== null && storeLastSealed.raw === localStorage.getItem('hw.tasks'),
+);
+
+/** The titles of the tasks a page holds in memory (state.tasks), in order. */
+export const memoryTitles = (page) => page.evaluate(() => state.tasks.map((t) => t.title));
+
+/** Count the writes a page makes to localStorage from now on (setItem, removeItem and clear), by key. Read with `spiedWrites`. */
+export const spyWrites = (page) => page.evaluate(() => {
+  window.__writes = [];
+  const proto = Storage.prototype;
+  for (const name of ['setItem', 'removeItem', 'clear']) {
+    const original = proto[name];
+    proto[name] = function (...args) {
+      window.__writes.push(name === 'clear' ? '(clear)' : String(args[0]));
+      return original.apply(this, args);
+    };
+  }
+});
+export const spiedWrites = (page) => page.evaluate(() => window.__writes);
+
+/** Dispatch the start of a drag on a card of `page` (what a dragstart of a real drag does); returns the DataTransfer handle. */
+export async function startDrag(page, title) {
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await cardOf(page, title).locator('.drag-handle').dispatchEvent('dragstart', { dataTransfer });
+  return dataTransfer;
+}
+export const endDrag = (page, title, dataTransfer) => cardOf(page, title).locator('.drag-handle').dispatchEvent('dragend', { dataTransfer });
