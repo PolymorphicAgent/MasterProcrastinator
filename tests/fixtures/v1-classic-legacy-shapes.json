@@ -1,5 +1,5 @@
 {
-  "description": "Every item shape classic has stored without inline data: the full current shape, a missing createdAt, missing fields, null attachments, a truthy non-boolean completed, a missing id. Dates are far in the past or future so the due text is stable. Seed with seed(page, { local, files }).",
+  "description": "Odd shapes from hand edits and imports, plus the full current shape; the historical inline shape is in v1-classic-legacy-inline.json: a missing createdAt, missing fields, null attachments, a truthy non-boolean completed, a missing id. Dates are far in the past or future so the due text is stable. Seed with seed(page, { local, files }).",
   "local": {
     "noFirstVisit": "true",
     "lastLoadedVersion": {
