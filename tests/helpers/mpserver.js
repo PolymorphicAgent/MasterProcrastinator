@@ -70,7 +70,7 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
       child.kill();
       reject(new Error(`${message}\nstdout: ${stdout}\nstderr: ${stderr}`));
     };
-    const timer = setTimeout(() => fail('mp-server did not start within 10 s'), 10_000);
+    const timer = setTimeout(() => fail('mp-server did not start within 30 s'), 30_000); // generous: another suite on this machine can stall a start for seconds
     child.stderr.on('data', (d) => (stderr += d));
     child.stdout.on('data', (d) => {
       stdout += d;
@@ -87,6 +87,14 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
         url: `http://127.0.0.1:${portMatch[1]}`,
         output: () => stdout,
         stderr: () => stderr,
+        /** Resolve once the child's stdout matches `pattern` (startServer resolves at the root and port lines; later lines follow). */
+        until: async (pattern, ms = 10_000) => {
+          const end = Date.now() + ms;
+          while (!pattern.test(stdout)) {
+            if (Date.now() > end) throw new Error(`stdout never matched ${pattern}\nstdout: ${stdout}`);
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        },
         stop: () =>
           new Promise((done) => {
             if (child.exitCode !== null) return done();
@@ -104,7 +112,8 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
 export function request(server, rawPath, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: server.port, path: rawPath, method, headers, agent: false },
+      // An explicit Content-Length: node's client sends a DELETE body without any length otherwise.
+      { host: '127.0.0.1', port: server.port, path: rawPath, method, headers: body === undefined ? headers : { 'Content-Length': String(Buffer.byteLength(body)), ...headers }, agent: false },
       (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));

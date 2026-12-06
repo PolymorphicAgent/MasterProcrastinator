@@ -43,6 +43,7 @@ describe('a production server started from a folder with only server/ and the al
   test('HOST="" (compose and .env files give empty strings) binds 127.0.0.1: the url line is http://127.0.0.1:<port>/', async () => {
     const srv = await startServer({ script: prodScript, env: { HOST: '' } });
     try {
+      await srv.until(/^url: .*\n/m);
       assert.match(srv.output(), new RegExp(`^url: http://127\\.0\\.0\\.1:${srv.port}/\\r?$`, 'm'));
       assert.equal((await request(srv, '/')).status, 200, 'reachable on 127.0.0.1');
     } finally {
@@ -53,6 +54,7 @@ describe('a production server started from a folder with only server/ and the al
   test('--host overrides HOST', async () => {
     const srv = await startServer({ script: prodScript, env: { HOST: '203.0.113.9' }, args: ['--host', '127.0.0.1'] });
     try {
+      await srv.until(/^url: .*\n/m);
       assert.match(srv.output(), /^url: http:\/\/127\.0\.0\.1:\d+\/\r?$/m);
     } finally {
       await srv.stop();
@@ -66,6 +68,7 @@ describe('the start lines', () => {
   test('production: the mode line, root:, port: and url: are exactly these four lines', async () => {
     const srv = await startServer({ script: prodScript });
     try {
+      await srv.until(/^url: .*\n/m);
       assert.deepEqual(lines(srv.output()), ['mp-server (production mode)', `root: ${prodRoot}`, `port: ${srv.port}`, `url: http://127.0.0.1:${srv.port}/`, '']);
     } finally {
       await srv.stop();
@@ -75,6 +78,7 @@ describe('the start lines', () => {
   test('dev: the same four lines with the dev mode line, then the dev features line', async () => {
     const srv = await startServer({ dev: true, script: prodScript });
     try {
+      await srv.until(/^dev-only features on: .*\n/m);
       assert.deepEqual(lines(srv.output()), [
         'mp-server (dev mode)',
         `root: ${prodRoot}`,
@@ -97,6 +101,7 @@ describe('the start lines', () => {
       throw err;
     }
     try {
+      await srv.until(/^url: .*\n/m);
       assert.match(srv.output(), /^url: http:\/\/\[::1\]:\d+\/\r?$/m);
     } finally {
       await srv.stop();
