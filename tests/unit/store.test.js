@@ -320,6 +320,16 @@ describe('the patch and normalizer rules (brief item 1)', () => {
     assert.equal(typeof stamped.updatedAt, 'number');
   });
 
+  test('opts.stamp as a number is that instant (so updatedAt and completedAt of one change are equal); a stamp is a content change only when asked for', () => {
+    const s = loadStore();
+    s.sandbox.before = { id: 't', title: 'x', completed: false, completedAt: null };
+    const out = s.plain(s.run('patchTaskItem(before, { completed: true, completedAt: 1234 }, { stamp: 1234 })'));
+    assert.equal(out.updatedAt, 1234);
+    assert.equal(out.completedAt, 1234);
+    const none = s.plain(s.run('patchTaskItem(before, { completed: true }, { stamp: false })'));
+    assert.equal('updatedAt' in none, false);
+  });
+
   test('a task without a string id is found by deep equality with the copy this tab last read; the first mutation gives it a t_ id', () => {
     const raw = '[{"title":"no id"},{"title":"no id too"},{"id":7,"title":"numeric id"}]';
     const s = loadStore({ local: sealedLocal(raw) });

@@ -544,8 +544,10 @@ function setupDragAndDrop(listEl, completedFlag) {
             const to = moveTaskInList(list, task, { before: beforeTasks, after: afterTasks });
             if (to < 0) { ctx.missing = true; return null; }
             // a drop between lists also changes `completed`; a reorder alone only gives an id-less task its id
+            // (a content change: stamped, completedAt = now or null, item 8)
+            const now = Date.now();
             list[to] = !!list[to].completed !== completedFlag
-              ? patchTaskItem(list[to], { completed: completedFlag })
+              ? patchTaskItem(list[to], { completed: completedFlag, completedAt: completedFlag ? now : null }, { stamp: now })
               : withTaskId(list[to]);
             return list;
           },

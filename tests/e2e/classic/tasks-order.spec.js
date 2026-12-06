@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import {
-  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task, tap, setChecked, waitForApp,
+  addTask, answerDialogs, boot, card, dragCard, expectLists, expectStamp, storedTasks, task, tap, setChecked, waitForApp, within,
 } from './tasks-support.js';
 
 guard();
@@ -46,11 +46,14 @@ test.describe('drag between lists and reorder', () => {
 
   test('dragging a completed task back onto Active makes it active again, at the drop position', async ({ page }) => {
     await boot(page, { tasks: abcd() });
-    await dragCard(page, 'D', 'B', { where: 'above' });
+    const win = await within(page, () => dragCard(page, 'D', 'B', { where: 'above' }));
     await expectLists(page, ['A', 'D', 'B', 'C'], ['E']);
     expect(await flags(page)).toEqual(['A', 'D', 'B', 'C', 'E*']);
-    // the stored task changed only in its completed flag
-    expect((await storedTasks(page))[1]).toEqual({ ...abcd()[3], completed: false });
+    // the stored task changed only in its completed flag and its stamps (v1.1.2, item 8: un-completing sets completedAt to null and
+    // updatedAt to now; the fixture has neither)
+    const { updatedAt, ...dropped } = (await storedTasks(page))[1];
+    expect(dropped).toEqual({ ...abcd()[3], completed: false, completedAt: null });
+    expectStamp(updatedAt, win);
   });
 
   test('reordering inside Active: drop above the first card, and below the last', async ({ page }) => {

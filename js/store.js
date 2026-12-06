@@ -164,7 +164,8 @@ function normalizeTaskItem(item) {
 
 /**
  * Apply a patch to one item and return the new item (the argument is not changed).
- *   patch   fields to set; opts.remove  fields to delete;  opts.stamp  set updatedAt (a content change).
+ *   patch   fields to set; opts.remove  fields to delete;  opts.stamp  set updatedAt (a content change): true means now, a
+ *   number is that time (so that updatedAt and completedAt of one change are the same instant).
  * A task without a string id gets a fresh t_ id in the same patch, stamped only when opts.stamp says it is a content
  * change. Items are copied with spread and set by definition, never with Object.assign.
  */
@@ -173,7 +174,7 @@ function patchTaskItem(item, patch = {}, opts = {}) {
   for (const key of Object.keys(patch)) defineData(out, key, patch[key]);
   for (const key of opts.remove || []) delete out[key];
   if (typeof out.id !== 'string') defineData(out, 'id', newTaskId());
-  if (opts.stamp) defineData(out, 'updatedAt', Date.now());
+  if (opts.stamp) defineData(out, 'updatedAt', typeof opts.stamp === 'number' ? opts.stamp : Date.now());
   return normalizeTaskItem(out);
 }
 

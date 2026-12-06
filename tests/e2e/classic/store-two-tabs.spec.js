@@ -111,7 +111,10 @@ test.describe('the edit dialog patches only what the user changed', () => {
     await page.fill('#titleInput', 'Hostile color, renamed');
     await tap(page.locator('#saveItemBtn'));
     await expect(page.locator('#itemDialog')).toBeHidden();
-    expect((await storedTasks(page))[0]).toEqual({ ...list[0], title: 'Hostile color, renamed' });
+    // (a changed title is a content change: it also sets updatedAt, v1.1.2 item 8)
+    const { updatedAt, ...renamed } = (await storedTasks(page))[0];
+    expect(renamed).toEqual({ ...list[0], title: 'Hostile color, renamed' });
+    expect(typeof updatedAt).toBe('number');
   });
 
   test('Save appends a chosen file to the stored task\'s attachments, including ones another tab added', async ({ page, context }) => {

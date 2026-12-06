@@ -409,13 +409,17 @@ els.itemForm.addEventListener('submit', async (e) => {
     name: asNew ? 'saveAsNew' : (task ? 'edit' : 'create'),
     apply(list, ctx) {
       if (!task) {
+        // item 8: a task made in the New Task dialog gets updatedAt equal to its createdAt, and completedAt: null
+        const now = Date.now();
         list.unshift(normalizeTaskItem({
           id: uid(),
           title: values.title, due: values.due, description: values.description, color: values.color,
           iconId: newIconId || null,
           attachments: newAtt,
           completed: false,
-          createdAt: Date.now(),
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null,
         }));
         return list;
       }
@@ -437,7 +441,7 @@ els.itemForm.addEventListener('submit', async (e) => {
       const cur = list[i];
       const patch = changedFields(cur);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
-      list[i] = patchTaskItem(cur, patch);
+      list[i] = patchTaskItem(cur, patch, { stamp: true }); // an edit that changes something is a content change (item 8)
       return list;
     },
     done(result) {
@@ -479,7 +483,7 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
       if (next.length === cur.attachments.length) return null;
       const hadId = typeof cur.id === 'string';
-      list[i] = patchTaskItem(cur, { attachments: next });
+      list[i] = patchTaskItem(cur, { attachments: next }, { stamp: true }); // an attachment removal is a content change (item 8)
       if (!hadId) ctx.assignedId = list[i].id;
       return list;
     },
@@ -523,9 +527,15 @@ function duplicateTask(ref) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; }
       const copy = JSON.parse(JSON.stringify(list[i]));
+      // B13 and item 8: a duplicate keeps " (copy)" and completed: false, gets a fresh id, createdAt = updatedAt = now and
+      // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
+      const now = Date.now();
       copy.id = uid();
       copy.title = copy.title + ' (copy)';
       copy.completed = false;
+      copy.createdAt = now;
+      copy.updatedAt = now;
+      copy.completedAt = null;
       list.splice(i + 1, 0, normalizeTaskItem(copy));
       return list;
     },
@@ -540,7 +550,11 @@ function toggleComplete(ref, isDone) {
     apply(list, ctx) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; }
-      list[i] = patchTaskItem(list[i], { completed: !!isDone });
+      // completing or un-completing is a content change (item 8): updatedAt, and completedAt = now or null. A toggle that
+      // finds the task already in that state (another tab did it) changes nothing and stamps nothing.
+      if (!!list[i].completed === !!isDone) return null;
+      const now = Date.now();
+      list[i] = patchTaskItem(list[i], { completed: !!isDone, completedAt: isDone ? now : null }, { stamp: now });
       return list;
     },
     // a refused or no-op toggle puts the checkbox back

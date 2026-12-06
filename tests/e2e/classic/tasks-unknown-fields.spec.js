@@ -18,7 +18,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import {
-  answerDialogs, boot, dragCard, bootFixture, card, expectLists, fixture, fillDialog, openEdit, storedTasks, waitForApp, tap, setChecked,
+  answerDialogs, boot, dragCard, bootFixture, card, expectLists, expectStamp, fixture, fillDialog, openEdit, storedTasks, waitForApp, tap, setChecked, within,
 } from './tasks-support.js';
 
 guard();
@@ -47,14 +47,18 @@ test.describe('fields classic does not know, as stored', () => {
     const t1 = fx.local['hw.tasks'][0];
     await openEdit(page, 'Unknown fields kept');
     await fillDialog(page, { title: 'Edited', description: 'edited' });
-    await tap(page.locator('#saveItemBtn'));
-    await expect(page.locator('#itemDialog')).toBeHidden();
+    const win = await within(page, async () => {
+      await tap(page.locator('#saveItemBtn'));
+      await expect(page.locator('#itemDialog')).toBeHidden();
+    });
     const stored = await storedTasks(page);
-    expect(stored[0]).toEqual({
-      ...t1,
+    const { updatedAt, ...edited } = stored[0];
+    expect(edited).toEqual({
+      ...t1, updatedAt: undefined,
       title: 'Edited', description: 'edited',
       attachments: [{ id: 'f_known_att', name: 'a.txt', type: 'text/plain' }],
     });
+    expectStamp(updatedAt, win); // the fixture's updatedAt is replaced by now (an edit is a content change)
   });
 
   test('duplicate copies unknown fields (deeply), and complete and drag keep them', async ({ page }) => {
@@ -63,8 +67,11 @@ test.describe('fields classic does not know, as stored', () => {
     await tap(card(page, 'Unknown fields kept').locator('.duplicate-btn'));
     await expectLists(page, ['Unknown fields kept', 'Unknown fields kept (copy)'], ['Attachment without a type']);
     const [orig, copy] = await storedTasks(page);
-    const { id: _i, title: _t, ...origRest } = orig;
-    const { id: _j, title: _u, ...copyRest } = copy;
+    // Changes on purpose in v1.1.2 (B13, item 8): the copy has its own createdAt and updatedAt (equal) and completedAt: null
+    const { id: _i, title: _t, createdAt: _c1, updatedAt: _u1, ...origRest } = orig;
+    const { id: _j, title: _u, createdAt: _c2, updatedAt: _u2, ...copyRest } = copy;
+    expect(copy.createdAt).not.toBe(orig.createdAt);
+    expect(copy.updatedAt).toBe(copy.createdAt);
     // The original is untouched, so it keeps its attachment extras as stored; the copy is a written item, so it goes through
     // the normalizer: its attachments become { id, name, type } (v1.1.0 pinned that every save did that to every task).
     expect(copyRest).toEqual({ ...origRest, attachments: origRest.attachments.map(({ id, name, type }) => ({ id, name, type })) });
@@ -72,13 +79,17 @@ test.describe('fields classic does not know, as stored', () => {
     expect(copy.kind).toBe('note');
     expect(copy.nested).toEqual(t1.nested);
 
-    await setChecked(card(page, 'Unknown fields kept (copy)').locator('.check'), true);
-    const after = (await storedTasks(page)).find((t) => t.id === copy.id);
-    expect(after).toEqual({ ...copy, completed: true });
+    const win = await within(page, () => setChecked(card(page, 'Unknown fields kept (copy)').locator('.check'), true));
+    const { completedAt, updatedAt, ...after } = (await storedTasks(page)).find((t) => t.id === copy.id);
+    expect(after).toEqual({ ...copy, completed: true, completedAt: undefined, updatedAt: undefined });
+    expectStamp(completedAt, win);
+    expect(updatedAt).toBe(completedAt);
 
     await dragCard(page, 'Unknown fields kept (copy)', '#todoList');
     const dragged = (await storedTasks(page)).find((t) => t.id === copy.id);
-    expect(dragged).toEqual({ ...copy, completed: false });
+    const { updatedAt: draggedAt, ...draggedRest } = dragged; // un-completed by the drag: completedAt null, a new updatedAt
+    expect(draggedRest).toEqual({ ...copy, completed: false, completedAt: null, updatedAt: undefined });
+    expect(draggedAt).toBeGreaterThanOrEqual(completedAt);
   });
 });
 

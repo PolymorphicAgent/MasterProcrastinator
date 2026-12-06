@@ -28,6 +28,24 @@ export function task(id, title, extra = {}) {
 
 export { tap }; // B26's workaround on the mobile project lives in mobile-click.js
 
+/**
+ * Run an action and return the page's clock before and after it: a stamp (updatedAt, completedAt, createdAt) that the
+ * action wrote lies in [before, after] (v1.1.2's mutation stamps, §4.3).
+ */
+export async function within(page, action) {
+  const before = await page.evaluate(() => Date.now());
+  await action();
+  const after = await page.evaluate(() => Date.now());
+  return { before, after };
+}
+
+/** `value` is a stamp written inside the window that `within` returned. */
+export function expectStamp(value, win) {
+  expect(typeof value).toBe('number');
+  expect(value).toBeGreaterThanOrEqual(win.before);
+  expect(value).toBeLessThanOrEqual(win.after);
+}
+
 /** Tick or untick a checkbox (a click event on mobile, see tap). */
 export async function setChecked(locator, checked) {
   if ((await locator.isChecked()) !== checked) await tap(locator);

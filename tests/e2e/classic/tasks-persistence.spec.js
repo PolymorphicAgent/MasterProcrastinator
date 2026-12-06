@@ -17,7 +17,7 @@ import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealOf } from '../../helpers/seal.js';
 import {
-  DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked,
+  DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked, within,
 } from './tasks-support.js';
 
 const progress = (page) => page.evaluate(() => document.getElementById('progressBar').style.width);
@@ -118,10 +118,18 @@ test.describe('legacy item shapes', () => {
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
     await tap(card(page, 'No createdAt').locator('.duplicate-btn'));
     await expect(card(page, 'No createdAt (copy)')).toBeVisible();
-    await setChecked(card(page, 'No createdAt').locator('.check'), true);
+    const win = await within(page, () => setChecked(card(page, 'No createdAt').locator('.check'), true));
     await expect(page.locator(`${DONE} .title`).filter({ hasText: /^No createdAt$/ })).toHaveCount(1);
     const stored = await storedTasks(page);
-    expect(stored.find((t) => t.id === 't_nocreate')).toEqual({ ...fixture('v1-classic-legacy-shapes.json').local['hw.tasks'][1], completed: true });
+    // Changes on purpose in v1.1.2 (item 8): completing stamps completedAt and updatedAt; the task still has no createdAt
+    const { completedAt, updatedAt, ...done } = stored.find((t) => t.id === 't_nocreate');
+    expect(done).toEqual({ ...fixture('v1-classic-legacy-shapes.json').local['hw.tasks'][1], completed: true });
+    expectStamp(completedAt, win);
+    expect(updatedAt).toBe(completedAt);
+    // the duplicate of a task with no createdAt gets one (B13, item 8)
+    const copy = stored.find((t) => t.title === 'No createdAt (copy)');
+    expect(typeof copy.createdAt).toBe('number');
+    expect(copy.updatedAt).toBe(copy.createdAt);
   });
 });
 
