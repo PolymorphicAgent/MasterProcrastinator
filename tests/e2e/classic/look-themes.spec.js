@@ -8,8 +8,8 @@
 //    How the page *looks* under Force Dark is v1.3.2 / v1.6.1's job (U6), not a v1.1.0 characterization.
 //  - @nowebgl: the first-load default, one dark and one light preset, and the reload test. Theme code runs in a separate
 //    script from the particles and doesn't need WebGL, so it must keep working without it. The particle assertions
-//    (PARTICLE_COLORS, material.opacity) are skipped there: without WebGL particles.js dies at its first line (B5) and
-//    those globals don't exist. The B5 errors are declared below, as smoke.spec.js does; the bugs1 part owns B5's test.
+//    (PARTICLE_COLORS, material.opacity) are skipped there: without WebGL there is no material, so a preset has nothing
+//    to recolour and PARTICLE_COLORS is not updated.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -18,19 +18,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
-guard({
-  allow: (info) =>
-    info.project.name === 'nowebgl'
-      ? [
-          { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-          { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-          {
-            match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-          },
-        ]
-      : [],
-});
+guard();
 
 const RETURNING_USER = knownUser();
 

@@ -89,7 +89,6 @@ that are never dropped). Read §4 before changing any code that writes storage.
 ## Known pitfalls
 
 - `<form id="theme-editor">` is nested inside the settings `<form>`, so the HTML parser drops it and `getElementById('theme-editor')` is `null`. The theme editor's listeners never attach.
-- `particles.js` calls `renderer.setSize` at top level, so the whole file throws when WebGL is unavailable (`renderer === null`).
 - `state.autosaveAttachments` is saved and shown in settings but never read.
 - Buttons inside `<form method="dialog">` without `type="button"` close the dialog.
 

@@ -9,7 +9,7 @@
 // Project choice:
 //  - desktop, tablet, mobile: everything.
 //  - @nowebgl: the markup-in-names test and the basic pick/delete tests. They only touch the DOM and localStorage, which is
-//    what must keep working without WebGL. The B5 errors without WebGL are declared below (the bugs1 part owns B5's test).
+//    what must keep working without WebGL.
 //  - not @forcedark: Force Dark changes painting only, and everything here is DOM, CSS-variable and storage bookkeeping
 //    (look-themes.spec covers the light/dark bookkeeping under Force Dark).
 
@@ -37,16 +37,6 @@ guard({
   allow: (info) => [
     ...(info.title.startsWith('values that are not colours') ? [JAVASCRIPT_URL_ERROR] : []),
     ...(info.title.startsWith('a theme without vars') || info.title.startsWith('a stored active id') ? [NO_VARS_ERROR] : []),
-    ...(info.project.name === 'nowebgl'
-      ? [
-          { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-          { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-          {
-            match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-          },
-        ]
-      : []),
   ],
 });
 

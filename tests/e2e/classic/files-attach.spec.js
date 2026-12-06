@@ -17,17 +17,7 @@ import { readFiles } from '../../helpers/seed.js';
 import { countFileDeletions } from './file-deletes.js';
 import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
 
-// Without WebGL classic hits B5: particles.js calls renderer.setSize at top level and renderer is null, so the whole file
-// throws. v1.1.1 fixes it; the bugs1 part owns B5's test.fail(), this spec only declares the errors the @nowebgl tests expect.
-const NOWEBGL_ALLOW = [
-  { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-  { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-  {
-    match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-    reason: 'B5: three.js logs this itself when WebGL is off (the nowebgl project turns it off on purpose); classic catches the throw; v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-  },
-];
-guard({ allow: (info) => (info.project.name === 'nowebgl' ? NOWEBGL_ALLOW : []) });
+guard();
 
 const ICON_RED = { name: 'red.png', mimeType: 'image/png', buffer: png(8, 8, [220, 38, 38]) };
 const ICON_GREEN = { name: 'green.png', mimeType: 'image/png', buffer: png(10, 10, [22, 163, 74]) };

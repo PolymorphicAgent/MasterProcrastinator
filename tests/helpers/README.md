@@ -50,9 +50,11 @@ pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in 
 other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
 
 The WebGL in the three normal projects is software WebGL (`--enable-unsafe-swiftshader`), so the particle background works
-in headless Chromium. In `nowebgl`, three.js logs `THREE.WebGLRenderer: ...` console errors itself, and classic's
-`particles.js` throws at `renderer.setSize`. Both are B5's: v1.1.1 probes for WebGL before it creates the renderer, so
-neither happens, and it deletes both allowances (see `tests/e2e/classic/smoke.spec.js` for them).
+in headless Chromium. In `nowebgl` classic has no renderer (`renderer === null`): since v1.1.1 (B5) `js/globals.js` probes for
+WebGL on a scratch canvas before it asks three.js for a renderer, so three.js never logs its `THREE.WebGLRenderer: ...`
+errors, and `particles.js` does nothing that needs a renderer. A load without WebGL is a normal load: no console output, no
+page error, no allowance (there are none for B5), the particle controls work as settings and there is no background.
+`bugs-b05.spec.js` covers it, including the check that the stored keys and values of a load are the same in every project.
 
 **Clicking classic on the mobile project (B26).** At 390 px classic is about 880 px wide and the header intercepts real taps, so
 the classic specs click through `tap(locator)` or `press(page, target)` from `tests/e2e/classic/mobile-click.js`: a click event

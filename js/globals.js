@@ -61,14 +61,40 @@ let _dbPromise = null;
 const canvas = document.getElementById('three-canvas');
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 10, 1000);
+
+// Can a WebGL context be made at all? Asked on a scratch canvas, with the same three context names in the same order as
+// three.js r149 (webgl2, webgl, experimental-webgl) and default attributes (never failIfMajorPerformanceCaveat), so
+// that three.js is only asked for a renderer when it can get one, and never logs its own "Error creating WebGL
+// context". The probe context is released at once.
+function webglAvailable() {
+  try {
+    const probe = document.createElement('canvas');
+    for (const type of ['webgl2', 'webgl', 'experimental-webgl']) {
+      const gl = probe.getContext(type);
+      if (gl) {
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return true;
+      }
+    }
+  } catch (err) {
+    // getContext threw: treat it as no WebGL
+  }
+  return false;
+}
+
+// renderer stays null without WebGL: the particle background is then simply absent, while the particle settings
+// (state.particles, state.particlesCount and their stored values) work as ever. state.particles is the user's setting
+// and is not touched here: loadLocal reads it from storage and saveLocal writes it back, so a load without WebGL
+// stores the same values as a load with WebGL.
 let renderer = null;
-try {
-  renderer = new THREE.WebGLRenderer({ canvas, alpha: true });
-} catch (err) {
-  // WebGL may be unavailable (e.g. hardware acceleration disabled or browser sandbox).
-  // Keep the rest of the application usable without the optional particle background.
-  console.warn('WebGL unavailable; background particles disabled.', err);
-  state.particles = false;
+if (webglAvailable()) {
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, alpha: true });
+  } catch (err) {
+    // The probe succeeded but the renderer failed anyway (e.g. the context was lost in between).
+    // Keep the rest of the application usable without the optional particle background.
+    console.warn('WebGL unavailable; background particles disabled.', err);
+  }
 }
 
 let originalPositions = [];

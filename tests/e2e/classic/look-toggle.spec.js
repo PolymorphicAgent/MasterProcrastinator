@@ -31,16 +31,6 @@ guard({
           },
         ]
       : []),
-    ...(info.project.name === 'nowebgl'
-      ? [
-          { match: /setSize/, reason: 'B5: particles.js throws at top level when renderer is null (no WebGL)' },
-          { match: /PARTICLE_COLORS is not defined/, reason: 'B5: the particle globals are never defined, then start-up code reads them' },
-          {
-            match: /THREE\.WebGLRenderer: (A WebGL context could not be created|Error creating WebGL context)/,
-            reason: 'B5: three.js logs this itself when WebGL is off (this project turns it off on purpose); v1.1.1 probes for WebGL before creating the renderer, so it is never logged, and deletes this allowance',
-          },
-        ]
-      : []),
   ],
 });
 
@@ -72,7 +62,7 @@ test('the 🌗 button is in the header, with its title', async ({ page }) => {
 test('B25: from Midnight, 🌗 switches to Soft Light and back to Midnight, with no page error', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
   test.fail(); // classic: the handler throws "activeThemeId is not defined", so nothing changes
   await boot(page);
-  const errors = []; // registered after the start-up, so the B5 errors of the nowebgl project are not in it
+  const errors = []; // registered after the start-up
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
 
   await press(page, '#themeToggle');
