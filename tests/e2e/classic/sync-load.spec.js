@@ -147,10 +147,13 @@ test.describe('IndexedDB never settles', () => {
 
   test('with inline data the load waits: the list shows before state.loaded, the controls are inert and refuse, the settings widgets show the stored values; the timeout skips the move and nothing is lost', async ({ page }) => {
     const inline = task('t_l1inline', 'Inline icon', { iconDataURL: `data:image/png;base64,${PNG_1X1}`, iconName: 'i.png', iconType: 'image/png' });
-    const list = [inline, task('t_l1other', 'Other')];
+    // a legacy attachment with no name at all: the list is drawn before the move gives it one, and must not stop on it
+    const nameless = task('t_l1nameless', 'Inline nameless file', { attachments: [{ dataURL: 'data:text/plain;base64,aGk=' }] });
+    const list = [inline, nameless, task('t_l1other', 'Other')];
     await bootWith(page, 'hang', { list, files: [], local: { 'hw.particles': '0', 'hw.autosaveAttachments': '0', 'hw.particlesCount': '1234' } });
     // the list shows while the load has not finished (this is observable only with inline data and an open that never settles)
-    await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+    await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
+    await expect(cardOf(page, 'Inline nameless file').locator('.attachment-pill span')).toHaveText('file');
     expect(await page.evaluate(() => state.loaded)).toBe(false);
     await expect(page.locator('body')).toHaveClass(/loading/);
     await expect(page.locator('#newItemBtn')).toHaveCSS('pointer-events', 'none');

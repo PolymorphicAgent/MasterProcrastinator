@@ -310,6 +310,9 @@ function formatDue(dueStr) {
 }
 
 function ensurePathLength(inpString, length){
+    // The list is now drawn before the inline-data move has run, so a legacy attachment that still has no name (the move gives it
+    // 'file') reaches this: a missing name is empty, not a crash that would stop the load.
+    if(typeof inpString !== 'string') return inpString == null ? '' : String(inpString);
     if(inpString.length > length){
         // get the difference in length
         let diff = inpString.length-length;
