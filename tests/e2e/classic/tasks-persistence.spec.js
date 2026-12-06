@@ -181,7 +181,7 @@ test.describe('the empty first visit', () => {
 
 // Changes on purpose in v1.1.2 (§4.4): a corrupt hw.tasks is never overwritten (it used to be replaced by "[]" at the first
 // save, and the load's own save did it before the user did anything). Every mutation is refused while it is unreadable; the
-// notice and "Export raw data" belong to v1.1.2's sync part. An empty string is not corrupt: like an absent key it is an
+// notice and "Export raw data" are checked in sync-notices.spec.js. An empty string is not corrupt: like an absent key it is an
 // empty list.
 test.describe('a corrupt hw.tasks', () => {
   guard();

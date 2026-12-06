@@ -1,6 +1,6 @@
 // v1.1.2 (brief item 2, "if the stored list is unreadable, the unreadable rule wins"; item 6's rule that an unreadable list is
 // never written): unreadable data and the seal. Unreadable = present, not '', and not JSON.parse-able to an array. The
-// notice and "Export raw data" belong to the sync part; here only what is stored and what the tab does is checked.
+// notice and "Export raw data" are in sync-notices.spec.js; here only what is stored and what the tab does is checked.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';

@@ -214,6 +214,18 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   its localStorage updates. Before a stale tab acts, wait in it, with no swallowed timeout, until its localStorage holds the other
   tab's write. Read results where the write happened (in the writing tab, or in a fresh page after a close), never after a wait that
   swallows its timeout.
+- **Taking in another tab's write.** A 1.1 writer's two writes (the seal, then the list) arrive as two `storage` events, and a first read can
+  see a mismatch that the 250 ms re-read settles. `listenStorage(page)` records the keys of a page's `storage` events after classic's own
+  listener has run; `heardKey(page, key)` waits for one, and `settledOnStored(page)` waits until the seal decision is over and the tab's last
+  sealed list is the stored one (what to wait for before asserting that an adoption was held back or has happened). `memoryTitles(page)` reads
+  `state.tasks`, `spyWrites(page)` / `spiedWrites(page)` count a page's own writes to localStorage from now on, `startDrag(page, title)` /
+  `endDrag(...)` dispatch a drag's start and end on a card, `PNG_1X1` is a small image for a preview or a thumbnail.
+- **A confirm followed at once by a read.** Chromium updates a tab's localStorage from other tabs' writes only after the tab's current task
+  (the prompt included) has returned, so a read in the same task as `confirm()` can miss a write that landed while the prompt was open.
+  A test that writes from the other tab inside a `dialog` handler therefore needs the code under test to start its next commit in a later
+  task (save-as-new does; `deleteTask` does not and its tests don't rely on it).
+- **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
+  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
   `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
 - **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no

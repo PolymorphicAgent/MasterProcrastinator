@@ -97,6 +97,17 @@ that are never dropped). Read §4 before changing any code that writes storage.
   (spread, or `defineData`, so a key named `__proto__` stays data). Only the items a mutation writes go through the normalizer; every other
   item is written back as read. `render()` only reads, and nothing writes on focus, visibility, unload or the 20-minute tick.
   `state.loaded` (the load has finished) and `state.unreadable` gate every mutation.
+- **Multi-tab and the load (v1.1.2).** The `storage` listener (`js/triggers.js`) acts only on the keys classic owns: `hw.tasks` and
+  `hw.tasksSeal` (`storeSync`: seal check, then adopt), the two theme keys (`refreshThemesFromStorage`: refresh the themes and the tiles,
+  apply the stored active theme, never write) and a key-less event (both). The item dialog with unsaved input holds adoption back until it
+  closes (its `close` event calls `storeFlush`; Save and the dialog's cross are the dialog's own commits and don't wait for it); a card
+  with `.dragging` defers only the draw of an adopted list and the Put back question to `dragend`. The dialog's previews use
+  `_dialogObjectURLs`, which `render()` doesn't revoke. `loadLocal` reads and draws `hw.tasks` before IndexedDB is opened (the `loading`
+  class on `<body>` makes the controls inert until `state.loaded`); `openDB` has a 5 s timeout and a failure sets `state.filesUnavailable`
+  (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
+  "Save your changes as a new task?" and the new commit starts in a later task, so its read sees writes that landed during the question.
+  **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
+  buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`.
 
 - No frameworks, bundlers or npm runtime dependencies in the shipped site. Dev-only tooling (e.g. Playwright tests) is fine if kept out of the served files.
 - Keep the original **feel**: the typing + glitch title in Share Tech Mono, the particle background, translucent rounded panels, purple→mint gradient buttons. Refactors should look like the same app, grown up.
@@ -194,5 +205,7 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   `waitForApp` (in `tasks-support.js` and `files-support.js`), `waitForLoaded` and `gotoClassic` (`tests/e2e/classic/ready.js`) wait for
   the first render **and** `state.loaded`; a spec that goes to classic by hand uses one of them. The two-page, stale-tab, classic 1.0
   and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
-  `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`).
+  `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`). The sync specs are
+  `sync-storage-events`, `sync-save-as-new`, `sync-load` (an `indexedDB.open` that fails or never settles, on a fake clock) and
+  `sync-notices`; `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS.
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

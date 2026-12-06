@@ -3,8 +3,8 @@
 // (store-support.js holdStale: its `storage` events are stopped in the capture phase), and before it acts the test waits in
 // B, with no swallowed timeout, until B's localStorage holds A's write. Results are read in B, where the write happened.
 //
-// Not here: an edit against a delete, waiting while a dialog is open and a drag during a write (the sync part of v1.1.2),
-// theme saves (the rest part), the setItem spy and classic 1.0 (store-no-writes.spec.js, store-live1.spec.js) and the seal's
+// Not here: an edit against a delete (sync-save-as-new.spec.js), waiting while a dialog is open and a drag during a write
+// (sync-storage-events.spec.js), theme saves (the rest part), the setItem spy and classic 1.0 (store-no-writes.spec.js, store-live1.spec.js) and the seal's
 // timing (store-between-writes.spec.js).
 
 import { expect, test } from '@playwright/test';
