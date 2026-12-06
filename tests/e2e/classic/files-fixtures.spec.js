@@ -26,7 +26,11 @@ const mimeOf = (dataURL) => /^data:([^;,]*)/.exec(dataURL)?.[1];
 const importFile = (page, name) => page.setInputFiles('#importFile', importPayload(name));
 const tuple = (f) => [f.name, f.type, f.base64].join('|');
 
-/** What Import (or the legacy load) makes of one fixture item, with matchers for the new file ids. */
+/**
+ * What Import (or the legacy load) makes of one fixture item, with matchers for the new file ids. The unconditional delete of
+ * iconDataURL is right for an import, and for the load of every fixture used here, whose icons all move; an unmoved
+ * iconDataURL (v1-inline-odd-shapes) is asserted on its own, because v1.1.3 (B24) keeps it.
+ */
 function expectedItem(t) {
   const out = { ...t };
   delete out.iconDataURL;
@@ -413,9 +417,10 @@ test.describe('legacy inline data, moved into IndexedDB by the load', () => {
       { id: expect.stringMatching(FILE_ID), name: 'plain.txt', type: 'text/plain' },
     ]); // "neither.txt" is gone
 
-    // saveLocal deletes iconDataURL only; the load deletes iconName and iconType only together with a moved icon.
+    // The load deletes iconName and iconType only together with a moved icon.
     expect(two).toMatchObject({ iconName: 'left-over.png', iconType: 'image/png' });
     expect(three).toMatchObject({ iconName: 'x.png' });
+    // Changes on purpose in v1.1.3 (B24): the serializer removes iconDataURL only once iconId is set, so an unmoved iconDataURL stays.
     expect(three).not.toHaveProperty('iconDataURL');
     for (const t of stored) expect(t).not.toHaveProperty('iconId'); // none had an icon to move
 

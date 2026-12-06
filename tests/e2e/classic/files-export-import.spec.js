@@ -1,8 +1,9 @@
 // Characterization of classic's export and import (v1.1.0): the file Export writes, the round trip through Import, the
 // overwrite confirmation, and the ways an import fails.
 //
-// Which icon fields classic removes, and when: a save deletes `iconDataURL` only; an import deletes `iconDataURL`,
-// `iconName` and `iconType`; the load deletes all three only when it moves an inline icon into IndexedDB.
+// Which icon fields classic removes, and when: a save deletes `iconDataURL` only (B24's behaviour: v1.1.3 keeps an
+// unmoved `iconDataURL`); an import deletes `iconDataURL`, `iconName` and `iconType`; the load deletes all three only when
+// it moves an inline icon into IndexedDB.
 //
 // What the historical export shapes and hostile files do on import is files-fixtures.spec.js. Not asserted here, because other
 // parts own them: orphaned blobs after an overwriting import (B8), the legacy inline load (B24).

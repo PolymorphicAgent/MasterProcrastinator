@@ -4,7 +4,7 @@
 // What the code does today, pinned here (it differs a little from the roadmap's summary):
 //   * item fields classic doesn't know are kept, in memory and in hw.tasks, through edit, duplicate and complete;
 //   * every save rebuilds attachments as { id, name, type } (other keys of an attachment are dropped);
-//   * every save drops `iconDataURL` from the stored copy, but not `iconName` / `iconType`;
+//   * every save drops `iconDataURL` from the stored copy (B24's behaviour; v1.1.3 keeps an unmoved one), but not `iconName` / `iconType`;
 //   * the load that moves inline data into IndexedDB deletes iconDataURL, iconName and iconType of that task;
 //   * the import deletes all three on every item;
 //   * an attachment with neither a dataURL nor an id is dropped, by the load and by the import.
