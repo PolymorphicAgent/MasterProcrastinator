@@ -181,7 +181,7 @@ test.describe('unreadable custom themes', () => {
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
     page.on('dialog', async (d) => { seen.push(d.message()); await d.dismiss(); });
-    await page.evaluate(() => saveCustomThemes());
+    await page.evaluate(() => commitThemeSave({ name: 'Mine', vars: { '--bg': '#101010' }, particles: { h: 1, s: 1, l: 0.5, opacity: 0.4 } }, null));
     await expect.poll(() => seen.length).toBe(1);
     expect(seen).toEqual([THEMES_QUESTION]);
     await page.waitForTimeout(300);

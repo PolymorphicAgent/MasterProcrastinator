@@ -269,17 +269,66 @@ function askExportForUnreadableThemes() {
     if (confirm(THEMES_UNREADABLE_QUESTION)) exportRawData();
 }
 
-function saveCustomThemes() {
-    if (readStoredThemes().kind === 'unreadable') { // never written over (item 6)
+const THEME_WRITE_FAILED_ALERT = "Couldn't save the theme: browser storage is full.";
+
+/**
+ * What a theme write that didn't happen tells the user (items 6 and 10): an unreadable key asks whether to export the raw data, a
+ * failed write alerts (and the in-memory list stays as it was). Returns true when `result` is a write that went through.
+ */
+function themeWriteOk(result) {
+    if (result.status === 'unreadable') {
         askExportForUnreadableThemes();
-        return;
+        return false;
     }
-    try {
-        localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(state.themeSystem.customThemes));
-    } catch (e) {
-        console.error('Failed to save custom themes:', e);
-        //TODO: custom push notification
+    if (result.status === 'failed') {
+        alert(THEME_WRITE_FAILED_ALERT);
+        return false;
     }
+    return true;
+}
+
+/**
+ * The read-modify-write core of the editor's Save (item 7, frozen: roadmap §4.7). `edited` is the editor's {name, vars, particles};
+ * `targetId` is the id of the saved theme to overwrite, resolved by name in memory before the prompt or confirm (null: Create).
+ * The key is read again here, at the moment of the write, and patched by id: the target is found on the fresh list and written as
+ * mergeThemeOverwrite(fresh, edited) (v2's top-level fields survive, `vars` merge, isPreset is never added); if its id is gone
+ * from the fresh list the theme is saved as a new theme with a new id, as Create does. Every other entry is written back as read.
+ * Nothing is pushed or spliced in memory before the write has succeeded; afterwards the in-memory list is refreshed from storage.
+ * An unreadable key is never written (the export question is asked), and a failed write alerts. Returns the saved theme's id, or
+ * null when nothing was saved.
+ */
+function commitThemeSave(edited, targetId) {
+    const newId = generateThemeId();
+    const result = themesCommit((list, ctx) => {
+        const i = targetId ? list.findIndex(e => isObj(e) && e.id === targetId) : -1;
+        if (i >= 0) {
+            list[i] = mergeThemeOverwrite(list[i], edited);
+            ctx.id = list[i].id;
+        } else {
+            list.push({ id: newId, ...edited, isPreset: false, description: 'Custom theme' });
+            ctx.id = newId;
+        }
+        return list;
+    });
+    if (!themeWriteOk(result)) return null;
+    loadCustomThemes();
+    return result.ctx.id;
+}
+
+/**
+ * The read-modify-write core of the theme import (item 7): the key is read again at the moment of the write (after the file was
+ * read and the name prompt answered) and the new theme is appended with a new id. Same refusals and refresh as commitThemeSave.
+ * Returns the new theme's id, or null when nothing was saved.
+ */
+function commitThemeImport(theme) {
+    const id = generateThemeId();
+    const result = themesCommit((list) => {
+        list.push({ id, ...theme });
+        return list;
+    });
+    if (!themeWriteOk(result)) return null;
+    loadCustomThemes();
+    return id;
 }
 
 function loadActiveTheme() {
@@ -306,9 +355,21 @@ function refreshThemesFromStorage() {
     populateEditorFromTheme(theme);
 }
 
+// The active theme key is a scalar (last writer wins). It is written only when it changes, never for a custom id that the freshly
+// read list no longer has (preset ids are always valid), and never at load or from a storage event (item 7).
+function themeIdIsKnown(themeId) {
+    if (PRESET_THEMES.some(t => t.id === themeId)) return true;
+    const read = readStoredThemes();
+    return read.kind === 'list' && read.list.some(e => isObj(e) && e.id === themeId);
+}
+
 function saveActiveTheme(themeId) {
     state.themeSystem.activeThemeId = themeId;
-    localStorage.setItem(ACTIVE_THEME_KEY, themeId);
+    try {
+        if (localStorage.getItem(ACTIVE_THEME_KEY) !== themeId) localStorage.setItem(ACTIVE_THEME_KEY, themeId);
+    } catch (e) {
+        alert(THEME_WRITE_FAILED_ALERT);
+    }
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -508,15 +569,25 @@ function createThemeTile(theme) {
 }
 
 function selectTheme(themeId) {
+    // A custom theme that the stored list no longer has (another tab deleted it) is not written as the active theme: the
+    // in-memory list is refreshed from storage and Midnight shows, as for an unknown active id at load (§4.7).
+    if (!themeIdIsKnown(themeId)) {
+        loadCustomThemes();
+        themeId = state.themeSystem.activeThemeId = 'midnight';
+        applyThemeToDOM(getThemeById(themeId));
+        renderThemeTiles();
+        populateEditorFromTheme(getThemeById(themeId));
+        return;
+    }
     const theme = getThemeById(themeId);
     if (!theme) return;
-    
+
     // Apply to DOM
     applyThemeToDOM(theme);
-    
-    // Save as active
+
+    // Save as active (only when it changes)
     saveActiveTheme(themeId);
-    
+
     // Update UI
     renderThemeTiles();
     populateEditorFromTheme(theme);
@@ -531,14 +602,7 @@ function deleteCustomTheme(themeId) {
         const next = list.filter(e => !(isObj(e) && e.id === themeId));
         return next.length === list.length ? null : next;
     });
-    if (result.status === 'unreadable') {
-        askExportForUnreadableThemes();
-        return;
-    }
-    if (result.status === 'failed') {
-        alert("Couldn't save the theme: browser storage is full.");
-        return;
-    }
+    if (!themeWriteOk(result)) return;
     loadCustomThemes(); // the in-memory list is refreshed from storage
     
     // If the deleted theme was active, switch to default
@@ -714,37 +778,20 @@ function saveCurrentThemeFromEditor() {
         themeData.name = name.trim();
     }
     
-    // Check if we're updating an existing custom theme
-    const existingIndex = state.themeSystem.customThemes.findIndex(t => t.name === themeData.name);
-    
-    if (existingIndex >= 0) {
-        if (!confirm(`A theme named "${themeData.name}" already exists. Overwrite it?`)) {
-            return;
-        }
-        state.themeSystem.customThemes[existingIndex] = {
-            ...state.themeSystem.customThemes[existingIndex],
-            ...themeData,
-            isPreset: false
-        };
-    } else {
-        // Create new custom theme
-        const newTheme = {
-            id: generateThemeId(),
-            ...themeData,
-            isPreset: false,
-            description: 'Custom theme'
-        };
-        state.themeSystem.customThemes.push(newTheme);
+    // Check if we're updating an existing custom theme: the target is resolved by name in memory, before the confirm
+    const existing = state.themeSystem.customThemes.find(t => t.name === themeData.name);
+
+    if (existing && !confirm(`A theme named "${themeData.name}" already exists. Overwrite it?`)) {
+        return;
     }
-    
-    saveCustomThemes();
-    
+
+    // The write re-reads the key after the prompts and patches by id (commitThemeSave)
+    const savedId = commitThemeSave(themeData, existing ? existing.id : null);
+    if (!savedId) return; // nothing was saved: no selection and no success message
+
     // Apply and select the new/updated theme
-    const savedTheme = state.themeSystem.customThemes.find(t => t.name === themeData.name);
-    if (savedTheme) {
-        selectTheme(savedTheme.id);
-    }
-    
+    selectTheme(savedId);
+
     alert(`Theme "${themeData.name}" saved successfully!`);
 }
 
@@ -813,7 +860,6 @@ async function handleThemeImport(e) {
         }
         
         const newTheme = {
-            id: generateThemeId(),
             name: name.trim(),
             description: 'Imported theme',
             isPreset: false,
@@ -821,10 +867,11 @@ async function handleThemeImport(e) {
             particles: imported.particles || DEFAULT_PARTICLE_SETTINGS
         };
         
-        state.themeSystem.customThemes.push(newTheme);
-        saveCustomThemes();
-        selectTheme(newTheme.id);
-        
+        // The write re-reads the key after the file was read and the name prompt answered (commitThemeImport)
+        const newId = commitThemeImport(newTheme);
+        if (!newId) return; // nothing was saved: no selection and no success message
+        selectTheme(newId);
+
         alert(`Theme "${newTheme.name}" imported successfully!`);
     } catch (err) {
         alert('Failed to import theme: ' + err.message);
