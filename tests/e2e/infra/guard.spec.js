@@ -8,7 +8,7 @@
 // pass instead), so a test.fail() here would prove nothing.
 
 import { expect, test } from '@playwright/test';
-import { createGuard, guard } from '../../helpers/guard.js';
+import { allowOriginForTest, createGuard, guard, originsForTest } from '../../helpers/guard.js';
 import { CLASSIC_URL, SEED_URL } from '../../helpers/urls.js';
 
 test.describe('createGuard on a real context', () => {
@@ -206,5 +206,85 @@ test.describe('guard() in the hooks: a clean test passes, and a declared message
   test('the declared message passes', async ({ page }) => {
     await page.setContent('<p>x</p>');
     await page.evaluate(() => console.error('declared by the spec'));
+  });
+});
+
+// v1.1.5: a test's own fixture server (swserver.js) is another origin than the project's baseURL. The fixture registers it with
+// allowOriginForTest(testInfo, origin); the guard reads the registration when a request arrives, lets that origin through and
+// silences nothing else; another port stays foreign; the registration ends with the test. (The routes answer for the origins, so
+// nothing listens there, and the request is still seen by the guard.)
+test.describe.serial('allowOriginForTest in a real browser (v1.1.5)', () => {
+  const FIXTURE = 'http://127.0.0.1:9';
+  const OTHER = 'http://127.0.0.1:10'; // another port of the same host
+  const ok = (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: 'x' });
+  /** A guard wired as guard() wires it: the registered origins are asked for per request. */
+  const wired = (context, baseURL, testInfo, extra = {}) => createGuard({ origin: baseURL, allowedOrigins: () => originsForTest(testInfo), ...extra }).attach(context);
+
+  test('a registered origin is let through, another port of the same host stays foreign, and a registration made after the guard attached counts', async ({ page, context, baseURL }, testInfo) => {
+    const g = wired(context, baseURL, testInfo);
+    await g.ready;
+    await page.route(`${FIXTURE}/**`, ok);
+    await page.route(`${OTHER}/**`, ok);
+    await page.route(`**${SEED_URL}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>ok</p>' }));
+    await page.goto(SEED_URL);
+    await page.evaluate(async (url) => { await fetch(url); }, `${FIXTURE}/before-registration`);
+    expect(g.problems().map((p) => p.text)).toEqual([`${FIXTURE}/before-registration`]); // not registered yet: foreign
+
+    allowOriginForTest(testInfo, FIXTURE);
+    await page.evaluate(async ([fixture, other]) => {
+      await fetch(`${fixture}/after-registration`);
+      await fetch(`${other}/never-registered`);
+    }, [FIXTURE, OTHER]);
+    expect(g.problems().map((p) => p.text)).toEqual([`${FIXTURE}/before-registration`, `${OTHER}/never-registered`]);
+  });
+
+  test('it silences nothing else: a console error and a CSP violation of a page still fail, with the origin registered', async ({ page, context, baseURL }, testInfo) => {
+    allowOriginForTest(testInfo, baseURL); // the origin of the page being tested: its own requests were never the problem
+    const g = wired(context, baseURL, testInfo);
+    await g.ready;
+    await page.goto(CLASSIC_URL);
+    await expect(page.locator('#newItemBtn')).toBeVisible();
+    await page.evaluate(() => console.error('boom from a page on the registered origin'));
+    await page.evaluate(() => {
+      const s = document.createElement('script');
+      s.textContent = 'window.__planted = 1';
+      document.head.append(s);
+    });
+    await expect.poll(() => g.problems().map((p) => p.kind).sort()).toEqual(['console.error', 'console.error', 'csp violation']);
+    expect(g.problems().some((p) => p.text.includes('boom from a page on the registered origin'))).toBe(true);
+  });
+
+  let remembered = null;
+  test('the registration ends with the test (part 1: register)', async ({}, testInfo) => {
+    allowOriginForTest(testInfo, FIXTURE);
+    expect(originsForTest(testInfo)).toEqual([FIXTURE]);
+    remembered = testInfo;
+  });
+
+  test('the registration ends with the test (part 2: the next test starts with none, and the same origin is foreign again)', async ({ page, context, baseURL }, testInfo) => {
+    expect(remembered).not.toBeNull();
+    expect(testInfo).not.toBe(remembered);
+    expect(originsForTest(testInfo)).toEqual([]);
+    const g = wired(context, baseURL, testInfo);
+    await g.ready;
+    await page.route(`${FIXTURE}/**`, ok);
+    await page.route(`**${SEED_URL}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>ok</p>' }));
+    await page.goto(SEED_URL);
+    await page.evaluate(async (url) => { await fetch(url); }, `${FIXTURE}/next-test`);
+    expect(g.problems().map((p) => p.text)).toEqual([`${FIXTURE}/next-test`]);
+  });
+});
+
+test.describe('guard() in the hooks lets a registered origin through (v1.1.5)', () => {
+  guard();
+
+  test('a test registers its own server origin after the beforeEach has run: its requests do not fail the test', async ({ page }, testInfo) => {
+    const OWN = 'http://127.0.0.1:11';
+    await page.route(`${OWN}/**`, (route) => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: 'x' }));
+    await page.route(`**${SEED_URL}`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>ok</p>' }));
+    await page.goto(SEED_URL);
+    allowOriginForTest(testInfo, OWN);
+    const text = await page.evaluate(async (url) => (await fetch(url)).text(), `${OWN}/ok`);
+    expect(text).toBe('x');
   });
 });

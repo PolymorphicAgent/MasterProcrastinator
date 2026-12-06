@@ -29,8 +29,9 @@ const PORT = pickPort();
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 // Two passes: the normal one skips tests tagged @timing; `MP_E2E_PASS=timing` runs only those, on one worker
-// (tests/run-e2e.mjs does both, one after the other). No @timing test exists yet; the mechanism is in place for
-// the touch, sw and no-movement tests (roadmap §6).
+// (tests/run-e2e.mjs does both, one after the other). Every test of the sw project (tests/e2e/sw/, real-time waits for a
+// service worker's 10 s) carries @timing, and so do the firefox and webkit cases of the same files (they also carry @smoke); the
+// touch and no-movement tests will too (roadmap §6).
 const TIMING_PASS = process.env.MP_E2E_PASS === 'timing';
 
 // At most half the CPU cores per run (the parent also runs at most 2 e2e suites at once across worktrees).
@@ -40,6 +41,11 @@ const WORKERS = TIMING_PASS ? 1 : Math.max(1, Math.floor(os.availableParallelism
 const WEBGL_ARGS = ['--enable-unsafe-swiftshader'];
 
 const desktopChrome = devices['Desktop Chrome'];
+
+// Service workers run only in the sw project and in the files under tests/e2e/sw/ (v1.1.5): the other chromium projects don't
+// run that folder. firefox and webkit do scan it (their @smoke tombstone cases), and each file there sets
+// test.use({ serviceWorkers: 'allow' }) itself, because their own `use` keeps the config's 'block'.
+const NOT_SW = /[\\/]e2e[\\/]sw[\\/]/;
 
 // Each project filters by title (tags are part of it). A project-level grep replaces the config-level one rather than
 // adding to it, so every project states its own: the normal pass drops @timing tests; the timing pass keeps only them
@@ -66,7 +72,7 @@ export default defineConfig({
   globalSetup: './tests/global-setup.js',
   use: {
     baseURL: BASE_URL,
-    serviceWorkers: 'block', // the sw project (v1.1.5) is the only one that allows them
+    serviceWorkers: 'block', // the sw project and the files under tests/e2e/sw/ (v1.1.5) are the only places that allow them
     trace: 'retain-on-failure',
   },
   webServer: {
@@ -84,16 +90,19 @@ export default defineConfig({
     {
       name: 'desktop',
       ...select(),
+      testIgnore: NOT_SW,
       use: { ...desktopChrome, viewport: { width: 1440, height: 900 }, launchOptions: { args: WEBGL_ARGS } },
     },
     {
       name: 'tablet',
       ...select(),
+      testIgnore: NOT_SW,
       use: { ...desktopChrome, viewport: { width: 1024, height: 768 }, launchOptions: { args: WEBGL_ARGS } },
     },
     {
       name: 'mobile',
       ...select(),
+      testIgnore: NOT_SW,
       use: {
         ...desktopChrome,
         viewport: { width: 390, height: 844 },
@@ -107,6 +116,7 @@ export default defineConfig({
       // Chromium's Force Dark Mode (the new headless, i.e. the full chromium build).
       name: 'forcedark',
       ...select('@forcedark'),
+      testIgnore: NOT_SW,
       use: {
         ...desktopChrome,
         channel: 'chromium',
@@ -118,7 +128,18 @@ export default defineConfig({
       // WebGL switched off on purpose (--disable-3d-apis): canvas.getContext('webgl') returns null.
       name: 'nowebgl',
       ...select('@nowebgl'),
+      testIgnore: NOT_SW,
       use: { ...desktopChrome, viewport: { width: 1440, height: 900 }, launchOptions: { args: ['--disable-3d-apis'] } },
+    },
+    {
+      // Service workers (v1.1.5): the tombstone's tests, in Chromium, each on its own mp-server (tests/helpers/swserver.js). Only
+      // tests/e2e/sw/ runs here, and every test there carries @timing, so the second pass (one worker) runs them. Real time
+      // throughout: a worker's timers ignore the page's clock. Pages Playwright drives are always 'visible' (it turns focus
+      // emulation on), so the frozen and hidden cases open their pages through tests/helpers/rawchrome.js instead.
+      name: 'sw',
+      testMatch: /[\\/]e2e[\\/]sw[\\/].*\.spec\.js$/,
+      ...select(),
+      use: { ...desktopChrome, serviceWorkers: 'allow', viewport: { width: 1440, height: 900 }, launchOptions: { args: WEBGL_ARGS } },
     },
     {
       // Firefox and WebKit run only the @smoke tests (v1.1.1): the CSP and the dialogs in the other engines. WebGL is whatever

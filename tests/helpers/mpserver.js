@@ -104,7 +104,8 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
       };
       resolve(server);
     });
-    child.on('exit', (code) => fail(`mp-server exited with code ${code} before it was ready`));
+    // 'close', not 'exit': the child's last stderr line ("cannot listen ... EADDRINUSE") is read before the message is made.
+    child.on('close', (code) => fail(`mp-server exited with code ${code} before it was ready`));
   });
 }
 

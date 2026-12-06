@@ -198,6 +198,7 @@ describe('what the worker registers', () => {
 
   test('plain ES2017: no optional chaining, no nullish coalescing, no Promise.allSettled, no backtick or dollar-brace', () => {
     assert.doesNotMatch(TOMBSTONE_JS, /\?\.|\?\?|allSettled|`|\$\{|\basync\b|\bawait\b/);
+    assert.doesNotMatch(TOMBSTONE_JS, /\r/, 'LF only, whatever the line endings of the checkout (the container serves the committed bytes)');
     assert.doesNotThrow(() => new vm.Script(TOMBSTONE_JS));
     assert.match(TOMBSTONE_JS, /^\/\/ /, 'it starts with a comment saying what it is');
   });

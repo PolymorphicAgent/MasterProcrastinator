@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
-import { GLOBAL_ALLOW, PROBLEM_KINDS, VIOLATION_PREFIX, afterEachAction, createGuard, describeViolation, originOf } from '../helpers/guard.js';
+import { GLOBAL_ALLOW, PROBLEM_KINDS, VIOLATION_PREFIX, afterEachAction, allowOriginForTest, createGuard, describeViolation, originOf, originsForTest } from '../helpers/guard.js';
 
 const ORIGIN = 'http://127.0.0.1:5000'; // the page's own origin in these tests
 
@@ -310,5 +310,89 @@ describe('a spec-level allowance silences only its match', () => {
   test('allowances that silenced nothing are reported (a fixed bug leaves a stale one)', () => {
     const g = run({ allow: [{ match: 'used', reason: 'r' }, { match: 'never', reason: 'r' }] }, (c) => c.console('error', 'used'));
     assert.deepEqual(g.unusedAllowances().map((a) => a.match), ['never']);
+  });
+});
+
+// v1.1.5: a test's own fixture server (swserver.js) is another origin. The fixture registers it for that test; the guard reads
+// the registration at request time, and it silences nothing but that origin's requests.
+describe('allowOriginForTest: the origin of the own fixture server of a test', () => {
+  const FIXTURE = 'http://127.0.0.1:6001';
+  const testInfoOf = () => ({ title: 'a test' }); // any object: the registry is keyed by it
+
+  /** A guard wired the way guard() wires it: the origins are asked for from the registry, per request. */
+  const guarded = (testInfo, options = {}) => {
+    const ctx = fakeContext();
+    const g = createGuard({ origin: ORIGIN, allowedOrigins: () => originsForTest(testInfo), ...options }).attach(ctx);
+    return { ctx, g };
+  };
+
+  test('requests (and a WebSocket) to a registered origin pass; another port, another host and the own origin of the page behave as before', () => {
+    const t = testInfoOf();
+    allowOriginForTest(t, FIXTURE);
+    const { ctx, g } = guarded(t);
+    const page = ctx.openPage();
+    ctx.request(`${FIXTURE}/tests/harness/sw-page.html`);
+    ctx.request(`${FIXTURE}/sw.js`);
+    ctx.websocket(page, 'ws://127.0.0.1:6001/live');
+    ctx.request(`${ORIGIN}/js/app.js`);
+    g.assertClean();
+    ctx.request('http://127.0.0.1:6002/'); // another port of the same host stays foreign
+    ctx.request('http://localhost:6001/'); // and so does another name for it
+    ctx.request('https://127.0.0.1:6001/'); // and another scheme
+    ctx.request('https://evil.example/');
+    assert.deepEqual(g.problems().map((p) => p.text), ['http://127.0.0.1:6002/', 'http://localhost:6001/', 'https://127.0.0.1:6001/', 'https://evil.example/']);
+  });
+
+  test('it is read at request time: a registration made after the guard attached counts, in either order', () => {
+    const t = testInfoOf();
+    const { ctx, g } = guarded(t); // the guard first, the fixture later
+    ctx.request(`${FIXTURE}/before`);
+    assert.equal(g.problems().length, 1, 'not registered yet: foreign');
+    allowOriginForTest(t, FIXTURE);
+    ctx.request(`${FIXTURE}/after`);
+    assert.equal(g.problems().length, 1, 'registered: let through');
+    assert.equal(g.problems()[0].text, `${FIXTURE}/before`);
+  });
+
+  test('it silences nothing else: a console error, a page error and a CSP violation of a page on that origin still fail', () => {
+    const t = testInfoOf();
+    allowOriginForTest(t, FIXTURE);
+    const { ctx, g } = guarded(t);
+    ctx.request(`${FIXTURE}/fine`);
+    ctx.console('error', `Failed to load resource: ${FIXTURE}/missing.js 404`);
+    ctx.weberror('TypeError', 'x is not a function');
+    ctx.console('error', violationLine({ directive: 'script-src-elem', blocked: 'inline', document: `${FIXTURE}/tests/harness/sw-page.html`, disposition: 'enforce' }));
+    assert.deepEqual(g.problems().map((p) => p.kind), ['console.error', 'page error', 'csp violation']);
+  });
+
+  test('a registration ends with the test: the info of another test does not see it, and the returned function ends it early', () => {
+    const one = testInfoOf();
+    const two = testInfoOf();
+    const end = allowOriginForTest(one, FIXTURE);
+    assert.deepEqual(originsForTest(one), ['http://127.0.0.1:6001']);
+    assert.deepEqual(originsForTest(two), [], 'the next test starts with none');
+    const { ctx, g } = guarded(two);
+    ctx.request(`${FIXTURE}/x`);
+    assert.equal(g.problems().length, 1);
+    end();
+    assert.deepEqual(originsForTest(one), []);
+    const { ctx: ctx1, g: g1 } = guarded(one);
+    ctx1.request(`${FIXTURE}/x`);
+    assert.equal(g1.problems().length, 1, 'ended: foreign again');
+  });
+
+  test('several origins can be registered for one test, a path in the argument is dropped, and a bad value is refused', () => {
+    const t = testInfoOf();
+    allowOriginForTest(t, 'http://127.0.0.1:6001/ignored/path?x');
+    allowOriginForTest(t, 'https://127.0.0.1:6003');
+    assert.deepEqual(originsForTest(t).sort(), ['http://127.0.0.1:6001', 'https://127.0.0.1:6003']);
+    for (const bad of ['', 'nope', 'ws://127.0.0.1:6001', 'data:text/plain,x', 'file:///x', undefined, null, 6001]) {
+      assert.throws(() => allowOriginForTest(t, bad), /allowOriginForTest: not an http or https origin/, String(bad));
+    }
+  });
+
+  test('a guard made without allowedOrigins behaves as before', () => {
+    const g = run({}, (c) => c.request(`${FIXTURE}/x`));
+    assert.throws(() => g.assertClean(), /request: /);
   });
 });

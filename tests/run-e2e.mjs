@@ -1,5 +1,6 @@
 // `npm run test:e2e [-- <playwright args>]`: the normal pass (all projects, at most half the cores), then the timing pass
-// (tests tagged @timing, one worker; none exist yet, so it finds nothing and passes). Extra arguments go to both passes;
+// (tests tagged @timing, one worker: the sw project's tombstone tests, and the firefox and webkit cases of the same files).
+// Extra arguments go to both passes;
 // the timing pass writes its artifacts to "<output>-timing" so it never deletes the first pass's failures.
 // To run a subset of one pass yourself: `npx playwright test <files>` (and `MP_E2E_PASS=timing` for the timing pass).
 

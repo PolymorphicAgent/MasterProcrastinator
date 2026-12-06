@@ -25,6 +25,12 @@
 // page errors only, so a text meant for a console message can never silence a foreign request or a CSP violation.
 // Every allowance needs a reason (its B-id, or why the message is expected). Allowances live in the spec that needs them;
 // this file lists only what is allowed everywhere (GLOBAL_ALLOW), so specs built in parallel never edit it.
+//
+// A test's own fixture server (tests/helpers/swserver.js, on its own port) is a different origin from the project's baseURL.
+// The fixture registers it for that test with allowOriginForTest(testInfo, origin): the guard then lets that origin's requests
+// through, and silences nothing else (no console message, page error or violation of a page on it is hidden). The guard reads
+// the registration when a request arrives, so it doesn't matter whether the fixture or the guard's beforeEach ran first. The
+// registration ends with the test (the returned function ends it earlier); another port stays foreign.
 
 import { test } from '@playwright/test';
 
@@ -62,6 +68,12 @@ function reportViolations(prefix) {
   );
 }
 
+/**
+ * The source of the init script above, ready to be injected by hand: for a page that Playwright does not drive (the raw CDP
+ * pages of tests/helpers/rawchrome.js), where `context.addInitScript` does not reach.
+ */
+export const VIOLATION_REPORTER_SOURCE = `(${reportViolations.toString()})(${JSON.stringify(VIOLATION_PREFIX)})`;
+
 /** The readable text of a violation line (what allowances match): `CSP violation: <directive> blocked <uri> ...`. */
 export function describeViolation(consoleText) {
   let v;
@@ -85,6 +97,28 @@ export function originOf(url) {
   const scheme = { 'http:': 'http', 'ws:': 'http', 'https:': 'https', 'wss:': 'https' }[u.protocol];
   if (!scheme) return null;
   return `${scheme}://${u.hostname}:${u.port || (scheme === 'https' ? '443' : '80')}`;
+}
+
+/** testInfo -> the origins registered for that test (see allowOriginForTest). A WeakMap: a finished test's entry goes with it. */
+const testOrigins = new WeakMap();
+
+/**
+ * Let the page's requests to `origin` through the guard for this test only: the origin of a server the test itself started
+ * (swserver.js). Returns a function that ends the registration. It is an origin, not a text allowance: it hides no console
+ * message, page error or CSP violation. Throws for something that is not an http(s) origin.
+ */
+export function allowOriginForTest(testInfo, origin) {
+  const key = originOf(origin);
+  if (!key || !/^https?:\/\//.test(String(origin))) throw new Error(`allowOriginForTest: not an http or https origin: ${String(origin)}`);
+  const set = testOrigins.get(testInfo) ?? new Set();
+  testOrigins.set(testInfo, set);
+  set.add(key);
+  return () => { set.delete(key); };
+}
+
+/** The origins registered for a test right now (what guard() hands to createGuard's `allowedOrigins`). */
+export function originsForTest(testInfo) {
+  return [...(testOrigins.get(testInfo) ?? [])];
 }
 
 /** The origin a guard created without `origin` assumes: the e2e server (playwright.config.js sets MP_PORT for the workers). */
@@ -146,8 +180,10 @@ function matches(allowance, kind, text) {
 /**
  * The guard itself, without Playwright's hooks. `attach(context)` starts listening to a browser context (every page in
  * it, and its service workers), `problems()` is what was not allowed, `assertClean()` throws if there is any.
+ * `allowedOrigins()` is asked for more origins (scheme://host:port) each time a request arrives, so a registration made
+ * after attach() counts (allowOriginForTest).
  */
-export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
+export function createGuard({ allow = [], origin = defaultOrigin(), allowedOrigins = () => [] } = {}) {
   const ownOrigin = origin ? originOf(origin) : null; // without the page's origin no local request is allowed
   const specific = allow.map(checkAllowance);
   const all = [...GLOBAL_ALLOW, ...specific];
@@ -171,7 +207,8 @@ export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
       return;
     }
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return; // data:, blob:, about:, chrome-error:
-    if (ownOrigin && originOf(url) === ownOrigin) return; // the only origin there is
+    if (ownOrigin && originOf(url) === ownOrigin) return; // the page's own origin
+    if (allowedOrigins().includes(originOf(url))) return; // a server this test started itself (swserver.js)
     report('request', url); // a WebSocket is reported as a request too: its URL is what matters
   }
 
@@ -202,6 +239,7 @@ export function createGuard({ allow = [], origin = defaultOrigin() } = {}) {
       return handle;
     },
     /** Feed a problem by hand (used by the unit tests and by helpers). */
+    reportConsole: (type, text) => onConsole({ type: () => type, text: () => text }),
     reportConsoleError: (text) => report('console.error', text),
     reportPageError: (text) => report('page error', text),
     reportRequest: onRequest,
@@ -229,7 +267,7 @@ export function guard(options = {}) {
   const handles = new WeakMap();
   test.beforeEach(async ({ context }, testInfo) => {
     const allow = typeof options.allow === 'function' ? options.allow(testInfo) : options.allow ?? [];
-    const handle = createGuard({ allow, origin: testInfo.project.use.baseURL }).attach(context);
+    const handle = createGuard({ allow, origin: testInfo.project.use.baseURL, allowedOrigins: () => originsForTest(testInfo) }).attach(context);
     handles.set(testInfo, handle);
     await handle.ready; // no document may load before the violation reporter is in place
   });
