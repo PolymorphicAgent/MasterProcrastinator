@@ -59,6 +59,10 @@ the classic specs click through `tap(locator)` or `press(page, target)` from `te
 is dispatched on the mobile project, a real click elsewhere. `bugs-b26.spec.js` is the one spec with real taps. v1.1.4 fixes
 B26 and deletes that helper.
 
+**Checking that no file was deleted.** `countFileDeletions(page)` in `tests/e2e/classic/file-deletes.js` wraps classic's
+`deleteFileById` after the page has loaded and returns an async function that gives the ids it was called with so far.
+`deleteTask` decides synchronously which files to delete, so reading it right after the click needs no fixed wait.
+
 ## The console guard (`guard.js`)
 
 Call it once at the top of a spec file, or inside a `test.describe` to scope it:
@@ -100,6 +104,9 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
   "B17, live1.0") and is kept. The guard's own tests (`tests/e2e/infra/guard.spec.js`, `tests/unit/guard.test.js`) and the
   examples in this README are not allowances. The review checks that every remaining hit is a kept one, because a leftover
   allowance can hide a regression.
+- `guard.js` also exports `GLOBAL_ALLOW` (the allowances for every spec), `ALLOWED_HOSTS`, `originOf(url)` and
+  `afterEachAction(...)`. They are the guard's own parts, used by `tests/unit/guard.test.js`; a spec needs only `guard` and
+  `createGuard`.
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
   `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
   test's own context is covered, WebSockets included.)
@@ -138,8 +145,14 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 
 - `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and
   `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out.
+- A test that requests classic's files over HTTP (`page.request.get`, a fetch of a script or stylesheet) takes the URL from
+  `classicUrl(rel)` in `urls.js`: `classicUrl('js/app.js')`, `classicUrl('css/')`. It is a URL inside classic's folder and
+  follows `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it.
+- `SEED_URL` (`urls.js`) is the blank same-origin page that `seed()` serves through `page.route`; a spec has no reason to
+  navigate to it itself.
 - To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
-  Never `readFileSync('index.html')` or a path you built from `'js'` yourself.
+  Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root) and
+  `CLASSIC_DIR` (the folder holding classic, relative to it) are exported from `paths.js` too, for a helper that needs them.
 - `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line. It also catches a classic
   path built first and read later (`path.join(ROOT, 'js', 'app.js')`, `new URL('../js/x.js', import.meta.url)`), a read through
   an alias (`import { readFileSync as rd }`), a shell read (`execSync('type index.html')`), and a literal URL in
@@ -160,7 +173,15 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 
 ## Server tests (`mpserver.js`)
 
-`startServer({ dev, root })` starts a real `mp-server` process on a free port and returns `{ port, url, root, stop() }`;
-`request(server, rawPath, { method, headers })` sends the path exactly as given (no normalising), so traversal and
-encoding cases reach the server raw. `runServer({ args, env })` runs it to completion, for start-up failures. Always
+`startServer({ dev, root, args, env, port })` starts a real `mp-server` process on a free port and returns
+`{ port, url, root, stop() }`. `request(server, rawPath, { method, headers })` sends the path exactly as given (no
+normalising), so traversal and encoding cases reach the server raw. `rawRequest(server, payload, { timeout })` sends raw
+bytes over a plain socket, for request shapes node's http client refuses to build (CONNECT, an absolute-form target, a
+raw 0xFF byte, a second Host header): `payload` is a latin1 string or a Buffer, and it resolves `{ raw, status, closed }`
+(`status` is null when nothing came back, `closed` is false when the test gave up after `timeout` ms, 3000 by default).
+`runServer({ args, env })` runs it to completion, for start-up failures, and resolves `{ code, stdout, stderr }`. Always
 `await server.stop()` in an `after` hook.
+
+A test that spawns `mp-server` itself builds the child's environment with `childEnv(extra)`: the parent's environment plus
+`extra` (an `undefined` value removes a variable), with `HOST` and `PORT` of the parent left out unless `extra` sets them.
+`SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.
