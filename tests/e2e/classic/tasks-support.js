@@ -51,10 +51,6 @@ export async function bootFixture(page, name, extraLocal = {}) {
   return fx;
 }
 
-export const titles = (page, selector) => page.locator(`${selector} .title`).allTextContents();
-export const todoTitles = (page) => titles(page, TODO);
-export const doneTitles = (page) => titles(page, DONE);
-
 /** Assert both lists at once (waits for them: the rendering is synchronous, but a click may be async). */
 export async function expectLists(page, active, done) {
   await expect(page.locator(`${TODO} .title`)).toHaveText(active);
