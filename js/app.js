@@ -233,9 +233,17 @@ storeUI.dragging = () => !!document.querySelector('.todo-item.dragging');
 // The dialog has closed (Save, Cancel, the cross, Esc): drop its snapshot and previews, then do what waited for it.
 els.itemDialog.addEventListener('close', () => {
   dialogSnapshot = null;
+  setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
   revokeDialogObjectURLs();
   storeFlush();
 });
+
+// B10, part 1 (v1.1.2): Save is disabled synchronously at the start of the submit handler, so one click makes one task. It is
+// enabled again on every exit: the empty-title return, a failed save, Cancel, the cross, Esc (the dialog's close event) and the
+// next openEditor.
+function setSaving(on) {
+  els.saveItemBtn.disabled = !!on;
+}
 
 const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
 
@@ -319,6 +327,7 @@ async function renderAttachmentPreview(task) {
 
 async function openEditor(ref=null) {
   if (!taskCanMutate()) return; // the commit refuses too; this is before any file read
+  setSaving(false);
   const task = ref == null ? null : resolveTask(ref);
   if (ref != null && !task) return;
   // the dialog's copy of the task as read: it finds the task again in the fresh list, and it is what "save as a new task" copies
@@ -361,9 +370,10 @@ els.itemForm.addEventListener('submit', async (e) => {
     itemDialog.close();
     return;
   }
-  if (!taskCanMutate()) return; // before any file put
+  setSaving(true); // synchronously, before anything can await: a second click on the disabled button does nothing (B10)
+  if (!taskCanMutate()) { setSaving(false); return; } // before any file put
   const values = formValues();
-  if (!values.title) return;
+  if (!values.title) { setSaving(false); return; }
   // captured before any await: Cancel and a second click can change them
   const task = editingTask;
   const snap = dialogSnapshot;
@@ -371,7 +381,7 @@ els.itemForm.addEventListener('submit', async (e) => {
   const chosen = els.filesInput.files ? [...els.filesInput.files] : [];
 
   // With file storage down a chosen file can't be stored: say why and save nothing (the dialog stays open)
-  if ((iconFile || chosen.length) && alertIfFilesUnavailable()) return;
+  if ((iconFile || chosen.length) && alertIfFilesUnavailable()) { setSaving(false); return; }
 
   const newFileIds = [];
   let newIconId = null;
@@ -390,6 +400,7 @@ els.itemForm.addEventListener('submit', async (e) => {
     }
   } catch (err) {
     discardNewFiles(newFileIds); // nothing ever referenced them
+    setSaving(false);
     alert("Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     return;
   }
@@ -462,6 +473,7 @@ els.itemForm.addEventListener('submit', async (e) => {
         els.itemDialog.close();
       } else {
         discardNewFiles(newFileIds); // refused or dropped: nothing references them
+        setSaving(false);
       }
     },
   });

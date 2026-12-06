@@ -76,6 +76,10 @@ function exportRawData() {
 storeUI.onUnreadable = () => setNotice('unreadable', NOTICE_UNREADABLE, { label: 'Export raw data', onClick: exportRawData });
 storeUI.onReadable = () => clearNotice('unreadable');
 storeUI.onSealBroken = () => setNotice('sealBroken', NOTICE_SEAL_BROKEN);
+// B20 (item 10): a failed hw.tasks write (any setItem exception; the old seal is already back) tells the user, once for the
+// action, and logs nothing. The change stays on screen and in memory, so Export includes it; the next mutation re-reads storage.
+const STORAGE_FULL_ALERT = "Couldn't save: browser storage is full. Export your tasks now.";
+storeUI.onWriteFailed = () => alert(STORAGE_FULL_ALERT);
 
 // ---------- Persistence ----------
 // hw.tasks is written only by the commit in js/store.js (tasksCommit): never from render, focus, visibility, unload or the
