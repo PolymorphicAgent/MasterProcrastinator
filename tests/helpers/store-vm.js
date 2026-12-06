@@ -1,0 +1,126 @@
+// Loads classic's js/store.js into a vm context with fakes, for the unit tests of the storage layer (v1.1.2).
+//
+//   const s = loadStore({ local: { 'hw.tasks': '[]' }, state: { loaded: true } });
+//   s.run('tasksCommit({ apply(list) { list.push({ id: "t_1" }); return list; } })');
+//
+// The context has a Map-backed `localStorage` (every write attempt is in `s.log`, failed ones marked), a `confirm` and an
+// `alert` that record their calls, a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read), and a `state`
+// and a `uid` as classic's globals.js has them. `storeUI` is stubbed: the hooks record into `s.events`, and
+// `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers. Values that come out of the context are made of the
+// context's own Array and Object, so compare them through `s.plain(value)` (a JSON round trip) with `assert.deepEqual`.
+//
+// store.js is read through paths.js (classicPath), like every test that reads classic's files.
+
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { classicPath } from './paths.js';
+
+/** A Map-backed localStorage. `failSetItem(predicate)` makes the matching setItem calls throw (a full disk). */
+export function fakeStorage(initial = {}) {
+  const map = new Map(Object.entries(initial).map(([k, v]) => [k, String(v)]));
+  const log = []; // { op: 'set'|'remove', key, value?, failed? } in call order
+  let failing = null;
+  const api = {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => {
+      const text = String(value);
+      if (failing && failing(key, text)) {
+        log.push({ op: 'set', key, value: text, failed: true });
+        throw new Error('QuotaExceededError');
+      }
+      log.push({ op: 'set', key, value: text });
+      map.set(key, text);
+    },
+    removeItem: (key) => {
+      log.push({ op: 'remove', key });
+      map.delete(key);
+    },
+    clear: () => map.clear(),
+  };
+  return { map, log, api, failSetItem: (predicate) => { failing = predicate; } };
+}
+
+export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) {
+  const storage = fakeStorage(local);
+  const timers = [];
+  let now = 0;
+  const confirms = [];
+  const alerts = [];
+  const events = [];
+  const sandbox = {
+    localStorage: storage.api,
+    blocked: false,
+    events,
+    confirm: (message) => {
+      confirms.push({ message, shown: JSON.parse(vm.runInContext('JSON.stringify(state.tasks)', ctx)) });
+      return confirmAnswers.length ? confirmAnswers.shift() : true;
+    },
+    alert: (message) => alerts.push(message),
+    setTimeout: (fn, ms) => {
+      timers.push({ fn, at: now + ms });
+      return timers.length;
+    },
+    console,
+  };
+  const ctx = vm.createContext(sandbox);
+  const init = { tasks: [], sort: 'manual', loaded: true, unreadable: false, ...state };
+  vm.runInContext(`var state = ${JSON.stringify(init)}; var uid = (() => { let n = 0; return () => 't_new' + (++n); })();`, ctx);
+  vm.runInContext(fs.readFileSync(classicPath('js', 'store.js'), 'utf8'), ctx, { filename: 'js/store.js' });
+  vm.runInContext(`
+    storeUI.render = () => events.push('render');
+    storeUI.setBusy = (on) => events.push(on ? 'busy' : 'idle');
+    storeUI.adoptBlocked = () => blocked;
+    storeUI.onUnreadable = () => events.push('unreadable');
+    storeUI.onReadable = () => events.push('readable');
+    storeUI.onSealBroken = () => events.push('sealBroken');
+    storeUI.onWriteFailed = () => events.push('writeFailed');
+  `, ctx);
+
+  return {
+    sandbox,
+    storage,
+    log: storage.log,
+    confirms,
+    alerts,
+    events,
+    /** Evaluate code in the context (top-level const and let of store.js are visible). */
+    run: (code) => vm.runInContext(code, ctx),
+    /** A value out of the context as plain data of this realm. */
+    plain: (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value))),
+    /** Run every timer due within `ms` of the manual clock, in order. */
+    advance(ms) {
+      now += ms;
+      for (;;) {
+        const due = timers.filter((t) => t.at <= now).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers.splice(timers.indexOf(due), 1);
+        due.fn();
+      }
+    },
+    pendingTimers: () => timers.length,
+    stored: (key = 'hw.tasks') => storage.api.getItem(key),
+    get state() {
+      return JSON.parse(vm.runInContext('JSON.stringify(state)', ctx));
+    },
+    /** The tasks this tab shows: the titles, in order. */
+    titles() {
+      return JSON.parse(vm.runInContext('JSON.stringify(state.tasks.map(t => t.title))', ctx));
+    },
+  };
+}
+
+/** A task as classic stores it. */
+export function t(id, title, extra = {}) {
+  return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1700000000000, ...extra };
+}
+
+/** The sealed storage of a list: the exact string and its seal, computed here, not by store.js. */
+export function sealedLocal(list) {
+  const raw = typeof list === 'string' ? list : JSON.stringify(list);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return { 'hw.tasks': raw, 'hw.tasksSeal': `${raw.length}:${h.toString(16).padStart(8, '0')}` };
+}

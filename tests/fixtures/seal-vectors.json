@@ -1,0 +1,13 @@
+{
+  "frozen": "From v1.1.2 on. Classic's seal test (tests/unit/store-seal.test.js) and v2's (v1.2.1) read this file. Never edit a vector; add vectors only with a roadmap decision.",
+  "algorithm": "hw.tasksSeal = '<length>:<hash>'. length is the JavaScript string length of the exact stored hw.tasks string. hash is 32-bit FNV-1a over its UTF-16 code units: start at 0x811c9dc5; for each charCodeAt(i), XOR it in, then multiply by 0x01000193 modulo 2^32 (Math.imul, then >>> 0); written as 8 lowercase hex digits.",
+  "escapes": "Every non-ASCII character is written as a unicode escape (backslash, u, four hex digits) so that no editor can normalise the file. A unit test checks that the file is pure ASCII.",
+  "vectors": [
+    { "input": "", "seal": "0:811c9dc5" },
+    { "input": "a", "seal": "1:e40c292c" },
+    { "input": "[]", "seal": "2:741638a5" },
+    { "input": "h\u00e9llo", "seal": "5:f1e5b55f" },
+    { "input": "\ud83d\ude00", "seal": "2:cb31c4b8" },
+    { "input": "[{\"id\":\"t_1\",\"title\":\"x\"}]", "seal": "26:10ab3e50" }
+  ]
+}
