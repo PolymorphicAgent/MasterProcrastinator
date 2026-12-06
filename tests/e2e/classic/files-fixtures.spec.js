@@ -246,7 +246,9 @@ test.describe('hostile input', () => {
     expect(d.seen).toEqual([]);
     await page.waitForTimeout(500); // let every blob load; a script that was going to run would have by now
 
-    // Nothing ran: the canary is unset, we are still on the app's page, no new window opened.
+    // Nothing ran: the canary is unset, we are still on the app's page, no new window opened. (Since v1.1.1 the CSP blocks inline
+    // handlers, so the canary is unset whatever classic does; the markup checks below, [onerror] elements and names as text, are what
+    // discriminate.)
     expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
     expect(new URL(page.url()).pathname).toBe('/');
     expect(page.context().pages()).toHaveLength(1);
@@ -296,6 +298,8 @@ test.describe('hostile input', () => {
       await openEdit(page, title);
       await expect(page.locator('#attachmentPreview .preview-card').first()).toBeVisible();
       await page.waitForTimeout(200);
+      // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever the editor does with the files; here it is the
+      // only evidence (the guard fails the test on the violation if a handler was ever attempted), not proof that nothing would run.
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
       await press(page, '#cancelItemBtn');
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);

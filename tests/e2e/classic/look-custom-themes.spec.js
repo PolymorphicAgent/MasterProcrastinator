@@ -273,6 +273,8 @@ test.describe('hostile and odd theme values', () => {
     await press(page, t2);
     await page.waitForTimeout(200); // a broken onerror / onload would have fired by now
     const t = await readTheme(page);
+    // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever classic does; the element count above and the
+    // script count below are what discriminate.
     expect(t.xss).toBeUndefined();
     expect(t.stored).toBe(two.id);
     expect(t.vars).toMatchObject({ '--bg': '#182010' });
@@ -287,6 +289,8 @@ test.describe('hostile and odd theme values', () => {
     await press(page, tileByName(page, 'CSS values'));
     await page.waitForTimeout(200);
     const t = await readTheme(page);
+    // The only evidence here is this flag, and a javascript: URL in a CSS value never runs in any engine (the browser refuses the scheme;
+    // under the CSP, img-src refuses it first, see JAVASCRIPT_URL_ERROR). So it pins what classic hands to the CSS engine, not a defence.
     expect(t.xss).toBeUndefined();
     expect(t.stored).toBe('custom_css_values');
     // --bg is not a hex colour, so isLightColor() gives false and the theme counts as dark
