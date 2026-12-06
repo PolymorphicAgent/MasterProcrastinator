@@ -1,6 +1,9 @@
 // Characterization of classic's export and import (v1.1.0): the file Export writes, the round trip through Import, the
 // overwrite confirmation, and the ways an import fails.
 //
+// Which icon fields classic removes, and when: a save deletes `iconDataURL` only; an import deletes `iconDataURL`,
+// `iconName` and `iconType`; the load deletes all three only when it moves an inline icon into IndexedDB.
+//
 // What the historical export shapes and hostile files do on import is files-fixtures.spec.js. Not asserted here, because other
 // parts own them: orphaned blobs after an overwriting import (B8), the legacy inline load (B24).
 
@@ -147,7 +150,7 @@ test.describe('Round trip', () => {
     });
     expect(stored[1]).toMatchObject({ id: 't_two', completed: true, priority: 'high', iconId: null });
     expect(stored[3]).toEqual(tasks[3]);
-    // The icon fields of the export are gone from the stored task (deleted on import).
+    // The icon fields of the export (iconDataURL, iconName, iconType) are gone from the stored task: the import deletes them.
     for (const t of stored) for (const k of ['iconDataURL', 'iconName', 'iconType']) expect(t).not.toHaveProperty(k);
     expect(JSON.stringify(stored)).not.toContain('dataURL');
 

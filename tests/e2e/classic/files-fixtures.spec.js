@@ -161,7 +161,7 @@ test.describe('fields classic does not know', () => {
     // Unknown fields, nested ones included, are kept as they are.
     expect(byId.t_unk_extra).toEqual({ ...fx.tasks[0] });
     expect(byId.t_unk_extra).toMatchObject({ priority: 'high', tags: ['a', 'b'], nested: { deep: [1, 2, { x: null }] } });
-    // iconName and iconType are deleted even though there was no iconDataURL.
+    // The import deletes iconName and iconType even though there was no iconDataURL (a save alone would keep them).
     expect(byId.t_unk_icon_fields).toEqual({ id: 't_unk_icon_fields', title: 'Icon fields without a data URL', color: '#6d28d9', completed: false, createdAt: 1757440000000, iconId: null, attachments: [] });
     // The extra top-level key of the file is ignored.
     expect(JSON.stringify(stored)).not.toContain('extraTopLevel');
