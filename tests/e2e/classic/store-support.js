@@ -1,0 +1,111 @@
+// Helpers for the store specs of v1.1.2 (store-*.spec.js): two pages in one context, a tab held stale on purpose, classic 1.0
+// as the old writer, a spy on localStorage writes, and the seal. Not a spec itself.
+
+import { expect } from '@playwright/test';
+import { readLocal, seed } from '../../helpers/seed.js';
+import { sealedLocal } from '../../helpers/seal.js';
+import { CLASSIC_URL } from '../../helpers/urls.js';
+import { classicVersion } from '../../helpers/classic-version.js';
+import { tap } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
+
+export { sealOf, sealedLocal } from '../../helpers/seal.js';
+export { tap, waitForLoaded };
+
+export const LOADED = classicVersion(); // classic's VERSION, so no version notes open
+// classic 1.0's own VERSION (see tests/e2e/infra/ref-live1.spec.js: a literal on purpose)
+export const VERSION_1_0 = { major: 1, minor: 0, ver: 1 };
+export const LIVE1_URL = '/__dev/ref/live1.0/';
+
+/** A task as classic's add dialog stores it (the key order of classic 1.0, so that 1.0's own save writes the same text). */
+export function task(id, title, extra = {}) {
+  return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1700000000000, ...extra };
+}
+
+export const raw = (list) => JSON.stringify(list);
+
+/** The stored hw.tasks of a page (parsed), or null. */
+export const storedTasks = async (page) => {
+  const text = (await readLocal(page, ['hw.tasks']))['hw.tasks'];
+  return text == null ? null : JSON.parse(text);
+};
+export const storedRaw = async (page, key = 'hw.tasks') => (await readLocal(page, [key]))[key];
+export const storedTitles = async (page) => (await storedTasks(page)).map((t) => t.title);
+
+/** Seed a known user with a sealed list (the seal 1.1 would have written), on `page`; classic is not loaded yet. */
+export async function seedSealed(page, list, { local = {}, files = [] } = {}) {
+  await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, ...sealedLocal(list), ...local }, files });
+}
+
+/** A same-origin page with no app on it (a stylesheet as a document): for writes to localStorage that no classic code makes. */
+export async function plainOriginPage(context) {
+  const other = await context.newPage();
+  await other.goto(`${CLASSIC_URL}css/styles.css`);
+  return other;
+}
+
+/** Write a localStorage key from a page that has no app (see plainOriginPage). */
+export const writeKey = (page, key, value) => page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, value]);
+
+/** Wait in `page`, with no swallowed timeout, until its localStorage holds exactly `value` under `key`. */
+export const untilKey = (page, key, value) => page.waitForFunction(([k, v]) => localStorage.getItem(k) === v, [key, value]);
+/** Wait in `page` until hw.tasks contains `text`. */
+export const untilTasksInclude = (page, text) => page.waitForFunction((t) => (localStorage.getItem('hw.tasks') || '').includes(t), text);
+
+/** Keep a page's classic from hearing `storage` events: its in-memory list stays stale while its localStorage updates. */
+export const holdStale = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+
+/** Record every dialog of a page and answer it: `answer` is true, false, or a function of the message. Returns the list of { type, message }. */
+export function answer(page, answerWith = true) {
+  const seen = [];
+  page.on('dialog', async (dialog) => {
+    seen.push({ type: dialog.type(), message: dialog.message() });
+    const ok = typeof answerWith === 'function' ? answerWith(dialog.message(), dialog.type()) : answerWith;
+    if (ok) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  return seen;
+}
+
+export const PUT_BACK = /Another tab running an older version just replaced your tasks\. Put back the tasks shown here\?/;
+
+/** Open classic 1.1 in a new page of the context, wait for its load. */
+export async function openClassic(context, { stale = false } = {}) {
+  const page = await context.newPage();
+  if (stale) await holdStale(page);
+  await page.goto(CLASSIC_URL);
+  await waitForLoaded(page);
+  return page;
+}
+
+/**
+ * Open classic 1.0 (/__dev/ref/live1.0/) in a new page and wait for its own boot signs (it has no state.loaded): loadLocal has
+ * run (it ends with a save and the render sets the progress bar) and the particle scene exists.
+ */
+export async function openLive1(context) {
+  const page = await context.newPage();
+  await page.goto('/__dev/ref/live1.0/');
+  await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '' && typeof particles !== 'undefined' && !!particles);
+  return page;
+}
+
+/** A card of classic 1.1 (or 1.0) by its title. */
+export const cardOf = (page, title) => page.locator('.todo-item').filter({ has: page.locator('.title', { hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).first();
+
+/** Seed the sealed list and open tab A (classic 1.1, the page the test came with). */
+export async function bootA(page, list, options) {
+  await seedSealed(page, list, options);
+  await page.goto(CLASSIC_URL);
+  await waitForLoaded(page);
+  await expect(page.locator('.todo-item')).toHaveCount(list.length);
+}
+
+/** Rename a task through the edit dialog of `page`, and wait until it is stored. */
+export async function renameIn(page, title, newTitle) {
+  await tap(cardOf(page, title).locator('.edit-btn'));
+  await expect(page.locator('#itemDialog')).toBeVisible();
+  await page.locator('#titleInput').fill(newTitle);
+  await tap(page.locator('#saveItemBtn'));
+  await expect(page.locator('#itemDialog')).toBeHidden();
+  await expect.poll(() => storedTitles(page)).toContain(newTitle);
+}
