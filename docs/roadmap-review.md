@@ -1105,3 +1105,111 @@ effort, with an Opus verifier for each blocker or major finding (run wf_3ffce7a0
 
 **Outcome:** no blocker. The three remaining majors (AM-R1, AM-D2, AM-R3) and every minor are resolved; AM-R1's
 renaming and AM-D3's v2 question are the parts not taken. The branch merges to `main`.
+
+## Confirmation round (2026-12-05): the amendment's resolutions, B25 and B26
+
+Scope: commits 61d3ab0 (the amendment review's resolutions, the owner's "Yep", the drain and the SRI pin) and 14f10fd
+(B25, B26 and the nowebgl flag, found while building v1.1.0) on `docs/owner-answers`. Two Opus lenses at high effort,
+with an Opus verifier for each blocker or major finding (run wf_fd02b3ee-0fe). Resolved in 75b511f, which also carries
+the roadmap side of two findings from v1.1.0's test review (FL-1 and INF-5, below).
+
+| Lens | Verdict | Blocker | Major | Minor |
+|---|---|---|---|---|
+| Resolutions (61d3ab0) | pass with changes | 0 | 0 (+1 downgraded to minor by its verifier) | 9 |
+| Additions (14f10fd) | pass with changes | 0 | 1 | 7 |
+
+### Resolutions lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| CF-R1 | major → minor | **Accepted.** Any 404 or 5xx under `/v1/` gets a fixed page under the classic CSP, with no script and a link to `/?v2`, and a server test; the E2E uses a new `/__dev/fault` mode, `v1-missing` (which server it faults: CC-R1). | §6, switch-over |
+| CF-R2 | minor | **Accepted.** SOURCES.md gives the full command: `--pack-destination` outside the worktree, the sha512 checked before `tar -xzf`. | SOURCES.md |
+| CF-R3 | minor | **Accepted.** The parity text names the A12 row as built and first tested at the switch-over. | switch-over |
+| CF-R4 | minor | **Accepted.** The `/v1/` patch rewrites `v1/ABOUT.md`'s paragraph in the present tense; `v1/version-readmes/1.1.md` stays as history. | switch-over |
+| CF-R5 | minor | **Accepted.** The `/v1/` reminders line links to `/?v2`, which opens the new app without clearing the choice, and is worded to hold after a pause. | v1.8.2 |
+| CF-R6 | minor | **Accepted, with a third choice.** The dialog offers Pause, "Keep them running" and Cancel, so staying on classic doesn't force a pause; a locked browser skips the dialog; E2E for each. | v1.8.2 |
+| CF-R7 | minor | **Accepted.** D26 freezes `mp.reminders.enabled` for classic's read, and v1.8.2's header names the classic coexistence dimension. | §9, v1.8.2 |
+| CF-R8 | minor | **Accepted.** The checkpoint log has the hand-off answers in the owner's words, and decisions.md quotes "Yep". | checkpoint log, decisions.md |
+| CF-R9 | minor | **Accepted.** Navigations are matched without their query, query URLs are never cached at run time, and the sw E2E covers `/?v2`. | v1.7.1 |
+| CF-R10 | minor | **Accepted** (with CF-A7): images are accepted for their own reason (no code, and 1.1 changes none). | §4.4, §8, decisions.md, checkpoint log |
+
+### Additions lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| CF-A1 | major | **Accepted.** v1.1.0 lists B25's and B26's `test.fail()`s, says classic has no B12 test (it belongs to v1.3.3) and names the shared B26 mobile helper. The v1.1.0 branch builds them (its findings R2–R5). | v1.1.0 |
+| CF-A2 | minor | **Accepted.** B25's fix is specified as the handler picks (Soft Light from a dark theme, Midnight from a light one), §10 says B12's theme loss now reaches classic, and B25's row says "not declared". | v1.1.4, §10 |
+| CF-A3 | minor | **Accepted.** The B26 E2E waits for the typing animation, covers several widths and the dialogs, and the CSS sits in a media query (refined by CC-N1). | v1.1.4 |
+| CF-A4 | minor | **Accepted.** The cursor stays after the last letter, the header stops sticking where it wraps, the parent's look check covers classic, and CP-1 gains a phone step. | v1.1.4, §8 |
+| CF-A5 | minor | **Accepted.** `locator.tap()`, `download` and `filechooser`; the shared helper is deleted with the fix; the drag branch goes if `dragTo` works. | v1.1.4 |
+| CF-A6 | minor | **Accepted, measured.** At 390, 360 and 320 px the page is about 880 px wide, the header intercepts real taps, and the list panels are 391 px wide. | §10 |
+| CF-A7 | minor | **Accepted** (with CF-R10): the query-keyed edge cache is recorded, and history loads are named as the stale-tab case that the seal covers. | §4.4, §8 |
+| CF-A8 | minor | **Accepted.** The nowebgl flag is described accurately, and B5's fix (and v1.3.4) create the renderer only after a WebGL probe, so three.js logs nothing and nowebgl needs no allowance. | §6, v1.1.1, v1.3.4 |
+
+### From the v1.1.0 test review
+
+- **FL-1:** classic deletes `iconDataURL` on save, and all three icon fields on import; the load deletes `iconName`
+  and `iconType` only with a moved inline icon. v1.1.0's pin wording is corrected (refined by CC-R3).
+- **INF-5:** a fix version deletes the guard allowances that cite its B-id (scoped by CC-R2).
+
+## Check of the resolutions (2026-12-05)
+
+Scope: commit 75b511f. Two Opus lenses at high effort (the resolutions; the new text read as a specification), with
+an Opus verifier for each blocker or major (run wf_9330c37b-318). Resolved in 804c608.
+
+| Lens | Verdict | Blocker | Major | Minor |
+|---|---|---|---|---|
+| Resolutions | pass with changes | 0 | 0 (+3 downgraded to minor by their verifiers) | 6 |
+| New text | pass with changes | 0 | 2 (+2 downgraded to minor by their verifiers) | 9 |
+
+### Resolutions lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| CC-R1 | major → minor | **Accepted** (the same gap as CC-N5). Any test that uses `/__dev/fault` or a simulated deploy gets its own server from the `swserver.js` fixture, in any project; the switch-over case runs there, outside the `sw` project, so its pages stay uncontrolled. | §6, switch-over |
+| CC-R2 | major → minor | **Accepted, with CC-N9.** The rule covers `tests/e2e/`, the app the fix is in, and allowances that cite only that B-id (any that cite another open bug are narrowed; a whole-word search finds them). Ref-copy allowances name their ref and are kept, and the guard's own tests are not allowances. | §6 |
+| CC-R3 | major → minor | **Accepted, as the verifier narrowed it.** Only the save's `iconDataURL` deletion is B24's behaviour: its pin cites B24, and v1.1.3 replaces it. A general rule: a pin of behaviour that a later version changes on purpose names that version and is listed in the progress file. | v1.1.0, v1.1.3 |
+| CC-R4 | minor | **Accepted** (with CC-N1). | v1.1.4 |
+| CC-R5 | minor | **Accepted** (with CC-N8): the E2E names the two existing long-text fixtures. | v1.1.4 |
+| CC-R6 | minor | **Accepted.** | checkpoint log |
+| CC-R7 | minor | **Accepted:** these two sections. They supersede the amendment review's outcome line. | roadmap-review.md |
+| CC-R8 | minor | **Accepted.** | §4.4 |
+| CC-R9 | minor | **Accepted.** | §4.12, §5 |
+
+### New-text lens
+
+| ID | Sev. | Resolution | Where |
+|---|---|---|---|
+| CC-N1 | major → minor | **Accepted.** B26 uses the existing 980 px breakpoint, with `flex-wrap: wrap` on the header at every width as a backstop; the E2E compares `scrollWidth` with both the viewport and `clientWidth`, and pins 979 and 981 px. | v1.1.4 |
+| CC-N2 | major | **Accepted.** The B26 E2E checks that the title is whole and its cursor sits after the last letter, at four widths in two themes; v1.1.0's B26 test carries the same check; the look check adds 320 px. | v1.1.0, v1.1.4 |
+| CC-N3 | minor | **Accepted.** `max-width: max-content` only, since the animation owns `width`; the glitch offsets may be in `em` inside the query. | v1.1.4 |
+| CC-N4 | major | **Accepted. This reverses AM-D3's "no stored paused state":** without it, an on-load, debounced or queued sync undoes a pause, and CF-R5's `/?v2` link makes that likely. `mp.reminders` gains `paused`; while it is set, every sync sends the empty schedule; pausing cancels the debounce and drops queued schedules first; other tabs cancel theirs on the `storage` event; Resume restores. The dialog's Pause sets the same flag, an unconfirmed pause keeps the toggle off with an accurate message, and an already-paused browser skips the dialog. Classic still reads only `enabled` (D26), so the `/v1/` line is worded to hold whether or not reminders are paused. | §4, v1.8.2 |
+| CC-N5 | major → minor | **Accepted** (the same gap as CC-R1). | §6, switch-over |
+| CC-N6 | minor | **Accepted.** The probe asks for the contexts three.js r149 asks for, with default attributes, and releases its context with `WEBGL_lose_context`. | v1.1.1 |
+| CC-N7 | minor | **Accepted.** `isLightColor`'s rule is stated (a `--bg` that isn't six-digit hex counts as dark, as today), the E2E seeds a custom light and a custom dark theme, and the mobile project taps through the shared helper until B26's fix. | v1.1.4 |
+| CC-N8 | minor | **Accepted.** v1.1.0's B26 bullet lists what its test taps, and v1.1.4 widens it. | v1.1.0, v1.1.4 |
+| CC-N9 | minor | **Accepted** (with CC-R2). | §6 |
+| CC-N10 | minor | **Accepted.** A navigation to `/` is answered with the precached `index.html`; no separate `/` entry is stored. | v1.7.1 |
+| CC-N11 | minor | **Accepted.** The E2E lists Esc and the 401 path, and "Keep them running" lasts until the device expires. | v1.8.2 |
+| CC-N12 | minor | **Accepted.** A 5xx server test; the header link's `href` is `/?v2`, so it still works without classic's scripts, with an E2E. | switch-over |
+| CC-N13 | minor | **Accepted.** CP-1's phone step says what the real phone adds, and v1.1.4 lists it as untestable. | §8, v1.1.4 |
+
+## Final check (2026-12-05)
+
+Scope: commit 804c608, blockers and majors only. One Opus reviewer at high effort, with an Opus verifier for each
+finding (run wf_eb6a7a6c-73a). **Verdict: pass, with no findings.** Its notes listed minor gaps, which the parent
+applied in the commit that adds this log:
+- v1.1.1 deletes the nowebgl specs' allowances for three.js's context log (they cite B5), since §6's rule only
+  reaches allowances that cite a B-id.
+- B26: the query forces the header's wrap (at 979 px it still fits on one line), and the title check measures the box
+  width minus the cursor border with a 1 px tolerance (`clientWidth` is snapped to whole pixels).
+- v1.8.2: syncs never overlap, so the empty schedule lands last; turning reminders off clears `paused`, and Unlock
+  leaves it as it is (the tab shows it); the unconfirmed-pause message tells offline from a failed send; the
+  offline-load E2E runs in the `sw` project.
+- v1.1.5: the guard accepts the origin of a test's own fixture server in any project.
+- For the v1.1.0 branch, before its Finalize: the helpers README takes §6's allowance rule, the B26 `test.fail()`
+  gains the title check, the save's `iconDataURL` pin cites B24, and the nowebgl three.js-log allowances cite B5.
+
+**Outcome:** no blocker. Every major of the three rounds (CF-A1, CC-N2, CC-N4) and every minor is resolved; CC-N4
+reverses part of AM-D3. This supersedes the amendment review's outcome line. `docs/owner-answers` merges to `main`
+before v1.1.0's Finalize.

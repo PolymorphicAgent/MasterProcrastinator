@@ -1203,8 +1203,8 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     made on a scratch canvas, trying `webgl2`, then `webgl`, then `experimental-webgl` as three.js r149 does, with
     default attributes (never `failIfMajorPerformanceCaveat: true`), and then releasing it with
     `getExtension('WEBGL_lose_context')?.loseContext()`. So three.js never logs its own "Error creating WebGL
-    context", and the nowebgl project needs no allowance for it; the `try`/`catch` stays for a renderer that fails
-    anyway.
+    context", and v1.1.1 deletes the nowebgl specs' allowances for that log (they cite B5); the `try`/`catch` stays
+    for a renderer that fails anyway.
   - The dev server sends the classic CSP (§3). From here the guard fails on CSP violations and on any request to
     another origin. The firefox and webkit smoke projects start here.
   - E2E: no-WebGL loads without errors; with every external request blocked, the app loads fully, fonts included.
@@ -1374,8 +1374,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       `@keyframes` stay as they are). Inside the query the glitch's `text-shadow` offsets may be given in `em`
       (today's ratios at 56 px: 0.054em, -0.071em, 0.089em), so the effect keeps its weight at small sizes. The logo
       may scale with the title.
-    - Inside the query the header wraps (the actions below the title) and is `position: static`: wrapped, it is about
-      190 px tall, too tall to stick.
+    - Inside the query the header wraps (the actions below the title; the query forces it, e.g. with a full-width
+      basis on the actions, because at 979 px the header still fits on one line) and is `position: static`: wrapped,
+      it is about 190 px tall, too tall to stick.
     - The list panels' filter field and sort menu shrink or wrap, so no panel is wider than the screen.
     - E2E, after `document.fonts.ready` and the end of the title's typing animation:
       - `document.documentElement.scrollWidth` is at most the viewport width and at most `clientWidth`, at 390, 360
@@ -1383,9 +1384,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
         project (`setViewportSize`), also with `v1-classic-long-urls.json` and `v1-bug-b03-long-url.json` seeded. At
         981 px the header is sticky and on one line; at 979 px it is wrapped and static;
       - at 390, 360, 320 and 768 px, in Midnight and Soft Light, the title is whole and its cursor is right after the
-        last letter: the text's width, measured with a Range over its text node, is at most the title's `clientWidth`
-        plus 0.5 px and less than 1ch below it, the title's `scrollWidth` doesn't exceed its `clientWidth`, and its box
-        is inside the viewport;
+        last letter: the text's width, measured with a Range over its text node, is at most the title's content width
+        (its `getBoundingClientRect()` width minus the 3 px cursor border) plus 1 px, and less than 1ch below it; the
+        title's `scrollWidth` doesn't exceed its `clientWidth`; and its box is inside the viewport;
       - each dialog (settings, item, About) is inside the viewport with no horizontal overflow;
       - Playwright's `locator.tap()`, never `dispatchEvent`, reaches New Task, 🌗, Settings, Export (a `download`),
         Import (a `filechooser`) and each dialog's close button.
@@ -1475,7 +1476,8 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     Nothing registers a worker before v1.7.1, so it is inert until then, and from v1.7.1 the real file takes
     precedence. Deployed as a rollback, every checkpoint commit from CP-1 on therefore retires installed workers by
     itself (§2.9). Because its behaviour is frozen into every checkpoint commit, it is tested end to end here:
-    - the `sw` Playwright project starts in v1.1.5, with its per-test server fixture (§6);
+    - the `sw` Playwright project starts in v1.1.5, with its per-test server fixture (§6). The guard, which v1.1.5
+      owns, accepts the origin of a test's own fixture server in any project, not only the project's `baseURL`;
     - a harness page registers `/sw.js` while a dev-only switch (`/__dev/fault`, §6) serves a dummy worker there. The
       dummy doesn't claim, like the real one: each page that should be controlled reloads after the registration, and
       the test asserts `navigator.serviceWorker.controller` on it before the update. The uncontrolled page is opened
@@ -2502,7 +2504,9 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
       tab shows "Paused" with Resume. Pausing first cancels the pending debounced sync and drops queued full
       schedules, then sets the flag, then sends; if the send fails or the browser is offline, the flag stays set and
       the empty schedule waits in the retry queue. A `storage` event that changes the flag cancels the pending
-      debounced sync in every other tab. Resume clears the flag and sends the full schedule at once;
+      debounced sync in every other tab. Resume clears the flag and sends the full schedule at once. Syncs never
+      overlap: each send waits for the one in flight, so the empty schedule is the last to land. Turning reminders
+      off clears the flag; Unlock leaves it as it is, and the tab shows it;
     - turning reminders off calls `DELETE /api/reminders/device/<own id>` (queued while offline), then clears
       `mp.reminders.device`; the tab says this deletes the device's data from the server;
     - this key's devices, each with "Forget".
@@ -2518,7 +2522,8 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
     - Pause pauses exactly as the tab's Pause does. The toggle turns on only after the server acknowledges the empty
       schedule (or answers 401: the device is already gone). If the send fails or the browser is offline, the
       reminders stay paused here (the empty schedule waits in the retry queue), and the toggle stays off with
-      "Reminders are paused here, but the server hasn't confirmed it yet. Turn this on again when you're online."
+      "Reminders are paused here, but the server hasn't confirmed it yet.", followed by "Turn this on again when
+      you're online." (offline) or "Try again in a moment." (a failed send).
     - "Keep them running": the toggle turns on at once, and the last schedule keeps firing without updates (the
       `/v1/` line below says so) until the device expires (v1.8.1); the next visit to the new version then asks for
       the access key again.
@@ -2528,9 +2533,10 @@ and `who()`, `Limiter`, `eq()`, `readBody()`, its timeouts and its `DATA_DIR` ch
 
     E2E: Pause; Pause answered by 401 (the toggle turns on); "Keep them running"; Cancel; Esc; a failed and an offline
     pause (the flag stays set, and the empty schedule goes out once online); the locked and the already-paused states.
-    After the dialog's Pause, a load of `/?v2`, and an offline load followed by going online, each send only an empty
-    schedule; a sync debounced before the Pause never reaches the server with items; a second open tab doesn't undo
-    the pause; Resume restores the schedule.
+    After the dialog's Pause, a load of `/?v2`, and an offline load (in the `sw` project) followed by going online,
+    each send only an empty schedule; a sync debounced before the Pause, or one already in flight, never lands after
+    the empty one; a second open tab doesn't undo the pause; turning reminders off clears the flag; Resume restores
+    the schedule.
   - **`/v1/` compatibility patch (A12):** whenever classic's Settings shows "Stay on 1.1", just chosen or stored, and
     `mp.reminders` parses with `enabled: true`, a line under the choice says: "Reminders are set up in the new version,
     and they don't update while you stay on 1.1. Unless they're paused, they keep firing on their last schedule. To
