@@ -1,9 +1,9 @@
 // The response header set (roadmap §3). Defined once, used by every response mp-server sends.
 //
-// The CSP part is OFF until v1.1.1 (classic still has an inline onload handler and loads its libraries from a CDN).
-// v1.1.1 flips CSP_ENABLED, and from then on dev mode sends it too, so every e2e test runs under the production policy.
+// The CSP part is ON from v1.1.1 (classic has no inline handler and loads only local files). Dev mode sends it too, so
+// every e2e test runs under the production policy. CSP_ENABLED stays as a switch: flipping it off is a deliberate edit.
 
-export const CSP_ENABLED = false;
+export const CSP_ENABLED = true;
 
 const COMMON = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
@@ -42,7 +42,7 @@ export function cspKindFor(pathname, { isRefCopy = false } = {}) {
   return /(^|\/)next\.html$/.test(String(pathname).toLowerCase()) ? 'newapp' : 'classic';
 }
 
-/** The CSP value for a kind, or undefined while CSP_ENABLED is false. */
+/** The CSP value for a kind, or undefined while CSP_ENABLED is false (or for no kind). */
 export function cspFor(kind) {
   if (!CSP_ENABLED || !kind) return undefined;
   return kind === 'newapp' ? NEWAPP_CSP : CLASSIC_CSP;

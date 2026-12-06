@@ -104,9 +104,11 @@ describe('headers', () => {
     assert.equal(cspKindFor('/NEXT.HTML', { isRefCopy: true }), null);
     assert.equal(cspKindFor('/INDEX.HTML'), 'classic');
   });
-  test('the CSP is defined (roadmap §3) and off until v1.1.1', () => {
-    assert.equal(CSP_ENABLED, false);
-    assert.equal(cspFor('classic'), undefined);
+  test('the CSP is defined (roadmap §3) and on from v1.1.1', () => {
+    assert.equal(CSP_ENABLED, true);
+    assert.equal(cspFor('classic'), CLASSIC_CSP);
+    assert.equal(cspFor('newapp'), NEWAPP_CSP);
+    assert.equal(cspFor(null), undefined, 'a document with no kind (a ref copy) gets none');
     assert.equal(
       CLASSIC_CSP,
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",

@@ -195,7 +195,7 @@ describe('mp-server --dev on this checkout', () => {
     assert.ok(Number(head.headers['content-length']) > 1000);
   });
 
-  test('the security headers (CSP is off until v1.1.1), no HSTS in dev, no Clear-Site-Data', async () => {
+  test('the security headers (the CSP itself: csp.test.js), no HSTS in dev, no Clear-Site-Data', async () => {
     const r = await request(srv, '/index.html');
     assert.equal(r.headers['x-content-type-options'], 'nosniff');
     assert.equal(r.headers['referrer-policy'], 'no-referrer');
@@ -205,7 +205,7 @@ describe('mp-server --dev on this checkout', () => {
     assert.match(r.headers['permissions-policy'], /geolocation=\(\)/);
     assert.equal(r.headers['strict-transport-security'], undefined);
     assert.equal(r.headers['clear-site-data'], undefined);
-    assert.equal(r.headers['content-security-policy'], undefined);
+    assert.ok(r.headers['content-security-policy'], 'classic documents carry the CSP (v1.1.1)');
   });
 
   test('X-MP-Root is sent on every response, errors included', async () => {
