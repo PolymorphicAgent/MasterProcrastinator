@@ -5,9 +5,19 @@
 // (SVG included) are drawn into a canvas.
 //
 // The user's way to open these URLs in a tab is the browser's own menu ("Open link/image in new tab"), which a test can't
-// click. The test takes the real URL from the page and opens it from the page with a target=_blank link click, which is the same
-// navigation. The files' scripts set a localStorage flag: it is set only if the file ran as a page on the site's origin.
+// click. The test takes the real URL from the page and opens it from the page with a target=_blank link click, which is the
+// same navigation. The files' scripts set a localStorage flag: it is set only if the file ran as a page on the site's origin.
 // Both files are in IndexedDB as an import stores them (seed()).
+//
+// A test.fail() must never pass by accident, so the outcome is read from positive evidence only:
+//  - the URL is read and opened in one task of the page. classic's render() revokes every object URL and builds new pills
+//    whose href is filled in later (on a tab switch, after a drag or a save), so a read and a click in separate steps can hit
+//    a revoked URL or an href that is still empty;
+//  - a popup on the site's origin (blob: or http) means the flag is read inside that popup, which is its own write;
+//  - a download means nothing ran; a popup on the browser's error page (a URL revoked in the meantime) is opened again, at
+//    most three times, then the test throws; neither a document nor a download in time throws too.
+// "No URL at all" is the one outcome without a popup. Today the element always has a URL, so that branch can't be taken by
+// accident; it is what a fixed app gives (v1.1.3: pills of unsafe types lose their blob: href, an SVG icon becomes a PNG).
 
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -21,6 +31,9 @@ guard();
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b21.json', import.meta.url), 'utf8'));
 const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
+const OPEN_TIMEOUT = 10_000; // a loaded machine needs this: a 5 s wait once missed a slow popup
+const ATTEMPTS = 3;
+
 async function open(page) {
   await seed(page, { local: { 'hw.tasks': fixture.tasks, noFirstVisit: 'true', lastLoadedVersion: LOADED }, files: fixture.files });
   await page.goto(CLASSIC_URL);
@@ -33,71 +46,120 @@ const flags = async (page) => {
 };
 
 /**
- * Wait (up to 3 s) for the flag `key` to appear in the opener's localStorage, then return it. A write made by the popup's
- * renderer reaches another renderer's localStorage a moment later, so a read straight after the popup's 'load' can still
- * see null (it did, once in a repeat run). Where the file does not run (a fixed app), the 3 s pass and the flag is null.
+ * Open the URL of an element in a new tab, from inside the page, in one task. classic's getFileRecord(fileId) is a read queued
+ * after the one render() made for the same file, so once it returns the element has its URL if it ever will. The attribute is
+ * read and the link clicked with nothing in between, so no render() can revoke the URL first. An empty attribute repeats the
+ * read (a render() in between made a new element, whose own read was queued before the next one) until it is set or 5 s pass.
+ * Returns the URL, or null for no URL (or one that can't open as a page of the site, such as data:).
  */
-async function flagAfterOpen(page, key) {
-  await expect
-    .poll(async () => (await flags(page))[key], { timeout: 3000 })
-    .not.toBeNull()
-    .catch(() => {});
-  return (await flags(page))[key];
+function clickUrlOf(page, target) {
+  return page.evaluate(async ({ rowText, selector, attr, fileId }) => {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      await getFileRecord(fileId);
+      const row = [...document.querySelectorAll('#todoList .todo-item')].find((li) => li.textContent.includes(rowText));
+      const url = row?.querySelector(selector)?.getAttribute(attr);
+      if (url) {
+        if (!/^(blob|https?):/.test(url)) return null;
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.click();
+        return url;
+      }
+      if (Date.now() > deadline) return null;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }, target);
 }
 
 /**
- * Open `url` in a new tab from the page (same navigation as the browser's "open in new tab"), and let it load.
- * The outcome is a popup page (a document the site would run), a download, or nothing; the first of the two events ends the
- * wait (up to 10 s, which a loaded machine needs: a 5 s wait once missed a slow popup and the test passed by accident).
- * The popup event fires for the initial about:blank, so the wait is for its real URL, and then for 'load', by which time
- * its inline scripts have run.
+ * What a popup turned into: { kind: 'page', flag } for a document on the site's origin (the flag read inside it),
+ * { kind: 'foreign' } for a document elsewhere, { kind: 'dead' } for the browser's error page or a popup that can't be read.
+ * A popup that stays blank (a download takes its place) or closes never resolves: the caller's timeout decides.
  */
-async function openInNewTab(page, url) {
-  const first = Promise.race([
-    page.waitForEvent('popup', { timeout: 10_000 }).then((popup) => ({ popup })),
-    page.waitForEvent('download', { timeout: 10_000 }).then((download) => ({ download })),
-  ]).catch(() => ({}));
-  await page.evaluate((u) => {
-    const a = document.createElement('a');
-    a.href = u;
-    a.target = '_blank';
-    a.click();
-  }, url);
-  const { popup } = await first;
-  if (popup) {
-    await popup.waitForURL(/^(blob|https?|data):/, { timeout: 10_000 }).catch(() => {}); // a download never gets a URL
-    await popup.waitForLoadState('load').catch(() => {});
+async function readPopup(popup, origin, flag) {
+  const deadline = Date.now() + OPEN_TIMEOUT;
+  while (popup.url() === 'about:blank') {
+    if (popup.isClosed() || Date.now() > deadline) return new Promise(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  return popup ?? null;
+  if (!/^(blob|https?):/.test(popup.url())) return { kind: 'dead' }; // chrome-error:, or a navigation that was refused
+  try {
+    await popup.waitForLoadState('load', { timeout: OPEN_TIMEOUT });
+    const where = await popup.evaluate(() => ({ protocol: location.protocol, origin: location.origin }));
+    if (!/^(blob|https?):$/.test(where.protocol)) return { kind: 'dead' };
+    if (where.origin !== origin) return { kind: 'foreign' };
+    return { kind: 'page', flag: await popup.evaluate((key) => localStorage.getItem(key), flag) };
+  } catch {
+    return { kind: 'dead' }; // an error page's document can't be evaluated
+  }
+}
+
+/**
+ * Open the element's URL in a new tab and say what came of it: { kind: 'none' } (no URL), { kind: 'download' },
+ * { kind: 'foreign' } or { kind: 'page', flag }. Throws when neither a document nor a download arrives in time, and when the
+ * URL was dead on every attempt.
+ */
+async function openInNewTab(page, target, flag) {
+  const origin = new URL(page.url()).origin;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const popups = [];
+    let settle;
+    const first = new Promise((resolve) => (settle = resolve));
+    const onDownload = () => settle({ kind: 'download' });
+    const onPopup = (popup) => {
+      popups.push(popup);
+      popup.on('download', onDownload); // a download that a popup's navigation starts is reported on the popup
+      readPopup(popup, origin, flag).then(settle);
+    };
+    page.on('download', onDownload);
+    page.on('popup', onPopup);
+    let timer;
+    try {
+      const url = await clickUrlOf(page, target);
+      if (!url) return { kind: 'none' };
+      const outcome = await Promise.race([
+        first,
+        new Promise((resolve) => (timer = setTimeout(() => resolve({ kind: 'timeout' }), OPEN_TIMEOUT))),
+      ]);
+      if (outcome.kind === 'timeout') throw new Error(`B21: opening ${url} gave neither a document on the site nor a download within ${OPEN_TIMEOUT / 1000} s`);
+      if (outcome.kind !== 'dead') return outcome;
+    } finally {
+      clearTimeout(timer);
+      page.off('download', onDownload);
+      page.off('popup', onPopup);
+      await Promise.all(popups.map((popup) => popup.close().catch(() => {})));
+    }
+  }
+  throw new Error(`B21: the URL was dead (the browser's error page) on all ${ATTEMPTS} attempts`);
 }
 
 test.fail('B21: opening an imported HTML attachment from its pill does not run its script on the site', async ({ page }) => {
   await open(page);
-  const pill = page.locator('#todoList .todo-item', { hasText: 'Has an HTML attachment' }).locator('a.attachment-pill');
-  // classic fills href in once it has read the file from IndexedDB (a later version may leave it empty or use another kind of
-  // URL). A read of the same record through classic's own getFileRecord comes after theirs in IndexedDB's queue, so once it
-  // returns, the href is there if it ever will be. (A fixed 3 s wait for it once ran out on a loaded machine, the click was
-  // skipped, and the test passed by accident.)
-  await page.evaluate(() => getFileRecord('f_b21html'));
-  await expect.poll(() => pill.getAttribute('href'), { timeout: 3000 }).not.toBeNull().catch(() => {});
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
-  const href = await pill.getAttribute('href');
-  if (href) await openInNewTab(page, href);
+  const outcome = await openInNewTab(
+    page,
+    { rowText: 'Has an HTML attachment', selector: 'a.attachment-pill', attr: 'href', fileId: 'f_b21html' },
+    'B21_html_ran',
+  );
 
-  expect(await flagAfterOpen(page, 'B21_html_ran')).toBeNull(); // today the file runs as a page of the site
+  expect(outcome.kind === 'page' ? outcome.flag : null).toBeNull(); // today the file runs as a page of the site
 });
 
 test.fail('B21: opening an imported SVG icon in a tab does not run its script on the site', async ({ page }) => {
   await open(page);
-  const icon = page.locator('#todoList .todo-item', { hasText: 'Has an SVG icon' }).locator('img.icon');
-  await expect.poll(() => icon.getAttribute('src'), { timeout: 3000 }).toMatch(/^(blob|data):/);
   // Drawn as an <img>, the SVG's script never runs; it is the page it is opened as that is the problem.
+  const icon = page.locator('#todoList .todo-item', { hasText: 'Has an SVG icon' }).locator('img.icon');
   await expect.poll(() => icon.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
   expect(await flags(page)).toEqual({ B21_html_ran: null, B21_svg_ran: null });
 
-  const src = await icon.getAttribute('src');
-  await openInNewTab(page, src);
+  const outcome = await openInNewTab(
+    page,
+    { rowText: 'Has an SVG icon', selector: 'img.icon', attr: 'src', fileId: 'f_b21svg' },
+    'B21_svg_ran',
+  );
 
-  expect(await flagAfterOpen(page, 'B21_svg_ran')).toBeNull();
+  expect(outcome.kind === 'page' ? outcome.flag : null).toBeNull();
 });
