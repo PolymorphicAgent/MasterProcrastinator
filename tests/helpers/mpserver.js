@@ -129,8 +129,10 @@ export function request(server, rawPath, { method = 'GET', headers = {}, body } 
 }
 
 /**
- * A production-shaped copy of the server in `dest` (created if needed): server/ (every file under it, as it is) and the
- * files of the allowlist (listSiteFiles), nothing else (no package.json, node_modules/ or tests/), as v1.1.6's image has it.
+ * A production-shaped copy of the server in `dest` (created if needed): server/ and the files of the allowlist
+ * (listSiteFiles), nothing else (no package.json, node_modules/ or tests/), as v1.1.6's image has it. The optional module files
+ * (server/routes/ and server/lib/keys.mjs, which v1.8 adds) are never copied, so a test of "no module" or of a fake one keeps
+ * meaning that once v1.8 has real ones; a test that wants them passes them in `extra`.
  * Returns the path of the copy's mp-server.mjs, for the `script` option of startServer and runServer. `extra` adds files:
  * { 'server/routes/reminders.mjs': 'source text' } (root-relative path to text).
  */
@@ -142,6 +144,7 @@ export function copyServer(dest, { extra = {} } = {}) {
   const walk = (rel) => {
     for (const e of fs.readdirSync(path.join(REPO_ROOT, rel), { withFileTypes: true })) {
       const child = `${rel}/${e.name}`;
+      if (child === 'server/routes' || child === 'server/lib/keys.mjs') continue;
       if (e.isDirectory()) walk(child);
       else if (e.isFile()) copy(child);
     }
