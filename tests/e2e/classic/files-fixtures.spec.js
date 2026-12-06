@@ -19,7 +19,16 @@ import {
   addTask, blobTypes, boot, bootInline, bytesOfDataURL, card, dialogs, exportJson, fixture, importPayload, memoryTasks, openEdit, press, storedFiles, storedTasks,
 } from './files-support.js';
 
-guard();
+// B21 under the CSP: classic draws an HTML file's blob: URL as an <img> (an HTML file used as a task icon, and a pill thumbnail
+// whose record claims image/png over HTML bytes). Chromium then loads the blob as a document, and connect-src 'self' refuses
+// the blob: URL, which it reports as a console error. The image stays broken as before; nothing runs. v1.1.3 stops drawing
+// unsafe files from blob: URLs, and this allowance then goes by §6's rule.
+const HTML_BLOB_IMAGE = {
+  match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"/,
+  reason: 'B21: an HTML file is drawn as an <img> from a blob: URL (task icon, or a pill thumbnail typed image/png)',
+};
+
+guard({ allow: (info) => (info.titlePath.includes('hostile input') ? [HTML_BLOB_IMAGE] : []) });
 
 const FILE_ID = /^f_[a-z0-9]{1,8}$/;
 const mimeOf = (dataURL) => /^data:([^;,]*)/.exec(dataURL)?.[1];

@@ -29,8 +29,11 @@ const NO_VARS_ERROR = {
 };
 
 const JAVASCRIPT_URL_ERROR = {
-  match: "net::ERR_UNKNOWN_URL_SCHEME",
-  reason: 'the fixture puts url("javascript:...") in --bg; the browser refuses the scheme and logs it. Pinned: classic hands theme values to the CSS engine unchecked',
+  match: /net::ERR_UNKNOWN_URL_SCHEME|Loading the image 'javascript:window.__themeXss=5' violates the following Content Security Policy directive: "img-src /,
+  reason:
+    'the fixture puts url("javascript:...") in --bg, which a background shorthand loads as an image. Without a CSP the browser refuses the scheme and logs ' +
+    'net::ERR_UNKNOWN_URL_SCHEME; under the CSP (v1.1.1) img-src refuses it first, which is the policy doing its job, and logs the violation instead. ' +
+    'Pinned: classic hands theme values to the CSS engine unchecked',
 };
 
 guard({
