@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { hostHeaderAllowed, isLoopbackAddress, isLoopbackHost } from '../../server/lib/addr.mjs';
+import { hostHeaderAllowed, isLoopbackAddress, isLoopbackHost } from '../../server/lib/devguard.mjs';
 import { REF_MAP, createRefStore, isRefName, parseTar } from '../../server/lib/gitref.mjs';
 import {
   CLASSIC_CSP, CSP_ENABLED, NEWAPP_CSP, cspFor, cspKindFor, securityHeaders,
@@ -59,7 +59,7 @@ describe('parsePath', () => {
   });
 });
 
-describe('addr', () => {
+describe('devguard', () => {
   test('loopback hosts', () => {
     for (const h of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', '::1', '[::1]', '::ffff:127.0.0.1']) assert.ok(isLoopbackHost(h), h);
     for (const h of ['0.0.0.0', '::', '192.168.0.1', '10.0.0.1', '128.0.0.1', '127.0.0.256', 'example.com', '', undefined, '127.0.0.1.evil.com']) {

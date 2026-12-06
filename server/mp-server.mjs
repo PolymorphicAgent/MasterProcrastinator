@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLoopbackAddress } from './lib/addr.mjs';
+import { isLoopbackAddress } from './lib/devguard.mjs';
 import { createMpServer } from './lib/create-server.mjs';
 
 const USAGE = 'usage: node server/mp-server.mjs [--dev] [--port N] [--host ADDR] [--root DIR]';

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
-import { isLoopbackHost, hostHeaderAllowed } from './addr.mjs';
+import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
 import { securityHeaders, cspKindFor, cspFor } from './headers.mjs';
 import { createRefStore } from './gitref.mjs';
 import { rewriteCdnUrls } from './refrewrite.mjs';
