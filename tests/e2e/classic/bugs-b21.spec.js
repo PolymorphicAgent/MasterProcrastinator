@@ -39,8 +39,13 @@ import { classicVersion } from '../../helpers/classic-version.js';
 guard({
   allow: [
     {
-      // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
-      match: /Executing inline script violates the following Content Security Policy directive 'script-src 'self''|CSP violation: script-src-elem blocked inline/,
+      // Two problems per violation, so two alternatives and two kinds. The first is Chromium's own console message; it names no
+      // document, so it can't be narrowed, and the other engines word it differently (this spec's allowance is for Chromium).
+      // The second is the guard's line for the securitypolicyviolation event, which carries the document's scope: it is scoped to
+      // a blob: document (Chromium reports its documentURI as just `blob`, other engines may keep the whole URL, hence `blob[:,]`),
+      // so an inline-script violation on classic's own page (an http: document) is still a problem.
+      match: /Executing inline script violates the following Content Security Policy directive 'script-src 'self''|CSP violation: script-src-elem blocked inline \(document blob[:,]/,
+      kind: ['console.error', 'csp violation'],
       reason: "B21: the HTML or SVG file opened in a new tab runs as a page of the site (blob: inherits the CSP), and the CSP blocks its inline script",
     },
   ],
