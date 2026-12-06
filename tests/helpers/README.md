@@ -187,3 +187,27 @@ raw 0xFF byte, a second Host header): `payload` is a latin1 string or a Buffer, 
 A test that spawns `mp-server` itself builds the child's environment with `childEnv(extra)`: the parent's environment plus
 `extra` (an `undefined` value removes a variable), with `HOST` and `PORT` of the parent left out unless `extra` sets them.
 `SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.
+
+## Reference copies (`/__dev/ref/<name>/`, dev server only)
+
+`live1.0` (commit `8a5ced6`, classic 1.0 as the live site serves it), `cp1` (tag `v1.1`) and `cp2b` (tag `v1.3`) are served from
+a `git archive` copy on the same origin as the page under test (`server/lib/gitref.mjs`; `cp1` and `cp2b` are 404 until their
+tags exist). They run as they did live, so a ref document gets **no CSP** (classic 1.0's inline `onload` handler runs).
+
+**The CDN rewrite (v1.1.1).** Classic 1.0 loads three.js, marked and the Google Fonts CSS from the network, and the guard allows
+no request to another origin. The server therefore rewrites an HTML document of a copy: the `src` of a `<script>` and the `href`
+of a `<link>` whose whole quoted value is exactly one of these URLs become an absolute path to the vendored file of the same
+version (`server/lib/refrewrite.mjs`, the `CDN_REWRITES` table):
+
+| URL in the old commit | Served as |
+|---|---|
+| `https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js` | `/vendor/three/0.149.0/build/three.min.js` |
+| `https://cdn.jsdelivr.net/npm/marked/marked.min.js` (unpinned; it served 15.0.12 on 2026-12-04) | `/vendor/marked/15.0.12/marked.min.js` |
+| `https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap` | `/vendor/fonts/2026-12-05/fonts.css` |
+
+Any other URL (another version, another host, a query added, a link or a string that is not a script `src` or a stylesheet `href`)
+is left alone, and so is every other byte of every other file of the copy (`tests/server/ref-rewrite.test.js`). To teach it a URL,
+add a row to the table and to the server tests. `tests/e2e/infra/ref-live1.spec.js` boots `live1.0` through it: theme applied,
+particle canvas, start-up code ran, no request to another origin. It seeds `lastLoadedVersion` with classic 1.0's own `VERSION` as
+a literal (from `git show 8a5ced6:js/globals.js`), not `knownUser()`: after v1.1.6 bumps the working tree's `VERSION`, classic 1.0
+would otherwise fetch its version notes (B17).

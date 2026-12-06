@@ -2,7 +2,8 @@
 //
 // The name map is fixed (roadmap §6). Anything not in it is 404, and so is a name whose tag doesn't exist yet.
 // Git runs through execFile with an argument array, never through a shell, and every argument comes from the map.
-// The archive is read into memory once per commit (commits are immutable). v1.1.1 adds the CDN-to-vendored rewrite.
+// The archive is read into memory once per commit (commits are immutable). The files are served as git has them, except
+// that an HTML document gets the CDN-to-vendored rewrite of refrewrite.mjs (v1.1.1), done by the server per response.
 
 import { execFile } from 'node:child_process';
 
