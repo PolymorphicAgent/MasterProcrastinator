@@ -200,7 +200,7 @@ test.describe('edit', () => {
     expect(await storedTasks(page)).toEqual(three());
   });
 
-  test('a new task after an edit is a new task, not an edit (the editing id is cleared by Cancel, not by Save)', async ({ page }) => {
+  test('New Task after opening and cancelling an edit creates a new task', async ({ page }) => {
     await boot(page, { tasks: three() });
     await openEdit(page, 'Alpha');
     await tap(page.locator('#cancelItemBtn'));
