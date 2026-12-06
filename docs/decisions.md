@@ -6,6 +6,8 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 
 - **2026-12-04: the owner approved variant F3 (Focus + Rail)** in `proposals/ui-proposals-r2.html`, with one change
   (below). The roadmap is `docs/roadmap.md`. Once it passes Opus review, implementation follows it, version by version.
+- **2026-12-05: the roadmap passed Opus review** (in round 9, confirmed in rounds 10 and 11; revision 12 is final) and
+  merged to `main` (1dfe18a). Implementation started with v1.1.0. The owner's answers to the hand-off are below.
 
 ## Approved design (round 2)
 
@@ -39,6 +41,19 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Tests | Dev-only Playwright tests are approved (`package.json`, never served). |
 | Suggestions | All approved: persistent storage + usage readout, vendored three.js/marked + offline PWA, undo toasts, `completedAt` + "overdue N days", dated export names + merge import, smaller images, pointer-based drag with autoscroll. |
 | Bugs | Fix every bug in the kickoff review. Particle count: no negatives; the upper bound is its own editable field (default 10,000); default count 5,000. |
+
+## Hand-off answers (2026-12-05)
+
+| Item | Answer |
+|---|---|
+| Planner additions: backups (D3), the preview on real data (D15), "Clean up unused files" (D4), "Include attachments in exports" (D6) | Approved, all four. |
+| D2: classic gets the safety, security, crash and cheap fixes in 1.1, then is frozen | Agreed, with an addition, in the owner's words: "1.1 also gets the updated setting to stay on v1.1 or move to v2." Planned as **A12** (the parent's reading, which the owner confirmed on 2026-12-05 with "Yep"; roadmap §8 and D26): classic 1.1's Settings offers "Move me to the new version" (the default) or "Stay on 1.1", per browser, saved in the `mp.classic` flag that the new app's "Always open classic" also uses. The move happens at the switch-over (v1.3, CP-2b), when the new app takes the root as version 1.3, not at the v2.0.0 tag. A "stay" chosen in 1.1 keeps that browser on classic after the switch-over, and at `/v1/` the choice works both ways ("Open the new version" / "Stay on 1.1"). |
+| D7, D14, D16, D17, D19, D21, D22, D25 | Agreed. |
+| The drain (`Cache-Control: no-cache` on every response) | The owner answered "headers should be set". The parent's first check (14:07 UTC) found none. The owner then reloaded Apache, and at 19:53 UTC every HTML, Markdown and JSON response had `no-cache`. Cloudflare still puts its 4-hour `max-age` on JS, CSS and images; the parent accepted that (roadmap §8), because 1.1's versioned script and style URLs and the cache purge at the cutover cover them (images carry no code, and 1.1 changes none). The 7 days before CP-1 count from 2026-12-05 19:53 UTC (`docs/progress/checkpoints.md`). |
+| The optional SRI pin of classic's two CDN scripts | Yes. The parent prepared and boot-tested the two tag lines, and the owner applied them on 2026-12-05. The parent's live check in Chromium, Firefox and WebKit passed (`docs/progress/checkpoints.md`). |
+| Playwright's Firefox and WebKit builds | Approved, and installed on 2026-12-05. |
+| Removing the stale round-1 worktree | Approved, and removed on 2026-12-05. The owner also deleted the leftover round-2 folder `.claude/worktrees/r2-review`. |
+| A hotfix of B23 and B24 on the live site before CP-1 | Not answered. They stay planned for classic 1.1 (v1.1.2, v1.1.3) at CP-1. |
 
 ## UI direction (round 1 → round 2)
 
