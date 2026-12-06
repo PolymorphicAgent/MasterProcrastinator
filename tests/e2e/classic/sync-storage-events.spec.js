@@ -137,6 +137,21 @@ test.describe('with no unsaved input the list is adopted at once and the dialog 
     expect(loads).toBe(true);
   });
 
+  test('a task whose stored values the form cannot hold (a hostile color, CRLF) opened in tab A and changed in tab B: the form normalising them is no unsaved input, so it is adopted at once', async ({ page, context }) => {
+    const hostile = 'red; background: url(javascript:window.__pwned=1)';
+    const list = [task('t_y2host', 'Hostile color', { color: hostile, description: 'a\r\nb', due: 'not a date' }), task('t_y2beta', 'Beta')];
+    await bootA(page, list);
+    const b = await openClassic(context);
+    await tap(cardOf(page, 'Hostile color').locator('.edit-btn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#colorInput')).toHaveValue('#000000'); // the input turned the invalid color into black
+    await bRenames(page, b, 'Beta', 'Beta from B');
+    await expect(todoTitles(page)).toHaveText(['Hostile color', 'Beta from B']); // adopted although the dialog is open
+    await tap(page.locator('#saveItemBtn'));
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    expect((await storedTasks(page))[0]).toEqual(list[0]); // nothing of the form was written into the task
+  });
+
   test('a task opened in tab A and changed in tab B: adopted at once, and a Save with no edits writes nothing', async ({ page, context }) => {
     await bootA(page, THREE());
     const b = await openClassic(context);

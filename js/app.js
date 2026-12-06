@@ -77,7 +77,9 @@ function renderItem(task, isCompleted=false) {
     pill.title = a.name || 'file';
 
     const nameSpan = document.createElement('span');
-    nameSpan.textContent = ensurePathLength(a.name, 35) || 'file';
+    // A legacy attachment that still holds inline data may have no name: the list is drawn before the move (which names it 'file')
+    // and must not stop on it. A stored attachment (an id, no dataURL) without a name still throws here, as pinned in tasks-persistence.
+    nameSpan.textContent = ensurePathLength(a.dataURL && !a.name ? 'file' : a.name, 35) || 'file';
     // nameSpan.download = a.name || 'file';
 
     // placeholder image for non-image types
