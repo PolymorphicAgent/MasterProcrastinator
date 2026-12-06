@@ -4,37 +4,24 @@ function revokeAllObjectURLs() {
 }
 
 // ---------- Persistence ----------
-function saveLocal() {
+// hw.tasks is written only by the commit in js/store.js (tasksCommit): never from render, focus, visibility, unload or the
+// tick. This file reads the list at load and moves legacy inline files into IndexedDB; the other keys are written by the
+// handlers that change them.
+
+/** Write one settings key (hw.sort, hw.particles, hw.autosaveAttachments). */
+function writeSetting(key, value) {
   try {
-    // Save only metadata: attachments references (id/name/type) and iconId
-    const smallTasks = state.tasks.map(t => {
-      const copy = { ...t };
-      // remove heavy fields if present (old-style)
-      delete copy.iconDataURL;
-      // attachments should already be id refs after migration; ensure it is safe:
-      copy.attachments = (t.attachments || []).map(a => ({ id: a.id, name: a.name, type: a.type }));
-      return copy;
-    });
-    localStorage.setItem('hw.tasks', JSON.stringify(smallTasks));
-    localStorage.setItem('hw.sort', state.sort);
-    localStorage.setItem('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
-    localStorage.setItem('hw.particles', state.particles ? '1' : '0');
+    localStorage.setItem(key, value);
   } catch (err) {
-    console.error('saveLocal failed', err);
+    console.error('saving ' + key + ' failed', err);
   }
 }
 
 async function loadLocal() {
   await openDB(); // ensure DB exists
-  try {
-    const raw = localStorage.getItem('hw.tasks') || '[]';
-    const loaded = JSON.parse(raw);
-    state.tasks = Array.isArray(loaded) ? loaded : [];
-    state.sort = localStorage.getItem('hw.sort') || 'manual';
-  } catch (err) {
-    console.warn('loadLocal error', err);
-    state.tasks = [];
-  }
+  const begin = storeLoadBegin(); // reads hw.tasks and checks its seal; sets state.tasks and state.unreadable
+  if (begin.error) console.warn('loadLocal error', begin.error);
+  state.sort = localStorage.getItem('hw.sort') || 'manual';
 
   const as = localStorage.getItem('hw.autosaveAttachments');
   state.autosaveAttachments = as !== '0';
@@ -54,45 +41,98 @@ async function loadLocal() {
     if(!clst.contains("hidden"))clst.add("hidden");
   }
 
-  // Migrate any inlined attachments or iconDataURL to IndexedDB
+  if (begin.pending) await begin.pending; // a seal mismatch is read again after 250 ms before it is declared
+  if (!state.unreadable) await moveInlineFiles();
+  state.loaded = true;
+}
+
+// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
+// stays inline, an attachment whose put fails is dropped (B24 changes that in v1.1.3). The result is one commit through
+// the load-only entry of the store, and only when the move changed something: the patch deletes iconDataURL, iconName and
+// iconType only on an item whose icon put succeeded, and replaces an attachment entry only while it still holds the same
+// dataURL on the freshly read item.
+async function moveInlineFiles() {
+  const jobs = [];
+  const writtenIds = []; // every record this move wrote
   for (const task of state.tasks) {
-    // migrate iconDataURL -> iconId
+    const job = { task, icon: undefined, attachments: [] };
     if (task.iconDataURL) {
       try {
         const blob = dataURLToBlob(task.iconDataURL);
-        const id = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
-        task.iconId = id;
-        delete task.iconDataURL;
-        delete task.iconName;
-        delete task.iconType;
+        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
+        writtenIds.push(job.icon);
       } catch (e) {
         console.warn('icon migration failed', e);
       }
     }
-
-    // migrate attachments array
-    if (Array.isArray(task.attachments) && task.attachments.length) {
-      const newAttachments = [];
+    if (Array.isArray(task.attachments)) {
       for (const a of task.attachments) {
-        if (a.dataURL) {
-          try {
-            const blob = dataURLToBlob(a.dataURL);
-            const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
-            newAttachments.push({ id, name: a.name || 'file', type: a.type || blob.type });
-          } catch (e) {
-            console.warn('attachment migration failed', e);
-          }
-        } else if (a.id) {
-          // already migrated previously
-          newAttachments.push(a);
+        if (!isObj(a) || !a.dataURL) continue;
+        try {
+          const blob = dataURLToBlob(a.dataURL);
+          const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
+          writtenIds.push(id);
+          job.attachments.push({ dataURL: a.dataURL, ref: { id, name: a.name || 'file', type: a.type || blob.type } });
+        } catch (e) {
+          console.warn('attachment migration failed', e);
+          job.attachments.push({ dataURL: a.dataURL, ref: null });
         }
       }
-      task.attachments = newAttachments;
     }
+    if (job.icon !== undefined || job.attachments.length) jobs.push(job);
   }
+  if (!jobs.length) return;
 
-  // persist the migrated, lighter tasks (without dataURLs) back to localStorage
-  saveLocal(); // later in patch we ensure saveLocal strips attachments if desired
+  tasksCommit({
+    name: 'inlineMove',
+    loadOnly: true,
+    apply(list) {
+      let changed = false;
+      for (const job of jobs) {
+        const i = findTaskIndex(list, job.task);
+        if (i < 0) continue;
+        const cur = list[i];
+        const patch = {};
+        let remove;
+        if (job.icon !== undefined && cur.iconDataURL === job.task.iconDataURL) {
+          patch.iconId = job.icon;
+          remove = ['iconDataURL', 'iconName', 'iconType'];
+        }
+        if (job.attachments.length && Array.isArray(cur.attachments)) {
+          // each entry that still holds the dataURL this move read is replaced by its result, in order (two entries may
+          // hold the same bytes); one that holds anything else is another tab's change and stays
+          const queue = job.attachments.slice();
+          patch.attachments = cur.attachments.flatMap(a => {
+            if (!isObj(a) || !a.dataURL) return [a];
+            const k = queue.findIndex(x => x.dataURL === a.dataURL);
+            if (k < 0) return [a];
+            const [m] = queue.splice(k, 1);
+            return m.ref ? [m.ref] : [];
+          });
+        }
+        if (!Object.keys(patch).length) continue;
+        list[i] = patchTaskItem(cur, patch, { remove });
+        changed = true;
+      }
+      return changed ? list : null;
+    },
+    done(result) {
+      // Records this move wrote that nothing in the stored list references (another tab moved the item first, or the item
+      // is gone). Nothing is deleted when the write failed: the list in memory references them.
+      if (result.status === 'written') releaseFiles(writtenIds, result.list);
+      else if (result.status === 'noop') releaseFiles(writtenIds, readStoredTasks().list || []);
+    },
+  });
+}
+
+/** Delete the file records in `ids` that no task of `written` (the list just stored) references. */
+function releaseFiles(ids, written) {
+  const used = fileRefsOf(written);
+  const unused = ids.filter(id => id && !used.has(id));
+  if (!unused.length) return;
+  (async () => {
+    for (const id of unused) await deleteFileById(id);
+  })().catch(err => console.warn('cleanup failed', err));
 }
 
 // ---------- Utilities ----------
@@ -333,6 +373,9 @@ function blobToDataURL(blob) {
   });
 }
 
+// The task object each card was rendered from (handlers and the drop resolve a card to its task by object, not by data-id)
+const cardTasks = new WeakMap();
+
 // Setup drag-and-drop for reordering and moving between lists
 function setupDragAndDrop(listEl, completedFlag) {
   ['dragover', 'drop'].forEach(evt => {
@@ -349,20 +392,27 @@ function setupDragAndDrop(listEl, completedFlag) {
       }
 
       if (evt === 'drop') {
-        const id = dragging.dataset.id;
-        const task = state.tasks.find(t => t.id === id);
-        if (task) task.completed = completedFlag; // mark as completed or active
-
-        // Commit new order
-        const ids = [...listEl.querySelectorAll('.todo-item')].map(li => li.dataset.id);
-        const thisListTasks = ids.map(id => state.tasks.find(t => t.id === id));
-        const otherListTasks = state.tasks.filter(t => t.completed !== completedFlag);
-
-        // Preserve order: this list first, then the other
-        state.tasks = completedFlag ? [...otherListTasks, ...thisListTasks] 
-                                    : [...thisListTasks, ...otherListTasks];
-
-        render();
+        // A drop is a by-id move patch on the freshly read list (through the commit), never a rebuild from the visible
+        // cards: the task goes before the next card of this list, or after the previous one, or to the end.
+        const task = cardTasks.get(dragging);
+        const beforeTasks = [], afterTasks = [];
+        for (let n = dragging.nextElementSibling; n; n = n.nextElementSibling) { const t = cardTasks.get(n); if (t) beforeTasks.push(t); }
+        for (let p = dragging.previousElementSibling; p; p = p.previousElementSibling) { const t = cardTasks.get(p); if (t) afterTasks.push(t); }
+        if (!task) { render(); return; }
+        tasksCommit({
+          name: 'drop',
+          apply(list, ctx) {
+            const to = moveTaskInList(list, task, { before: beforeTasks, after: afterTasks });
+            if (to < 0) { ctx.missing = true; return null; }
+            // a drop between lists also changes `completed`; a reorder alone only gives an id-less task its id
+            list[to] = !!list[to].completed !== completedFlag
+              ? patchTaskItem(list[to], { completed: completedFlag })
+              : withTaskId(list[to]);
+            return list;
+          },
+          // anything but a write puts the DOM back
+          done(result) { if (result.status !== 'written') render(); },
+        });
       }
     });
   });

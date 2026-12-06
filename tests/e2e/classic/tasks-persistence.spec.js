@@ -15,6 +15,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
+import { sealOf } from '../../helpers/seal.js';
 import {
   DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked,
 } from './tasks-support.js';
@@ -43,17 +44,12 @@ test.describe('reload persistence', () => {
     await expect(card(page, 'First').locator('.color-strip')).toHaveCSS('background-color', 'rgb(0, 255, 0)');
   });
 
-  // Changes on purpose in v1.1.2: classic writes its keys only when they change, so a load of unchanged data writes less.
-  test('a known user with no tasks: after load, localStorage holds exactly these keys', async ({ page }) => {
+  // Changes on purpose in v1.1.2: classic writes its keys only when they change. Before, a load wrote hw.tasks '[]',
+  // hw.sort, hw.autosaveAttachments and hw.particles; now a load of an empty list writes nothing.
+  test('a known user with no tasks: a load writes nothing (the key set is what boot() seeded)', async ({ page }) => {
     await boot(page);
     const local = await readLocal(page);
-    // boot() seeds noFirstVisit and lastLoadedVersion; classic itself writes the other four on load. The theme system and
-    // the particle count write nothing until the user changes them (the key set is from an observed run).
-    expect(Object.keys(local).sort()).toEqual(['hw.autosaveAttachments', 'hw.particles', 'hw.sort', 'hw.tasks', 'lastLoadedVersion', 'noFirstVisit']);
-    expect(local['hw.tasks']).toBe('[]');
-    expect(local['hw.sort']).toBe('manual');
-    expect(local['hw.autosaveAttachments']).toBe('1');
-    expect(local['hw.particles']).toBe('1');
+    expect(Object.keys(local).sort()).toEqual(['lastLoadedVersion', 'noFirstVisit']);
   });
 
   test('every edit is in hw.tasks at once (no wait for unload)', async ({ page }) => {
@@ -69,8 +65,9 @@ test.describe('reload persistence', () => {
 test.describe('legacy item shapes', () => {
   guard();
 
-  // Changes on purpose in v1.1.2: the load-time write happens only when the dataURL migration changed something.
-  test('every shape renders, and the first load rewrites storage only by giving every task an attachments array', async ({ page }) => {
+  // Changes on purpose in v1.1.2: the load-time write happens only when the dataURL migration changed something (v1.1.0
+  // pinned that the load gave every task an attachments array: it no longer rewrites anything).
+  test('every shape renders, and the load leaves storage as it was: no attachments array is added', async ({ page }) => {
     const fx = fixture('v1-classic-legacy-shapes.json');
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
     await expectLists(
@@ -95,18 +92,19 @@ test.describe('legacy item shapes', () => {
     await expect(card(page, 'No id at all')).toHaveAttribute('data-id', 'undefined');
 
     const seeded = fx.local['hw.tasks'];
-    const expected = seeded.map((t) => ({ ...t, attachments: t.attachments ?? [] })); // null and missing become []
-    expect(await storedTasks(page)).toEqual(expected);
-    // no createdAt or completed is invented
+    expect(await storedTasks(page)).toEqual(seeded); // null and missing attachments stay null and missing
+    // no createdAt, completed or attachments is invented
     const minimal = (await storedTasks(page)).find((t) => t.id === 't_minimal1');
-    expect(Object.keys(minimal).sort()).toEqual(['attachments', 'id', 'title']);
+    expect(Object.keys(minimal).sort()).toEqual(['id', 'title']);
   });
 
-  test('a task without an id: Edit opens the New Task dialog (odd), Delete and the checkbox still work', async ({ page }) => {
+  // Changes on purpose in v1.1.2: cards resolve to tasks by object, so Edit of a task without an id opens "Edit Task" on it
+  // (v1.1.0 pinned that it opened the empty New Task dialog, because openEditor looked the task up by its undefined id).
+  test('a task without an id: Edit opens that task, Delete and the checkbox still work', async ({ page }) => {
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
     await tap(card(page, 'No id at all').locator('.edit-btn'));
-    await expect(page.locator('#dialogTitle')).toHaveText('New Task'); // openEditor(undefined) is the "new" path
-    await expect(page.locator('#titleInput')).toHaveValue('');
+    await expect(page.locator('#dialogTitle')).toHaveText('Edit Task');
+    await expect(page.locator('#titleInput')).toHaveValue('No id at all');
     await tap(page.locator('#cancelItemBtn'));
 
     await setChecked(card(page, 'No id at all').locator('.check'), true);
@@ -162,7 +160,7 @@ test.describe('the empty first visit', () => {
     const local = await readLocal(page);
     expect(local.noFirstVisit).toBe('true');
     expect(JSON.parse(local.lastLoadedVersion)).toEqual(classicVersion());
-    expect(local['hw.tasks']).toBe('[]');
+    expect(local['hw.tasks']).toBeUndefined(); // v1.1.2: nothing was changed, so nothing is written (it used to be '[]')
     expect(await readFiles(page)).toEqual([]);
   });
 
@@ -181,43 +179,73 @@ test.describe('the empty first visit', () => {
   });
 });
 
-// Changes on purpose in v1.1.2 (§4.4): a corrupt hw.tasks blocks mutations and offers "Export raw data"; it is no longer overwritten with [].
+// Changes on purpose in v1.1.2 (§4.4): a corrupt hw.tasks is never overwritten (it used to be replaced by "[]" at the first
+// save, and the load's own save did it before the user did anything). Every mutation is refused while it is unreadable; the
+// notice and "Export raw data" belong to v1.1.2's sync part. An empty string is not corrupt: like an absent key it is an
+// empty list.
 test.describe('a corrupt hw.tasks', () => {
   guard();
   const { base, cases } = fixture('v1-classic-corrupt-tasks.json');
+  const unreadable = cases.filter((c) => c.raw !== '');
 
-  for (const c of cases) {
-    // Pinned as it is: classic starts with empty lists and its first save overwrites the unreadable value with "[]".
-    test(`${c.name}: empty lists, the app works, and the value is replaced by []`, async ({ page }) => {
+  for (const c of unreadable) {
+    test(`${c.name}: empty lists, the value stays as it is, nothing is written, and mutations are refused`, async ({ page }) => {
       const warnings = [];
       page.on('console', (m) => m.type() === 'warning' && warnings.push(m.text()));
       await seed(page, { local: { ...base, 'hw.tasks': c.raw } });
       expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(c.raw);
       await page.goto(CLASSIC_URL);
-      await waitForApp(page);
+      await waitForApp(page); // state.loaded is true on the unreadable path too
+      expect(await page.evaluate(() => state.unreadable)).toBe(true);
       await expectLists(page, [], []);
-      expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe('[]');
+      const local = await readLocal(page);
+      expect(local['hw.tasks']).toBe(c.raw);
+      expect(local['hw.tasksSeal']).toBeUndefined(); // no seal for it, no marker, nothing
+      expect(local['hw.tasksSealBroken']).toBeUndefined();
       // JSON.parse failures are logged as a warning; a value that parses but is no array is not
       expect(warnings.some((w) => w.startsWith('loadLocal error'))).toBe(['truncated JSON', 'not JSON at all'].includes(c.name));
 
-      await addTask(page, { title: 'Fresh start' });
-      await expectLists(page, ['Fresh start'], []);
-      expect((await storedTasks(page)).map((t) => t.title)).toEqual(['Fresh start']);
+      // New Task does nothing (openEditor's gate and the commit's), and the shortcut neither
+      await tap(page.locator('#newItemBtn'));
+      await page.keyboard.press('n');
+      await expect(page.locator('#itemDialog')).toBeHidden();
+      expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(c.raw);
     });
   }
+
+  test('the empty string is an empty list: nothing is written at load, and the first task is stored with its seal', async ({ page }) => {
+    await seed(page, { local: { ...base, 'hw.tasks': '' } });
+    await page.goto(CLASSIC_URL);
+    await waitForApp(page);
+    expect(await page.evaluate(() => state.unreadable)).toBe(false);
+    await expectLists(page, [], []);
+    expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe('');
+    await addTask(page, { title: 'Fresh start' });
+    await expectLists(page, ['Fresh start'], []);
+    expect((await storedTasks(page)).map((t) => t.title)).toEqual(['Fresh start']);
+    const local = await readLocal(page, ['hw.tasks', 'hw.tasksSeal']);
+    expect(local['hw.tasksSeal']).toBe(sealOf(local['hw.tasks']));
+  });
 });
 
 test.describe('a hw.tasks array with a null entry', () => {
-  // Not in roadmap §10; pinned as it is. loadLocal reads `task.iconDataURL` of null, throws, and initApp never renders.
-  guard({ allow: [{ match: /Cannot read properties of null/, reason: 'pinned odd (not a §10 bug): loadLocal throws on a null entry of hw.tasks and start-up stops' }] });
+  guard();
 
-  test('start-up stops with a page error, nothing is rendered and the stored value is left alone', async ({ page }) => {
+  // Changes on purpose in v1.1.2: entries that are not objects are kept in place on every write, and neither shown nor
+  // counted. v1.1.0 pinned that loadLocal threw on a null entry and start-up stopped (with a guard allowance, now gone).
+  test('start-up works: the null is not shown or counted, and it stays in storage through a write', async ({ page }) => {
     await seed(page, { local: { ...KNOWN, 'hw.tasks': '[null]' } });
-    const failed = page.waitForEvent('pageerror');
     await page.goto(CLASSIC_URL);
-    expect((await failed).message).toMatch(/Cannot read properties of null/);
-    await expect(page.locator('.todo-item')).toHaveCount(0);
-    expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe('[null]');
+    await waitForApp(page);
+    await expectLists(page, [], []);
+    expect(await progress(page)).toBe('0%');
+    expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe('[null]'); // the load wrote no list
+    await addTask(page, { title: 'After the null' });
+    await expectLists(page, ['After the null'], []);
+    const stored = JSON.parse((await readLocal(page, ['hw.tasks']))['hw.tasks']);
+    expect(stored).toHaveLength(2);
+    expect(stored[0].title).toBe('After the null');
+    expect(stored[1]).toBeNull();
   });
 });
 
@@ -233,7 +261,7 @@ test.describe('a stored attachment without a name', () => {
     await page.goto(CLASSIC_URL);
     expect((await failed).message).toMatch(/Cannot read properties of undefined/);
     expect(await progress(page)).toBe(''); // updateProgress() was never reached
-    // loadLocal's own save ran before the render and rebuilt the attachment (name and type are undefined, so dropped)
+    // nothing writes the list (v1.1.2: not the load, not the render), so the attachment is as it was stored
     expect((await storedTasks(page))[0].attachments).toEqual([{ id: 'f_noname01' }]);
   });
 });

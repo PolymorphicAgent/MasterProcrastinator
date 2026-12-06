@@ -196,10 +196,11 @@ test.describe('fields classic does not know', () => {
       { id: expect.stringMatching(FILE_ID), name: 'both.txt', type: 'text/plain' },
     ]);
     expect(byId.t_unk_atts.attachments[3].id).not.toBe('f_unk_ref2');
-    // Extra keys of an inline attachment are dropped by the rebuild; those of an id-only one live on in memory only, because
-    // saveLocal rebuilds every attachment as {id,name,type} again.
+    // Extra keys of an inline attachment are dropped by the rebuild, and so are those of an id-only one. Changes on purpose in
+    // v1.1.2: memory now equals the written list (state.tasks is parsed from what was stored), so it no longer holds the
+    // `note` of the id-only attachment that v1.1.0 saw there (the old save rebuilt storage but left memory alone).
     const memory = (await memoryTasks(page)).find((t) => t.id === 't_unk_atts');
-    expect(memory.attachments[1]).toEqual({ id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain', note: 'kept as it is, including this extra key' });
+    expect(memory.attachments[1]).toEqual({ id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain' });
     expect(memory.attachments[0]).not.toHaveProperty('extra');
 
     // A missing id is generated (and put last in the object); a missing attachments key becomes [].
@@ -435,8 +436,9 @@ test.describe('legacy inline data, moved into IndexedDB by the load', () => {
     // The load deletes iconName and iconType only together with a moved icon.
     expect(two).toMatchObject({ iconName: 'left-over.png', iconType: 'image/png' });
     expect(three).toMatchObject({ iconName: 'x.png' });
-    // Changes on purpose in v1.1.3 (B24): the serializer removes iconDataURL only once iconId is set, so an unmoved iconDataURL stays.
-    expect(three).not.toHaveProperty('iconDataURL');
+    // Changes on purpose in v1.1.2 (B24's icon half, brief item 1): no save strips iconDataURL any more (the whole-list
+    // serializer is gone, and the move deletes it only once iconId is set), so the falsy iconDataURL stays as stored.
+    expect(three).toHaveProperty('iconDataURL', '');
     for (const t of stored) expect(t).not.toHaveProperty('iconId'); // none had an icon to move
 
     const files = await storedFiles(page);

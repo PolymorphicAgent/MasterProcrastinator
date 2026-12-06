@@ -139,7 +139,7 @@ test.describe('adding', () => {
     await press(page, '#cancelItemBtn');
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     await expect(page.locator('.todo-item')).toHaveCount(0);
-    expect(await storedTasks(page)).toEqual([]);
+    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: nothing was written, so there is no list at all (it used to be '[]')
     expect(await readFiles(page)).toEqual([]);
   });
 });

@@ -20,6 +20,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 const HOSTILE = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-themes.json', import.meta.url), 'utf8'));
 
@@ -82,7 +83,7 @@ const DAWN = {
 async function boot(page, themes, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, [THEMES_KEY]: themes, ...local } });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null); // loadLocal ends with saveLocal()
+  await waitForLoaded(page);
 }
 
 async function openSettings(page) {
@@ -175,7 +176,7 @@ test.describe('ordinary custom themes', () => {
     await openSettings(page);
     await press(page, tile(page, SUNSET.id));
     await page.reload();
-    await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+    await waitForLoaded(page);
     const t = await readTheme(page);
     expect(t.vars).toMatchObject({ '--bg': '#2b1020', '--primary': '#e8590c' });
     expect(t.dataTheme).toBe('dark');

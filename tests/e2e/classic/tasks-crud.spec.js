@@ -11,6 +11,7 @@
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
+import { readLocal } from '../../helpers/seed.js';
 import {
   TODO, addTask, answerDialogs, boot, card, expectLists, fillDialog, openEdit, storedTasks, task, tap, setChecked,
 } from './tasks-support.js';
@@ -111,7 +112,7 @@ test.describe('add', () => {
       await expect(page.locator('#itemDialog')).toBeHidden();
       await expectLists(page, [], []);
     }
-    expect(await storedTasks(page)).toEqual([]);
+    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: nothing was ever written, so there is no list at all
   });
 
   test('the description renders URLs as links and a little markdown', async ({ page }) => {
@@ -216,19 +217,28 @@ test.describe('edit', () => {
     await expectLists(page, ['Brand new', 'Alpha', 'Beta'], ['Gamma']);
   });
 
-  // Changes on purpose in v1.1.2: the mutation stamps (§4.3) add updatedAt (completedAt on completing) to the stored shape.
-  test('a legacy task with missing fields is completed on save: the missing fields appear, createdAt and completed do not', async ({ page }) => {
+  // Changes on purpose in v1.1.2: Save patches only the fields the user changed (the dialog snapshots what its form shows
+  // when it opens). v1.1.0 pinned that a Save of this task wrote every missing field (due, description, color, iconId and
+  // attachments appeared); now a Save that changes nothing writes nothing, and a changed title adds only the title.
+  // (The mutation stamps of §4.3, updatedAt on a content change, come with v1.1.2's stamps item.)
+  test('a legacy task with missing fields: Save with no edits writes nothing, and an edited title is the only field that changes', async ({ page }) => {
     await boot(page, { tasks: [{ id: 't_minimal1', title: 'Only id and title' }] });
     await openEdit(page, 'Only id and title');
     // classic's dialog shows its defaults for what is missing
     await expect(page.locator('#dueInput')).toHaveValue('');
     await expect(page.locator('#descInput')).toHaveValue('');
     await expect(page.locator('#colorInput')).toHaveValue('#6d28d9');
+    const seeded = (await readLocal(page, ['hw.tasks']))['hw.tasks'];
     await tap(page.locator('#saveItemBtn'));
     await expect(page.locator('#itemDialog')).toBeHidden();
-    expect((await storedTasks(page))[0]).toEqual({
-      id: 't_minimal1', title: 'Only id and title', due: '', description: '', color: '#6d28d9', iconId: null, attachments: [],
-    });
+    expect((await storedTasks(page))[0]).toEqual({ id: 't_minimal1', title: 'Only id and title' }); // as stored: no field appeared
+    expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(seeded); // the very same string: nothing was written
+
+    await openEdit(page, 'Only id and title');
+    await page.fill('#titleInput', 'Renamed');
+    await tap(page.locator('#saveItemBtn'));
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    expect((await storedTasks(page))[0]).toEqual({ id: 't_minimal1', title: 'Renamed' });
   });
 
   test('a task without a title shows "(Untitled)" and cannot be saved until it gets one', async ({ page }) => {

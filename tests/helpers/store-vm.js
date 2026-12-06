@@ -15,6 +15,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { classicPath } from './paths.js';
 
+export { sealOf, sealedLocal } from './seal.js'; // computed here, independently of store.js
+
 /** A Map-backed localStorage. `failSetItem(predicate)` makes the matching setItem calls throw (a full disk). */
 export function fakeStorage(initial = {}) {
   const map = new Map(Object.entries(initial).map(([k, v]) => [k, String(v)]));
@@ -112,15 +114,4 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) 
 /** A task as classic stores it. */
 export function t(id, title, extra = {}) {
   return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1700000000000, ...extra };
-}
-
-/** The sealed storage of a list: the exact string and its seal, computed here, not by store.js. */
-export function sealedLocal(list) {
-  const raw = typeof list === 'string' ? list : JSON.stringify(list);
-  let h = 0x811c9dc5;
-  for (let i = 0; i < raw.length; i++) {
-    h ^= raw.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return { 'hw.tasks': raw, 'hw.tasksSeal': `${raw.length}:${h.toString(16).padStart(8, '0')}` };
 }

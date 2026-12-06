@@ -24,12 +24,14 @@ import {
 guard();
 
 test.describe('fields classic does not know, as stored', () => {
-  test('load keeps every unknown field, and rebuilds attachments as { id, name, type }', async ({ page }) => {
+  // Changes on purpose in v1.1.2: untouched items are not re-serialized, and the load writes nothing unless the inline-data
+  // move changed something (v1.1.0 pinned that the load rebuilt every attachment as { id, name, type }, dropping size and extra).
+  test('the load leaves every field as stored: unknown fields, attachment extras and icon fields', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-unknown-fields.json');
     const [t1, t2] = fx.local['hw.tasks'];
     const stored = await storedTasks(page);
-    expect(stored[0]).toEqual({ ...t1, attachments: [{ id: 'f_known_att', name: 'a.txt', type: 'text/plain' }] }); // size and extra are gone
-    expect(stored[1]).toEqual({ ...t2, attachments: [{ id: 'f_known_att', name: 'a.txt' }] }); // JSON drops the undefined type
+    expect(stored[0]).toEqual(t1); // size and extra of the attachment are still there
+    expect(stored[1]).toEqual(t2);
     // kept as they were, null and nested values included
     expect(stored[0].completedAt).toBeNull();
     expect(stored[0].nested).toEqual({ x: { y: [true, null] } });
@@ -63,7 +65,9 @@ test.describe('fields classic does not know, as stored', () => {
     const [orig, copy] = await storedTasks(page);
     const { id: _i, title: _t, ...origRest } = orig;
     const { id: _j, title: _u, ...copyRest } = copy;
-    expect(copyRest).toEqual(origRest);
+    // The original is untouched, so it keeps its attachment extras as stored; the copy is a written item, so it goes through
+    // the normalizer: its attachments become { id, name, type } (v1.1.0 pinned that every save did that to every task).
+    expect(copyRest).toEqual({ ...origRest, attachments: origRest.attachments.map(({ id, name, type }) => ({ id, name, type })) });
     expect(copy.id).not.toBe(orig.id);
     expect(copy.kind).toBe('note');
     expect(copy.nested).toEqual(t1.nested);

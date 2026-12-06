@@ -3,6 +3,11 @@
 // iconDataURL on the item, and saveLocal() then deletes iconDataURL and rebuilds the attachments. Fixed in v1.1.3
 // (inline files are never lost), with the failing put left as it was.
 //
+// v1.1.2 fixed the icon half: it removed the whole-list serializer that deleted iconDataURL on every save, and the inline
+// move deletes iconDataURL only on an item whose icon put succeeded. So the test where the first put (an icon) fails is a
+// plain test. The attachment half (a failed put drops the attachment, today's semantics kept by v1.1.2's move) is v1.1.3's:
+// the other two stay test.fail().
+//
 // The legacy fixture has three items with six inline files, moved in this order: icon of "one", one.txt, two-a.txt,
 // two-b.txt, icon of "three", three.txt. An init script (added after seed(), which needs IndexedDB itself) makes chosen
 // puts fail. After a reload, every inline payload must still be in hw.tasks or in IndexedDB.
@@ -75,8 +80,8 @@ test.fail('B24: when the second file put fails, no inline icon or attachment is 
   await expectNothingLost(page);
 });
 
-test.fail('B24: when the first put (an inline icon) fails, no inline icon or attachment is lost', async ({ page }) => {
-  await loadWithFailingPuts(page, [1]); // iconDataURL stays on the item, and saveLocal() deletes it
+test('B24: when the first put (an inline icon) fails, no inline icon or attachment is lost', async ({ page }) => {
+  await loadWithFailingPuts(page, [1]); // iconDataURL stays on the item; no save deletes it any more (v1.1.2's patches)
   await expectNothingLost(page);
 });
 

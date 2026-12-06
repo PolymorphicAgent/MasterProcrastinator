@@ -18,6 +18,7 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { KNOWN, boot, bytesOfDataURL, card, dialogs, exportJson, fixture, png, press, storedFiles, storedTasks, task } from './files-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
+import { waitForLoaded } from './ready.js';
 
 guard();
 
@@ -62,7 +63,7 @@ const asPayload = (obj, name = 'todo-list.json') => ({ name, mimeType: 'applicat
 async function emptyClassic(page) {
   await seed(page, { local: KNOWN });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '');
+  await waitForLoaded(page);
 }
 
 test.describe('Export', () => {
@@ -156,7 +157,7 @@ test.describe('Round trip', () => {
     const originalFiles = await storedFiles(page);
 
     await emptyClassic(page);
-    expect(await storedTasks(page)).toEqual([]);
+    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: a load of nothing writes nothing (it used to write '[]')
     expect(await readFiles(page)).toEqual([]);
     const d = dialogs(page);
     await importFile(page, asPayload(first.text));
@@ -300,6 +301,6 @@ test.describe('An import that fails', () => {
     await importFile(page, asPayload({ nothing: true }));
     await expect.poll(() => d.seen.length).toBe(1);
     expect(d.seen[0]).toEqual({ type: 'alert', message: 'Import failed: Invalid file.' });
-    expect(await storedTasks(page)).toEqual([]);
+    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: nothing was ever written
   });
 });

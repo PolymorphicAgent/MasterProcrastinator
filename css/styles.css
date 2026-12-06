@@ -317,3 +317,5 @@ footer a { color: var(--primary-500); text-decoration: none; }
 
 /* Helpful utility classes */
 .hidden { display: none !important; }
+/* v1.1.2: a mutation is waiting for another tab's write to settle (js/store.js, the queue): the page shows a progress cursor. */
+body.busy, body.busy * { cursor: progress; }

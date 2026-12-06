@@ -17,6 +17,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 guard();
 
@@ -41,7 +42,7 @@ const byId = (id) => PRESETS.find((p) => p.id === id);
 async function boot(page, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null); // loadLocal ends with saveLocal()
+  await waitForLoaded(page);
 }
 
 async function openSettings(page) {
@@ -142,7 +143,7 @@ test('a picked preset survives a reload: variables, active tile and stored id', 
   await openSettings(page);
   await press(page, tile(page, 'rose-garden'));
   await page.reload();
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
 
   const p = byId('rose-garden');
   const t = await readTheme(page);

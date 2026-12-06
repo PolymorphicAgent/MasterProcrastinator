@@ -69,15 +69,17 @@ test.describe('drag between lists and reorder', () => {
     expect(await flags(page)).toEqual(['A', 'B', 'C', 'E*', 'D*']);
   });
 
-  // Changes on purpose in v1.1.2 (B22): a drop becomes a by-id move on the fresh list, so storage is no longer regrouped.
-  test('any drop regroups storage, even a drop that changes nothing: an interleaved stored order becomes active-then-completed', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (B22): a drop is a by-id move patch on the freshly read list, so storage is no longer
+  // regrouped as active-then-completed (v1.1.0 pinned that any drop did that, even one that changed nothing). Only the
+  // dragged task moves: it lands right before the next visible card, and every other task keeps its place.
+  test('a drop moves only the dragged task: it lands right before the next visible card, the others keep their stored order', async ({ page }) => {
     // stored order D*, A, E*, B: the lists show A, B and D, E
     await boot(page, { tasks: [task('t_drg00004', 'D', { completed: true }), task('t_drg00001', 'A'), task('t_drg00005', 'E', { completed: true }), task('t_drg00002', 'B')] });
     await expectLists(page, ['A', 'B'], ['D', 'E']);
     expect(await flags(page)).toEqual(['D*', 'A', 'E*', 'B']);
-    await dragCard(page, 'A', 'B', { where: 'above' }); // A is already above B
+    await dragCard(page, 'A', 'B', { where: 'above' }); // A is already above B in the list
     await expectLists(page, ['A', 'B'], ['D', 'E']);
-    expect(await flags(page)).toEqual(['A', 'B', 'D*', 'E*']);
+    expect(await flags(page)).toEqual(['D*', 'E*', 'A', 'B']); // A moved to just before B; D and E did not regroup around it
   });
 
   test('a drag keeps every field of the task, and the order survives a reload', async ({ page }) => {
@@ -138,9 +140,10 @@ test.describe('sort', () => {
     await expectLists(page, ['banana', 'Apple', 'cherry', 'Date'], ['zz done B', 'aa done A']);
   });
 
-  test('the sort is saved as hw.sort, and a new task is placed by the sort', async ({ page }) => {
+  // Changes on purpose in v1.1.2: hw.sort is written only when the sort changes (the load used to write 'manual').
+  test('the sort is saved as hw.sort when it changes, and a new task is placed by the sort', async ({ page }) => {
     await boot(page, { tasks: tasks() });
-    expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('manual');
+    expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBeUndefined();
     await page.selectOption('#sortSelect', 'title');
     expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('title');
     await addTask(page, { title: 'Blueberry' });

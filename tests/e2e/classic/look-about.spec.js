@@ -18,6 +18,7 @@ import { seed, readLocal } from '../../helpers/seed.js';
 import { classicPath } from '../../helpers/paths.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 guard({
   allow: (info) => [
@@ -87,7 +88,7 @@ test('the dialog closes with its X, and a reload does not show it again', async 
   await press(page, page.locator('#closeReadmeBtn'));
   await expect(dialog(page)).toBeHidden();
   await page.reload();
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
   await page.waitForTimeout(300); // About, if it were going to open, does so after one fetch
   expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
 });
@@ -103,7 +104,7 @@ test('a returning user on the current version gets no dialog and no fetch of ABO
   const requests = [];
   page.on('request', (r) => requests.push(new URL(r.url()).pathname));
   await boot(page, RETURNING_USER);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
   await page.waitForTimeout(300);
   expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
   expect(requests.filter((p) => p === '/ABOUT.md' || p.startsWith('/version-readmes/'))).toEqual([]);
@@ -113,7 +114,7 @@ test('a returning user on the current version gets no dialog and no fetch of ABO
 
 test('Settings -> About opens the About dialog with the same content', async ({ page }) => {
   await boot(page, RETURNING_USER);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
   await press(page, '#settingsBtn');
   await expect(page.locator('#settingsModal')).toBeVisible();
   await press(page, page.locator('#settingsInfo'));

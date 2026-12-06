@@ -19,7 +19,7 @@ els.cancelItemBtn.addEventListener('click', (e) => {
   e.preventDefault();
   // User clicked Cancel, just close without saving
   els.itemDialog.close();
-  editingId = null;
+  editingTask = null;
 });
 
 els.importBtn.addEventListener('click', () => {
@@ -31,7 +31,9 @@ document.getElementById('closeReadmeBtn').onclick = () => {
 };
 
 els.importFile.addEventListener('change', async (e) => {
-  if(state.tasks.length !== 0){
+  if (!taskCanMutate()) { e.target.value = ''; return; } // before any prompt or file put
+  // the prompt counts the stored list (what the import will overwrite), not this tab's copy
+  if(taskEntries(readStoredTasks().list || []).length !== 0){
     if(!confirm('Importing will OVERWRITE your current tasks. This is not reversible. Continue?')) {
       e.target.value = '';
       return;
@@ -70,8 +72,13 @@ els.importFile.addEventListener('change', async (e) => {
       tasks.push(tcopy);
     }
 
-    state.tasks = tasks;
-    render();
+    // After the prompt the import starts from the top: it re-reads the stored list, checks its seal and writes the imported
+    // list whole through the commit, every item through the normalizer. Imported items keep the stamps they carry.
+    tasksCommit({
+      name: 'import',
+      apply() { return tasks.map(normalizeTaskItem); },
+      done(result) { if (result.status === 'refused') alert('Import failed: your saved tasks could not be used right now.'); },
+    });
   } catch (err) {
     alert('Import failed: ' + err.message);
   } finally {
@@ -82,7 +89,7 @@ els.importFile.addEventListener('change', async (e) => {
 // Checkbox triggers
 document.getElementById("autosaveAttachmentsToggle").onchange = e => {
   state.autosaveAttachments = e.target.checked;
-  saveLocal();
+  writeSetting('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
 };
 document.getElementById("particlesToggle").onchange = e => {
   state.particles = e.target.checked;
@@ -102,21 +109,21 @@ document.getElementById("particlesToggle").onchange = e => {
   }
 
   toggleParticles(state.particles);
-  saveLocal();
+  writeSetting('hw.particles', state.particles ? '1' : '0');
 };
 
-// Saves before page closes
-window.addEventListener("beforeunload", function(e){
-   saveLocal();
-});
-
-// Save when the tab is unfocused, call render() when focused
+// Nothing is saved when the page closes or the tab is hidden (v1.1.2): hw.tasks is written only by a mutation, through the
+// commit in js/store.js. Showing the tab again repaints the list (render() only reads).
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        console.log("Saving...");
-        saveLocal();
-    } else {
+    if (!document.hidden) {
         console.log("Calling render()...");
         render();
     }
+});
+
+// Another tab wrote hw.tasks or its seal (or cleared all of storage, an event with no key): check the seal and adopt the stored list
+// (storeSync in js/store.js). Every other key is ignored here. The sync part of v1.1.2 adds the theme keys, and holds
+// adoption back while the item dialog has unsaved input or a drag is in progress (storeUI.adoptBlocked, storeFlush).
+window.addEventListener('storage', (e) => {
+  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') storeSync();
 });

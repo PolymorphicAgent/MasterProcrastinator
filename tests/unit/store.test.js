@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import { classicPath } from '../helpers/paths.js';
-import { loadStore, sealedLocal, t } from '../helpers/store-vm.js';
+import { loadStore, sealedLocal, sealOf as sealOfTest, t } from '../helpers/store-vm.js';
 
 const vectorsFile = fs.readFileSync(new URL('../fixtures/seal-vectors.json', import.meta.url), 'utf8');
 const vectors = JSON.parse(vectorsFile).vectors;
@@ -25,6 +25,10 @@ describe('the seal (frozen: roadmap §4.1 item 2, §4.12)', () => {
     assert.match(vectorsFile, /^[\x00-\x7f]*$/);
     assert.equal(vectors.length, 6);
     assert.deepEqual(vectors.map((v) => v.seal), ['0:811c9dc5', '1:e40c292c', '2:741638a5', '5:f1e5b55f', '2:cb31c4b8', '26:10ab3e50']);
+  });
+
+  test('the own seal implementation of the tests (tests/helpers/seal.js) gives every vector too', () => {
+    for (const v of vectors) assert.equal(sealOfTest(v.input), v.seal, JSON.stringify(v.input));
   });
 
   test('sealOf gives every vector of tests/fixtures/seal-vectors.json (length, then FNV-1a over UTF-16 code units, 8 hex digits)', () => {

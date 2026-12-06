@@ -49,8 +49,14 @@ let state = {
   autosaveAttachments: Boolean(localStorage.getItem('hw.autosaveAttachments') !== '0'),
   particles: true,
   particlesCount: parseInt(localStorage.getItem("hw.particlesCount")) || 3500,
+  // v1.1.2 (js/store.js): `loaded` is true once the task list has been read and the load has finished (until then no
+  // mutation is committed); `unreadable` is true while hw.tasks can't be read (nothing is written then, and mutations
+  // are refused).
+  loaded: false,
+  unreadable: false,
 };
-let editingId = null;
+// The copy of the task that the item dialog was opened on (null for New Task); see js/app.js (openEditor).
+let editingTask = null;
 
 // IndexedDB Globals
 const DB_NAME = 'masterProcrastinator';
@@ -81,7 +87,7 @@ function webglAvailable() {
 
 // renderer stays null without WebGL: the particle background is then simply absent, while the particle settings
 // (state.particles, state.particlesCount and their stored values) work as ever. state.particles is the user's setting
-// and is not touched here: loadLocal reads it from storage and saveLocal writes it back, so a load without WebGL
+// and is not touched here: loadLocal reads it from storage and the settings toggles write it, so a load without WebGL
 // stores the same values as a load with WebGL.
 let renderer = null;
 if (webglAvailable()) {

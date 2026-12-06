@@ -10,6 +10,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
+import { sealOf } from '../../helpers/seal.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
@@ -66,10 +67,12 @@ for (const particles of ['1', '0']) {
     await expect(page.locator('#particleCount')).toHaveValue('1234');
     await settle(page, 500); // initParticles and the rest of start-up have run
 
+    // Changes on purpose in v1.1.2: the load writes only what is missing, here the seal of hw.tasks (the same string).
     expect(await readLocal(page)).toEqual({
       noFirstVisit: 'true',
       lastLoadedVersion: version,
       'hw.tasks': JSON.stringify([TASK]),
+      'hw.tasksSeal': sealOf(JSON.stringify([TASK])),
       'hw.sort': 'title',
       'hw.autosaveAttachments': '0',
       'hw.particles': particles,
@@ -78,9 +81,8 @@ for (const particles of ['1', '0']) {
   });
 }
 
-// A first visit has no storage at all: classic writes its defaults and the version, and a load without WebGL writes the
-// same. This is the set main writes (checked against /__dev/ref/live1.0/ with and without WebGL); there is no
-// hw.particlesCount because nothing stored it.
+// A first visit has no storage at all: classic writes the version markers and nothing else (v1.1.2: it used to write its
+// defaults, hw.tasks '[]' included; now a key is written only when it changes), and a load without WebGL writes the same.
 test('B5: a first visit stores exactly the default keys and values', { tag: '@nowebgl' }, async ({ page }) => {
   await page.goto(CLASSIC_URL); // a fresh context: no seed, no storage
   await expect(page.locator('#newItemBtn')).toBeVisible();
@@ -89,10 +91,6 @@ test('B5: a first visit stores exactly the default keys and values', { tag: '@no
   expect(await readLocal(page)).toEqual({
     noFirstVisit: 'true',
     lastLoadedVersion: JSON.stringify(classicVersion()),
-    'hw.tasks': '[]',
-    'hw.sort': 'manual',
-    'hw.autosaveAttachments': '1',
-    'hw.particles': '1',
   });
 });
 
@@ -138,6 +136,7 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
     noFirstVisit: 'true',
     lastLoadedVersion: version,
     'hw.tasks': JSON.stringify([TASK]),
+    'hw.tasksSeal': sealOf(JSON.stringify([TASK])), // v1.1.2: the missing seal is written on load
     'hw.sort': 'title',
     'hw.autosaveAttachments': '0',
     'hw.particles': '1',
