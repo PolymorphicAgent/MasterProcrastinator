@@ -616,8 +616,9 @@ els.searchInput.addEventListener('input', () => {
 });
 els.sortSelect.addEventListener('change', (e) => {
   cancelDrag();
+  const changed = e.target.value !== state.sort; // a key is written only when it changes (item 11)
   state.sort = e.target.value;
-  writeSetting('hw.sort', state.sort);
+  if (changed) writeSetting('hw.sort', state.sort);
   render();
 });
 

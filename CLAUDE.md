@@ -68,7 +68,8 @@ Script order matters: they are plain globals loaded in sequence from `index.html
 
 `localStorage` keys (all prefixed `hw.`, from the app's "homework" origins):
 
-- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt }`.
+- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt, updatedAt, completedAt }`
+  (`updatedAt` and `completedAt` are the mutation stamps of §4.3, written by classic from v1.1.2; older tasks have neither, and unknown fields are kept).
   Entries that are not objects (a `null`) are kept in place on every write and not shown. **Unreadable** = present, not `''`, and not
   parseable to an array; an unreadable list is never written (mutations are refused), `''` and an absent key are an empty list.
 - `hw.tasksSeal`: `"<length>:<8 hex>"`, the JS string length and the 32-bit FNV-1a hash (over UTF-16 code units) of the exact `hw.tasks`
@@ -108,6 +109,20 @@ that are never dropped). Read §4 before changing any code that writes storage.
   "Save your changes as a new task?" and the new commit starts in a later task, so its read sees writes that landed during the question.
   **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
   buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`.
+- **Stamps, Save, drag and failed writes (v1.1.2, rest part).** A content change sets `updatedAt` (an edit that changes something, completing
+  and un-completing by the checkbox or a drag, an icon change, both attachment crosses; `patchTaskItem(item, patch, { stamp })`, `stamp: now`
+  keeps `updatedAt` and `completedAt` the same instant); completing sets `completedAt`, un-completing sets it to `null`; a task made in New
+  Task has `updatedAt = createdAt` and `completedAt: null`; a duplicate gets a fresh `createdAt = updatedAt` and `completedAt: null`.
+  A reorder, the inline move, a delete, Clear completed and an import stamp nothing. Save is disabled in the same step as its click
+  (`setSaving` in `js/app.js`) and enabled again by every exit. A failed `hw.tasks` write (`storeUI.onWriteFailed`) alerts once for the
+  action and logs nothing; the change stays on screen, and the next mutation re-reads storage. Drag is off while the title filter is
+  non-empty and in the active list while the sort isn't manual (`dragAllowed` in `js/app.js`: the li and the handle lose `draggable`,
+  the dragstart and dragover/drop handlers check too, `cancelDrag` runs on a filter or sort change, and a drag that ends without a drop
+  re-renders). Theme saves are read-modify-write: `commitThemeSave(edited, targetId)` and `commitThemeImport(theme)` in
+  `js/themeSystem.js` (the editor's Save and Import handlers call them; they are unreachable until B1 is fixed, so tests call them
+  through `page.evaluate`); `hw.mp_active_theme_v1` is written only when it changes, never for a custom id the stored list no longer has,
+  and never at load or from a `storage` event. The other keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.autosaveAttachments`)
+  are written only by the handler that changes them, and a load writes none.
 
 - No frameworks, bundlers or npm runtime dependencies in the shipped site. Dev-only tooling (e.g. Playwright tests) is fine if kept out of the served files.
 - Keep the original **feel**: the typing + glitch title in Share Tech Mono, the particle background, translucent rounded panels, purple→mint gradient buttons. Refactors should look like the same app, grown up.
@@ -207,5 +222,6 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
   `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`). The sync specs are
   `sync-storage-events`, `sync-save-as-new`, `sync-load` (an `indexedDB.open` that fails or never settles, on a fake clock) and
-  `sync-notices`; `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS.
+  `sync-notices`; `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS. The rest specs: `rest-stamps`,
+  `rest-drag`, `rest-themes` (two tabs with one held stale) and `rest-settings-writes` (a `Storage` spy over the settings keys).
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

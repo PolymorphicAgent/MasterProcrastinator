@@ -236,6 +236,20 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **Seals in tests.** `tests/helpers/seal.js` has `sealOf(text)` and `sealedLocal(list)`, a second implementation, independent of
   `js/store.js`, checked against `tests/fixtures/seal-vectors.json` by `tests/unit/store.test.js`. `seedSealed(page, list)` in
   `store-support.js` seeds a known user with a sealed list.
+- **Stamps and clocks.** `within(page, action)` and `expectStamp(value, win)` (`tasks-support.js`) bracket an action with the page's
+  `Date.now()` before and after, so a stamp (`updatedAt`, `completedAt`, `createdAt`) written by it lies in `[before, after]`; no test
+  needs a fake clock for a stamp. `rest-stamps.spec.js` covers each stamp rule.
+- **Drag in tests (B22).** Drag is off in a filtered view and in a sorted active list, so a spec that needs a drag to move something
+  keeps the filter empty and the sort manual. `rest-drag.spec.js` dispatches `dragstart` on a handle, `dragover` and `drop` on a list
+  (with a `DataTransfer` from `page.evaluateHandle`) and `dragend`, which is how a disabled drag is shown to move nothing; a real mouse
+  drag is `dragCard` (`tasks-support.js`, which dispatches on the mobile project). A card dispatched `dragstart` gets `.dragging` only
+  when the drag is allowed.
+- **Theme saves.** The editor's Save and Import are unreachable (B1), so `rest-themes.spec.js` calls `commitThemeSave(edited, targetId)`,
+  `commitThemeImport(theme)` and `handleThemeImport({ target: { files: [file] } })` through `page.evaluate`, with a second tab held stale
+  (`openClassic(context, { stale: true })`). Dialogs are recorded with `answer(page, ...)`. B1's fix (v1.1.4) makes the editor reachable;
+  these cores stay what the handlers call.
+- **A full disk.** `bugs-b20.spec.js` replaces `Storage.prototype.setItem` in the page with one that throws `QuotaExceededError` (for every
+  key or for chosen keys), and `rest-settings-writes.spec.js` spies on every write (a spy like `store-no-writes.spec.js`'s).
 - **Unit tests of the storage layer** load `js/store.js` into a `vm` context with `tests/helpers/store-vm.js`: a Map-backed `localStorage`
   that logs every write (and can make chosen ones throw), `confirm` and `alert` that record, a manual clock (`advance(ms)` runs the
   250 ms re-read) and stubbed `storeUI` hooks. Compare values that come out of the context through `s.plain(...)`.
