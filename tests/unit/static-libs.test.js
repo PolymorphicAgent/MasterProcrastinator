@@ -122,6 +122,37 @@ describe('acceptsGzip', () => {
   for (const v of no) test(`${JSON.stringify(v)} does not`, () => assert.equal(acceptsGzip(v), false));
 });
 
+describe('the header parsers read in linear time (a long run of spaces between non-space characters)', () => {
+  // 64 000 characters: four times Node's 16 KiB header limit, so no request can carry it, and far more than a quadratic
+  // parser can chew in a bound of 250 ms (the old q-value regex needed seconds). A linear parser needs well under a
+  // millisecond; the bound is generous so a loaded machine can't fail it.
+  const N = 64_000;
+  const spaces = ' '.repeat(N);
+  const within = (label, fn) => {
+    const start = process.hrtime.bigint();
+    const result = fn();
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    assert.ok(ms < 250, `${label} took ${ms.toFixed(0)} ms for ${N} spaces`);
+    return result;
+  };
+  test('acceptsGzip: spaces inside a q value, between parameters and around the "="', () => {
+    assert.equal(within('q value', () => acceptsGzip(`gzip;q=1${spaces}x`)), false, 'an unreadable q (inner spaces) still counts as 0');
+    assert.equal(within('q value, star', () => acceptsGzip(`*;q=0.5${spaces}x, gzip`)), true, 'the star has an unreadable q (0), but gzip is named with q 1');
+    assert.equal(within('before the "="', () => acceptsGzip(`gzip;q${spaces}=0`)), false, 'the name is trimmed: a q of 0');
+    assert.equal(within('after the "="', () => acceptsGzip(`gzip;q=${spaces}0`)), false, 'leading spaces of the value are trimmed: a q of 0');
+    assert.equal(within('trailing', () => acceptsGzip(`gzip;q=1${spaces}`)), true, 'trailing spaces of the value are trimmed: a q of 1');
+    assert.equal(within('no "="', () => acceptsGzip(`gzip;${spaces}x;q=0`)), false);
+    assert.equal(within('many parameters', () => acceptsGzip(`gzip${';a=b'.repeat(N / 4)};q=0.5`)), true);
+  });
+  test('parseIfNoneMatch, isVersionedVendorPath and parseCspMode stay within the same bound', () => {
+    assert.deepEqual(within('If-None-Match', () => parseIfNoneMatch(`"a"${spaces}x${spaces}"b"`)), ['"a"', '"b"']);
+    assert.deepEqual(within('If-None-Match, no tag', () => parseIfNoneMatch(`W/${spaces}x`)), []);
+    assert.equal(within('versioned path', () => isVersionedVendorPath(`vendor/three/${spaces}x/y.js`)), false);
+    assert.equal(within('versioned path, version', () => isVersionedVendorPath(`vendor/pkg/1.0.0-${spaces}x/y.js`)), false, 'spaces are not in a version suffix');
+    assert.equal(within('csp mode', () => parseCspMode(`report-only${spaces}x`)).ok, false);
+  });
+});
+
 describe('If-None-Match', () => {
   test('parseIfNoneMatch reads a list, strips W/, keeps *, ignores what is not a tag', () => {
     assert.deepEqual(parseIfNoneMatch('"a"'), ['"a"']);

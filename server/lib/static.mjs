@@ -70,8 +70,12 @@ export function acceptsGzip(header) {
     if (coding !== 'gzip' && coding !== '*') continue;
     let q = 1;
     for (const param of params) {
-      const m = /^\s*q\s*=\s*(.*?)\s*$/i.exec(param);
-      if (m) q = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(m[1]) ? Number(m[1]) : 0;
+      // Split at the first "=" and trim each side: linear, where a regex with a lazy value and a trailing \s* is quadratic
+      // on a long run of spaces (one 16 KiB header stalled the event loop for about 300 ms).
+      const eq = param.indexOf('=');
+      if (eq === -1 || param.slice(0, eq).trim().toLowerCase() !== 'q') continue;
+      const value = param.slice(eq + 1).trim();
+      q = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(value) ? Number(value) : 0;
     }
     if (coding === '*') star = Math.max(star ?? 0, q);
     else named = Math.max(named ?? 0, q);
@@ -260,7 +264,7 @@ export function createStatic({ baseHeaders, csp = () => ({}), memoryFileLimit = 
    */
   async function serveBody(req, res, { body, mime, cacheControl = CACHE_DEFAULT, headers = {} }) {
     // A string is a constant of the server (the tombstone, a fault worker): its gzip body is made once, not on every request.
-    const key = typeof body === 'string' ? `${mime} ${body}` : null;
+    const key = typeof body === 'string' ? `${mime}\u0000${body}` : null;
     let entry = key === null ? undefined : bodies.get(key);
     if (entry === undefined) {
       entry = await prepare(typeof body === 'string' ? Buffer.from(body, 'utf8') : body, mime);
