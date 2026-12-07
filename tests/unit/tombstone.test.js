@@ -8,6 +8,7 @@
 // of it is covered here. The /v1/ rule lives here, since /v1/ is not served until v1.3.0. Real browsers: tests/e2e/sw/.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import vm from 'node:vm';
 import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
@@ -201,6 +202,18 @@ describe('what the worker registers', () => {
     assert.doesNotMatch(TOMBSTONE_JS, /\r/, 'LF only, whatever the line endings of the checkout (the container serves the committed bytes)');
     assert.doesNotThrow(() => new vm.Script(TOMBSTONE_JS));
     assert.match(TOMBSTONE_JS, /^\/\/ /, 'it starts with a comment saying what it is');
+  });
+
+  test('its bytes are pinned: a change to the tombstone changes what every checkpoint from CP-1 on ships', () => {
+    // The tombstone is frozen into every checkpoint commit (a rollback deploys an old commit as it is), and the server sends
+    // exactly these bytes. A deliberate edit, a comment line included, updates this hash and records why in the progress file's
+    // Pins; an accidental one (an editor's line endings, a reformat) fails here before it reaches a checkpoint.
+    const sha256 = createHash('sha256').update(TOMBSTONE_JS, 'utf8').digest('hex');
+    assert.equal(
+      sha256,
+      '3be9517ee085bbbaf63a9f83754c94153fc8996908ecd01363cd8b68a72e2c7c',
+      `TOMBSTONE_JS changed (sha-256 now ${sha256}). If it is deliberate, update the literal here and record why in the progress file; every checkpoint from CP-1 on ships these bytes.`,
+    );
   });
 
   test('it never asks for includeUncontrolled and has no claim() call outside comments', () => {
