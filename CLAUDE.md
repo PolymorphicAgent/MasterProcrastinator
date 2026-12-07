@@ -222,6 +222,7 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
   `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`). The sync specs are
   `sync-storage-events`, `sync-save-as-new`, `sync-load` (an `indexedDB.open` that fails or never settles, on a fake clock) and
-  `sync-notices`; `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS. The rest specs: `rest-stamps`,
+  `sync-notices`; the pages of the store, sync and rest specs have no WebGL (`noWebGL` in `store-support.js`: software WebGL on every page
+  makes two-page tests time out when the workers share the machine; see the helpers README); `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS. The rest specs: `rest-stamps`,
   `rest-drag`, `rest-themes` (two tabs with one held stale) and `rest-settings-writes` (a `Storage` spy over the settings keys).
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

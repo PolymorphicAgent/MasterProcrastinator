@@ -19,6 +19,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { tap } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
+import { noWebGL } from './store-support.js';
 
 guard(); // covers both pages: they are in the same context
 
@@ -35,12 +36,14 @@ const storedTitles = async (page) => (await storedTasks(page)).map((t) => t.titl
  */
 async function twoTabs({ page, context }, data = {}, { clockInB = false } = {}) {
   const tasks = data.tasks ?? fixture.tasks;
+  await noWebGL(page); // the spec is about storage; two pages of software WebGL make it slow under load (store-support.js)
   await seed(page, {
     local: { 'hw.tasks': tasks, noFirstVisit: 'true', lastLoadedVersion: LOADED },
     files: data.files ?? [],
   });
   await page.goto(CLASSIC_URL);
   const other = await context.newPage();
+  await noWebGL(other);
   await other.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
   if (clockInB) await other.clock.install(); // B's setInterval(periodicTasks, 20 min) then runs on a fake clock
   await other.goto(CLASSIC_URL);
@@ -127,6 +130,7 @@ test.describe("a stale tab does not write its old list over the other tab's edit
 
     // read in a fresh page of the same origin, after the close (a write by the closing page has landed by now)
     const reader = await context.newPage();
+    await noWebGL(reader);
     await reader.goto(CLASSIC_URL);
     expect(await storedTitles(reader)).toContain(EDITED);
   });

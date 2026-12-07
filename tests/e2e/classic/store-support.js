@@ -32,8 +32,24 @@ export const storedTasks = async (page) => {
 export const storedRaw = async (page, key = 'hw.tasks') => (await readLocal(page, [key]))[key];
 export const storedTitles = async (page) => (await storedTasks(page)).map((t) => t.title);
 
+/**
+ * Make `page` a classic page without WebGL: a probe of the page for a webgl context finds none (classic then runs as the `nowebgl`
+ * project runs it: no particle background, everything else as ever). The specs that use it are about storage, not about the
+ * background, and software WebGL (SwiftShader) on every page made a two-page test take 20 s to 2 min instead of 1 to 3 s when the
+ * eight workers share the machine, so the context teardown passed the 60 s limit (measured on this branch: 39 two-page tests in
+ * the mobile project, 155 s and 4 timeouts with WebGL, 16 s and none without). Call it before the page's first navigation. Not for
+ * classic 1.0 (`openLive1`), which has no such path and needs its particle scene.
+ */
+export const noWebGL = (page) => page.addInitScript(() => {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+    return /webgl/i.test(String(type)) ? null : getContext.call(this, type, ...args);
+  };
+});
+
 /** Seed a known user with a sealed list (the seal 1.1 would have written), on `page`; classic is not loaded yet. */
 export async function seedSealed(page, list, { local = {}, files = [] } = {}) {
+  await noWebGL(page);
   await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, ...sealedLocal(list), ...local }, files });
 }
 
@@ -72,6 +88,7 @@ export const PUT_BACK = /Another tab running an older version just replaced your
 /** Open classic 1.1 in a new page of the context, wait for its load. */
 export async function openClassic(context, { stale = false } = {}) {
   const page = await context.newPage();
+  await noWebGL(page);
   if (stale) await holdStale(page);
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);

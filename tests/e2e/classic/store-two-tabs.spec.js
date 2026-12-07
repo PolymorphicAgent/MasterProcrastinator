@@ -17,6 +17,15 @@ import { bootA, cardOf, openClassic, renameIn, seedSealed, storedRaw, storedTask
 
 guard(); // both pages are in the test's context
 
+// The helpers of the two-page specs make their classic pages WebGL-less (store-support.js noWebGL), so that software WebGL on every
+// page doesn't make a two-page test pass the timeout when the workers share the machine. The test shows that they do.
+test('the two-page helpers give classic pages with no WebGL renderer', async ({ page, context }) => {
+  await bootA(page, [task('t_s1alpha', 'Alpha')]);
+  const b = await openClassic(context);
+  for (const p of [page, b]) expect(await p.evaluate(() => renderer === null)).toBe(true);
+  await expect(page.locator('.todo-item')).toHaveCount(1); // classic carries on without the background
+});
+
 const THREE = () => [task('t_s1alpha', 'Alpha'), task('t_s1beta', 'Beta'), task('t_s1gamma', 'Gamma')];
 const EDIT = 'Alpha edited in A';
 

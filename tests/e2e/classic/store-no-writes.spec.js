@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
-import { LOADED, plainOriginPage, seedSealed, storedRaw, task, tap, waitForLoaded } from './store-support.js';
+import { LOADED, noWebGL, plainOriginPage, seedSealed, storedRaw, task, tap, waitForLoaded } from './store-support.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 
 guard();
@@ -83,6 +83,7 @@ test('leaving the page (unload) writes nothing: the spy sees a navigation away, 
   expect(keys(writes), 'navigating away').toEqual([]);
 
   const second = await context.newPage();
+  await noWebGL(second);
   await second.goto(CLASSIC_URL);
   await waitForLoaded(second);
   const before = await readLocal(second);

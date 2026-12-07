@@ -19,6 +19,7 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { waitForLoaded } from './ready.js';
+import { noWebGL } from './store-support.js';
 
 guard();
 
@@ -85,6 +86,7 @@ test('B23: with IndexedDB failing, closing the page (unload) does not overwrite 
   await page.close({ runBeforeUnload: true });
   // Read in a fresh page of the same origin after the close (no wait that swallows its timeout, then a read in another tab).
   const reader = await context.newPage();
+  await noWebGL(reader);
   await reader.goto(CLASSIC_URL);
   expect(await stored(reader)).toBe(SEEDED);
 });

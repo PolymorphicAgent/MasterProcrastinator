@@ -209,6 +209,14 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `page.goto(CLASSIC_URL)` or `page.reload()` itself waits with one of them. The tests of the time before the load has finished (B23's)
   do not use it for that step. Under a paused clock (`page.clock.pauseAt`) Playwright's `waitForFunction` polls with
   `requestAnimationFrame`, which the clock holds back: poll from the test side with `expect.poll(() => page.evaluate(...))`.
+- **Pages with no WebGL in the two-page specs.** Software WebGL (SwiftShader) on every page is what makes a two-page test slow when the
+  eight workers share the machine: in the mobile project a spec of two or three pages took 20 s to 2 min instead of 1 to 3 s, and the
+  context teardown passed the 60 s limit (measured while building v1.1.2: 39 two-page tests, 155 s and 4 timeouts with WebGL, 16 s and
+  none without, on the same machine). `noWebGL(page)` in `store-support.js` makes a probe for a webgl context find none, so classic runs
+  as in the `nowebgl` project (no particle background, nothing else different). `seedSealed` and `openClassic` call it, so every page of
+  the store, sync and rest specs has no WebGL; `bugs-b19`, `bugs-b23` and `store-no-writes` call it for their extra pages. Classic 1.0
+  (`openLive1`) can't have it: it has no such path and its boot signs include the particle scene. A new two-page spec uses these helpers,
+  or calls `noWebGL` before the page's first navigation; `store-two-tabs.spec.js` has a test that shows the helpers do it.
 - **Two pages in one context** share localStorage and IndexedDB. To keep a tab stale on purpose, add an init script that stops its
   `storage` events in the capture phase (`holdStale` in `tests/e2e/classic/store-support.js`): its in-memory list then stays old while
   its localStorage updates. Before a stale tab acts, wait in it, with no swallowed timeout, until its localStorage holds the other
