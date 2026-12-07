@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { SITE, isAllowed, listSiteFiles } from '../../server/lib/allowlist.mjs';
-import { rawRequest, startServer } from '../helpers/mpserver.js';
+import { REPO_ROOT, rawRequest, startServer } from '../helpers/mpserver.js';
 
 // The thousands of requests below reuse connections: tests/helpers/mpserver.js's request() opens one per request, which is
 // slow on Windows. Same contract: the path is sent exactly as given. Resolves { status, headers, body, text }.
@@ -322,10 +322,41 @@ for (const dev of [false, true]) {
 
     test('a refused 405 or 404 has no body on HEAD and carries the headers of the base set', async () => {
       const r = await get('/index.html', { method: 'POST' });
+      assert.equal(r.status, 405);
       assert.equal(r.headers['x-content-type-options'], 'nosniff');
       assert.equal(r.headers['cache-control'], 'no-cache');
       assert.equal(r.headers['x-mp-root'] !== undefined, dev);
       assert.equal(r.headers['strict-transport-security'], dev ? undefined : 'max-age=31536000');
+
+      // HEAD over a raw socket with Connection: close, so a body sent after the headers would show: node's client would drop it
+      // silently (node's server itself never writes a body to a HEAD, so what a regression can change is the Content-Length and
+      // the headers). The method check's 405 never meets a HEAD (GET and HEAD pass it); the one 405 a HEAD can get is dev's
+      // /__dev/fault, which answers every method but POST with 405 itself. In production that path is no route: a 404.
+      const rawHead = async (p) => {
+        const res = await rawRequest(srv, `HEAD ${p} HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nConnection: close\r\n\r\n`);
+        const end = res.raw.indexOf('\r\n\r\n');
+        assert.notEqual(end, -1, `HEAD ${p}: no end of headers in ${JSON.stringify(res.raw)}`);
+        const headers = {};
+        for (const line of res.raw.slice(0, end).split('\r\n').slice(1)) headers[line.slice(0, line.indexOf(':')).toLowerCase()] = line.slice(line.indexOf(':') + 1).trim();
+        return { status: res.status, headers, after: res.raw.slice(end + 4), closed: res.closed };
+      };
+      const cases = [
+        ['/server/x.txt', 404, 'a refused path'],
+        ['/js/missing-file.js', 404, 'a missing file'],
+        ['/__dev/fault', dev ? 405 : 404, dev ? 'the dev fault route, which says 405 for HEAD' : 'no route in production'],
+      ];
+      const same = ['content-type', 'cache-control', 'x-content-type-options', 'referrer-policy', 'cross-origin-opener-policy', 'permissions-policy', 'strict-transport-security', 'allow'];
+      for (const [p, status, label] of cases) {
+        const got = await get(p);
+        assert.equal(got.status, status, `GET ${p} (${label})`);
+        const head = await rawHead(p);
+        assert.equal(head.status, status, `HEAD ${p} (${label})`);
+        assert.equal(head.after, '', `HEAD ${p} (${label}) sent a body`);
+        assert.equal(head.closed, true, `HEAD ${p}: the server ended the connection`);
+        assert.equal(Number(head.headers['content-length']), got.body.length, `HEAD ${p}: the Content-Length GET sends`);
+        for (const k of same) assert.equal(head.headers[k], got.headers[k], `HEAD ${p}: ${k}`);
+        assert.equal(head.headers['x-mp-root'] !== undefined, dev, `HEAD ${p}: x-mp-root only in dev`);
+      }
     });
 
     test('the invariant: whatever way the files are asked for, no response holds a private marker (and none holds a dev-only one in production)', async () => {
@@ -525,14 +556,41 @@ describe('the MIME map, at the server', () => {
     }
   });
 
+  // The table's type for a root-relative path: the extension of its last segment, lower-cased (a dot in a folder name is none).
+  const wantedType = (rel) => {
+    const name = rel.slice(rel.lastIndexOf('/') + 1);
+    const dot = name.lastIndexOf('.');
+    const ext = dot === -1 || dot === name.length - 1 ? '' : name.slice(dot + 1).toLowerCase();
+    return Object.hasOwn(TABLE, ext) ? TABLE[ext] : 'application/octet-stream';
+  };
+
   test('the Content-Type of every file listSiteFiles(root) returns follows the table by its extension', async () => {
     for (const rel of listSiteFiles(site.root)) {
-      const ext = rel.includes('.') && !rel.endsWith('.') ? rel.slice(rel.lastIndexOf('.') + 1).toLowerCase() : '';
-      const slash = rel.lastIndexOf('/');
-      const named = slash > rel.lastIndexOf('.') ? '' : ext; // a dot in a folder name is no extension
-      const want = Object.hasOwn(TABLE, named) ? TABLE[named] : 'application/octet-stream';
       const r = await request(srv, `/${rel}`);
-      assert.equal(r.headers['content-type'], want, rel);
+      assert.equal(r.headers['content-type'], wantedType(rel), rel);
+    }
+  });
+
+  test('on this checkout: the Content-Type of every file listSiteFiles(REPO_ROOT) returns follows the table by its extension', async () => {
+    // The synthetic site above proves the rule; this one proves that the files the app really ships (the woff2 fonts, the png and
+    // svg images, the ico, the md pages, the json manifest, LICENSE files with no extension) get the type the table gives them.
+    const real = await startServer({ dev: false });
+    try {
+      const list = listSiteFiles(REPO_ROOT);
+      assert.ok(list.length >= 50, `only ${list.length} files in the allowlist of this checkout`);
+      const seen = new Set();
+      for (const rel of list) {
+        const r = await request(real, `/${rel}`);
+        assert.equal(r.status, 200, rel);
+        assert.equal(r.headers['content-type'], wantedType(rel), rel);
+        assert.equal(r.headers['x-content-type-options'], 'nosniff', rel);
+        seen.add(r.headers['content-type']);
+      }
+      for (const type of [TABLE.html, TABLE.js, TABLE.css, TABLE.md, TABLE.json, TABLE.woff2, TABLE.png, TABLE.svg, TABLE.ico, 'application/octet-stream']) {
+        assert.ok(seen.has(type), `no file of this checkout has the type ${type}: the case no longer covers it`);
+      }
+    } finally {
+      await real.stop();
     }
   });
 });
