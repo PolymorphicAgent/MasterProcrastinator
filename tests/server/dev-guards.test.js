@@ -7,6 +7,9 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { REPO_ROOT, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
 
+/** Every wait for a child mp-server in this file is at least 30 s (another suite on this machine can stall a start for seconds). */
+const run = (options) => runServer({ timeout: 30_000, ...options });
+
 const LIVE_1_0 = '8a5ced6cd1fb22e17640323fd145ccae3582c13b';
 
 /** The bytes of a file in a commit, with no line-ending conversion. */
@@ -25,7 +28,7 @@ function tagExists(tag) {
 
 describe('--dev refuses to start on a non-loopback address', () => {
   test('HOST=0.0.0.0 exits non-zero with a clear message', async () => {
-    const r = await runServer({ args: ['--dev', '--port', '0'], env: { HOST: '0.0.0.0' } });
+    const r = await run({ args: ['--dev', '--port', '0'], env: { HOST: '0.0.0.0' } });
     assert.notEqual(r.code, 0);
     assert.match(r.stderr, /--dev refuses to bind to HOST="0\.0\.0\.0"/);
     assert.match(r.stderr, /loopback/);
@@ -34,7 +37,7 @@ describe('--dev refuses to start on a non-loopback address', () => {
 
   test('--host with a public or LAN address is refused the same way', async () => {
     for (const host of ['0.0.0.0', '::', '192.168.1.20', 'example.com', '10.0.0.1']) {
-      const r = await runServer({ args: ['--dev', '--port', '0', '--host', host] });
+      const r = await run({ args: ['--dev', '--port', '0', '--host', host] });
       assert.notEqual(r.code, 0, host);
       assert.match(r.stderr, /loopback/, host);
     }
@@ -55,7 +58,7 @@ describe('--dev refuses to start on a non-loopback address', () => {
 describe('start-up errors', () => {
   test('unknown flag, bad port and a missing --root exit non-zero', async () => {
     for (const args of [['--nope'], ['--port', 'abc'], ['--port', '70000'], ['--port'], ['--root', path.join(REPO_ROOT, 'no-such-folder')]]) {
-      const r = await runServer({ args: ['--dev', ...args] });
+      const r = await run({ args: ['--dev', ...args] });
       assert.notEqual(r.code, 0, args.join(' '));
       assert.match(r.stderr, /mp-server:/);
     }
@@ -133,6 +136,30 @@ describe('the Host check (DNS rebinding)', () => {
     assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0', `Host: 127.0.0.1:${srv.port}`))).status, 200);
     assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0'))).status, 403);
     assert.equal((await rawRequest(srv, lines('GET /index.html HTTP/1.0', 'Host: evil.example'))).status, 403);
+  });
+
+  test('the 403 has the security headers and Cache-Control, and never X-MP-Root (an answer before the check says nothing about the checkout)', async () => {
+    const lines = (...l) => l.join('\r\n') + '\r\n\r\n';
+    const cases = {
+      foreign: lines('GET /index.html HTTP/1.1', 'Host: evil.example', 'Connection: close'),
+      empty: lines('GET /index.html HTTP/1.1', 'Host:', 'Connection: close'),
+      'absent (HTTP/1.0)': lines('GET /index.html HTTP/1.0'),
+      duplicated: lines('GET /index.html HTTP/1.1', 'Host: evil.example', `Host: 127.0.0.1:${srv.port}`, 'Connection: close'),
+      'foreign, HEAD': lines('HEAD /index.html HTTP/1.1', 'Host: evil.example', 'Connection: close'),
+    };
+    for (const [name, payload] of Object.entries(cases)) {
+      const r = await rawRequest(srv, payload);
+      assert.equal(r.status, 403, name);
+      const head = r.raw.slice(0, r.raw.indexOf('\r\n\r\n')).toLowerCase();
+      assert.doesNotMatch(head, /^x-mp-root:/m, `${name}: no X-MP-Root`);
+      assert.match(head, /^x-content-type-options: nosniff\r?$/m, name);
+      assert.match(head, /^cache-control: no-cache\r?$/m, name);
+      assert.match(head, /^referrer-policy: no-referrer\r?$/m, name);
+    }
+    // a request that passes the check still has it
+    const ok = await request(srv, '/index.html');
+    assert.equal(ok.status, 200);
+    assert.ok(ok.headers['x-mp-root'], 'a normal dev response carries X-MP-Root');
   });
 
   test('a trailing-dot Host is refused (localhost. is a different name for the check)', async () => {

@@ -1,7 +1,16 @@
 // The request handler and server factory behind server/mp-server.mjs (dev grade, v1.1.0).
 // Node only, no dependencies. Nothing deploys this before CP-1 (v1.1.6).
 //
+// Node's own answers come first. A request that never reaches handle() (a header block over 16 KB: 431, a malformed request
+// line: 400, a stall in the headers: 408) ends in the 'clientError' event, answered by client-errors.mjs with the base header
+// set. Node's own 400 for an HTTP/1.1 request without Host is off (requireHostHeader: false): step 0 gives it.
+//
+// The rule for X-MP-Root (dev): an answer given before the Host check has passed never carries it (step 0, step 1 and the
+// clientError answers), so a page that reached the server under a foreign name learns nothing about this checkout.
+//
 // Request order (v1.1.5, brief item 3). Later parts of v1.1.5 slot into the numbered places; do not reorder:
+//   0. Before anything can answer: a request whose path is under /api/ is marked, so that every answer to it (refusals
+//      included) is no-store; then an HTTP/1.1 request without a Host header is 400 (Connection: close).
 //   1. --dev only: the Host check (403).
 //   2. Split the query at the first literal "?" and decode the path into clean segments (400 if it can't be decoded,
 //      404 for the segment refusals of paths.mjs).
@@ -29,6 +38,7 @@ import { isAllowed } from './allowlist.mjs';
 import { isLoopbackHost, hostHeaderAllowed } from './devguard.mjs';
 import { createFaultState, handleFault } from './fault.mjs';
 import { CACHE_API, CACHE_DEFAULT, cspHeaders, parseCspMode, securityHeaders } from './headers.mjs';
+import { handleClientError } from './client-errors.mjs';
 import { errorLabel, isClientGone } from './log.mjs';
 import { readState } from './modules.mjs';
 import { createRefStore } from './gitref.mjs';
@@ -43,6 +53,28 @@ export const TIMEOUTS = Object.freeze({ requestTimeout: 15_000, headersTimeout: 
 
 // Windows and macOS file systems ignore case: a file named SW.js is the sw.js of the root there.
 const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+
+/**
+ * Is this raw request target under /api/? The first non-empty segment of its path (a "." segment is dropped too, as in
+ * parsePath), percent-decoded as far as it will go, is exactly "api" (case-sensitive, as the routing is). Lenient on purpose:
+ * this runs before any refusal, so a path that parsePath will reject (a NUL byte, a bad escape, a dotfile) is still marked.
+ */
+export function isApiTarget(rawTarget) {
+  const { rawPath } = splitTarget(rawTarget);
+  // Every run of valid escapes is decoded alone, so one bad "%zz" leaves the rest of the path readable.
+  const decoded = rawPath.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+  for (const segment of decoded.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    return segment === 'api';
+  }
+  return false;
+}
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
 export function encodeHeaderValue(value) {
@@ -83,24 +115,43 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   // Every response under /api/ that the server itself sends carries CACHE_API (brief item 10).
   const apiResponses = new WeakSet();
 
-  const server = http.createServer({ ...TIMEOUTS }, (req, res) => {
+  // requireHostHeader is off: Node's own 400 for an HTTP/1.1 request without Host would carry no headers (step 0 answers it).
+  const server = http.createServer({ ...TIMEOUTS, requireHostHeader: false }, (req, res) => {
     handle(req, res).catch((err) => {
-      if (!isClientGone(err, res)) console.error(`mp-server: unexpected error (${errorLabel(err)})`);
-      if (!res.headersSent) respond(res, 500, {}, 'Internal server error\n', req.method === 'HEAD');
-      else res.destroy();
+      // This callback must not throw: an exception here would be an unhandled rejection, which stops Node 24.
+      try {
+        if (!isClientGone(err, res)) console.error(`mp-server: unexpected error (${errorLabel(err)})`);
+        if (!res.headersSent) respond(res, 500, {}, 'Internal server error\n', req.method === 'HEAD');
+        else res.destroy();
+      } catch {
+        try {
+          res.destroy();
+        } catch {
+          // nothing more can be done for this socket
+        }
+      }
     });
   });
+  server.on('clientError', (err, socket) => handleClientError(err, socket, publicHeaders));
 
-  const baseHeaders = () => {
-    const h = { ...securityHeaders({ production: !dev }), 'Cache-Control': CACHE_DEFAULT };
+  /** The headers of every answer: the security headers and CACHE_DEFAULT. No X-MP-Root: see the rule in the header comment. */
+  function publicHeaders() {
+    return { ...securityHeaders({ production: !dev }), 'Cache-Control': CACHE_DEFAULT };
+  }
+
+  /** publicHeaders and, in dev, X-MP-Root: for answers given after the Host check has passed. */
+  function baseHeaders() {
+    const h = publicHeaders();
     if (dev) h['X-MP-Root'] = encodeHeaderValue(rootDisplay);
     return h;
-  };
+  }
 
-  function respond(res, status, headers, body, headOnly) {
+  /** `early`: an answer given before the Host check has passed, so without X-MP-Root. */
+  function respond(res, status, headers, body, headOnly, { early = false } = {}) {
     const payload = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
-    res.writeHead(status, {
-      ...baseHeaders(),
+    // The standard reason phrase, always: a handler (or a module) may have left an invalid or odd res.statusMessage.
+    res.writeHead(status, http.STATUS_CODES[status], {
+      ...(early ? publicHeaders() : baseHeaders()),
       ...(apiResponses.has(res) ? { 'Cache-Control': CACHE_API } : {}),
       'Content-Type': 'text/plain; charset=utf-8',
       ...headers,
@@ -127,9 +178,19 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
   }
 
   async function handle(req, res) {
-    // 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered.
+    // 0. Before anything can answer. A request whose path is under /api/ is marked first (from the raw target, so that a refusal
+    // of step 2 or the Host check's 403 is no-store as well); then an HTTP/1.1 request with no Host header at all is 400 (what
+    // Node's own check, turned off in createServer, would say), in both modes and before the dev Host check.
+    if (isApiTarget(req.url)) apiResponses.add(res);
+    if (req.httpVersionMajor === 1 && req.httpVersionMinor === 1 && req.headers.host === undefined) {
+      return respond(res, 400, { Connection: 'close' }, '', false, { early: true });
+    }
+
+    // 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered. The refusal is
+    // an early answer: no X-MP-Root (see the rule in the header comment).
     if (dev && !hostHeaderAllowed(req.rawHeaders, server.address()?.port)) {
-      return text(res, req, 403, 'Forbidden: the Host header must be localhost, 127.0.0.1 or [::1] with this server\'s port (--dev)');
+      const message = "Forbidden: the Host header must be localhost, 127.0.0.1 or [::1] with this server's port (--dev)\n";
+      return respond(res, 403, {}, message, req.method === 'HEAD', { early: true });
     }
 
     // 2. The query string is split off once, at the first literal "?" of the raw target, before any decoding.
@@ -137,9 +198,6 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     const parsed = parsePath(rawPath);
     if (!parsed.ok) return parsed.status === 400 ? text(res, req, 400, 'Bad request') : notFound(res, req);
     const { segments, trailingSlash } = parsed;
-
-    // Everything the server itself sends under /api/ is no-store (the module's own writeHead may still override it).
-    if (segments[0] === 'api') apiResponses.add(res);
 
     // 3. /__dev/fault (dev only): exactly /__dev/fault, whatever the method (the route answers POST, and says 405 itself for
     // the rest). The /__dev/ prefix keeps its case-insensitive match; the name does not. In production this is no route.
@@ -271,8 +329,9 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     } catch (err) {
       if (!isClientGone(err, res)) console.error(`mp-server: reminders handler failed (${errorLabel(err, 'Error')})`);
       if (res.headersSent) return res.destroy();
-      // Whatever the module set before it failed must not leak into the 500 (its Content-Length, its cookies).
+      // Whatever the module set before it failed must not leak into the 500 (its Content-Length, its cookies, a reason phrase).
       for (const name of res.getHeaderNames()) res.removeHeader(name);
+      res.statusMessage = undefined;
       respond(res, 500, {}, 'Internal server error\n', req.method === 'HEAD');
     }
   }

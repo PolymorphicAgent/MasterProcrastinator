@@ -12,13 +12,22 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { copyServer, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
+import { createMpServer } from '../../server/lib/create-server.mjs';
+import { REPO_ROOT, copyServer, rawRequest, request, runServer, startServer } from '../helpers/mpserver.js';
 
 const REMINDERS_SRC = `
 import fs from 'node:fs';
 const note = (env, what) => { if (env.FAKE_MARK) fs.appendFileSync(env.FAKE_MARK, what + '\\n'); };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 if (process.env.FAKE_MODE === 'throw-import') throw new Error('import failed for /secret/path');
+// An import that never settles: a top-level await on nothing, and the same with a timer of the module's own (which alone would
+// keep the process alive). "slow-import" settles after 5.6 s, past the 5 s deadline, and says so in the notes.
+if (process.env.FAKE_MODE === 'hang-import') await new Promise(() => {});
+if (process.env.FAKE_MODE === 'hang-import-timer') await new Promise(() => { setInterval(() => {}, 1000); });
+if (process.env.FAKE_MODE === 'slow-import') {
+  await delay(5600);
+  if (process.env.FAKE_MARK) fs.appendFileSync(process.env.FAKE_MARK, 'imported\\n');
+}
 
 export const mountReminders = process.env.FAKE_MODE === 'no-export' ? undefined : async function mountReminders(env) {
   const mode = env.FAKE_MODE ?? 'on';
@@ -35,6 +44,8 @@ export const mountReminders = process.env.FAKE_MODE === 'no-export' ? undefined 
       res.setHeader('Set-Cookie', 'a=b');
       throw new Error('exploded at ' + url);
     }
+    if (rest.startsWith('/status-bad')) { res.statusMessage = 'bad\\nreason'; throw new Error('bad reason at ' + url); }
+    if (rest.startsWith('/status-teapot')) { res.statusMessage = 'Teapot'; throw new Error('teapot at ' + url); }
     if (rest.startsWith('/reject')) { await delay(10); throw new Error('rejected at ' + url); }
     if (rest.startsWith('/late')) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.write('partial'); await delay(20); throw new Error('late at ' + url); }
     if (rest.startsWith('/slow')) { await delay(300); res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('slow done'); }
@@ -70,7 +81,7 @@ export const mountReminders = process.env.FAKE_MODE === 'no-export' ? undefined 
       return v === 'undefined' ? undefined : v;
     }, handler, close };
   }
-  const state = { on: 'on', off: 'off', 'weird-state': 'running', 'no-state': undefined }[mode];
+  const state = { on: 'on', off: 'off', 'weird-state': 'running', 'no-state': undefined, 'slow-import': 'on' }[mode];
   return { state, handler, close };
 };
 `;
@@ -85,6 +96,9 @@ export async function runNewKey(label, { env, stdout, stderr, args }) {
   return 0;
 }
 `;
+
+/** Every wait for a child mp-server in this file is at least 30 s (another suite on this machine can stall a start for seconds). */
+const run = (options) => runServer({ timeout: 30_000, ...options });
 
 let base;
 let script;
@@ -176,6 +190,31 @@ describe('/api/health', () => {
         assert.equal((await request(srv, '/api%2Fhealth')).text, '{"ok":true,"reminders":"off"}', 'decoded before the segments are made, as every path');
       });
 
+      test('every refusal under /api/ is no-store too, whichever step answers it; paths that are not under /api/ keep no-cache', async () => {
+        for (const p of ['/api/x%00', '/api/%zz', '/api/.hidden', '/api/reminders/../x', '//api/x', '/./api/x', '/%61pi/x', '/api%2Fx%00', '/api/a%5cb']) {
+          const r = await request(srv, p);
+          assert.ok([400, 404].includes(r.status), `${p} -> ${r.status}`);
+          assert.equal(r.headers['cache-control'], 'no-store', p);
+        }
+        for (const p of ['/API/x', '/apix', '/x/api/y', '/api.js']) {
+          const r = await request(srv, p);
+          assert.equal(r.status, 404, p);
+          assert.equal(r.headers['cache-control'], 'no-cache', p);
+        }
+      });
+
+      if (dev) {
+        test("the Host check's 403 on an /api/ path is no-store (and has no X-MP-Root), on another path no-cache", async () => {
+          const api = await request(srv, '/api/health', { headers: { Host: 'evil.example' } });
+          assert.equal(api.status, 403);
+          assert.equal(api.headers['cache-control'], 'no-store');
+          assert.equal(api.headers['x-mp-root'], undefined);
+          const other = await request(srv, '/index.html', { headers: { Host: 'evil.example' } });
+          assert.equal(other.status, 403);
+          assert.equal(other.headers['cache-control'], 'no-cache');
+        });
+      }
+
       test('a /api/reminders route is 404 for every method without a module, with no-store', async () => {
         for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
           for (const p of ['/api/reminders', '/api/reminders/', '/api/reminders/abc?x=1']) {
@@ -218,6 +257,12 @@ describe('the module, in each state', () => {
           const r = await request(srv, '/api/reminders/echo', { method: 'POST', body: 'x' });
           assert.equal(r.status, expected === 'on' ? 200 : 404);
           if (expected !== 'on') assert.deepEqual(srv.notes?.().filter((l) => l.startsWith('handler')) ?? [], [], 'the handler was never called');
+          // a result rejected for its shape is closed when it has a close() (once, at once, before the server listens); with none,
+          // nothing at all is called
+          if (mode?.startsWith('bad-shape')) {
+            const wantClose = mode === 'bad-shape-no-handler';
+            assert.deepEqual(srv.notes(), wantClose ? [`mount:${mode}`, 'close'] : [`mount:${mode}`], `${mode}: what was called`);
+          }
           // the line, if any: generic, a code or a name, never a message or a path
           const line = srv.stderr();
           if (mode === 'throw-import') assert.equal(line, 'mp-server: reminders module failed to load (Error)\n');
@@ -372,7 +417,97 @@ describe('a handler that fails', () => {
   });
 });
 
-describe('a module whose mount never settles, or settles late (mountReminders gets 5 s)', () => {
+describe('a handler that leaves a reason phrase and then fails: the 500 has the standard phrase (R3)', () => {
+  for (const dev of [false, true]) {
+    for (const [name, p, line] of [
+      ['an invalid one (a newline)', '/api/reminders/status-bad/x', 'bad'],
+      ['a valid but odd one', '/api/reminders/status-teapot/x', 'Teapot'],
+    ]) {
+      test(`${dev ? 'dev' : 'production'}: ${name}: 500 Internal Server Error, the server keeps serving, exactly one handler line`, async () => {
+        const srv = await start('on', { dev });
+        try {
+          const r = await rawRequest(srv, `GET ${p} HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nConnection: close\r\n\r\n`);
+          assert.match(r.raw, /^HTTP\/1\.1 500 Internal Server Error\r\n/, `the status line for ${line}`);
+          assert.match(r.raw, /\r\n\r\nInternal server error\n$/);
+          assert.equal((await request(srv, '/index.html')).status, 200, 'the server still serves');
+          assert.equal(srv.child.exitCode, null);
+          assert.equal(srv.stderr(), 'mp-server: reminders handler failed (Error)\n');
+        } finally {
+          await srv.stop();
+        }
+      });
+    }
+  }
+});
+
+describe("handle()'s own failure path cannot end as an unhandled rejection (R3)", () => {
+  test('a 500 that itself throws destroys the socket, prints one line and leaves no unhandled rejection', async () => {
+    const { server } = createMpServer({ root: REPO_ROOT, dev: false });
+    const lines = [];
+    const original = console.error;
+    console.error = (...args) => lines.push(args.join(' '));
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let destroyed = 0;
+      // handle() fails (the target can't be read), then the 500's own writeHead fails as well
+      const req = { method: 'GET', httpVersionMajor: 1, httpVersionMinor: 1, headers: { host: 'x' }, rawHeaders: ['Host', 'x'], get url() { throw new Error('exploded at /secret/path'); } };
+      const res = {
+        headersSent: false,
+        destroyed: false,
+        writeHead() { throw new Error('writeHead failed'); },
+        end() {},
+        destroy() { destroyed++; this.destroyed = true; },
+      };
+      server.emit('request', req, res);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(destroyed, 1, 'the socket was destroyed');
+      assert.deepEqual(lines, ['mp-server: unexpected error (Error)'], 'one line, no message');
+      assert.deepEqual(unhandled, [], 'no unhandled rejection');
+    } finally {
+      console.error = original;
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
+describe('a module whose import or mount never settles, or settles late (one 5 s deadline for both)', () => {
+  test('an import that never settles, with or without a timer of its own: the server listens anyway, misconfigured, one ETIMEDOUT line, and keeps running', async () => {
+    const modes = ['hang-import', 'hang-import-timer'];
+    const servers = await Promise.all(modes.map((m) => start(m)));
+    try {
+      await new Promise((r) => setTimeout(r, 500));
+      for (const [i, srv] of servers.entries()) {
+        assert.equal(srv.child.exitCode, null, `${modes[i]}: still running after the deadline`);
+        assert.equal(await health(srv), stateBody('misconfigured'), modes[i]);
+        assert.equal((await request(srv, '/')).status, 200, modes[i]);
+        assert.equal((await request(srv, '/api/reminders/x')).status, 404, modes[i]);
+        assert.equal(srv.stderr(), 'mp-server: reminders module failed to load (ETIMEDOUT)\n', modes[i]);
+        assert.deepEqual(srv.notes(), [], `${modes[i]}: mountReminders was never reached`);
+      }
+    } finally {
+      await Promise.all(servers.map((s) => s.stop()));
+    }
+  });
+
+  test('an import that settles after the deadline and exports a working mount: misconfigured, and its mountReminders is never called', async () => {
+    const srv = await start('slow-import');
+    try {
+      assert.equal(await health(srv), stateBody('misconfigured'));
+      for (let t = 0; t < 150 && !srv.notes().includes('imported'); t++) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(srv.notes().includes('imported'), 'the late import did settle');
+      await new Promise((r) => setTimeout(r, 300));
+      assert.deepEqual(srv.notes(), ['imported'], 'no mount: nothing was mounted, so nothing needs closing');
+      assert.equal(srv.child.exitCode, null);
+      assert.equal(await health(srv), stateBody('misconfigured'), 'the late module never turns on');
+      assert.equal((await request(srv, '/api/reminders/x')).status, 404);
+      assert.equal(srv.stderr(), 'mp-server: reminders module failed to load (ETIMEDOUT)\n');
+    } finally {
+      await srv.stop();
+    }
+  });
+
   test('never settles: the server listens anyway, health says misconfigured, the site serves', async () => {
     const srv = await start('never');
     try {
@@ -424,7 +559,7 @@ describe('--new-key', () => {
   test('without server/lib/keys.mjs: one stderr line and exit 2, whatever the arguments, and no server starts', async () => {
     const nokeys = copyServer(path.join(base, 'no-keys'));
     for (const args of [['--new-key', 'phone'], ['--new-key=phone'], ['--new-key', 'phone', '--days', '30', '--dev'], ['--new-key']]) {
-      const r = await runServer({ script: nokeys, args });
+      const r = await run({ script: nokeys, args });
       if (args.length === 1 && args[0] === '--new-key') {
         assert.equal(r.code, 2);
         assert.match(r.stderr, /^mp-server: --new-key needs a label\n/);
@@ -437,7 +572,7 @@ describe('--new-key', () => {
   });
 
   test('with keys.mjs: runNewKey gets the label, the environment, the streams and the arguments; exit code 0; no start line', async () => {
-    const r = await runServer({ script: keysScript, args: ['--new-key', 'phone'] });
+    const r = await run({ script: keysScript, args: ['--new-key', 'phone'] });
     assert.equal(r.code, 0);
     assert.equal(r.stderr, '');
     assert.deepEqual(lastJson(r.stdout), { label: 'phone', args: [], hasPath: true, mode: 'ok' });
@@ -445,7 +580,7 @@ describe('--new-key', () => {
   });
 
   test('--new-key=<label> and a label with spaces', async () => {
-    const r = await runServer({ script: keysScript, args: ['--new-key=my phone'] });
+    const r = await run({ script: keysScript, args: ['--new-key=my phone'] });
     assert.equal(r.code, 0);
     assert.deepEqual(lastJson(r.stdout), { label: 'my phone', args: [], hasPath: true, mode: 'ok' });
   });
@@ -453,7 +588,7 @@ describe('--new-key', () => {
   test('every argument after the label reaches the fake unparsed, server flags included', async () => {
     const extra = ['--days', '30', '--dev', '--port', 'abc', '--nope', '--new-key', 'x'];
     for (const argv of [['--new-key', 'phone', ...extra], ['--new-key=phone', ...extra]]) {
-      const r = await runServer({ script: keysScript, args: argv });
+      const r = await run({ script: keysScript, args: argv });
       assert.equal(r.code, 0, r.stderr);
       assert.deepEqual(lastJson(r.stdout).args, extra);
     }
@@ -461,7 +596,7 @@ describe('--new-key', () => {
 
   test('a missing label is a usage error (exit 2), also with the fake present, and the fake is not called', async () => {
     for (const args of [['--new-key'], ['--new-key='], ['--new-key', '']]) {
-      const r = await runServer({ script: keysScript, args });
+      const r = await run({ script: keysScript, args });
       assert.equal(r.code, 2, args.join(' '));
       assert.match(r.stderr, /^mp-server: --new-key needs a label\nusage: /);
       assert.equal(r.stdout, '');
@@ -469,24 +604,24 @@ describe('--new-key', () => {
   });
 
   test('--new-key is only the first argument', async () => {
-    const r = await runServer({ script: keysScript, args: ['--dev', '--new-key', 'phone'] });
+    const r = await run({ script: keysScript, args: ['--dev', '--new-key', 'phone'] });
     assert.equal(r.code, 2);
     assert.match(r.stderr, /^mp-server: --new-key must be the first argument\n/);
     assert.equal(r.stdout, '');
   });
 
   test("runNewKey's return value is the exit code: its own usage error 2 passes through with its own line; a non-number counts as 1", async () => {
-    const usage = await runServer({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: 'usage' } });
+    const usage = await run({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: 'usage' } });
     assert.equal(usage.code, 2);
     assert.equal(usage.stderr, 'keys: usage: --new-key <label> [--days N]\n', 'keys.mjs owns its usage errors; the server adds nothing');
     for (const mode of ['nothing', 'string']) {
-      const r = await runServer({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: mode } });
+      const r = await run({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: mode } });
       assert.equal(r.code, 1, mode);
     }
   });
 
   test('a throw prints one stderr line with the error name and exits 1, never the message', async () => {
-    const r = await runServer({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: 'throw' } });
+    const r = await run({ script: keysScript, args: ['--new-key', 'phone'], env: { FAKE_KEYS: 'throw' } });
     assert.equal(r.code, 1);
     assert.equal(r.stderr, 'mp-server: --new-key failed (Error)\n');
     assert.doesNotMatch(r.stderr, /secret/);
