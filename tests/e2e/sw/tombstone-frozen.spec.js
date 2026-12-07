@@ -7,11 +7,21 @@
 // where a tab behind another is 'hidden' and 'frozen' really freezes. The case fails loudly if a page that should be hidden is
 // not: it reads, from the page's own record, that it was 'hidden' while frozen. Chromium only (CDP); skipped elsewhere.
 //
-// The server is the swServer fixture (its own mp-server --dev); the guard is fed by hand from the raw pages.
+// The server is the swServer fixture (its own mp-server --dev); the guard is fed by hand from the raw pages (and from the service
+// workers of their context: raw-guard.spec.js shows that this feed sees what it should).
+//
+// Time. Every check hangs on an event, never on how long a message took to arrive (a loaded machine delays any of them): the clock
+// starts at `updateAt`, taken just before the update that installs the tombstone, so the activation, and with it the mark
+// (activation + WAIT_MS), can't come earlier. "At once" is: the hidden page's message came less than WAIT_MS after updateAt (a message
+// sent at the mark comes at least WAIT_MS after it). "At the mark" is: the visible page's new document was loaded at least WAIT_MS
+// after updateAt (it can't fail while the tombstone waits, however slow the machine). A page's evidence is read in one evaluate that
+// sees its message, and the harness page keeps each load's record in sessionStorage, so a read that a stall delayed past the
+// navigation still finds what the page saw before it.
 
 import { expect, test } from '../../helpers/swserver.js';
 import { createGuard, guard } from '../../helpers/guard.js';
 import { launchRawChrome } from '../../helpers/rawchrome.js';
+import { TOMBSTONE_JS } from '../../../server/lib/tombstone.mjs';
 
 test.use({ serviceWorkers: 'allow' });
 // The pages of this test are raw ones that the hook can't see; they feed a createGuard() instance by hand (below). guard() is here for
@@ -20,18 +30,64 @@ guard();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The tombstone's wait, read from its source (`var WAIT_MS = 10000;`) so that this test follows it.
+const WAIT_MS = Number(/var WAIT_MS = (\d+);/.exec(TOMBSTONE_JS)?.[1]);
+const POLL_MS = 30_000; // far above the mark: a poll that is slow to see a message still sees it
+const HOLD_MS = 2_500; // how long after G's navigation has been seen H is checked again
+
+/**
+ * One read of a page's evidence, in one evaluate: the first mp-retire its load `loadId` saw (null: none yet; once the page has been
+ * navigated this comes from the harness page's sessionStorage record), the page's visibility now, and its current loadId.
+ */
+const evidence = (page, loadId) => page.evaluate(`(() => {
+  const r = window.__sw;
+  const rec = r.recordOf(${JSON.stringify(loadId)});
+  return { retire: (rec && rec.retires[0]) || null, visibility: document.visibilityState, loadId: r.loadId };
+})()`);
+
+/** The read of `until` for "this load of the page has received mp-retire": its evidence, or null. */
+const retired = (loadId) => async (page) => {
+  const seen = await evidence(page, loadId);
+  return seen.retire ? seen : null;
+};
+
+/** Poll until `read(page)` returns something other than null; a read that throws (mid-navigation) is tried again. */
+async function until(page, label, read) {
+  const end = Date.now() + POLL_MS;
+  let last = null;
+  for (;;) {
+    try {
+      const got = await read(page);
+      if (got !== null) return got;
+      last = 'nothing yet';
+    } catch (err) {
+      last = err.message;
+    }
+    if (Date.now() > end) throw new Error(`${label} did not happen in ${POLL_MS / 1000} s (last read: ${last})`);
+    await sleep(100);
+  }
+}
+
 test.describe('the tombstone and pages that are not in front', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', "Page.setWebLifecycleState is Chromium's DevTools protocol: no other engine can freeze a page this way (listed under \"Untestable here\")");
 
   test('a frozen page is not navigated and gets mp-retire when it resumes; a hidden page is messaged at once and not navigated; a visible page that does not answer is navigated', { tag: ['@timing', '@smoke'] }, async ({ swServer }) => {
     test.setTimeout(150_000);
     const g = createGuard({ origin: swServer.url });
+    // A stall anywhere fails the test at 120 s and says where it was (the test's own timeout at 150 s would say nothing).
+    let stage = 'launching Chromium';
+    let watchdog;
+    const stalled = new Promise((resolve, reject) => {
+      watchdog = setTimeout(() => reject(new Error(`the test stalled at: ${stage}`)), 120_000);
+    });
     const raw = await launchRawChrome();
-    try {
+    const run = async () => {
       const ctx = await raw.newContext();
+      await ctx.watchWorkers(g);
       const open = (query) => ctx.newPage(`${swServer.url}/tests/harness/sw-page.html?${query}`, { guard: g });
 
       // F registers the dummy worker and reloads: controlled. (Tabs: F in front.)
+      stage = 'opening the three pages';
       await swServer.fault('dummy-sw', true);
       const F = await open('id=F');
       expect(await F.evaluate('window.__sw.register("/sw.js")')).toBe(true);
@@ -48,38 +104,40 @@ test.describe('the tombstone and pages that are not in front', () => {
       const loadIds = { F: await F.evaluate('window.__sw.loadId'), H: await H.evaluate('window.__sw.loadId'), G: await G.evaluate('window.__sw.loadId') };
       await F.evaluate('window.__sw.makeCaches(["mp-frozen-one", "mp-frozen-two"])');
 
+      stage = 'freezing F';
       // F is frozen (a frozen page can't answer evaluate: nothing is asked of it until it resumes)
       await F.freeze();
       await sleep(300);
 
       // The update installs the tombstone.
+      stage = 'waiting for the messages of the update';
+      expect(Number.isFinite(WAIT_MS), "WAIT_MS was read from the tombstone's source").toBe(true);
       await swServer.fault('dummy-sw', false);
+      const updateAt = Date.now();
       expect(await G.evaluate('window.__sw.update()')).toBe(true);
-      await expect.poll(() => H.evaluate('window.__sw.retires.length'), { timeout: 15_000, message: 'the hidden page H is messaged without waiting' }).toBe(1);
-      await expect.poll(() => G.evaluate('window.__sw.retires.length'), { timeout: 15_000 }).toBe(1);
-      const t0 = await H.evaluate('window.__sw.retires[0].at');
-      const retireOfH = await H.evaluate('window.__sw.retires[0]');
-      const retireOfG = await G.evaluate('window.__sw.retires[0]');
-      expect(retireOfH.visibility, 'H was hidden when the message reached it').toBe('hidden');
-      expect(retireOfG.visibility).toBe('visible');
-      expect(Math.abs(retireOfH.at - retireOfG.at), 'the hidden page got the message with the visible one (one activation), not at the 10 s mark').toBeLessThan(3_000);
+      const [seenH, seenG] = await Promise.all([
+        until(H, 'the hidden page H was messaged without waiting', retired(loadIds.H)),
+        until(G, 'the visible page G was messaged', retired(loadIds.G)),
+      ]);
+      expect(seenH.retire.visibility, 'H was hidden when the message reached it').toBe('hidden');
+      expect(seenG.retire.visibility, 'G was visible when the message reached it').toBe('visible');
+      expect(seenH.retire.at - updateAt, `H was messaged at once (with the visible page, one activation), not at the ${WAIT_MS} ms mark`).toBeLessThan(WAIT_MS);
 
       // After the mark: G (visible, never answered) is navigated; H (hidden) and F (frozen) are not
-      await expect.poll(async () => {
-        try {
-          return await G.evaluate('window.__sw.loadId');
-        } catch {
-          return null; // mid-navigation
-        }
-      }, { timeout: Math.max(3_000, 17_000 - (Date.now() - t0)), intervals: [100], message: 'G, visible and silent, is navigated' }).not.toBe(loadIds.G);
-      expect(Date.now() - t0, 'G was navigated at the 10 s mark, not earlier').toBeGreaterThanOrEqual(9_000);
-      await sleep(Math.max(0, 12_500 - (Date.now() - t0)));
+      stage = 'waiting for the mark (G is navigated)';
+      const navigated = await until(G, 'G, visible and silent, was navigated', async (p) => {
+        const r = await p.evaluate('({ loadId: window.__sw.loadId, loadAt: window.__sw.events[0].at })');
+        return r.loadId === loadIds.G ? null : r;
+      });
+      expect(navigated.loadAt - updateAt, `G's new document was loaded ${navigated.loadAt - updateAt} ms after the update: at the ${WAIT_MS} ms mark, not earlier`).toBeGreaterThanOrEqual(WAIT_MS);
+      await sleep(HOLD_MS);
       expect(await H.evaluate('window.__sw.loadId'), 'H, hidden, is not navigated').toBe(loadIds.H);
       expect(await H.evaluate('window.__sw.retires.length')).toBe(1);
 
+      stage = 'resuming F';
       // F resumes after the mark: it receives mp-retire now, was 'hidden' while frozen, and is still the same document
       const resumedAt = Date.now();
-      expect(resumedAt - t0, 'F resumes after the 10 s mark').toBeGreaterThan(10_000);
+      expect(resumedAt - updateAt, 'F resumes after the mark').toBeGreaterThanOrEqual(WAIT_MS);
       await F.resume();
       await expect.poll(() => F.evaluate('window.__sw.retires.length'), { timeout: 10_000, message: 'F receives mp-retire once resumed' }).toBe(1);
       const record = await F.evaluate('({ loadId: window.__sw.loadId, retires: window.__sw.retires, events: window.__sw.events })');
@@ -97,8 +155,13 @@ test.describe('the tombstone and pages that are not in front', () => {
       // The caches are gone and the registration is removed, from the page that was frozen too
       expect(await F.evaluate('window.__sw.cacheNames()')).toEqual([]);
       expect(await F.evaluate('window.__sw.registrations()')).toBe(0);
+      stage = 'closing';
       g.assertClean();
+    };
+    try {
+      await Promise.race([run(), stalled]);
     } finally {
+      clearTimeout(watchdog);
       await raw.close();
     }
   });

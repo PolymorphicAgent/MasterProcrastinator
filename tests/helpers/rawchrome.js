@@ -30,6 +30,15 @@ import { VIOLATION_REPORTER_SOURCE } from './guard.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** `promise`, or an error that names what stalled when it has not settled in `ms` (a stall then fails at once, not at the test's own timeout). */
+export function within(ms, label, promise) {
+  let timer;
+  const stalled = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not finish in ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([promise, stalled]).finally(() => clearTimeout(timer));
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer();
@@ -161,9 +170,9 @@ export async function launchRawChrome({ channel = 'chromium' } = {}) {
   for (let attempt = 0; !browser; attempt++) {
     port = await freePort();
     try {
-      browser = await chromium.launch({ channel, args: [`--remote-debugging-port=${port}`] });
+      browser = await chromium.launch({ channel, args: [`--remote-debugging-port=${port}`], timeout: 30_000 });
     } catch (err) {
-      if (attempt >= 2) throw err; // the port was taken between the check and the launch: try another
+      if (attempt >= 2 || /Timeout \d+ms exceeded/.test(String(err.message))) throw err; // else the port was taken between the check and the launch: try another
     }
   }
   let browserWsUrl;
@@ -235,7 +244,7 @@ export async function launchRawChrome({ channel = 'chromium' } = {}) {
       try {
         conn.close();
       } finally {
-        await browser.close();
+        await within(20_000, 'closing Chromium', browser.close()); // Playwright kills a browser that outlives the worker
       }
     },
   };

@@ -29,11 +29,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { allowOriginForTest } from './guard.js';
 import { REPO_ROOT, SERVER_SCRIPT, startServer } from './mpserver.js';
+import { within } from './rawchrome.js';
 
 export { expect };
 
 const WIN = process.platform === 'win32';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const FAULT_TIMEOUT_MS = 10_000;
 
 function canonical(p) {
   let real = p;
@@ -101,12 +103,21 @@ export function createSwServer({ retryMs = 15_000 } = {}) {
     alive: () => current !== null && current.child.exitCode === null && current.child.signalCode === null,
 
     async fault(mode, on) {
-      const res = await fetch(`${api.url}/__dev/fault`, {
-        method: 'POST',
-        headers: { 'X-MP-Dev': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, on }),
-      });
-      await res.arrayBuffer();
+      // A stalled server fails here, with this message, and not at the test's own timeout. The one signal covers the body too.
+      const signal = AbortSignal.timeout(FAULT_TIMEOUT_MS);
+      let res;
+      try {
+        res = await fetch(`${api.url}/__dev/fault`, {
+          method: 'POST',
+          headers: { 'X-MP-Dev': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, on }),
+          signal,
+        });
+        await res.arrayBuffer();
+      } catch (err) {
+        if (signal.aborted) throw new Error(`/__dev/fault ${JSON.stringify({ mode, on })} got no answer in ${FAULT_TIMEOUT_MS / 1000} s`);
+        throw err;
+      }
       if (res.status !== 204) throw new Error(`/__dev/fault ${JSON.stringify({ mode, on })} answered ${res.status}, expected 204`);
     },
 
@@ -114,8 +125,11 @@ export function createSwServer({ retryMs = 15_000 } = {}) {
       const srv = current;
       current = null;
       if (!srv) return;
-      await srv.stop();
-      live.delete(srv.child);
+      try {
+        await within(15_000, 'stopping mp-server', srv.stop());
+      } finally {
+        live.delete(srv.child); // a server that would not stop is killed by the backstop when the worker exits
+      }
     },
 
     async restart({ dev = true, root, script = SERVER_SCRIPT } = {}) {

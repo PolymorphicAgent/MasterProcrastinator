@@ -10,6 +10,9 @@
 // Query options: ?answer=1 answers every mp-retire with mp-retire-handled (like the app that has booted will, v1.7.2);
 // ?dialog=1 opens a <dialog> with showModal() once the document is ready.
 // Helpers (async): register(url), update() (true, false, or 'rejected: <why>'), makeCaches(names), cacheNames(), registrations(), probe(url).
+// recordOf(loadId) (sync) is the {retires, events} of a document of this tab, the current one or an earlier one: every load
+// keeps its record in sessionStorage as it goes, so a test that was slow to ask can still read what a page saw before the
+// tombstone navigated it (the new document has a new window.__sw). null when that load left none.
 (function () {
   'use strict';
   var params = new URLSearchParams(location.search);
@@ -26,8 +29,29 @@
   };
   window.__sw = rec;
 
+  // The records of this tab's loads (the last few), by loadId. Storage that throws (blocked, full) just means no earlier records.
+  var STORE = 'mp.sw.records';
+  function save() {
+    try {
+      var all = JSON.parse(sessionStorage.getItem(STORE) || '{}');
+      all[rec.loadId] = { retires: rec.retires, events: rec.events };
+      var ids = Object.keys(all);
+      while (ids.length > 10) delete all[ids.shift()];
+      sessionStorage.setItem(STORE, JSON.stringify(all));
+    } catch (err) {}
+  }
+  rec.recordOf = function (loadId) {
+    if (loadId === rec.loadId) return { retires: rec.retires, events: rec.events };
+    try {
+      return JSON.parse(sessionStorage.getItem(STORE) || '{}')[loadId] || null;
+    } catch (err) {
+      return null;
+    }
+  };
+
   function note(type) {
     rec.events.push({ type: type, at: Date.now(), visibility: document.visibilityState });
+    save();
   }
   note('load');
   document.addEventListener('visibilitychange', function () { note('visibilitychange'); });
@@ -40,6 +64,7 @@
       var data = event.data;
       if (!data || data.type !== 'mp-retire') return;
       rec.retires.push({ at: Date.now(), visibility: document.visibilityState });
+      save();
       if (params.get('answer') === '1') {
         var target = event.source && event.source.postMessage ? event.source : sw.controller;
         if (target) {
