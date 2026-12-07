@@ -16,7 +16,13 @@
 //   g.assertClean();                                         // at the end, as the guard's afterEach does
 //   await raw.close();                                       // always, in a finally
 //
-// Every call has a timeout, and the browser is closed by Playwright if the worker dies.
+// The context's service workers can be watched too: `await ctx.watchWorkers(g)` feeds their console errors, exceptions and
+// requests to `g`, the way Playwright's guard feeds them for its own contexts.
+//
+//   await ctx.watchWorkers(g);                               // before the page that registers a worker
+//
+// Every call has a timeout (a stalled start fails at once and says which step stalled), and the browser is closed by Playwright
+// if the worker dies.
 
 import { chromium } from '@playwright/test';
 import net from 'node:net';
@@ -36,11 +42,15 @@ function freePort() {
 }
 
 /** A DevTools websocket with request/response matching and event listeners (flat sessions). */
-async function connect(url) {
+async function connect(url, openTimeoutMs = 10_000) {
   const ws = new WebSocket(url);
   await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', () => reject(new Error('DevTools connection failed')), { once: true });
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error(`DevTools connection did not open in ${openTimeoutMs / 1000} s`));
+    }, openTimeoutMs);
+    ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    ws.addEventListener('error', () => { clearTimeout(timer); reject(new Error('DevTools connection failed')); }, { once: true });
   });
   let nextId = 0;
   const pending = new Map();
@@ -157,18 +167,25 @@ export async function launchRawChrome({ channel = 'chromium' } = {}) {
     }
   }
   let browserWsUrl;
-  for (let i = 0; i < 100 && !browserWsUrl; i++) {
+  const portEnd = Date.now() + 20_000;
+  while (!browserWsUrl && Date.now() < portEnd) {
     try {
-      browserWsUrl = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl;
+      browserWsUrl = (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(3000) })).json()).webSocketDebuggerUrl;
     } catch {
-      await sleep(100);
+      await sleep(100); // not listening yet, or the answer stalled: try again until the deadline
     }
   }
   if (!browserWsUrl) {
     await browser.close();
-    throw new Error('the browser did not open its DevTools port');
+    throw new Error('the browser did not open its DevTools port in 20 s');
   }
-  const conn = await connect(browserWsUrl);
+  let conn;
+  try {
+    conn = await connect(browserWsUrl);
+  } catch (err) {
+    await browser.close();
+    throw err;
+  }
 
   return {
     browser,
@@ -177,6 +194,30 @@ export async function launchRawChrome({ channel = 'chromium' } = {}) {
     async newContext() {
       const { browserContextId } = await conn.send('Target.createBrowserContext', { disposeOnDetach: true });
       return {
+        /**
+         * Feed the context's service workers to a guard: their console errors, exceptions and requests. A worker starts paused
+         * (waitForDebuggerOnStart) and is let go once it is wired, so the error of its first evaluation is not missed. Call it
+         * before the page that registers the worker. Only this browser's service workers are attached (the filter), only those
+         * of this context are fed, and any other that appears is resumed untouched.
+         */
+        async watchWorkers(guard) {
+          conn.on((event) => {
+            if (event.method !== 'Target.attachedToTarget') return;
+            const { sessionId, targetInfo, waitingForDebugger } = event.params;
+            const resume = () => conn.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+            if (targetInfo.type !== 'service_worker' || targetInfo.browserContextId !== browserContextId) {
+              if (waitingForDebugger) resume();
+              return;
+            }
+            const worker = makePage(conn, sessionId, targetInfo.targetId);
+            attachGuard(worker, guard);
+            Promise.all([worker.send('Runtime.enable'), worker.send('Log.enable'), worker.send('Network.enable')]).then(
+              () => (waitingForDebugger ? resume() : undefined),
+              () => resume(), // the worker is gone already
+            );
+          });
+          await conn.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'service_worker', exclude: false }, { exclude: true }] });
+        },
         /** Open a page in a new tab in front; resolves when it has loaded. A new tab hides the one before it. `guard` is fed from the start. */
         async newPage(url, { guard } = {}) {
           const { targetId } = await conn.send('Target.createTarget', { url: 'about:blank', browserContextId });
