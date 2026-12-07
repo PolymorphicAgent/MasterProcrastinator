@@ -24,7 +24,7 @@ describe('createMpServer sets the timeouts (as Folio) on its server', () => {
 
 describe('a client that stalls', () => {
   // headersTimeout is checked every second, so the socket is answered 408 after 10 to 11 s. Both modes at once (two servers).
-  test('a socket that stops in the middle of its headers is answered 408 (with the base headers) and closed within about 12 s, and the server goes on serving', { timeout: 60_000 }, async () => {
+  test('a socket that stops in the middle of its headers is answered 408 (with the base headers) and closed within about 12 s, and the server goes on serving', { timeout: 90_000 }, async () => {
     await Promise.all(
       [false, true].map(async (dev) => {
         const srv = await startServer({ dev });

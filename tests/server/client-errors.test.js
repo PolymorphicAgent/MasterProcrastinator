@@ -72,6 +72,41 @@ for (const dev of [false, true]) {
       await stillServes();
     });
 
+    // Node checks Expect before Host once requireHostHeader is off, and answers a bare 417 (no headers, connection kept open) for
+    // any Expect but 100-continue unless the server listens for 'checkExpectation'.
+    test('an Expect header other than 100-continue: 400 without Host, 417 with the base headers with one, and the connection closes', async () => {
+      const noHost = await rawRequest(srv, lines('GET /index.html HTTP/1.1', 'Expect: foo'));
+      assert.equal(noHost.status, 400);
+      assertAnswer(noHost.raw, 400, { dev }, 'Expect: foo, no Host');
+      assert.equal(noHost.closed, true, 'no Host: the connection is closed');
+      const noHostApi = await rawRequest(srv, lines('GET /api/health HTTP/1.1', 'Expect: foo'));
+      assertAnswer(noHostApi.raw, 400, { dev, cache: 'no-store' }, 'Expect: foo, no Host, /api/');
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        const r = await rawRequest(srv, lines(`${method} /index.html HTTP/1.1`, `Host: ${host()}`, 'Expect: foo', 'Content-Length: 0'));
+        assert.equal(r.status, 417, method);
+        assertAnswer(r.raw, 417, { dev }, `Expect: foo, ${method}`);
+        assert.equal(r.closed, true, `${method}: the connection is closed`);
+      }
+      const api = await rawRequest(srv, lines('GET /api/health HTTP/1.1', `Host: ${host()}`, 'Expect: 200-ok'));
+      assertAnswer(api.raw, 417, { dev, cache: 'no-store' }, 'Expect: 200-ok, /api/');
+      await stillServes();
+    });
+
+    test('an Expect header with a foreign Host: 403 in dev (the Host check comes first, no X-MP-Root), 417 in production', async () => {
+      const r = await rawRequest(srv, lines('GET /index.html HTTP/1.1', 'Host: todo.example', 'Expect: foo', 'Connection: close'));
+      assert.equal(r.status, dev ? 403 : 417);
+      const head = r.raw.slice(0, r.raw.indexOf('\r\n\r\n')).toLowerCase();
+      assert.ok(head.includes('x-content-type-options: nosniff'), 'the base headers');
+      assert.ok(!head.includes('x-mp-root'), 'no X-MP-Root');
+      await stillServes();
+    });
+
+    test('Expect: 100-continue still reaches the handler: a 100 line, then the file', async () => {
+      const r = await rawRequest(srv, lines('GET /index.html HTTP/1.1', `Host: ${host()}`, 'Expect: 100-continue', 'Connection: close'));
+      assert.match(r.raw, /^HTTP\/1\.1 100 Continue\r\n/);
+      assert.match(r.raw, /\r\nHTTP\/1\.1 200 OK\r\n/);
+    });
+
     test('an empty Host header is a Host header: served in production, 403 in dev (the check, not step 0)', async () => {
       const r = await rawRequest(srv, lines('GET /index.html HTTP/1.1', 'Host:', 'Connection: close'));
       assert.equal(r.status, dev ? 403 : 200);

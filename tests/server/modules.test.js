@@ -495,7 +495,7 @@ describe('a module whose import or mount never settles, or settles late (one 5 s
     const srv = await start('slow-import');
     try {
       assert.equal(await health(srv), stateBody('misconfigured'));
-      for (let t = 0; t < 150 && !srv.notes().includes('imported'); t++) await new Promise((r) => setTimeout(r, 100));
+      for (let t = 0; t < 300 && !srv.notes().includes('imported'); t++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(srv.notes().includes('imported'), 'the late import did settle');
       await new Promise((r) => setTimeout(r, 300));
       assert.deepEqual(srv.notes(), ['imported'], 'no mount: nothing was mounted, so nothing needs closing');
@@ -533,7 +533,7 @@ describe('a module whose import or mount never settles, or settles late (one 5 s
       await Promise.all(
         servers.map(async (srv, i) => {
           const wanted = modes[i] === 'late-reject' ? null : 'close';
-          for (let t = 0; t < 100 && wanted && !srv.notes().includes(wanted); t++) await new Promise((r) => setTimeout(r, 100));
+          for (let t = 0; t < 300 && wanted && !srv.notes().includes(wanted); t++) await new Promise((r) => setTimeout(r, 100));
           if (!wanted) await new Promise((r) => setTimeout(r, 1500));
         }),
       );

@@ -3,7 +3,9 @@
 //
 // Node's own answers come first. A request that never reaches handle() (a header block over 16 KB: 431, a malformed request
 // line: 400, a stall in the headers: 408) ends in the 'clientError' event, answered by client-errors.mjs with the base header
-// set. Node's own 400 for an HTTP/1.1 request without Host is off (requireHostHeader: false): step 0 gives it.
+// set. Node's own 400 for an HTTP/1.1 request without Host is off (requireHostHeader: false): step 0 gives it. Node's own bare
+// 417 for an Expect header other than 100-continue (which Node checks before it looks for Host once that option is off) ends in
+// the 'checkExpectation' event: steps 0 and 1, then a 417 with the same headers and Connection: close.
 //
 // The rule for X-MP-Root (dev): an answer given before the Host check has passed never carries it (step 0, step 1 and the
 // clientError answers), so a page that reached the server under a foreign name learns nothing about this checkout.
@@ -133,6 +135,21 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     });
   });
   server.on('clientError', (err, socket) => handleClientError(err, socket, publicHeaders));
+  // An HTTP/1.1 request with an Expect header other than 100-continue never reaches handle(): Node answers a bare 417 (no
+  // headers, connection kept open) unless something listens here. With requireHostHeader off, Node checks Expect before Host,
+  // so this is also where a request with neither a Host nor an acceptable Expect gets its 400.
+  server.on('checkExpectation', (req, res) => {
+    try {
+      if (answeredEarly(req, res)) return;
+      respond(res, 417, { Connection: 'close' }, '', false, { early: true });
+    } catch {
+      try {
+        res.destroy();
+      } catch {
+        // nothing more can be done for this socket
+      }
+    }
+  });
 
   /** The headers of every answer: the security headers and CACHE_DEFAULT. No X-MP-Root: see the rule in the header comment. */
   function publicHeaders() {
@@ -177,21 +194,32 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
     text(res, req, 301, 'Moved Permanently', { Location: location + safeQuery });
   }
 
-  async function handle(req, res) {
-    // 0. Before anything can answer. A request whose path is under /api/ is marked first (from the raw target, so that a refusal
-    // of step 2 or the Host check's 403 is no-store as well); then an HTTP/1.1 request with no Host header at all is 400 (what
-    // Node's own check, turned off in createServer, would say), in both modes and before the dev Host check.
+  /**
+   * Steps 0 and 1 of handle(): the answers that come before anything else. Returns true when it has answered.
+   * 0. A request whose path is under /api/ is marked first (from the raw target, so that a refusal of step 2 or the Host check's
+   *    403 is no-store as well); then an HTTP/1.1 request with no Host header at all is 400 (what Node's own check, turned off in
+   *    createServer, would say), in both modes and before the dev Host check.
+   * 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered. The refusal is an
+   *    early answer: no X-MP-Root (see the rule in the header comment).
+   * 'checkExpectation' runs the same two steps, so a request with an Expect header Node won't pass on is answered by the same rules.
+   */
+  function answeredEarly(req, res) {
     if (isApiTarget(req.url)) apiResponses.add(res);
     if (req.httpVersionMajor === 1 && req.httpVersionMinor === 1 && req.headers.host === undefined) {
-      return respond(res, 400, { Connection: 'close' }, '', false, { early: true });
+      respond(res, 400, { Connection: 'close' }, '', false, { early: true });
+      return true;
     }
-
-    // 1. DNS-rebinding guard: in --dev, only the three loopback names with this server's own port are answered. The refusal is
-    // an early answer: no X-MP-Root (see the rule in the header comment).
     if (dev && !hostHeaderAllowed(req.rawHeaders, server.address()?.port)) {
       const message = "Forbidden: the Host header must be localhost, 127.0.0.1 or [::1] with this server's port (--dev)\n";
-      return respond(res, 403, {}, message, req.method === 'HEAD', { early: true });
+      respond(res, 403, {}, message, req.method === 'HEAD', { early: true });
+      return true;
     }
+    return false;
+  }
+
+  async function handle(req, res) {
+    // 0 and 1: see answeredEarly.
+    if (answeredEarly(req, res)) return;
 
     // 2. The query string is split off once, at the first literal "?" of the raw target, before any decoding.
     const { rawPath, query } = splitTarget(req.url);
