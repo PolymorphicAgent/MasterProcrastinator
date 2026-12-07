@@ -3,7 +3,7 @@
 // read that adds a task built from the copy the dialog read (every field, unknown ones included), with the user's changed fields
 // and appended files applied, a fresh t_ id, createdAt = updatedAt = now, `completed` as it was and completedAt = now if completed,
 // else null; file references in the copy are kept. If that fresh read finds the original id again, the edit's patch applies to it.
-// Cancel discards the edit and deletes at once the file records this save wrote.
+// Cancel deletes at once the file records this save wrote and leaves the dialog open with the typed edit (v1.1.2, R7).
 //
 // Tab A opens the edit dialog and types (unsaved input, so it adopts nothing: it stays on the old list), tab B (classic 1.1) deletes
 // the task; A then saves. B's writes during A's open question are made from the dialog handler, through B's own commit helpers.
@@ -96,20 +96,58 @@ for (const completed of [false, true]) {
   });
 }
 
-test('Cancel discards the edit, writes nothing, and deletes at once the file records this save wrote', async ({ page, context }) => {
+// Changes on purpose in v1.1.2 (R7): Cancel used to close the dialog and throw the typed edit away. Chrome also answers a confirm
+// with false when the user switches tabs, so Cancel now deletes the records this save wrote and leaves the dialog open with its
+// input and Save enabled again. A second Save asks again.
+test('Cancel deletes at once the file records this save wrote and leaves the dialog open with the typed edit; a second Save asks again, and OK saves the new task', async ({ page, context }) => {
   const b = await setup(page, context);
   await bDeletes(page, b, 'Alpha');
   const rawBefore = await storedRaw(page);
   const filesBefore = await fileIds(page);
 
   const asked = [];
-  page.on('dialog', async (dialog) => { asked.push(dialog.message()); await dialog.dismiss(); });
+  let accept = false;
+  page.on('dialog', async (dialog) => {
+    asked.push(dialog.message());
+    if (accept) await dialog.accept();
+    else await dialog.dismiss();
+  });
   await tap(page.locator('#saveItemBtn'));
-  await expect(page.locator('#itemDialog')).toBeHidden();
+  await expect.poll(() => asked.length).toBe(1);
   expect(asked).toEqual([QUESTION]);
+  // the record written for the chosen file is gone: the set of f_ records is what it was before the Save
+  await expect.poll(() => fileIds(page)).toEqual(filesBefore);
+  // the dialog is still open with what was typed, Save is enabled again, and nothing was written
+  await expect(page.locator('#itemDialog')).toBeVisible();
+  await expect(page.locator('#titleInput')).toHaveValue('Alpha typed');
+  await expect(page.locator('#saveItemBtn')).toBeEnabled();
   expect(await storedRaw(page)).toBe(rawBefore);
   expect(await storedTitles(page)).toEqual(['Beta', 'Gamma']);
-  // the record written for the chosen file is gone: the set of f_ records is what it was before the Save
+
+  // Save again: asked again; OK saves the new task, with the chosen file stored again
+  accept = true;
+  await tap(page.locator('#saveItemBtn'));
+  await expect(page.locator('#itemDialog')).toBeHidden();
+  expect(asked).toEqual([QUESTION, QUESTION]);
+  await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta', 'Gamma']);
+  const [made] = await storedTasks(page);
+  expect(made.attachments.map((a) => a.name)).toEqual(['gone.txt', 'kept.txt', 'new.txt']);
+  expect(await fileIds(page)).toEqual([...filesBefore, made.attachments[2].id].sort());
+});
+
+test('Cancel, then Esc on the dialog, leaves the stored list as it was and the file records unchanged', async ({ page, context }) => {
+  const b = await setup(page, context);
+  await bDeletes(page, b, 'Alpha');
+  const rawBefore = await storedRaw(page);
+  const filesBefore = await fileIds(page);
+  const asked = [];
+  page.on('dialog', async (dialog) => { asked.push(dialog.message()); await dialog.dismiss(); });
+  await tap(page.locator('#saveItemBtn'));
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(page.locator('#itemDialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#itemDialog')).toBeHidden();
+  expect(await storedRaw(page)).toBe(rawBefore);
   await expect.poll(() => fileIds(page)).toEqual(filesBefore);
   await expect(page.locator('.todo-item .title')).toHaveText(['Beta', 'Gamma']);
 });

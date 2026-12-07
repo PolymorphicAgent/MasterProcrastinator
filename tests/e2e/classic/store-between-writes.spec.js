@@ -119,6 +119,9 @@ test.describe('inside a mutation', () => {
     await expect.poll(() => dialogs.length).toBe(1);
     expect(dialogs[0]).toEqual({ type: 'confirm', message: expect.stringMatching(PUT_BACK) });
     // answered with Cancel: the stored list stays L1's text, now sealed, and the waiting mutation ran on it
+    // Changes on purpose in v1.1.2 (R1): the question is a dialog, so the waiting mutation reads 250 ms after it (the clock is paused)
+    await poll(page, () => !storeDeciding && storeQueue.length === 1);
+    await page.clock.runFor(250);
     await poll(page, () => storeQueue.length === 0 && !storeDeciding);
     const stored = JSON.parse(await storedRaw(page));
     expect(stored.map((t) => t.title)).toEqual(['One', 'Two']);

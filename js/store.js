@@ -8,14 +8,20 @@
 //     step: nothing here awaits, confirms or alerts between the read and the write. A mismatch queues the mutation, a
 //     250 ms timer re-reads, and only then is the mismatch declared (a prompt, the "Put back" question, or on load a
 //     marker).
+//   - the SETTLE (storeDialog, SETTLE_MS): every browser dialog (confirm, alert, prompt) of the page goes through
+//     storeDialog, which records when it closed. No commit reads storage within 250 ms of that moment: it waits in the queue
+//     (the busy state shows) and runs when the 250 ms have passed. Chromium and WebKit hand the page another tab's write that
+//     landed while a dialog was open only after the dialog's task (WebKit, tens of milliseconds after it), so an earlier read
+//     matches its stale seal and the commit would overwrite that write with no warning.
 //   - the NORMALIZER and the patch helpers: only the items a mutation writes are touched; every other item is written
 //     back value for value as read.
 // It also holds the pure cores that the page code and the unit tests share: buildRawExport (item 6) and the custom-theme
 // read-modify-write (item 7).
 //
-// This file touches no DOM at top level, and everything the page must provide (confirm, alert, the render, the busy
-// class, the notices, "is the dialog or a drag holding adoption back") goes through the global confirm and alert or
-// through storeUI, which the page replaces and the unit tests stub. Bindings that tests need are function declarations
+// This file touches no DOM at top level, and everything the page must provide (confirm, alert and prompt, the render, the
+// busy class, the notices, "is the dialog or a drag holding adoption back") goes through storeUI, which the page replaces
+// and the unit tests stub; the defaults of the three dialogs call the browser's. Nothing in js/ calls confirm, alert or
+// prompt but through storeDialog (a unit test greps for it). Bindings that tests need are function declarations
 // (a script's top-level const and let are not properties of a vm context).
 //
 // Loaded after globals.js (it reads `state`) and before utils.js.
@@ -25,11 +31,18 @@ const TASKS_SEAL_KEY = 'hw.tasksSeal';
 const TASKS_SEAL_BROKEN_KEY = 'hw.tasksSealBroken';
 const CUSTOM_THEMES_KEY = 'hw.mp_custom_themes_v1';
 const SEAL_REREAD_MS = 250;
+// After a dialog has closed, no commit reads storage for this long (the settle). The same as the re-read delay: a write that
+// another tab made while the dialog was open reached the page about 15 ms after it in WebKit, and 200 ms kept it every time.
+const SETTLE_MS = 250;
 
 const STORE_PUT_BACK_QUESTION = 'Another tab running an older version just replaced your tasks. Put back the tasks shown here?';
 
 // What the page provides. The defaults let a page without a hook work; app.js and the tests replace members.
 const storeUI = {
+  // the browser's dialogs; reached only through storeDialog()
+  confirm: (message) => globalThis.confirm(message),
+  alert: (message) => globalThis.alert(message),
+  prompt: (message, value) => (value === undefined ? globalThis.prompt(message) : globalThis.prompt(message, value)),
   // draw the list from state.tasks
   render() { if (typeof render === 'function') render(); },
   // the busy state while a mutation waits in the queue
@@ -268,6 +281,30 @@ function storeWriteSealOnly(raw) {
   }
 }
 
+// ---------- Dialogs and the settle ----------
+
+// performance.now() when the last dialog of the page closed; null before the first one.
+let storeDialogClosedAt = null;
+
+/**
+ * Show a browser dialog and return its answer. `kind` is 'confirm', 'alert' or 'prompt' (a prompt's `value` is its default
+ * text). The moment the dialog closed is recorded, also when it throws, because the commit rules depend on it (the settle):
+ * every dialog of classic goes through here.
+ */
+function storeDialog(kind, message, value) {
+  try {
+    return storeUI[kind](message, value);
+  } finally {
+    storeDialogClosedAt = performance.now();
+  }
+}
+
+/** The milliseconds still to wait before a commit may read storage: 0 when no dialog closed within the last SETTLE_MS. */
+function storeSettleLeft() {
+  if (storeDialogClosedAt === null) return 0;
+  return Math.max(0, SETTLE_MS - (performance.now() - storeDialogClosedAt));
+}
+
 // ---------- The commit ----------
 
 // The exact hw.tasks string this tab last read with a matching seal, or last wrote itself: { raw } or null.
@@ -282,6 +319,8 @@ let storeDeferred = false;
 // state.tasks holds an adopted list that is not drawn yet because a drag is in progress.
 let storeRenderDeferred = false;
 let storeTimer = null;
+// The timer that drains the queue once the settle is over (null when none is set).
+let storeSettleTimer = null;
 
 function storeBusyUpdate() {
   storeUI.setBusy(storeQueue.length > 0);
@@ -350,9 +389,10 @@ function storeFinish(spec, result) {
 function tasksCommit(spec) {
   const why = storeGate(spec);
   if (why) return storeFinish(spec, { status: 'refused', reason: why, ctx: {} });
-  if (storeQueue.length || storeDeciding) {
+  if (storeQueue.length || storeDeciding || storeSettleLeft() > 0) {
     storeQueue.push(spec);
     storeBusyUpdate();
+    storeSettleWait();
     return { status: 'queued', ctx: {} };
   }
   return storeAttempt(spec);
@@ -407,8 +447,24 @@ function storeApply(spec, read) {
   return storeFinish(spec, { status: 'written', ctx, list: written });
 }
 
+/** If a dialog closed less than SETTLE_MS ago, make sure a timer drains the queue when the settle is over. */
+function storeSettleWait() {
+  const left = storeSettleLeft();
+  if (left <= 0 || storeSettleTimer !== null || storeDeciding) return;
+  storeSettleTimer = setTimeout(() => {
+    storeSettleTimer = null;
+    storeDrain();
+  }, Math.ceil(left));
+}
+
 function storeDrain() {
   while (storeQueue.length && !storeDeciding) {
+    // a commit that is due while a dialog's settle runs (a `done` that showed a dialog, the answer of the Put back question)
+    // waits for it as well
+    if (storeSettleLeft() > 0) {
+      storeSettleWait();
+      break;
+    }
     const spec = storeQueue.shift();
     const why = storeGate(spec);
     if (why) {
@@ -476,7 +532,7 @@ function storeRespond(read) {
   storeRenderDeferred = false;
   storeUI.render();
   // 2. respond
-  if (confirm(STORE_PUT_BACK_QUESTION)) {
+  if (storeDialog('confirm', STORE_PUT_BACK_QUESTION)) {
     const now = readStoredTasks();
     if (now.kind === 'unreadable') {
       storeEnterUnreadable(); // the unreadable rule wins: nothing is written over it
@@ -651,13 +707,11 @@ function readStoredThemes() {
   return { raw, ...parseStoredList(raw) };
 }
 
-/**
- * Re-read the custom themes and write the patched list: nothing is written when the key is unreadable. `apply(list, ctx)`
- * patches the fresh list in place by id and returns it (or nothing for no change). Entries that aren't objects with a
- * string id are skipped by the caller's patch and written back as read.
- * @returns {{status: 'written'|'noop'|'unreadable'|'failed', list?: any[], ctx: object}}
- */
-function themesCommit(apply) {
+// Theme commits that wait for the settle after a dialog, in order: { apply, done }.
+const themesQueue = [];
+let themesSettleTimer = null;
+
+function themesRun(apply) {
   const read = readStoredThemes();
   const ctx = {};
   if (read.kind === 'unreadable') return { status: 'unreadable', ctx };
@@ -670,4 +724,42 @@ function themesCommit(apply) {
     return { status: 'failed', ctx };
   }
   return { status: 'written', list: JSON.parse(newRaw), ctx };
+}
+
+function themesDrain() {
+  themesSettleTimer = null;
+  while (themesQueue.length) {
+    const left = storeSettleLeft();
+    if (left > 0) {
+      if (themesSettleTimer === null) themesSettleTimer = setTimeout(themesDrain, Math.ceil(left));
+      return;
+    }
+    const { apply, done } = themesQueue.shift();
+    try {
+      const result = themesRun(apply);
+      if (done) done(result);
+    } catch (error) {
+      setTimeout(() => { throw error; }, 0); // a bug in a theme patch is surfaced, and the rest of the queue still runs
+    }
+  }
+}
+
+/**
+ * Re-read the custom themes and write the patched list: nothing is written when the key is unreadable. `apply(list, ctx)`
+ * patches the fresh list in place by id and returns it (or nothing for no change). Entries that aren't objects with a
+ * string id are skipped by the caller's patch and written back as read.
+ * The settle applies here too (see storeDialog): within SETTLE_MS of a dialog's close, or behind a commit that waits for it,
+ * the commit doesn't read yet. It returns { status: 'queued', ctx: {} } and runs later, in order; `done(result)` gets the
+ * result when the commit has run (at once when it ran at once), so a caller that needs the result uses `done`.
+ * @returns {{status: 'written'|'noop'|'unreadable'|'failed'|'queued', list?: any[], ctx: object}}
+ */
+function themesCommit(apply, done) {
+  if (themesQueue.length || storeSettleLeft() > 0) {
+    themesQueue.push({ apply, done });
+    if (themesSettleTimer === null) themesSettleTimer = setTimeout(themesDrain, Math.ceil(storeSettleLeft()));
+    return { status: 'queued', ctx: {} };
+  }
+  const result = themesRun(apply);
+  if (done) done(result);
+  return result;
 }

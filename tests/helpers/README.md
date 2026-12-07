@@ -228,10 +228,20 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   sealed list is the stored one (what to wait for before asserting that an adoption was held back or has happened). `memoryTitles(page)` reads
   `state.tasks`, `spyWrites(page)` / `spiedWrites(page)` count a page's own writes to localStorage from now on, `startDrag(page, title)` /
   `endDrag(...)` dispatch a drag's start and end on a card, `PNG_1X1` is a small image for a preview or a thumbnail.
-- **A confirm followed at once by a read.** Chromium updates a tab's localStorage from other tabs' writes only after the tab's current task
-  (the prompt included) has returned, so a read in the same task as `confirm()` can miss a write that landed while the prompt was open.
-  A test that writes from the other tab inside a `dialog` handler therefore needs the code under test to start its next commit in a later
-  task (save-as-new does; `deleteTask` does not and its tests don't rely on it).
+- **A commit after a dialog (the settle, R1).** Chromium and WebKit update a tab's localStorage from other tabs' writes only after the tab's
+  current task (the dialog included) has returned: a write that the other tab made while a `confirm`, `alert` or `prompt` was open reaches
+  the page after the dialog's task, in WebKit up to tens of milliseconds after it (about 15 ms measured). A read in the dialog's task, or
+  in the next one (a `setTimeout(0)`), sees the old list with its old seal, matches it, and the commit overwrites the other tab's write with
+  no warning. Firefox reads fresh. So every dialog of classic goes through `storeDialog` (`js/store.js`), which records when it closed, and
+  no commit reads storage within 250 ms of that (`SETTLE_MS`): `tasksCommit` and `themesCommit` queue it (the busy state shows) and
+  it runs when the 250 ms are over. A commit with no dialog in the 250 ms before it is still synchronous. **A test that reads the result of
+  a commit that follows a dialog in the same task as the click waits for it**: `expect.poll(() => storedTitles(page))`, or `done`
+  (`commitThemeSave(edited, id, resolve)` in a promise), never a fixed sleep and never a raised timeout; a commit made just after an
+  earlier dialog (an alert of a failed write, a Put back question) is queued too. On a paused clock `page.clock.runFor(250)` ends the settle,
+  and `storeSettleLeft()` (0 when it is over) is what to poll on a running one. `store-settle.spec.js` has the two-page tests: the other
+  tab writes a sealed list in the dialog handler (`answerDuring`), at once or about 300 ms before the answer, and its write must survive. Under
+  the mutation `SETTLE_MS = 0` every one of them fails in Chromium; the delete test is `@smoke` and runs in firefox and webkit.
+  The dialog's cross can't be set up in Playwright's WebKit on Windows (a Blob can't be stored in IndexedDB there), so it runs in the Chromium projects only.
 - **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
   page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
@@ -252,15 +262,19 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   (with a `DataTransfer` from `page.evaluateHandle`) and `dragend`, which is how a disabled drag is shown to move nothing; a real mouse
   drag is `dragCard` (`tasks-support.js`, which dispatches on the mobile project). A card dispatched `dragstart` gets `.dragging` only
   when the drag is allowed.
-- **Theme saves.** The editor's Save and Import are unreachable (B1), so `rest-themes.spec.js` calls `commitThemeSave(edited, targetId)`,
-  `commitThemeImport(theme)` and `handleThemeImport({ target: { files: [file] } })` through `page.evaluate`, with a second tab held stale
+- **Theme saves.** The editor's Save and Import are unreachable (B1), so `rest-themes.spec.js` calls `commitThemeSave(edited, targetId, done)`,
+  `commitThemeImport(theme, done)` and `handleThemeImport({ target: { files: [file] } })` through `page.evaluate`, with a second tab held stale
   (`openClassic(context, { stale: true })`). Dialogs are recorded with `answer(page, ...)`. B1's fix (v1.1.4) makes the editor reachable;
-  these cores stay what the handlers call.
+  these cores stay what the handlers call. Since R1 they obey the settle: with no dialog in the 250 ms before, they run at once and return
+  the saved id (or `null`); after a dialog (an alert of a failed write, a prompt) the commit waits, the function returns `undefined`, and
+  `done(id)` is called when it has run. A test that makes a second save right after a dialog passes
+  `new Promise((resolve) => commitThemeSave(edited, id, resolve))` and awaits it (`themesCommit(apply, done)` works the same way).
 - **A full disk.** `bugs-b20.spec.js` replaces `Storage.prototype.setItem` in the page with one that throws `QuotaExceededError` (for every
   key or for chosen keys), and `rest-settings-writes.spec.js` spies on every write (a spy like `store-no-writes.spec.js`'s).
 - **Unit tests of the storage layer** load `js/store.js` into a `vm` context with `tests/helpers/store-vm.js`: a Map-backed `localStorage`
-  that logs every write (and can make chosen ones throw), `confirm` and `alert` that record, a manual clock (`advance(ms)` runs the
-  250 ms re-read) and stubbed `storeUI` hooks. Compare values that come out of the context through `s.plain(...)`.
+  that logs every write (and can make chosen ones throw), `confirm`, `alert` and `prompt` that record (`promptAnswers` gives the answers), a
+  manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
+  stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
 
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 

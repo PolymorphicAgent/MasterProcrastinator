@@ -34,7 +34,7 @@ els.importFile.addEventListener('change', async (e) => {
   if (!taskCanMutate()) { e.target.value = ''; return; } // before any prompt or file put
   // the prompt counts the stored list (what the import will overwrite), not this tab's copy
   if(taskEntries(readStoredTasks().list || []).length !== 0){
-    if(!confirm('Importing will OVERWRITE your current tasks. This is not reversible. Continue?')) {
+    if(!storeDialog('confirm', 'Importing will OVERWRITE your current tasks. This is not reversible. Continue?')) {
       e.target.value = '';
       return;
     }
@@ -73,14 +73,15 @@ els.importFile.addEventListener('change', async (e) => {
     }
 
     // After the prompt the import starts from the top: it re-reads the stored list, checks its seal and writes the imported
-    // list whole through the commit, every item through the normalizer. Imported items keep the stamps they carry.
+    // list whole through the commit, every item through the normalizer. Imported items keep the stamps they carry. The commit
+    // waits out the settle after the prompt (js/store.js) unless the file was slow enough to read.
     tasksCommit({
       name: 'import',
       apply() { return tasks.map(normalizeTaskItem); },
-      done(result) { if (result.status === 'refused') alert('Import failed: your saved tasks could not be used right now.'); },
+      done(result) { if (result.status === 'refused') storeDialog('alert', 'Import failed: your saved tasks could not be used right now.'); },
     });
   } catch (err) {
-    alert('Import failed: ' + err.message);
+    storeDialog('alert', 'Import failed: ' + err.message);
   } finally {
     e.target.value = '';
   }

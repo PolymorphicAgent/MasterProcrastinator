@@ -430,6 +430,10 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     assert.equal(s.confirms[0].message, 'Another tab running an older version just replaced your tasks. Put back the tasks shown here?');
     assert.deepEqual(s.confirms[0].shown.map((x) => x.title), ['one', 'two']); // the last sealed list is on screen before the prompt
     assert.deepEqual(s.log.filter((e) => e.op === 'set').slice(0, 2).map((e) => [e.key, e.value === exact || e.value.startsWith('2') || e.value.length > 5]), [['hw.tasksSeal', true], ['hw.tasks', true]]);
+    // Changes on purpose in v1.1.2 (R1): the question is a dialog, so the waiting mutation doesn't read until 250 ms after it
+    assert.deepEqual(results(s), []);
+    assert.equal(s.stored(), exact);
+    s.advance(250);
     // after the put back, the waiting mutation ran on the put-back list
     assert.equal(s.stored(), '[{"id":"t_1","title":"one"},null,{"id":"t_2","title":"TWO"}]');
     assert.deepEqual(results(s), ['written']);
@@ -460,6 +464,10 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     s.log.length = 0;
     s.advance(250);
     assert.equal(s.confirms.length, 1);
+    // Changes on purpose in v1.1.2 (R1): the waiting mutation reads 250 ms after the question's dialog, not in its task
+    assert.deepEqual(s.log.filter((e) => e.op === 'set').map((e) => e.key), ['hw.tasksSeal']);
+    assert.deepEqual(results(s), []);
+    s.advance(250);
     const writes = s.log.filter((e) => e.op === 'set');
     // only the seal of the foreign list first (no hw.tasks write), then the waiting mutation's seal and list on top of it
     assert.deepEqual(writes.map((e) => e.key), ['hw.tasksSeal', 'hw.tasksSeal', 'hw.tasks']);
@@ -493,6 +501,8 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     commit(s, `list.push({ id: 't_a', title: 'A' }); return list;`);
     commit(s, `list.push({ id: 't_b', title: 'B' }); return list;`);
     assert.equal(commit(s, `list.push({ id: 't_c', title: 'C' }); return list;`).status, 'queued');
+    s.advance(250);
+    assert.deepEqual(results(s), []); // Changes on purpose in v1.1.2 (R1): they wait out the settle after the question's dialog
     s.advance(250);
     assert.deepEqual(results(s), ['written', 'written', 'written']);
     assert.deepEqual(JSON.parse(s.stored()).map((x) => x.id), ['t_1', 't_2', 't_3', 't_a', 't_b', 't_c']);

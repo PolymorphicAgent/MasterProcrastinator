@@ -86,6 +86,9 @@ test('a cancelled Put back keeps what 1.0 wrote and reseals it; the next delete 
   await expect(page.locator('#todoList .todo-item .title')).toHaveText(['Alpha', 'Beta']);
 
   // the next mutation is synchronous: it has decided when the evaluate returns, no timer, no queue, no second prompt
+  // Changes on purpose in v1.1.2 (R1): the question closed less than 250 ms ago, so the test first waits out the settle
+  // (a commit within it is queued until it is over); from then on the mutation decides at once, as before
+  await expect.poll(() => page.evaluate(() => storeSettleLeft())).toBe(0);
   const outcome = await page.evaluate(() => {
     const id = state.tasks.find((t) => t.title === 'Beta').id;
     deleteTask(id, false);

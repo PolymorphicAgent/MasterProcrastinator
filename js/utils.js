@@ -62,7 +62,7 @@ function renderNotice() {
 function exportRawData() {
   const out = buildRawExport((key) => localStorage.getItem(key), Date.now());
   if (!out) {
-    alert('None of your saved data is unreadable right now, so there is nothing to export.');
+    storeDialog('alert', 'None of your saved data is unreadable right now, so there is nothing to export.');
     return;
   }
   const blob = new Blob([out.text], { type: 'application/json' });
@@ -79,7 +79,7 @@ storeUI.onSealBroken = () => setNotice('sealBroken', NOTICE_SEAL_BROKEN);
 // B20 (item 10): a failed hw.tasks write (any setItem exception; the old seal is already back) tells the user, once for the
 // action, and logs nothing. The change stays on screen and in memory, so Export includes it; the next mutation re-reads storage.
 const STORAGE_FULL_ALERT = "Couldn't save: browser storage is full. Export your tasks now.";
-storeUI.onWriteFailed = () => alert(STORAGE_FULL_ALERT);
+storeUI.onWriteFailed = () => storeDialog('alert', STORAGE_FULL_ALERT);
 
 // ---------- Persistence ----------
 // hw.tasks is written only by the commit in js/store.js (tasksCommit): never from render, focus, visibility, unload or the
@@ -448,7 +448,7 @@ function fileStorageFailed() {
 /** For a file action: if file storage has failed, say why (an alert) and return true. */
 function alertIfFilesUnavailable() {
   if (!state.filesUnavailable) return false;
-  alert(FILE_STORAGE_ALERT);
+  storeDialog('alert', FILE_STORAGE_ALERT);
   return true;
 }
 

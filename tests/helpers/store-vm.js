@@ -4,7 +4,8 @@
 //   s.run('tasksCommit({ apply(list) { list.push({ id: "t_1" }); return list; } })');
 //
 // The context has a Map-backed `localStorage` (every write attempt is in `s.log`, failed ones marked), a `confirm` and an
-// `alert` that record their calls, a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read), and a `state`
+// `alert` (and a `prompt`) that record their calls, a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read and the
+// settle after a dialog; `performance.now()` reads the same clock), and a `state`
 // and a `uid` as classic's globals.js has them. `storeUI` is stubbed: the hooks record into `s.events`, and
 // `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers (the dialog with unsaved input) and `s.sandbox.dragging` what `storeUI.dragging()` answers (a card is being dragged). Values that come out of the context are made of the
 // context's own Array and Object, so compare them through `s.plain(value)` (a JSON round trip) with `assert.deepEqual`.
@@ -42,12 +43,13 @@ export function fakeStorage(initial = {}) {
   return { map, log, api, failSetItem: (predicate) => { failing = predicate; } };
 }
 
-export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) {
+export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [] } = {}) {
   const storage = fakeStorage(local);
   const timers = [];
   let now = 0;
   const confirms = [];
   const alerts = [];
+  const prompts = [];
   const events = [];
   const sandbox = {
     localStorage: storage.api,
@@ -59,6 +61,8 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) 
       return confirmAnswers.length ? confirmAnswers.shift() : true;
     },
     alert: (message) => alerts.push(message),
+    prompt: (message, value) => { prompts.push({ message, value }); return promptAnswers.length ? promptAnswers.shift() : null; },
+    performance: { now: () => now },
     setTimeout: (fn, ms) => {
       timers.push({ fn, at: now + ms });
       return timers.length;
@@ -86,6 +90,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [] } = {}) 
     log: storage.log,
     confirms,
     alerts,
+    prompts,
     events,
     /** Evaluate code in the context (top-level const and let of store.js are visible). */
     run: (code) => vm.runInContext(code, ctx),

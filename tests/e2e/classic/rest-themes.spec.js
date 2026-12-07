@@ -130,7 +130,9 @@ test.describe('Save (the core of the editor\'s handler)', () => {
     expect(dialogs.map((d) => d.message)).toEqual(["Couldn't save the theme: browser storage is full."]);
     expect(await names(page)).toEqual(['T1']); // the in-memory list is as it was
     expect(await storedRaw(page, KEY)).toBe(before);
-    const created = await page.evaluate((e) => commitThemeSave(e, null), edited('New one'));
+    // Changes on purpose in v1.1.2 (R1): the alert above closed less than 250 ms ago, so this commit waits out the settle and its
+    // result comes through `done` (commitThemeSave returns undefined while it waits)
+    const created = await page.evaluate((e) => new Promise((resolve) => commitThemeSave(e, null, resolve)), edited('New one'));
     expect(created).toBeNull();
     expect(await names(page)).toEqual(['T1']); // nothing was pushed
     expect(dialogs).toHaveLength(2);

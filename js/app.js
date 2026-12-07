@@ -105,8 +105,8 @@ function renderItem(task, isCompleted=false) {
         e.stopPropagation();
         e.preventDefault();
         if (alertIfFilesUnavailable()) return; // a file action: it says why instead of failing silently
-        if (confirm('Remove this attachment?')) {
-        removeAttachment(task, a.id);
+        if (storeDialog('confirm', 'Remove this attachment?')) {
+        removeAttachment(task, a.id); // the commit waits out the settle after the dialog (js/store.js)
         }
     };
 
@@ -341,8 +341,9 @@ async function renderAttachmentPreview(task) {
       removeBtn.title = 'Remove this file';
       removeBtn.onclick = (e) => {
         e.stopPropagation();
-        if (!confirm('Remove this attachment?')) return;
-        // The removal commits at once (staged removal is B9). The typed fields and the unsaved state stay as they are: the
+        if (!storeDialog('confirm', 'Remove this attachment?')) return;
+        // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
+        // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
         // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
         // and the snapshot so that a later Save can't bring it back.
         removeAttachment(editingTask, a.id, true, (result) => {
@@ -436,7 +437,7 @@ els.itemForm.addEventListener('submit', async (e) => {
   } catch (err) {
     discardNewFiles(newFileIds); // nothing ever referenced them
     setSaving(false);
-    alert("Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
+    storeDialog('alert', "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     return;
   }
 
@@ -493,14 +494,16 @@ els.itemForm.addEventListener('submit', async (e) => {
     done(result) {
       if (result.ctx.missing) {
         // The task is gone from the stored list. A prompt ends the step: OK starts a new commit from the top (fresh read), so a
-        // write from another tab that landed while the question was open survives, and so does the new task.
-        if (confirm(SAVE_AS_NEW_QUESTION)) {
-          // in a later task: the storage events of the writes that landed while the question was open are queued behind this
-          // one, and the fresh read must see them
-          setTimeout(() => commitSave(true), 0);
+        // write from another tab that landed while the question was open survives, and so does the new task. The new commit
+        // waits out the settle after the dialog (js/store.js), so that read sees the writes that landed while it was open.
+        if (storeDialog('confirm', SAVE_AS_NEW_QUESTION)) {
+          commitSave(true);
         } else {
-          discardNewFiles(newFileIds); // nothing ever referenced them
-          els.itemDialog.close();
+          // Cancel: the records this save wrote are deleted (nothing references them), and the dialog stays open with its
+          // input and Save enabled again: Save asks again, or the user closes the dialog (a tab switch can answer a confirm
+          // with false in Chrome, and that must not throw the typed edit away).
+          discardNewFiles(newFileIds);
+          setSaving(false);
         }
         return;
       }
@@ -547,8 +550,9 @@ const filesOfTask = (t) => [t.iconId, ...(Array.isArray(t.attachments) ? t.attac
 function deleteTask(ref, prompt=true) {
   const task = resolveTask(ref);
   if (!task || !taskCanMutate()) return;
-  // a prompt ends the step: the mutation starts from the top (re-read, checks, patch, write) after it
-  if (prompt && !confirm('Delete this task?')) return;
+  // a prompt ends the step: the mutation starts from the top (re-read, checks, patch, write) after it, and the commit waits
+  // 250 ms after the dialog (the settle, js/store.js) before it reads
+  if (prompt && !storeDialog('confirm', 'Delete this task?')) return;
   tasksCommit({
     name: 'delete',
     apply(list, ctx) {
@@ -625,7 +629,7 @@ els.sortSelect.addEventListener('change', (e) => {
 // ---------- Completed utilities ----------
 els.clearCompletedBtn.addEventListener('click', () => {
   if (!taskCanMutate()) return;
-  if (!confirm('Clear all completed tasks?')) return;
+  if (!storeDialog('confirm', 'Clear all completed tasks?')) return;
   // the tasks that are completed in this tab's list (the filter is ignored), taken after the prompt; one that another tab
   // completed meanwhile is not among them, and one that another tab un-completed stays
   const doomed = state.tasks.filter(t => t.completed);

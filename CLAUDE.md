@@ -106,9 +106,18 @@ that are never dropped). Read §4 before changing any code that writes storage.
   `_dialogObjectURLs`, which `render()` doesn't revoke. `loadLocal` reads and draws `hw.tasks` before IndexedDB is opened (the `loading`
   class on `<body>` makes the controls inert until `state.loaded`); `openDB` has a 5 s timeout and a failure sets `state.filesUnavailable`
   (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
-  "Save your changes as a new task?" and the new commit starts in a later task, so its read sees writes that landed during the question.
+  "Save your changes as a new task?"; Cancel deletes the file records that save wrote and leaves the dialog open with the typed edit and Save enabled (Chrome answers a `confirm` with false when the user switches tabs), OK starts a new commit that waits out the settle (below).
   **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
   buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`.
+- **Dialogs and the settle (v1.1.2, R1).** **No commit reads storage within 250 ms of a browser dialog** (`confirm`, `alert`, `prompt`):
+  Chromium and WebKit hand the page another tab's write that landed while a dialog was open only after the dialog's task (WebKit up to tens
+  of milliseconds after it), so an earlier read would match its stale seal and overwrite that write with no warning. So **every dialog
+  goes through `storeDialog(kind, message, value)` in `js/store.js`** (through `storeUI.confirm`, `alert` and `prompt`, which the unit tests
+  stub); it records the moment the dialog closed. Never call `confirm(`, `alert(` or `prompt(` directly (`tests/unit/store-settle.test.js`
+  greps `js/` and fails). `tasksCommit` and `themesCommit` queue a commit that starts inside the settle (the busy state shows) and run it
+  when the 250 ms are over (`SETTLE_MS`); `storeDrain` checks it before each queued commit, so a `done` that showed a dialog holds the next one
+  back too. A commit with no dialog in the 250 ms before it is synchronous, as it was. Code that needs a commit's result after a dialog
+  uses its `done` callback (`themesCommit(apply, done)`, `commitThemeSave(edited, id, done)`), not the return value.
 - **Stamps, Save, drag and failed writes (v1.1.2, rest part).** A content change sets `updatedAt` (an edit that changes something, completing
   and un-completing by the checkbox or a drag, an icon change, both attachment crosses; `patchTaskItem(item, patch, { stamp })`, `stamp: now`
   keeps `updatedAt` and `completedAt` the same instant); completing sets `completedAt`, un-completing sets it to `null`; a task made in New
@@ -118,9 +127,9 @@ that are never dropped). Read §4 before changing any code that writes storage.
   action and logs nothing; the change stays on screen, and the next mutation re-reads storage. Drag is off while the title filter is
   non-empty and in the active list while the sort isn't manual (`dragAllowed` in `js/app.js`: the li and the handle lose `draggable`,
   the dragstart and dragover/drop handlers check too, `cancelDrag` runs on a filter or sort change, and a drag that ends without a drop
-  re-renders). Theme saves are read-modify-write: `commitThemeSave(edited, targetId)` and `commitThemeImport(theme)` in
+  re-renders). Theme saves are read-modify-write: `commitThemeSave(edited, targetId, done)` and `commitThemeImport(theme, done)` in
   `js/themeSystem.js` (the editor's Save and Import handlers call them; they are unreachable until B1 is fixed, so tests call them
-  through `page.evaluate`); `hw.mp_active_theme_v1` is written only when it changes, never for a custom id the stored list no longer has,
+  through `page.evaluate`; they return the id at once, or `undefined` when the commit waits out the settle, and `done(id)` always gets it); `hw.mp_active_theme_v1` is written only when it changes, never for a custom id the stored list no longer has,
   and never at load or from a `storage` event. The other keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.autosaveAttachments`)
   are written only by the handler that changes them, and a load writes none.
 
