@@ -5,14 +5,14 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture, tap } from './bugs1-support.js';
 
 guard();
 
 async function openSettings(page) {
   await seed(page, fixture('v1-bug-b10.json')); // a returning user with no tasks: no About dialog, no version notes
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await tap(page.locator('#settingsBtn'));
   await expect(page.locator('#settingsModal')).toBeVisible();
 }

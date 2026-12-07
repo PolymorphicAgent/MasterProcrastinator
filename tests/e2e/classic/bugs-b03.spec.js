@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture } from './bugs1-support.js';
 
 guard();
@@ -16,7 +16,7 @@ guard();
 /** Boot classic on a fixture with one task, and measure how far the page and the card reach. */
 async function measure(page, name) {
   await seed(page, fixture(name));
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('.todo-item .desc a')).toHaveCount(1);
   return page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,

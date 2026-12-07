@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
 import { press } from './mobile-click.js';
@@ -33,7 +33,7 @@ test('B5: without WebGL the page loads without a single page error', { tag: '@no
   const errors = [];
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
   await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: classicVersion() } });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#newItemBtn')).toBeVisible();
   await settle(page, 500); // start-up code is async: let its rejection arrive
 
@@ -62,7 +62,7 @@ for (const particles of ['1', '0']) {
       'hw.particlesCount': '1234',
     };
     await seed(page, { local: stored });
-    await page.goto(CLASSIC_URL);
+    await gotoClassic(page);
     await expect(page.locator('#todoList .todo-item')).toHaveCount(1); // render() runs after loadLocal
     await expect(page.locator('#particleCount')).toHaveValue('1234');
     await settle(page, 500); // initParticles and the rest of start-up have run
@@ -84,7 +84,7 @@ for (const particles of ['1', '0']) {
 // A first visit has no storage at all: classic writes the version markers and nothing else (v1.1.2: it used to write its
 // defaults, hw.tasks '[]' included; now a key is written only when it changes), and a load without WebGL writes the same.
 test('B5: a first visit stores exactly the default keys and values', { tag: '@nowebgl' }, async ({ page }) => {
-  await page.goto(CLASSIC_URL); // a fresh context: no seed, no storage
+  await gotoClassic(page); // a fresh context: no seed, no storage
   await expect(page.locator('#newItemBtn')).toBeVisible();
   await settle(page, 500); // onPageLoad (on load) and the rest of start-up have run
 
@@ -122,7 +122,7 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
       'hw.particlesCount': '1234',
     },
   });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(1); // classic carries on: the seeded task renders
   await expect(page.locator('#particleCount')).toHaveValue('1234'); // the particle settings show what is stored
   await expect(page.locator('#particlesToggle')).toBeChecked();
@@ -147,7 +147,7 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
 test('B5: without WebGL the particle controls are settings: shown, stored, and there is no background', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'nowebgl', 'only meaningful without WebGL');
   await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: classicVersion(), 'hw.particlesCount': '1234' } });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#newItemBtn')).toBeVisible();
   await expect(page.locator('#particleCount')).toHaveValue('1234');
   await expect(page.locator('#particlesToggle')).toBeChecked();

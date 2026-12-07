@@ -6,7 +6,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture, tap } from './bugs1-support.js';
 
 guard();
@@ -14,7 +14,7 @@ guard();
 test.fail('B9: removing an attachment in Edit and pressing Cancel keeps the attachment', async ({ page }) => {
   page.on('dialog', (d) => d.accept()); // "Remove this attachment?"
   await seed(page, fixture('v1-bug-b09-attachment.json')); // one task with notes.txt (f_b09att)
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   const card = page.locator('.todo-item', { hasText: 'Has a file' });
   await expect(card.locator('.attachment-pill')).toHaveCount(1);
 

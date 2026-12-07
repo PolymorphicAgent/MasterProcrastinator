@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 
 // A failed move only logs console.warn('icon/attachment migration failed'), which is not a guard problem.
@@ -63,9 +63,10 @@ async function loadWithFailingPuts(page, failing) {
       return put.apply(this, args);
     };
   }, failing);
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
   await page.reload();
+  await waitForLoaded(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
 }
 

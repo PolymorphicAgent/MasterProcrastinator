@@ -5,14 +5,14 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture } from './bugs1-support.js';
 
 guard();
 
 test.fail('B2: [text](url) in a description is one link labelled with the text', async ({ page }) => {
   await seed(page, fixture('v1-bug-b02-links.json')); // description: "See [Example site](https://example.com/docs) for details"
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
 
   const desc = page.locator('.todo-item .desc');
   await expect(desc).toHaveCount(1);

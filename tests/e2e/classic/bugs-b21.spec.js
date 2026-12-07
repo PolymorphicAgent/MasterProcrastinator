@@ -35,7 +35,7 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 
 guard({
@@ -69,7 +69,7 @@ async function open(page) {
     });
   });
   await seed(page, { local: { 'hw.tasks': fixture.tasks, noFirstVisit: 'true', lastLoadedVersion: LOADED }, files: fixture.files });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
 }
 
