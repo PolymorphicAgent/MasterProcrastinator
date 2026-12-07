@@ -36,8 +36,11 @@ export function childEnv(extra) {
   return env;
 }
 
-/** Run mp-server to completion (for failures at start-up). Resolves { code, stdout, stderr }. */
-export function runServer({ args = [], env, script = SERVER_SCRIPT, timeout = 10_000 } = {}) {
+/**
+ * Run mp-server to completion (for failures at start-up). Resolves { code, stdout, stderr }. The default wait is 30 s, like
+ * startServer's: another suite on this machine can stall a child process start for several seconds.
+ */
+export function runServer({ args = [], env, script = SERVER_SCRIPT, timeout = 30_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [script, ...args], { env: childEnv(env), windowsHide: true });
     let stdout = '';
@@ -88,7 +91,7 @@ export function startServer({ dev = false, root, args = [], env, port = 0, scrip
         output: () => stdout,
         stderr: () => stderr,
         /** Resolve once the child's stdout matches `pattern` (startServer resolves at the root and port lines; later lines follow). */
-        until: async (pattern, ms = 10_000) => {
+        until: async (pattern, ms = 30_000) => {
           const end = Date.now() + ms;
           while (!pattern.test(stdout)) {
             if (Date.now() > end) throw new Error(`stdout never matched ${pattern}\nstdout: ${stdout}`);

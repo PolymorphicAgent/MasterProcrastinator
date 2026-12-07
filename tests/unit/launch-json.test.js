@@ -26,6 +26,14 @@ test('the e2e webServer command binds 127.0.0.1 explicitly (an ambient HOST must
   assert.ok(config.includes('command: `node server/mp-server.mjs --dev --host 127.0.0.1 --port '), 'webServer command has no --host 127.0.0.1');
 });
 
+test('the e2e webServer pins CSP_MODE to enforce (a value in the shell must not change the CSP of the whole run)', () => {
+  const config = fs.readFileSync(new URL('../../playwright.config.js', import.meta.url), 'utf8');
+  const start = config.indexOf('webServer: {');
+  const end = config.indexOf('projects: [', start);
+  assert.ok(start !== -1 && end > start, 'no webServer block in playwright.config.js');
+  assert.match(config.slice(start, end), /\benv:\s*\{\s*CSP_MODE:\s*'enforce'\s*\}/, 'webServer.env does not set CSP_MODE to enforce');
+});
+
 test('the `site` command starts, prints this checkout as its root, and serves the page, whatever HOST is set to here', async () => {
   const ambientHost = process.env.HOST;
   process.env.HOST = '0.0.0.0';
@@ -45,7 +53,7 @@ async function runSite() {
   child.stderr.on('data', (d) => (out += d));
   try {
     const url = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`mp-server did not print its url in time:\n${out}`)), 15_000);
+      const timer = setTimeout(() => reject(new Error(`mp-server did not print its url in time:\n${out}`)), 30_000);
       const check = () => {
         const m = /url: (http:\/\/\S+)/.exec(out);
         if (m) {

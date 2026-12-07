@@ -79,6 +79,9 @@ export default defineConfig({
     // --host: an ambient HOST (set by some dev tools) must not move the bind away from the baseURL above.
     command: `node server/mp-server.mjs --dev --host 127.0.0.1 --port ${PORT}`,
     cwd: ROOT,
+    // Playwright merges this over the runner's environment, so a CSP_MODE in the shell (the emergency switch, report-only)
+    // can't change the policy the whole run is checked under. HOST and PORT are pinned by --host and --port above.
+    env: { CSP_MODE: 'enforce' },
     url: `${BASE_URL}/`,
     reuseExistingServer: false,
     timeout: 30_000,
