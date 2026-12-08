@@ -1,40 +1,139 @@
+// Revokes the list's object URLs (icons, attachment pills). The item dialog's previews are not among them (item 3: a render
+// triggered by another tab's write must not blank an open dialog).
 function revokeAllObjectURLs() {
   for (const u of _objectURLs) URL.revokeObjectURL(u);
   _objectURLs.clear();
 }
 
+function revokeDialogObjectURLs() {
+  for (const u of _dialogObjectURLs) URL.revokeObjectURL(u);
+  _dialogObjectURLs.clear();
+}
+
+// ---------- The notice (v1.1.2, item 14) ----------
+// One element at the top of the main area (#notice) that lists what the user should know: unreadable data, file storage
+// unavailable, a broken seal on load. A translucent rounded panel in the theme's variables; its buttons are styled like the
+// existing ones and get their handlers here (no inline handler: the CSP forbids them). Text is set with textContent.
+
+const NOTICE_UNREADABLE = "Your saved tasks couldn't be read; nothing was changed.";
+const NOTICE_FILES = "File storage isn't available right now, so icons and attachments can't be shown or added. Your tasks are safe. Reload to try again.";
+const NOTICE_SEAL_BROKEN = "Another tab running an older version changed your tasks. Close the site's other tabs, then reload.";
+
+const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
+
+/** Show (or update) one notice entry: its row is created the first time and updated in place after that. */
+function setNotice(id, text, action = null) {
+  noticeEntries.set(id, { text, action });
+  renderNotice(id);
+}
+
+/** Remove one notice entry, and only its row. */
+function clearNotice(id) {
+  if (!noticeEntries.delete(id)) return;
+  const row = noticeRow(id);
+  if (row) row.remove();
+  updateNoticeVisibility();
+}
+
+function noticeRow(id) {
+  const el = document.getElementById('notice');
+  return el ? [...el.children].find((r) => r.dataset.notice === id) || null : null;
+}
+
+function updateNoticeVisibility() {
+  const el = document.getElementById('notice');
+  if (el) el.hidden = noticeEntries.size === 0;
+}
+
+/**
+ * Bring the row of one entry up to date. There is one element per entry id: a row is created on the entry's first setNotice and
+ * its text (and its button's label) is changed in place after that, so a button that has focus keeps it and a screen reader is
+ * not told every entry again. A button is created only when its row has none yet, and its click handler reads the entry as it is
+ * when the click comes.
+ */
+function renderNotice(id) {
+  const el = document.getElementById('notice');
+  if (!el) return;
+  const entry = noticeEntries.get(id);
+  let row = noticeRow(id);
+  if (!row) {
+    row = document.createElement('div');
+    row.className = 'notice-entry';
+    row.dataset.notice = id;
+    row.appendChild(document.createElement('p'));
+    el.appendChild(row);
+  }
+  row.querySelector('p').textContent = entry.text;
+  let btn = row.querySelector('button');
+  if (entry.action) {
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary-btn';
+      btn.addEventListener('click', (e) => {
+        const current = noticeEntries.get(id);
+        if (current && current.action) current.action.onClick(e);
+      });
+      row.appendChild(btn);
+    }
+    btn.textContent = entry.action.label;
+  } else if (btn) {
+    btn.remove();
+  }
+  updateNoticeVisibility();
+}
+
+/**
+ * "Export raw data" (frozen, item 6): the raw strings of the keys that are unreadable at this moment, as a JSON file. It needs
+ * neither `state` nor IndexedDB. If no key is unreadable it says so and writes no file.
+ */
+function exportRawData() {
+  const out = buildRawExport((key) => localStorage.getItem(key), Date.now());
+  if (!out) {
+    storeDialog('alert', 'None of your saved data is unreadable right now, so there is nothing to export.');
+    return;
+  }
+  const blob = new Blob([out.text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = out.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+/** The page's hooks for js/store.js: the notices, adoption held back by the dialog or a drag (app.js adds the rest). */
+storeUI.onUnreadable = () => setNotice('unreadable', NOTICE_UNREADABLE, { label: 'Export raw data', onClick: exportRawData });
+storeUI.onReadable = () => clearNotice('unreadable');
+storeUI.onSealBroken = () => setNotice('sealBroken', NOTICE_SEAL_BROKEN);
+// B20 (item 10): a failed hw.tasks write (any setItem exception; the old seal is already back) tells the user, once for the
+// action, and logs nothing. The change stays on screen and in memory, so Export includes it; the next mutation re-reads storage.
+const STORAGE_FULL_ALERT = "Couldn't save: browser storage is full. Export your tasks now.";
+storeUI.onWriteFailed = () => storeDialog('alert', STORAGE_FULL_ALERT);
+
 // ---------- Persistence ----------
-function saveLocal() {
+// hw.tasks is written only by the commit in js/store.js (tasksCommit): never from render, focus, visibility, unload or the
+// tick. This file reads the list at load and moves legacy inline files into IndexedDB; the other keys are written by the
+// handlers that change them.
+
+/** Write one settings key (hw.sort, hw.particles, hw.autosaveAttachments). */
+function writeSetting(key, value) {
   try {
-    // Save only metadata: attachments references (id/name/type) and iconId
-    const smallTasks = state.tasks.map(t => {
-      const copy = { ...t };
-      // remove heavy fields if present (old-style)
-      delete copy.iconDataURL;
-      // attachments should already be id refs after migration; ensure it is safe:
-      copy.attachments = (t.attachments || []).map(a => ({ id: a.id, name: a.name, type: a.type }));
-      return copy;
-    });
-    localStorage.setItem('hw.tasks', JSON.stringify(smallTasks));
-    localStorage.setItem('hw.sort', state.sort);
-    localStorage.setItem('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
-    localStorage.setItem('hw.particles', state.particles ? '1' : '0');
+    localStorage.setItem(key, value);
   } catch (err) {
-    console.error('saveLocal failed', err);
+    console.error('saving ' + key + ' failed', err);
   }
 }
 
+// The load (v1.1.2, item 5). hw.tasks is read and parsed before IndexedDB is opened, so a failed or slow open never leaves
+// this tab holding an empty list. The list is drawn as soon as it is read; until the load has finished (`state.loaded`) the
+// `loading` class makes the list's controls and New Task inert, and the commit refuses (js/store.js). IndexedDB opens in the
+// background: the load waits for it only when an item holds inline data (the move needs it).
 async function loadLocal() {
-  await openDB(); // ensure DB exists
-  try {
-    const raw = localStorage.getItem('hw.tasks') || '[]';
-    const loaded = JSON.parse(raw);
-    state.tasks = Array.isArray(loaded) ? loaded : [];
-    state.sort = localStorage.getItem('hw.sort') || 'manual';
-  } catch (err) {
-    console.warn('loadLocal error', err);
-    state.tasks = [];
-  }
+  document.body.classList.add('loading');
+  const begin = storeLoadBegin(); // reads hw.tasks and checks its seal; sets state.tasks and state.unreadable
+  if (begin.error) console.warn('loadLocal error', begin.error);
+  state.sort = localStorage.getItem('hw.sort') || 'manual';
+  // B27: the sort menu shows the stored sort (it used to stay on "Manual" while the saved sort was applied)
+  if ([...els.sortSelect.options].some(o => o.value === state.sort)) els.sortSelect.value = state.sort;
 
   const as = localStorage.getItem('hw.autosaveAttachments');
   state.autosaveAttachments = as !== '0';
@@ -54,45 +153,128 @@ async function loadLocal() {
     if(!clst.contains("hidden"))clst.add("hidden");
   }
 
-  // Migrate any inlined attachments or iconDataURL to IndexedDB
+  try {
+    render(); // the list shows as soon as it is read
+    openDB().catch(() => {}); // opens in the background; icons and attachments fill in when it has; a failure is noticed by openDB
+
+    if (begin.pending) await begin.pending; // a seal mismatch is read again after 250 ms before it is declared
+    if (!state.unreadable && state.tasks.some(holdsInlineData)) {
+      try {
+        await openDB(); // the move needs IndexedDB; a failure or a timeout skips it for this load
+        await moveInlineFiles();
+      } catch (err) {
+        console.warn('inline files were not moved: file storage is unavailable', err);
+      }
+    }
+  } finally {
+    // In a `finally`: an error in the load's render or in the seal decision (it is still reported) must not leave the page inert
+    // for good, with `loading` on and `state.loaded` false.
+    state.loaded = true;
+    document.body.classList.remove('loading'); // in the same step
+  }
+  // A write that another tab made during the load reached no listener (events before `state.loaded` are dropped): compare now
+  storeResync();
+}
+
+/**
+ * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
+ * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
+ * moved over it (§4.4).
+ */
+const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
+
+/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
+function holdsInlineData(task) {
+  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+}
+
+// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
+// stays inline, an attachment whose put fails is dropped (B24 changes that in v1.1.3). The result is one commit through
+// the load-only entry of the store, and only when the move changed something: the patch deletes iconDataURL, iconName and
+// iconType only on an item whose icon put succeeded, and replaces an attachment entry only while it still holds the same
+// dataURL on the freshly read item.
+async function moveInlineFiles() {
+  const jobs = [];
+  const writtenIds = []; // every record this move wrote
   for (const task of state.tasks) {
-    // migrate iconDataURL -> iconId
-    if (task.iconDataURL) {
+    const job = { task, icon: undefined, attachments: [] };
+    if (inlineIconOf(task)) {
       try {
         const blob = dataURLToBlob(task.iconDataURL);
-        const id = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
-        task.iconId = id;
-        delete task.iconDataURL;
-        delete task.iconName;
-        delete task.iconType;
+        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
+        writtenIds.push(job.icon);
       } catch (e) {
         console.warn('icon migration failed', e);
       }
     }
-
-    // migrate attachments array
-    if (Array.isArray(task.attachments) && task.attachments.length) {
-      const newAttachments = [];
+    if (Array.isArray(task.attachments)) {
       for (const a of task.attachments) {
-        if (a.dataURL) {
-          try {
-            const blob = dataURLToBlob(a.dataURL);
-            const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
-            newAttachments.push({ id, name: a.name || 'file', type: a.type || blob.type });
-          } catch (e) {
-            console.warn('attachment migration failed', e);
-          }
-        } else if (a.id) {
-          // already migrated previously
-          newAttachments.push(a);
+        if (!isObj(a) || !a.dataURL) continue;
+        try {
+          const blob = dataURLToBlob(a.dataURL);
+          const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
+          writtenIds.push(id);
+          job.attachments.push({ dataURL: a.dataURL, ref: { id, name: a.name || 'file', type: a.type || blob.type } });
+        } catch (e) {
+          console.warn('attachment migration failed', e);
+          job.attachments.push({ dataURL: a.dataURL, ref: null });
         }
       }
-      task.attachments = newAttachments;
     }
+    if (job.icon !== undefined || job.attachments.length) jobs.push(job);
   }
+  if (!jobs.length) return;
 
-  // persist the migrated, lighter tasks (without dataURLs) back to localStorage
-  saveLocal(); // later in patch we ensure saveLocal strips attachments if desired
+  tasksCommit({
+    name: 'inlineMove',
+    loadOnly: true,
+    apply(list) {
+      let changed = false;
+      for (const job of jobs) {
+        const i = findTaskIndex(list, job.task);
+        if (i < 0) continue;
+        const cur = list[i];
+        const patch = {};
+        let remove;
+        if (job.icon !== undefined && inlineIconOf(cur) && cur.iconDataURL === job.task.iconDataURL) { // an iconId set meanwhile wins (R8)
+          patch.iconId = job.icon;
+          remove = ['iconDataURL', 'iconName', 'iconType'];
+        }
+        if (job.attachments.length && Array.isArray(cur.attachments)) {
+          // each entry that still holds the dataURL this move read is replaced by its result, in order (two entries may
+          // hold the same bytes); one that holds anything else is another tab's change and stays
+          const queue = job.attachments.slice();
+          patch.attachments = cur.attachments.flatMap(a => {
+            if (!isObj(a) || !a.dataURL) return [a];
+            const k = queue.findIndex(x => x.dataURL === a.dataURL);
+            if (k < 0) return [a];
+            const [m] = queue.splice(k, 1);
+            return m.ref ? [m.ref] : [];
+          });
+        }
+        if (!Object.keys(patch).length) continue;
+        list[i] = patchTaskItem(cur, patch, { remove });
+        changed = true;
+      }
+      return changed ? list : null;
+    },
+    done(result) {
+      // Records this move wrote that nothing in the stored list references (another tab moved the item first, or the item
+      // is gone). Nothing is deleted when the write failed: the list in memory references them.
+      if (result.status === 'written') releaseFiles(writtenIds, result.list);
+      else if (result.status === 'noop') releaseFiles(writtenIds, readStoredTasks().list || []);
+    },
+  });
+}
+
+/** Delete the file records in `ids` that no task of `written` (the list just stored) references. */
+function releaseFiles(ids, written) {
+  const used = fileRefsOf(written);
+  const unused = ids.filter(id => id && !used.has(id));
+  if (!unused.length) return;
+  (async () => {
+    for (const id of unused) await deleteFileById(id);
+  })().catch(err => console.warn('cleanup failed', err));
 }
 
 // ---------- Utilities ----------
@@ -252,10 +434,30 @@ function updateProgress() {
 }
 
 /* ---------- IndexedDB helpers for storing file Blobs ---------- */
+// IndexedDB opens with a timeout (Safari has shipped opens that never settle). A failure or a timeout means file storage is
+// unavailable for this page load: the promise settles (rejected) and is cached, nothing retries until a reload.
+const DB_OPEN_TIMEOUT_MS = 5000;
+
 function openDB() {
   if (_dbPromise) return _dbPromise;
   _dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let settled = false;
+    let timer = null;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fileStorageFailed();
+      reject(error || new Error('IndexedDB open failed'));
+    };
+    timer = setTimeout(() => fail(new Error('IndexedDB open timed out')), DB_OPEN_TIMEOUT_MS);
+    let req;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      fail(err);
+      return;
+    }
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains('files')) {
@@ -263,10 +465,33 @@ function openDB() {
         db.createObjectStore('files', { keyPath: 'id' });
       }
     };
-    req.onsuccess = e => resolve(e.target.result);
-    req.onerror = e => reject(e.target.error);
+    req.onsuccess = e => {
+      if (settled) { // it opened after the timeout: file storage stays unavailable for this load
+        try { e.target.result.close(); } catch (err) { /* nothing to do */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(e.target.result);
+    };
+    req.onerror = e => fail(e.target.error);
   });
+  _dbPromise.catch(() => {}); // callers handle the rejection; this one only keeps it from being reported as unhandled
   return _dbPromise;
+}
+
+const FILE_STORAGE_ALERT = NOTICE_FILES;
+
+function fileStorageFailed() {
+  state.filesUnavailable = true;
+  setNotice('files', NOTICE_FILES);
+}
+
+/** For a file action: if file storage has failed, say why (an alert) and return true. */
+function alertIfFilesUnavailable() {
+  if (!state.filesUnavailable) return false;
+  storeDialog('alert', FILE_STORAGE_ALERT);
+  return true;
 }
 
 function generateFileId() {
@@ -333,13 +558,19 @@ function blobToDataURL(blob) {
   });
 }
 
+// The task object each card was rendered from (handlers and the drop resolve a card to its task by object, not by data-id)
+const cardTasks = new WeakMap();
+
 // Setup drag-and-drop for reordering and moving between lists
 function setupDragAndDrop(listEl, completedFlag) {
   ['dragover', 'drop'].forEach(evt => {
     listEl.addEventListener(evt, (e) => {
       e.preventDefault();
       const dragging = document.querySelector('.todo-item.dragging');
-      if (!dragging) return;
+      // Drag is off while the filter is non-empty and in the active list while it is sorted (B22): a dispatched event moves
+      // nothing. (A card that is already being dragged when this turns on is cancelled by the filter or sort change itself,
+      // cancelDrag in app.js.)
+      if (!dragging || !dragAllowed(completedFlag)) return;
 
       const after = getDragAfterElement(listEl, e.clientY);
 
@@ -349,20 +580,29 @@ function setupDragAndDrop(listEl, completedFlag) {
       }
 
       if (evt === 'drop') {
-        const id = dragging.dataset.id;
-        const task = state.tasks.find(t => t.id === id);
-        if (task) task.completed = completedFlag; // mark as completed or active
-
-        // Commit new order
-        const ids = [...listEl.querySelectorAll('.todo-item')].map(li => li.dataset.id);
-        const thisListTasks = ids.map(id => state.tasks.find(t => t.id === id));
-        const otherListTasks = state.tasks.filter(t => t.completed !== completedFlag);
-
-        // Preserve order: this list first, then the other
-        state.tasks = completedFlag ? [...otherListTasks, ...thisListTasks] 
-                                    : [...thisListTasks, ...otherListTasks];
-
-        render();
+        // A drop is a by-id move patch on the freshly read list (through the commit), never a rebuild from the visible
+        // cards: the task goes before the next card of this list, or after the previous one, or to the end.
+        const task = cardTasks.get(dragging);
+        const beforeTasks = [], afterTasks = [];
+        for (let n = dragging.nextElementSibling; n; n = n.nextElementSibling) { const t = cardTasks.get(n); if (t) beforeTasks.push(t); }
+        for (let p = dragging.previousElementSibling; p; p = p.previousElementSibling) { const t = cardTasks.get(p); if (t) afterTasks.push(t); }
+        if (!task) { render(); return; }
+        tasksCommit({
+          name: 'drop',
+          apply(list, ctx) {
+            const to = moveTaskInList(list, task, { before: beforeTasks, after: afterTasks });
+            if (to < 0) { ctx.missing = true; return null; }
+            // a drop between lists also changes `completed`; a reorder alone only gives an id-less task its id
+            // (a content change: stamped, completedAt = now or null, item 8)
+            const now = Date.now();
+            list[to] = !!list[to].completed !== completedFlag
+              ? patchTaskItem(list[to], { completed: completedFlag, completedAt: completedFlag ? now : null }, { stamp: now })
+              : withTaskId(list[to]);
+            return list;
+          },
+          // anything but a write puts the DOM back
+          done(result) { if (result.status !== 'written') render(); },
+        });
       }
     });
   });

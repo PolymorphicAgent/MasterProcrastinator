@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic } from './ready.js';
 import { fixture, settle } from './bugs1-support.js';
 
 // The crash is the bug itself; the assertions below are what make this test fail, not the guard.
@@ -17,7 +17,7 @@ test.fail('B4: loading with noFirstVisit and no lastLoadedVersion throws nothing
   const errors = [];
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
   await seed(page, fixture('v1-bug-b04-no-version.json')); // { noFirstVisit: 'true' } and nothing else
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#newItemBtn')).toBeVisible();
   await settle(page, 300); // let the load handler's error arrive
 

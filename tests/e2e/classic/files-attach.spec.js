@@ -67,7 +67,10 @@ test.describe('adding', () => {
     ]);
     expect(new Set([t.iconId, ...t.attachments.map((a) => a.id)]).size).toBe(4);
     expect(JSON.stringify(t)).not.toContain('dataURL');
-    expect(Object.keys(t).sort()).toEqual(['attachments', 'color', 'completed', 'createdAt', 'description', 'due', 'iconId', 'id', 'title']);
+    // Changes on purpose in v1.1.2 (item 8): a task made in the dialog also holds updatedAt (= createdAt) and completedAt: null
+    expect(Object.keys(t).sort()).toEqual(['attachments', 'color', 'completed', 'completedAt', 'createdAt', 'description', 'due', 'iconId', 'id', 'title', 'updatedAt']);
+    expect(t.updatedAt).toBe(t.createdAt);
+    expect(t.completedAt).toBeNull();
 
     // IndexedDB: one record per file with the exact bytes, the name and the type.
     const files = await storedFiles(page);
@@ -139,7 +142,7 @@ test.describe('adding', () => {
     await press(page, '#cancelItemBtn');
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     await expect(page.locator('.todo-item')).toHaveCount(0);
-    expect(await storedTasks(page)).toEqual([]);
+    expect(await storedTasks(page)).toBeNull(); // v1.1.2: nothing was written, so there is no list at all (it used to be '[]'): absent, not '[]'
     expect(await readFiles(page)).toEqual([]);
   });
 });

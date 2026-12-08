@@ -201,6 +201,119 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
 - Seed once and then `page.reload()` to test persistence: `seed` itself is not an init script and doesn't run again.
 
+## Readiness, two tabs and the store (v1.1.2)
+
+- **Readiness.** `waitForLoaded(page)` and `gotoClassic(page)` (`tests/e2e/classic/ready.js`) wait for classic's first render and for
+  `state.loaded === true`: since v1.1.2 a render no longer means the app has loaded, and the commit of `js/store.js` refuses every
+  mutation until it has. `waitForApp` of `tasks-support.js` and `files-support.js` wait for the same. A spec that does
+  `page.goto(CLASSIC_URL)` or `page.reload()` itself waits with one of them. The tests of the time before the load has finished (B23's)
+  do not use it for that step. Under a paused clock (`page.clock.pauseAt`) Playwright's `waitForFunction` polls with
+  `requestAnimationFrame`, which the clock holds back: poll from the test side with `expect.poll(() => page.evaluate(...))`.
+- **Pages with no WebGL in the two-page specs.** Software WebGL (SwiftShader) on every page is what makes a two-page test slow when the
+  eight workers share the machine: in the mobile project a spec of two or three pages took 20 s to 2 min instead of 1 to 3 s, and the
+  context teardown passed the 60 s limit (measured while building v1.1.2: 39 two-page tests, 155 s and 4 timeouts with WebGL, 16 s and
+  none without, on the same machine). `noWebGL(page)` in `store-support.js` makes a probe for a webgl context find none, so classic runs
+  as in the `nowebgl` project (no particle background, nothing else different). `seedSealed` and `openClassic` call it, so every page of
+  the store, sync and rest specs has no WebGL; `bugs-b19`, `bugs-b23` and `store-no-writes` call it for their extra pages. Classic 1.0
+  (`openLive1`) can't have it: it has no such path and its boot signs include the particle scene. A new two-page spec uses these helpers,
+  or calls `noWebGL` before the page's first navigation; `store-two-tabs.spec.js` has a test that shows the helpers do it.
+- **Two pages in one context** share localStorage and IndexedDB. To keep a tab stale on purpose, add an init script that stops its
+  `storage` events in the capture phase (`holdStale` in `tests/e2e/classic/store-support.js`): its in-memory list then stays old while
+  its localStorage updates. Before a stale tab acts, wait in it, with no swallowed timeout, until its localStorage holds the other
+  tab's write. Read results where the write happened (in the writing tab, or in a fresh page after a close), never after a wait that
+  swallows its timeout.
+- **Taking in another tab's write.** A 1.1 writer's two writes (the seal, then the list) arrive as two `storage` events, and a first read can
+  see a mismatch that the 250 ms re-read settles. `listenStorage(page)` records the keys of a page's `storage` events after classic's own
+  listener has run; `heardKey(page, key)` waits for one, and `settledOnStored(page)` waits until the seal decision is over and the tab's last
+  sealed list is the stored one (what to wait for before asserting that an adoption was held back or has happened). `memoryTitles(page)` reads
+  `state.tasks`, `spyWrites(page)` / `spiedWrites(page)` count a page's own writes to localStorage from now on, `startDrag(page, title)` /
+  `endDrag(...)` dispatch a drag's start and end on a card, `PNG_1X1` is a small image for a preview or a thumbnail.
+- **A commit after a dialog (the settle, R1).** Chromium and WebKit update a tab's localStorage from other tabs' writes only after the tab's
+  current task (the dialog included) has returned: a write that the other tab made while a `confirm`, `alert` or `prompt` was open reaches
+  the page after the dialog's task, in WebKit up to tens of milliseconds after it (about 15 ms measured). A read in the dialog's task, or
+  in the next one (a `setTimeout(0)`), sees the old list with its old seal, matches it, and the commit overwrites the other tab's write with
+  no warning. Firefox reads fresh. So every dialog of classic goes through `storeDialog` (`js/store.js`), which records when it closed, and
+  no commit reads storage within 250 ms of that (`SETTLE_MS`): `tasksCommit` and `themesCommit` queue it (the busy state shows) and
+  it runs when the 250 ms are over. A commit with no dialog in the 250 ms before it is still synchronous. **A test that reads the result of
+  a commit that follows a dialog in the same task as the click waits for it**: `expect.poll(() => storedTitles(page))`, or `done`
+  (`commitThemeSave(edited, id, resolve)` in a promise), never a fixed sleep and never a raised timeout; a commit made just after an
+  earlier dialog (an alert of a failed write, a prompt) is queued too. (The Put back question is no browser dialog and starts no settle: see the next entry.) On a paused clock `page.clock.runFor(250)` ends the settle,
+  and `storeSettleLeft()` (0 when it is over) is what to poll on a running one. `store-settle.spec.js` has the two-page tests: the other
+  tab writes a sealed list in the dialog handler (`answerDuring`), at once or about 300 ms before the answer, and its write must survive. Under
+  the mutation `SETTLE_MS = 0` every one of them fails in Chromium; the delete test is `@smoke` and runs in firefox and webkit.
+  The dialog's cross can't be set up in Playwright's WebKit on Windows (a Blob can't be stored in IndexedDB there), so it runs in the Chromium projects only.
+- **The Put back question (R2, R3).** It is `#putBackDialog`, a `<dialog>` of the page, and **a test answers it by clicking its buttons**,
+  never through `page.on('dialog')`: `expectQuestion(page)` waits for it (the exact words, both buttons), `answerQuestion(page, true)` clicks
+  "Put back" and `answerQuestion(page, false)` clicks "Keep the other tab's list" (through `tap`, so the mobile project dispatches the
+  click) and waits for it to close. `watchDialogs(page)` records (and dismisses) the browser dialogs of a page: a Put back test asserts
+  that its list stays empty, because a `confirm()` there would be answered by Chrome itself in a background tab. `countQuestions(page)`
+  (after the load) and `questionsAsked(page)` count how many times the question opened ("no second question"). Nothing is written while the
+  question is open, so a test that wants to see that lets time pass (`waitForTimeout(2000)`, the one place where a fixed wait is the
+  point) and compares `spiedWrites(page)` and the stored string. To make a tab not hear another tab's write while its question is open
+  (what the answer's own fresh read is for), `store-putback.spec.js` ignores `storage` events from the moment the test sets
+  `window.__holdStorage` (`holdLater`). On a **paused clock** (`store-between-writes.spec.js`) a locator click can't run (its actionability
+  check waits for `requestAnimationFrame`), so the test looks and clicks from the page: `document.getElementById('putBackDialog').open`, then
+  `document.getElementById('putBackKeepBtn').click()`. Esc doesn't answer the question (its `cancel` is prevented, and a dialog that closes
+  anyway opens again in a later task). Its first focus is the title, so a test that types a key right after it opens (`press('Enter')`,
+  `press('Space')`) expects the question to stay open; a third tab's load, as the tests of "a third tab loads between the two answers"
+  do it, is `openClassic(context)` after `listenStorage(page)`, then `heardKey(page, 'hw.tasksSeal')` so the tab has taken in the reseal
+  before the next step (the load changes `hw.tasksSealBroken` and reseals the old tab's string; that is no answer). The answer is a normal task: no dialog before it, so no settle after it, and the mutations that
+  waited run in the click's own task.
+- **What the load misses (R4) and an error in it (R5).** `sync-load-errors.spec.js` makes a slow load (an item with inline data and an
+  `indexedDB.open` that never settles, on `page.clock.install()`), has another tab write a sealed list during it, and moves the clock
+  past the 5 s timeout: the tab then shows and holds that list (events before `state.loaded` are dropped, `storeResync()` takes it in), and an
+  old tab's write followed by "Put back" keeps it. A tab shown again does the same (a dispatched `visibilitychange`). For R5 a task with
+  `due: 5` or `description: 5` loads and shows with no date or description, and a first render that throws once (an init script makes
+  `Date.prototype.toLocaleDateString` throw once; the guard allows that one message in that one test) leaves a page that works: this load's
+  first render is the one that throws, so the test waits for `state.loaded` and not for `waitForLoaded`, which also waits for the progress bar.
+- **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
+  the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
+  element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
+- **Icons, odd attachment shapes, unreadable actions and the submit guard (R8 to R13).** `files-inline-icon.spec.js`: an item with an `iconId` holds no
+  inline icon. The first put of the page fails (an init script added after `seed()`, counting `IDBObjectStore.prototype.put` calls), then a new icon is
+  chosen and saved and the page reloaded; the second test seeds an item with both fields and spies on `Storage.prototype.setItem` from the
+  page's first script on (an init script, so the load's own writes show). `files-odd-shapes.spec.js`: Export next to `attachments` of `[null]`,
+  `{x:1}` and `[5]`, and an adopted list whose attachments have no `id` (the pills have no ✕, `removeAttachment(task, undefined)` is called through
+  `page.evaluate` and a commit with no dialog before it runs at once, so a removal shows in the next read). `sync-unreadable-actions.spec.js`: Export
+  and Save while `hw.tasks` is unreadable; the "nothing happens" half uses `settle(page, 400)` from `bugs1-support.js`. `tasks-submit-once.spec.js`:
+  a second `submit` event (dispatched, or `requestSubmit()`) while Save is disabled; the Enter test dispatches classic's keypress and the click in one
+  step (Enter is only classic's handler clicking Save), and it also passes without the handler's guard, because the disabled button alone stops a click.
+- **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
+  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
+- **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
+  `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
+- **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
+  `state.loaded`). Its render, `visibilitychange`, unload and 20-minute tick write its in-memory list, unsealed.
+- **A `Storage` spy** reports through `context.exposeBinding` (see `store-no-writes.spec.js`). The binding calls of a page that is being
+  *closed* do not reach the test (a write in `beforeunload` under `page.close()` is not reported): a close is judged by comparing all of
+  storage afterwards, and a navigation away (`about:blank`) shows the writes of the unload handlers.
+- **Seals in tests.** `tests/helpers/seal.js` has `sealOf(text)` and `sealedLocal(list)`, a second implementation, independent of
+  `js/store.js`, checked against `tests/fixtures/seal-vectors.json` by `tests/unit/store.test.js`. `seedSealed(page, list)` in
+  `store-support.js` seeds a known user with a sealed list.
+- **Stamps and clocks.** `within(page, action)` and `expectStamp(value, win)` (`tasks-support.js`) bracket an action with the page's
+  `Date.now()` before and after, so a stamp (`updatedAt`, `completedAt`, `createdAt`) written by it lies in `[before, after]`; no test
+  needs a fake clock for a stamp. `rest-stamps.spec.js` covers each stamp rule.
+- **Drag in tests (B22).** Drag is off in a filtered view and in a sorted active list, so a spec that needs a drag to move something
+  keeps the filter empty and the sort manual. `rest-drag.spec.js` dispatches `dragstart` on a handle, `dragover` and `drop` on a list
+  (with a `DataTransfer` from `page.evaluateHandle`) and `dragend`, which is how a disabled drag is shown to move nothing; a real mouse
+  drag is `dragCard` (`tasks-support.js`, which dispatches on the mobile project). A card dispatched `dragstart` gets `.dragging` only
+  when the drag is allowed.
+- **Theme saves.** The editor's Save and Import are unreachable (B1), so `rest-themes.spec.js` calls `commitThemeSave(edited, targetId, done)`,
+  `commitThemeImport(theme, done)` and `handleThemeImport({ target: { files: [file] } })` through `page.evaluate`, with a second tab held stale
+  (`openClassic(context, { stale: true })`). Dialogs are recorded with `answer(page, ...)`. B1's fix (v1.1.4) makes the editor reachable;
+  these cores stay what the handlers call. Since R1 they obey the settle: with no dialog in the 250 ms before, they run at once and return
+  the saved id (or `null`); after a dialog (an alert of a failed write, a prompt) the commit waits, the function returns `undefined`, and
+  `done(id)` is called when it has run. A test that makes a second save right after a dialog passes
+  `new Promise((resolve) => commitThemeSave(edited, id, resolve))` and awaits it (`themesCommit(apply, done)` works the same way).
+- **A full disk.** `bugs-b20.spec.js` replaces `Storage.prototype.setItem` in the page with one that throws `QuotaExceededError` (for every
+  key or for chosen keys), and `rest-settings-writes.spec.js` spies on every write (a spy like `store-no-writes.spec.js`'s).
+- **Unit tests of the storage layer** load `js/store.js` into a `vm` context with `tests/helpers/store-vm.js`: a Map-backed `localStorage`
+  that logs every write (and can make chosen ones throw), `confirm`, `alert` and `prompt` that record (`promptAnswers` gives the answers), the
+  Put back question as `s.questions` (each opening, with the list shown then; `s.questionOpen()`, and `s.answer(true|false)` clicks a button;
+  `putBackAnswers: true` or `[..]` answers at once, inside the opening, for a test that is not about what happens while it is open), a
+  manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
+  stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
 - `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and

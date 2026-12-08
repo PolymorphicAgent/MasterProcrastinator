@@ -38,11 +38,12 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 
 | Path | Role |
 |---|---|
-| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
+| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, the Put back question's `#putBackDialog`, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
 | `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera, and the renderer: created only after `webglAvailable()` could make a context on a scratch canvas (and in a `try`/`catch`), so `renderer` is `null` without WebGL. |
-| `js/utils.js` | Persistence (`saveLocal`, `loadLocal` + migration of inlined dataURLs into IndexedDB), `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
-| `js/app.js` | `render()` / `renderItem()`, CRUD (`openEditor`, the submit handler, `deleteTask`, `duplicateTask`, `toggleComplete`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
-| `js/triggers.js` | Button/checkbox wiring, import, save on `beforeunload` / `visibilitychange`. |
+| `js/store.js` | Classic's storage layer (v1.1.2), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, then the Put back question: `storeRespond` opens it, `storePutBackAnswer` answers it), `storeLoadBegin` / `storeSync` / `storeResync` / `storeFlush` (the load check, `storage` events, the check when the load has finished or the tab is shown again, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
+| `js/utils.js` | `loadLocal` (reads the list through the store, then `moveInlineFiles`: inlined dataURLs into IndexedDB through the commit's load-only entry; there is no `saveLocal` any more), `writeSetting`, `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
+| `js/app.js` | `render()` (read-only) / `renderItem()` (a card resolves to its task object, not to `data-id`), CRUD (`openEditor` with its form snapshot, the submit handler, `removeAttachment`, `deleteTask`, `duplicateTask`, `toggleComplete`: each a mutation through `tasksCommit`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
+| `js/triggers.js` | Button/checkbox wiring, import, the settings toggles, the `storage` listener. Nothing saves on `beforeunload` or `visibilitychange`. |
 | `js/themeSystem.js` | Preset + custom themes (CSS variables written inline on `<html>`), tiles, editor, theme import/export. |
 | `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). It does nothing that needs a renderer when `renderer` is `null`; the particle settings still work as settings. |
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
@@ -61,13 +62,19 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `proposals/` | Design mockups (not part of the app). |
 
 Script order matters: they are plain globals loaded in sequence from `index.html`
-(`globals → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
+(`globals → store → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
 
 ## Data model
 
 `localStorage` keys (all prefixed `hw.`, from the app's "homework" origins):
 
-- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt }`
+- `hw.tasks`: JSON array of `{ id, title, due ('YYYY-MM-DD' or ''), description, color, iconId|null, attachments: [{id,name,type}], completed, createdAt, updatedAt, completedAt }`
+  (`updatedAt` and `completedAt` are the mutation stamps of §4.3, written by classic from v1.1.2; older tasks have neither, and unknown fields are kept).
+  Entries that are not objects (a `null`) are kept in place on every write and not shown. **Unreadable** = present, not `''`, and not
+  parseable to an array; an unreadable list is never written (mutations are refused), `''` and an absent key are an empty list.
+- `hw.tasksSeal`: `"<length>:<8 hex>"`, the JS string length and the 32-bit FNV-1a hash (over UTF-16 code units) of the exact `hw.tasks`
+  string (frozen, vectors in `tests/fixtures/seal-vectors.json`). Every writer writes the seal first and then the list; a missing seal is
+  written on load. `hw.tasksSealBroken`: a timestamp, written when classic finds a broken seal on load (a classic 1.0 tab wrote the list).
 - `hw.sort`, `hw.autosaveAttachments` ('1'/'0'), `hw.particles` ('1'/'0'), `hw.particlesCount`
 - `hw.mp_custom_themes_v1`, `hw.mp_active_theme_v1`
 - `noFirstVisit`, `lastLoadedVersion` (un-prefixed). Users from before 2026-01-14 have `noFirstVisit` but **no** `lastLoadedVersion`.
@@ -82,8 +89,79 @@ Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURL
 From 1.1 on, classic and the new app share this storage under roadmap §4 (read-modify-write for every shared key, the
 `hw.tasksSeal`, deferred file deletion through `mp.pendingDeletes` and `mp.protectedFiles`, and legacy inline files
 that are never dropped). Read §4 before changing any code that writes storage.
+An item whose `iconId` is set holds no inline icon, whatever `iconDataURL` it still has (`inlineIconOf` in `js/utils.js`): the move of inline
+data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` in the patch that sets `iconId`. An attachment with no `id` has no ✕.
 
 ## Conventions
+
+- **`hw.tasks` is written only by `tasksCommit` in `js/store.js`** (a unit test greps for it). A mutation passes `apply(list, ctx)`, which
+  patches the **freshly read** list by id (or by object, for a task without a string id) and returns it; it never writes from the in-memory
+  `state.tasks`, never `await`s, `confirm`s or `alert`s between the read and the write, and never copies a task with `Object.assign`
+  (spread, or `defineData`, so a key named `__proto__` stays data). Only the items a mutation writes go through the normalizer; every other
+  item is written back as read. `render()` only reads, and nothing writes on focus, visibility, unload or the 20-minute tick.
+  `state.loaded` (the load has finished) and `state.unreadable` gate every mutation.
+- **Multi-tab and the load (v1.1.2).** The `storage` listener (`js/triggers.js`) acts only on the keys classic owns: `hw.tasks` and
+  `hw.tasksSeal` (`storeSync`: seal check, then adopt), the two theme keys (`refreshThemesFromStorage`: refresh the themes and the tiles,
+  apply the stored active theme, never write) and a key-less event (both). The item dialog with unsaved input holds adoption back until it
+  closes (its `close` event calls `storeFlush`; Save and the dialog's cross are the dialog's own commits and don't wait for it); a card
+  with `.dragging` defers only the draw of an adopted list and the Put back question to `dragend`. The dialog's previews use
+  `_dialogObjectURLs`, which `render()` doesn't revoke. `loadLocal` reads and draws `hw.tasks` before IndexedDB is opened (the `loading`
+  class on `<body>` makes the controls inert until `state.loaded`); `openDB` has a 5 s timeout and a failure sets `state.filesUnavailable`
+  (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
+  "Save your changes as a new task?"; Cancel deletes the file records that save wrote and leaves the dialog open with the typed edit and Save enabled (Chrome answers a `confirm` with false when the user switches tabs), OK starts a new commit that waits out the settle (below).
+  **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
+  buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`. It keeps **one row per entry
+  id** (R6): a row is created on the entry's first `setNotice` and its text is changed in place after that, `clearNotice` removes only its
+  row, and a button that exists is never recreated, so a focused button keeps its focus.
+- **The Put back question (v1.1.2, R2 and R3).** When a tab running an older version replaces the list, classic 1.1 asks whether to put
+  its own list back **in `#putBackDialog`, a `<dialog>` of the page, never in a `confirm()`**: Chrome answers a `confirm()` in a
+  background tab with `false` at once, unseen, and the 1.0 tab that triggers the question is the one the user works in. Never ask it
+  with a browser dialog. Its buttons ("Put back", a `.primary-btn`; "Keep the other tab's list", a `.secondary-btn`) are the only
+  answer: Esc is prevented (`cancel`), and a dialog that closes unanswered opens again in a later task. While it is open **nothing is
+  written**, and mutations wait in the queue. The dialog's first focus is its title (`tabindex="-1"` with `autofocus`), never a button:
+  it opens by itself 250 ms after another tab's write, so a key the user is already typing (Enter, Space) must answer nothing; the
+  `n` shortcut returns while it is open, so New Task never opens on top of an unanswerable question. `storeRespond` records
+  `storeAsked = { raw, marker, resealed }` (the stored string it found, `hw.tasksSealBroken` as the tab last saw it, and the strings
+  it saw **resealed by a load**); `storeNoteReseal` runs at every look at storage while a question is asked, also while it waits, and
+  when the marker has changed and the seal matches it files that string under `resealed` and takes the new marker. A list is
+  **resolved by a 1.1 tab** when its string differs from `asked.raw`, its seal matches and it is no `resealed` string: a load's
+  reseal is not an answer, but the answer of another 1.1 tab and its edits after a third tab's load are (the marker alone cannot tell
+  them apart, and its format is frozen). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
+  task, with no dialog before it, and no settle): unreadable, then the unreadable rule; resolved, then adopt and write nothing, whatever
+  the answer; otherwise Put back writes the last sealed list (seal first) and Keep writes the stored list's seal when it doesn't match
+  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. A `storage` event or `storeResync` while the
+  question is open runs the same "resolved" check and closes the question with no answer, so an answer in one tab is never overridden by
+  another's. A question that waited for the item dialog or a drag (R3) is asked again by `storeDecide` unless the list is resolved by a
+  1.1 tab: a string that another tab's load resealed (or Keep did) doesn't end it, a list that a 1.1 tab wrote does.
+- **What the load misses, and its errors (v1.1.2, R4 and R5).** `storage` events before `state.loaded` are dropped, so when the load
+  finishes, on `pageshow` with `persisted` and on `visibilitychange` to visible, `storeResync()` compares the stored `hw.tasks` string with
+  the one the tab holds (`storeLastSealed`) and runs `storeSync()` when they differ (it writes nothing unless that leads to the question).
+  `loadLocal` sets `state.loaded` and removes the `loading` class in a `finally`, and `storeLoadBegin`'s timer resolves its promise in a
+  `finally`, so an error in the load's render or seal decision (still reported) never leaves the page inert; `renderItem` shows a `due` or
+  a `description` that isn't a string as empty and writes nothing back.
+- **Dialogs and the settle (v1.1.2, R1).** **No commit reads storage within 250 ms of a browser dialog** (`confirm`, `alert`, `prompt`):
+  Chromium and WebKit hand the page another tab's write that landed while a dialog was open only after the dialog's task (WebKit up to tens
+  of milliseconds after it), so an earlier read would match its stale seal and overwrite that write with no warning. So **every dialog
+  goes through `storeDialog(kind, message, value)` in `js/store.js`** (through `storeUI.confirm`, `alert` and `prompt`, which the unit tests
+  stub); it records the moment the dialog closed. Never call `confirm(`, `alert(` or `prompt(` directly (`tests/unit/store-settle.test.js`
+  greps `js/` and fails). `tasksCommit` and `themesCommit` queue a commit that starts inside the settle (the busy state shows) and run it
+  when the 250 ms are over (`SETTLE_MS`); `storeDrain` checks it before each queued commit, so a `done` that showed a dialog holds the next one
+  back too. A commit with no dialog in the 250 ms before it is synchronous, as it was. Code that needs a commit's result after a dialog
+  uses its `done` callback (`themesCommit(apply, done)`, `commitThemeSave(edited, id, done)`), not the return value.
+- **Stamps, Save, drag and failed writes (v1.1.2, rest part).** A content change sets `updatedAt` (an edit that changes something, completing
+  and un-completing by the checkbox or a drag, an icon change, both attachment crosses; `patchTaskItem(item, patch, { stamp })`, `stamp: now`
+  keeps `updatedAt` and `completedAt` the same instant); completing sets `completedAt`, un-completing sets it to `null`; a task made in New
+  Task has `updatedAt = createdAt` and `completedAt: null`; a duplicate gets a fresh `createdAt = updatedAt` and `completedAt: null`.
+  A reorder, the inline move, a delete, Clear completed and an import stamp nothing. Save is disabled in the same step as its click
+  (`setSaving` in `js/app.js`) and enabled again by every exit. A failed `hw.tasks` write (`storeUI.onWriteFailed`) alerts once for the
+  action and logs nothing; the change stays on screen, and the next mutation re-reads storage. Drag is off while the title filter is
+  non-empty and in the active list while the sort isn't manual (`dragAllowed` in `js/app.js`: the li and the handle lose `draggable`,
+  the dragstart and dragover/drop handlers check too, `cancelDrag` runs on a filter or sort change, and a drag that ends without a drop
+  re-renders). Theme saves are read-modify-write: `commitThemeSave(edited, targetId, done)` and `commitThemeImport(theme, done)` in
+  `js/themeSystem.js` (the editor's Save and Import handlers call them; they are unreachable until B1 is fixed, so tests call them
+  through `page.evaluate`; they return the id at once, or `undefined` when the commit waits out the settle, and `done(id)` always gets it); `hw.mp_active_theme_v1` is written only when it changes, never for a custom id the stored list no longer has,
+  and never at load or from a `storage` event. The other keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.autosaveAttachments`)
+  are written only by the handler that changes them, and a load writes none.
 
 - No frameworks, bundlers or npm runtime dependencies in the shipped site. Dev-only tooling (e.g. Playwright tests) is fine if kept out of the served files.
 - Keep the original **feel**: the typing + glitch title in Share Tech Mono, the particle background, translucent rounded panels, purple→mint gradient buttons. Refactors should look like the same app, grown up.
@@ -177,4 +255,13 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   mobile (`tap` or `press` in each spec group's support file). A real touch tap is untested here.
 - The look and feel, real phones and real user data are checked by the owner at the checkpoints. When a change touches the UI,
   also check it by hand in a browser (add, edit, drag, export and import, themes, a reload, the console), with WebGL on and off.
+- **Readiness (v1.1.2).** A render no longer means classic has loaded: the commit refuses every mutation until `state.loaded` is true.
+  `waitForApp` (in `tasks-support.js` and `files-support.js`), `waitForLoaded` and `gotoClassic` (`tests/e2e/classic/ready.js`) wait for
+  the first render **and** `state.loaded`; a spec that goes to classic by hand uses one of them. The two-page, stale-tab, classic 1.0
+  and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
+  `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`). The sync specs are
+  `sync-storage-events`, `sync-save-as-new`, `sync-load` (an `indexedDB.open` that fails or never settles, on a fake clock) and
+  `sync-notices`, `sync-load-errors` (R4, R5) and `sync-notice-rows` (R6); `store-putback` is the Put back question (R2, R3), answered by clicking its dialog (`expectQuestion` and `answerQuestion` in `store-support.js`; `watchDialogs` records the browser dialogs a test must not see); the pages of the store, sync and rest specs have no WebGL (`noWebGL` in `store-support.js`: software WebGL on every page
+  makes two-page tests time out when the workers share the machine; see the helpers README); `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's and the Put back dialog's CSS, and `tests/unit/store-putback.test.js` pins the answer rules (the vm helper's `s.questions`, `s.answer(true|false)`). The rest specs: `rest-stamps`,
+  `rest-drag`, `rest-themes` (two tabs with one held stale) and `rest-settings-writes` (a `Storage` spy over the settings keys).
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

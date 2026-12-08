@@ -19,7 +19,7 @@ els.cancelItemBtn.addEventListener('click', (e) => {
   e.preventDefault();
   // User clicked Cancel, just close without saving
   els.itemDialog.close();
-  editingId = null;
+  editingTask = null;
 });
 
 els.importBtn.addEventListener('click', () => {
@@ -31,8 +31,10 @@ document.getElementById('closeReadmeBtn').onclick = () => {
 };
 
 els.importFile.addEventListener('change', async (e) => {
-  if(state.tasks.length !== 0){
-    if(!confirm('Importing will OVERWRITE your current tasks. This is not reversible. Continue?')) {
+  if (!taskCanMutate()) { e.target.value = ''; return; } // before any prompt or file put
+  // the prompt counts the stored list (what the import will overwrite), not this tab's copy
+  if(taskEntries(readStoredTasks().list || []).length !== 0){
+    if(!storeDialog('confirm', 'Importing will OVERWRITE your current tasks. This is not reversible. Continue?')) {
       e.target.value = '';
       return;
     }
@@ -70,10 +72,16 @@ els.importFile.addEventListener('change', async (e) => {
       tasks.push(tcopy);
     }
 
-    state.tasks = tasks;
-    render();
+    // After the prompt the import starts from the top: it re-reads the stored list, checks its seal and writes the imported
+    // list whole through the commit, every item through the normalizer. Imported items keep the stamps they carry. The commit
+    // waits out the settle after the prompt (js/store.js) unless the file was slow enough to read.
+    tasksCommit({
+      name: 'import',
+      apply() { return tasks.map(normalizeTaskItem); },
+      done(result) { if (result.status === 'refused') storeDialog('alert', 'Import failed: your saved tasks could not be used right now.'); },
+    });
   } catch (err) {
-    alert('Import failed: ' + err.message);
+    storeDialog('alert', 'Import failed: ' + err.message);
   } finally {
     e.target.value = '';
   }
@@ -82,7 +90,7 @@ els.importFile.addEventListener('change', async (e) => {
 // Checkbox triggers
 document.getElementById("autosaveAttachmentsToggle").onchange = e => {
   state.autosaveAttachments = e.target.checked;
-  saveLocal();
+  writeSetting('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
 };
 document.getElementById("particlesToggle").onchange = e => {
   state.particles = e.target.checked;
@@ -102,21 +110,32 @@ document.getElementById("particlesToggle").onchange = e => {
   }
 
   toggleParticles(state.particles);
-  saveLocal();
+  writeSetting('hw.particles', state.particles ? '1' : '0');
 };
 
-// Saves before page closes
-window.addEventListener("beforeunload", function(e){
-   saveLocal();
-});
-
-// Save when the tab is unfocused, call render() when focused
+// Nothing is saved when the page closes or the tab is hidden (v1.1.2): hw.tasks is written only by a mutation, through the
+// commit in js/store.js. Showing the tab again compares what it holds with what is stored (storeResync: a write that no storage
+// event brought is taken in by the seal check, and writes nothing unless it leads to the Put back question) and repaints the
+// list (render() only reads). So does a page restored from the back-forward cache.
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-        console.log("Saving...");
-        saveLocal();
-    } else {
+    if (!document.hidden) {
+        storeResync();
         console.log("Calling render()...");
         render();
     }
+});
+window.addEventListener("pageshow", (e) => {
+    if (e.persisted) storeResync();
+});
+
+// Another tab wrote (a storage event). Classic acts only on the keys it owns:
+//   hw.tasks, hw.tasksSeal  the seal check, then adopt the stored list (storeSync in js/store.js), which holds adoption back
+//                           while the item dialog has unsaved input or a card is being dragged;
+//   the two theme keys      refresh the custom themes and the tiles, apply the stored active theme (never writes);
+//   key === null            another tab cleared all of storage: both of the above.
+// Every other key is ignored (the settings keys are applied on the next load, as before).
+window.addEventListener('storage', (e) => {
+  if (e.storageArea && e.storageArea !== localStorage) return;
+  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') storeSync();
+  if (e.key === null || e.key === THEME_STORAGE_KEY || e.key === ACTIVE_THEME_KEY) refreshThemesFromStorage();
 });

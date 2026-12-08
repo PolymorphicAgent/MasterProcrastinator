@@ -49,6 +49,9 @@
   </div>
 
   <main class="container">
+    <!-- The notice (v1.1.2): unreadable data, file storage unavailable, a broken seal on load. Filled and shown by js/utils.js. -->
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
     <section class="list-panel">
       <div class="panel-header">
         <h2>Active Tasks</h2>
@@ -329,6 +332,20 @@
     </form>
   </dialog>
 
+  <!-- The Put back question (v1.1.2): another tab running an older version replaced the tasks. A dialog of the page, never a
+       browser confirm(), which Chrome answers by itself in a background tab. Esc doesn't answer it (js/app.js). The title takes
+       the first focus (tabindex and autofocus), so a key the user is already typing answers nothing. -->
+  <dialog id="putBackDialog" aria-labelledby="putBackTitle" aria-describedby="putBackText">
+    <header class="dialog-header">
+      <h3 id="putBackTitle" tabindex="-1" autofocus>Put back your tasks?</h3>
+    </header>
+    <p id="putBackText" class="dialog-text"></p>
+    <menu class="dialog-actions">
+      <button type="button" id="putBackKeepBtn" class="secondary-btn">Keep the other tab's list</button>
+      <button type="button" id="putBackPutBtn" class="primary-btn">Put back</button>
+    </menu>
+  </dialog>
+
   <!-- README Modal: shows when info button is pressed, and when a user first accesses the site. -->
   <dialog id="readmeModal">
     <form method="dialog" id="readmeForm">
@@ -371,6 +388,7 @@
   </footer>
   
   <script src="js/globals.js?v=1.0"></script>
+  <script src="js/store.js?v=1.0"></script>
   <script src="js/utils.js?v=1.0"></script>
 
   <script src="js/slider.js?v=1.0"></script>

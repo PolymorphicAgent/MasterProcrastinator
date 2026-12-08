@@ -8,6 +8,7 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
 import { tap } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
 export const KNOWN = knownUser();
@@ -27,15 +28,33 @@ export function task(id, title, extra = {}) {
 
 export { tap }; // B26's workaround on the mobile project lives in mobile-click.js
 
+/**
+ * Run an action and return the page's clock before and after it: a stamp (updatedAt, completedAt, createdAt) that the
+ * action wrote lies in [before, after] (v1.1.2's mutation stamps, §4.3).
+ */
+export async function within(page, action) {
+  const before = await page.evaluate(() => Date.now());
+  await action();
+  const after = await page.evaluate(() => Date.now());
+  return { before, after };
+}
+
+/** `value` is a stamp written inside the window that `within` returned. */
+export function expectStamp(value, win) {
+  expect(typeof value).toBe('number');
+  expect(value).toBeGreaterThanOrEqual(win.before);
+  expect(value).toBeLessThanOrEqual(win.after);
+}
+
 /** Tick or untick a checkbox (a click event on mobile, see tap). */
 export async function setChecked(locator, checked) {
   if ((await locator.isChecked()) !== checked) await tap(locator);
   await expect(locator).toBeChecked({ checked });
 }
 
-/** Wait until classic's first render has run (render() always sets the progress bar's width). */
+/** Wait until classic's first render has run and its load has finished (state.loaded, v1.1.2: see ready.js). */
 export async function waitForApp(page) {
-  await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '');
+  await waitForLoaded(page);
 }
 
 /** Seed storage (known user by default), open classic, wait for its first render. */

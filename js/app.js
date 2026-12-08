@@ -1,4 +1,7 @@
 // ---------- Rendering ----------
+// The sorts that reorder the active list (render() applies them; any other stored value shows the stored order).
+const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
+
 function render() {
   
   revokeAllObjectURLs(); // clean up any old object URLs
@@ -21,7 +24,8 @@ function render() {
   active.filter(match).forEach(t => els.todoList.appendChild(renderItem(t)));
   done.filter(match).forEach(t => els.completedList.appendChild(renderItem(t, true)));
 
-  saveLocal();
+  // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
+  // visibility changes, unload or the 20-minute tick)
   updateProgress();
   //TODO: toggle particles based on state.particles
 }
@@ -29,10 +33,19 @@ function render() {
 function renderItem(task, isCompleted=false) {
   const li = els.template.content.firstElementChild.cloneNode(true);
   li.dataset.id = task.id;
+  cardTasks.set(li, task); // handlers and the drop resolve this card to this task object, not to its data-id
 
   li.querySelector('.color-strip').style.background = task.color || 'var(--primary)';
   const handle = li.querySelector('.drag-handle');
-  handle.setAttribute('draggable', 'true');
+  // B22 (item 12): drag is off while the title filter is non-empty, and in the active list while the sort isn't manual. Both
+  // the li (the template gives it draggable) and the handle then lose the attribute; the handlers below check as well.
+  if (dragAllowed(isCompleted)) {
+    li.setAttribute('draggable', 'true');
+    handle.setAttribute('draggable', 'true');
+  } else {
+    li.removeAttribute('draggable');
+    handle.removeAttribute('draggable');
+  }
 
   const checkbox = li.querySelector('.check');
   checkbox.checked = !!task.completed;
@@ -48,7 +61,10 @@ function renderItem(task, isCompleted=false) {
       _objectURLs.add(url);
       iconEl.src = url;
       iconEl.alt = rec.name || '';
-    }).catch(err => console.warn('icon load failed', err));
+    }).catch(err => {
+      iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
+      console.warn('icon load failed', err);
+    });
   } else {
     iconEl.src = 'img/placeholder.png';
     iconEl.style.display = 'block';
@@ -56,22 +72,26 @@ function renderItem(task, isCompleted=false) {
 
   li.querySelector('.title').textContent = task.title || '(Untitled)';
   const dueEl = li.querySelector('.due');
-  dueEl.textContent = formatDue(task.due);
+  // A `due` or a `description` that isn't a string (a hand edit, an odd import) shows as empty; nothing is written back (R5)
+  dueEl.textContent = formatDue(typeof task.due === 'string' ? task.due : '');
   li.querySelector('.desc').innerHTML =
-    simpleMarkdown((task.description || '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
+    simpleMarkdown((typeof task.description === 'string' ? task.description : '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
 
 
   // Attachments
   const attDiv = li.querySelector('.attachments');
   attDiv.innerHTML = '';
-  for (const a of (task.attachments || [])) {
+  for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
+    if (!isObj(a)) continue; // a null or a number in an attachments array is kept in storage and not shown
     const pill = document.createElement('a');
     pill.className = 'attachment-pill';
     pill.download = a.name || 'file';
     pill.title = a.name || 'file';
 
     const nameSpan = document.createElement('span');
-    nameSpan.textContent = ensurePathLength(a.name, 35) || 'file';
+    // A legacy attachment that still holds inline data may have no name: the list is drawn before the move (which names it 'file')
+    // and must not stop on it. A stored attachment (an id, no dataURL) without a name still throws here, as pinned in tasks-persistence.
+    nameSpan.textContent = ensurePathLength(a.dataURL && !a.name ? 'file' : a.name, 35) || 'file';
     // nameSpan.download = a.name || 'file';
 
     // placeholder image for non-image types
@@ -85,8 +105,9 @@ function renderItem(task, isCompleted=false) {
     removeBtn.onclick = (e) => {
         e.stopPropagation();
         e.preventDefault();
-        if (confirm('Remove this attachment?')) {
-        removeAttachment(task.id, a.id);
+        if (alertIfFilesUnavailable()) return; // a file action: it says why instead of failing silently
+        if (storeDialog('confirm', 'Remove this attachment?')) {
+        removeAttachment(task, a.id); // the commit waits out the settle after the dialog (js/store.js)
         }
     };
 
@@ -108,7 +129,14 @@ function renderItem(task, isCompleted=false) {
         }
     };
 
-    pill.append(img, nameSpan, removeBtn);
+    // open: with file storage down the pill has no link, so the click says why
+    pill.addEventListener('click', (e) => {
+      if (!pill.href && alertIfFilesUnavailable()) e.preventDefault();
+    });
+
+    pill.append(img, nameSpan);
+    // an attachment with no id (unmoved inline data) has no ✕: v1.1.3 decides how such an item is edited (R10)
+    if (typeof a.id === 'string' && a.id) pill.append(removeBtn);
     attDiv.appendChild(pill);
 
     // fetch the blob and populate href + thumbnail if image
@@ -118,24 +146,35 @@ function renderItem(task, isCompleted=false) {
       _objectURLs.add(url);
       pill.href = url;
       if ((rec.type || '').startsWith('image/')) img.src = url;
-    }).catch(err => console.warn('attachment load failed:', err));
+    }).catch(err => {
+      pill.title = (a.name || 'file') + ' (unavailable)';
+      console.warn('attachment load failed:', err);
+    });
   }
 
   if (isCompleted) li.classList.add('completed');
 
   // Actions
-  li.querySelector('.edit-btn').addEventListener('click', () => openEditor(task.id));
-  li.querySelector('.duplicate-btn').addEventListener('click', () => duplicateTask(task.id));
-  li.querySelector('.delete-btn').addEventListener('click', () => deleteTask(task.id));
-  checkbox.addEventListener('change', () => {toggleComplete(task.id, checkbox.checked); updateProgress();});
+  li.querySelector('.edit-btn').addEventListener('click', () => openEditor(task));
+  li.querySelector('.duplicate-btn').addEventListener('click', () => duplicateTask(task));
+  li.querySelector('.delete-btn').addEventListener('click', () => deleteTask(task));
+  checkbox.addEventListener('change', () => {toggleComplete(task, checkbox.checked); updateProgress();});
 
   // Drag events
   li.addEventListener('dragstart', e => {
+    // a dispatched dragstart (the mobile project's test path) must not start a drag that is off either
+    if (!dragAllowed(isCompleted)) { e.preventDefault(); return; }
     li.classList.add('dragging');
     e.dataTransfer.setData('text/plain', task.id);
     e.dataTransfer.effectAllowed = 'move';
   });
-  li.addEventListener('dragend', () => li.classList.remove('dragging'));
+  li.addEventListener('dragend', () => {
+    li.classList.remove('dragging');
+    storeFlush(); // an adopted list or a Put back question that waited for the drag (item 3)
+    // A cancelled drag (Esc, a drop outside a list) puts the DOM back: dragover moved the card, storage didn't change. After
+    // a drop the commit has drawn the list again, so this card is no longer in the page and nothing is drawn twice.
+    if (li.isConnected) render();
+  });
 
   return li;
 }
@@ -143,11 +182,219 @@ function renderItem(task, isCompleted=false) {
 setupDragAndDrop(els.todoList, false);     // Active list
 setupDragAndDrop(els.completedList, true); // Completed list
 
+/**
+ * Is dragging a card allowed now (B22, item 12)? Not while the title filter is non-empty (the view shows only some of the tasks),
+ * and not in the active list while it is sorted (the sorted order isn't the stored order); the completed list is never sorted.
+ * `completedList` says which list the card is in, or is dropped on.
+ */
+function dragAllowed(completedList) {
+  if (els.searchInput.value.trim() !== '') return false;
+  if (!completedList && SORTS_ACTIVE.includes(state.sort)) return false;
+  return true;
+}
+
+/** A filter or sort change during a drag cancels it: the dragged card loses its mark, so the events still to come move nothing. */
+function cancelDrag() {
+  const dragging = document.querySelectorAll('.todo-item.dragging');
+  if (!dragging.length) return;
+  dragging.forEach(el => el.classList.remove('dragging'));
+  storeFlush(); // what waited for the drag (an adopted list, the Put back question) no longer has to
+}
+
 // ---------- CRUD ----------
-async function openEditor(id=null) {
-  editingId = id;
-  els.dialogTitle.textContent = id ? 'Edit Task' : 'New Task';
-  const task = id ? state.tasks.find(t => t.id === id) : null;
+// Every change to hw.tasks is a mutation through tasksCommit (js/store.js): it re-reads the stored list, applies a patch to
+// the fresh list and writes it. A handler names its target by the task object its card was rendered from (or by id);
+// the commit finds it again in the fresh list (by id, or by deep equality for a task without a string id).
+
+/** The task a card handler or a caller means: the object itself, or the task with that id in this tab's list. */
+function resolveTask(ref) {
+  if (isObj(ref)) return ref;
+  return state.tasks.find(t => t.id === ref) || null;
+}
+
+/** The commit's gate (the load has finished and the list is readable), for handlers that must not start a prompt or a file put otherwise. */
+const taskCanMutate = () => state.loaded && !state.unreadable;
+
+/**
+ * The values Save would compute from the form, read back from the inputs: the color input lowercases hex and turns an
+ * invalid color into #000000, the date input clears a non-ISO date, the text input strips line breaks and the textarea
+ * turns CRLF into LF.
+ */
+function formValues() {
+  return {
+    title: els.titleInput.value.trim(),
+    due: els.dueInput.value || '',
+    description: els.descInput.value || '',
+    color: els.colorInput.value || '#6d28d9',
+  };
+}
+
+// What the dialog showed when it opened: the values Save would compute from the untouched form, the task's icon id and
+// its attachment ids. Save patches only the fields whose value differs from it.
+let dialogSnapshot = null;
+
+const attachmentIdsOf = (task) => (Array.isArray(task?.attachments) ? task.attachments : []).filter(a => isObj(a) && a.id).map(a => a.id);
+
+/** Unsaved input in the item dialog: a value Save would compute differs from the snapshot, or a file was chosen. */
+function dialogHasUnsavedInput() {
+  if (!dialogSnapshot) return false;
+  if (els.iconInput.files?.length || els.filesInput.files?.length) return true;
+  const now = formValues();
+  return Object.keys(now).some(k => now[k] !== dialogSnapshot.values[k]);
+}
+
+// Commits that the dialog itself started (Save, the dialog's attachment cross): they are this tab's own mutations, so the
+// dialog's unsaved input doesn't hold back what they wait for (a Put back question, an adoption) — they would wait for the
+// dialog to close, and the dialog closes only when they are done.
+let dialogCommitsPending = 0;
+function dialogCommit(spec) {
+  dialogCommitsPending++;
+  const done = spec.done;
+  const result = tasksCommit({
+    ...spec,
+    done(result) {
+      dialogCommitsPending--;
+      if (done) done(result);
+    },
+  });
+  // A Put back question that waited for the dialog no longer needs to: this commit is queued behind it
+  storeFlush();
+  return result;
+}
+
+// What the page tells js/store.js (item 3): nothing is adopted while the item dialog has unsaved input (from openEditor's
+// snapshot until the dialog has closed, so the window between assigning the values and showModal() counts as open), and a
+// card that is being dragged defers the draw of an adopted list and the Put back question.
+storeUI.adoptBlocked = () => dialogSnapshot !== null && dialogCommitsPending === 0 && dialogHasUnsavedInput();
+storeUI.dragging = () => !!document.querySelector('.todo-item.dragging');
+
+// The Put back question (v1.1.2, R2) is #putBackDialog, a dialog of the page: a browser confirm() would be answered with `false` by
+// Chrome at once, unseen, in a background tab. Its two buttons are the only answer (js/store.js, storePutBackAnswer). Esc doesn't
+// answer: its cancel event is prevented, and a dialog that closes without an answer anyway opens again in a later task.
+const putBackDialog = document.getElementById('putBackDialog');
+storeUI.putBackOpen = (message) => {
+  document.getElementById('putBackText').textContent = message;
+  if (!putBackDialog.open) putBackDialog.showModal();
+};
+storeUI.putBackClose = () => {
+  if (putBackDialog.open) putBackDialog.close();
+};
+document.getElementById('putBackPutBtn').addEventListener('click', () => storePutBackAnswer(true));
+document.getElementById('putBackKeepBtn').addEventListener('click', () => storePutBackAnswer(false));
+putBackDialog.addEventListener('cancel', (e) => e.preventDefault());
+putBackDialog.addEventListener('close', () => {
+  if (!storeQuestionOpen) return; // answered, or resolved by another tab: store.js has cleared it before closing the dialog
+  setTimeout(() => {
+    if (storeQuestionOpen && !putBackDialog.open) putBackDialog.showModal();
+  }, 0);
+});
+
+// The dialog has closed (Save, Cancel, the cross, Esc): drop its snapshot and previews, then do what waited for it.
+els.itemDialog.addEventListener('close', () => {
+  dialogSnapshot = null;
+  setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
+  revokeDialogObjectURLs();
+  storeFlush();
+});
+
+// B10, part 1 (v1.1.2): Save is disabled synchronously at the start of the submit handler, so one click makes one task. It is
+// enabled again on every exit: the empty-title return, a failed save, Cancel, the cross, Esc (the dialog's close event) and the
+// next openEditor.
+function setSaving(on) {
+  els.saveItemBtn.disabled = !!on;
+}
+
+const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
+
+/** A file read for the dialog: { rec } (null when there is no such record), or { unavailable: true } when file storage can't be read. */
+async function dialogFileRecord(id) {
+  try {
+    return { rec: await getFileRecord(id) };
+  } catch (err) {
+    return { unavailable: true };
+  }
+}
+
+/** A preview card that says a file can't be shown because file storage is unavailable. */
+function unavailablePreviewCard(label) {
+  const card = document.createElement('div');
+  card.className = 'preview-card';
+  const cap = document.createElement('div');
+  cap.textContent = label + ' (unavailable)';
+  card.append(cap);
+  els.attachPreview.appendChild(card);
+}
+
+// The dialog's preview of the task's current icon and attachments (the dialog's copy of the task). Its object URLs are the
+// dialog's own (revoked here and when the dialog closes), so a render of the list never blanks an open dialog. With file
+// storage down the dialog still opens and the previews say "unavailable".
+async function renderAttachmentPreview(task) {
+  revokeDialogObjectURLs();
+  els.attachPreview.innerHTML = '';
+
+  // Preview any existing attachments & icon
+  if (task?.iconId) {
+    const { rec, unavailable } = await dialogFileRecord(task.iconId);
+    if (unavailable) unavailablePreviewCard('Current icon');
+    if (rec) {
+      const card = document.createElement('div'); card.className = 'preview-card';
+      const img = document.createElement('img'); img.src = URL.createObjectURL(rec.blob);
+      _dialogObjectURLs.add(img.src);
+      const cap = document.createElement('div'); cap.textContent = 'Current icon';
+      card.append(img, cap); els.attachPreview.appendChild(card);
+    }
+  }
+
+  for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
+    if (!isObj(a)) continue;
+    const { rec, unavailable } = await dialogFileRecord(a.id);
+    if (unavailable) unavailablePreviewCard(ensurePathLength(a.name || 'file', 24));
+    if (rec) {
+      const card = document.createElement('div');
+      card.className = 'preview-card';
+      const img = document.createElement('img');
+      if ((rec.type || '').startsWith('image/')) img.src = URL.createObjectURL(rec.blob);
+      // keep previous fallback
+      else img.src = FILE_PLACEHOLDER_SVG;
+      _dialogObjectURLs.add(img.src);
+      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name, 24);
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
+      removeBtn.textContent = '✕';
+      removeBtn.className = 'remove-attachment-btn';
+      removeBtn.title = 'Remove this file';
+      removeBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (!storeDialog('confirm', 'Remove this attachment?')) return;
+        // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
+        // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
+        // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
+        // and the snapshot so that a later Save can't bring it back.
+        removeAttachment(editingTask, a.id, true, (result) => {
+          if (result.status !== 'written') return;
+          if (editingTask) {
+            if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
+            if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
+          }
+          if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
+          renderAttachmentPreview(editingTask);
+        });
+      };
+      card.append(img, cap);
+      if (typeof a.id === 'string' && a.id) card.append(removeBtn); // no ✕ without an id, as on the card's pill (R10)
+      els.attachPreview.appendChild(card);
+    }
+  }
+}
+
+async function openEditor(ref=null) {
+  if (!taskCanMutate()) return; // the commit refuses too; this is before any file read
+  setSaving(false);
+  const task = ref == null ? null : resolveTask(ref);
+  if (ref != null && !task) return;
+  // the dialog's copy of the task as read: it finds the task again in the fresh list, and it is what "save as a new task" copies
+  editingTask = task ? JSON.parse(JSON.stringify(task)) : null;
+  els.dialogTitle.textContent = task ? 'Edit Task' : 'New Task';
 
   els.titleInput.value = task?.title || '';
   els.dueInput.value = task?.due || '';
@@ -155,49 +402,28 @@ async function openEditor(id=null) {
   els.colorInput.value = task?.color || '#6d28d9';
   els.iconInput.value = '';
   els.filesInput.value = '';
-  els.attachPreview.innerHTML = '';
+  // the snapshot, before the first await: what the controls hold after the assignments above
+  dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
-  // Preview any existing attachments & icon
-  if (task?.iconId) {
-    const rec = await getFileRecord(task.iconId);
-    if (rec) {
-      const card = document.createElement('div'); card.className = 'preview-card';
-      const img = document.createElement('img'); img.src = URL.createObjectURL(rec.blob);
-      _objectURLs.add(img.src);
-      const cap = document.createElement('div'); cap.textContent = 'Current icon';
-      card.append(img, cap); els.attachPreview.appendChild(card);
-    }
-  }
-
-  for (const a of task?.attachments || []) {
-    const rec = await getFileRecord(a.id);
-    if (rec) {
-      const card = document.createElement('div');
-      card.className = 'preview-card';
-      const img = document.createElement('img');
-      if ((rec.type || '').startsWith('image/')) img.src = URL.createObjectURL(rec.blob);
-      // keep previous fallback
-      else img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
-      _objectURLs.add(img.src);
-      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name, 24);
-      const removeBtn = document.createElement('button');
-      removeBtn.textContent = '✕';
-      removeBtn.className = 'remove-attachment-btn';
-      removeBtn.title = 'Remove this file';
-      removeBtn.onclick = async (e) => {
-        e.stopPropagation();
-        if (confirm('Remove this attachment?')) {
-          await removeAttachment(task.id, a.id);
-          // re-open editor to refresh preview
-          await openEditor(task.id);
-        }
-      };
-      card.append(img, cap, removeBtn); els.attachPreview.appendChild(card);
-    }
+  try {
+    await renderAttachmentPreview(task);
+  } catch (err) {
+    dialogSnapshot = null; // the dialog never opened: nothing may hold adoption back
+    throw err;
   }
   els.itemDialog.showModal();
   els.titleInput.focus();
 }
+
+/** Delete file records that this save wrote and that nothing references. */
+function discardNewFiles(ids) {
+  if (!ids.length) return;
+  (async () => {
+    for (const id of ids) await deleteFileById(id);
+  })().catch(err => console.warn('cleanup failed', err));
+}
+
+const SAVE_AS_NEW_QUESTION = 'This task was deleted in another tab. Save your changes as a new task?';
 
 // Update
 els.itemForm.addEventListener('submit', async (e) => {
@@ -206,149 +432,274 @@ els.itemForm.addEventListener('submit', async (e) => {
     itemDialog.close();
     return;
   }
-  const title = els.titleInput.value.trim();
-  if (!title) return;
-  const due = els.dueInput.value || '';
-  const description = els.descInput.value || '';
-  const color = els.colorInput.value || '#6d28d9';
+  // B10, part 2 (v1.1.2, R13): a submit that arrives while Save is disabled (a dispatched event, requestSubmit()) is a second one
+  // for a save that has started: it does nothing
+  if (els.saveItemBtn.disabled) return;
+  setSaving(true); // synchronously, before anything can await: a second click on the disabled button does nothing (B10)
+  if (!taskCanMutate()) {
+    setSaving(false);
+    // the tab became unreadable while the dialog was open (R12): the dialog stays open with its input, and says why nothing was saved
+    if (state.unreadable) storeDialog('alert', "Your saved tasks couldn't be read, so this change wasn't saved. Use Export raw data instead.");
+    return;
+  } // before any file put
+  const values = formValues();
+  if (!values.title) { setSaving(false); return; }
+  // captured before any await: Cancel and a second click can change them
+  const task = editingTask;
+  const snap = dialogSnapshot;
+  const iconFile = els.iconInput.files && els.iconInput.files[0] ? els.iconInput.files[0] : null;
+  const chosen = els.filesInput.files ? [...els.filesInput.files] : [];
 
-  // icon
-  let iconId = null;
-  if (els.iconInput.files && els.iconInput.files[0]) {
-      const file = els.iconInput.files[0];
-      iconId = await putFileBlob(file, file.name, file.type);
-  } else if (editingId) {
-      const existing = state.tasks.find(t => t.id === editingId);
-      iconId = existing?.iconId || null;
-  }
+  // With file storage down a chosen file can't be stored: say why and save nothing (the dialog stays open)
+  if ((iconFile || chosen.length) && alertIfFilesUnavailable()) { setSaving(false); return; }
 
-  // attachments
-  let newAtt = [];
-  if (els.filesInput.files && els.filesInput.files.length) {
-    for (const f of els.filesInput.files) {
+  const newFileIds = [];
+  let newIconId = null;
+  const newAtt = [];
+  try {
+    // icon
+    if (iconFile) {
+      newIconId = await putFileBlob(iconFile, iconFile.name, iconFile.type);
+      newFileIds.push(newIconId);
+    }
+    // attachments
+    for (const f of chosen) {
       const id = await putFileBlob(f, f.name, f.type);
+      newFileIds.push(id);
       newAtt.push({ id, name: f.name, type: f.type });
     }
-  }
-  // keep existing attachments on edit
-  if (editingId) {
-    const existing = state.tasks.find(t => t.id === editingId)?.attachments || [];
-    newAtt = existing.concat(newAtt);
+  } catch (err) {
+    discardNewFiles(newFileIds); // nothing ever referenced them
+    setSaving(false);
+    storeDialog('alert', "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
+    return;
   }
 
-  if (editingId) {
-    Object.assign(state.tasks.find(t => t.id === editingId), {
-      title, due, description, color, iconId, attachments: newAtt
-    });
-  } else {
-    state.tasks.unshift({
-      id: uid(),
-      title, due, description, color,
-      iconId: iconId || null,
-      attachments: newAtt,
-      completed: false,
-      createdAt: Date.now(),
-    });
-  }
-  els.itemDialog.close();
-  render();
+  // A chosen icon replaces an inline one: iconDataURL, iconName and iconType leave in the patch that sets iconId (§4.4 allows it
+  // once iconId is set), so no later load's move can put the old inline icon back over the chosen one (R8)
+  const inlineIconKeys = newIconId ? ['iconDataURL', 'iconName', 'iconType'] : undefined;
+
+  // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments plus the new ones
+  const changedFields = (cur) => {
+    const patch = {};
+    for (const k of ['title', 'due', 'description', 'color']) if (values[k] !== snap.values[k]) patch[k] = values[k];
+    if (newIconId) patch.iconId = newIconId;
+    // appended to the fresh task's attachments, which include any that another tab added
+    if (newAtt.length) patch.attachments = [...(Array.isArray(cur.attachments) ? cur.attachments : []), ...newAtt];
+    return patch;
+  };
+
+  // asNew: the task was deleted in another tab and the user chose to save the edit as a new task (item 4)
+  const commitSave = (asNew) => dialogCommit({
+    name: asNew ? 'saveAsNew' : (task ? 'edit' : 'create'),
+    apply(list, ctx) {
+      if (!task) {
+        // item 8: a task made in the New Task dialog gets updatedAt equal to its createdAt, and completedAt: null
+        const now = Date.now();
+        list.unshift(normalizeTaskItem({
+          id: uid(),
+          title: values.title, due: values.due, description: values.description, color: values.color,
+          iconId: newIconId || null,
+          attachments: newAtt,
+          completed: false,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null,
+        }));
+        return list;
+      }
+      const i = findTaskIndex(list, task);
+      if (i < 0) {
+        if (!asNew) { ctx.missing = true; return null; } // nothing is written; the done callback asks
+        // A new task built from the copy this dialog read: every field (kind and unknown ones included), the user's changed
+        // fields and appended files applied, a fresh id, createdAt = updatedAt = now, completed as it was and completedAt
+        // now if completed, else null. File references in the copy are kept, even if their records are gone.
+        const now = Date.now();
+        list.unshift(patchTaskItem(task, {
+          ...changedFields(task),
+          id: uid(), createdAt: now, updatedAt: now, completedAt: task.completed ? now : null,
+        }, { remove: inlineIconKeys }));
+        return list;
+      }
+      // patch only what the user changed; an untouched field stays as stored (if another tab put the original back, the
+      // edit's patch applies to it)
+      const cur = list[i];
+      const patch = changedFields(cur);
+      if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
+      list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
+      return list;
+    },
+    done(result) {
+      if (result.ctx.missing) {
+        // The task is gone from the stored list. A prompt ends the step: OK starts a new commit from the top (fresh read), so a
+        // write from another tab that landed while the question was open survives, and so does the new task. The new commit
+        // waits out the settle after the dialog (js/store.js), so that read sees the writes that landed while it was open.
+        if (storeDialog('confirm', SAVE_AS_NEW_QUESTION)) {
+          commitSave(true);
+        } else {
+          // Cancel: the records this save wrote are deleted (nothing references them), and the dialog stays open with its
+          // input and Save enabled again: Save asks again, or the user closes the dialog (a tab switch can answer a confirm
+          // with false in Chrome, and that must not throw the typed edit away).
+          discardNewFiles(newFileIds);
+          setSaving(false);
+        }
+        return;
+      }
+      if (result.status === 'written' || result.status === 'noop' || result.status === 'failed') {
+        els.itemDialog.close();
+      } else {
+        discardNewFiles(newFileIds); // refused or dropped: nothing references them
+        setSaving(false);
+      }
+    },
+  });
+  commitSave(false);
 });
 
-async function removeAttachment(taskId, fileId) {
-  const task = state.tasks.find(t => t.id === taskId);
+// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file
+// record is deleted at once once the list is stored, but only if no task of the stored list references it.
+function removeAttachment(taskRef, fileId, fromDialog, onDone) {
+  if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
+  const target = resolveTask(taskRef);
+  if (!target) return;
+  return (fromDialog ? dialogCommit : tasksCommit)({
+    name: 'removeAttachment',
+    apply(list, ctx) {
+      const i = findTaskIndex(list, target);
+      if (i < 0) { ctx.missing = true; return null; }
+      const cur = list[i];
+      if (!Array.isArray(cur.attachments)) return null;
+      const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
+      if (next.length === cur.attachments.length) return null;
+      const hadId = typeof cur.id === 'string';
+      list[i] = patchTaskItem(cur, { attachments: next }, { stamp: true }); // an attachment removal is a content change (item 8)
+      if (!hadId) ctx.assignedId = list[i].id;
+      return list;
+    },
+    done(result) {
+      if (result.status === 'written') releaseFiles([fileId], result.list);
+      if (onDone) onDone(result);
+    },
+  });
+}
+
+/** The file ids that a task holds: its icon and its attachments. */
+const filesOfTask = (t) => [t.iconId, ...(Array.isArray(t.attachments) ? t.attachments : []).map(a => isObj(a) ? a.id : null)].filter(id => typeof id === 'string' && id);
+
+function deleteTask(ref, prompt=true) {
+  const task = resolveTask(ref);
+  if (!task || !taskCanMutate()) return;
+  // a prompt ends the step: the mutation starts from the top (re-read, checks, patch, write) after it, and the commit waits
+  // 250 ms after the dialog (the settle, js/store.js) before it reads
+  if (prompt && !storeDialog('confirm', 'Delete this task?')) return;
+  tasksCommit({
+    name: 'delete',
+    apply(list, ctx) {
+      const i = findTaskIndex(list, task);
+      if (i < 0) { ctx.missing = true; return null; } // already deleted elsewhere
+      ctx.removed = list.splice(i, 1)[0];
+      return list;
+    },
+    done(result) {
+      // delete the removed task's files that no task of the stored list still uses (never when the write failed)
+      if (result.status === 'written' && result.ctx.removed) releaseFiles(filesOfTask(result.ctx.removed), result.list);
+      if (result.status !== 'written') render();
+    },
+  });
+}
+
+function duplicateTask(ref) {
+  const task = resolveTask(ref);
   if (!task) return;
-
-  // Remove from task
-  task.attachments = task.attachments.filter(a => a.id !== fileId);
-
-  // If no other task uses this file, delete from IndexedDB
-  const stillUsed = state.tasks.some(t =>
-    (t.iconId === fileId) ||
-    (t.attachments || []).some(a => a.id === fileId)
-  );
-  if (!stillUsed) {
-    await deleteFileById(fileId);
-  }
-
-  saveLocal();
-  render();
+  tasksCommit({
+    name: 'duplicate',
+    apply(list, ctx) {
+      const i = findTaskIndex(list, task);
+      if (i < 0) { ctx.missing = true; return null; }
+      const copy = JSON.parse(JSON.stringify(list[i]));
+      // B13 and item 8: a duplicate keeps " (copy)" and completed: false, gets a fresh id, createdAt = updatedAt = now and
+      // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
+      const now = Date.now();
+      copy.id = uid();
+      copy.title = copy.title + ' (copy)';
+      copy.completed = false;
+      copy.createdAt = now;
+      copy.updatedAt = now;
+      copy.completedAt = null;
+      list.splice(i + 1, 0, normalizeTaskItem(copy));
+      return list;
+    },
+  });
 }
 
-function deleteTask(id, prompt=true) {
-  const i = state.tasks.findIndex(t => t.id === id);
-  if (i >= 0) {
-    if (prompt) {
-      if(confirm('Delete this task?')){
-        const removed = state.tasks.splice(i, 1)[0];
-        // gather referenced IDs still in use
-        const stillUsed = new Set();
-        for (const t of state.tasks) {
-          if (t.iconId) stillUsed.add(t.iconId);
-          for (const a of t.attachments || []) stillUsed.add(a.id);
-        }
-        // delete files that belonged to removed and are not in stillUsed
-        (async () => {
-          if (removed.iconId && !stillUsed.has(removed.iconId)) await deleteFileById(removed.iconId);
-          for (const a of removed.attachments || []) {
-            if (!stillUsed.has(a.id)) await deleteFileById(a.id);
-          }
-        })().catch(err => console.warn('cleanup failed', err));
-        render();
-      }
-    } else {
-        const removed = state.tasks.splice(i, 1)[0];
-        // gather referenced IDs still in use
-        const stillUsed = new Set();
-        for (const t of state.tasks) {
-          if (t.iconId) stillUsed.add(t.iconId);
-          for (const a of t.attachments || []) stillUsed.add(a.id);
-        }
-        // delete files that belonged to removed and are not in stillUsed
-        (async () => {
-          if (removed.iconId && !stillUsed.has(removed.iconId)) await deleteFileById(removed.iconId);
-          for (const a of removed.attachments || []) {
-            if (!stillUsed.has(a.id)) await deleteFileById(a.id);
-          }
-        })().catch(err => console.warn('cleanup failed', err));
-        render();
-    }
-  }
-}
-
-function duplicateTask(id) {
-  const t = state.tasks.find(tt => tt.id === id);
-  if (!t) return;
-  const copy = JSON.parse(JSON.stringify(t));
-  copy.id = uid();
-  copy.title = copy.title + ' (copy)';
-  copy.completed = false;
-  state.tasks.splice(state.tasks.indexOf(t)+1, 0, copy);
-  render();
-}
-function toggleComplete(id, isDone) {
-  const t = state.tasks.find(tt => tt.id === id);
-  if (!t) return;
-  t.completed = !!isDone;
-  render();
+function toggleComplete(ref, isDone) {
+  const task = resolveTask(ref);
+  if (!task) return;
+  tasksCommit({
+    name: 'toggleComplete',
+    apply(list, ctx) {
+      const i = findTaskIndex(list, task);
+      if (i < 0) { ctx.missing = true; return null; }
+      // completing or un-completing is a content change (item 8): updatedAt, and completedAt = now or null. A toggle that
+      // finds the task already in that state (another tab did it) changes nothing and stamps nothing.
+      if (!!list[i].completed === !!isDone) return null;
+      const now = Date.now();
+      list[i] = patchTaskItem(list[i], { completed: !!isDone, completedAt: isDone ? now : null }, { stamp: now });
+      return list;
+    },
+    // a refused or no-op toggle puts the checkbox back
+    done(result) { if (result.status !== 'written') render(); },
+  });
 }
 
 // ---------- Sorting & Filtering ----------
-els.searchInput.addEventListener('input', render);
+els.searchInput.addEventListener('input', () => {
+  cancelDrag();
+  render();
+});
 els.sortSelect.addEventListener('change', (e) => {
+  cancelDrag();
+  const changed = e.target.value !== state.sort; // a key is written only when it changes (item 11)
   state.sort = e.target.value;
+  if (changed) writeSetting('hw.sort', state.sort);
   render();
 });
 
 // ---------- Completed utilities ----------
 els.clearCompletedBtn.addEventListener('click', () => {
-  if (confirm('Clear all completed tasks?')) {
-    state.tasks = state.tasks.filter(t => !t.completed);
-    render();
-  }
+  if (!taskCanMutate()) return;
+  if (!storeDialog('confirm', 'Clear all completed tasks?')) return;
+  // the tasks that are completed in this tab's list (the filter is ignored), taken after the prompt; one that another tab
+  // completed meanwhile is not among them, and one that another tab un-completed stays
+  const doomed = state.tasks.filter(t => t.completed);
+  const ids = new Set(doomed.filter(t => typeof t.id === 'string').map(t => t.id));
+  const texts = new Set(doomed.filter(t => typeof t.id !== 'string').map(t => JSON.stringify(t)));
+  tasksCommit({
+    name: 'clearCompleted',
+    apply(list) {
+      const next = list.filter(e => !(isObj(e) && e.completed && (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)))));
+      return next.length === list.length ? null : next;
+    },
+  });
 });
 
 // ---------- Export/Import ----------
 els.exportBtn.addEventListener('click', async () => {
+  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
+  // unreadable while open still has the list it shows, and exports it.
+  if (state.unreadable && !storeLastSealed) {
+    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
+    return;
+  }
+  // An export with files needs file storage: if it is unavailable the export says why instead of leaving the files out
+  if (state.tasks.some(t => filesOfTask(t).length)) {
+    try {
+      await openDB();
+    } catch (err) {
+      alertIfFilesUnavailable();
+      return;
+    }
+  }
   // Build full export object with attachments inlined
   const exportTasks = [];
   for (const t of state.tasks) {
@@ -364,7 +715,8 @@ els.exportBtn.addEventListener('click', async () => {
     }
     // attachments
     const outAtt = [];
-    for (const a of t.attachments || []) {
+    for (const a of (Array.isArray(t.attachments) ? t.attachments : [])) { // an entry that isn't an object is kept in storage and left out (R9)
+      if (!isObj(a)) continue;
       const rec = await getFileRecord(a.id);
       if (rec && rec.blob) {
         outAtt.push({
@@ -386,7 +738,8 @@ els.exportBtn.addEventListener('click', async () => {
 
 // ---------- Keyboard shortcuts ----------
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'n' && !els.itemDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
+  // (the Put back question is a modal of its own: a New Task dialog opened on top of it would leave it unanswerable behind)
+  if (e.key === 'n' && !els.itemDialog.open && !putBackDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
 });
 
 // fixes hitting reset on enter

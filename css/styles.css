@@ -317,3 +317,26 @@ footer a { color: var(--primary-500); text-decoration: none; }
 
 /* Helpful utility classes */
 .hidden { display: none !important; }
+/* v1.1.2: a mutation is waiting for another tab's write to settle (js/store.js, the queue): the page shows a progress cursor. */
+body.busy, body.busy * { cursor: progress; }
+/* v1.1.2: until the load has finished (the list is read, the seal checked, the inline move done) the list's controls and New Task
+   are inert and the cursor shows progress; the class comes off in the step that sets state.loaded. */
+body.loading, body.loading * { cursor: progress; }
+body.loading #newItemBtn, body.loading #clearCompletedBtn, body.loading .panel-tools, body.loading .todo-list { pointer-events: none; }
+
+/* v1.1.2: the notice, one element at the top of the main area. A translucent rounded panel like the list panels, in the
+   theme's variables only, with an accent edge; its buttons are the existing .secondary-btn. */
+.notice {
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; gap: 10px;
+  background: color-mix(in oklab, var(--surface-2) 60%, transparent 40%);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 18px;
+  box-shadow: var(--card-shadow);
+  padding: 12px 16px;
+}
+.notice[hidden] { display: none; }
+.notice-entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.notice-entry p { margin: 0; flex: 1 1 260px; }

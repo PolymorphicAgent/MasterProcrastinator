@@ -8,6 +8,7 @@ import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
 export const KNOWN = knownUser();
@@ -36,7 +37,7 @@ export function task(id, title, extra = {}) {
  * the title has finished: while it runs, the header covers the buttons on a narrow screen and clicks don't land.
  */
 export async function waitForApp(page) {
-  await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '');
+  await waitForLoaded(page); // the first render and state.loaded (v1.1.2, ready.js)
   await page.waitForFunction(() => {
     const el = document.querySelector('.typing-title');
     const typing = el?.getAnimations().find((a) => a.animationName === 'typing');

@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture, fixtureBuffer, PNG_1X1, tap, settle } from './bugs1-support.js';
 
 guard();
@@ -18,7 +18,7 @@ guard();
 async function boot(page) {
   await seed(page, fixture('v1-bug-b08-orphans.json'));
   await page.clock.install(); // time still flows; it only lets the test jump ahead
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('.todo-item')).toHaveCount(2);
   expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_b08att', 'f_b08icon']);
 }
@@ -31,6 +31,7 @@ async function afterADay(page) {
   await page.clock.fastForward('25:00:00');
   await settle(page, 300);
   await page.reload();
+  await waitForLoaded(page);
   await expect(page.locator('#newItemBtn')).toBeVisible();
 }
 
