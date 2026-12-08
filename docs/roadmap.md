@@ -114,7 +114,9 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
      - Playwright's Firefox and WebKit builds, if the owner approves them.
 
      Each new worktree runs `npm ci --offline`, so a cache miss fails loudly instead of downloading. The installed
-     Chromium is reused: `npx playwright install` is never run for it;
+     Chromium is reused: `npx playwright install` is never run for it. **The one exception is the one-time setup of a
+     new machine** (the online `npm ci` and Playwright's browsers: `docs/agents/new-machine.md`): the parent runs it
+     after the owner approves it in chat, with source and size, and subagents never do;
    - commit the brief as the branch's first commit.
 2. **Build** (Sonnet implementer): commits often, and adds a Log line to the progress file after each commit.
    Implementers never run the stamp; only Finalize does (§2.7).
@@ -132,7 +134,11 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
       the build that the server printed;
    3. `npm run stamp -- <X.Y.Z>` (from v1.3.1, §2.7);
    4. `npm test`, then `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1), and
-      `npm run test:matrix` for UI versions (from v1.3.3);
+      `npm run test:matrix` for UI versions (from v1.3.3). `npm test` must pass in each shell the owner uses on that OS:
+      on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell. While development runs in WSL, each
+      checkpoint also gets one `npm test` run on the Windows side of the same machine (`docs/agents/new-machine.md`),
+      so the Windows code paths keep passing. Expected skip counts differ by OS and are recorded per machine in
+      `docs/progress/state.md`;
    5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update
       `docs/progress/state.md` (the memory rule above applies);
    6. commit.
@@ -1093,8 +1099,21 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
   - Linux-only behaviour is checked in the container by `tools/check-container.mjs` (v1.1.6).
 - **Ports:** each run uses `MP_PORT` or a free port, with `reuseExistingServer: false`. A global setup checks that the
   server it reached serves this worktree.
-- **Load:** Playwright uses at most half the CPU cores per run, and the parent runs at most 2 e2e suites at once
-  across worktrees. The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
+- **Load:** the e2e worker count is sized per machine (`MP_WORKERS`, from v1.1.5). The owner asked for it on 2026-12-08:
+  "please leave the number of workers configurable, and write down that a new chat should test available resources
+  and size workers accordingly." **Workers are sized per machine.** A new chat on a new machine first tests the available
+  resources (`npm run doctor` (from v1.1.6), or until it exists: logical CPUs, free and total RAM, free disk), sets
+  `MP_WORKERS`, runs one full `npm test`, and records the profile and the counts in `docs/progress/state.md`.
+  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1.
+  - Above 8 is unproven: raise it only after two clean full runs with at least 2 GB free at the lowest point and no
+    load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts).
+  - Never copy another machine's number: this repo was developed on 16 CPUs and 31.5 GB at 8 workers, about 1.2 GB per
+    worker, which took free RAM from 10.6 GB to under 1 GB.
+  - Never pass `--workers`. Set the variable per command (`MP_WORKERS=4 npm test`; PowerShell: `$env:MP_WORKERS=4; npm test`).
+  - Concurrent suites share the budget: the sum of their `MP_WORKERS` stays within it, and one worktree never runs two
+    full suites at once.
+
+  The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
 - **Entry URLs** come from `tests/helpers/urls.js`: `CLASSIC_URL` (`'/'`) from v1.1.0; `V1_URL` (`'/v1/'`) and
   `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0; `PREVIEW_URL` and `REAL_URL` from v1.3.1. The
   switch-over changes `CLASSIC_URL` to `'/v1/'`, `REAL_URL` to `'/'` and `CHARACTERIZATION_URLS` to `[V1_URL]`, so
