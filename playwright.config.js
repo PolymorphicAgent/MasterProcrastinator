@@ -7,9 +7,9 @@
 
 import { defineConfig, devices } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workersFor } from './tests/helpers/workers.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -34,8 +34,11 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 // touch and no-movement tests will too (roadmap §6).
 const TIMING_PASS = process.env.MP_E2E_PASS === 'timing';
 
-// At most half the CPU cores per run (the parent also runs at most 2 e2e suites at once across worktrees).
-const WORKERS = TIMING_PASS ? 1 : Math.max(1, Math.floor(os.availableParallelism() / 2));
+// Workers: MP_WORKERS if set (a positive integer, else the config throws), otherwise half the logical CPUs, at least 1;
+// the timing pass is always 1. The rules are in tests/helpers/workers.js. Never pass --workers: set MP_WORKERS. A new
+// machine sizes MP_WORKERS first (it tests the free RAM and CPUs, see docs/agents/new-machine.md); concurrent suites
+// share the machine, so the sum of their MP_WORKERS stays within its budget. tests/run-e2e.mjs prints the count.
+const { workers: WORKERS } = workersFor();
 
 // Software WebGL, so the particle background works in headless Chromium whatever the GPU situation.
 const WEBGL_ARGS = ['--enable-unsafe-swiftshader'];
