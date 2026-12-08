@@ -63,7 +63,7 @@ describe('storeDialog (every dialog of classic goes through it)', () => {
 
 describe('tasksCommit after a dialog', () => {
   const L = [t('t_1', 'one'), t('t_2', 'two')];
-  const fresh = (extra = {}) => loadStore({ local: sealedLocal(L), state: { tasks: L.map((x) => ({ ...x })) }, ...extra });
+  const fresh = (extra = {}) => loadStore({ local: sealedLocal(L), state: { tasks: L.map((x) => ({ ...x })) }, putBackAnswers: true, ...extra });
 
   test('a commit within 250 ms of a dialog is queued (busy), reads nothing, and runs at 250 ms', () => {
     for (const kind of ['confirm', 'alert', 'prompt']) {
@@ -166,22 +166,23 @@ describe('tasksCommit after a dialog', () => {
     assert.deepEqual(storedTitles(s), ['A', 'again']);
   });
 
-  test('a mutation queued behind a seal mismatch also waits out the settle after the Put back question, and drains after the decision ends', () => {
-    const s = fresh();
+  test('a mutation queued behind a seal mismatch drains the moment the Put back question is answered: the question is a dialog of the page, not a browser dialog, so no settle follows it', () => {
+    const s = fresh({ putBackAnswers: null }); // the test clicks
     s.run('storeLoadBegin()');
     s.storage.map.set('hw.tasks', JSON.stringify([t('t_1', 'one'), t('t_2', 'two'), t('t_9', 'from an old tab')])); // stale seal
     commit(s, setTitle('t_1', 'mine'));
     assert.equal(s.run('storeDeciding'), true);
-    s.advance(250); // the re-read: the question (a confirm that answers true) closes at once
-    assert.equal(s.confirms.length, 1);
-    assert.equal(s.run('storeDeciding'), false);
-    assert.deepEqual(results(s), []); // still inside the settle after the question
-    assert.equal(s.run('storeQueue.length'), 1);
-    assert.equal(s.events.at(-1), 'busy');
-    s.advance(250);
-    assert.deepEqual(results(s), ['written']);
+    s.advance(250); // the re-read: the question opens and stays open
+    assert.equal(s.questions.length, 1);
+    assert.equal(s.questionOpen(), true);
+    assert.equal(s.run('storeDeciding'), true);
+    assert.deepEqual(results(s), []);
+    assert.equal(s.run('storeSettleLeft()'), 0);
+    s.answer(true);
+    assert.deepEqual(results(s), ['written']); // in the click's own task
     assert.equal(s.run('storeQueue.length'), 0);
     assert.equal(s.events.at(-1), 'idle');
+    assert.equal(s.confirms.length, 0);
     assert.equal(s.pendingTimers(), 0);
   });
 

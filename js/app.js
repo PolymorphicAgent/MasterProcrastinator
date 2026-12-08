@@ -72,9 +72,10 @@ function renderItem(task, isCompleted=false) {
 
   li.querySelector('.title').textContent = task.title || '(Untitled)';
   const dueEl = li.querySelector('.due');
-  dueEl.textContent = formatDue(task.due);
+  // A `due` or a `description` that isn't a string (a hand edit, an odd import) shows as empty; nothing is written back (R5)
+  dueEl.textContent = formatDue(typeof task.due === 'string' ? task.due : '');
   li.querySelector('.desc').innerHTML =
-    simpleMarkdown((task.description || '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
+    simpleMarkdown((typeof task.description === 'string' ? task.description : '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
 
 
   // Attachments
@@ -264,6 +265,27 @@ function dialogCommit(spec) {
 // card that is being dragged defers the draw of an adopted list and the Put back question.
 storeUI.adoptBlocked = () => dialogSnapshot !== null && dialogCommitsPending === 0 && dialogHasUnsavedInput();
 storeUI.dragging = () => !!document.querySelector('.todo-item.dragging');
+
+// The Put back question (v1.1.2, R2) is #putBackDialog, a dialog of the page: a browser confirm() would be answered with `false` by
+// Chrome at once, unseen, in a background tab. Its two buttons are the only answer (js/store.js, storePutBackAnswer). Esc doesn't
+// answer: its cancel event is prevented, and a dialog that closes without an answer anyway opens again in a later task.
+const putBackDialog = document.getElementById('putBackDialog');
+storeUI.putBackOpen = (message) => {
+  document.getElementById('putBackText').textContent = message;
+  if (!putBackDialog.open) putBackDialog.showModal();
+};
+storeUI.putBackClose = () => {
+  if (putBackDialog.open) putBackDialog.close();
+};
+document.getElementById('putBackPutBtn').addEventListener('click', () => storePutBackAnswer(true));
+document.getElementById('putBackKeepBtn').addEventListener('click', () => storePutBackAnswer(false));
+putBackDialog.addEventListener('cancel', (e) => e.preventDefault());
+putBackDialog.addEventListener('close', () => {
+  if (!storeQuestionOpen) return; // answered, or resolved by another tab: store.js has cleared it before closing the dialog
+  setTimeout(() => {
+    if (storeQuestionOpen && !putBackDialog.open) putBackDialog.showModal();
+  }, 0);
+});
 
 // The dialog has closed (Save, Cancel, the cross, Esc): drop its snapshot and previews, then do what waited for it.
 els.itemDialog.addEventListener('close', () => {

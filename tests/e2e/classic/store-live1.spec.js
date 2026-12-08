@@ -1,7 +1,8 @@
 // v1.1.2 (brief items 1 and 2): classic 1.0 (/__dev/ref/live1.0/, the code the live site serves until CP-1, fully booted) is the
 // old writer the seal exists for. It keeps its list in memory and writes it, unsealed, on render, on visibilitychange, on unload
 // and on its 20-minute tick. Classic 1.1 (tab A) sees a list whose seal does not match, waits 250 ms, shows the tasks it held,
-// and asks "Put back the tasks shown here?": OK writes the last sealed list again, Cancel keeps what 1.0 wrote and reseals it.
+// and asks "Put back the tasks shown here?" in a dialog of the page (v1.1.2, R2): "Put back" writes the last sealed list again, "Keep
+// the other tab's list" keeps what 1.0 wrote and reseals it. A browser confirm() never appears.
 // 1.0 has no `state.loaded`: its own boot signs are the first render and the particle scene (store-support.js openLive1).
 //
 // The 20-minute tick runs on a fake clock: the clock is installed on the context before any page opens, so it is the
@@ -12,8 +13,8 @@ import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import {
-  PUT_BACK, answer, cardOf, openLive1, plainOriginPage, raw, renameIn, seedSealed, storedRaw, storedTasks, storedTitles,
-  tap, task, untilTasksInclude, waitForLoaded, writeKey,
+  answerQuestion, countQuestions, expectQuestion, openLive1, plainOriginPage, putBackDialog, questionsAsked, raw, renameIn,
+  seedSealed, storedRaw, storedTasks, storedTitles, task, waitForLoaded, watchDialogs, writeKey,
 } from './store-support.js';
 
 guard(); // both pages are in the test's context; classic 1.0 logs console lines but no errors
@@ -30,12 +31,13 @@ async function staleOldTab({ page, context }) {
   const old = await openLive1(context);
   // 1.0's own load wrote the same text, so the seal still matches and A has nothing to say
   expect(await storedRaw(page)).toBe(raw(LIST()));
-  const dialogs = answer(page, true);
+  const dialogs = watchDialogs(page);
   await renameIn(page, 'Alpha', EDIT);
   const edited = await storedRaw(page);
   expect(edited).toContain(EDIT);
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(edited));
   expect(dialogs).toEqual([]);
+  await countQuestions(page);
   return { a: page, old, dialogs, edited };
 }
 
@@ -56,14 +58,18 @@ test.describe('classic 1.0 writes its stale list, and "Put back" restores the ed
       const { a, old, dialogs, edited } = await staleOldTab({ page, context });
       await write(old);
 
-      // A: the stored list is now 1.0's old one with A's seal; after 250 ms A shows what it held and asks once; OK puts it back
-      await expect.poll(() => dialogs.length, { message: 'the Put back question' }).toBe(1);
-      expect(dialogs[0]).toEqual({ type: 'confirm', message: expect.stringMatching(PUT_BACK) });
+      // A: the stored list is now 1.0's old one with A's seal; after 250 ms A shows what it held and asks once, in its own dialog;
+      // "Put back" puts it back
+      await expectQuestion(a);
+      expect(await storedRaw(a)).not.toBe(edited); // nothing is written until a button is clicked
+      await answerQuestion(a, true);
       await expect.poll(() => storedRaw(a)).toBe(edited); // the exact string of the last sealed list, written again
       expect(await storedRaw(a, 'hw.tasksSeal')).toBe(sealOf(edited));
       await expect(a.locator('#todoList .todo-item .title').first()).toHaveText(EDIT);
       expect(await storedRaw(a, 'hw.tasksSealBroken')).toBeUndefined(); // the marker is for a mismatch on load
-      expect(dialogs).toHaveLength(1); // no second prompt
+      expect(await questionsAsked(a)).toBe(1); // no second question
+      await expect(putBackDialog(a)).toBeHidden();
+      expect(dialogs).toEqual([]); // and no browser dialog
     });
   }
 });
@@ -74,35 +80,37 @@ test('a cancelled Put back keeps what 1.0 wrote and reseals it; the next delete 
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   const old = await openLive1(context);
-  const dialogs = answer(page, (message) => !PUT_BACK.test(message)); // Cancel on the Put back question, OK on anything else
+  const dialogs = watchDialogs(page);
   await renameIn(page, 'Alpha', EDIT);
+  await countQuestions(page);
   await old.locator('#searchInput').fill('a'); // 1.0 writes its stale list
 
-  await expect.poll(() => dialogs.length).toBe(1);
-  expect(dialogs[0].message).toMatch(PUT_BACK);
-  // Cancel: the stored list is 1.0's (without the edit), now sealed, and tab A shows it
+  await expectQuestion(page);
+  await answerQuestion(page, false); // "Keep the other tab's list"
+  // Keep: the stored list is 1.0's (without the edit), now sealed, and tab A shows it, with the notice that says to close the other tab
+  await expect(page.locator('#notice')).toContainText('Another tab running an older version changed your tasks');
   await expect.poll(async () => (await storedTitles(page))).toEqual(['Alpha', 'Beta', 'Gamma']);
   await expect.poll(async () => storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(page)));
   await expect(page.locator('#todoList .todo-item .title')).toHaveText(['Alpha', 'Beta']);
 
-  // the next mutation is synchronous: it has decided when the evaluate returns, no timer, no queue, no second prompt
-  // Changes on purpose in v1.1.2 (R1): the question closed less than 250 ms ago, so the test first waits out the settle
-  // (a commit within it is queued until it is over); from then on the mutation decides at once, as before
-  await expect.poll(() => page.evaluate(() => storeSettleLeft())).toBe(0);
+  // the next mutation is synchronous: it has decided when the evaluate returns, no timer, no queue, no second question. (The question
+  // is a dialog of the page, not a browser dialog, so no settle follows it.)
   const outcome = await page.evaluate(() => {
     const id = state.tasks.find((t) => t.title === 'Beta').id;
     deleteTask(id, false);
     return { titles: JSON.parse(localStorage.getItem('hw.tasks')).map((t) => t.title), queued: storeQueue.length, deciding: storeDeciding };
   });
   expect(outcome).toEqual({ titles: ['Alpha', 'Gamma'], queued: 0, deciding: false });
-  expect(dialogs).toHaveLength(1);
+  expect(await questionsAsked(page)).toBe(1);
+  expect(dialogs).toEqual([]);
 
   // a reload: the stored list is sealed, so there is no marker and no prompt
   await page.reload();
   await waitForLoaded(page);
   expect(await storedRaw(page, 'hw.tasksSealBroken')).toBeUndefined();
   expect(await storedTitles(page)).toEqual(['Alpha', 'Gamma']);
-  expect(dialogs).toHaveLength(1);
+  await expect(page.locator('#notice')).toBeHidden();
+  expect(dialogs).toEqual([]);
 });
 
 test('data written by classic 1.1 loads and saves in classic 1.0: the tasks show, and its own save keeps the 1.1 fields', async ({ page, context }) => {
@@ -125,10 +133,11 @@ test('an old tab\'s write when this tab has nothing sealed to put back: classic 
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   const other = await plainOriginPage(context);
-  const dialogs = answer(page, true);
+  const dialogs = watchDialogs(page);
   await writeKey(other, 'hw.tasks', raw([task('t_l3', 'From elsewhere')]));
   // an unsealed write over a sealed empty list is a mismatch: the tab asks whether to put its (empty) list back
-  await expect.poll(() => dialogs.length).toBe(1);
-  expect(dialogs[0].message).toMatch(PUT_BACK);
+  await expectQuestion(page);
+  await answerQuestion(page, true);
   await expect.poll(async () => storedRaw(page)).toBe('[]');
+  expect(dialogs).toEqual([]);
 });

@@ -38,9 +38,9 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 
 | Path | Role |
 |---|---|
-| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
+| `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, the Put back question's `#putBackDialog`, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
 | `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera, and the renderer: created only after `webglAvailable()` could make a context on a scratch canvas (and in a `try`/`catch`), so `renderer` is `null` without WebGL. |
-| `js/store.js` | Classic's storage layer (v1.1.2), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, "Put back"), `storeLoadBegin` / `storeSync` / `storeFlush` (the load check, `storage` events, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
+| `js/store.js` | Classic's storage layer (v1.1.2), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, then the Put back question: `storeRespond` opens it, `storePutBackAnswer` answers it), `storeLoadBegin` / `storeSync` / `storeResync` / `storeFlush` (the load check, `storage` events, the check when the load has finished or the tab is shown again, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
 | `js/utils.js` | `loadLocal` (reads the list through the store, then `moveInlineFiles`: inlined dataURLs into IndexedDB through the commit's load-only entry; there is no `saveLocal` any more), `writeSetting`, `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
 | `js/app.js` | `render()` (read-only) / `renderItem()` (a card resolves to its task object, not to `data-id`), CRUD (`openEditor` with its form snapshot, the submit handler, `removeAttachment`, `deleteTask`, `duplicateTask`, `toggleComplete`: each a mutation through `tasksCommit`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
 | `js/triggers.js` | Button/checkbox wiring, import, the settings toggles, the `storage` listener. Nothing saves on `beforeunload` or `visibilitychange`. |
@@ -108,7 +108,29 @@ that are never dropped). Read §4 before changing any code that writes storage.
   (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
   "Save your changes as a new task?"; Cancel deletes the file records that save wrote and leaves the dialog open with the typed edit and Save enabled (Chrome answers a `confirm` with false when the user switches tabs), OK starts a new commit that waits out the settle (below).
   **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
-  buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`.
+  buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`. It keeps **one row per entry
+  id** (R6): a row is created on the entry's first `setNotice` and its text is changed in place after that, `clearNotice` removes only its
+  row, and a button that exists is never recreated, so a focused button keeps its focus.
+- **The Put back question (v1.1.2, R2 and R3).** When a tab running an older version replaces the list, classic 1.1 asks whether to put
+  its own list back **in `#putBackDialog`, a `<dialog>` of the page, never in a `confirm()`**: Chrome answers a `confirm()` in a
+  background tab with `false` at once, unseen, and the 1.0 tab that triggers the question is the one the user works in. Never ask it
+  with a browser dialog. Its buttons ("Put back", a `.primary-btn`; "Keep the other tab's list", a `.secondary-btn`) are the only
+  answer: Esc is prevented (`cancel`), and a dialog that closes unanswered opens again in a later task. While it is open **nothing is
+  written**, and mutations wait in the queue. `storeRespond` records `storeAsked = { raw, marker }` (the stored string it found and
+  `hw.tasksSealBroken` then); a list is **resolved by a 1.1 tab** when its string differs from `asked.raw`, its seal matches and the
+  marker is unchanged. `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
+  task, with no dialog before it, and no settle): unreadable, then the unreadable rule; resolved, then adopt and write nothing, whatever
+  the answer; otherwise Put back writes the last sealed list (seal first) and Keep writes the stored list's seal when it doesn't match
+  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. A `storage` event or `storeResync` while the
+  question is open runs the same "resolved" check and closes the question with no answer, so an answer in one tab is never overridden by
+  another's. A question that waited for the item dialog or a drag (R3) is asked again by `storeDecide` unless the list is resolved by a
+  1.1 tab: the same string resealed by another tab's load or Keep, or a list after the marker changed, doesn't end it.
+- **What the load misses, and its errors (v1.1.2, R4 and R5).** `storage` events before `state.loaded` are dropped, so when the load
+  finishes, on `pageshow` with `persisted` and on `visibilitychange` to visible, `storeResync()` compares the stored `hw.tasks` string with
+  the one the tab holds (`storeLastSealed`) and runs `storeSync()` when they differ (it writes nothing unless that leads to the question).
+  `loadLocal` sets `state.loaded` and removes the `loading` class in a `finally`, and `storeLoadBegin`'s timer resolves its promise in a
+  `finally`, so an error in the load's render or seal decision (still reported) never leaves the page inert; `renderItem` shows a `due` or
+  a `description` that isn't a string as empty and writes nothing back.
 - **Dialogs and the settle (v1.1.2, R1).** **No commit reads storage within 250 ms of a browser dialog** (`confirm`, `alert`, `prompt`):
   Chromium and WebKit hand the page another tab's write that landed while a dialog was open only after the dialog's task (WebKit up to tens
   of milliseconds after it), so an earlier read would match its stale seal and overwrite that write with no warning. So **every dialog
@@ -231,7 +253,7 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   and paused-clock specs are `tests/e2e/classic/store-*.spec.js` with `store-support.js`; the storage layer's unit tests load
   `js/store.js` into a `vm` context with `tests/helpers/store-vm.js` (and compute seals with `tests/helpers/seal.js`). The sync specs are
   `sync-storage-events`, `sync-save-as-new`, `sync-load` (an `indexedDB.open` that fails or never settles, on a fake clock) and
-  `sync-notices`; the pages of the store, sync and rest specs have no WebGL (`noWebGL` in `store-support.js`: software WebGL on every page
-  makes two-page tests time out when the workers share the machine; see the helpers README); `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's CSS. The rest specs: `rest-stamps`,
+  `sync-notices`, `sync-load-errors` (R4, R5) and `sync-notice-rows` (R6); `store-putback` is the Put back question (R2, R3), answered by clicking its dialog (`expectQuestion` and `answerQuestion` in `store-support.js`; `watchDialogs` records the browser dialogs a test must not see); the pages of the store, sync and rest specs have no WebGL (`noWebGL` in `store-support.js`: software WebGL on every page
+  makes two-page tests time out when the workers share the machine; see the helpers README); `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's and the Put back dialog's CSS, and `tests/unit/store-putback.test.js` pins the answer rules (the vm helper's `s.questions`, `s.answer(true|false)`). The rest specs: `rest-stamps`,
   `rest-drag`, `rest-themes` (two tabs with one held stale) and `rest-settings-writes` (a `Storage` spy over the settings keys).
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

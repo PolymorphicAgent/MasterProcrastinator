@@ -8,6 +8,9 @@
 //     step: nothing here awaits, confirms or alerts between the read and the write. A mismatch queues the mutation, a
 //     250 ms timer re-reads, and only then is the mismatch declared (a prompt, the "Put back" question, or on load a
 //     marker).
+//   - the PUT BACK QUESTION (storeRespond, storePutBackAnswer): a dialog of the page (#putBackDialog), never a browser confirm(),
+//     which Chrome answers by itself in a background tab. While it is open nothing is written; the answer acts on a fresh read
+//     taken in the button's click handler, and a list that another 1.1 tab wrote meanwhile is adopted, not overwritten.
 //   - the SETTLE (storeDialog, SETTLE_MS): every browser dialog (confirm, alert, prompt) of the page goes through
 //     storeDialog, which records when it closed. No commit reads storage within 250 ms of that moment: it waits in the queue
 //     (the busy state shows) and runs when the 250 ms have passed. Chromium and WebKit hand the page another tab's write that
@@ -19,7 +22,7 @@
 // read-modify-write (item 7).
 //
 // This file touches no DOM at top level, and everything the page must provide (confirm, alert and prompt, the render, the
-// busy class, the notices, "is the dialog or a drag holding adoption back") goes through storeUI, which the page replaces
+// busy class, the notices, the Put back question, "is the dialog or a drag holding adoption back") goes through storeUI, which the page replaces
 // and the unit tests stub; the defaults of the three dialogs call the browser's. Nothing in js/ calls confirm, alert or
 // prompt but through storeDialog (a unit test greps for it). Bindings that tests need are function declarations
 // (a script's top-level const and let are not properties of a vm context).
@@ -49,6 +52,9 @@ const storeUI = {
   setBusy(on) {
     if (typeof document !== 'undefined' && document.body) document.body.classList.toggle('busy', !!on);
   },
+  // open the Put back question (the page's own dialog; its two buttons call storePutBackAnswer(true) and (false)), and close it
+  putBackOpen(message) {},
+  putBackClose() {},
   // true while the item dialog has unsaved input: an adopted list is not taken over (state.tasks stays as it is) and the Put
   // back question waits, until storeFlush() is called when the dialog has closed
   adoptBlocked() { return false; },
@@ -321,6 +327,11 @@ let storeRenderDeferred = false;
 let storeTimer = null;
 // The timer that drains the queue once the settle is over (null when none is set).
 let storeSettleTimer = null;
+// What the Put back question is about, from the moment this tab confirms a mismatch until it is answered or another 1.1 tab has
+// resolved it: { raw, marker } (the stored hw.tasks string it found, and hw.tasksSealBroken then; null when absent), or null.
+let storeAsked = null;
+// The Put back question is on screen (storeAsked is set; nothing is written until a button is clicked).
+let storeQuestionOpen = false;
 
 function storeBusyUpdate() {
   storeUI.setBusy(storeQueue.length > 0);
@@ -479,6 +490,8 @@ function storeDrain() {
 function storeFinishDecision() {
   storeDeciding = false;
   storeWaitingBlocked = false;
+  storeAsked = null;
+  storeQuestionOpen = false;
   storeDrain();
 }
 
@@ -498,6 +511,18 @@ function storeDecide() {
     storeFinishDecision();
     return;
   }
+  if (storeAsked) {
+    // This tab has an unanswered question (it waited for a dialog or a drag, or is asked again). Only a list that another 1.1 tab
+    // wrote after answering ends it. The same string resealed, a list after a change of the marker, and a new write from the old
+    // tab all ask again, about the string stored now; the last sealed list stays the previous state.
+    if (storeResolvedBy11(read, storeAsked)) {
+      storeAdopt(read);
+      storeFinishDecision();
+    } else {
+      storeRespond(read);
+    }
+    return;
+  }
   const seal = sealStatus(read);
   if (seal === 'ok' || seal === 'none') {
     // another tab's two writes have both landed: an ordinary change from a 1.1 tab
@@ -513,7 +538,23 @@ function storeDecide() {
   storeRespond(read);
 }
 
-/** A confirmed mismatch (code older than 1.1 or a hand edit wrote the list). Order: previous state, respond, adopt. */
+function storeMarker() {
+  try { return localStorage.getItem(TASKS_SEAL_BROKEN_KEY); } catch (e) { return null; }
+}
+
+/**
+ * Has a 1.1 tab answered, or written after answering? The stored hw.tasks is a readable list whose string differs from the one the
+ * question was about, its seal matches, and hw.tasksSealBroken is what it was when the question was asked. (The same string
+ * resealed by a load or by Keep, or a list after a load changed the marker, is not that: the old tab's write is still there.)
+ */
+function storeResolvedBy11(read, asked) {
+  return !!asked && read.kind === 'list' && read.raw !== asked.raw && sealStatus(read) === 'ok' && storeMarker() === asked.marker;
+}
+
+/**
+ * A confirmed mismatch (code older than 1.1 or a hand edit wrote the list). Order: previous state, then the question (a dialog of
+ * the page: storePutBackAnswer acts on its answer), then adoption. The question is about the string found now.
+ */
 function storeRespond(read) {
   if (!storeLastSealed) {
     // The tab loaded unreadable data: nothing was ever sealed here, so there is nothing to put back.
@@ -522,38 +563,68 @@ function storeRespond(read) {
     storeFinishDecision();
     return;
   }
+  storeAsked = { raw: read.raw, marker: storeMarker() };
   if (storeUI.adoptBlocked() || storeUI.dragging()) {
     storeWaitingBlocked = true; // storeFlush() resumes once the dialog has closed or the drag has ended
     return;
   }
-  // 1. the previous state is the last sealed list, and the tab shows it before the prompt
+  if (storeQuestionOpen) return;
+  // 1. the previous state is the last sealed list, and the tab shows it before the question
   state.tasks = taskEntries(parseStoredList(storeLastSealed.raw).list || []);
   storeDeferred = false;
   storeRenderDeferred = false;
   storeUI.render();
-  // 2. respond
-  if (storeDialog('confirm', STORE_PUT_BACK_QUESTION)) {
-    const now = readStoredTasks();
-    if (now.kind === 'unreadable') {
-      storeEnterUnreadable(); // the unreadable rule wins: nothing is written over it
-    } else if (!storeWriteTasks(storeLastSealed.raw)) {
-      storeUI.onWriteFailed({ name: 'putBack' });
-      const dropped = storeQueue.splice(0);
-      for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {} });
-    }
-    // else: the stored list is the one on screen now, and its seal matches
+  // 2. the question stays open until a button is clicked (or another 1.1 tab resolves it); nothing is written meanwhile
+  storeQuestionOpen = true;
+  storeUI.putBackOpen(STORE_PUT_BACK_QUESTION);
+}
+
+/**
+ * The answer to the Put back question (a button's click handler): `putBack` true writes the last sealed list again, false keeps
+ * what is stored. It reads storage afresh, in its own task, because the list may have changed while the question was open:
+ *   - unreadable: the unreadable rule, nothing is written;
+ *   - resolved by a 1.1 tab (storeResolvedBy11): adopt the stored list and write nothing, whatever the answer;
+ *   - otherwise Put back writes the last sealed list (seal first), Keep writes the seal of the stored list when it doesn't match
+ *     (no hw.tasks write) and adopts it, and the notice tells the user to close the other tab.
+ * Then the question closes and the queue drains.
+ */
+function storePutBackAnswer(putBack) {
+  if (!storeQuestionOpen) return;
+  const asked = storeAsked;
+  storeQuestionOpen = false;
+  storeUI.putBackClose();
+  const now = readStoredTasks();
+  if (now.kind === 'unreadable') {
+    storeEnterUnreadable(); // the unreadable rule wins: nothing is written over it
+  } else if (storeResolvedBy11(now, asked)) {
+    storeAdopt(now);
   } else {
-    // Cancel: keep what is stored, write only its seal, and adopt it (3.)
-    const now = readStoredTasks();
-    if (now.kind === 'unreadable') {
-      storeEnterUnreadable();
+    if (putBack) {
+      if (!storeWriteTasks(storeLastSealed.raw)) {
+        storeUI.onWriteFailed({ name: 'putBack' });
+        const dropped = storeQueue.splice(0);
+        for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {} });
+      }
+      // else: the stored list is the one on screen now, and its seal matches
     } else {
-      if (now.kind === 'list') storeWriteSealOnly(now.raw);
+      // Keep: what is stored stays; only its seal is written, when it doesn't match, and the list is adopted
+      if (now.kind === 'list' && sealStatus(now) !== 'ok') storeWriteSealOnly(now.raw);
       storeLastSealed = { raw: now.kind === 'list' ? now.raw : '[]' };
       state.tasks = taskEntries(now.list);
       storeUI.render();
     }
+    storeUI.onSealBroken();
   }
+  storeFinishDecision();
+}
+
+/** The question is open and storage may have changed (a storage event, the tab shown again): close it with no answer if a 1.1 tab resolved it. */
+function storeQuestionCheck() {
+  const read = readStoredTasks();
+  if (!storeResolvedBy11(read, storeAsked)) return;
+  storeQuestionOpen = false;
+  storeUI.putBackClose();
+  storeAdopt(read);
   storeFinishDecision();
 }
 
@@ -580,7 +651,9 @@ function storeFlush() {
  * The page's listener calls this for those keys only.
  */
 function storeSync() {
-  if (!state.loaded || storeDeciding) return;
+  if (!state.loaded) return;
+  if (storeQuestionOpen) { storeQuestionCheck(); return; }
+  if (storeDeciding) return;
   const read = readStoredTasks();
   if (read.kind === 'unreadable') {
     storeEnterUnreadable(); // the last readable list stays on screen, read-only
@@ -598,6 +671,26 @@ function storeSync() {
   } else {
     storeStartDecision();
   }
+}
+
+/**
+ * Compare what the tab holds with what is stored, for the times when no storage event can be relied on to have reached it: when
+ * the load finishes (events before `state.loaded` are dropped), on pageshow with `persisted`, and when the tab is shown again.
+ * When the stored hw.tasks is not the string this tab last read or wrote, run storeSync(): the seal check, then adoption or a
+ * decision. Nothing is written unless that check leads to the question.
+ */
+function storeResync() {
+  if (!state.loaded) return;
+  if (storeQuestionOpen) { storeQuestionCheck(); return; }
+  if (storeDeciding) return;
+  const read = readStoredTasks();
+  if (read.kind === 'unreadable') {
+    if (!state.unreadable) storeSync();
+    return;
+  }
+  const held = storeLastSealed ? storeLastSealed.raw : null;
+  const stored = read.kind === 'list' ? read.raw : '[]';
+  if (state.unreadable || stored !== held) storeSync();
 }
 
 // ---------- The load ----------
@@ -634,7 +727,10 @@ function storeLoadBegin() {
     storeWriteSealOnly(read.raw);
     storeLastSealed = { raw: read.raw };
   } else {
-    info.pending = new Promise(resolve => setTimeout(() => { storeLoadDecide(); resolve(); }, SEAL_REREAD_MS));
+    // resolved in a `finally`: an error in the decision or in the render it makes must not leave the load waiting for ever
+    info.pending = new Promise(resolve => setTimeout(() => {
+      try { storeLoadDecide(); } finally { resolve(); }
+    }, SEAL_REREAD_MS));
   }
   return info;
 }

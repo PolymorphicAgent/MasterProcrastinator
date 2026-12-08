@@ -4,7 +4,10 @@
 //   s.run('tasksCommit({ apply(list) { list.push({ id: "t_1" }); return list; } })');
 //
 // The context has a Map-backed `localStorage` (every write attempt is in `s.log`, failed ones marked), a `confirm` and an
-// `alert` (and a `prompt`) that record their calls, a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read and the
+// `alert` (and a `prompt`) that record their calls, a Put back question (a dialog of the page: `s.questions` records each opening
+// with the list shown then, `s.questionOpen()` says whether it is on screen, and `s.answer(true|false)` clicks a button; with
+// `putBackAnswers: [..]` (or `true` for always OK) the answers are given at once, inside the opening, which suits a test that is not
+// about what happens while the question is open), a manual clock (`s.advance(ms)` runs the due timers: the 250 ms re-read and the
 // settle after a dialog; `performance.now()` reads the same clock), and a `state`
 // and a `uid` as classic's globals.js has them. `storeUI` is stubbed: the hooks record into `s.events`, and
 // `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers (the dialog with unsaved input) and `s.sandbox.dragging` what `storeUI.dragging()` answers (a card is being dragged). Values that come out of the context are made of the
@@ -43,13 +46,14 @@ export function fakeStorage(initial = {}) {
   return { map, log, api, failSetItem: (predicate) => { failing = predicate; } };
 }
 
-export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [] } = {}) {
+export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [], putBackAnswers = null } = {}) {
   const storage = fakeStorage(local);
   const timers = [];
   let now = 0;
   const confirms = [];
   const alerts = [];
   const prompts = [];
+  const questions = [];
   const events = [];
   const sandbox = {
     localStorage: storage.api,
@@ -63,6 +67,13 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
     alert: (message) => alerts.push(message),
     prompt: (message, value) => { prompts.push({ message, value }); return promptAnswers.length ? promptAnswers.shift() : null; },
     performance: { now: () => now },
+    // the page's dialog: the question is recorded, and answered at once only when the test gave the answers
+    putBackAsked: (message, shown) => {
+      questions.push({ message, shown: JSON.parse(shown) });
+      if (putBackAnswers === null) return;
+      const answer = putBackAnswers === true ? true : putBackAnswers.length ? putBackAnswers.shift() : true;
+      vm.runInContext(`storePutBackAnswer(${answer})`, ctx);
+    },
     setTimeout: (fn, ms) => {
       timers.push({ fn, at: now + ms });
       return timers.length;
@@ -82,8 +93,9 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
     storeUI.onReadable = () => events.push('readable');
     storeUI.onSealBroken = () => events.push('sealBroken');
     storeUI.onWriteFailed = () => events.push('writeFailed');
+    storeUI.putBackOpen = (message) => { events.push('question'); putBackAsked(message, JSON.stringify(state.tasks)); };
+    storeUI.putBackClose = () => events.push('questionClosed');
   `, ctx);
-
   return {
     sandbox,
     storage,
@@ -91,6 +103,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
     confirms,
     alerts,
     prompts,
+    questions,
     events,
     /** Evaluate code in the context (top-level const and let of store.js are visible). */
     run: (code) => vm.runInContext(code, ctx),
@@ -107,6 +120,10 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
       }
     },
     pendingTimers: () => timers.length,
+    /** Is the Put back question on screen? */
+    questionOpen: () => vm.runInContext('storeQuestionOpen', ctx),
+    /** Click a button of the Put back question: true is "Put back", false is "Keep the other tab's list". */
+    answer: (putBack) => vm.runInContext(`storePutBackAnswer(${!!putBack})`, ctx),
     stored: (key = 'hw.tasks') => storage.api.getItem(key),
     get state() {
       return JSON.parse(vm.runInContext('JSON.stringify(state)', ctx));

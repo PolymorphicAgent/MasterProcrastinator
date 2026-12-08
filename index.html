@@ -332,6 +332,19 @@
     </form>
   </dialog>
 
+  <!-- The Put back question (v1.1.2): another tab running an older version replaced the tasks. A dialog of the page, never a
+       browser confirm(), which Chrome answers by itself in a background tab. Esc doesn't answer it (js/app.js). -->
+  <dialog id="putBackDialog" aria-labelledby="putBackTitle" aria-describedby="putBackText">
+    <header class="dialog-header">
+      <h3 id="putBackTitle">Put back your tasks?</h3>
+    </header>
+    <p id="putBackText" class="dialog-text"></p>
+    <menu class="dialog-actions">
+      <button type="button" id="putBackKeepBtn" class="secondary-btn">Keep the other tab's list</button>
+      <button type="button" id="putBackPutBtn" class="primary-btn">Put back</button>
+    </menu>
+  </dialog>
+
   <!-- README Modal: shows when info button is pressed, and when a user first accesses the site. -->
   <dialog id="readmeModal">
     <form method="dialog" id="readmeForm">

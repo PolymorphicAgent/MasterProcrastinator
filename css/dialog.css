@@ -48,3 +48,8 @@ dialog::-webkit-scrollbar-thumb {
   display: flex; gap: 10px; justify-content: flex-end; padding: 12px 16px;
   border-top: 1px solid var(--border);
 }
+
+/* v1.1.2: the Put back question is a smaller dialog with the item dialog's look: a header, a text, the buttons. */
+#putBackDialog { width: min(480px, 92vw); }
+#putBackDialog .dialog-actions { flex-wrap: wrap; }
+.dialog-text { margin: 0; padding: 16px; line-height: 1.5; }

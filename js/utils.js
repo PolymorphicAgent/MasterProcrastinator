@@ -21,38 +21,66 @@ const NOTICE_SEAL_BROKEN = "Another tab running an older version changed your ta
 
 const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
 
-/** Show (or update) one notice entry. */
+/** Show (or update) one notice entry: its row is created the first time and updated in place after that. */
 function setNotice(id, text, action = null) {
   noticeEntries.set(id, { text, action });
-  renderNotice();
+  renderNotice(id);
 }
 
+/** Remove one notice entry, and only its row. */
 function clearNotice(id) {
-  if (noticeEntries.delete(id)) renderNotice();
+  if (!noticeEntries.delete(id)) return;
+  const row = noticeRow(id);
+  if (row) row.remove();
+  updateNoticeVisibility();
 }
 
-function renderNotice() {
+function noticeRow(id) {
+  const el = document.getElementById('notice');
+  return el ? [...el.children].find((r) => r.dataset.notice === id) || null : null;
+}
+
+function updateNoticeVisibility() {
+  const el = document.getElementById('notice');
+  if (el) el.hidden = noticeEntries.size === 0;
+}
+
+/**
+ * Bring the row of one entry up to date. There is one element per entry id: a row is created on the entry's first setNotice and
+ * its text (and its button's label) is changed in place after that, so a button that has focus keeps it and a screen reader is
+ * not told every entry again. A button is created only when its row has none yet, and its click handler reads the entry as it is
+ * when the click comes.
+ */
+function renderNotice(id) {
   const el = document.getElementById('notice');
   if (!el) return;
-  el.textContent = '';
-  for (const [id, entry] of noticeEntries) {
-    const row = document.createElement('div');
+  const entry = noticeEntries.get(id);
+  let row = noticeRow(id);
+  if (!row) {
+    row = document.createElement('div');
     row.className = 'notice-entry';
     row.dataset.notice = id;
-    const p = document.createElement('p');
-    p.textContent = entry.text;
-    row.appendChild(p);
-    if (entry.action) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'secondary-btn';
-      btn.textContent = entry.action.label;
-      btn.addEventListener('click', entry.action.onClick);
-      row.appendChild(btn);
-    }
+    row.appendChild(document.createElement('p'));
     el.appendChild(row);
   }
-  el.hidden = noticeEntries.size === 0;
+  row.querySelector('p').textContent = entry.text;
+  let btn = row.querySelector('button');
+  if (entry.action) {
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary-btn';
+      btn.addEventListener('click', (e) => {
+        const current = noticeEntries.get(id);
+        if (current && current.action) current.action.onClick(e);
+      });
+      row.appendChild(btn);
+    }
+    btn.textContent = entry.action.label;
+  } else if (btn) {
+    btn.remove();
+  }
+  updateNoticeVisibility();
 }
 
 /**
@@ -125,20 +153,27 @@ async function loadLocal() {
     if(!clst.contains("hidden"))clst.add("hidden");
   }
 
-  render(); // the list shows as soon as it is read
-  openDB().catch(() => {}); // opens in the background; icons and attachments fill in when it has; a failure is noticed by openDB
+  try {
+    render(); // the list shows as soon as it is read
+    openDB().catch(() => {}); // opens in the background; icons and attachments fill in when it has; a failure is noticed by openDB
 
-  if (begin.pending) await begin.pending; // a seal mismatch is read again after 250 ms before it is declared
-  if (!state.unreadable && state.tasks.some(holdsInlineData)) {
-    try {
-      await openDB(); // the move needs IndexedDB; a failure or a timeout skips it for this load
-      await moveInlineFiles();
-    } catch (err) {
-      console.warn('inline files were not moved: file storage is unavailable', err);
+    if (begin.pending) await begin.pending; // a seal mismatch is read again after 250 ms before it is declared
+    if (!state.unreadable && state.tasks.some(holdsInlineData)) {
+      try {
+        await openDB(); // the move needs IndexedDB; a failure or a timeout skips it for this load
+        await moveInlineFiles();
+      } catch (err) {
+        console.warn('inline files were not moved: file storage is unavailable', err);
+      }
     }
+  } finally {
+    // In a `finally`: an error in the load's render or in the seal decision (it is still reported) must not leave the page inert
+    // for good, with `loading` on and `state.loaded` false.
+    state.loaded = true;
+    document.body.classList.remove('loading'); // in the same step
   }
-  state.loaded = true;
-  document.body.classList.remove('loading'); // in the same step
+  // A write that another tab made during the load reached no listener (events before `state.loaded` are dropped): compare now
+  storeResync();
 }
 
 /** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */

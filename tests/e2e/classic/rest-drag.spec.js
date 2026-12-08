@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import { boot, card, dragCard, expectLists, storedTasks, task, tap } from './tasks-support.js';
-import { PUT_BACK, answer, bootA, openLive1, renameIn, startDrag, storedRaw } from './store-support.js';
+import { answerQuestion, bootA, expectQuestion, openLive1, putBackDialog, renameIn, startDrag, storedRaw, watchDialogs } from './store-support.js';
 
 guard();
 
@@ -174,19 +174,20 @@ test.describe('cancelling', () => {
   test('a filter change during a drag also ends what waited for the drag: the Put back question is asked then (no dragend will come)', async ({ page, context }) => {
     await bootA(page, list());
     const old = await openLive1(context); // classic 1.0 holds the list as it is now
-    const dialogs = answer(page, true);
+    const dialogs = watchDialogs(page);
     await renameIn(page, 'A', 'A edited'); // this tab's last sealed list has the edit
     const sealed = await storedRaw(page);
     await startDrag(page, 'B');
     await old.locator('#searchInput').fill('a'); // 1.0 writes its stale list, unsealed
     await expect.poll(async () => (await storedRaw(page)) !== sealed).toBe(true);
     await page.waitForTimeout(600); // longer than the 250 ms re-read: the question waits for the drag
-    expect(dialogs.length).toBe(0);
+    await expect(putBackDialog(page)).toBeHidden();
 
     await page.fill('#searchInput', 'zz'); // the drag is cancelled, so the question is asked now
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0].message).toMatch(PUT_BACK);
-    await expect.poll(() => storedRaw(page)).toBe(sealed); // OK: the last sealed list, with this tab's edit, is back
+    await expectQuestion(page);
+    await answerQuestion(page, true);
+    await expect.poll(() => storedRaw(page)).toBe(sealed); // Put back: the last sealed list, with this tab's edit, is back
+    expect(dialogs).toEqual([]); // no browser dialog
   });
 
   test('a cancelled drag (no drop) puts the DOM back: the card moved by dragover returns to its place, and nothing is written', async ({ page }) => {

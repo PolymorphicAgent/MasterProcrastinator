@@ -8,8 +8,8 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import {
-  LOADED, PUT_BACK, answer, cardOf, openLive1, plainOriginPage, raw, renameIn, seedSealed, storedRaw, task, tap,
-  untilKey, waitForLoaded, writeKey,
+  LOADED, answer, answerQuestion, cardOf, expectQuestion, openLive1, plainOriginPage, raw, renameIn, seedSealed, storedRaw, task, tap,
+  untilKey, waitForLoaded, watchDialogs, writeKey,
 } from './store-support.js';
 
 guard();
@@ -74,12 +74,12 @@ for (const staleSeal of [false, true]) {
   });
 }
 
-test('a tab that entered the unreadable state live, then a classic 1.0 write of a readable list: the Put back question, and OK restores the last sealed list', async ({ page, context }) => {
+test('a tab that entered the unreadable state live, then a classic 1.0 write of a readable list: the Put back question (a dialog of the page), and "Put back" restores the last sealed list', async ({ page, context }) => {
   await seedSealed(page, L1());
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   const old = await openLive1(context); // 1.0 holds L1
-  const dialogs = answer(page, true);
+  const dialogs = watchDialogs(page);
   await renameIn(page, 'Alpha', 'Alpha edited'); // A's last sealed list is now L2
   const sealed = await storedRaw(page);
   expect(dialogs).toEqual([]);
@@ -90,9 +90,10 @@ test('a tab that entered the unreadable state live, then a classic 1.0 write of 
   expect(dialogs).toEqual([]);
 
   await old.locator('#searchInput').fill('a'); // 1.0's render saves its stale list over the corrupt string: readable, but not sealed
-  await expect.poll(() => dialogs.length).toBe(1);
-  expect(dialogs[0].message).toMatch(PUT_BACK);
-  await expect.poll(() => storedRaw(page)).toBe(sealed); // OK: the last sealed list is back, byte for byte
+  await expectQuestion(page);
+  await answerQuestion(page, true);
+  await expect.poll(() => storedRaw(page)).toBe(sealed); // Put back: the last sealed list is back, byte for byte
+  expect(dialogs).toEqual([]); // no browser dialog
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(sealed));
   expect(await page.evaluate(() => state.unreadable)).toBe(false);
   await expect(page.locator('#todoList .todo-item .title').first()).toHaveText('Alpha edited');

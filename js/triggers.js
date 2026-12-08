@@ -114,12 +114,18 @@ document.getElementById("particlesToggle").onchange = e => {
 };
 
 // Nothing is saved when the page closes or the tab is hidden (v1.1.2): hw.tasks is written only by a mutation, through the
-// commit in js/store.js. Showing the tab again repaints the list (render() only reads).
+// commit in js/store.js. Showing the tab again compares what it holds with what is stored (storeResync: a write that no storage
+// event brought is taken in by the seal check, and writes nothing unless it leads to the Put back question) and repaints the
+// list (render() only reads). So does a page restored from the back-forward cache.
 document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
+        storeResync();
         console.log("Calling render()...");
         render();
     }
+});
+window.addEventListener("pageshow", (e) => {
+    if (e.persisted) storeResync();
 });
 
 // Another tab wrote (a storage event). Classic acts only on the keys it owns:

@@ -237,11 +237,35 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   it runs when the 250 ms are over. A commit with no dialog in the 250 ms before it is still synchronous. **A test that reads the result of
   a commit that follows a dialog in the same task as the click waits for it**: `expect.poll(() => storedTitles(page))`, or `done`
   (`commitThemeSave(edited, id, resolve)` in a promise), never a fixed sleep and never a raised timeout; a commit made just after an
-  earlier dialog (an alert of a failed write, a Put back question) is queued too. On a paused clock `page.clock.runFor(250)` ends the settle,
+  earlier dialog (an alert of a failed write, a prompt) is queued too. (The Put back question is no browser dialog and starts no settle: see the next entry.) On a paused clock `page.clock.runFor(250)` ends the settle,
   and `storeSettleLeft()` (0 when it is over) is what to poll on a running one. `store-settle.spec.js` has the two-page tests: the other
   tab writes a sealed list in the dialog handler (`answerDuring`), at once or about 300 ms before the answer, and its write must survive. Under
   the mutation `SETTLE_MS = 0` every one of them fails in Chromium; the delete test is `@smoke` and runs in firefox and webkit.
   The dialog's cross can't be set up in Playwright's WebKit on Windows (a Blob can't be stored in IndexedDB there), so it runs in the Chromium projects only.
+- **The Put back question (R2, R3).** It is `#putBackDialog`, a `<dialog>` of the page, and **a test answers it by clicking its buttons**,
+  never through `page.on('dialog')`: `expectQuestion(page)` waits for it (the exact words, both buttons), `answerQuestion(page, true)` clicks
+  "Put back" and `answerQuestion(page, false)` clicks "Keep the other tab's list" (through `tap`, so the mobile project dispatches the
+  click) and waits for it to close. `watchDialogs(page)` records (and dismisses) the browser dialogs of a page: a Put back test asserts
+  that its list stays empty, because a `confirm()` there would be answered by Chrome itself in a background tab. `countQuestions(page)`
+  (after the load) and `questionsAsked(page)` count how many times the question opened ("no second question"). Nothing is written while the
+  question is open, so a test that wants to see that lets time pass (`waitForTimeout(2000)`, the one place where a fixed wait is the
+  point) and compares `spiedWrites(page)` and the stored string. To make a tab not hear another tab's write while its question is open
+  (what the answer's own fresh read is for), `store-putback.spec.js` ignores `storage` events from the moment the test sets
+  `window.__holdStorage` (`holdLater`). On a **paused clock** (`store-between-writes.spec.js`) a locator click can't run (its actionability
+  check waits for `requestAnimationFrame`), so the test looks and clicks from the page: `document.getElementById('putBackDialog').open`, then
+  `document.getElementById('putBackKeepBtn').click()`. Esc doesn't answer the question (its `cancel` is prevented, and a dialog that closes
+  anyway opens again in a later task). The answer is a normal task: no dialog before it, so no settle after it, and the mutations that
+  waited run in the click's own task.
+- **What the load misses (R4) and an error in it (R5).** `sync-load-errors.spec.js` makes a slow load (an item with inline data and an
+  `indexedDB.open` that never settles, on `page.clock.install()`), has another tab write a sealed list during it, and moves the clock
+  past the 5 s timeout: the tab then shows and holds that list (events before `state.loaded` are dropped, `storeResync()` takes it in), and an
+  old tab's write followed by "Put back" keeps it. A tab shown again does the same (a dispatched `visibilitychange`). For R5 a task with
+  `due: 5` or `description: 5` loads and shows with no date or description, and a first render that throws once (an init script makes
+  `Date.prototype.toLocaleDateString` throw once; the guard allows that one message in that one test) leaves a page that works: this load's
+  first render is the one that throws, so the test waits for `state.loaded` and not for `waitForLoaded`, which also waits for the progress bar.
+- **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
+  the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
+  element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
 - **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
   page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
@@ -272,7 +296,9 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **A full disk.** `bugs-b20.spec.js` replaces `Storage.prototype.setItem` in the page with one that throws `QuotaExceededError` (for every
   key or for chosen keys), and `rest-settings-writes.spec.js` spies on every write (a spy like `store-no-writes.spec.js`'s).
 - **Unit tests of the storage layer** load `js/store.js` into a `vm` context with `tests/helpers/store-vm.js`: a Map-backed `localStorage`
-  that logs every write (and can make chosen ones throw), `confirm`, `alert` and `prompt` that record (`promptAnswers` gives the answers), a
+  that logs every write (and can make chosen ones throw), `confirm`, `alert` and `prompt` that record (`promptAnswers` gives the answers), the
+  Put back question as `s.questions` (each opening, with the list shown then; `s.questionOpen()`, and `s.answer(true|false)` clicks a button;
+  `putBackAnswers: true` or `[..]` answers at once, inside the opening, for a test that is not about what happens while it is open), a
   manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
   stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
 

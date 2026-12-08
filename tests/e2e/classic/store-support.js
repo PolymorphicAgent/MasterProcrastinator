@@ -85,6 +85,42 @@ export function answer(page, answerWith = true) {
 
 export const PUT_BACK = /Another tab running an older version just replaced your tasks\. Put back the tasks shown here\?/;
 
+// ---- The Put back question (v1.1.2, R2): a dialog of the page (#putBackDialog), never a browser confirm() ----
+
+/** Record every browser dialog of a page, and dismiss it as Playwright would. The Put back question is never one: tests assert the list stays empty. */
+export function watchDialogs(page) {
+  const seen = [];
+  page.on('dialog', async (dialog) => {
+    seen.push({ type: dialog.type(), message: dialog.message() });
+    await dialog.dismiss();
+  });
+  return seen;
+}
+
+export const putBackDialog = (page) => page.locator('#putBackDialog');
+
+/** Wait for the question to be on screen with its exact words, and its two buttons. */
+export async function expectQuestion(page) {
+  await expect(putBackDialog(page)).toBeVisible();
+  await expect(page.locator('#putBackText')).toHaveText(PUT_BACK);
+  await expect(page.locator('#putBackPutBtn')).toHaveText('Put back');
+  await expect(page.locator('#putBackKeepBtn')).toHaveText("Keep the other tab's list");
+}
+
+/** Click "Put back" (true) or "Keep the other tab's list" (false), and wait for the question to close. */
+export async function answerQuestion(page, putBack = true) {
+  await tap(page.locator(putBack ? '#putBackPutBtn' : '#putBackKeepBtn'));
+  await expect(putBackDialog(page)).toBeHidden();
+}
+
+/** Count the times the question opens in a page that has loaded: read with `questionsAsked`. */
+export const countQuestions = (page) => page.evaluate(() => {
+  window.__questions = 0;
+  const open = storeUI.putBackOpen;
+  storeUI.putBackOpen = (message) => { window.__questions++; return open(message); };
+});
+export const questionsAsked = (page) => page.evaluate(() => window.__questions);
+
 /** Open classic 1.1 in a new page of the context, wait for its load. */
 export async function openClassic(context, { stale = false } = {}) {
   const page = await context.newPage();

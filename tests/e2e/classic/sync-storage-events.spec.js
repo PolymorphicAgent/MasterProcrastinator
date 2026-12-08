@@ -12,9 +12,9 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import {
-  PNG_1X1, answer, bootA, cardOf, endDrag, heardKey, listenStorage, memoryTitles, openClassic, openLive1, plainOriginPage, settledOnStored,
-  PUT_BACK, renameIn, seedSealed, spiedWrites, spyWrites, startDrag, storedRaw, storedTasks, storedTitles, tap, task,
-  waitForLoaded, writeKey,
+  PNG_1X1, answerQuestion, bootA, cardOf, countQuestions, endDrag, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic,
+  openLive1, plainOriginPage, putBackDialog, questionsAsked, settledOnStored, renameIn, seedSealed, spiedWrites, spyWrites, startDrag,
+  storedRaw, storedTasks, storedTitles, tap, task, waitForLoaded, watchDialogs, writeKey,
 } from './store-support.js';
 
 guard(); // both pages are in the test's context
@@ -85,16 +85,10 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
   });
 
   test('Put back after a deferred adoption: tab A holds B\'s edit unadopted behind its dialog, 1.0 writes its stale list, and A asks only after the dialog closes, showing the last sealed list first, and its Put back keeps B\'s edit', async ({ page, context }) => {
-    // confirm is replaced in tab A by a recorder that notes what the list shows at the moment of the question (a real prompt
-    // would block the page, so nothing could be read from outside), and answers OK
-    await page.addInitScript(() => {
-      window.__confirms = [];
-      window.confirm = (message) => {
-        window.__confirms.push({ message, titles: [...document.querySelectorAll('#todoList .todo-item .title')].map((e) => e.textContent) });
-        return true;
-      };
-    });
+    // the question is a dialog of the page (R2), so what the list shows while it is open can be read from outside
+    const dialogs = watchDialogs(page);
     await bootA(page, THREE());
+    await countQuestions(page);
     const old = await openLive1(context); // classic 1.0 holds the original list in memory
     // classic 1.1, held stale on purpose: it must not hear 1.0's write, or it would run its own Put back question (no handler: dismissed)
     // and reseal 1.0's list, which is not what this test is about
@@ -108,24 +102,26 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await old.locator('#searchInput').fill('a'); // classic 1.0 writes its stale list (it doesn't know B's edit), unsealed
     await expect.poll(async () => (await storedRaw(page)) !== sealed).toBe(true);
     await page.waitForTimeout(600); // longer than the 250 ms re-read: the question must still be waiting for the dialog
-    expect(await page.evaluate(() => window.__confirms)).toEqual([]);
+    expect(await questionsAsked(page)).toBe(0);
+    await expect(putBackDialog(page)).toBeHidden();
     await expect(page.locator('#titleInput')).toHaveValue('Alpha typed'); // the dialog is untouched
 
     await tap(page.locator('#cancelItemBtn')); // only now does A ask
     await expect(page.locator('#itemDialog')).toBeHidden();
-    await expect.poll(() => page.evaluate(() => window.__confirms.length)).toBe(1);
-    const [asked] = await page.evaluate(() => window.__confirms);
-    expect(asked.message).toMatch(PUT_BACK);
-    expect(asked.titles).toEqual(['Alpha', 'Beta from B', 'Gamma']); // the last sealed list, with B's edit, shown before the question
-    await expect.poll(() => storedRaw(page)).toBe(sealed); // OK: B's edit is back in storage, byte for byte
+    await expectQuestion(page);
+    await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta from B', 'Gamma']); // the last sealed list, with B's edit, shown before the question
+    expect(await storedRaw(page)).not.toBe(sealed); // nothing is written until a button is clicked
+    await answerQuestion(page, true);
+    await expect.poll(() => storedRaw(page)).toBe(sealed); // Put back: B's edit is back in storage, byte for byte
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta from B', 'Gamma']);
-    expect(await page.evaluate(() => window.__confirms.length)).toBe(1); // no second question
+    expect(await questionsAsked(page)).toBe(1); // no second question
+    expect(dialogs).toEqual([]); // and no browser dialog
   });
 
   test('a seal mismatch while a Save waits for the dialog does not wait for the dialog it is itself closing: the Put back question comes, and the Save applies after it', async ({ page, context }) => {
     await bootA(page, THREE());
     const old = await openLive1(context); // holds the original list
-    const dialogs = answer(page, true);
+    const dialogs = watchDialogs(page);
     await renameIn(page, 'Beta', 'Beta edited'); // the tab's last sealed list has this edit; 1.0 doesn't know it
     await openWithTypedTitle(page);
     await listenStorage(page);
@@ -133,11 +129,12 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await old.locator('#searchInput').fill('a');
     await heardKey(page, 'hw.tasks');
     await page.waitForTimeout(500); // longer than the 250 ms re-read
-    expect(dialogs).toEqual([]);
+    await expect(putBackDialog(page)).toBeHidden();
     await tap(page.locator('#saveItemBtn'));
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0].message).toMatch(PUT_BACK);
+    await expectQuestion(page);
+    await answerQuestion(page, true);
     await expect(page.locator('#itemDialog')).toBeHidden();
+    expect(dialogs).toEqual([]);
     // Put back wrote the last sealed list (Beta edited), then the Save patched it
     await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta edited', 'Gamma']);
   });
@@ -239,18 +236,19 @@ test.describe('a drag in progress is a UI draft', () => {
   test('the Put back question waits for dragend, and shows the last sealed list first', async ({ page, context }) => {
     await bootA(page, THREE());
     const old = await openLive1(context); // holds the original list
-    const dialogs = answer(page, true);
+    const dialogs = watchDialogs(page);
     await renameIn(page, 'Alpha', 'Alpha edited'); // A's last sealed list now has the edit
     const sealed = await storedRaw(page);
     const dataTransfer = await startDrag(page, 'Beta');
     await old.locator('#searchInput').fill('a'); // 1.0 writes its stale list, unsealed
     await expect.poll(async () => (await storedRaw(page)) !== sealed).toBe(true);
     await page.waitForTimeout(600); // longer than the 250 ms re-read: the question must still be waiting
-    expect(dialogs).toEqual([]);
+    await expect(putBackDialog(page)).toBeHidden();
     await endDrag(page, 'Beta', dataTransfer);
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0].message).toMatch(PUT_BACK);
-    await expect.poll(() => storedRaw(page)).toBe(sealed); // OK: the last sealed list is back
+    await expectQuestion(page);
+    await answerQuestion(page, true);
+    await expect.poll(() => storedRaw(page)).toBe(sealed); // Put back: the last sealed list is back
+    expect(dialogs).toEqual([]);
   });
 });
 

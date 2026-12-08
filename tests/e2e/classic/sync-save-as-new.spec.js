@@ -14,8 +14,8 @@ import { readFiles } from '../../helpers/seed.js';
 import { answerDialogs } from './tasks-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import {
-  PUT_BACK, cardOf, heardKey, listenStorage, openClassic, plainOriginPage, seedSealed, settledOnStored, storedRaw, storedTasks, storedTitles, tap, task,
-  waitForLoaded,
+  answerQuestion, cardOf, expectQuestion, heardKey, listenStorage, openClassic, plainOriginPage, seedSealed, settledOnStored, storedRaw, storedTasks,
+  storedTitles, tap, task, waitForLoaded, watchDialogs,
 } from './store-support.js';
 
 guard();
@@ -188,14 +188,13 @@ test('if another tab put the original task back while the question was open, the
   expect(stored[0].attachments.map((a) => a.name)).toEqual(['gone.txt', 'kept.txt', 'new.txt']);
 });
 
-test('a seal mismatch before the save: the Put back question comes first, OK restores the list that still has the task, and the edit applies to it (no question about a deleted task)', async ({ page, context }) => {
+test('a seal mismatch before the save: the Put back question comes first, "Put back" restores the list that still has the task, and the edit applies to it (no question about a deleted task)', async ({ page, context }) => {
   // An old tab (no seal update) wrote the list without Alpha. The save meets the mismatch: the commit waits, the Put back question
   // comes, and the commit runs after it on the list that Put back wrote (the last sealed list, which has Alpha).
   await seedSealed(page, list(), { files: FILES });
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
-  const asked = [];
-  page.on('dialog', async (dialog) => { asked.push(dialog.message()); await dialog.accept(); });
+  const asked = watchDialogs(page);
   await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
   await page.fill('#titleInput', 'Alpha typed');
   const old = await plainOriginPage(context);
@@ -204,9 +203,10 @@ test('a seal mismatch before the save: the Put back question comes first, OK res
   await old.evaluate(() => localStorage.setItem('hw.tasks', JSON.stringify(JSON.parse(localStorage.getItem('hw.tasks')).slice(1))));
   await heardKey(page, 'hw.tasks');
   await tap(page.locator('#saveItemBtn'));
-  await expect.poll(() => asked.length).toBeGreaterThan(0);
-  expect(asked[0]).toMatch(PUT_BACK);
+  await expectQuestion(page); // a dialog of the page, over the item dialog, which waits for the answer with the Save pending
+  await expect(page.locator('#itemDialog')).toBeVisible();
+  await answerQuestion(page, true);
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta', 'Gamma']);
-  expect(asked).toHaveLength(1);
+  expect(asked).toEqual([]); // no browser dialog
 });

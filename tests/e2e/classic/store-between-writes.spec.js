@@ -116,12 +116,13 @@ test.describe('inside a mutation', () => {
   test('control: when the list never lands, the re-read declares the mismatch and asks "Put back"', async ({ page, context }) => {
     const { dialogs } = await startMutation({ page, context });
     await page.clock.runFor(250);
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0]).toEqual({ type: 'confirm', message: expect.stringMatching(PUT_BACK) });
-    // answered with Cancel: the stored list stays L1's text, now sealed, and the waiting mutation ran on it
-    // Changes on purpose in v1.1.2 (R1): the question is a dialog, so the waiting mutation reads 250 ms after it (the clock is paused)
-    await poll(page, () => !storeDeciding && storeQueue.length === 1);
-    await page.clock.runFor(250);
+    // the question is a dialog of the page (R2); the paused clock holds back the rAF that a locator click waits for, so the test
+    // looks and clicks from the page
+    await poll(page, () => document.getElementById('putBackDialog').open);
+    expect(await page.evaluate(() => document.getElementById('putBackText').textContent)).toMatch(PUT_BACK);
+    expect(dialogs).toEqual([]); // no browser dialog
+    // "Keep the other tab's list": the stored list stays L1's text, now sealed, and the waiting mutation runs on it, in the click's own task
+    await page.evaluate(() => document.getElementById('putBackKeepBtn').click());
     await poll(page, () => storeQueue.length === 0 && !storeDeciding);
     const stored = JSON.parse(await storedRaw(page));
     expect(stored.map((t) => t.title)).toEqual(['One', 'Two']);
