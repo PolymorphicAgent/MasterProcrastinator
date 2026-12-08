@@ -195,7 +195,8 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
 - **Tags** (annotated, like `v1.0`) mark only the public releases that change the hosting or the app generation:
   `v1.1` (homelab), `v1.3` (the new app) and `v2.0`. A tag is set only after the owner signs off the checkpoint, on the
   signed-off merge commit. Other checkpoints go in `docs/progress/checkpoints.md`. Commit, never push. The owner pushes.
-- Long agent runs: keep a progress note (e.g. `PROGRESS.md` on the branch, or the agent memory) updated and commit often, so an interrupted run can resume.
+- Long agent runs: keep the branch's progress file updated and commit often, so an interrupted run can resume. The state of the
+  whole project is `docs/progress/state.md`. Agent memory, if a session has any, is only a cache: where it disagrees with the repo, the repo wins.
 
 ## Testing
 

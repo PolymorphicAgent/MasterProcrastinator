@@ -95,7 +95,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    - the stamp written, and `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1) pass;
    - §7 ticked;
    - the Summary, the rollback target (§2.9), and the untestable items for the next checkpoint, in the progress file;
-   - the agent memory note updated.
+   - `docs/progress/state.md` updated (an agent memory note, if the session has one, is only a cache: where it
+     disagrees with `state.md`, the repo wins).
 
 ### 2.4 One sub-version, step by step
 
@@ -132,7 +133,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    3. `npm run stamp -- <X.Y.Z>` (from v1.3.1, §2.7);
    4. `npm test`, then `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1), and
       `npm run test:matrix` for UI versions (from v1.3.3);
-   5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update the agent memory note;
+   5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update
+      `docs/progress/state.md` (the memory rule above applies);
    6. commit.
 
    Any change after this step starts it again, with one exception: a commit that touches only `docs/progress/` and
@@ -156,7 +158,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 - The progress file is the source of truth for an interrupted run: what is done, what is next, the branch and
   worktree, and the workflow run ID if one is running.
 - **Resume procedure** for a new parent session:
-  1. Read the agent memory note and the checkpoint log (on `main`, or on the newest open branch if it is newer).
+  1. Read `docs/progress/state.md` and the checkpoint log (on `main`, or on the newest open branch if it is newer). An
+     agent memory note, if the session has one, is only a cache: where it disagrees with `state.md`, the repo wins.
   2. List the work in flight:
      - `git worktree list`;
      - `git branch --list "v*" --no-merged main`, leaving out `v2.0.0-fix-*` (those merge into the rc, not `main`);
@@ -270,8 +273,10 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
   | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
   |---|---|---|---|---|---|
 
-  The parent records each owner event in the agent memory note at once. It also adds it to the log in the next
-  commit on an open branch (usually the next brief or the fix branch), so it reaches `main` with the next merge.
+  The parent records each owner event in the Log of the next commit on an open branch (usually the next brief or the
+  fix branch), so it reaches `main` with the next merge, and in the checkpoint log. `docs/progress/state.md` takes it at
+  the next Finalize (only a Finalize commit or a `chore/*` or `docs/*` branch edits that file). A memory note, if the
+  session keeps one, is only a cache.
   Owner events outside a checkpoint (the drain, the SRI pin, the hand-off answers) go under a "Before CP-N" heading
   below the table.
 

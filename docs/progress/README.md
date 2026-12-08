@@ -14,9 +14,14 @@ The **checkpoint log**, `checkpoints.md` in this folder, records each checkpoint
 and sign-off dates, and any fix versions (format in roadmap §2.8). The parent adds owner events to it in the next
 commit on an open branch, so it reaches `main` with the next merge.
 
-**If you are resuming interrupted work, follow the resume procedure in roadmap §2.5.** It has you read the agent
-memory note and the checkpoint log, list the unmerged `v*` branches (and, during v2.0.0, the `v2.0.0-fix-*` branches),
-and read these files and `git log` before doing anything else.
+**[state.md](state.md)** is the one-page state of the whole project: what is in flight, the merge order, the time gates,
+the machine profiles, the known load flakes. It is rewritten in place, and edited only in a Finalize commit or on a
+`chore/*` or `docs/*` branch. An agent memory note, if a session has one, is only a cache: where it disagrees with
+`state.md`, the repo wins.
+
+**If you are resuming interrupted work, follow the resume procedure in roadmap §2.5.** It has you read `state.md` and the
+checkpoint log, list the unmerged `v*` branches (and, during v2.0.0, the `v2.0.0-fix-*` branches), and read these files
+and `git log` before doing anything else.
 
 ## Progress file format
 
