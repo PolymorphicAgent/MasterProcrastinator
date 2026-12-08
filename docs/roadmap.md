@@ -2826,6 +2826,22 @@ log):
 
 **CP-1 (after v1.1.6): homelab hosting and classic 1.1.** Only once the drain has been in effect for at least 7 days
 (the checkpoint log has the date). While waiting, v1.2.x may be built.
+
+**Before the CP-1 message, the parent does two things by hand, and records both in the checkpoint log.**
+- **The fresh-clone drill**, with a clone that holds only what was committed, as the new machine's session will see it:
+  1. `git -c core.autocrlf=true clone --no-local <the main checkout> <a scratch folder>/fc`, then in it `npm ci --offline`,
+     `npm run doctor` (from v1.1.6), and `npm test` with `MP_WORKERS` set (one shell is enough for the drill).
+  2. Read only `CLAUDE.md`, `docs/decisions.md`, `docs/progress/state.md` and `docs/agents/new-machine.md`, as a new session
+     would, and list anything missing or wrong (a hidden dependency, an untracked helper, a doc that assumes a memory note).
+  3. `git grep -n -i -E "C:[\/]Users|AppData"` in the clone: every hit is judged and named in the record (history lines are
+     allowed; a path in a new file is not).
+  4. Record the result and `git ls-files | wc -l` in `docs/progress/checkpoints.md`, then delete the clone.
+- **The stale CRLF files of the main checkout.** Some working-tree files were checked out before `.gitattributes` existed
+  (`git ls-files --eol | grep w/crlf`; 31 at 5f7d165). The index is clean, so a clone is unaffected, but the byte-level checks of
+  CP-1 would compare CRLF files here. With `git status --porcelain` empty and no server running from the checkout, delete
+  those files and run `git checkout -- <files>`, then confirm the same grep prints nothing. Do the same in each worktree
+  when it is idle.
+
 1. Export a backup from the live site.
 2. Deploy on the homelab with `deploy/README.md`, creating the data folder as it says. On the homelab host, run the
    README's two pre-check commands: `check-host --origin` against `http://172.18.0.1:8385`, and check-container.
@@ -2844,6 +2860,23 @@ log):
    fits the screen with no sideways scroll, the title types and glitches in full, and a tap on New Task, 🌗 and
    Settings works, as does closing a dialog.
 10. Use the site normally for a few days, then retire the Oracle host.
+11. **Hand-off to the new machine** (the parent does it, the owner pushes; the same steps, with the setup that follows, are in
+    `docs/agents/new-machine.md`, "Before the move"). It comes last, because the move is to happen right after CP-1 is signed
+    off and the tag `v1.1` is set (the Oracle host's retirement, step 10, is a pending item for the new session, not a reason
+    to wait).
+    1. **A quiet point:** CP-1 is signed off and the annotated tag `v1.1` is on the signed-off merge commit; no workflow is
+       running; every worktree is clean (`git -C <worktree> status --porcelain` prints nothing); each progress file's Status
+       and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>";
+       `refs/wip/*` backups are dropped as history, or turned into a branch if still needed.
+    2. **The final `docs/progress/state.md`**, written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips,
+       the old machine's last `npm test` counts and wall time at its worker count, and what is still pending (the Oracle
+       host's retirement, CP-1 follow-ups).
+    3. **The owner's push commands**, given in the CP-1 message (the parent never pushes): `git push origin main`,
+       `git push origin v1.1`, then `git push origin <branch>` for every branch that `git branch --list 'v*' --no-merged main`
+       lists (a stack's root first). Check with `git branch -vv` (no "ahead") and `git ls-remote --heads --tags origin`.
+       Pushing `main` does not deploy anything. `refs/wip/*` and other local-only refs are not pushed; losing them is fine.
+    4. **One writer:** no commits on the old machine after the push. The old checkout stays untouched as a fallback until
+       the new machine's baseline `npm test` passes.
 
 If Firefox and WebKit couldn't be installed: in Safari or Firefox, open Settings and the task dialog, close them with
 Enter, Esc and the buttons, and open an image attachment. (Not needed: both were installed on 2026-12-05.)
