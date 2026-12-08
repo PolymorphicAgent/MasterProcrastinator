@@ -1231,7 +1231,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - The dev server sends the classic CSP (§3). From here the guard fails on CSP violations and on any request to
     another origin. The firefox and webkit smoke projects start here.
   - E2E: no-WebGL loads without errors; with every external request blocked, the app loads fully, fonts included.
-- [ ] **v1.1.2 — Classic multi-tab and data safety** ★
+- [x] **v1.1.2 — Classic multi-tab and data safety** ★
   - **B19:** classic follows §4.4.
     - Read-modify-write for `hw.tasks`.
     - No saves on render (today `render()` saves), focus, visibility or unload.
