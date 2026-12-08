@@ -70,6 +70,9 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
 | ★ Reviewer | Opus, effort **high** (never higher) | A second, independent review of ★ versions. |
 | Chores | Haiku | Menial work: fixture permutations, renames, table updates, image resizing scripts. |
 
+The working shapes of these roles (workflows, result fields, caps) and the fallback when the Workflow tool or a model is
+unavailable are in `docs/agents/README.md`; the rules every agent prompt carries are in `docs/agents/rules.md`.
+
 ### 2.3 Definition of Done (every sub-version)
 
 1. The scope in §7 is implemented. Anything deferred is written into the progress file with a reason.
@@ -167,13 +170,24 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
   1. Read `docs/progress/state.md` and the checkpoint log (on `main`, or on the newest open branch if it is newer). An
      agent memory note, if the session has one, is only a cache: where it disagrees with `state.md`, the repo wins.
   2. List the work in flight:
-     - `git worktree list`;
-     - `git branch --list "v*" --no-merged main`, leaving out `v2.0.0-fix-*` (those merge into the rc, not `main`);
-     - during v2.0.0, also `git branch --list "v2.0.0-fix-*" --no-merged v2.0.0-rc`.
+     - `git worktree list`. **From a fresh clone it lists only the main checkout**, and only `main` is a local branch, so
+       the next two commands would print nothing and the session would wrongly conclude that nothing is in flight. Use the
+       remote ones below;
+     - `git fetch --tags` first, only if the owner approved network access (otherwise skip it and say so in the first
+       Log line);
+     - `git branch -r --no-merged origin/main`, leaving out `origin/v2.0.0-fix-*` (those merge into the rc, not `main`);
+       in a clone that has the branches locally, `git branch --list "v*" --no-merged main` does the same;
+     - during v2.0.0, also the `v2.0.0-fix-*` branches that are not merged into `v2.0.0-rc`.
+
+     Check each branch tip against the table in `state.md`: a tip that is behind the table means the owner's push is
+     incomplete (ask), and one that is ahead means work happened after `state.md` was written (read its Log).
+     Recreate each worktree with `git worktree add .claude/worktrees/<branch> <branch>` and `npm ci --offline`
+     (`docs/agents/new-machine.md`).
   3. For each unmerged branch, read its progress file and `.findings.md`, and run `git log --oneline <base>..<branch>`
      with the base the progress file records (`main` once the base has merged).
   4. Continue at the step the Log names. A workflow run can be resumed (by run ID) only from the session that started
-     it. Otherwise that step is run again, with the findings already recorded passed in as known so they are not reviewed twice.
+     it. **In any session that did not start the run, after a machine move included, a run ID is history only:** run the
+     Log's step again, with the findings already recorded passed in as known so they are not reviewed twice.
 - Implementers commit work in progress before long test runs.
 
 ### 2.6 Parallel work and merge order
