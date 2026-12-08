@@ -18,7 +18,14 @@ How to write a spec against classic without reading the helpers' code. The rules
   port.
 - **Several runs at once** (several worktrees, or several spec authors): give each its own `--output=<dir>`. The reporter
   is `list`, so no HTML report gets overwritten.
-- **Load.** At most half the CPU cores are used as workers. Don't add `--workers`.
+- **Load.** At most half the CPU cores are used as workers (`WORKERS` in `playwright.config.js`). Don't add `--workers`. That number was
+  chosen on the owner's laptop and is not a property of the suite: on a machine with more cores and more memory a run is much faster with
+  more workers, and on a smaller one half the cores can still be too many (a two-page spec with software WebGL is the heaviest). **A chat
+  that starts on a different machine tests what is available first** (`node -e "const os=require('node:os');console.log(os.availableParallelism(), os.totalmem()/1e9)"`
+  and the free memory of the OS) and sizes the workers to it, then confirms with one full run that no test fails only under that load
+  (a test that passes alone and fails only when the machine is busy is load-related: log it, never loosen it). The worker count is meant to be
+  configurable (an environment variable that overrides the default, with the default staying half the cores). `playwright.config.js` belongs
+  to v1.1.5 until it merges; the request to add the override is in `docs/progress/v1.1.3.md`, "Open questions / decisions".
 - A global setup checks the `X-MP-Root` header of the server against this worktree and stops the run with a clear message
   when another tree answers.
 
@@ -313,6 +320,42 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `putBackAnswers: true` or `[..]` answers at once, inside the opening, for a test that is not about what happens while it is open), a
   manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
   stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+
+## Deferred deletion, the queue and the file deadlines (v1.1.3)
+
+`mp.pendingDeletes` is `[{id, notBefore}]`, `notBefore` = the time of the action + 24 h (frozen, roadmap 4.8). An action that stops using a file
+appends one entry per freed id in its `done`, for a `'written'` commit only; `processDueDeletes()` (`js/utils.js`) deletes the due ones on load and
+in the 20-minute tick. `tests/e2e/classic/queue-support.js` has what a test needs:
+
+- `queueOf(page)`, `queuedIds(page)`, `queueRaw(page)`, `writeQueue(page, value)` (a string is written as it is), `fileIds(page)` (the stored records),
+  `DAY`, `QUEUE_KEY` and `PROTECTED_KEY`.
+- **Time.** A test that lets a day pass calls `await page.clock.install()` (`context.clock.install()` for two pages) before its first navigation,
+  then `pastTheDay(page)` (a jump of 24:00:05 and a run of the processor), or two steps of `fastForward` (`'23:59:00'`, then past the boundary: one
+  jump could not show that the file survived). `processNow(page)` is `page.evaluate(() => processDueDeletes())`: **after each clock step or reload, a test
+  that checks that nothing was deleted, or that the queue was kept, awaits it first**, because the load's run and the tick start runs of their own
+  (a call made while a run is going returns that run's promise), and a check made before the run ends proves nothing.
+- `recordDeletes(page)` records every call to `deleteFileById` with its `abortOnDeadline` flag (the processor passes `true`, a clean-up delete never does);
+  `countFileDeletions` (`file-deletes.js`) records the ids only.
+- **The processor's stop rules** are tested by writing the situation (an unusable `mp.protectedFiles`, an open Put back question, an unreadable
+  `hw.tasks`), running `processNow`, and comparing the stored queue string byte for byte.
+- **A transaction the page never hears the end of** (a delete or a put that "never settles" for the page): an init script or a `page.evaluate` wraps
+  `IDBDatabase.prototype.transaction` and, for the transaction wanted, defines an `oncomplete` that ignores its assignment (`Object.defineProperty(tx,
+  'oncomplete', { get: () => null, set() {} })`). The transaction itself commits, so it can't block another tab; wrapping `put` alone would let an empty
+  transaction commit and settle. `queue-processor.spec.js` does it for the processor's delete and for Save's put; the deadline then fires on the fake clock
+  (`page.clock.runFor(5100)`).
+- **Unit tests** (`tests/unit/store-files.test.js`): `loadStore({ globals: { crypto: fake } })` replaces a browser API of the context (the context has
+  `crypto`, `atob`, `Blob`, `Uint8Array` and `TextEncoder` of Node), and `s.warns` is what `store.js` passed to `console.warn` (the other console methods are
+  dropped). `s.advance(ms)` also runs the timer of `storeSettled()`.
+
+## A fresh clone, and a machine change
+
+Everything a new chat needs is in the repository: `CLAUDE.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/progress/` (the Log of each version is the
+record of what was done and what is next) and `docs/progress/checkpoints.md`. What is **not** in a clone: `node_modules/` (`npm ci` with network, once,
+by the owner or the first chat; an agent run never installs anything), the Playwright browsers (`npx playwright install chromium firefox webkit`, the
+same), the agent memory and scratchpads of the old machine (their content is in the progress files, so read those first), and `.claude/worktrees/` (a
+worktree is made again with `git worktree add`, one per sub-version, roadmap 2.1). Branches that were not pushed are not in a clone: push them first.
+The `/__dev/ref/` copies (`live1.0`, `cp1`, `cp2b`) are made from old commits of the repository's own history, so a shallow clone breaks the tests that use
+them: clone the whole history. Then `npm test`, and size the workers (see "Load" above).
 
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
