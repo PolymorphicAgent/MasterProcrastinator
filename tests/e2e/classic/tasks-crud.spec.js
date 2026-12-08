@@ -101,7 +101,7 @@ test.describe('add', () => {
     await tap(page.locator('#saveItemBtn')); // passes `required`; the submit handler trims it to '' and returns
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expectLists(page, [], []);
-    expect((await storedTasks(page)) ?? []).toEqual([]);
+    expect(await storedTasks(page)).toBeNull(); // nothing was ever written: the key is absent, not '[]'
   });
 
   test('Cancel and the close button discard the dialog', async ({ page }) => {
@@ -113,7 +113,7 @@ test.describe('add', () => {
       await expect(page.locator('#itemDialog')).toBeHidden();
       await expectLists(page, [], []);
     }
-    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: nothing was ever written, so there is no list at all
+    expect(await storedTasks(page)).toBeNull(); // v1.1.2: nothing was ever written, so there is no list at all: the key is absent, not '[]'
   });
 
   test('the description renders URLs as links and a little markdown', async ({ page }) => {

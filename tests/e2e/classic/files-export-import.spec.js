@@ -157,7 +157,7 @@ test.describe('Round trip', () => {
     const originalFiles = await storedFiles(page);
 
     await emptyClassic(page);
-    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: a load of nothing writes nothing (it used to write '[]')
+    expect(await storedTasks(page)).toBeNull(); // v1.1.2: a load of nothing writes nothing (it used to write '[]'): absent, not '[]'
     expect(await readFiles(page)).toEqual([]);
     const d = dialogs(page);
     await importFile(page, asPayload(first.text));
@@ -301,6 +301,6 @@ test.describe('An import that fails', () => {
     await importFile(page, asPayload({ nothing: true }));
     await expect.poll(() => d.seen.length).toBe(1);
     expect(d.seen[0]).toEqual({ type: 'alert', message: 'Import failed: Invalid file.' });
-    expect((await storedTasks(page)) ?? []).toEqual([]); // v1.1.2: nothing was ever written
+    expect(await storedTasks(page)).toBeNull(); // v1.1.2: nothing was ever written: absent, not '[]'
   });
 });
