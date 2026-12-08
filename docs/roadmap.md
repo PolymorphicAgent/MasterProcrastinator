@@ -1683,6 +1683,49 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - `ABOUT.md` where behaviour changed, including the version choice.
   - Rollback target: the Oracle host (switch the route back).
   - Checkpoint CP-1 (§8).
+  - **Environment and handover** (added with `chore/handover`, 2026-12-08, so that development can continue from a fresh
+    clone on the owner's new machine; the setup is `docs/agents/new-machine.md`):
+    - **`tools/doctor.mjs`**, run as `npm run doctor` (the script goes into `package.json` after v1.1.5 has merged). Read-only,
+      no network, no writes, no dependencies. It prints:
+      - the OS, its release and the shell; Node (it fails below 24);
+      - git: the version, the HEAD branch, whether `user.name` is set, `git rev-parse --is-shallow-repository` (it fails if
+        true, and prints `git fetch --unshallow --tags`), whether the pinned `live1.0` commit
+        (`8a5ced6cd1fb22e17640323fd145ccae3582c13b`) and the tag `v1.0` exist, and `v1.1` after CP-1;
+      - whether `node_modules/@playwright/test` is 1.64.1, and whether the chromium, headless-shell, firefox and webkit
+        executables exist (the paths come from the `playwright-core` registry);
+      - the logical CPUs, the total and free RAM, the free disk on the repo's drive, the repo path's length (a warning above
+        100) and a warning for a OneDrive or Dropbox path;
+      - the suggested `MP_WORKERS` from the formula of §6 Load.
+
+      It exits 1 on a missing prerequisite, with the command that fixes it. An optional `--watch -- <cmd>` runs the command
+      and samples the free memory every 5 s, then prints the minimum free RAM, the wall time and the number of load-class
+      failure strings in the output (this replaces a separate load-sampling tool). Unit tests cover its pure parts (the
+      formula, the argument parsing, the version comparison); `tests/unit/tools-syntax.test.js` runs `node --check` on every
+      `tools/*.mjs`. `docs/agents/new-machine.md` names it, and loses its "(from v1.1.6)" markers.
+    - **Portability fixes and tests** (each small; none blocks the move):
+      - `tests/server/static.test.js` compares `path.resolve(decodeURIComponent(<X-MP-Root>))` with the repo root without
+        canonicalizing: use `realpathSync.native` on both sides, lower-cased on win32, as `tests/global-setup.js` does;
+      - `tests/unit/line-endings.test.js`: `git ls-files --eol` shows no `i/crlf` or `i/mixed`, and `.gitattributes` keeps
+        `* text=auto eol=lf` and `vendor/** -text`;
+      - `tests/unit/case-references.test.js`: every local `src` and `href` in `index.html` and every CSS `url()` matches the
+        case of a `git ls-files` path, so a mistake is caught before the Linux container does;
+      - `locale: 'en-US'` in the Playwright `use` block (no `timezoneId`: date tests compute in the browser's local time);
+      - `server/lib/gitref.mjs` logs one stderr line when git fails for a reason other than a missing ref (dubious ownership,
+        no git on `PATH`), so `/__dev/ref/` never 404s silently;
+      - the v1.1.6 and v1.3.1 briefs note that byte-for-byte tools hash text normalized to LF, or read it through git.
+    - **README's Development section** is rewritten: `npm run serve` (and `PORT=8081 npm run serve` when 8080 is busy), the
+      test commands, and a link to `docs/agents/new-machine.md`. It replaces the line that says `py -m http.server`.
+    - **A review dimension, "fresh clone"** (a reviewer runs the drill of §8's CP-1 preamble on the branch: a `--no-local`
+      clone with `core.autocrlf=true`, `npm ci --offline`, `npm run doctor`, `npm test` with `MP_WORKERS` set, and the
+      machine-path grep): a hidden dependency, an untracked helper, a machine path, a document that assumes a memory note
+      or a scratchpad.
+    - **Acceptance items, "environment and handover":**
+      - `MP_WORKERS` (with its argument check and printout in `tests/run-e2e.mjs`), `engines` and `.nvmrc`, and `npm run doctor`
+        are present and tested;
+      - `docs/agents/new-machine.md` contains no "(from v1.1.x)" marker any more, and every command it gives works as written
+        on the branch (the reviewer runs them);
+      - `docs/progress/state.md`, `docs/agents/` and `docs/decisions.md`'s "Standing instructions" and "Open owner items"
+        are current, and no tracked file contains a machine path, an email address or the owner's personal details.
 
 ### v1.2 — v2 core modules (no UI change)
 
