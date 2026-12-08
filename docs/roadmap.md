@@ -2833,7 +2833,7 @@ log):
      `npm run doctor` (from v1.1.6), and `npm test` with `MP_WORKERS` set (one shell is enough for the drill).
   2. Read only `CLAUDE.md`, `docs/decisions.md`, `docs/progress/state.md` and `docs/agents/new-machine.md`, as a new session
      would, and list anything missing or wrong (a hidden dependency, an untracked helper, a doc that assumes a memory note).
-  3. `git grep -n -i -E "C:[\/]Users|AppData"` in the clone: every hit is judged and named in the record (history lines are
+  3. `git grep -n -i -E "C:[\\/]Users|App[D]ata"` in the clone: every hit is judged and named in the record (history lines are
      allowed; a path in a new file is not).
   4. Record the result and `git ls-files | wc -l` in `docs/progress/checkpoints.md`, then delete the clone.
 - **The stale CRLF files of the main checkout.** Some working-tree files were checked out before `.gitattributes` existed
