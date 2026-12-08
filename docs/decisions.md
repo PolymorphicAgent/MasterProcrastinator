@@ -55,6 +55,14 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Removing the stale round-1 worktree | Approved, and removed on 2026-12-05. The owner also deleted the leftover round-2 folder `.claude/worktrees/r2-review`. |
 | A hotfix of B23 and B24 on the live site before CP-1 | Not answered. They stay planned for classic 1.1 (v1.1.2, v1.1.3) at CP-1. |
 
+## Answers during the build
+
+| Item | Answer |
+|---|---|
+| Q1 (v1.1.3): Export while file storage is down | Approved, 2026-12-07: "Add both suggestions to the plan, please". Classic 1.1's Export asks, then writes v2's omitted markers for every stored file it references, and an import of such a file over a list that references files asks first (roadmap §4.13, §7 v1.1.3, D27). |
+| Q2 (v1.1.3): bare links with trailing punctuation | Approved, 2026-12-07, in the same answer as Q1: "Add both suggestions to the plan, please". A bare URL ends before trailing punctuation, which stays as text after the link (roadmap §7 v1.1.3, and v2 the same from v1.2.0). |
+| Q3 (v1.1.3): the question before an import replaces tasks whose files never moved into storage | Kept, 2026-12-08: "Keep it" (roadmap §4.4, D27). |
+
 ## UI direction (round 1 → round 2)
 
 Proposal B (Focus) won round 1, with these changes:

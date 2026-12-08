@@ -521,20 +521,26 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       above). v2 runs the puts outside the `mp.tasks` lock and takes the lock only for each item's compare-and-swap
       patch, so a slow disk never holds up other tabs or the rest of the list.
     - No writer removes inline data that hasn't been moved: `iconDataURL` goes only once `iconId` is set, and an
-      attachment with a `dataURL` but no `id` is kept exactly as it is. Export passes such data through unchanged.
+      attachment with a `dataURL` but no `id` is kept exactly as it is. Export passes such data through unchanged. The
+      only exceptions are a delete after its own confirmation and classic's replacing import, after its own question
+      (both below; v1.1.3, D27).
     - **The items that still hold unmoved inline data are read-only** (no edit, completion, duplication or move) until
       a move succeeds: while v2's move is still running, and for the rest of the load once it has failed for them. The
       rest of the list stays writable, since no writer can strip that data. Whole-list actions (Clear completed, bulk
-      actions) skip those items and say how many they skipped. A notice names the cause, storage full or file storage
-      unavailable, and offers Export; in v2 it also offers "Manage backups" and the storage readout (S1), since backups
-      share the quota. The move is retried on the next load.
+      actions) skip those items and say how many they skipped. Classic's replacing import doesn't skip them: it asks
+      its own question first (v1.1.3, D27). A notice names the cause, storage full or file storage unavailable, and
+      offers Export; in v2 it also offers "Manage backups" and the storage readout (S1), since backups share the quota.
+      The move is retried on the next load.
     - **Deleting such an item is allowed, after its own confirmation.** It says that the item's files were never moved
       into storage and will be lost with it, and offers Export first. That is the user's decision, not the silent loss
       this rule prevents, and it keeps an item that can never move (a quota that never recovers, a browser without
-      IndexedDB) from being stuck for good. v2 can undo it within the session.
+      IndexedDB) from being stuck for good. v2 can undo it within the session. The other exception is classic's
+      replacing import, after its own question (v1.1.3, D27): classic keeps no backups, so it asks instead of skipping
+      the items.
     - Import and restore move inline data the same way, and write in a fixed order: every file put (tasks' and
       tiles'), then `hw.tasks`, **the commit**, then v2's other groups (themes, `mp.tiles`, `mp.settings`).
-      - If they fail before the commit, at a put or at the `hw.tasks` write itself (a full `localStorage`), they
+      - If they fail before the commit, at a put or at the `hw.tasks` write itself (a full `localStorage`), or end
+        there without committing (the commit was refused, or the user cancelled at the import's question), they
         change nothing, in storage or on screen: the records written during that attempt are deleted at once (§4.8),
         and the `preimport` or `prerestore` backup stays.
       - A failure after the commit isn't rolled back (§4.11). The tab re-reads storage and reports what was saved
@@ -657,8 +663,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 
 v2 stores a dismissed event as `completed: true`, so classic shows it under Completed. An event that is over but not
 dismissed shows in classic as an overdue task. A classic edit that clears an event's date leaves an undated event (§4.2).
-Classic 1.1's "Clear completed" removes completed tasks only and keeps every item with `kind: 'event'` (**frozen**
-behaviour, v1.1.3), so clearing tasks in classic never deletes events.
+Classic 1.1's "Clear completed" removes only completed items whose `kind` is absent or `'task'`, and keeps every item
+with `kind: 'event'` and any kind a later version adds (**frozen** behaviour, v1.1.3), so clearing tasks in classic
+never deletes events.
 
 ### 4.7 Themes
 
@@ -701,14 +708,20 @@ behaviour, v1.1.3), so clearing tasks in classic never deletes events.
   (through their `fileIds`). A rolled-back build recomputes `mp.protectedFiles` from the holders it knows, so a holder
   added later would lose its protection. A new holder therefore needs a §9 decision and must be visible to the rollback
   floor's `refs.js`.
-- **Deferred deletion.** Nothing is deleted at the moment of an action. There are three exceptions, all records that
+- **Deferred deletion.** Nothing is deleted at the moment of an action. There are four exceptions, all records that
   nothing ever referenced (§4.4): those written for an item whose inline-data move failed or lost its compare-and-swap;
-  those written by an import or restore attempt that failed before it wrote `hw.tasks`; and, after a failure past that
-  commit, the records the action wrote that nothing it wrote references.
+  those written for a save that then didn't commit (a failed or expired put, a refused commit, a commit that classic's
+  inline gate declines, a cancelled save-as-new; `sync-save-as-new` pins it); those written by an import or restore
+  attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question); and,
+  after a failure past that commit, the records the action wrote that nothing it wrote references.
   - An action that stops using a file appends `{id, notBefore: now + 24 h}` to `mp.pendingDeletes` (**frozen** format).
   - Any tab of either app (classic from v1.1.3) processes due entries on load and every 20 minutes.
   - For each due entry it re-reads `hw.tasks` and `mp.protectedFiles` (v2 also checks the tiles, the default icon and
     every backup's `fileIds`), deletes the record only if nothing references it, and drops the entry either way.
+  - **A due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in
+    the future**, wherever it sits in the queue (the due entry is dropped all the same). That entry decides, so a file
+    is deleted no sooner than 24 h after its last release (**frozen**, both apps: classic from v1.1.3, v2 from v1.2.2;
+    D27).
   - It deletes only ids matching `^f_[a-z0-9]+$` and drops any other entry (**frozen**, both apps). A stray reference
     to a backup record, e.g. an imported `iconId: "b_pre2_…"`, can therefore never delete the backup.
   - If any holder can't be parsed or read, it deletes nothing. A backup counts as readable when its record's `fileIds`
@@ -855,13 +868,13 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | `hw.particlesMax` | integer string | classic (v2 once, to seed) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
-| Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped (§4.8) | both | both |
+| Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped; a due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future (§4.8) | both | both |
 | File references on import | a bare id (no dataURL) is kept only if it is an `f_` id whose record exists; otherwise it is dropped. The export markers `iconOmitted` and `attachments[].omitted` are dropped and never stored | both | both |
 | File holders | `hw.tasks`, the icon tiles, the default icon, the `b_` records through their `fileIds` (§4.8, §4.9); a new holder needs a §9 decision | both | — |
-| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation; an import or restore that fails before writing `hw.tasks` deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
+| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation and classic's replacing import, after its own question (v1.1.3, D27); an import or restore attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question) deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
 | Unreadable shared keys | `hw.tasks` and the themes key, if they don't parse to their type, are never overwritten by a patch, and the mutation is refused; a malformed `mp.pendingDeletes` is replaced by a fresh array (§4.4) | both | both |
 | "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*`. The file is 2-space JSON with the keys in the order `rawExport` (`1`), `exportedAt` (an ISO time), `keys` (key name to raw string), named `master-procrastinator-raw-<YYYY-MM-DD>.json` with the UTC date of `exportedAt` | — | both |
-| Classic "Clear completed" | removes completed tasks only; items with `kind: 'event'` stay (§4.6) | — | classic |
+| Classic "Clear completed" | removes only completed items whose `kind` is absent or `'task'`; items with `kind: 'event'`, and any kind added later, stay (§4.6) | — | classic |
 
 A unit test pins these formats, and the characterization suite pins classic's behaviours. Changing one needs a §9
 decision and a classic compatibility patch.
@@ -878,6 +891,8 @@ decision and a classic compatibility patch.
 
   Both importers then drop the reference cleanly, and neither stores the markers themselves (§4.12): today classic's
   import keeps unknown item fields, so classic 1.1 deletes them explicitly (v1.1.3). v2's export computes them fresh.
+  Classic 1.1 writes the same markers, but only while file storage is down and after the user agrees to export
+  without the stored files (v1.1.3, the owner's Q1, D27).
 - **The export's `version` never changes how item fields are read.** A version-1 file from classic 1.1 can carry every
   v2 item field (`kind`, `dueTime`, `updatedAt`, …), and import reads them exactly as in a v2 file.
 - Classic can import a v2 export, because it reads only `data.tasks` and ignores unknown keys.
@@ -1290,16 +1305,18 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - Today classic deletes files at once when a task is deleted or an attachment is removed (`js/app.js`), checking
       only its own in-memory list, which may be stale. Other actions never free their files at all (Clear completed,
       import, replacing an icon).
-    - From 1.1, every action that stops using a file queues it in `mp.pendingDeletes` (read-modify-write), and nothing
-      deletes immediately. Those actions are deleting a task, removing an attachment, replacing an icon, Clear completed
-      and import (overwrite).
+    - From 1.1, every action that stops using a file queues it in `mp.pendingDeletes` (read-modify-write), and none of
+      them deletes a file at once (§4.8's immediate deletes are only records that nothing ever referenced). Those actions
+      are deleting a task, removing an attachment, replacing an icon, Clear completed and import (overwrite).
     - A malformed `mp.pendingDeletes` is replaced by an array holding only the new entries, and never blocks an action
       (§4.4).
     - Classic processes due entries on load and in its 20-minute task, checking `hw.tasks` and `mp.protectedFiles`.
-      It deletes only `f_` ids and drops any other entry (§4.8).
+      It deletes only `f_` ids and drops any other entry (§4.8). A due entry deletes nothing while the queue holds
+      another entry for the same id that isn't due yet (§4.8, D27).
     - Import keeps a bare file reference (no dataURL) only if it is an `f_` id whose record exists, and deletes the
       export markers `iconOmitted` and `attachments[].omitted` before storing (§4.12).
-    - "Clear completed" removes completed tasks only and keeps events (§4.6).
+    - "Clear completed" removes only completed items whose `kind` is absent or `'task'`, so events and any kind added
+      later stay (§4.6, D27).
     - No automatic cleanup of old orphans (D4).
   - **B24 (new): inline files are never lost (§4.4, frozen).** Today the move drops an attachment whose put fails,
     and the export skips an attachment without an `id` (until v1.1.2, `saveLocal()` also deleted `iconDataURL` and
@@ -1318,12 +1335,19 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       storage unavailable) and offers Export. Deleting such an item asks its own confirmation: "This task still holds
       files that couldn't be moved into storage. Deleting it deletes them too, for good. Export first to keep a copy.
       Delete anyway?"
-    - An import that fails, at a put or at the final `hw.tasks` write, deletes the records it wrote during that attempt
-      and shows the stored list again (today the records stay as orphans).
+    - An import that fails, at a put or at the final `hw.tasks` write, or that ends at a refused commit or at Cancel on
+      its question, deletes the records it wrote during that attempt and shows the stored list again (today the
+      records stay as orphans).
+    - Export while file storage is down asks, then writes the stored files' references as v2's omitted markers
+      (§4.13), and an import of such a file over a list that references files asks first (the owner, 2026-12-07). An
+      import over items that hold unmoved inline data asks first (the owner, 2026-12-08; §4.4, D27).
   - **B6, B2:** links and escaping.
     - Descriptions are escaped before the mini-Markdown runs.
     - `[text](url)` and bare URLs become links only after `new URL()` accepts them with `http:` or `https:`.
     - Attributes are escaped, quotes included. Links get `rel="noopener noreferrer"`.
+    - A bare URL ends before trailing punctuation: `.` `,` `;` `:` `!` `?` `'` `"` `*`, and a `)` while the URL holds
+      more `)` than `(`, trimmed one at a time from the end. The trimmed characters stay as text after the link (the
+      owner, 2026-12-07).
   - **B21:** files from imports can no longer run script on the site.
     - Attachments open in a new tab only for a safe list of types (PNG, JPEG, GIF, WebP, AVIF, plain text, and PDF if
       the check below passes), through an object URL of that type.
@@ -1333,6 +1357,10 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       `image/png` over HTML bytes shows the generic file icon). No `<img>` ever gets a `blob:` URL of bytes that aren't
       an image of a safe type, so v1.1.1's `files-fixtures` "hostile input" allowance (`HTML_BLOB_IMAGE`, B21) is
       deleted (found in v1.1.1: under the CSP such an image logs a `connect-src` violation).
+    - **B30 (new, found in v1.1.2's Finalize):** a list read that resolves after the next render draws nothing and
+      makes no object URL.
+    - A file record without a Blob is a dangling reference, on the card, in the dialog and in Export (found in v1.1.2's
+      Finalize).
   - **PDF check.** The parent checks in headed Chromium whether a PDF opened this way renders under the CSP
     (`object-src 'none'` is inherited). If it doesn't, PDFs download instead; the CSP is not loosened.
   - Error messages in the About and notes dialogs are shown as text.
@@ -1664,6 +1692,8 @@ chain. Merged after CP-1 sign-off, in order.
   - `core/markdown.js`:
     - a token tree (text, link, bold, italic, code, line break), never HTML;
     - links only `http(s)`, through `new URL()`;
+    - a bare URL ends before trailing punctuation, by classic 1.1's rule (v1.1.3, the owner, 2026-12-07), so both
+      apps link the same text alike;
     - **R3:** long links display as the hostname plus a shortened path, and the full URL stays for `href` and `title`;
     - a linear-time tokenizer: a 100 KB pathological input finishes in under 200 ms.
   - Tests: DST transitions, and v1.1.3's XSS corpus, extended.
@@ -1698,7 +1728,8 @@ chain. Merged after CP-1 sign-off, in order.
     listing, never parses a backup blob, shrinks it only on a complete view, and writes it before any reference is
     removed (§4.8).
   - Deferred deletion (§4.8): queue, process, roll-off and backup deletion, all under the `mp.tasks` lock. It never
-    deletes when any holder can't be read, and deletes only `f_` ids.
+    deletes when any holder can't be read, and deletes only `f_` ids. A due entry deletes nothing while the queue
+    holds another entry for the same id whose `notBefore` is still in the future, as classic does from v1.1.3 (D27).
   - **Deadlines inside the lock (§4.4):** every IndexedDB operation started under `mp.tasks` is aborted after about
     10 s; the step counts as failed and the lock is released.
   - `core/backups.js`: create, list, delete, and retention per kind (§4.9), including `prerelease` (the newest 3 plus
@@ -2874,6 +2905,8 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
 
 On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, and approved D3, D4, D6 and D15
 (`docs/decisions.md`). D26 came afterwards, from the owner's addition to D2, and the owner confirmed it the same day.
+D27 came during v1.1.3's planning; its Q1 and Q3 parts are the owner's answers (`docs/decisions.md`, "Answers during
+the build").
 
 | # | Decision | Why |
 |---|---|---|
@@ -2889,7 +2922,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check and B29 in v1.1.2's fix loops. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, and B29 can lose an edit while a classic 1.0 tab is still open. |
+| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check, B29 in v1.1.2's fix loops and B30 in v1.1.2's Finalize. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, B29 can lose an edit while a classic 1.0 tab is still open, and B30 keeps object URLs for cards that are gone. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -2903,6 +2936,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D24 | Reminder sending budgets: per device, per key, and global, with reserved budgets for chosen keys. | One misbehaving key or device can't use up the server's ntfy allowance or the owner's own reminders. |
 | D25 | Six checkpoints rather than "a couple": CP-1 (hosting moves), CP-2a (the preview on your real data), CP-2b (the public switch-over), CP-3a (the first service worker), CP-3b (the first reminder server), CP-4 (final). To have fewer: CP-2b can already follow CP-2a in one sitting when no fixes are needed, and CP-3a and CP-3b can become one deploy, at more risk per deploy. | Each is the first time something risky meets real users, real data or real hosting, and only the owner can test it there. |
 | D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. From v1.8.2, classic at `/v1/` also reads `mp.reminders.enabled` (that field only: it never writes `mp.reminders` and never reads `mp.reminders.device`), so that field's name and boolean meaning are frozen too. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer of `mp.classic` and the new reader of `mp.reminders.enabled`. |
+| D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
 
 ## 10. Traceability
 
@@ -3027,6 +3061,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
 | B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
 | B29 | **New (v1.1.2):** in classic 1.1, the Put back question's check that another 1.1 tab has answered (§4.4) depends on when the tab looks at storage. A tab that looks only after a third tab's load and another 1.1 tab's answer and edit (a busy or frozen tab, a bfcache restore, or storage events that Chromium and WebKit hand over in a batch after a browser dialog) takes that edit for the old tab's resealed list and asks again, and Put back then overwrites the edit. A question asked again also forgets the strings it knew as the old tab's: a 1.0 tab that writes X, then Y, then X again around a load closes the question without asking, and this tab's own new task is lost | v1.1.4 |
+| B30 | **New (v1.1.2):** in classic, a file read that resolves after the list was drawn again still makes an object URL for the card that is gone, and keeps it until the next draw; every load draws the list twice before its files are read, so it keeps at least twice the URLs it shows | v1.1.3 |
 
 ## 11. Out of scope
 
