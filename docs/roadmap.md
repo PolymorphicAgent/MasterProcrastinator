@@ -465,6 +465,11 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   `hw.mp_custom_themes_v1`, `mp.settings`, `mp.tiles`, `mp.pendingDeletes` and `mp.protectedFiles`.
   - A mutation re-reads the key, applies its change as a patch (by id or by field), and writes it back. Once the seal
     matches (below), the read, patch and write happen in one synchronous step.
+  - **After a browser dialog the read waits.** A commit that follows a dialog (`confirm`, `alert`, `prompt`) reads
+    storage only 250 ms after the dialog closed, and waits in the queue until then. Chromium and WebKit give the page
+    another tab's write that landed while the dialog was open only later: Chromium in the next task, WebKit up to tens
+    of milliseconds later. An earlier read would match its stale seal (found in v1.1.2; for reads inside the
+    `mp.tasks` lock see §7 v1.2.3).
   - **On a seal mismatch the mutation waits.** It is queued in order, and later mutations queue behind it (classic
     shows a brief busy state; v2 keeps holding the `mp.tasks` lock). After the asynchronous 250 ms re-read decides,
     each queued patch applies to the list read then. Busy-waiting is forbidden: another tab's writes arrive as
@@ -569,6 +574,18 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   - **Classic 1.1's response:**
     - Live: it asks "Another tab running an older version just replaced your tasks. Put back the tasks shown here?",
       offering the list it held before the change.
+      - The question is a dialog of the page (`#putBackDialog`: "Put back" or "Keep the other tab's list"; `Esc`
+        doesn't answer it), never `confirm()`, which a browser may answer by itself in a background tab. While it is
+        open nothing is written, and mutations wait in the queue.
+      - The answer acts on a fresh read. A list that another 1.1 tab wrote after answering is adopted with nothing
+        written: a readable list whose string differs from the one asked about, whose seal matches, and which this
+        tab didn't see resealed by a load (a matching seal that came with a change of `hw.tasksSealBroken`). Such a
+        write also closes an open question without an answer, so one tab's answer is never overridden by another's.
+      - Until this tab answers, the old tab's list resealed (by a load, or by another tab's Keep) or a new write from
+        the old tab still asks, about the string stored then.
+      - That check depends on when the tab looks at storage (B29, §10, fixed in v1.1.4): a tab that looks only after
+        a third tab's load and another 1.1 tab's answer and edit takes that edit for a resealed list, and a question
+        asked again forgets the strings it knew as the old tab's.
     - On load: it writes `hw.tasksSealBroken` with the current time, reseals, and says to close the site's other tabs.
       The next v2 load checks the marker before anything else and turns its `shadow` backup into a `foreign` one.
       That shadow can be weeks old (a user who stays in `/v1/`), so v2 never offers a one-click Restore here. It
@@ -843,7 +860,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | File holders | `hw.tasks`, the icon tiles, the default icon, the `b_` records through their `fileIds` (§4.8, §4.9); a new holder needs a §9 decision | both | — |
 | Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation; an import or restore that fails before writing `hw.tasks` deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
 | Unreadable shared keys | `hw.tasks` and the themes key, if they don't parse to their type, are never overwritten by a patch, and the mutation is refused; a malformed `mp.pendingDeletes` is replaced by a fresh array (§4.4) | both | both |
-| "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*` | — | both |
+| "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*`. The file is 2-space JSON with the keys in the order `rawExport` (`1`), `exportedAt` (an ISO time), `keys` (key name to raw string), named `master-procrastinator-raw-<YYYY-MM-DD>.json` with the UTC date of `exportedAt` | — | both |
 | Classic "Clear completed" | removes completed tasks only; items with `kind: 'event'` stay (§4.6) | — | classic |
 
 A unit test pins these formats, and the characterization suite pins classic's behaviours. Changing one needs a §9
@@ -1360,6 +1377,17 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     purple), nearly unreadable on the dark presets; `--link` reaches only the attachment pill and the checkbox tick.
     E2E: in Midnight and Soft Light, a description link's computed colour equals the theme's `--link`, before and
     after it is visited.
+  - **B29 (new, found in v1.1.2):** the Put back question (§4.4) tells another 1.1 tab's answer from the old tab's
+    resealed list by a rule that doesn't depend on when the tab looks at storage. Since v1.1.2 a tab that looks late
+    takes another tab's answer and edit for a resealed list, and a question asked again forgets the old tab's strings
+    (the cases are in `docs/progress/v1.1.2.findings.md`, "Fix loops").
+    - The brief chooses the rule: classify the `storage` events by their own key and `newValue`, in order, and carry
+      the old tab's known strings across a re-ask (the v1.1.2 Opus recheck's proposal), or keep an explicit record of
+      each answer.
+    - It also decides whether a third tab's load and edit may close another tab's question without asking. Since
+      v1.1.2 it does, and that tab adopts the edited list.
+    - E2E for each sequence, in Chromium, Firefox and WebKit. The question's focus test (focus on `#putBackTitle`;
+      Firefox needs `autofocus`) is tagged `@smoke`, and a test fails if `storeResync` stops calling `storeNoteReseal`.
   - **B4:** a missing `lastLoadedVersion` no longer throws; pre-2026 users see the 1.1 notes once. **B17:** version notes
     are fetched by relative path.
   - **B1:** the nested theme-editor form becomes a `<div>`, so the editor works, and Settings' bottom Close button closes
@@ -1737,6 +1765,9 @@ chain. Merged after CP-1 sign-off, in order.
       takes a `prerestore` backup first; Restore and Replace import work while `hw.tasks` is corrupt;
     - a malformed `mp.pendingDeletes` plus a task delete gives a valid queue and a completed delete;
     - with `mp.reminders.device` seeded and `hw.tasks` corrupt, the raw export contains neither the token nor the topic.
+  - **Stale reads inside the lock.** v1.2.3 checks, in Chromium, Firefox and WebKit, that a `localStorage` read inside
+    the `mp.tasks` lock sees the previous holder's writes. If a read can be stale there (v1.1.2 found that one right
+    after a browser dialog is, §4.4), the store adds a check that doesn't depend on timing.
 - [ ] **v1.2.4 — Migration and undo** ★
   - `core/migrate.js`, the first-load steps, in order:
     1. the automatic backups (§4.9): `pre2` first if none exists, which also counts as this build's `prerelease`;
@@ -2858,7 +2889,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2 and B28 in v1.1.1's look check. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, and B28 makes description links unreadable on dark themes. |
+| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check and B29 in v1.1.2's fix loops. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, and B29 can lose an edit while a classic 1.0 tab is still open. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -2995,6 +3026,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
 | B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
 | B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
+| B29 | **New (v1.1.2):** in classic 1.1, the Put back question's check that another 1.1 tab has answered (§4.4) depends on when the tab looks at storage. A tab that looks only after a third tab's load and another 1.1 tab's answer and edit (a busy or frozen tab, a bfcache restore, or storage events that Chromium and WebKit hand over in a batch after a browser dialog) takes that edit for the old tab's resealed list and asks again, and Put back then overwrites the edit. A question asked again also forgets the strings it knew as the old tab's: a 1.0 tab that writes X, then Y, then X again around a load closes the question without asking, and this tab's own new task is lost | v1.1.4 |
 
 ## 11. Out of scope
 
