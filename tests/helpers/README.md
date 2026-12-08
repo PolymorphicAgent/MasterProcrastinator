@@ -254,7 +254,10 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `window.__holdStorage` (`holdLater`). On a **paused clock** (`store-between-writes.spec.js`) a locator click can't run (its actionability
   check waits for `requestAnimationFrame`), so the test looks and clicks from the page: `document.getElementById('putBackDialog').open`, then
   `document.getElementById('putBackKeepBtn').click()`. Esc doesn't answer the question (its `cancel` is prevented, and a dialog that closes
-  anyway opens again in a later task). The answer is a normal task: no dialog before it, so no settle after it, and the mutations that
+  anyway opens again in a later task). Its first focus is the title, so a test that types a key right after it opens (`press('Enter')`,
+  `press('Space')`) expects the question to stay open; a third tab's load, as the tests of "a third tab loads between the two answers"
+  do it, is `openClassic(context)` after `listenStorage(page)`, then `heardKey(page, 'hw.tasksSeal')` so the tab has taken in the reseal
+  before the next step (the load changes `hw.tasksSealBroken` and reseals the old tab's string; that is no answer). The answer is a normal task: no dialog before it, so no settle after it, and the mutations that
   waited run in the click's own task.
 - **What the load misses (R4) and an error in it (R5).** `sync-load-errors.spec.js` makes a slow load (an item with inline data and an
   `indexedDB.open` that never settles, on `page.clock.install()`), has another tab write a sealed list during it, and moves the clock

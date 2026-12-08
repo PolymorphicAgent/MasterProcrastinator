@@ -738,7 +738,8 @@ els.exportBtn.addEventListener('click', async () => {
 
 // ---------- Keyboard shortcuts ----------
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'n' && !els.itemDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
+  // (the Put back question is a modal of its own: a New Task dialog opened on top of it would leave it unanswerable behind)
+  if (e.key === 'n' && !els.itemDialog.open && !putBackDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
 });
 
 // fixes hitting reset on enter

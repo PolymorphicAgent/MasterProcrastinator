@@ -118,15 +118,21 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   background tab with `false` at once, unseen, and the 1.0 tab that triggers the question is the one the user works in. Never ask it
   with a browser dialog. Its buttons ("Put back", a `.primary-btn`; "Keep the other tab's list", a `.secondary-btn`) are the only
   answer: Esc is prevented (`cancel`), and a dialog that closes unanswered opens again in a later task. While it is open **nothing is
-  written**, and mutations wait in the queue. `storeRespond` records `storeAsked = { raw, marker }` (the stored string it found and
-  `hw.tasksSealBroken` then); a list is **resolved by a 1.1 tab** when its string differs from `asked.raw`, its seal matches and the
-  marker is unchanged. `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
+  written**, and mutations wait in the queue. The dialog's first focus is its title (`tabindex="-1"` with `autofocus`), never a button:
+  it opens by itself 250 ms after another tab's write, so a key the user is already typing (Enter, Space) must answer nothing; the
+  `n` shortcut returns while it is open, so New Task never opens on top of an unanswerable question. `storeRespond` records
+  `storeAsked = { raw, marker, resealed }` (the stored string it found, `hw.tasksSealBroken` as the tab last saw it, and the strings
+  it saw **resealed by a load**); `storeNoteReseal` runs at every look at storage while a question is asked, also while it waits, and
+  when the marker has changed and the seal matches it files that string under `resealed` and takes the new marker. A list is
+  **resolved by a 1.1 tab** when its string differs from `asked.raw`, its seal matches and it is no `resealed` string: a load's
+  reseal is not an answer, but the answer of another 1.1 tab and its edits after a third tab's load are (the marker alone cannot tell
+  them apart, and its format is frozen). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
   task, with no dialog before it, and no settle): unreadable, then the unreadable rule; resolved, then adopt and write nothing, whatever
   the answer; otherwise Put back writes the last sealed list (seal first) and Keep writes the stored list's seal when it doesn't match
   (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. A `storage` event or `storeResync` while the
   question is open runs the same "resolved" check and closes the question with no answer, so an answer in one tab is never overridden by
   another's. A question that waited for the item dialog or a drag (R3) is asked again by `storeDecide` unless the list is resolved by a
-  1.1 tab: the same string resealed by another tab's load or Keep, or a list after the marker changed, doesn't end it.
+  1.1 tab: a string that another tab's load resealed (or Keep did) doesn't end it, a list that a 1.1 tab wrote does.
 - **What the load misses, and its errors (v1.1.2, R4 and R5).** `storage` events before `state.loaded` are dropped, so when the load
   finishes, on `pageshow` with `persisted` and on `visibilitychange` to visible, `storeResync()` compares the stored `hw.tasks` string with
   the one the tab holds (`storeLastSealed`) and runs `storeSync()` when they differ (it writes nothing unless that leads to the question).

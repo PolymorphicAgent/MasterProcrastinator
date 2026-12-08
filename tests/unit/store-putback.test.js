@@ -190,6 +190,81 @@ describe('a list that a 1.1 tab wrote while the question was open', () => {
   });
 });
 
+describe('a third tab load between the two answers (R2, loop 2)', () => {
+  /** The load of a third tab: the marker, then the seal of the string it found; this tab hears the seal. */
+  const thirdTabLoads = (s) => {
+    s.storage.map.set(MARKER, '1700000000000');
+    s.storage.map.set(SEAL, sealOf(s.stored()));
+    s.run('storeSync()');
+  };
+
+  test('B answers Put back and edits after the load: the question closes with no answer, and a late click writes nothing', () => {
+    const s = tab();
+    openQuestion(s, [t('t_old', 'old')]);
+    thirdTabLoads(s);
+    assert.equal(s.questionOpen(), true); // the same string resealed
+    const putBack = tabWrites(s, L1); // B's answer
+    s.run('storeSync()');
+    assert.equal(s.questionOpen(), false);
+    const edited = tabWrites(s, [t('t_1', 'one from B'), t('t_2', 'two')]); // B's edit
+    s.run('storeSync()');
+    s.answer(true); // a late click
+    assert.deepEqual(s.log.filter((e) => e.key === 'hw.tasks'), []); // this tab wrote nothing (the log holds only its own writes)
+    assert.equal(putBack, JSON.stringify(L1));
+    assert.equal(s.stored(), edited);
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+    assert.equal(s.questions.length, 1);
+  });
+
+  test('the answer after the load finds the edit of B with a fresh read (no event reached the tab): adopted, nothing written', () => {
+    const s = tab();
+    openQuestion(s, [t('t_old', 'old')]);
+    thirdTabLoads(s);
+    const edited = tabWrites(s, [t('t_1', 'one from B'), t('t_2', 'two')]);
+    s.log.length = 0;
+    s.answer(true);
+    assert.deepEqual(s.log, []);
+    assert.equal(s.stored(), edited);
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+  });
+
+  test('A waits behind a dialog: the load is noted while it waits, and the answer and edit of B end the question', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.sandbox.blocked = true;
+    oldTabWrites(s, [t('t_old', 'old')]);
+    s.run('storeSync()');
+    s.advance(250);
+    thirdTabLoads(s); // heard while deciding
+    tabWrites(s, L1);
+    s.run('storeSync()');
+    const edited = tabWrites(s, [t('t_1', 'one from B'), t('t_2', 'two')]);
+    s.run('storeSync()');
+    s.sandbox.blocked = false;
+    s.log.length = 0;
+    s.run('storeFlush()');
+    assert.equal(s.questions.length, 0);
+    assert.deepEqual(s.log, []);
+    assert.equal(s.stored(), edited);
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+    assert.equal(s.run('storeDeciding'), false);
+  });
+
+  test('a list resealed by a second load later is remembered too: the old tab wrote again, a load resealed it, and B still ends the question', () => {
+    const s = tab();
+    openQuestion(s, [t('t_old', 'first')]);
+    thirdTabLoads(s);
+    oldTabWrites(s, [t('t_old', 'second')]); // this one is a new mismatch: the seal doesn't match
+    s.storage.map.set(MARKER, '1700000000001');
+    s.storage.map.set(SEAL, sealOf(s.stored()));
+    s.run('storeSync()');
+    assert.equal(s.questionOpen(), true);
+    tabWrites(s, [t('t_b', 'from tab B')]);
+    s.run('storeSync()');
+    assert.equal(s.questionOpen(), false);
+  });
+});
+
 describe('a question that waited for the item dialog or a drag (R3)', () => {
   /** The old tab wrote while a dialog with unsaved input held the question back. */
   function waiting(oldList = [t('t_old', 'old')]) {

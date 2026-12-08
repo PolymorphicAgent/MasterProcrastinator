@@ -333,10 +333,11 @@
   </dialog>
 
   <!-- The Put back question (v1.1.2): another tab running an older version replaced the tasks. A dialog of the page, never a
-       browser confirm(), which Chrome answers by itself in a background tab. Esc doesn't answer it (js/app.js). -->
+       browser confirm(), which Chrome answers by itself in a background tab. Esc doesn't answer it (js/app.js). The title takes
+       the first focus (tabindex and autofocus), so a key the user is already typing answers nothing. -->
   <dialog id="putBackDialog" aria-labelledby="putBackTitle" aria-describedby="putBackText">
     <header class="dialog-header">
-      <h3 id="putBackTitle">Put back your tasks?</h3>
+      <h3 id="putBackTitle" tabindex="-1" autofocus>Put back your tasks?</h3>
     </header>
     <p id="putBackText" class="dialog-text"></p>
     <menu class="dialog-actions">

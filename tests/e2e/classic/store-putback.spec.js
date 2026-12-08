@@ -8,6 +8,8 @@
 //     storage event for it closes the question with no answer. So an answer given in one tab is never overridden by another tab's.
 //   - A question that waited for the item dialog or a drag is asked again when the old tab's string was resealed meanwhile (a third
 //     tab's load): only a list that a 1.1 tab wrote ends it.
+//   - A third tab's load changes hw.tasksSealBroken. A tab remembers the string it saw resealed under a new marker, so a 1.1 tab's
+//     answer and edits made after that load still resolve its question, and its own answer writes nothing over them.
 //
 // The old tab is a page with no app (plainOriginPage) that writes a list with no seal update, as classic 1.0 does; the other 1.1 tab
 // is a page with no app that writes a seal and then a list (what a 1.1 commit writes), or a second classic 1.1 page.
@@ -18,14 +20,15 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
 import {
-  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, openClassic, plainOriginPage, putBackDialog, questionsAsked, raw, renameIn,
-  spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
+  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic, plainOriginPage,
+  putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
 } from './store-support.js';
 
 guard(); // every page is in the test's context
 
 const THREE = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb3', 'Gamma')];
 const OLD = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'Only the old tab has this')];
+const OLD_AGAIN = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'The old tab wrote again')];
 const todoTitles = (page) => page.locator('#todoList .todo-item .title');
 
 /** The tab ignores storage events once `window.__holdStorage` is true, so its question stays open while the stored list changes. */
@@ -78,6 +81,36 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     expect(await storedRaw(page)).toBe(raw(OLD()));
     await answerQuestion(page, false); // the buttons still work
     expect(dialogs).toEqual([]);
+  });
+
+  test('a key the user is already typing when it opens answers nothing: the first focus is the title, not a button', async ({ page, context }) => {
+    await bootA(page, THREE());
+    await page.locator('#searchInput').focus();
+    const dialogs = watchDialogs(page);
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(page);
+    expect(await page.evaluate(() => document.activeElement.id)).toBe('putBackTitle');
+    await spyWrites(page);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(500); // a negative check: nothing is going to happen
+    await expect(putBackDialog(page)).toBeVisible();
+    expect(await spiedWrites(page)).toEqual([]);
+    expect(await storedRaw(page)).toBe(raw(OLD()));
+    expect(dialogs).toEqual([]);
+    await answerQuestion(page, true); // only a click answers
+  });
+
+  test('the "n" shortcut does not open New Task over the question', async ({ page, context }) => {
+    await questionOpen(page, context);
+    await page.keyboard.press('n');
+    await page.waitForTimeout(300);
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    await expect(putBackDialog(page)).toBeVisible();
+    await answerQuestion(page, true);
+    await page.keyboard.press('n'); // and the shortcut works again once it is answered
+    await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
   test('"Put back" writes the last sealed list, seal first, byte for byte; the notice tells the user to close the other tab', async ({ page, context }) => {
@@ -197,7 +230,7 @@ test.describe('two classic 1.1 tabs asked together', () => {
 
 test.describe('a question that waited for the item dialog (R3)', () => {
   /** A's item dialog has unsaved input; the old tab writes OLD; optionally a third 1.1 tab loads and reseals it; then the dialog closes. */
-  async function waitedQuestion(page, context, { thirdTab }) {
+  async function waitedQuestion(page, context, { thirdTab, again = false }) {
     await bootA(page, THREE());
     await renameIn(page, 'Alpha', 'Alpha edited'); // A's last sealed list now differs from what the old tab holds
     const sealed = await storedRaw(page);
@@ -209,16 +242,27 @@ test.describe('a question that waited for the item dialog (R3)', () => {
     const oldTab = await plainOriginPage(context);
     await writeKey(oldTab, 'hw.tasks', raw(OLD()));
     await page.waitForFunction(() => storeWaitingBlocked === true); // A has declared the mismatch and waits for the dialog
+    if (again) await writeKey(oldTab, 'hw.tasks', raw(OLD_AGAIN())); // another string, while A waits: the question is asked about it
     if (thirdTab) {
       const c = await openClassic(context); // its load finds the mismatch, writes the marker and reseals the old tab's list
       await expect.poll(() => storedRaw(c, 'hw.tasksSealBroken')).toBeTruthy();
-      expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(OLD())));
+      expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(again ? OLD_AGAIN() : OLD())));
     }
     expect(await questionsAsked(page)).toBe(0);
     await tap(page.locator('#cancelItemBtn'));
     await expect(page.locator('#itemDialog')).toBeHidden();
     return { dialogs, sealed };
   }
+
+  test('the old tab wrote again while A waited and the load of a third tab resealed that string: A still asks (a reseal is no answer of a 1.1 tab)', async ({ page, context }) => {
+    const { dialogs, sealed } = await waitedQuestion(page, context, { thirdTab: true, again: true });
+    await expectQuestion(page);
+    await expect(todoTitles(page)).toHaveText(['Alpha edited', 'Beta', 'Gamma']);
+    await answerQuestion(page, true);
+    await expect.poll(() => storedRaw(page)).toBe(sealed);
+    expect(await questionsAsked(page)).toBe(1);
+    expect(dialogs).toEqual([]);
+  });
 
   for (const thirdTab of [false, true]) {
     test(thirdTab
@@ -233,4 +277,87 @@ test.describe('a question that waited for the item dialog (R3)', () => {
       expect(dialogs).toEqual([]);
     });
   }
+});
+
+test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
+  /** A third classic tab's load finds the old tab's list: it writes hw.tasksSealBroken and reseals that string. `page` hears it. */
+  async function thirdTabLoads(page, context) {
+    await listenStorage(page);
+    const c = await openClassic(context);
+    await expect.poll(() => storedRaw(c, 'hw.tasksSealBroken')).toBeTruthy();
+    expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(page)));
+    await heardKey(page, 'hw.tasksSeal'); // the tab has taken in the reseal, as it would in use
+    return c;
+  }
+
+  test('both tabs ask, a third tab loads, B answers "Put back" and edits: the question of A closes by itself and A writes nothing', async ({ page, context }) => {
+    await bootA(page, THREE());
+    const b = await openClassic(context);
+    await countQuestions(page);
+    await countQuestions(b);
+    const dialogsA = watchDialogs(page);
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(page);
+    await expectQuestion(b);
+    await thirdTabLoads(page, context);
+    await expect(putBackDialog(page)).toBeVisible(); // the same string, resealed: not an answer
+
+    await answerQuestion(b, true);
+    await expect(putBackDialog(page)).toBeHidden(); // closed by B's write, with no answer from A
+    await spyWrites(page);
+    await renameIn(b, 'Alpha', 'Alpha from B'); // B's edit, after the third tab's load
+    await expect(todoTitles(page)).toHaveText(['Alpha from B', 'Beta', 'Gamma']);
+    await page.waitForTimeout(500); // a negative check: nothing else is going to happen
+    await expect(putBackDialog(page)).toBeHidden();
+    expect(await storedTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
+    expect(await spiedWrites(page)).toEqual([]);
+    expect(await questionsAsked(page)).toBe(1);
+    expect(dialogsA).toEqual([]);
+  });
+
+  test('the old tab writes again while the question is open and a load reseals that string: it is no answer, and only the answer of B closes the question', async ({ page, context }) => {
+    await bootA(page, THREE());
+    const b = await openClassic(context);
+    await countQuestions(page);
+    await countQuestions(b);
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(page);
+    await expectQuestion(b);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD_AGAIN())); // the old tab writes again, with no seal update
+    await thirdTabLoads(page, context); // the load reseals that string: a different one from A's question
+    await page.waitForTimeout(500); // a negative check: nothing is going to happen
+    await expectQuestion(page);
+    await expectQuestion(b);
+    await answerQuestion(b, true);
+    await expect(putBackDialog(page)).toBeHidden(); // B's write closed it
+    expect(await storedRaw(page)).toBe(raw(THREE()));
+    await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma']);
+  });
+
+  test('the same with A waiting behind its item dialog: when the dialog closes A asks nothing, adopts the list of B and writes nothing', async ({ page, context }) => {
+    await bootA(page, THREE());
+    const b = await openClassic(context);
+    await countQuestions(page);
+    await countQuestions(b);
+    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await page.fill('#titleInput', 'Gamma typed'); // unsaved input holds A's question back
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(b);
+    await page.waitForFunction(() => storeWaitingBlocked === true);
+    await thirdTabLoads(page, context);
+
+    await answerQuestion(b, true);
+    await renameIn(b, 'Alpha', 'Alpha from B');
+    await tap(page.locator('#cancelItemBtn'));
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    await expect.poll(() => memoryTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
+    await page.waitForTimeout(500);
+    await expect(putBackDialog(page)).toBeHidden();
+    expect(await questionsAsked(page)).toBe(0);
+    expect(await storedTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
+  });
 });

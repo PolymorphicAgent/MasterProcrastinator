@@ -328,7 +328,8 @@ let storeTimer = null;
 // The timer that drains the queue once the settle is over (null when none is set).
 let storeSettleTimer = null;
 // What the Put back question is about, from the moment this tab confirms a mismatch until it is answered or another 1.1 tab has
-// resolved it: { raw, marker } (the stored hw.tasks string it found, and hw.tasksSealBroken then; null when absent), or null.
+// resolved it: { raw, marker, resealed } (the stored hw.tasks string it found, hw.tasksSealBroken as this tab last saw it (null when
+// absent), and the strings this tab saw resealed by a load, which are not a 1.1 tab's writes), or null.
 let storeAsked = null;
 // The Put back question is on screen (storeAsked is set; nothing is written until a button is clicked).
 let storeQuestionOpen = false;
@@ -544,11 +545,26 @@ function storeMarker() {
 
 /**
  * Has a 1.1 tab answered, or written after answering? The stored hw.tasks is a readable list whose string differs from the one the
- * question was about, its seal matches, and hw.tasksSealBroken is what it was when the question was asked. (The same string
- * resealed by a load or by Keep, or a list after a load changed the marker, is not that: the old tab's write is still there.)
+ * question was about, its seal matches, and it is not a string that a load resealed (storeNoteReseal). (The same string resealed
+ * by a load or by Keep is not that: the old tab's write is still there. A list that a 1.1 tab wrote after such a load is.)
  */
 function storeResolvedBy11(read, asked) {
-  return !!asked && read.kind === 'list' && read.raw !== asked.raw && sealStatus(read) === 'ok' && storeMarker() === asked.marker;
+  return !!asked && read.kind === 'list' && read.raw !== asked.raw && sealStatus(read) === 'ok' && !asked.resealed.includes(read.raw);
+}
+
+/**
+ * Called whenever this tab looks at storage while a question is asked (a storage event, the tab shown again). A load that finds
+ * the old tab's list writes hw.tasksSealBroken and reseals the string it found, so a changed marker together with a matching
+ * seal means that string was resealed by a load: the old tab's write is still there, whatever the marker says afterwards. The
+ * string is remembered, and the marker with it, so that a 1.1 tab's answer and edits after that load are still told apart from it.
+ */
+function storeNoteReseal(read) {
+  const asked = storeAsked;
+  if (!asked || read.kind !== 'list' || sealStatus(read) !== 'ok') return;
+  const marker = storeMarker();
+  if (marker === asked.marker) return;
+  asked.marker = marker;
+  asked.resealed.push(read.raw);
 }
 
 /**
@@ -563,7 +579,7 @@ function storeRespond(read) {
     storeFinishDecision();
     return;
   }
-  storeAsked = { raw: read.raw, marker: storeMarker() };
+  storeAsked = { raw: read.raw, marker: storeMarker(), resealed: [] };
   if (storeUI.adoptBlocked() || storeUI.dragging()) {
     storeWaitingBlocked = true; // storeFlush() resumes once the dialog has closed or the drag has ended
     return;
@@ -652,6 +668,7 @@ function storeFlush() {
  */
 function storeSync() {
   if (!state.loaded) return;
+  if (storeAsked) storeNoteReseal(readStoredTasks()); // also while the question waits for a dialog or a drag
   if (storeQuestionOpen) { storeQuestionCheck(); return; }
   if (storeDeciding) return;
   const read = readStoredTasks();
@@ -681,6 +698,7 @@ function storeSync() {
  */
 function storeResync() {
   if (!state.loaded) return;
+  if (storeAsked) storeNoteReseal(readStoredTasks());
   if (storeQuestionOpen) { storeQuestionCheck(); return; }
   if (storeDeciding) return;
   const read = readStoredTasks();

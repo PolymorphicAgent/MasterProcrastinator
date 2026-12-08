@@ -52,4 +52,5 @@ dialog::-webkit-scrollbar-thumb {
 /* v1.1.2: the Put back question is a smaller dialog with the item dialog's look: a header, a text, the buttons. */
 #putBackDialog { width: min(480px, 92vw); }
 #putBackDialog .dialog-actions { flex-wrap: wrap; }
+#putBackTitle:focus { outline: none; } /* it holds the first focus, so a stray key answers nothing; it is no control */
 .dialog-text { margin: 0; padding: 16px; line-height: 1.5; }
