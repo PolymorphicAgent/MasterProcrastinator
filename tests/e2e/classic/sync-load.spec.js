@@ -158,6 +158,9 @@ test.describe('IndexedDB never settles', () => {
     await expect(page.locator('body')).toHaveClass(/loading/);
     await expect(page.locator('#newItemBtn')).toHaveCSS('pointer-events', 'none');
     await expect(cardOf(page, 'Other').locator('.check')).toHaveCSS('pointer-events', 'none');
+    // and the cursor says why: progress on New Task and on a card's checkbox
+    await expect(page.locator('#newItemBtn')).toHaveCSS('cursor', 'progress');
+    await expect(cardOf(page, 'Other').locator('.check')).toHaveCSS('cursor', 'progress');
     // the widgets were synced right after the read, before the open
     expect(await page.evaluate(() => [
       document.getElementById('particlesToggle').checked,
@@ -173,6 +176,7 @@ test.describe('IndexedDB never settles', () => {
     await page.clock.fastForward(5100);
     await waitForLoaded(page);
     await expect(page.locator('body')).not.toHaveClass(/loading/); // off in the step that set state.loaded
+    await expect(page.locator('#newItemBtn')).not.toHaveCSS('cursor', 'progress');
     await expect(notice(page)).toContainText(FILES_NOTICE);
     expect(await stored(page)).toBe(JSON.stringify(list)); // the move was skipped: the inline icon is still inline, byte for byte
     // and the tab works again

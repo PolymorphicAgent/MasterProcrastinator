@@ -204,13 +204,24 @@ test('import (replace) reads storage only after the settle that follows its conf
   expect(reads.at(-1) - answeredAt).toBeGreaterThanOrEqual(150);
 });
 
-// The busy state shows while a commit waits for the settle, and ends when it has run.
+// The busy state shows while a commit waits for the settle, and ends when it has run. It shows as the progress cursor on New Task
+// and on a card's checkbox; the page records both cursors in the step that adds the class (an observer), so the short window
+// cannot be missed, and once the state has ended neither is progress any more.
 test('a commit that waits out the settle shows the busy state and ends it', async ({ page }) => {
   await bootA(page, [task('t_st_a', 'Alpha'), task('t_st_b', 'Beta')]);
   page.on('dialog', (dialog) => dialog.accept());
+  await page.evaluate(() => {
+    const cursors = () => ['#newItemBtn', '#todoList .todo-item .check'].map((sel) => getComputedStyle(document.querySelector(sel)).cursor);
+    new MutationObserver(() => {
+      if (document.body.classList.contains('busy') && !window.__busyCursors) window.__busyCursors = cursors();
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    window.__cursors = cursors;
+  });
   await tap(cardOf(page, 'Beta').locator('.delete-btn'));
   await expect(page.locator('body')).toHaveClass(/\bbusy\b/);
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha']);
   await expect(page.locator('body')).not.toHaveClass(/\bbusy\b/);
+  expect(await page.evaluate(() => window.__busyCursors)).toEqual(['progress', 'progress']);
+  expect(await page.evaluate(() => window.__cursors())).not.toContain('progress');
   await expect(page.locator('.todo-item .title')).toHaveText(['Alpha']);
 });

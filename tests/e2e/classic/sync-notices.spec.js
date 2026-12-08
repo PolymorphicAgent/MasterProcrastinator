@@ -247,6 +247,24 @@ test.describe('the notice keeps the feel of classic (theme variables only)', () 
     });
   }
 
+  // Every project, the narrow ones too: the notice is a row of the main area's grid, so it sits below the header and spans the
+  // list panels, and no further. (Classic's page is wider than the mobile screen, so this is the box in page coordinates.)
+  test("the notice's box: below the header, and no further right than the list panels", async ({ page }) => {
+    await bootCorrupt(page);
+    await expect(notice(page)).toBeVisible();
+    const box = await page.evaluate(() => {
+      const rect = (el) => el.getBoundingClientRect();
+      const n = rect(document.getElementById('notice'));
+      const header = rect(document.querySelector('.app-header'));
+      const panels = [...document.querySelectorAll('.list-panel')].map(rect);
+      return { noticeTop: n.top, noticeRight: n.right, noticeWidth: n.width, headerBottom: header.bottom, panelsRight: Math.max(...panels.map((r) => r.right)), panels: panels.length };
+    });
+    expect(box.panels).toBe(2);
+    expect(box.noticeWidth).toBeGreaterThan(0);
+    expect(box.noticeTop).toBeGreaterThanOrEqual(box.headerBottom - 0.5);
+    expect(box.noticeRight).toBeLessThanOrEqual(box.panelsRight + 0.5);
+  });
+
   test('the two themes give the notice different colors (it follows the theme)', async ({ page }) => {
     await bootCorrupt(page);
     const edge = () => page.evaluate(() => getComputedStyle(document.getElementById('notice')).borderLeftColor);

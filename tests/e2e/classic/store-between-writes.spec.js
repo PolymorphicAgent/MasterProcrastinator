@@ -36,6 +36,9 @@ async function pausedClock(page) {
   await page.clock.pauseAt(new Date(t0.getTime() + 1000));
 }
 
+/** The computed cursor of the first element that `selector` matches in `page`. */
+const cursorOf = (page, selector) => page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).cursor, selector);
+
 /** Poll from the test side until `fn` (run in the page) is truthy. */
 const poll = (page, fn, arg) => expect.poll(() => page.evaluate(fn, arg), { timeout: 10_000 }).toBeTruthy();
 const holds = (page, key, value) => poll(page, ([k, v]) => localStorage.getItem(k) === v, [key, value]);
@@ -102,6 +105,9 @@ for (const stale of [false, true]) test.describe(stale ? 'inside a mutation, in 
     // it is pending: queued, nothing written, nothing asked, the busy state shown
     expect(await page.evaluate(() => storeQueue.length)).toBe(1);
     expect(await page.evaluate(() => document.body.classList.contains('busy'))).toBe(true);
+    // and shows it: the progress cursor on New Task and on a card's checkbox
+    expect(await cursorOf(page, '#newItemBtn')).toBe('progress');
+    expect(await cursorOf(page, '#todoList .todo-item .check')).toBe('progress');
     expect(await storedRaw(page)).toBe(raw(L1()));
     expect(dialogs).toEqual([]);
     return { dialogs, other };
