@@ -109,7 +109,7 @@ test.describe('legacy inline data', () => {
     expect(files['note.txt']).toMatchObject({ type: 'text/plain', base64: b64(seeded1.attachments[0].dataURL) });
     expect(files['second.txt']).toMatchObject({ type: 'text/plain', base64: b64(seeded1.attachments[1].dataURL) });
     expect(files['only.txt']).toMatchObject({ type: 'text/plain', base64: b64(seeded2.attachments[0].dataURL) });
-    for (const f of Object.values(files)) expect(f.id).toMatch(/^f_[a-z0-9]{1,8}$/);
+    for (const f of Object.values(files)) expect(f.id).toMatch(/^f_[a-z0-9]{8,}$/);
 
     // task 1: no inline fields left, iconId and references in place
     expect(stored[0]).toEqual({

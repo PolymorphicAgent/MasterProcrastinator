@@ -457,15 +457,20 @@ els.itemForm.addEventListener('submit', async (e) => {
   let newIconId = null;
   const newAtt = [];
   try {
+    // Every id is chosen, and recorded in newFileIds, before its put starts: a put that fails or expires may still have written, and
+    // the clean-up below deletes it too (v1.1.3, §4.4). Each put has its deadline (5 s, and 1 s more for each started 10 MB).
     // icon
     if (iconFile) {
-      newIconId = await putFileBlob(iconFile, iconFile.name, iconFile.type);
-      newFileIds.push(newIconId);
+      const id = generateFileId();
+      newFileIds.push(id);
+      await putFileBlob(iconFile, iconFile.name, iconFile.type, id, filePutDeadlineMs(iconFile.size));
+      newIconId = id;
     }
     // attachments
     for (const f of chosen) {
-      const id = await putFileBlob(f, f.name, f.type);
+      const id = generateFileId();
       newFileIds.push(id);
+      await putFileBlob(f, f.name, f.type, id, filePutDeadlineMs(f.size));
       newAtt.push({ id, name: f.name, type: f.type });
     }
   } catch (err) {
@@ -526,6 +531,7 @@ els.itemForm.addEventListener('submit', async (e) => {
       const cur = list[i];
       const patch = changedFields(cur);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
+      if (newIconId) ctx.freed = [cur.iconId]; // the fresh item's old icon stops being used (queued in done, §4.8)
       list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
       return list;
     },
@@ -545,6 +551,7 @@ els.itemForm.addEventListener('submit', async (e) => {
         }
         return;
       }
+      if (result.status === 'written') queueFreedFiles(result.ctx.freed || [], result.list); // a replaced icon: queued, never deleted at once
       if (result.status === 'written' || result.status === 'noop' || result.status === 'failed') {
         els.itemDialog.close();
       } else {
@@ -556,8 +563,8 @@ els.itemForm.addEventListener('submit', async (e) => {
   commitSave(false);
 });
 
-// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file
-// record is deleted at once once the list is stored, but only if no task of the stored list references it.
+// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file is
+// queued in mp.pendingDeletes once the list is stored (v1.1.3, §4.8), unless a task of the stored list still references it.
 function removeAttachment(taskRef, fileId, fromDialog, onDone) {
   if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
   const target = resolveTask(taskRef);
@@ -577,7 +584,7 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       return list;
     },
     done(result) {
-      if (result.status === 'written') releaseFiles([fileId], result.list);
+      if (result.status === 'written') queueFreedFiles([fileId], result.list);
       if (onDone) onDone(result);
     },
   });
@@ -601,8 +608,8 @@ function deleteTask(ref, prompt=true) {
       return list;
     },
     done(result) {
-      // delete the removed task's files that no task of the stored list still uses (never when the write failed)
-      if (result.status === 'written' && result.ctx.removed) releaseFiles(filesOfTask(result.ctx.removed), result.list);
+      // queue the removed task's files that no task of the stored list still uses (never when the write failed; §4.8)
+      if (result.status === 'written' && result.ctx.removed) queueFreedFiles(filesOfTask(result.ctx.removed), result.list);
       if (result.status !== 'written') render();
     },
   });
@@ -676,9 +683,18 @@ els.clearCompletedBtn.addEventListener('click', () => {
   const texts = new Set(doomed.filter(t => typeof t.id !== 'string').map(t => JSON.stringify(t)));
   tasksCommit({
     name: 'clearCompleted',
-    apply(list) {
-      const next = list.filter(e => !(isObj(e) && e.completed && (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)))));
+    apply(list, ctx) {
+      ctx.removed = [];
+      const next = list.filter(e => {
+        const doomedNow = isObj(e) && e.completed && (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)));
+        if (doomedNow) ctx.removed.push(e);
+        return !doomedNow;
+      });
       return next.length === list.length ? null : next;
+    },
+    // the removed items' files are queued (§4.8, B8), unless a task of the written list still references them
+    done(result) {
+      if (result.status === 'written') queueFreedFiles(result.ctx.removed.flatMap(filesOfTask), result.list);
     },
   });
 });

@@ -21,6 +21,10 @@
 // It also holds the pure cores that the page code and the unit tests share: buildRawExport (item 6) and the custom-theme
 // read-modify-write (item 7).
 //
+// v1.1.3 adds the file side of the same discipline (the section "Files: ids, causes and the deferred-deletion queue"): file ids
+// (isFileId, generateFileId), dataURLToBlob, the cause classifier, listKeyCommit (the read-modify-write of a list key, used for
+// mp.pendingDeletes), the queue's pure parts (what is due, what to drop, the later-entry rule, the removal) and storeSettled.
+//
 // This file touches no DOM at top level, and everything the page must provide (confirm, alert and prompt, the render, the
 // busy class, the notices, the Put back question, "is the dialog or a drag holding adoption back") goes through storeUI, which the page replaces
 // and the unit tests stub; the defaults of the three dialogs call the browser's. Nothing in js/ calls confirm, alert or
@@ -37,6 +41,17 @@ const SEAL_REREAD_MS = 250;
 // After a dialog has closed, no commit reads storage for this long (the settle). The same as the re-read delay: a write that
 // another tab made while the dialog was open reached the page about 15 ms after it in WebKit, and 200 ms kept it every time.
 const SETTLE_MS = 250;
+
+// The deferred-deletion queue and the key v2 protects (roadmap §4.8, frozen). Classic only reads mp.protectedFiles.
+const PENDING_DELETES_KEY = 'mp.pendingDeletes';
+const PROTECTED_FILES_KEY = 'mp.protectedFiles';
+const FILE_DELETE_DELAY_MS = 24 * 60 * 60 * 1000;
+// The deadline of a file put (the move's: Save and import add 1 s for each started 10 MB, filePutDeadlineMs), and of a file read
+// or a due delete.
+const FILE_PUT_DEADLINE_MS = 5000;
+const FILE_PUT_STEP_BYTES = 10 * 1024 * 1024;
+const FILE_READ_DEADLINE_MS = 5000;
+const FILE_DELETE_DEADLINE_MS = 5000;
 
 const STORE_PUT_BACK_QUESTION = 'Another tab running an older version just replaced your tasks. Put back the tasks shown here?';
 
@@ -309,6 +324,23 @@ function storeDialog(kind, message, value) {
 function storeSettleLeft() {
   if (storeDialogClosedAt === null) return 0;
   return Math.max(0, SETTLE_MS - (performance.now() - storeDialogClosedAt));
+}
+
+/**
+ * A promise that resolves when storeSettleLeft() is 0: at once when no dialog closed within SETTLE_MS, and otherwise by a timer.
+ * When the timer fires it asks again and waits again while a dialog that closed meanwhile still holds the settle (a timer that is
+ * due during a dialog fires in the task right after the dialog closed, which is exactly the stale read the settle forbids). The
+ * deferred-deletion processor awaits it before it reads storage (item 3).
+ */
+function storeSettled() {
+  return new Promise((resolve) => {
+    const check = () => {
+      const left = storeSettleLeft();
+      if (left <= 0) resolve();
+      else setTimeout(check, Math.ceil(left));
+    };
+    check();
+  });
 }
 
 // ---------- The commit ----------
@@ -620,8 +652,11 @@ function storePutBackAnswer(putBack) {
         storeUI.onWriteFailed({ name: 'putBack' });
         const dropped = storeQueue.splice(0);
         for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {} });
+      } else if (now.kind === 'list') {
+        // The stored list is the one on screen now, and its seal matches. The list it overwrote (the fresh read) stopped using its
+        // files unless the list put back still references them: they are queued, never deleted here (§4.8, B8).
+        queueFreedFiles(fileRefsOf(now.list), parseStoredList(storeLastSealed.raw).list || []);
       }
-      // else: the stored list is the one on screen now, and its seal matches
     } else {
       // Keep: what is stored stays; only its seal is written, when it doesn't match, and the list is adopted
       if (now.kind === 'list' && sealStatus(now) !== 'ok') storeWriteSealOnly(now.raw);
@@ -776,6 +811,189 @@ function storeLoadDecide() {
     storeLastSealed = { raw: read.raw };
   }
   storeUI.render();
+}
+
+// ---------- Files: ids, causes and the deferred-deletion queue (v1.1.3, brief items 1, 2 and 3) ----------
+
+/**
+ * A file id: `f_` and one or more of [a-z0-9] (frozen, roadmap §4.8). Ids of any other shape (a backup's `b_pre2_...`, `f_UPPER`,
+ * `__proto__`) are not file ids: the queue never holds them, nothing deletes them, and an import never keeps them.
+ */
+function isFileId(v) {
+  return typeof v === 'string' && /^f_[a-z0-9]+$/.test(v);
+}
+
+/** A new file id: `f_` and 12 characters of [a-z0-9] from crypto.getRandomValues (no modulo bias), so every id is a file id. */
+function generateFileId() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < 12) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length && out.length < 12; i++) {
+      if (bytes[i] < 252) out += alphabet[bytes[i] % 36]; // 252 = 7 * 36: the rest would favour the first characters
+    }
+  }
+  return 'f_' + out;
+}
+
+/** Decode a data URL into a Blob (moved here from utils.js so the unit tests reach it; item 4 changes how it decodes). */
+function dataURLToBlob(dataURL) {
+  const parts = dataURL.split(',');
+  const header = parts[0];
+  const data = parts[1];
+  const isBase64 = header.indexOf('base64') !== -1;
+  const mime = (header.match(/:(.*?);/) || [,'application/octet-stream'])[1];
+  let byteString;
+  if (isBase64) byteString = atob(data);
+  else byteString = decodeURIComponent(data);
+  const ia = new Uint8Array(byteString.length);
+  for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
+  return new Blob([ia], { type: mime });
+}
+
+/** The deadline of a put by Save or an import: 5 s, and 1 s more for each started 10 MB of the blob. The move uses 5 s flat. */
+function filePutDeadlineMs(size) {
+  const n = Number(size);
+  return FILE_PUT_DEADLINE_MS + 1000 * (n > 0 ? Math.ceil(n / FILE_PUT_STEP_BYTES) : 0);
+}
+
+/**
+ * Why a file action failed, for the notice and the alert: 'full' for an error named QuotaExceededError (the browser's storage is
+ * full), 'unavailable' for anything else (a TimeoutError, an AbortError, an open that failed).
+ */
+function fileCauseOf(error) {
+  return error && error.name === 'QuotaExceededError' ? 'full' : 'unavailable';
+}
+
+/**
+ * Read-modify-write of a key that holds a JSON array (mp.pendingDeletes). It reads the key, parses it, calls `apply(list, ctx)`
+ * on the parsed list (which patches it or returns a new array; nothing or a falsy value means no change) and writes the result
+ * with one setItem inside try/catch. The key is never written when the result equals what was read, and never created for an
+ * empty result. An unreadable value (present, not '', not an array) follows `onUnreadable`: 'replace' counts it as [] (so the write
+ * replaces it with an array of only the caller's entries; ctx.replaced says so), 'skip' writes nothing and returns 'noop'.
+ * @returns {{status: 'written'|'noop'|'failed', ctx: object, list?: any[]}}
+ */
+function listKeyCommit(key, apply, { onUnreadable = 'replace' } = {}) {
+  const ctx = {};
+  let raw;
+  try {
+    raw = localStorage.getItem(key);
+  } catch (e) {
+    return { status: 'failed', ctx };
+  }
+  const read = parseStoredList(raw);
+  let list = read.list;
+  if (read.kind === 'unreadable') {
+    if (onUnreadable === 'skip') return { status: 'noop', ctx };
+    ctx.replaced = true;
+    list = [];
+  }
+  const out = apply(list, ctx);
+  if (!out) return { status: 'noop', ctx };
+  if (!out.length && read.kind !== 'list') return { status: 'noop', ctx }; // never creates the key for an empty result
+  const newRaw = JSON.stringify(out);
+  if (newRaw === raw) return { status: 'noop', ctx };
+  try {
+    localStorage.setItem(key, newRaw);
+  } catch (e) {
+    return { status: 'failed', ctx };
+  }
+  return { status: 'written', ctx, list: out };
+}
+
+/** The queue entries for some freed ids, each with a deadline 24 h after `now` (frozen format: [{id, notBefore}]). */
+function newQueueEntries(ids, now) {
+  return ids.map((id) => ({ id, notBefore: now + FILE_DELETE_DELAY_MS }));
+}
+
+/**
+ * Queue freed files for deletion: one entry per distinct file id, appended to mp.pendingDeletes whatever the queue already holds
+ * (an existing entry is never changed or removed: the processor lets the latest one decide). A malformed queue is replaced by
+ * an array of the new entries (logged); a failed write is logged and nothing else happens, so no action is ever refused or
+ * undone because of it (the orphan is accepted, §4.4). Never throws, never alerts.
+ */
+function queueFileDeletes(ids, now = Date.now()) {
+  const unique = [...new Set(ids)].filter(isFileId);
+  if (!unique.length) return { status: 'noop', ctx: {} };
+  try {
+    const result = listKeyCommit(PENDING_DELETES_KEY, (list) => list.concat(newQueueEntries(unique, now)), { onUnreadable: 'replace' });
+    if (result.ctx.replaced) console.warn(PENDING_DELETES_KEY + ' was unreadable and has been replaced');
+    if (result.status === 'failed') console.warn(PENDING_DELETES_KEY + " couldn't be written; these files stay as orphans:", unique);
+    return result;
+  } catch (e) {
+    console.warn('queueing files for deletion failed; they stay as orphans', e);
+    return { status: 'failed', ctx: {} };
+  }
+}
+
+/** The file ids among `candidates` that no item of the stored `list` references any more (and that are file ids). */
+function filesFreed(candidates, list) {
+  const used = fileRefsOf(list);
+  return [...candidates].filter((id) => isFileId(id) && !used.has(id));
+}
+
+/** Queue the candidates that the written list no longer references (an action's `done`, for 'written' only). */
+function queueFreedFiles(candidates, writtenList) {
+  return queueFileDeletes(filesFreed(candidates, writtenList));
+}
+
+/** A queue entry that the processor can act on: an object with a file id and a finite numeric notBefore. */
+function isQueueEntry(e) {
+  return isObj(e) && isFileId(e.id) && typeof e.notBefore === 'number' && Number.isFinite(e.notBefore);
+}
+
+/**
+ * What a run of the processor has to do with a parsed queue at time `now`: `due` are the well-formed entries with
+ * notBefore <= now, in queue order, as {id, notBefore}; `dropped` is the JSON text of each entry that isn't well-formed (it is
+ * dropped without a delete: a stray `b_...` id can never delete a backup, §4.8). Entries that are not due yet are in neither.
+ */
+function planDueDeletes(list, now) {
+  const due = [];
+  const dropped = [];
+  for (const e of list) {
+    if (!isQueueEntry(e)) dropped.push(String(JSON.stringify(e)));
+    else if (e.notBefore <= now) due.push({ id: e.id, notBefore: e.notBefore });
+  }
+  return { due, dropped };
+}
+
+/**
+ * The later-entry rule (§4.8, frozen, both apps): does the queue hold an entry for `id` that is still in the future at `now`,
+ * wherever it sits in the queue? Then a due entry of that id deletes nothing, so a file goes no sooner than 24 h after its last
+ * release.
+ */
+function queueHoldsLaterEntry(list, id, now) {
+  return list.some((e) => isQueueEntry(e) && e.id === id && e.notBefore > now);
+}
+
+/**
+ * The fresh queue without the entries a run has processed: each `done` entry ({id, notBefore}) removes the first entry that has
+ * both, each `dropped` text the first entry whose JSON text it is, one occurrence per processed entry, so entries appended
+ * meanwhile (even for the same id) stay. Returns a new array.
+ */
+function removeQueueEntries(list, done, dropped) {
+  const out = list.slice();
+  for (const d of done) {
+    const i = out.findIndex((e) => isQueueEntry(e) && e.id === d.id && e.notBefore === d.notBefore);
+    if (i >= 0) out.splice(i, 1);
+  }
+  for (const text of dropped) {
+    const i = out.findIndex((e) => String(JSON.stringify(e)) === text);
+    if (i >= 0) out.splice(i, 1);
+  }
+  return out;
+}
+
+/** mp.protectedFiles as stored: { ok, ids }. Not ok when it is present and isn't a JSON array ('' counts as unreadable here). */
+function readProtectedFiles() {
+  let raw;
+  try { raw = localStorage.getItem(PROTECTED_FILES_KEY); } catch (e) { return { ok: false, ids: new Set() }; }
+  if (raw === null) return { ok: true, ids: new Set() };
+  if (raw === '') return { ok: false, ids: new Set() };
+  const read = parseStoredList(raw);
+  if (read.kind !== 'list') return { ok: false, ids: new Set() };
+  return { ok: true, ids: new Set(read.list.filter((x) => typeof x === 'string')) };
 }
 
 // ---------- "Export raw data" (frozen, brief item 6) ----------

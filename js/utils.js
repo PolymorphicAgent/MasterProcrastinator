@@ -174,6 +174,7 @@ async function loadLocal() {
   }
   // A write that another tab made during the load reached no listener (events before `state.loaded` are dropped): compare now
   storeResync();
+  processDueDeletes(); // due entries of mp.pendingDeletes (item 3); the load doesn't wait for it, and it never rejects
 }
 
 /**
@@ -201,8 +202,9 @@ async function moveInlineFiles() {
     if (inlineIconOf(task)) {
       try {
         const blob = dataURLToBlob(task.iconDataURL);
-        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
-        writtenIds.push(job.icon);
+        const id = generateFileId();
+        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type, id, FILE_PUT_DEADLINE_MS);
+        writtenIds.push(id);
       } catch (e) {
         console.warn('icon migration failed', e);
       }
@@ -212,7 +214,8 @@ async function moveInlineFiles() {
         if (!isObj(a) || !a.dataURL) continue;
         try {
           const blob = dataURLToBlob(a.dataURL);
-          const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
+          const id = generateFileId();
+          await putFileBlob(blob, a.name || 'file', a.type || blob.type, id, FILE_PUT_DEADLINE_MS);
           writtenIds.push(id);
           job.attachments.push({ dataURL: a.dataURL, ref: { id, name: a.name || 'file', type: a.type || blob.type } });
         } catch (e) {
@@ -277,6 +280,102 @@ function releaseFiles(ids, written) {
   })().catch(err => console.warn('cleanup failed', err));
 }
 
+// ---------- Deferred deletion: the due entries of mp.pendingDeletes (v1.1.3, roadmap §4.8, item 3) ----------
+
+let dueRun = null; // the run that is going, or null
+
+/**
+ * Delete the files whose entries in mp.pendingDeletes are due, if nothing uses them. Runs at the end of the load and from the 20-minute
+ * tick; the load never waits for it. It returns a promise of its run (a call made while one is going returns that one) and never
+ * rejects: every failure is logged with console.warn. It does nothing before the load has finished, or while the list is unreadable
+ * or file storage is down. The rules (brief item 3):
+ *   - it awaits openDB() (a failure ends the run) and the settle (storeSettled) before its first read, before each entry's check and
+ *     before the final removal; after each await it reads storage synchronously and decides with nothing awaited before it starts the
+ *     delete, so an entry's check and its delete transaction are made in one task;
+ *   - an entry that isn't an object with a file id and a finite notBefore is dropped without a delete;
+ *   - a due entry is done, with no delete, when hw.tasks or mp.protectedFiles references its id, or when the fresh queue holds
+ *     another entry for that id that is still in the future (the latest entry decides: a file goes no sooner than 24 h after its last
+ *     release); otherwise the record is deleted (aborting after 5 s) and a failure stops the run, keeping that entry and the rest;
+ *   - it stops, deleting nothing more, when hw.tasks is unreadable or its seal doesn't match, when this tab is deciding a seal mismatch
+ *     or the Put back question is open, or when mp.protectedFiles is present and isn't a JSON array;
+ *   - it writes only at the end, once, and only the removal of the entries it processed (matched against a fresh read of the queue;
+ *     entries appended meanwhile stay). With nothing due and nothing to drop it writes nothing.
+ */
+function processDueDeletes() {
+  if (dueRun) return dueRun;
+  if (!state.loaded || state.unreadable || state.filesUnavailable) return Promise.resolve();
+  dueRun = runDueDeletes()
+    .catch((err) => console.warn('deferred deletion failed', err))
+    .finally(() => { dueRun = null; });
+  return dueRun;
+}
+
+/**
+ * Can the processor trust the stored list now? These are its stop rules about hw.tasks and this tab's own state: the list must be
+ * readable, its seal must match (`expectedSeal` is sealOf of its string), and this tab must not be deciding a seal mismatch or
+ * asking the Put back question. An absent or '' list is an empty list with nothing to check; a missing seal is accepted only
+ * when the list is the one this tab holds (a failed write removed the seal: nothing was replaced).
+ */
+function dueDeletesMayRead(read, expectedSeal) {
+  if (read.kind === 'unreadable') return false;
+  if (storeDeciding || storeQuestionOpen || storeAsked) return false;
+  if (read.kind !== 'list') return true;
+  const seal = localStorage.getItem(TASKS_SEAL_KEY);
+  if (seal === expectedSeal) return true;
+  return seal === null && !!storeLastSealed && storeLastSealed.raw === read.raw;
+}
+
+async function runDueDeletes() {
+  await openDB(); // a failure or a timeout ends the run (it is logged by dueRun's catch)
+  await storeSettled();
+  const first = readQueueForRun();
+  if (!first) return;
+  const plan = planDueDeletes(first, Date.now());
+  if (!plan.due.length && !plan.dropped.length) return; // nothing due and nothing to drop: nothing is written
+
+  const done = []; // the entries whose delete succeeded, or that needed none
+  let seen = null; // hw.tasks as last read: { raw, read, seal, refs }; hw.tasks can be 5 MB, so it is parsed again only when its string changed
+  for (const entry of plan.due) {
+    await storeSettled();
+    // from here to the call of deleteFileById nothing is awaited: the checks and the delete's transaction share one task
+    const raw = localStorage.getItem(TASKS_KEY);
+    if (!seen || seen.raw !== raw) {
+      const read = { raw, ...parseStoredList(raw) };
+      seen = { raw, read, seal: sealOf(raw === null ? '' : raw), refs: read.list ? fileRefsOf(read.list) : new Set() };
+    }
+    if (!dueDeletesMayRead(seen.read, seen.seal)) break;
+    const protectedFiles = readProtectedFiles();
+    if (!protectedFiles.ok) break;
+    const queue = readQueueForRun();
+    if (!queue) break; // the queue became unreadable meanwhile: nothing is deleted or removed any more
+    const now = Date.now();
+    if (seen.refs.has(entry.id) || protectedFiles.ids.has(entry.id) || queueHoldsLaterEntry(queue, entry.id, now)) {
+      done.push(entry);
+      continue;
+    }
+    try {
+      await deleteFileById(entry.id, { abortOnDeadline: true });
+    } catch (err) {
+      console.warn('deferred deletion of ' + entry.id + ' failed; it stays queued', err);
+      break;
+    }
+    done.push(entry);
+  }
+
+  if (!done.length && !plan.dropped.length) return;
+  await storeSettled();
+  const result = listKeyCommit(PENDING_DELETES_KEY, (fresh) => removeQueueEntries(fresh, done, plan.dropped), { onUnreadable: 'skip' });
+  if (result.status === 'failed') console.warn(PENDING_DELETES_KEY + " couldn't be written; the processed entries stay queued");
+}
+
+/** mp.pendingDeletes as a list for a run, or null when it is absent, '' or unreadable (then a run writes nothing). */
+function readQueueForRun() {
+  let raw;
+  try { raw = localStorage.getItem(PENDING_DELETES_KEY); } catch (e) { return null; }
+  const read = parseStoredList(raw);
+  return read.kind === 'list' ? read.list : null;
+}
+
 // ---------- Utilities ----------
 
 // onLoad helper
@@ -315,6 +414,8 @@ async function periodicTasks() {
 
     // Call render periodically so that due dates don't lag behind if the tab is left open overnight
     render();
+
+    processDueDeletes(); // due entries of mp.pendingDeletes (item 3)
 
     // TODO: Check for new version
     //  try {
@@ -494,61 +595,120 @@ function alertIfFilesUnavailable() {
   return true;
 }
 
-function generateFileId() {
-  return 'f_' + Math.random().toString(36).slice(2, 10);
+/** An error with a name, as the deadline errors have it (DOMException's names, without its constructor). */
+function namedError(name, message) {
+  const e = new Error(message);
+  e.name = name;
+  return e;
 }
 
-async function putFileBlob(blob, name = 'file', type = '') {
+/**
+ * Store a blob under an id the caller chose before the put (v1.1.3, item 1: so an attempt knows every id it may have written, and a
+ * put that times out can still be cleaned up). It rejects without writing when the id isn't a file id. It settles once, on the
+ * first of: the put request's error, the transaction's abort (rejects with tx.error, or an AbortError when that is null), its
+ * complete (resolves with the id), a synchronous throw from transaction() or put() (a QuotaExceededError of a full disk comes
+ * this way in some browsers), or the deadline, which runs from the transaction's creation. On expiry it aborts the transaction
+ * inside try/catch (an InvalidStateError means the write may already be committing), starts a clean-up delete of the id at once
+ * (IndexedDB runs it only after the aborted or committing transaction has finished, so a late commit leaves nothing behind) and
+ * rejects with a TimeoutError. Every settle clears the timer, and a put that completed is never aborted. tx.error is read only in
+ * onabort: while an error event is dispatched the transaction hasn't aborted yet, so it is still null there.
+ */
+async function putFileBlob(blob, name = 'file', type = '', id, deadlineMs = FILE_PUT_DEADLINE_MS) {
+  if (!isFileId(id)) throw new Error('putFileBlob: not a file id');
   const db = await openDB();
-  const id = generateFileId();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readwrite');
-    const store = tx.objectStore('files');
-    store.put({ id, blob, name, type });
-    tx.oncomplete = () => resolve(id);
-    tx.onabort = tx.onerror = () => reject(tx.error || new Error('putFileBlob failed'));
+    let settled = false;
+    let timer = null;
+    let tx = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      tx = db.transaction('files', 'readwrite');
+      tx.oncomplete = () => settle(resolve, id);
+      tx.onabort = () => settle(reject, tx.error || namedError('AbortError', 'The transaction was aborted'));
+      timer = setTimeout(() => {
+        if (settled) return;
+        try { tx.abort(); } catch (e) { /* InvalidStateError: it may be committing; the delete below removes the record either way */ }
+        deleteFileById(id).catch((err) => console.warn('cleanup of a timed-out put failed', err)); // never aborted, never awaited
+        settle(reject, namedError('TimeoutError', 'Storing a file timed out'));
+      }, deadlineMs);
+      const req = tx.objectStore('files').put({ id, blob, name, type });
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
+/** One file record, or null when there is none. Rejects with a TimeoutError after 5 s (nothing is aborted: a read changes nothing). */
 async function getFileRecord(id) {
   if (!id) return null;
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readonly');
-    const store = tx.objectStore('files');
-    const req = store.get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
+    let settled = false;
+    let timer = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      const tx = db.transaction('files', 'readonly');
+      timer = setTimeout(() => settle(reject, namedError('TimeoutError', 'Reading a file timed out')), FILE_READ_DEADLINE_MS);
+      const req = tx.objectStore('files').get(id);
+      req.onsuccess = () => settle(resolve, req.result || null);
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
-async function deleteFileById(id) {
+/**
+ * Delete one file record: the only code that does. It settles on the transaction's complete, its abort, or the request's error.
+ * There is no deadline unless `abortOnDeadline` is set (only the deferred-deletion processor does): then after 5 s it aborts inside
+ * try/catch and rejects with a TimeoutError, since a late delete could remove a file that was referenced again meanwhile. Every
+ * clean-up delete (an expired put's id, an attempt's records, Save's own records) leaves it off: it is never aborted, so it still
+ * runs after a commit that is slow to finish.
+ */
+async function deleteFileById(id, { abortOnDeadline = false } = {}) {
   if (!id) return;
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readwrite');
-    const store = tx.objectStore('files');
-    store.delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    let settled = false;
+    let timer = null;
+    let tx = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      tx = db.transaction('files', 'readwrite');
+      tx.oncomplete = () => settle(resolve);
+      tx.onabort = () => settle(reject, tx.error || namedError('AbortError', 'The transaction was aborted'));
+      if (abortOnDeadline) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          try { tx.abort(); } catch (e) { /* it may already be committing */ }
+          settle(reject, namedError('TimeoutError', 'Deleting a file timed out'));
+        }, FILE_DELETE_DEADLINE_MS);
+      }
+      const req = tx.objectStore('files').delete(id);
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
-/* Helpers to convert between dataURL and Blob (for import/export) */
-function dataURLToBlob(dataURL) {
-  const parts = dataURL.split(',');
-  const header = parts[0];
-  const data = parts[1];
-  const isBase64 = header.indexOf('base64') !== -1;
-  const mime = (header.match(/:(.*?);/) || [,'application/octet-stream'])[1];
-  let byteString;
-  if (isBase64) byteString = atob(data);
-  else byteString = decodeURIComponent(data);
-  const ia = new Uint8Array(byteString.length);
-  for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
-  return new Blob([ia], { type: mime });
-}
-
+/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js */
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();

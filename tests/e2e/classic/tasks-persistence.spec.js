@@ -16,6 +16,7 @@ import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealOf } from '../../helpers/seal.js';
+import { pastTheDay, queueOf, queuedIds } from './queue-support.js';
 import {
   DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked, within,
 } from './tasks-support.js';
@@ -378,22 +379,29 @@ test.describe('tasks that share file ids', () => {
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('deleting tasks removes a file only when the last task using it is gone', async ({ page }) => {
+  test('deleting tasks queues a file only when the last task using it is gone, and the processor deletes it a day later', async ({ page }) => {
+    await page.clock.install(); // time still flows; the test lets a day pass at the end
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
     await tap(card(page, 'Shares icon and attachment').locator('.delete-btn')); // t_shared001: also had solo.txt
-    await expect.poll(() => fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico']);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001']); // the others are still used
     await tap(card(page, 'Shares icon and attachment (copy)').locator('.delete-btn')); // the last user of shared.txt
-    await expect.poll(() => fileIds(page)).toEqual(['f_sharedico']);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt']);
     await tap(card(page, 'Shares the icon only').locator('.delete-btn'));
-    await expect.poll(() => fileIds(page)).toEqual([]);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt', 'f_sharedico']);
     expect(await storedTasks(page)).toEqual([]);
+    expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // nothing was deleted at once
+
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
+    expect(await queueOf(page)).toEqual([]);
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('a duplicate shares the files of its original: no blob is copied, and none is deleted while a copy uses it', async ({ page }) => {
+    await page.clock.install();
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
     const byId = (id) => page.locator(`.todo-item[data-id="${id}"]`);
@@ -412,8 +420,14 @@ test.describe('tasks that share file ids', () => {
     expect(await deletions()).toEqual([]); // deleteTask decides synchronously: a wrong deletion would have been called by now
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
+    // the three deleted originals queued only what the copy does not use (f_solo0001 is the copy's too: nothing is queued)
+    expect(await queueOf(page)).toEqual([]);
     await tap(byId(copy.id).locator('.delete-btn'));
-    await expect.poll(() => fileIds(page)).toEqual([]);
+    await expect.poll(() => queuedIds(page)).toHaveLength(3);
+    expect(await deletions()).toEqual([]); // queued, not deleted at once
+    expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
     expect((await deletions()).sort()).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // the counter does see real deletions
   });
 

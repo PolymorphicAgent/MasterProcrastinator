@@ -32,7 +32,7 @@ const HTML_BLOB_IMAGE = {
 
 guard({ allow: (info) => (info.titlePath.includes('hostile input') ? [HTML_BLOB_IMAGE] : []) });
 
-const FILE_ID = /^f_[a-z0-9]{1,8}$/;
+const FILE_ID = /^f_[a-z0-9]{8,}$/;
 const mimeOf = (dataURL) => /^data:([^;,]*)/.exec(dataURL)?.[1];
 const importFile = (page, name) => page.setInputFiles('#importFile', importPayload(name));
 const tuple = (f) => [f.name, f.type, f.base64].join('|');

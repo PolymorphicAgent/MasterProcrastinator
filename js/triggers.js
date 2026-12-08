@@ -52,7 +52,8 @@ els.importFile.addEventListener('change', async (e) => {
       // handle icon inlined
       if (t.iconDataURL) {
         const blob = dataURLToBlob(t.iconDataURL);
-        const id = await putFileBlob(blob, t.iconName || 'icon', t.iconType || blob.type);
+        const id = generateFileId();
+        await putFileBlob(blob, t.iconName || 'icon', t.iconType || blob.type, id, filePutDeadlineMs(blob.size));
         tcopy.iconId = id;
       }
       delete tcopy.iconDataURL; delete tcopy.iconName; delete tcopy.iconType;
@@ -61,7 +62,8 @@ els.importFile.addEventListener('change', async (e) => {
       for (const a of t.attachments || []) {
         if (a.dataURL) {
           const blob = dataURLToBlob(a.dataURL);
-          const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
+          const id = generateFileId();
+          await putFileBlob(blob, a.name || 'file', a.type || blob.type, id, filePutDeadlineMs(blob.size));
           newAtt.push({ id, name: a.name || 'file', type: a.type || blob.type });
         } else if (a.id) {
           newAtt.push(a);
@@ -77,8 +79,14 @@ els.importFile.addEventListener('change', async (e) => {
     // waits out the settle after the prompt (js/store.js) unless the file was slow enough to read.
     tasksCommit({
       name: 'import',
-      apply() { return tasks.map(normalizeTaskItem); },
-      done(result) { if (result.status === 'refused') storeDialog('alert', 'Import failed: your saved tasks could not be used right now.'); },
+      apply(list, ctx) {
+        ctx.oldRefs = fileRefsOf(list); // what the list it replaces referenced: queued in done unless the imported list keeps it (§4.8)
+        return tasks.map(normalizeTaskItem);
+      },
+      done(result) {
+        if (result.status === 'written') queueFreedFiles(result.ctx.oldRefs, result.list);
+        if (result.status === 'refused') storeDialog('alert', 'Import failed: your saved tasks could not be used right now.');
+      },
     });
   } catch (err) {
     storeDialog('alert', 'Import failed: ' + err.message);

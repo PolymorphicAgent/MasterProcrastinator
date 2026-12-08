@@ -167,7 +167,7 @@ test.describe('Round trip', () => {
     // The tasks: same ids, order and fields; the files are new records.
     const stored = await storedTasks(page);
     expect(stored.map((t) => t.id)).toEqual(['t_one', 't_two', 't_three', 't_four']);
-    const FILE_ID = /^f_[a-z0-9]{1,8}$/;
+    const FILE_ID = /^f_[a-z0-9]{8,}$/;
     expect(stored[0]).toEqual({
       id: 't_one', title: 'One: icon and two files', due: '2025-12-24', description: 'Plain text', color: '#10b981', completed: false, createdAt: 1757450000001,
       iconId: expect.stringMatching(FILE_ID),

@@ -14,6 +14,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import { answerDialogs, dragCard } from './tasks-support.js';
 import { bootA, cardOf, openClassic, renameIn, seedSealed, storedRaw, storedTasks, storedTitles, tap, task, untilTasksInclude, waitForLoaded } from './store-support.js';
+import { fileIds, pastTheDay, queueOf, queuedIds } from './queue-support.js';
 
 guard(); // both pages are in the test's context
 
@@ -177,15 +178,20 @@ test.describe('the dialog\'s attachment cross', () => {
     expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
   });
 
+  // Changes on purpose in v1.1.3 (B8): the freed file is queued in mp.pendingDeletes and deleted a day later, not at once.
   test('an accepted confirm removes the attachment at once, keeps the typed title, and the next Save does not bring the attachment back', async ({ page }) => {
+    await page.clock.install(); // time still flows; the test lets a day pass below
     await openIt(page);
     await page.fill('#titleInput', 'Typed before');
     answerDialogs(page, true);
     await tap(cross(page));
-    // removed at once: stored, and its file (no task references it) is gone
+    // removed at once: stored; its file (no task references it) is queued, and still there until the day has passed
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
     expect((await storedTasks(page))[0].title).toBe('Has a file'); // the typed title is not saved by the cross
-    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([]);
+    expect(await queuedIds(page)).toEqual(['f_s1x']);
+    expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
     // the dialog stays open with the typed field, and the preview shows no attachment any more
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#titleInput')).toHaveValue('Typed before');
@@ -198,14 +204,19 @@ test.describe('the dialog\'s attachment cross', () => {
     expect(t.attachments).toEqual([]); // not brought back
   });
 
+  // Changes on purpose in v1.1.3 (B8): the freed file is queued in mp.pendingDeletes and deleted a day later, not at once.
   test('the cross on the card\'s pill removes the attachment through the commit as well', async ({ page }) => {
+    await page.clock.install();
     await seedSealed(page, withFile(), { files: [{ id: 'f_s1x', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
     await page.goto(CLASSIC_URL);
     await waitForLoaded(page);
     answerDialogs(page, true);
     await tap(page.locator('.attachment-pill .remove-attachment-btn'));
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
-    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([]);
+    expect(await queuedIds(page)).toEqual(['f_s1x']);
+    expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
     expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(page)));
   });
 
@@ -218,6 +229,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await tap(cardOf(page, 'Has a file').locator('.attachment-pill .remove-attachment-btn'));
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
     expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']); // still used by the other task
+    expect(await queueOf(page)).toEqual([]); // so it is not even queued (B8: the written list still references it)
     expect((await storedTasks(page))[1].attachments).toEqual([{ id: 'f_s1x', name: 'x.txt', type: 'text/plain' }]);
   });
 });
