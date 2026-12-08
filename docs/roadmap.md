@@ -171,8 +171,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
      agent memory note, if the session has one, is only a cache: where it disagrees with `state.md`, the repo wins.
   2. List the work in flight:
      - `git worktree list`. **From a fresh clone it lists only the main checkout**, and only `main` is a local branch, so
-       the next two commands would print nothing and the session would wrongly conclude that nothing is in flight. Use the
-       remote ones below;
+       listing the local branches would print nothing and the session would wrongly conclude that nothing is in flight.
+       Use the remote branches (below);
      - `git fetch --tags` first, only if the owner approved network access (otherwise skip it and say so in the first
        Log line);
      - `git branch -r --no-merged origin/main`, leaving out `origin/v2.0.0-fix-*` (those merge into the rc, not `main`);
