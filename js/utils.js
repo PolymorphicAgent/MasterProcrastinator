@@ -176,9 +176,16 @@ async function loadLocal() {
   storeResync();
 }
 
+/**
+ * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
+ * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
+ * moved over it (§4.4).
+ */
+const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
+
 /** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
 function holdsInlineData(task) {
-  return !!task.iconDataURL || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
 }
 
 // Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
@@ -191,7 +198,7 @@ async function moveInlineFiles() {
   const writtenIds = []; // every record this move wrote
   for (const task of state.tasks) {
     const job = { task, icon: undefined, attachments: [] };
-    if (task.iconDataURL) {
+    if (inlineIconOf(task)) {
       try {
         const blob = dataURLToBlob(task.iconDataURL);
         job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
@@ -229,7 +236,7 @@ async function moveInlineFiles() {
         const cur = list[i];
         const patch = {};
         let remove;
-        if (job.icon !== undefined && cur.iconDataURL === job.task.iconDataURL) {
+        if (job.icon !== undefined && inlineIconOf(cur) && cur.iconDataURL === job.task.iconDataURL) { // an iconId set meanwhile wins (R8)
           patch.iconId = job.icon;
           remove = ['iconDataURL', 'iconName', 'iconType'];
         }

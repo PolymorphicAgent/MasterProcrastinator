@@ -134,7 +134,9 @@ function renderItem(task, isCompleted=false) {
       if (!pill.href && alertIfFilesUnavailable()) e.preventDefault();
     });
 
-    pill.append(img, nameSpan, removeBtn);
+    pill.append(img, nameSpan);
+    // an attachment with no id (unmoved inline data) has no ✕: v1.1.3 decides how such an item is edited (R10)
+    if (typeof a.id === 'string' && a.id) pill.append(removeBtn);
     attDiv.appendChild(pill);
 
     // fetch the blob and populate href + thumbnail if image
@@ -378,7 +380,9 @@ async function renderAttachmentPreview(task) {
           renderAttachmentPreview(editingTask);
         });
       };
-      card.append(img, cap, removeBtn); els.attachPreview.appendChild(card);
+      card.append(img, cap);
+      if (typeof a.id === 'string' && a.id) card.append(removeBtn); // no ✕ without an id, as on the card's pill (R10)
+      els.attachPreview.appendChild(card);
     }
   }
 }
@@ -428,8 +432,16 @@ els.itemForm.addEventListener('submit', async (e) => {
     itemDialog.close();
     return;
   }
+  // B10, part 2 (v1.1.2, R13): a submit that arrives while Save is disabled (a dispatched event, requestSubmit()) is a second one
+  // for a save that has started: it does nothing
+  if (els.saveItemBtn.disabled) return;
   setSaving(true); // synchronously, before anything can await: a second click on the disabled button does nothing (B10)
-  if (!taskCanMutate()) { setSaving(false); return; } // before any file put
+  if (!taskCanMutate()) {
+    setSaving(false);
+    // the tab became unreadable while the dialog was open (R12): the dialog stays open with its input, and says why nothing was saved
+    if (state.unreadable) storeDialog('alert', "Your saved tasks couldn't be read, so this change wasn't saved. Use Export raw data instead.");
+    return;
+  } // before any file put
   const values = formValues();
   if (!values.title) { setSaving(false); return; }
   // captured before any await: Cancel and a second click can change them
@@ -462,6 +474,10 @@ els.itemForm.addEventListener('submit', async (e) => {
     storeDialog('alert', "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     return;
   }
+
+  // A chosen icon replaces an inline one: iconDataURL, iconName and iconType leave in the patch that sets iconId (§4.4 allows it
+  // once iconId is set), so no later load's move can put the old inline icon back over the chosen one (R8)
+  const inlineIconKeys = newIconId ? ['iconDataURL', 'iconName', 'iconType'] : undefined;
 
   // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments plus the new ones
   const changedFields = (cur) => {
@@ -502,7 +518,7 @@ els.itemForm.addEventListener('submit', async (e) => {
         list.unshift(patchTaskItem(task, {
           ...changedFields(task),
           id: uid(), createdAt: now, updatedAt: now, completedAt: task.completed ? now : null,
-        }));
+        }, { remove: inlineIconKeys }));
         return list;
       }
       // patch only what the user changed; an untouched field stays as stored (if another tab put the original back, the
@@ -510,7 +526,7 @@ els.itemForm.addEventListener('submit', async (e) => {
       const cur = list[i];
       const patch = changedFields(cur);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
-      list[i] = patchTaskItem(cur, patch, { stamp: true }); // an edit that changes something is a content change (item 8)
+      list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
       return list;
     },
     done(result) {
@@ -543,6 +559,7 @@ els.itemForm.addEventListener('submit', async (e) => {
 // Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file
 // record is deleted at once once the list is stored, but only if no task of the stored list references it.
 function removeAttachment(taskRef, fileId, fromDialog, onDone) {
+  if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
   const target = resolveTask(taskRef);
   if (!target) return;
   return (fromDialog ? dialogCommit : tasksCommit)({
@@ -668,6 +685,12 @@ els.clearCompletedBtn.addEventListener('click', () => {
 
 // ---------- Export/Import ----------
 els.exportBtn.addEventListener('click', async () => {
+  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
+  // unreadable while open still has the list it shows, and exports it.
+  if (state.unreadable && !storeLastSealed) {
+    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
+    return;
+  }
   // An export with files needs file storage: if it is unavailable the export says why instead of leaving the files out
   if (state.tasks.some(t => filesOfTask(t).length)) {
     try {
@@ -692,7 +715,8 @@ els.exportBtn.addEventListener('click', async () => {
     }
     // attachments
     const outAtt = [];
-    for (const a of t.attachments || []) {
+    for (const a of (Array.isArray(t.attachments) ? t.attachments : [])) { // an entry that isn't an object is kept in storage and left out (R9)
+      if (!isObj(a)) continue;
       const rec = await getFileRecord(a.id);
       if (rec && rec.blob) {
         outAtt.push({

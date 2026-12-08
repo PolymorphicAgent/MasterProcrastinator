@@ -266,6 +266,15 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
   the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
   element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
+- **Icons, odd attachment shapes, unreadable actions and the submit guard (R8 to R13).** `files-inline-icon.spec.js`: an item with an `iconId` holds no
+  inline icon. The first put of the page fails (an init script added after `seed()`, counting `IDBObjectStore.prototype.put` calls), then a new icon is
+  chosen and saved and the page reloaded; the second test seeds an item with both fields and spies on `Storage.prototype.setItem` from the
+  page's first script on (an init script, so the load's own writes show). `files-odd-shapes.spec.js`: Export next to `attachments` of `[null]`,
+  `{x:1}` and `[5]`, and an adopted list whose attachments have no `id` (the pills have no ✕, `removeAttachment(task, undefined)` is called through
+  `page.evaluate` and a commit with no dialog before it runs at once, so a removal shows in the next read). `sync-unreadable-actions.spec.js`: Export
+  and Save while `hw.tasks` is unreadable; the "nothing happens" half uses `settle(page, 400)` from `bugs1-support.js`. `tasks-submit-once.spec.js`:
+  a second `submit` event (dispatched, or `requestSubmit()`) while Save is disabled; the Enter test dispatches classic's keypress and the click in one
+  step (Enter is only classic's handler clicking Save), and it also passes without the handler's guard, because the disabled button alone stops a click.
 - **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
   page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in

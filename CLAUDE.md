@@ -89,6 +89,8 @@ Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURL
 From 1.1 on, classic and the new app share this storage under roadmap §4 (read-modify-write for every shared key, the
 `hw.tasksSeal`, deferred file deletion through `mp.pendingDeletes` and `mp.protectedFiles`, and legacy inline files
 that are never dropped). Read §4 before changing any code that writes storage.
+An item whose `iconId` is set holds no inline icon, whatever `iconDataURL` it still has (`inlineIconOf` in `js/utils.js`): the move of inline
+data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` in the patch that sets `iconId`. An attachment with no `id` has no ✕.
 
 ## Conventions
 
