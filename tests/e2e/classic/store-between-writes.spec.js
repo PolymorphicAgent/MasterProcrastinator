@@ -6,6 +6,12 @@
 // Each case has a control that skips the list write: after runFor(250) the prompt (or the marker) is there, so the window the
 // case is about is known to be exercised.
 //
+// The "inside a mutation" cases run twice. In the first variant the page under test hears the other tab's seal write as a `storage`
+// event, starts the re-read decision on its own, and the click is queued behind it. In the second (`holdStale`, the same helper as
+// store-two-tabs) the page's `storage` events are stopped, so the click is the first thing in this tab that meets the mismatch:
+// the commit's own branch (queue, re-read after 250 ms) is what runs. The test asserts `storeDeciding === false` just before the
+// click and one queued commit just after it.
+//
 // Details: `page.clock` is the context's clock, so the second page is paused too (it has no app: a stylesheet as a document,
 // and its writes are plain localStorage.setItem calls through page.evaluate). `pauseAt`'s time is later than `install`'s.
 // Playwright's own waitForFunction polls with requestAnimationFrame, which the paused clock holds back, so everything here
@@ -16,7 +22,7 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
-import { LOADED, PUT_BACK, answer, plainOriginPage, raw, seedSealed, storedRaw, task, writeKey } from './store-support.js';
+import { LOADED, PUT_BACK, answer, holdStale, plainOriginPage, raw, seedSealed, storedRaw, task, writeKey } from './store-support.js';
 
 guard();
 
@@ -75,10 +81,11 @@ test.describe('on load', () => {
   });
 });
 
-test.describe('inside a mutation', () => {
+for (const stale of [false, true]) test.describe(stale ? 'inside a mutation, in a tab held stale (the commit meets the mismatch itself)' : 'inside a mutation', () => {
   /** A loaded page with L1 sealed, on a paused clock, and the second page; then the other tab writes its seal only. */
   async function startMutation({ page, context }) {
     await seedSealed(page, L1());
+    if (stale) await holdStale(page); // before the page's first document
     const dialogs = answer(page, false);
     await pausedClock(page);
     await page.goto(CLASSIC_URL);
@@ -86,6 +93,10 @@ test.describe('inside a mutation', () => {
     const other = await plainOriginPage(context);
     await writeKey(other, 'hw.tasksSeal', sealOf(raw(L2()))); // the other tab's first write: the seal of its list
     await holds(page, 'hw.tasksSeal', sealOf(raw(L2())));
+    // a tab that hears the seal write starts deciding on its own (the event may land a moment after the value); a tab held stale
+    // never does, so its click is the first thing to meet the mismatch
+    if (stale) expect(await page.evaluate(() => storeDeciding)).toBe(false);
+    else await poll(page, () => storeDeciding === true);
     // the mutation: the checkbox of "One" (deleteTask has its own confirm, which would be a dialog here)
     await page.evaluate(() => document.querySelector('#todoList .todo-item .check').click());
     // it is pending: queued, nothing written, nothing asked, the busy state shown
