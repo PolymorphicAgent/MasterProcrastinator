@@ -2,7 +2,8 @@
 // always one worker: the sw project's tombstone tests, and the firefox and webkit cases of the same files).
 // Workers of the normal pass: MP_WORKERS (a positive integer; `MP_WORKERS=4 npm test`, or `$env:MP_WORKERS=4; npm test` in
 // PowerShell), else half the logical CPUs, at least 1 (tests/helpers/workers.js). Each pass prints its count first.
-// A new machine sizes MP_WORKERS first (docs/agents/new-machine.md). `--workers` and `-j` are refused in the extra arguments
+// A new machine sizes MP_WORKERS first (docs/agents/new-machine.md, added by chore/handover). cmd.exe: `set "MP_WORKERS=4" && npm test` (quotes, no trailing space).
+// `--workers` and `-j` are refused in the extra arguments
 // (exit 2), because they would reach the timing pass too: MP_WORKERS is the one way.
 // Extra arguments go to both passes;
 // the timing pass writes its artifacts to "<output>-timing" so it never deletes the first pass's failures.
@@ -53,8 +54,10 @@ function run(pass) {
     console.error(`run-e2e: ${e.message}`);
     return 2;
   }
+  // The count goes last: commander takes the last value, so it beats anything in the extra arguments (checkE2eArgs is a first guard).
+  const wk = pass === 'timing' ? ['--workers=1'] : [`--workers=${w.workers}`];
   console.log(pass === 'timing' ? 'workers: 1 (timing pass)' : `workers: ${w.workers} (${w.source})`);
-  const r = spawnSync(process.execPath, [cli, 'test', ...outputFor(pass), ...extra], { cwd: root, env, stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [cli, 'test', ...outputFor(pass), ...extra, ...wk], { cwd: root, env, stdio: 'inherit' });
   return r.status ?? 1;
 }
 

@@ -49,8 +49,8 @@ describe('workersFor', () => {
 });
 
 describe('checkE2eArgs', () => {
-  test('refuses --workers, --workers=<n>, -j and -j<n>, pointing to MP_WORKERS', () => {
-    for (const bad of [['--workers'], ['--workers=3'], ['-j'], ['-j4'], ['--project=desktop', '--workers', '2'], ['x.spec.js', '-j2']]) {
+  test('refuses --workers, --workers=<n>, -j, -j<n> and bundled forms like -xj2, pointing to MP_WORKERS', () => {
+    for (const bad of [['--workers'], ['--workers=3'], ['-j'], ['-j4'], ['--project=desktop', '--workers', '2'], ['x.spec.js', '-j2'], ['-xj2'], ['-xj'], ['-xj', '2']]) {
       assert.throws(() => checkE2eArgs(bad), /MP_WORKERS/, JSON.stringify(bad));
     }
   });
