@@ -246,7 +246,11 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
 - **Ports.** Each run uses `MP_PORT` or a free port the config picks, with `reuseExistingServer: false`, and a global setup
   checks that the server answers with this worktree's `X-MP-Root`. Specs use relative URLs. Several runs at once need their
   own `--output=<dir>`. Playwright uses at most half the cores: don't pass `--workers`. The parent runs at most 2 e2e suites
-  at once across worktrees.
+  at once across worktrees. That number was chosen on the owner's first machine: **a chat on a different machine (the owner moves
+  development to a more powerful one after CP-1) first tests what is available (cores, total and free memory) and sizes the workers to it**,
+  then confirms with a full run that no test fails only under that load (the worker count is meant to be configurable; see
+  `tests/helpers/README.md`, "Load" and "A fresh clone, and a machine change"). A fresh clone has no `node_modules` and no browsers: the
+  owner or the first chat installs them once, with network (`npm ci`, `npx playwright install chromium firefox webkit`); an agent run never does.
 - **Entry URLs and paths.** `page.goto(CLASSIC_URL)` from `tests/helpers/urls.js` (add a query or hash with `withQuery` /
   `withHash`), never `page.goto('/')`; only `/__dev/` and `/tests/harness/` URLs may be written out. To read classic's files
   from disk use `classicPath()` from `tests/helpers/paths.js`, never `readFileSync('index.html')`.

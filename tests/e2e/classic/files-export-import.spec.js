@@ -6,7 +6,7 @@
 // it moves an inline icon into IndexedDB.
 //
 // What the historical export shapes and hostile files do on import is files-fixtures.spec.js. Not asserted here, because other
-// parts own them: orphaned blobs after an overwriting import (B8), the legacy inline load (B24).
+// parts own them: the files an overwriting import frees (queued since v1.1.3: bugs-b08.spec.js), the legacy inline load (B24).
 //
 // Project choice: desktop, tablet and mobile run everything.
 // @nowebgl: the export, wipe, import round trip (the whole file path: IndexedDB, data URLs, the download and the file chooser).

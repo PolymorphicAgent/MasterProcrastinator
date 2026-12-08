@@ -2,7 +2,8 @@
 // storage looks like (hw.tasks holds { id, name, type } references, the bytes live in IndexedDB `files`).
 //
 // Steered around on purpose, because other parts own them: removal inside the edit dialog and what Cancel does to it (B9),
-// orphaned blobs after a replaced icon, an overwriting import or "Clear" (B8), and opening HTML/SVG files (B21).
+// opening HTML/SVG files (B21). Since v1.1.3 a file that an action stops using is queued in mp.pendingDeletes and deleted a day later
+// (B8): the card's and the task's deletes pin that here, and bugs-b08.spec.js and queue-processor.spec.js hold the rest.
 //
 // Project choice: desktop, tablet and mobile run everything.
 // @nowebgl: the test that adds a task with an icon and attachments (card, storage and reload): files go through IndexedDB
@@ -316,7 +317,7 @@ test.describe('the edit dialog', () => {
     const c = card(page, 'Swap icon');
     await expect(c.locator('.icon')).toHaveAttribute('alt', 'green.png');
     expect(await c.locator('.icon').evaluate((i) => [i.naturalWidth, i.naturalHeight])).toEqual([10, 10]);
-    // The new file is stored with its bytes. (What happens to the old blob is B8's business and is not pinned here.)
+    // The new file is stored with its bytes. (What happens to the old blob is bugs-b08.spec.js's: it is queued, and deleted a day later.)
     const newFile = (await storedFiles(page)).find((f) => f.id === after.iconId);
     expect(newFile).toMatchObject({ name: 'green.png', type: 'image/png', base64: b64(ICON_GREEN.buffer) });
   });
