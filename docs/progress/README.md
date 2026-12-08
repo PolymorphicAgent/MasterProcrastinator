@@ -31,7 +31,7 @@ and `git log` before doing anything else.
 Branch: vX.Y.Z-<slug> · Base: main | <branch it stacks on> · Worktree: <path>
 Final ID: v1.3.N (the switch-over only, written by its Finalize step)
 Status: brief | building | review | fixing | waiting to merge | finalizing | merged
-Workflow run (if any): <run id> (resumable only from the session that started it)
+Workflow runs (if any): <run ids> (resumable only from the session that started the run; in any other session they are history)
 Rollback target: <the previous checkpoint's commit> (+ any special steps)
 
 ## Brief
@@ -44,6 +44,9 @@ review dimensions, ★ or not, and every download the version needs (the parent 
 ## Open questions / decisions
 - ...
 
+## Pins that later versions change on purpose
+- <a test that pins today's behaviour although a later version changes it: version, test, what changes>
+
 ## Deferred (with reason)
 - ...
 
@@ -52,7 +55,35 @@ review dimensions, ★ or not, and every download the version needs (the parent 
 
 ## Summary (written in the Finalize step)
 <what shipped, test counts, review results>
+
+## Docs for Finalize (when the branch doesn't own CLAUDE.md or the helpers README)
+<the lines the parent applies to those files in Finalize, one block per part>
 ```
+
+## Brief format
+
+The brief is the "Brief" section of the progress file, and the specification a Sonnet implementer follows. About 40
+briefs remain; write them in the shape of [v1.1.2.md](v1.1.2.md) and `v1.1.3.md` (the latter is on its branch until
+it merges), which have these parts, in this order:
+
+- **Header:** branch, base, worktree, Status, workflow runs, the rollback target, and "cut the branch only after <base> has
+  merged" with what to check before cutting.
+- **Opening paragraph:** the version in two sentences, whether it is ★, which roadmap sections are authoritative, and which
+  owner answers shaped it.
+- **Words used below:** each term the brief uses with a precise meaning (a file id, the queue, the settle), so an implementer never
+  guesses one.
+- **Scope (roadmap §7, vX.Y.Z):** the roadmap's items, numbered, each with its sub-bullets. A point the roadmap leaves open is
+  marked **Decided**, with the reason. A point that is the owner's is marked as an owner answer, with its date.
+- **Tests:** the tests each item needs (unit, server, e2e, in which projects), including a mutation each test must survive.
+- **Acceptance criteria:** what must be true at the end, each checkable with a command.
+- **Files likely touched,** split into new and changed, and **the files this branch owns** for versions built in parallel (a
+  branch never edits another open branch's files; it writes the change it needs under Open questions).
+- **Review dimensions:** which of the mandatory dimensions apply (roadmap §2.3), and whether the Opus reviewer runs (★).
+- **Downloads:** every download the version needs, with source and size (the parent performs them).
+
+After the brief: **Log** (append-only), **Open questions / decisions** (the parts' and the parent's decisions, with the reason),
+**Pins that later versions change on purpose**, **Deferred (with reason)**, **Untestable here**, **Summary**, and **Docs for
+Finalize**. What the planning pipeline does before the brief commit is in `docs/agents/README.md`, "Planning a version".
 
 ## Findings file format
 
@@ -71,8 +102,20 @@ review dimensions, ★ or not, and every download the version needs (the parent 
 
 ## Rules
 
-- Add a Log line after every commit. Keep lines short, and link commits by short hash.
+- Add a Log line after every commit. Keep lines short, and link commits by short hash. **Log times are UTC**
+  (`date -u`, written `<yyyy-mm-dd hh:mm>`), so logs from different machines and sessions sort.
 - A stacked branch logs every base event: merging its base again, switching its base to `main` once the base has
   merged, and the stack root merging `main` to bring in main-line work (roadmap §2.6).
 - Never delete history from the log; correct it with a new line.
 - "Untestable here" lists only what no agent could test: real devices, real data, real deployments, subjective feel.
+
+## Evidence
+
+- **Evidence that a later version relies on is committed under `docs/progress/<version>/` before that version's Finalize.** A
+  scratchpad, a session's temp folder and agent memory are not the record: a new session on a new machine has none of them.
+  Examples: the PDF check behind B21's safe list (`docs/progress/v1.1.3/pdfcheck/`, copied in v1.1.3's Finalize), a diagnosis a
+  deferral rests on. Logs, screenshots, patches and code maps are history and are not copied; say in the progress file what they
+  showed.
+- **Mentions of "the parent's scratchpad" and of workflow run IDs (`wf_...`) in older progress files are history.** They
+  were true in the session that wrote them and cannot be followed from another. Finalize greps the version's progress file for
+  `scratchpad` and resolves each hit: copy the evidence it names, or mark it as history.

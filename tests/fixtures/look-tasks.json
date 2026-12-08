@@ -1,0 +1,11 @@
+{
+  "note": "Seed tasks of tools/look.mjs (the parent's look check). Data only. dueInDays is turned into a due date ('YYYY-MM-DD', local) when the tool seeds a page; every other field is stored as written.",
+  "createdAtBase": 1764979200000,
+  "tasks": [
+    { "id": "t_1", "title": "Calc homework 1", "dueInDays": 2, "description": "Problems 1-20, show work.\n**Due** before class. See https://example.com/syllabus", "color": "#7c5cff", "iconId": null, "attachments": [], "completed": false },
+    { "id": "t_2", "title": "Read chapter 4", "dueInDays": null, "description": "", "color": "#2ec4b6", "iconId": null, "attachments": [], "completed": false },
+    { "id": "t_3", "title": "Lab report with a rather long title that wraps somewhere", "dueInDays": -1, "description": "Long description. Long description. Long description. Long description. Long description. Long description. Long description. Long description. Long description. Long description. Long description. Long description. ", "color": "#ff6b6b", "iconId": null, "attachments": [], "completed": false },
+    { "id": "t_4", "title": "Email the professor", "dueInDays": 0, "description": "- ask about the exam\n- office hours", "color": "#ffd166", "iconId": null, "attachments": [], "completed": false },
+    { "id": "t_5", "title": "Finished thing", "dueInDays": -3, "description": "done", "color": "#06d6a0", "iconId": null, "attachments": [], "completed": true }
+  ]
+}
