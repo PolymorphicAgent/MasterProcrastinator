@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { fixture, settle } from './bugs1-support.js';
 
 // The crash is the bug itself; the assertions below are what make this test fail, not the guard.

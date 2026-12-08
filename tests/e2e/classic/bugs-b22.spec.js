@@ -1,9 +1,11 @@
 // B22 (roadmap §10): in classic, dragging a task while the title filter is on deletes every task the filter hides (the
 // drop handler rebuilds the list from the visible cards), and a drop in a sorted view overwrites the manual order with
 // the sorted one. Fixed in v1.1.2: drag is off while filtered or sorted, and a drop is a by-id move on the fresh list.
-// The by-id move is what the two tests below need (the commit of js/store.js: the dragged task moves, nothing else is
-// rebuilt), so they are plain tests since the store part. Since the rest part drag is also off in both views, so the real drag
-// attempted here moves nothing (rest-drag.spec.js tests the disabling itself: the attributes, the handlers, cancelling).
+//
+// What the two tests below pin: a real drag attempted in a filtered or a sorted view moves and deletes nothing. Drag is off in
+// both views, so the attempt does nothing, and the tests would pass whether or not the by-id move works. The by-id move itself
+// (a drop moves exactly one task, by id, on the fresh list) is pinned by rest-drag.spec.js, which also tests the disabling
+// (the attributes, the handlers, cancelling).
 //
 // The assertions hold for either fix: "all tasks are still there" and "the tasks the drag did not touch keep their
 // manual order", whether the drag is disabled or moves exactly one task.
@@ -12,7 +14,7 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 
 guard();

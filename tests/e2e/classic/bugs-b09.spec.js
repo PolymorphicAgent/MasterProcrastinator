@@ -6,7 +6,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { fixture, tap } from './bugs1-support.js';
 
 guard();
@@ -23,6 +23,9 @@ test.fail('B9: removing an attachment in Edit and pressing Cancel keeps the atta
   await tap(page.locator('#attachmentPreview .remove-attachment-btn'));
   await tap(page.locator('#cancelItemBtn'));
   await expect(page.locator('#itemDialog')).not.toBeVisible();
+  // The removal's commit waits out the settle after the confirm (R1, v1.1.2), so it lands up to 250 ms after Cancel: look only once
+  // the store is idle, or a fast pass would see the list before the removal and pass by chance.
+  await expect.poll(() => page.evaluate(() => storeQueue.length === 0 && !storeDeciding && storeSettleLeft() === 0)).toBe(true);
 
   // Cancel discards the removal: the card, the stored task and the stored file are all as before.
   await expect(card.locator('.attachment-pill')).toHaveCount(1);

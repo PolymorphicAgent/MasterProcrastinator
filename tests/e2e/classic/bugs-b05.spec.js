@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
 import { press } from './mobile-click.js';
@@ -81,8 +81,11 @@ for (const particles of ['1', '0']) {
   });
 }
 
-// A first visit has no storage at all: classic writes the version markers and nothing else (v1.1.2: it used to write its
-// defaults, hw.tasks '[]' included; now a key is written only when it changes), and a load without WebGL writes the same.
+// A first visit has no storage at all: classic writes the version markers and nothing else, and a load without WebGL writes the
+// same.
+//
+// Changes on purpose in v1.1.2: this test used to expect the defaults too (hw.tasks '[]', hw.sort, hw.autosaveAttachments and
+// hw.particles); now a key is written only when it changes.
 test('B5: a first visit stores exactly the default keys and values', { tag: '@nowebgl' }, async ({ page }) => {
   await gotoClassic(page); // a fresh context: no seed, no storage
   await expect(page.locator('#newItemBtn')).toBeVisible();
@@ -97,6 +100,8 @@ test('B5: a first visit stores exactly the default keys and values', { tag: '@no
 // The probe is the first WebGL getContext call on any canvas; here it gets a stub that satisfies webglAvailable(), and
 // every later WebGL call (three.js asking for its renderer's context) gets null, so `new THREE.WebGLRenderer` throws.
 // 2D contexts are untouched. globals.js catches that, warns, and leaves renderer null.
+//
+// Changes on purpose in v1.1.2: the load writes the seal of hw.tasks, so the key set at the end holds hw.tasksSeal.
 test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
@@ -136,7 +141,7 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
     noFirstVisit: 'true',
     lastLoadedVersion: version,
     'hw.tasks': JSON.stringify([TASK]),
-    'hw.tasksSeal': sealOf(JSON.stringify([TASK])), // v1.1.2: the missing seal is written on load
+    'hw.tasksSeal': sealOf(JSON.stringify([TASK])),
     'hw.sort': 'title',
     'hw.autosaveAttachments': '0',
     'hw.particles': '1',

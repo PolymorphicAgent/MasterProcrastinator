@@ -9,7 +9,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { fixture, tap } from './bugs1-support.js';
 
 guard();

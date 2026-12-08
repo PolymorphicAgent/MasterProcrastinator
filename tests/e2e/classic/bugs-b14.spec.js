@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { gotoClassic, waitForLoaded } from './ready.js';
+import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
