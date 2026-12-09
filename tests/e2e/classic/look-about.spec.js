@@ -197,10 +197,17 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
   await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at /version-readmes/1.0.md');
   expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
   await press(page, '#closeReadmeBtn');
 
   await page.unroute('**/version-readmes/*.md');
   await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
+  // a later successful open shows the title as it is, no longer red
+  await page.evaluate(() => showVersionReadme());
+  await expect(page.locator('#readmeDialogTitle')).toHaveText('/version-readmes/1.0.md');
+  await expect(page.locator('#readmeContent h1')).toHaveText('notes');
+  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
+  await press(page, '#closeReadmeBtn');
   await page.evaluate((message) => { window.marked = { parse: () => { throw new Error(message); } }; }, MARKUP_MESSAGE);
   await page.evaluate(() => showVersionReadme());
   await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: ' + MARKUP_MESSAGE);
