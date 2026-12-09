@@ -1230,8 +1230,8 @@ The audit that led to it: workflow run `wf_39089bbe-73a` (a read-only audit of w
 folders, machine paths, an untested Linux path, unwritten setup steps). Its items FC-01 to FC-18 were decided by the parent
 (D1 to D14) and built by a Sonnet implementer.
 
-The review, by a Sonnet reviewer pair and a handover reviewer, found **1 blocker, 6 majors, 18 minors and 5 nits**; all
-were applied except the lightweight tag:
+The review was two independent reviews of the branch (19 findings, CS-01 to CS-19, and 17, HO-1 to HO-17; the
+two overlap): **1 blocker, 5 distinct majors, and the rest minors and nits**. All were applied except the lightweight tag:
 - **Blocker (HO-1):** the default scratch folder `test-results/agents/` is inside Playwright's own output folder, which
   every run without `--output` empties, `npm test` included, so the agents' resume notes, scratch copies and `npm test` logs
   would be deleted by the first full run. Fixed: the default is `test-results-agents/<version>/` (git-ignored by
