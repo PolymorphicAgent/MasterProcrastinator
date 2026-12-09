@@ -10,7 +10,7 @@ repo wins**. A memory folder copied from another machine never overrides what is
 brief or build commit of a branch that runs in parallel with another. An owner event between merges goes in the next
 commit's Log line (roadmap §2.8) and reaches this file at the next Finalize.
 
-**As of 2026-12-08, about 23:30 UTC**, on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
+**As of 2026-12-08, about 23:45 UTC**, on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
 
 ## Now
 
@@ -27,8 +27,8 @@ Tips are the commits at the time of writing; trust `git log`, and check each tip
 
 | Branch | Base | Tip | Status | Next step | Docs for Finalize pending in its progress file |
 |---|---|---|---|---|---|
-| `v1.1.3-files-untrusted` (★, classic files and untrusted content) | `main` (5f7d165) | 61d447b (brief 928b4ea) | building (a Sonnet build workflow in parts: files, imports, untrusted, integrate) | its review, then fix loops, then Finalize | its CLAUDE.md and helpers README edits (the integrate step lists them); the PDF evidence copy under `docs/progress/v1.1.3/pdfcheck/` (see `docs/progress/README.md`, Evidence) |
-| `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95) | e06228a | waiting to merge; an addendum on its branch adds `MP_WORKERS`, the `run-e2e.mjs` argument check and printout, and `engines` plus `.nvmrc` | its Finalize after v1.1.4 merges: merge `main` in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`, now including the `MP_WORKERS` lines |
+| `v1.1.3-files-untrusted` (★, classic files and untrusted content) | `main` (5f7d165) | 32291a6 (brief 928b4ea) | building (a Sonnet build workflow in parts: files, imports, untrusted, integrate) | its review, then fix loops, then Finalize | its CLAUDE.md and helpers README edits (the integrate step lists them); the PDF evidence copy under `docs/progress/v1.1.3/pdfcheck/` (see `docs/progress/README.md`, Evidence). **Reconcile its machine-move text with `docs/agents/new-machine.md`** (its CLAUDE.md Ports bullet from "That number was chosen ..." to "... an agent run never does."; `tests/helpers/README.md`'s "Load" paragraph and the section "A fresh clone, and a machine change"): after merging `main`, replace it with one pointer, "Worker sizing on another machine and a fresh clone's one-time setup: `docs/agents/new-machine.md`", and cut the helpers README section to "See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do." Leave the Ports sentence and the Load line otherwise as they are on `main`, so that v1.1.5's "Docs for Finalize" still apply |
+| `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95) | 3d4fa30 | waiting to merge (the addendum f98e040..3d4fa30 added `MP_WORKERS`, the `run-e2e.mjs` argument check and printout, and `engines` plus `.nvmrc`; reviewed) | its Finalize after v1.1.4 merges: merge `main` in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`, now including the `MP_WORKERS` lines; its replacement targets may have been reworded by v1.1.3's merge: apply them in meaning |
 | `chore/handover` | `main` (5f7d165) | see `git log` | building | review, then merge before v1.1.3's Finalize | none |
 
 Worktrees live under `.claude/worktrees/<branch>`; recreate one on a new machine as `docs/agents/new-machine.md` says.
@@ -69,6 +69,11 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | Original (Windows 11) | 16 logical | 31.5 GB | 8 (the default, half the cores) | `main` 5f7d165 | 339 | 70 | 1447 passed, 9 skipped | Git Bash 12.3 min, PowerShell 9.2 min |
 | Original, v1.1.5's branch alone | 16 logical | 31.5 GB | 8 | v1.1.5 e06228a | 389 | 376 passed, 4 skipped (2 POSIX signals, 2 file symlinks) | not run for this row | not recorded |
 | New machine (WSL 2) | | | | | | | | |
+
+Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 9
+skips are the same on every OS, because the tests skip themselves by project, with their reason (`grep -rn "test.skip(" tests/e2e`:
+`bugs-b05` outside the `nowebgl` project, `bugs-b26` outside `mobile`, one `rest-drag` case in `mobile`); a WebKit check that
+cannot store a Blob is an `untestable` annotation, not a skip. So a new machine's e2e total (passed plus skipped) must equal the row above.
 
 At the default 8 workers, one full run took this machine's free RAM from 10.6 GB to under 1 GB (v1.1.2's Finalize). That is why
 workers are sized per machine (`docs/agents/new-machine.md`, roadmap §6 Load) and never copied from this row.

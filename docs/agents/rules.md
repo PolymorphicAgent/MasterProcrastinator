@@ -14,7 +14,7 @@ Read [README.md](README.md) first for who the agents are and how a run is shaped
 | `{REPO}` | The absolute path of the main checkout (the repository root that holds the worktrees). |
 | `{WORKTREE}` | The absolute path of this version's worktree, `{REPO}/.claude/worktrees/<branch>`. |
 | `{BRANCH}` and `{BASE}` | The branch (`v<maj>.<min>.<sub>-<slug>`) and the branch or commit it was cut from (`main`, or the stack's base). |
-| `{SCRATCH}` | A folder for the agent's own files: notes, scratch copies, Playwright `--output` folders. **Default: `{WORKTREE}/test-results/agents/<version>/`**, which is git-ignored (`test-results/` is in `.gitignore`). A session that has its own scratch folder may use it instead. Never inside a tracked folder. |
+| `{SCRATCH}` | A folder for the agent's own files: notes, scratch copies, Playwright `--output` folders. **Default: `{WORKTREE}/test-results-agents/<version>/`**. It is git-ignored by the `test-results-*/` pattern, and Playwright never cleans it, because every run's `--output` is a subfolder of it. Never use `test-results/` itself: any Playwright run without `--output`, `npm test` included, empties it at start. A session that has its own scratch folder outside the worktree may use it instead. Never inside a tracked folder. |
 | `{MP_WORKERS}` | The e2e worker count for this machine (from v1.1.5; sized as roadmap §6 "Load" says, recorded in `docs/progress/state.md`). A value set in the parent's shell does **not** reach a subagent's commands, so the parent puts it in the prompt, or in the git-ignored `.claude/settings.local.json` `{"env":{"MP_WORKERS":"N"}}`. |
 | `{OS}` | The operating system and shell the agent works in, for example "Linux (WSL 2 Ubuntu), bash, Node 24" or "Windows 11, Git Bash and PowerShell, Node 24". Take it from the session's environment, not from this file. |
 
@@ -53,7 +53,8 @@ TESTS: while developing, run only the specs you touch (`npx playwright test <fil
 --output={SCRATCH}/out-<key>-<n>`; `node --test <file>` for unit and server tests). A full e2e run is
 `MP_WORKERS={MP_WORKERS} node tests/run-e2e.mjs --output=...` (PowerShell: `$env:MP_WORKERS={MP_WORKERS};` first); never
 pass --workers. Never run two full e2e suites at the same time from one worktree. Other worktrees may be running their own
-suites: the sum of the MP_WORKERS of the suites running together stays within the machine's budget. Give every Playwright
+suites (the parent runs at most 2 full e2e suites at once across worktrees): the sum of the MP_WORKERS of the suites running
+together stays within the machine's budget. Give every Playwright
 run its own --output folder under {SCRATCH}. Use fake clocks for anything timed.
 LOAD FAILURES: a failure that appears only in a full run is re-run alone, three times, before you change anything. A
 failure that never reproduces alone is logged as load-related (its test, its message, the run's worker count) and
@@ -62,7 +63,9 @@ load-class messages are ERR_BLOB_OUT_OF_MEMORY, NotReadableError, "UNKNOWN: unkn
 context", and 60 s timeouts. A failure that reproduces alone is a real failure.
 TESTS MUST BE ABLE TO FAIL: for every test you write or strengthen, show once, with a temporary mutation that is never
 committed, that it fails when the behaviour it checks is broken. Prefer a scratch copy of the worktree under {SCRATCH}
-(node_modules linked, and the link removed with a plain delete of the link, never a recursive delete through it). If a
+(make it with `git -C "{WORKTREE}" archive HEAD | tar -x -C "{SCRATCH}/copy"`, then copy in the changed files; never `cp -r` the
+worktree, because the scratch folder is inside it; node_modules linked, and the link removed with a plain delete of the link,
+never a recursive delete through it). If a
 mutation must be made in the worktree, restore the file byte for byte (check with `cmp` against `git show HEAD:<path>`)
 and say so in the commit message.
 BUG TESTS: a known bug is a `test.fail()` named with its B-id. When you fix one, remove `.fail` in the fix commit, and
@@ -73,7 +76,8 @@ GIT: commit often, in small commits with a clear message that ends with the line
 `git -C "{WORKTREE}" add -- <paths>`; never `git add -A`, `git commit -a`, or a pathless `git add .`. Write a long
 commit message into a file with your file-writing tool and use `git commit -F <file>` (a shell heredoc can drop
 backslashes on Windows). If git reports an index.lock, wait 5 seconds and retry. Never push, rebase, amend, reset,
-stash, checkout or restore files, switch branches, or merge (the parent merges). Never commit node_modules, test
+stash, `git checkout` or `git restore`, switch branches, or merge (the parent merges; a mutated file is put back by writing its
+original bytes, then checked with `cmp`). Never commit node_modules, test
 results or scratch files. Never write a machine path (a home folder, a drive letter, a temp folder), an email address or
 a personal detail into a committed file: the repository is pushed to GitHub.
 PROGRESS: after each commit, append one Log line to {WORKTREE}/docs/progress/<version>.md, in UTC (`date -u`):
@@ -119,7 +123,7 @@ it from the code, it is refuted.
   interrupted run needs, and a pause is always non-destructive (decisions.md, Standing instructions).
 - **UTC Log times, append-only.** Logs from several machines and sessions must sort; history is never rewritten.
 - **The progress note.** A usage limit can stop a run in the middle; the note and the Log let the next one resume.
-- **No machine paths in files.** The repository is public on GitHub; paths and names leak who and where.
+- **No machine paths in files.** The repository is pushed to GitHub; paths and names would leak who and where.
 
 ## Operational lessons
 
@@ -128,7 +132,8 @@ it from the code, it is refuted.
 - Playwright's WebKit on Windows cannot store a Blob in IndexedDB (it may on Linux; the first run on a new OS finds out,
   `new-machine.md`). Specs that need it are reduced there and listed under "Untestable here".
 - `npm test` takes 10 to 20 minutes. Run it in a way that survives the agent's own timeouts (a background task of the tool,
-  never a shell `&`), keep its full output in {SCRATCH}, and read the end of the file, not the stream.
+  never a shell `&`), keep its full output in {SCRATCH} (under `test-results-agents/`, never `test-results/`, which the run
+  itself empties), and read the end of the file, not the stream.
 - A `webServer` that is still shutting down can hold a port a moment longer than a test expects; retries are in the
   helpers, never in a spec.
 - After a pause or a crash, check `git status`, `git worktree list` and the progress file's last Log line before doing

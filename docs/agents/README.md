@@ -73,7 +73,8 @@ verdict. A verdict of "infrastructure" is recorded in the progress Summary and i
 `npm test` is run again on the same commit; a failure that reproduces alone is a real failure and the branch goes back to Fix.
 
 **The look check** of a UI version is `tools/look.mjs` (Finalize of every version that changes what the page looks like): the
-parent runs it with `main`'s worktree as base and the branch's as head, and reads the summary.
+parent runs it with `main`'s worktree as base and the branch's as head, and reads the summary. Every `withinNoise` entry is
+opened (its `-diff.png`) and named in the progress file; it is not a pass by itself.
 
 ## What each result returns
 
@@ -100,7 +101,9 @@ the parent reads `open_issues` first.
 - Fix: at most **2 loops** per version (roadmap §2.4 step 4); in v2.0.0, at most 4 review rounds, with a 3-vote Sonnet
   verification of every blocker and major, and Opus re-verifying only the open majors of its own dimensions from round 2.
 - At most 3 unmerged branches in one stack (roadmap §2.6).
-- Workers: the sum of `MP_WORKERS` of the e2e suites running at once stays within the machine's budget (roadmap §6, Load).
+- Workers: the parent runs at most 2 full e2e suites at once across worktrees, and the sum of their `MP_WORKERS` stays within
+  the machine's budget (roadmap §6, Load). One worktree never runs two at once. Raising the cap of 2 on a bigger machine is
+  the parent's reviewed change, recorded in `state.md`, not a default.
 
 ## The commit trailer
 
