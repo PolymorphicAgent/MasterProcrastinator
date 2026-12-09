@@ -19,18 +19,7 @@ import {
   addTask, blobTypes, boot, bootInline, bytesOfDataURL, card, dialogs, exportJson, fixture, importPayload, memoryTasks, openEdit, press, storedFiles, storedTasks,
 } from './files-support.js';
 
-// B21 under the CSP: classic draws an HTML file's blob: URL as an <img> (an HTML file used as a task icon, and a pill thumbnail
-// whose record claims image/png over HTML bytes). Chromium then loads the blob as a document, and connect-src 'self' refuses
-// the blob: URL, which it reports as a console error. The image stays broken as before; nothing runs. v1.1.3 stops drawing
-// unsafe files from blob: URLs, and this allowance then goes by §6's rule.
-const HTML_BLOB_IMAGE = {
-  // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
-  match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"|CSP violation: connect-src blocked blob /,
-  kind: ['console.error', 'csp violation'],
-  reason: 'B21: an HTML file is drawn as an <img> from a blob: URL (task icon, or a pill thumbnail typed image/png)',
-};
-
-guard({ allow: (info) => (info.titlePath.includes('hostile input') ? [HTML_BLOB_IMAGE] : []) });
+guard(); // v1.1.3 (B21): no unsafe file is drawn from a blob: URL any more, so the hostile tests need no allowance
 
 const FILE_ID = /^f_[a-z0-9]{8,}$/;
 const mimeOf = (dataURL) => /^data:([^;,]*)/.exec(dataURL)?.[1];
@@ -278,13 +267,18 @@ test.describe('hostile input', () => {
     expect(files.find((f) => f.name === 'looks-like-png.png')).toMatchObject({ type: 'image/png' });
     expect(files.find((f) => f.name === 'looks-like-png.png').text).toContain('<script>');
 
-    // The SVG icon is an <img> with a blob URL (so its script is inert); the HTML "icon" is a broken image.
+    // Changes on purpose in v1.1.3 (B21): the SVG icon is rasterized (a data:image/png URL: no SVG document is ever the icon's source,
+    // so the blob is never opened as one), and the HTML "icon" shows the placeholder. No <img> of the list has a blob: URL: none of
+    // these files is a safe image.
     const svgCard = card(page, 'SVG attachment and SVG icon');
-    await expect(svgCard.locator('.icon')).toHaveAttribute('src', /^blob:/);
-    expect(await svgCard.locator('.icon').evaluate((i) => i.naturalWidth)).toBe(24);
+    await expect(svgCard.locator('.icon')).toHaveAttribute('src', /^data:image\/png/);
+    await expect.poll(() => svgCard.locator('.icon').evaluate((i) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
     const htmlIcon = card(page, 'HTML as the icon').locator('.icon');
-    await expect(htmlIcon).toHaveAttribute('src', /^blob:/);
-    expect(await htmlIcon.evaluate((i) => i.complete && i.naturalWidth === 0)).toBe(true);
+    await expect(htmlIcon).toHaveAttribute('src', 'img/placeholder.png');
+    expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
+    // every pill of these files has the file placeholder, and its href is an octet-stream copy (bugs-b21 checks the type)
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    for (const img of await page.locator('#todoList .attachment-pill img').all()) expect(await img.getAttribute('src')).toBe(placeholder);
 
     // The color field is not trusted either: the invalid value changes nothing but the strip's own background.
     expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
@@ -301,6 +295,21 @@ test.describe('hostile input', () => {
       await openEdit(page, title);
       await expect(page.locator('#attachmentPreview .preview-card').first()).toBeVisible();
       await page.waitForTimeout(200);
+      // Changes on purpose in v1.1.3 (B21): the dialog's previews hold no blob: image either, and each file shows as the brief says
+      expect(await page.locator('#attachmentPreview img[src^="blob:"]').count(), title).toBe(0);
+      await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount({ 'SVG attachment and SVG icon': 2, 'HTML attachment': 1, 'HTML as the icon': 1, 'Hostile names and types': 4 }[title]); // the previews fill in as they are ready
+      const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+      const previews = await page.locator('#attachmentPreview .preview-card img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
+      if (title === 'SVG attachment and SVG icon') {
+        expect(previews).toHaveLength(2);
+        expect(previews[0]).toMatch(/^data:image\/png/); // "Current icon": the rasterized SVG
+        await expect.poll(() => page.locator('#attachmentPreview .preview-card img').first().evaluate((i) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+        expect(previews[1]).toBe(placeholder); // the SVG attachment
+      } else if (title === 'HTML as the icon') {
+        expect(previews).toEqual(['img/placeholder.png']);
+      } else {
+        expect(previews.every((src) => src === placeholder), title).toBe(true); // HTML, text and looks-like-png.png: the file placeholder
+      }
       // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever the editor does with the files; here it is the
       // only evidence (the guard fails the test on the violation if a handler was ever attempted), not proof that nothing would run.
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();

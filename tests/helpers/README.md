@@ -373,6 +373,35 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 - A test on a **paused clock** (the two-tab move test) can't use `waitForFunction` or a locator click (they need `requestAnimationFrame`): poll with
   `expect.poll(() => page.evaluate(...))` and click with `document.querySelector(...).click()` in the page.
 
+## Descriptions and untrusted files (v1.1.3, items 9 to 11)
+
+- **`renderDescription` in a vm.** `tests/helpers/untrusted-vm.js` loads classic's `js/untrusted.js` (through `classicPath`) into a vm context that has `URL` and
+  nothing else: `const u = loadUntrusted(); u.renderDescription(text)`, and `u.isSafeLinkURL`, `u.escapeHTML`, `u.sniffFileType`, `u.fileKind`, `u.isSafeImageKind`,
+  `u.pillBlobType`. A reference the file would make to anything else (a DOM name, `window`) fails the test with a ReferenceError, which is what keeps it pure.
+  `tests/unit/untrusted.test.js` has the corpus tests, with a scanner that tokenizes like HTML (whitespace and `/` separate attributes, unquoted values count) and
+  throws on any element or attribute outside the allowed sets, on a `<` that survives in text, and on an href that `isSafeLinkURL` refuses.
+- **The XSS corpus** is data in `tests/helpers/desc-corpus.js` (`CORPUS`), shared by the unit test, which runs it through the scanner, and by
+  `untrusted-desc.spec.js`, which draws it as cards and parses every output in the browser through an inert `<template>`. A string that needs a private-use
+  character is built with `String.fromCharCode`: do not type `` or ` ` in a source file written by a tool that expands escapes (the character itself
+  would land in the file; it did, twice, while v1.1.3 was written).
+- **`desc-support.js`** (`tests/e2e/classic/`): `descShapeProblems`, a function that runs in the page (pass it to `locator.evaluate` or `page.evaluate`; it can see
+  nothing of its module) and returns the problems it finds under an element, or in `{ corpus: [...] }` rendered through the page's own `renderDescription`. An empty
+  list is a pass. An e2e assertion about a description is about this shape and about `textContent`, never about a flag that the CSP already keeps unset. An inline
+  event handler attribute in a test's own markup is a CSP violation even inside a `<template>`: use `title` or another harmless attribute.
+- **`files-view-support.js`** (`tests/e2e/classic/`): `watchFiles(page)` is ONE init script (add it after `seed()`, before the first navigation) that records
+  `URL.createObjectURL` and `URL.revokeObjectURL` (`createdURLs(page)` gives `[{ url, type }]`, `liveURLs(page)` the created and not revoked ones, `shownURLs(page)`
+  every `blob:` URL the document shows) and counts the `get` requests on the `files` store. `holdGets(page)` keeps back the delivery of the success event to the
+  page's handler for the requests made from then on until `releaseGets(page)`; `getCounts(page)` gives `{ requested, delivered, held }`. It wraps
+  `IDBObjectStore.prototype.get` and catches the handler that `getFileRecord` sets on the returned request, because `getFileRecord` sets `onsuccess` after `get()` returns.
+  A test that must see "every read has been delivered" polls `getCounts(page).delivered` against the number of reads it expects (two draws before any read
+  resolves on a load; one `get` per icon and per pill with an id). `putRawFile(page, record)` writes a record exactly as given (no `blob`, or a string `blob`) after
+  `seed()`; `rawFiles(page)` sums up the store (`readFiles` can't read a string blob); `canStoreBlob(page)` is the WebKit probe (Playwright's WebKit on Windows can't
+  store a Blob), moved here from `smoke-engines.spec.js`.
+- **Opening a pill in a new tab** is `openInNewTab(page, target)` in `bugs-b21.spec.js` (see its header): the URL is read and a `target=_blank` link clicked in one
+  task of the page, the popup is read from positive evidence (a document of the site: its `contentType` and `characterSet`; a download; nothing), and a popup that is
+  still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
+  `reducedWithoutBlobs` (annotation `untestable`), which checks `fileKind` on blobs made in the page and an octet-stream object URL opened through a link.
+
 ## A fresh clone, and a machine change
 
 Everything a new chat needs is in the repository: `CLAUDE.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/progress/` (the Log of each version is the

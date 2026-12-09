@@ -514,36 +514,31 @@ function ensurePathLength(inpString, length){
     else return inpString;
 }
 
-function simpleMarkdown(md) {
-  return md
-    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-    .replace(/^\> (.*$)/gim, '<blockquote>$1</blockquote>')
-    .replace(/\*\*(.*?)\*\*/gim, '<b>$1</b>')
-    .replace(/\*(.*?)\*/gim, '<i>$1</i>')
-    .replace(/`([^`]+)`/gim, '<code>$1</code>')
-    .replace(/^\s*[-*] (.*$)/gim, '<ul><li>$1</li></ul>')
-    .replace(/\n$/gim, '<br>')
-    .replace(/\[(.*?)\]\((.*?)\)/gim, '<a href="$2" target="_blank">$1</a>');
+/** The error shown in the About and notes dialogs: a red <p> with the message as text, and "Error" as the title (v1.1.3, item 11). */
+function showReadmeError(content, title, message) {
+  const p = document.createElement('p');
+  p.style.color = 'red';
+  p.textContent = message;
+  content.replaceChildren(p);
+  title.textContent = 'Error';
+  title.style.color = 'red';
 }
 
 async function showReadme() {
   const modal = document.getElementById('readmeModal');
   const content = document.getElementById('readmeContent');
   const title = document.getElementById('readmeDialogTitle');
-  title.innerHTML = 'ℹ️ About';
-  content.innerHTML = 'Loading...';
+  title.textContent = 'ℹ️ About';
+  title.style.color = ''; // a later success shows the title as it is, not red from an earlier error
+  content.textContent = 'Loading...';
 
   try {
     const resp = await fetch('ABOUT.md');
     if (!resp.ok) throw new Error('ABOUT.md not found');
     const text = await resp.text();
-    content.innerHTML = marked.parse(text);
+    content.innerHTML = marked.parse(text); // ABOUT.md is the site's own file
   } catch (err) {
-    content.innerHTML = `<p style="color:red">Error loading About page: ${err.message}</p>`;
-    title.innerHTML = `Error`;
-    title.style = "color:red; "+title.style;
+    showReadmeError(content, title, 'Error loading About page: ' + err.message);
   }
 
   modal.showModal();
@@ -553,19 +548,18 @@ async function showVersionReadme() {
   const modal = document.getElementById('readmeModal');
   const content = document.getElementById('readmeContent');
   const title = document.getElementById('readmeDialogTitle');
-  content.innerHTML = 'Loading...';
+  content.textContent = 'Loading...';
 
   try {
     const path = '/version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md';
     const resp = await fetch(path);
     if (!resp.ok) throw new Error('Version README not found at '+path);
     const text = await resp.text();
-    content.innerHTML = marked.parse(text);
-    title.innerHTML = path;
+    content.innerHTML = marked.parse(text); // the version notes are the site's own files
+    title.textContent = path;
+    title.style.color = '';
   } catch (err) {
-    content.innerHTML = `<p style="color:red">Error loading Version README: ${err.message}</p>`;
-    title.innerHTML = `Error`;
-    title.style = "color:red; "+title.style;
+    showReadmeError(content, title, 'Error loading Version README: ' + err.message);
   }
 
   modal.showModal();
@@ -714,6 +708,160 @@ async function getFileRecord(id) {
       settle(reject, err);
     }
   });
+}
+
+/** The Blob of a file record, or null when the record has none (or a `blob` that isn't a Blob): that is a dangling reference (v1.1.3). */
+function fileBlobOf(rec) {
+  return rec && rec.blob instanceof Blob ? rec.blob : null;
+}
+
+// ---------- Showing untrusted files (v1.1.3, item 10, B21) ----------
+// A stored file's kind comes from its bytes and its Blob's own type (fileKind, js/untrusted.js), never from the labels the file
+// came with. An <img> is given a blob: URL only for a sniffed safe image that decodes, as a copy typed with the sniffed type; an
+// SVG, or an image/* that isn't backed by its bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
+// A pill's href is a typed copy of the file (a safe type opens in a tab, everything else is application/octet-stream and downloads).
+
+const PLACEHOLDER_ICON = 'img/placeholder.png';
+const RASTER_SIZE = 200; // the longer side of a rasterized icon: twice the dialog's 100 px preview
+const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle must not hold up the others
+
+// id -> { info: Promise<{kind, decodes}> | null, png: Promise<string | null> | null }. One promise per file id from the first request,
+// so concurrent renders share the work. A failure of the bytes (a decode, a raster, a taint, a zero size) is part of the result and
+// stays cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. Ids are
+// never reused. It never holds an object URL (render() revokes them) or the Blob.
+const fileInfoCache = new Map();
+
+/** Decodes and rasters run one at a time. */
+let decodeChain = Promise.resolve();
+function decodeSerially(task) {
+  const run = decodeChain.then(() => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(namedError('TimeoutError', 'Decoding a file timed out')), DECODE_DEADLINE_MS);
+    task().then(resolve, reject).finally(() => clearTimeout(timer));
+  }));
+  decodeChain = run.catch(() => {});
+  return run;
+}
+
+/** Does the browser decode these bytes as an image? (createImageBitmap on the typed copy; the bitmap is closed at once.) */
+function imageDecodes(copy) {
+  return decodeSerially(async () => {
+    try {
+      const bitmap = await createImageBitmap(copy);
+      const ok = bitmap.width > 0 && bitmap.height > 0;
+      bitmap.close();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  });
+}
+
+function cacheEntryFor(id) {
+  let entry = fileInfoCache.get(id);
+  if (!entry) {
+    entry = { info: null, png: null };
+    fileInfoCache.set(id, entry);
+  }
+  return entry;
+}
+
+/** { kind, decodes } of a stored file (kind: see fileKind; decodes: a safe image kind whose bytes decode). */
+function fileInfo(id, blob) {
+  const entry = cacheEntryFor(id);
+  if (entry.info) return entry.info;
+  const p = (async () => {
+    const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
+    const kind = fileKind(blob.type, head);
+    const decodes = isSafeImageKind(kind) ? await imageDecodes(new Blob([blob], { type: kind })) : false;
+    return { kind, decodes };
+  })();
+  entry.info = p;
+  p.catch(() => { if (entry.info === p) entry.info = null; });
+  return p;
+}
+
+/** The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. */
+function fileRaster(id, blob, kind) {
+  const entry = cacheEntryFor(id);
+  if (entry.png) return entry.png;
+  const p = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
+  entry.png = p;
+  p.catch(() => { if (entry.png === p) entry.png = null; });
+  return p;
+}
+
+/** A canvas holding the source scaled to RASTER_SIZE on its longer side (alpha kept, no background), as a PNG data URL; null on failure. */
+function canvasPNG(source, w, h) {
+  try {
+    const scale = RASTER_SIZE / Math.max(w, h);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png'); // a tainted canvas throws a SecurityError
+  } catch (err) {
+    return null;
+  }
+}
+
+/** An off-screen Image (never in the document) loads an object URL of an image/svg+xml copy: this code owns that URL and revokes it on load or error. */
+function rasterizeSVG(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(new Blob([blob], { type: 'image/svg+xml' }));
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const usable = img.naturalWidth > 0 && img.naturalHeight > 0;
+        resolve(canvasPNG(img, usable ? img.naturalWidth : RASTER_SIZE, usable ? img.naturalHeight : RASTER_SIZE));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+/** An image/* file whose bytes aren't a safe image: drawn from the decoded bitmap directly, with no Image and no blob URL. */
+async function rasterizeBitmap(blob) {
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(blob);
+    if (!(bitmap.width > 0 && bitmap.height > 0)) return null;
+    return canvasPNG(bitmap, bitmap.width, bitmap.height);
+  } catch (err) {
+    return null;
+  } finally {
+    if (bitmap) bitmap.close();
+  }
+}
+
+/** An object URL of a copy of the blob with this type, kept in `urls` (the list's or the dialog's set), which revokes it. */
+function typedObjectURL(blob, type, urls) {
+  const url = URL.createObjectURL(new Blob([blob], { type }));
+  urls.add(url);
+  return url;
+}
+
+/**
+ * The `src` of an icon for a stored file: a typed object URL for a safe image that decodes, a PNG for an SVG or an unbacked image/*,
+ * and the placeholder for the rest and for every failure. `isCurrent()` is asked after each await and before anything is created:
+ * when it says no (the list was drawn again, the dialog closed) the answer is null and nothing was made.
+ */
+async function iconSourceFor(id, blob, isCurrent, urls) {
+  const info = await fileInfo(id, blob);
+  if (!isCurrent()) return null;
+  if (isSafeImageKind(info.kind) && info.decodes) return typedObjectURL(blob, info.kind, urls);
+  if (info.kind === 'svg' || info.kind === 'other-image') {
+    const png = await fileRaster(id, blob, info.kind);
+    if (!isCurrent()) return null;
+    return png || PLACEHOLDER_ICON;
+  }
+  return PLACEHOLDER_ICON;
 }
 
 /**

@@ -9,7 +9,9 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import { bytesOfDataURL, exportJson } from './files-support.js';
+import { KNOWN, bytesOfDataURL, exportJson, png, press, waitForApp } from './files-support.js';
+import { seed } from '../../helpers/seed.js';
+import { createdURLs, getCounts, putRawFile, rawFiles, watchFiles } from './files-view-support.js';
 import { bootA, plainOriginPage, raw, seedSealed, storedRaw, tap, task, waitForLoaded, cardOf } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 
@@ -90,5 +92,90 @@ test.describe('an attachment with no id', () => {
     expect(seen[0]).toEqual({ type: 'alert', message: "This task still holds files that couldn't be moved into storage (file storage isn't available), so it can't be changed until a reload moves them. You can still export it, or delete it." });
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect(await storedRaw(page, 'hw.tasks')).toBe(text); // unmoved inline data is kept exactly as it is
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// v1.1.3 (item 10): a file record without a Blob is a dangling reference. Two odd records are written raw after seed(), one with no
+// `blob` and one whose `blob` is a string (no version of classic writes either; a restore or a hand edit could). Each is used as an
+// icon (task "Icons") and as an attachment (task "Pills"), and a control attachment with a stored PNG comes after them on the same item.
+test.describe('a file record with no Blob is a dangling reference', () => {
+  const CONTROL = png(6, 6, [200, 30, 30]);
+  const NO_BLOB = { id: 'f_noblob', name: 'noblob.txt', type: 'text/plain' };
+  const STRING_BLOB = { id: 'f_strblob', name: 'strblob.txt', type: 'text/plain', blob: 'not a Blob, a string' };
+  const LIST = [
+    task('t_pills', 'Pills', {
+      iconId: 'f_noblob',
+      attachments: [{ id: 'f_noblob', name: 'noblob.txt', type: 'text/plain' }, { id: 'f_strblob', name: 'strblob.txt', type: 'text/plain' }, { id: 'f_ctl', name: 'control.png', type: 'image/png' }],
+    }),
+    task('t_icons', 'Icons', { iconId: 'f_strblob' }),
+  ];
+
+  async function bootOdd(page) {
+    await seed(page, { local: { ...KNOWN, 'hw.tasks': LIST }, files: [{ id: 'f_ctl', name: 'control.png', type: 'image/png', base64: CONTROL.toString('base64') }] });
+    await putRawFile(page, NO_BLOB);
+    await putRawFile(page, STRING_BLOB);
+    await watchFiles(page);
+    await page.goto(CLASSIC_URL);
+    await waitForApp(page);
+    await expect(page.locator('.todo-item')).toHaveCount(2);
+    const control = page.locator('#todoList .todo-item', { hasText: 'Pills' }).locator('a.attachment-pill').nth(2);
+    await expect(control).toHaveAttribute('href', /^blob:/);
+    // every read of both draws has been delivered: 4 per draw for the first task (icon, three pills), 1 for the second
+    await expect.poll(async () => (await getCounts(page)).delivered).toBeGreaterThanOrEqual(10);
+  }
+
+  test('a pill has no href, the file placeholder and its own name as title; an icon keeps src "" and has no title; only the control makes a URL', async ({ page }) => {
+    await bootOdd(page);
+    const pills = page.locator('#todoList .todo-item', { hasText: 'Pills' }).locator('a.attachment-pill');
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    for (const [i, name] of ['noblob.txt', 'strblob.txt'].entries()) {
+      expect(await pills.nth(i).evaluate((el) => el.hasAttribute('href')), name).toBe(false);
+      await expect(pills.nth(i).locator('img')).toHaveAttribute('src', placeholder);
+      expect(await pills.nth(i).getAttribute('title'), `${name}: not "(unavailable)"`).toBe(name);
+    }
+    await expect(pills.nth(2).locator('img')).toHaveAttribute('src', /^blob:/);
+    for (const title of ['Pills', 'Icons']) {
+      const icon = page.locator('#todoList .todo-item', { hasText: title }).locator('img.icon');
+      expect(await icon.getAttribute('src'), title).toBe('');
+      expect(await icon.getAttribute('title'), `${title}: no title`).toBeNull();
+    }
+    // the control's pill is the only one that made a URL (its href is the thumbnail's too)
+    const created = await createdURLs(page);
+    expect(created.map((c) => c.type)).toEqual(['image/png']);
+    expect(created[0].url).toBe(await pills.nth(2).getAttribute('href'));
+  });
+
+  test('the editor opens with no page error, makes no URL for those records, and previews them as a missing record: no card', async ({ page }) => {
+    await bootOdd(page);
+    const before = (await createdURLs(page)).length;
+    for (const title of ['Pills', 'Icons']) {
+      await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
+      await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
+      if (title === 'Pills') await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1); // the control only
+      else await page.waitForTimeout(300); // nothing to wait for: give a wrong card its chance to show
+      expect(await page.locator('#attachmentPreview .preview-card').count()).toBe(title === 'Pills' ? 1 : 0);
+      expect(await page.locator('#attachmentPreview').getByText('Current icon').count()).toBe(0);
+      await press(page, '#cancelItemBtn');
+      await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+    }
+    const made = (await createdURLs(page)).slice(before);
+    expect(made.map((c) => c.type)).toEqual(['image/png']); // the control's preview, and nothing for the odd records
+  });
+
+  test('Export with both records downloads a file with every task, and storage is unchanged', async ({ page }) => {
+    await bootOdd(page);
+    const tasksBefore = await storedRaw(page, 'hw.tasks');
+    const filesBefore = await rawFiles(page);
+    const { json } = await exportJson(page);
+    expect(json.tasks.map((t) => t.title)).toEqual(['Pills', 'Icons']);
+    expect(json.tasks[0].attachments.map((a) => a.name)).toEqual(['control.png']); // the two dangling ones are left out, as a missing record is
+    expect(bytesOfDataURL(json.tasks[0].attachments[0].dataURL).equals(CONTROL)).toBe(true);
+    for (const t of json.tasks) {
+      expect(t.iconDataURL).toBeUndefined();
+      expect(t.iconOmitted).toBeUndefined(); // file storage is up: no marker
+    }
+    expect(await storedRaw(page, 'hw.tasks')).toBe(tasksBefore);
+    expect(await rawFiles(page)).toEqual(filesBefore);
   });
 });

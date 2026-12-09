@@ -784,11 +784,13 @@ describe('only the commit writes hw.tasks (grep)', () => {
     assert.doesNotMatch(render, /tasksCommit|setItem|localStorage\.\w+\s*=|saveLocal/);
   });
 
-  test('index.html loads store.js after globals.js and before utils.js', () => {
+  // Changes on purpose in v1.1.3: untrusted.js (item 9) loads between store.js and utils.js: globals, store, untrusted, utils.
+  test('index.html loads store.js after globals.js, untrusted.js after store.js and utils.js after untrusted.js', () => {
     const html = fs.readFileSync(classicPath('index.html'), 'utf8');
     const order = [...html.matchAll(/<script src="(js\/[\w.]+)\?v=[\d.]+"><\/script>/g)].map((m) => m[1]);
     assert.ok(order.indexOf('js/globals.js') >= 0);
     assert.equal(order.indexOf('js/store.js'), order.indexOf('js/globals.js') + 1);
-    assert.equal(order.indexOf('js/utils.js'), order.indexOf('js/store.js') + 1);
+    assert.equal(order.indexOf('js/untrusted.js'), order.indexOf('js/store.js') + 1);
+    assert.equal(order.indexOf('js/utils.js'), order.indexOf('js/untrusted.js') + 1);
   });
 });

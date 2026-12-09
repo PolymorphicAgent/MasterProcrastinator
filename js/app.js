@@ -2,8 +2,12 @@
 // The sorts that reorder the active list (render() applies them; any other stored value shows the stored order).
 const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
 
+// Every render() takes a new generation. A file read of a card that resolves after the next render() belongs to a card that has
+// left the document (render() is the only code that removes cards), so it draws nothing and makes no object URL (B30).
+let renderGen = 0;
+
 function render() {
-  
+  renderGen++;
   revokeAllObjectURLs(); // clean up any old object URLs
 
   const filter = els.searchInput.value.trim().toLowerCase();
@@ -51,16 +55,21 @@ function renderItem(task, isCompleted=false) {
   const checkbox = li.querySelector('.check');
   checkbox.checked = !!task.completed;
 
+  const gen = renderGen; // this card is current while no later render() has run
+  const isCurrent = () => gen === renderGen;
+
   const iconEl = li.querySelector('.icon');
   if (task.iconId) {
-    // show a small placeholder immediately, then fetch the blob
+    // src stays '' while the record is read and its kind decided; a missing record, or one with no Blob, keeps it (a dangling reference)
     iconEl.style.display = 'block';
-    iconEl.src = ''; // placeholder
-    getFileRecord(task.iconId).then(rec => {
-      if (!rec || !rec.blob) return;
-      const url = URL.createObjectURL(rec.blob);
-      _objectURLs.add(url);
-      iconEl.src = url;
+    iconEl.src = '';
+    getFileRecord(task.iconId).then(async rec => {
+      if (!isCurrent()) return;
+      const blob = fileBlobOf(rec);
+      if (!blob) return;
+      const src = await iconSourceFor(task.iconId, blob, isCurrent, _objectURLs);
+      if (src === null) return;
+      iconEl.src = src;
       iconEl.alt = rec.name || '';
     }).catch(err => {
       iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
@@ -75,8 +84,7 @@ function renderItem(task, isCompleted=false) {
   const dueEl = li.querySelector('.due');
   // A `due` or a `description` that isn't a string (a hand edit, an odd import) shows as empty; nothing is written back (R5)
   dueEl.textContent = formatDue(typeof task.due === 'string' ? task.due : '');
-  li.querySelector('.desc').innerHTML =
-    simpleMarkdown((typeof task.description === 'string' ? task.description : '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
+  li.querySelector('.desc').innerHTML = renderDescription(task.description); // escaped first (js/untrusted.js); '' unless a string
 
 
   // Attachments
@@ -86,8 +94,9 @@ function renderItem(task, isCompleted=false) {
     if (!isObj(a)) continue; // a null or a number in an attachments array is kept in storage and not shown
     const pill = document.createElement('a');
     pill.className = 'attachment-pill';
-    pill.download = a.name || 'file';
+    pill.download = a.name || 'file'; // a plain click downloads under the file's name
     pill.title = a.name || 'file';
+    pill.rel = 'noopener noreferrer';
 
     const nameSpan = document.createElement('span');
     // A legacy attachment that still holds inline data may have no name: the list is drawn before the move (which names it 'file')
@@ -112,24 +121,6 @@ function renderItem(task, isCompleted=false) {
         }
     };
 
-    // preview/download link
-    const link = document.createElement('a');
-    // link.textContent = '📎';
-    link.title = 'Download';
-    link.style.marginRight = '6px';
-    link.onclick = async (e) => {
-        e.stopPropagation();
-        const rec = await getFileRecord(a.id);
-        if (rec?.blob) {
-        const url = URL.createObjectURL(rec.blob);
-        const temp = document.createElement('a');
-        temp.href = url;
-        temp.download = rec.name;
-        temp.click();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-        }
-    };
-
     // open: with file storage down the pill has no link, so the click says why
     pill.addEventListener('click', (e) => {
       if (!pill.href && alertIfFilesUnavailable()) e.preventDefault();
@@ -140,13 +131,17 @@ function renderItem(task, isCompleted=false) {
     if (typeof a.id === 'string' && a.id) pill.append(removeBtn);
     attDiv.appendChild(pill);
 
-    // fetch the blob and populate href + thumbnail if image
-    getFileRecord(a.id).then(rec => {
-      if (!rec) return;
-      const url = URL.createObjectURL(rec.blob);
-      _objectURLs.add(url);
+    // The href is an object URL of a typed copy (item 10): a safe kind opens in a tab, every other kind is octet-stream and downloads. A
+    // safe image that decodes is also the thumbnail, from the same URL. A missing record, or one with no Blob, leaves the pill as it is.
+    getFileRecord(a.id).then(async rec => {
+      if (!isCurrent()) return;
+      const blob = fileBlobOf(rec);
+      if (!blob) return;
+      const info = await fileInfo(a.id, blob);
+      if (!isCurrent()) return;
+      const url = typedObjectURL(blob, pillBlobType(info.kind), _objectURLs);
       pill.href = url;
-      if ((rec.type || '').startsWith('image/')) img.src = url;
+      if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
     }).catch(err => {
       pill.title = (a.name || 'file') + ' (unavailable)';
       console.warn('attachment load failed:', err);
@@ -294,6 +289,7 @@ putBackDialog.addEventListener('close', () => {
 els.itemDialog.addEventListener('close', () => {
   dialogSnapshot = null;
   setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
+  previewGen++; // a preview that resolves now belongs to a dialog that has closed
   revokeDialogObjectURLs();
   storeFlush();
 });
@@ -328,19 +324,34 @@ function unavailablePreviewCard(label) {
 
 // The dialog's preview of the task's current icon and attachments (the dialog's copy of the task). Its object URLs are the
 // dialog's own (revoked here and when the dialog closes), so a render of the list never blanks an open dialog. With file
-// storage down the dialog still opens and the previews say "unavailable".
+// storage down the dialog still opens and the previews say "unavailable". The dialog opens first and the previews fill in as
+// they are ready (v1.1.3, item 10): each call takes a new generation, and closing the dialog takes one too, so a preview that
+// resolves for an older generation or after the dialog closed draws nothing and makes no object URL.
+let previewGen = 0;
+
 async function renderAttachmentPreview(task) {
+  const gen = ++previewGen;
+  const isCurrent = () => gen === previewGen && els.itemDialog.open;
   revokeDialogObjectURLs();
   els.attachPreview.innerHTML = '';
 
   // Preview any existing attachments & icon
   if (task?.iconId) {
     const { rec, unavailable } = await dialogFileRecord(task.iconId);
+    if (!isCurrent()) return;
     if (unavailable) unavailablePreviewCard('Current icon');
-    if (rec) {
+    const blob = fileBlobOf(rec);
+    if (blob) {
+      let src;
+      try {
+        src = await iconSourceFor(task.iconId, blob, isCurrent, _dialogObjectURLs);
+      } catch (err) {
+        console.warn('icon preview failed', err);
+        src = PLACEHOLDER_ICON;
+      }
+      if (src === null) return;
       const card = document.createElement('div'); card.className = 'preview-card';
-      const img = document.createElement('img'); img.src = URL.createObjectURL(rec.blob);
-      _dialogObjectURLs.add(img.src);
+      const img = document.createElement('img'); img.src = src;
       const cap = document.createElement('div'); cap.textContent = 'Current icon';
       card.append(img, cap); els.attachPreview.appendChild(card);
     }
@@ -349,16 +360,24 @@ async function renderAttachmentPreview(task) {
   for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
     if (!isObj(a)) continue;
     const { rec, unavailable } = await dialogFileRecord(a.id);
+    if (!isCurrent()) return;
     if (unavailable) unavailablePreviewCard(ensurePathLength(a.name || 'file', 24));
-    if (rec) {
+    const blob = fileBlobOf(rec);
+    if (blob) {
+      // a safe image that decodes is shown from a typed copy; every other file gets the file placeholder
+      let src = FILE_PLACEHOLDER_SVG;
+      try {
+        const info = await fileInfo(a.id, blob);
+        if (!isCurrent()) return;
+        if (isSafeImageKind(info.kind) && info.decodes) src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
+      } catch (err) {
+        console.warn('attachment preview failed', err);
+      }
       const card = document.createElement('div');
       card.className = 'preview-card';
       const img = document.createElement('img');
-      if ((rec.type || '').startsWith('image/')) img.src = URL.createObjectURL(rec.blob);
-      // keep previous fallback
-      else img.src = FILE_PLACEHOLDER_SVG;
-      _dialogObjectURLs.add(img.src);
-      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name, 24);
+      img.src = src;
+      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name || 'file', 24);
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
       removeBtn.textContent = '✕';
@@ -409,14 +428,10 @@ async function openEditor(ref=null) {
   // the snapshot, before the first await: what the controls hold after the assignments above
   dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
-  try {
-    await renderAttachmentPreview(task);
-  } catch (err) {
-    dialogSnapshot = null; // the dialog never opened: nothing may hold adoption back
-    throw err;
-  }
   els.itemDialog.showModal();
   els.titleInput.focus();
+  // the previews fill in as they are ready; a failure in them leaves the dialog as it is
+  renderAttachmentPreview(task).catch(err => console.warn('previews failed', err));
 }
 
 /** Delete file records that this save wrote and that nothing references. */
@@ -788,7 +803,7 @@ async function exportRecord(id) {
   } catch (err) {
     throw exportFilesDownError(err);
   }
-  return rec && rec.blob ? rec : null;
+  return fileBlobOf(rec) ? rec : null;
 }
 
 async function exportDataURL(blob) {

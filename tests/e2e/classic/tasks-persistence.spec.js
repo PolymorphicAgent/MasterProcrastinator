@@ -285,17 +285,23 @@ test.describe('long URLs', () => {
     await expect(link).toHaveCount(1);
     await expect(link).toHaveAttribute('href', fx.longUrl);
     await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer'); // v1.1.3
     await expect(link).toHaveText(fx.longUrl);
     expect(fx.longUrl.length).toBeGreaterThan(1000);
   });
 
-  test('in prose the link ends at the next space (a trailing full stop is part of the link)', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (the owner's choice, 2026-12-07): a bare link ends before trailing punctuation. The full stop after
+  // https://example.org/short used to be part of the link (href https://example.org/short.); now the link stops before it and the
+  // stop stays as text after the link.
+  test('in prose the link ends at the next space, before a trailing full stop', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-long-urls.json');
     const links = card(page, 'URL in prose').locator('.desc a');
     await expect(links).toHaveCount(2);
     await expect(links.nth(0)).toHaveAttribute('href', fx.longUrl);
-    await expect(links.nth(1)).toHaveAttribute('href', 'https://example.org/short.');
-    await expect(card(page, 'URL in prose').locator('.desc')).toContainText(' for the details, then ');
+    await expect(links.nth(1)).toHaveAttribute('href', 'https://example.org/short');
+    await expect(links.nth(1)).toHaveText('https://example.org/short');
+    await expect(card(page, 'URL in prose').locator('.desc')).toContainText(' for the details, then https://example.org/short.');
+    expect(await card(page, 'URL in prose').locator('.desc').evaluate((el) => el.lastChild.textContent)).toBe('.'); // the stop is text after the link
   });
 
   test('two URLs on two lines are two links', async ({ page }) => {
@@ -304,6 +310,7 @@ test.describe('long URLs', () => {
     await expect(links).toHaveCount(2);
     await expect(links.nth(0)).toHaveAttribute('href', 'http://example.com/one');
     await expect(links.nth(1)).toHaveAttribute('href', 'https://example.net/two?x=1&y=2');
+    await expect(links.nth(1)).toHaveAttribute('rel', 'noopener noreferrer'); // v1.1.3
   });
 
   test('a very long title is shown whole, and every long text survives edit-and-save and a reload', async ({ page }) => {

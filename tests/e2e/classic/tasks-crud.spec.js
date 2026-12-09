@@ -124,6 +124,7 @@ test.describe('add', () => {
     await expect(link).toHaveCount(1);
     await expect(link).toHaveAttribute('href', 'https://example.com/page');
     await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer'); // v1.1.3
     await expect(desc.locator('b')).toHaveText('bold');
     await expect(desc.locator('i')).toHaveText('slanted');
     // the stored description is the text as typed, not the HTML
