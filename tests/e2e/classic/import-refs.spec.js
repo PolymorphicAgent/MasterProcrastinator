@@ -18,11 +18,15 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
 import { importPayload, storedFiles } from './files-support.js';
-import { answerQuestion, expectQuestion, plainOriginPage, raw, storedTasks, task, writeKey, cardOf } from './store-support.js';
+import { answerQuestion, expectQuestion, plainOriginPage, raw, storedTasks, task, tap, waitForLoaded, writeKey, cardOf } from './store-support.js';
 import { fileIds, pastTheDay, queuedIds, queueRaw } from './queue-support.js';
 import { PNG_DATA, TXT, WORDS, bootWith, dialogsOf, fakeLog, heldCount, legacy, legacyOne, rawTasks, releaseHeld, setFake } from './inline-support.js';
 
-guard();
+// R1 plants one draw error (a page error) after the import's write; no other test of this file has one
+guard({ allow: [
+  { match: /R1: planted draw error/, kind: 'page error', reason: "R1: the test makes the page's draw throw once, after the import wrote hw.tasks" },
+  { match: /R1: planted commit error/, kind: 'page error', reason: 'R1: the test makes the call of the import commit throw after the commit has run' },
+] });
 
 const FILE_ID = /^f_[a-z0-9]{8,}$/;
 const asPayload = (obj) => ({ name: 'todo-list.json', mimeType: 'application/json', buffer: Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj), 'utf8') });
@@ -121,6 +125,123 @@ test.describe('file references (§4.12)', () => {
     const files = await storedFiles(page);
     expect(files).toHaveLength(1);
     expect(files[0].text).toBe('one,two three,é');
+  });
+});
+
+// R2 (OPD-1, OPS-3): the import stores a reference as {id, name, type} and nothing else, and a name or a type only as a string.
+test.describe('what the import stores of a reference and of new entries (R2)', () => {
+  const REF = { id: 'f_refkeep1', name: 'ref.txt', type: 'text/plain', text: 'the record' };
+  const alertsOf = (seen) => seen.filter((d) => d.type === 'alert');
+
+  test('a reference whose dataURL is a number or true, with omitted and an extra field, is stored as exactly {id, name, type}, and its item is editable after a reload', async ({ page }) => {
+    await bootWith(page, [], { files: [REF] });
+    const seen = dialogsOf(page, true);
+    await page.setInputFiles('#importFile', asPayload({ tasks: [
+      { id: 't_n1', title: 'Number', attachments: [{ id: 'f_refkeep1', name: 'ref.txt', type: 'text/plain', dataURL: 1, omitted: true, extra: 'x' }] },
+      { id: 't_n2', title: 'True', attachments: [{ id: 'f_refkeep1', name: 'ref.txt', type: 'text/plain', dataURL: true, omitted: true, extra: { deep: 1 } }] },
+    ] }));
+    await expect(titles(page)).toHaveText(['Number', 'True']);
+    const stored = await storedTasks(page);
+    expect(stored.map((t) => t.attachments)).toEqual([[{ id: 'f_refkeep1', name: 'ref.txt', type: 'text/plain' }], [{ id: 'f_refkeep1', name: 'ref.txt', type: 'text/plain' }]]);
+    expect(stored.map((t) => Object.keys(t.attachments[0]).sort())).toEqual([['id', 'name', 'type'], ['id', 'name', 'type']]);
+    expect(await storedFiles(page)).toHaveLength(1); // the shared record is kept
+
+    await page.reload();
+    await waitForLoaded(page);
+    await expect(page.locator('#notice [data-notice="inline"]')).toHaveCount(0); // not inline data: no notice, nothing read-only
+    for (const title of ['Number', 'True']) {
+      await tap(cardOf(page, title).locator('.edit-btn'));
+      await expect(page.locator('#itemDialog')).toBeVisible();
+      await tap(page.locator('#cancelItemBtn'));
+      await expect(page.locator('#itemDialog')).toBeHidden();
+    }
+    expect(alertsOf(seen)).toEqual([]);
+  });
+
+  test('a name or a type that is an array, an object or a number is stored as "file", "icon" and the fallbacks, in the records and in the list', async ({ page }) => {
+    await bootWith(page, [], { files: [REF] });
+    await page.setInputFiles('#importFile', asPayload({ tasks: [
+      { id: 't_o1', title: 'Odd icon', iconDataURL: PNG_DATA, iconName: ['x'], iconType: { a: 1 }, attachments: [
+        { name: 7, type: ['t'], dataURL: TXT('hello') },
+        { name: {}, type: 5, dataURL: PNG_DATA },
+        { id: 'f_refkeep1', name: ['n'], type: { t: 1 } },
+        { id: 'f_refkeep1', name: 42, type: 42 },
+      ] },
+    ] }));
+    await expect(titles(page)).toHaveText(['Odd icon']);
+    const [item] = await storedTasks(page);
+    const [text, png, ref1, ref2] = item.attachments;
+    expect(text).toEqual({ id: expect.stringMatching(FILE_ID), name: 'file', type: 'text/plain' }); // the blob's type
+    expect(png).toEqual({ id: expect.stringMatching(FILE_ID), name: 'file', type: 'image/png' });
+    expect(ref1).toEqual({ id: 'f_refkeep1', name: 'file', type: '' });
+    expect(ref2).toEqual({ id: 'f_refkeep1', name: 'file', type: '' });
+    const files = Object.fromEntries((await storedFiles(page)).map((f) => [f.id, f]));
+    expect(files[item.iconId]).toMatchObject({ name: 'icon', type: 'image/png' });
+    expect(files[text.id]).toMatchObject({ name: 'file', type: 'text/plain', text: 'hello' });
+    expect(files[png.id]).toMatchObject({ name: 'file', type: 'image/png' });
+    expect(Object.keys(files)).toHaveLength(4); // the icon, two new attachments and the kept record
+    for (const key of ['iconName', 'iconType', 'iconDataURL']) expect(item).not.toHaveProperty(key);
+  });
+});
+
+// R1 (IMP-1): the import's commit is its point of no return. It writes hw.tasks and then draws; a draw that throws used to skip the
+// commit's `done` and land in the import's catch, which deleted every record the import had put, while hw.tasks pointed at them.
+test.describe('a draw error after the import wrote (R1)', () => {
+  test('the records that the written list references are kept, nothing is queued for them, and no "Import failed" alert shows', async ({ page }) => {
+    await bootWith(page, [], { files: [{ id: 'f_ref1', name: 'ref.txt', type: 'text/plain', text: 'referenced' }], config: {} });
+    const seen = dialogsOf(page, true);
+    await page.evaluate(() => {
+      // one draw error, as soon as the imported list is stored (the commit writes first and draws after)
+      const original = window.render;
+      window.__planted = 0;
+      window.render = function () {
+        if (!window.__planted && (localStorage.getItem('hw.tasks') || '').includes('R1 item')) {
+          window.__planted = 1;
+          throw new Error('R1: planted draw error');
+        }
+        return original.apply(this, arguments);
+      };
+    });
+    await page.setInputFiles('#importFile', asPayload({ version: 1, tasks: [
+      { id: 't_r1a', title: 'R1 item one', attachments: [{ id: 'f_ref1', name: 'ref.txt', type: 'text/plain' }] },
+      { id: 't_r1b', title: 'R1 item two', attachments: [{ name: 'new.txt', type: 'text/plain', dataURL: TXT('new bytes') }] },
+    ] }));
+    await expect.poll(() => page.evaluate(() => window.__planted)).toBe(1);
+    await expect(page.locator('body')).not.toHaveClass(/busy/);
+    const stored = await storedTasks(page);
+    expect(stored.map((t) => t.title)).toEqual(['R1 item one', 'R1 item two']);
+    const newId = stored[1].attachments[0].id;
+    expect(newId).toMatch(FILE_ID);
+    expect((await storedFiles(page)).map((f) => f.id).sort()).toEqual(['f_ref1', newId].sort()); // the new record exists, and so does the reference's
+    expect(await fakeLog(page, 'deletes')).toEqual([]); // nothing was deleted
+    expect(await queueRaw(page)).toBeNull(); // nothing is queued
+    expect(seen.filter((d) => d.type === 'alert')).toEqual([]); // no "Import failed"
+    await page.evaluate(() => { window.render(); }); // the list can be drawn afterwards
+    await expect(titles(page)).toHaveText(['R1 item one', 'R1 item two']);
+  });
+});
+
+test.describe('an error that comes out of the commit call of the import (R1)', () => {
+  test('after the commit has written, the catch of the import deletes nothing and shows nothing; the error is a page error and nothing more', async ({ page }) => {
+    await bootWith(page, [], { config: {} });
+    const seen = dialogsOf(page, true);
+    await page.evaluate(() => {
+      const original = window.tasksCommit;
+      window.__thrown = 0;
+      window.tasksCommit = function (spec) {
+        const result = original.apply(this, arguments);
+        if (spec && spec.name === 'import') { window.__thrown = 1; throw new Error('R1: planted commit error'); }
+        return result;
+      };
+    });
+    await page.setInputFiles('#importFile', asPayload({ tasks: [{ id: 't_r1c', title: 'R1 commit', attachments: [{ name: 'new.txt', type: 'text/plain', dataURL: TXT('kept bytes') }] }] }));
+    await expect.poll(() => page.evaluate(() => window.__thrown)).toBe(1);
+    await expect(titles(page)).toHaveText(['R1 commit']);
+    const stored = await storedTasks(page);
+    const newId = stored[0].attachments[0].id;
+    expect((await storedFiles(page)).map((f) => f.id)).toEqual([newId]); // the record the written list references is kept
+    expect(await fakeLog(page, 'deletes')).toEqual([]);
+    expect(seen.filter((d) => d.type === 'alert')).toEqual([]); // no "Import failed"
   });
 });
 

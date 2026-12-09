@@ -251,3 +251,61 @@ test.describe('two tabs move the same legacy item (a compare-and-swap per entry)
     expect(await fakeLog(page, 'deletes')).toContain(bId);
   });
 });
+
+test.describe('what counts as inline data (R4, R5)', () => {
+  // R4 (INL-2): inline data is an attachment with a dataURL and NO id (§4.4, the rule Export uses too). An entry with both is a stored
+  // reference that happens to carry a dataURL: the move leaves it alone, its item stays editable, and the stored file isn't orphaned.
+  test('an attachment with both an id and a dataURL is a stored reference: it is not moved, the item is editable, and the record keeps its own bytes', async ({ page }) => {
+    const entry = { id: 'f_inl2a', name: 'both.txt', type: 'text/plain', dataURL: TXT('the dataURL') };
+    const list = [task('t_r4', 'Both', { attachments: [entry] })];
+    await bootWith(page, list, { config: {}, files: [{ id: 'f_inl2a', name: 'both.txt', type: 'text/plain', text: 'the stored bytes' }] });
+    expect(await rawTasks(page)).toBe(JSON.stringify(list)); // untouched, byte for byte: nothing moved, nothing dropped
+    expect(await fakeLog(page, 'puts')).toEqual([]);
+    expect(await fileIds(page)).toEqual(['f_inl2a']); // no new record
+    expect(await fileTexts(page)).toEqual(['the stored bytes']);
+    await expect(noticeRow(page)).toHaveCount(0);
+    const seen = dialogsOf(page);
+    await tap(cardOf(page, 'Both').locator('.edit-btn'));
+    await expect(page.locator('#itemDialog')).toBeVisible(); // editable: no read-only alert
+    expect(seen).toEqual([]);
+  });
+
+  test('next to a real inline attachment, an entry with an id and a dataURL stays as it is while the inline one moves (the plan and the compare-and-swap use the same rule)', async ({ page }) => {
+    // the reference comes first and carries the very bytes of the inline entry, so a compare-and-swap that matched by dataURL alone would take it
+    const entry = { id: 'f_inl2b', name: 'both.txt', type: 'text/plain', dataURL: TXT('inline bytes') };
+    const list = [task('t_r4b', 'Mixed', { attachments: [entry, { name: 'inline.txt', type: 'text/plain', dataURL: TXT('inline bytes') }] })];
+    await bootWith(page, list, { config: {}, files: [{ id: 'f_inl2b', name: 'both.txt', type: 'text/plain', text: 'the stored bytes' }] });
+    await expect.poll(async () => (await storedTasks(page))[0].attachments[1].id).toMatch(FILE_ID); // the inline entry moved
+    const [stored] = await storedTasks(page);
+    expect(stored.attachments[0]).toEqual(entry); // the reference is exactly as it was, its dataURL kept
+    expect(stored.attachments[1]).toEqual({ id: expect.stringMatching(FILE_ID), name: 'inline.txt', type: 'text/plain' });
+    expect(await fakeLog(page, 'puts')).toHaveLength(1); // one put: the inline entry's
+    expect(await fileTexts(page)).toEqual(['inline bytes', 'the stored bytes']); // the stored record keeps its own bytes
+    await expect(noticeRow(page)).toHaveCount(0);
+  });
+
+  // R5 (INL-3): classic finds a task by its first id everywhere (an edit, a completion, a delete), and the move follows that rule. A
+  // list with two items of one id comes only from a hand edit or an odd import file, and nothing is lost. Pinned as it is, not a §10 bug.
+  test('two legacy items with one id: the first moves, the second keeps its inline data and stays read-only, one record exists, and a reload gives the same (INL-3, pinned)', async ({ page }) => {
+    const list = [legacyOne('t_dup', 'First', 'one'), legacyOne('t_dup', 'Second', 'two')];
+    await bootWith(page, list, { config: {} });
+    await expect.poll(() => fileIds(page)).toHaveLength(1); // the record the second item's move wrote was deleted again: its compare-and-swap found the first item
+    const stored = await storedTasks(page);
+    expect(stored[0].attachments).toEqual([{ id: expect.stringMatching(FILE_ID), name: 't_dup.txt', type: 'text/plain' }]);
+    expect(JSON.stringify(stored[1])).toBe(JSON.stringify(list[1])); // byte for byte, the dataURL included
+    expect(await fileTexts(page)).toEqual(['one']);
+    await expect(noticeRow(page)).toHaveCount(1); // the second item is still inline, so the notice stays on every load
+    const seen = dialogsOf(page);
+    await tap(cardOf(page, 'Second').locator('.edit-btn'));
+    await expect.poll(() => seen.length).toBe(1);
+    expect(seen[0].type).toBe('alert'); // read-only
+    await expect(page.locator('#itemDialog')).toBeHidden();
+
+    const raw = await rawTasks(page);
+    await page.reload();
+    await waitForLoaded(page);
+    expect(await rawTasks(page)).toBe(raw);
+    await expect.poll(() => fileIds(page)).toHaveLength(1);
+    await expect(noticeRow(page)).toHaveCount(1);
+  });
+});
