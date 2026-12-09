@@ -1,8 +1,9 @@
 // B24 (roadmap §10): in classic, a legacy inline icon or attachment whose move into IndexedDB fails (for example when
 // storage is full) was dropped, and the load saved the loss. Fixed: v1.1.2 fixed the icon half (the inline move deletes
 // iconDataURL only on an item whose icon put succeeded), and v1.1.3 the attachment half: the move is atomic per item, so a failed
-// put leaves the item's inline fields byte for byte and deletes the records already written for it. The three tests below
-// that were test.fail() until v1.1.3 are plain tests now. inline-move.spec.js has the rest of B24's cases.
+// put leaves the item's inline fields byte for byte and deletes the records already written for it. The two tests that were
+// test.fail() until v1.1.3 (the second put fails, every put fails) are plain tests now, next to the first-put test, which has been
+// plain since v1.1.2. inline-move.spec.js has the rest of B24's cases.
 //
 // The legacy fixture has three items with six inline files, moved in this order: icon of "one", one.txt, two-a.txt,
 // two-b.txt, icon of "three", three.txt. An init script (added after seed(), which needs IndexedDB itself) makes chosen

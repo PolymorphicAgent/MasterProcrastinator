@@ -394,8 +394,9 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   throws on any element or attribute outside the allowed sets, on a `<` that survives in text, and on an href that `isSafeLinkURL` refuses.
 - **The XSS corpus** is data in `tests/helpers/desc-corpus.js` (`CORPUS`), shared by the unit test, which runs it through the scanner, and by
   `untrusted-desc.spec.js`, which draws it as cards and parses every output in the browser through an inert `<template>`. A string that needs a private-use
-  character is built with `String.fromCharCode`: do not type `` or ` ` in a source file written by a tool that expands escapes (the character itself
-  would land in the file; it did, twice, while v1.1.3 was written).
+  character is built with `String.fromCharCode`: do not type U+E000 or U+2028 in a source file written by a tool that expands escapes (the character itself
+  would land in the file; it did, twice, while v1.1.3 was written). `tests/unit/hidden-chars.test.js` scans every `.md` and `.js` file outside `vendor/` and
+  `tests/fixtures/` for U+E000, U+E001, U+2028 and U+2029 and fails on one; a file that needs one on purpose goes into its `ALLOWED` with the reason.
 - **`desc-support.js`** (`tests/e2e/classic/`): `descShapeProblems`, a function that runs in the page (pass it to `locator.evaluate` or `page.evaluate`; it can see
   nothing of its module) and returns the problems it finds under an element, or in `{ corpus: [...] }` rendered through the page's own `renderDescription`. An empty
   list is a pass. An e2e assertion about a description is about this shape and about `textContent`, never about a flag that the CSP already keeps unset. An inline
