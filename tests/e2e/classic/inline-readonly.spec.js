@@ -138,6 +138,26 @@ for (const how of ['fail', 'hang']) {
 test.describe('a quota fake that always fails', () => {
   const cause = WORDS.FULL;
 
+  test('a draw whose causes did not change leaves the inline notice alone: no mutation for three keystrokes in the filter (R7); a new cause changes its one row in place', async ({ page }) => {
+    await bootStuck(page, 'quota', list3());
+    await expect(noticeRow(page)).toHaveCount(1);
+    await page.evaluate(() => {
+      window.__noticeMutations = [];
+      new MutationObserver((rs) => { for (const r of rs) window.__noticeMutations.push(r.type + ':' + (r.target.nodeName || '')); })
+        .observe(document.getElementById('notice'), { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await page.locator('#searchInput').pressSequentially('Pla'); // three input events, three draws
+    await expect(page.locator('#todoList .title')).toHaveText(['Plain']);
+    expect(await page.evaluate(() => window.__noticeMutations)).toEqual([]);
+
+    // a change of cause is still shown: the text of the same row changes, and no row is added
+    await page.evaluate(() => { state.inlineCauses.add('unavailable'); render(); });
+    await expect(noticeRow(page).locator('p')).toHaveText(WORDS.notice(`${WORDS.FULL} or ${WORDS.UNAVAILABLE}`));
+    await expect(page.locator('#notice [data-notice="inline"]')).toHaveCount(1);
+    await expect(page.locator('#notice > *')).toHaveCount(1);
+    expect((await page.evaluate(() => window.__noticeMutations)).length).toBeGreaterThan(0);
+  });
+
   test('completing another task and reloading: the inline data is byte-identical and the completion is kept', async ({ page }) => {
     const list = list3();
     await bootStuck(page, 'quota', list);

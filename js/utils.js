@@ -41,9 +41,16 @@ function updateInlineNotice() {
 
 const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
 
-/** Show (or update) one notice entry: its row is created the first time and updated in place after that. */
+/**
+ * Show (or update) one notice entry: its row is created the first time and updated in place after that. An entry set again to the
+ * text and the button label it already has changes nothing in the row (v1.1.3, R7): the page sets the inline notice on every draw, and
+ * a draw that didn't change its cause must not touch the aria-live region. The entry itself is replaced, so the click handler goes on
+ * reading the newest onClick.
+ */
 function setNotice(id, text, action = null) {
+  const before = noticeEntries.get(id);
   noticeEntries.set(id, { text, action });
+  if (before && before.text === text && (before.action ? before.action.label : null) === (action ? action.label : null) && noticeRow(id)) return;
   renderNotice(id);
 }
 
