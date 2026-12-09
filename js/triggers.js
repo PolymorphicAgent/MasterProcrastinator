@@ -40,6 +40,11 @@ document.getElementById('closeReadmeBtn').onclick = () => {
 const IMPORT_INLINE_QUESTION = "Some of your tasks still hold files that couldn't be moved into storage. Importing replaces them and deletes those files for good. Export first to keep a copy. Import anyway?";
 const IMPORT_MARKER_QUESTION = "This file was exported without some icons and attachments. Importing it replaces your tasks, and the icons and attachments it left out won't come back. Import anyway?";
 
+/** A name or a type is stored only as a non-empty string; anything else (an array, an object, a number) takes the fallback (R2). */
+function importString(v, fallback) {
+  return typeof v === 'string' && v ? v : fallback;
+}
+
 /** Does the file store hold a record for this id? Only a resolved null means no: a rejection or an expiry fails the import. */
 async function importRecordExists(id) {
   return (await getFileRecord(id)) != null;
@@ -57,6 +62,7 @@ els.importFile.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   const attemptIds = []; // every file id this import chose for a put, whether the put succeeded, failed or expired (recorded before it starts)
+  let committing = false; // set just before the commit is called: from then on the commit's `done` owns every end (R1)
   try {
     const text = await file.text();
     const data = JSON.parse(text);
@@ -94,7 +100,7 @@ els.importFile.addEventListener('change', async (e) => {
         const blob = dataURLToBlob(t.iconDataURL);
         const id = generateFileId();
         attemptIds.push(id);
-        await putFileBlob(blob, t.iconName || 'icon', t.iconType || blob.type, id, filePutDeadlineMs(blob.size));
+        await putFileBlob(blob, importString(t.iconName, 'icon'), importString(t.iconType, blob.type), id, filePutDeadlineMs(blob.size));
         tcopy.iconId = id;
       } else if ('iconId' in tcopy && tcopy.iconId !== null) {
         if (!(isFileId(t.iconId) && await importRecordExists(t.iconId))) delete tcopy.iconId;
@@ -103,7 +109,8 @@ els.importFile.addEventListener('change', async (e) => {
       delete tcopy.iconDataURL; delete tcopy.iconName; delete tcopy.iconType; delete tcopy.iconOmitted;
 
       // attachments: an entry with a dataURL is stored under a new id; one with an id (and no dataURL) stays only if the id is a file id
-      // whose record exists; every other entry is dropped (v2's {name, type, omitted: true} has neither). A value that isn't an array is []
+      // whose record exists, stored as {id, name, type} and nothing else; every other entry is dropped (v2's {name, type, omitted: true}
+      // has neither). A name and a type are stored only as strings (R2). A value that isn't an array is []
       const newAtt = [];
       for (const a of (Array.isArray(t.attachments) ? t.attachments : [])) {
         if (!isObj(a)) continue;
@@ -111,10 +118,13 @@ els.importFile.addEventListener('change', async (e) => {
           const blob = dataURLToBlob(a.dataURL);
           const id = generateFileId();
           attemptIds.push(id);
-          await putFileBlob(blob, a.name || 'file', a.type || blob.type, id, filePutDeadlineMs(blob.size));
-          newAtt.push({ id, name: a.name || 'file', type: a.type || blob.type });
+          const name = importString(a.name, 'file');
+          const type = importString(a.type, blob.type);
+          await putFileBlob(blob, name, type, id, filePutDeadlineMs(blob.size));
+          newAtt.push({ id, name, type });
         } else if (isFileId(a.id) && await importRecordExists(a.id)) {
-          newAtt.push(a); // the normalizer writes {id, name, type}: `omitted` and any other field is never stored
+          // a reference is rebuilt, never kept whole: `omitted`, a `dataURL` of any type and every other field are not stored
+          newAtt.push({ id: a.id, name: importString(a.name, 'file'), type: importString(a.type, '') });
         }
       }
       tcopy.attachments = newAtt;
@@ -163,11 +173,19 @@ els.importFile.addEventListener('change', async (e) => {
         if (result.status === 'refused') storeDialog('alert', 'Import failed: your saved tasks could not be used right now.');
       },
     });
+    // The commit is the import's point of no return (v1.1.3, R1): it writes hw.tasks and then draws, and a throw after the write must
+    // never delete the records the written list references. From here on this catch deletes nothing and says nothing; `done` cleans up
+    // or keeps, and an error that still comes out of the commit is thrown again from a timer, so it is a page error and nothing more.
+    committing = true;
     commitImport();
   } catch (err) {
+    if (committing) {
+      setTimeout(() => { throw err; }, 0);
+      return;
+    }
     // a throw before the commit (a decode, a put that failed or expired, an existence check that failed): clean up, draw the list, say why
     cleanUpFiles(attemptIds);
-    render();
+    storeDraw(); // a draw that throws too must not skip the alert
     storeDialog('alert', 'Import failed: ' + (err && err.message !== undefined ? err.message : String(err)));
   } finally {
     e.target.value = '';

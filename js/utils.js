@@ -236,7 +236,7 @@ async function moveInlineFiles() {
         plan.push({ icon: true, blob, name: task.iconName || 'icon', type: task.iconType || blob.type });
       }
       for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
-        if (!isObj(a) || !a.dataURL) continue;
+        if (!isInlineAttachment(a)) continue;
         const blob = dataURLToBlob(a.dataURL);
         plan.push({ icon: false, dataURL: a.dataURL, blob, name: a.name || 'file', type: a.type || blob.type });
       }
@@ -292,7 +292,7 @@ async function moveInlineFiles() {
           const queue = job.attachments.slice();
           let matched = 0;
           const next = cur.attachments.flatMap(a => {
-            if (!isObj(a) || !a.dataURL) return [a];
+            if (!isInlineAttachment(a)) return [a];
             const k = queue.findIndex(x => x.dataURL === a.dataURL);
             if (k < 0) return [a];
             const [m] = queue.splice(k, 1);
@@ -344,7 +344,8 @@ let dueRun = null; // the run that is going, or null
  *     another entry for that id that is still in the future (the latest entry decides: a file goes no sooner than 24 h after its last
  *     release); otherwise the record is deleted (aborting after 5 s) and a failure stops the run, keeping that entry and the rest;
  *   - it stops, deleting nothing more, when hw.tasks is unreadable or its seal doesn't match, when this tab is deciding a seal mismatch
- *     or the Put back question is open, or when mp.protectedFiles is present and isn't a JSON array;
+ *     or the Put back question is open, when hw.tasksSealBroken holds a finite number within 24 h of now (either way; R6), or when
+ *     mp.protectedFiles is present and isn't a JSON array;
  *   - it writes only at the end, once, and only the removal of the entries it processed (matched against a fresh read of the queue;
  *     entries appended meanwhile stay). With nothing due and nothing to drop it writes nothing.
  */
@@ -362,10 +363,20 @@ function processDueDeletes() {
  * readable, its seal must match (`expectedSeal` is sealOf of its string), and this tab must not be deciding a seal mismatch or
  * asking the Put back question. An absent or '' list is an empty list with nothing to check; a missing seal is accepted only
  * when the list is the one this tab holds (a failed write removed the seal: nothing was replaced).
+ *
+ * It also waits 24 h after a broken seal (v1.1.3, R6): a classic 1.0 tab's write leads to the marker hw.tasksSealBroken (a load of a
+ * 1.1 tab writes it and reseals), and within that window another 1.1 tab may still put back a list that references a file which the
+ * 1.0 list dropped. A marker within 24 h of now stops the run, whether it lies behind or ahead (a clock set back); one that isn't a
+ * finite number is ignored.
  */
 function dueDeletesMayRead(read, expectedSeal) {
   if (read.kind === 'unreadable') return false;
   if (storeDeciding || storeQuestionOpen || storeAsked) return false;
+  const marker = storeMarker();
+  if (marker !== null && marker !== '') {
+    const at = Number(marker);
+    if (Number.isFinite(at) && Math.abs(Date.now() - at) < FILE_DELETE_DELAY_MS) return false;
+  }
   if (read.kind !== 'list') return true;
   const seal = localStorage.getItem(TASKS_SEAL_KEY);
   if (seal === expectedSeal) return true;

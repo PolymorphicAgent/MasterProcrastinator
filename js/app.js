@@ -578,11 +578,26 @@ els.itemForm.addEventListener('submit', async (e) => {
         render();
         return;
       }
+      if (result.dropped) {
+        // Put back's own write failed while this Save waited behind the question (v1.1.3, R3): this commit never ran, Put back has
+        // shown the storage-full alert, and the list it restored doesn't reference what this save wrote. The records are deleted,
+        // and the dialog stays open with its input and Save enabled again, as after the save-as-new Cancel.
+        discardNewFiles(newFileIds);
+        setSaving(false);
+        return;
+      }
       if (result.status === 'written') queueFreedFiles(result.ctx.freed || [], result.list); // a replaced icon: queued, never deleted at once
+      if (result.status === 'failed') {
+        // This save's own hw.tasks write failed (R18): the change stays on screen and in memory (B20), so nothing is deleted at once,
+        // but the next mutation or a reload drops it and nothing would reference these records. They are queued like every release:
+        // the processor deletes them after 24 h only if no stored list references them by then. The replaced icon is not queued:
+        // the stored list still uses it.
+        queueFileDeletes(newFileIds);
+      }
       if (result.status === 'written' || result.status === 'noop' || result.status === 'failed') {
         els.itemDialog.close();
       } else {
-        discardNewFiles(newFileIds); // refused or dropped: nothing references them
+        discardNewFiles(newFileIds); // refused: nothing references them
         setSaving(false);
       }
     },

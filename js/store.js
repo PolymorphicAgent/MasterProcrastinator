@@ -382,6 +382,20 @@ function storeAdoptList(raw, list) {
   return true;
 }
 
+/**
+ * Draw the page (`storeUI.render`) so that a draw error never skips what follows it: a commit's `done`, the drain of the queue, the
+ * busy state, the notices, the end of a seal decision. Like storeApply with `apply`, it catches the error and throws it again from a
+ * timer: a bug is still a page error (the console guard fails on it), and the storage layer goes on (v1.1.3, R1). Every draw in
+ * this file goes through it.
+ */
+function storeDraw() {
+  try {
+    storeUI.render();
+  } catch (error) {
+    setTimeout(() => { throw error; }, 0);
+  }
+}
+
 /** Draw an adopted list, unless a drag is in progress: then dragend draws it once (storeFlush). */
 function storeDrawAdopted() {
   if (storeUI.dragging()) {
@@ -389,7 +403,7 @@ function storeDrawAdopted() {
     return;
   }
   storeRenderDeferred = false;
-  storeUI.render();
+  storeDraw();
 }
 
 /** Adopt a read that matches (or is accepted): the list is the stored one, an absent or empty key is []. */
@@ -512,7 +526,7 @@ function storeApply(spec, read) {
     }
     // The change stays on screen and in memory (Export includes it); the next mutation re-reads storage (item 10).
     state.tasks = taskEntries(JSON.parse(newRaw));
-    storeUI.render();
+    storeDraw();
     storeUI.onWriteFailed(spec);
     return storeFinish(spec, { status: 'failed', ctx });
   }
@@ -521,7 +535,7 @@ function storeApply(spec, read) {
   storeDeferred = false;
   storeRenderDeferred = false;
   state.tasks = taskEntries(written);
-  storeUI.render();
+  storeDraw();
   return storeFinish(spec, { status: 'written', ctx, list: written });
 }
 
@@ -655,7 +669,7 @@ function storeRespond(read) {
   state.tasks = taskEntries(parseStoredList(storeLastSealed.raw).list || []);
   storeDeferred = false;
   storeRenderDeferred = false;
-  storeUI.render();
+  storeDraw();
   // 2. the question stays open until a button is clicked (or another 1.1 tab resolves it); nothing is written meanwhile
   storeQuestionOpen = true;
   storeUI.putBackOpen(STORE_PUT_BACK_QUESTION);
@@ -685,7 +699,9 @@ function storePutBackAnswer(putBack) {
       if (!storeWriteTasks(storeLastSealed.raw)) {
         storeUI.onWriteFailed({ name: 'putBack' });
         const dropped = storeQueue.splice(0);
-        for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {} });
+        // `dropped`: this commit never ran and wrote nothing, and Put back has shown the storage-full alert (R3). A done that took
+        // this for its own failed write would keep records that nothing references.
+        for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {}, dropped: true });
       } else if (now.kind === 'list') {
         // The stored list is the one on screen now, and its seal matches. The list it overwrote (the fresh read) stopped using its
         // files unless the list put back still references them: they are queued, never deleted here (§4.8, B8).
@@ -696,7 +712,7 @@ function storePutBackAnswer(putBack) {
       if (now.kind === 'list' && sealStatus(now) !== 'ok') storeWriteSealOnly(now.raw);
       storeLastSealed = { raw: now.kind === 'list' ? now.raw : '[]' };
       state.tasks = taskEntries(now.list);
-      storeUI.render();
+      storeDraw();
     }
     storeUI.onSealBroken();
   }
@@ -727,7 +743,7 @@ function storeFlush() {
     storeSync();
   } else if (storeRenderDeferred) {
     storeRenderDeferred = false;
-    storeUI.render();
+    storeDraw();
   }
 }
 
@@ -844,7 +860,7 @@ function storeLoadDecide() {
     }
     storeLastSealed = { raw: read.raw };
   }
-  storeUI.render();
+  storeDraw();
 }
 
 // ---------- Files: ids, causes and the deferred-deletion queue (v1.1.3, brief items 1, 2 and 3) ----------
@@ -1064,9 +1080,15 @@ function readProtectedFiles() {
  */
 const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
 
+/**
+ * An attachment entry that is inline data: a dataURL and no id (§4.4, the rule Export and the brief use too). An entry with an id
+ * is a stored reference, whatever else it carries: it is never moved, and it never makes its item read-only (v1.1.3, R4).
+ */
+const isInlineAttachment = (a) => isObj(a) && !!a.dataURL && !a.id;
+
 /** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
 function holdsInlineData(task) {
-  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(isInlineAttachment));
 }
 
 /**

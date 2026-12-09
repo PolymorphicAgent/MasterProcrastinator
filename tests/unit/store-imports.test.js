@@ -249,6 +249,18 @@ describe('holdsInlineData, listHoldsInlineData and the words for the causes', ()
     assert.equal(holds({}), false);
   });
 
+  test('inline data is a dataURL and no id, everywhere (R4): an entry with both is a stored reference and makes nothing read-only', () => {
+    const s = loadStore();
+    const holds = (item) => s.run(`holdsInlineData(${JSON.stringify(item)})`);
+    assert.equal(holds({ attachments: [{ id: 'f_a', name: 'n', type: 't', dataURL: 'data:,y' }] }), false);
+    assert.equal(holds({ attachments: [{ name: 'n', type: 't', dataURL: 'data:,y' }] }), true);
+    assert.equal(holds({ attachments: [{ id: 'f_a', dataURL: 'data:,y' }, { name: 'n', dataURL: 'data:,y' }] }), true); // one inline entry is enough
+    assert.equal(s.run(`listHoldsInlineData([{ attachments: [{ id: 'f_a', dataURL: 'data:,y' }] }])`), false);
+    // the normalizer still writes an entry that carries a dataURL back as it was read: nothing is dropped
+    const entry = { id: 'f_a', name: 'n', type: 't', dataURL: 'data:,y' };
+    assert.deepEqual(s.plain(s.run(`normalizeTaskItem({ attachments: [${JSON.stringify(entry)}] })`)).attachments, [entry]);
+  });
+
   test('listHoldsInlineData looks at the object entries of a parsed list and ignores the others', () => {
     const s = loadStore();
     assert.equal(s.run(`listHoldsInlineData([null, 3, 'x', { title: 'a' }])`), false);
