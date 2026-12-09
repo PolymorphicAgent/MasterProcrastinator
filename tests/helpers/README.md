@@ -151,6 +151,10 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
 - A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
   annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
   Everything else with a problem throws.
+- **Tracing.** Playwright's trace recorder can report a `connect-src` violation for the revoked blob: URL of an image that failed to load (an SVG that
+  isn't one). A spec that loads such images turns tracing off (`test.use({ trace: 'off' })`); it never allows the report. Without the recorder Chromium
+  and Firefox report nothing (WebKit too, in the review; its Playwright build on Windows can't store the Blob the spec seeds), so such a spec also proves that nothing fetches the rasterizer's URL. The config's `trace: 'retain-on-failure'`
+  records every test, which is why only a spec that turns it off is free of the report.
 - **Deleting allowances.** The version that fixes a bug in one app deletes, in its fix commit, the allowances in `tests/e2e/`
   that cite only that B-id for that app, and narrows any that also cite another open bug. A whole-word search finds them:
   `grep -rnw B25 tests/e2e`. An allowance for a `/__dev/ref/` copy of an older commit names the ref in its reason (for example
@@ -269,6 +273,9 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
   the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
   element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
+  R7: a `setNotice` with the text and the label an entry already has changes nothing in its row. The test is in `inline-readonly.spec.js`: a `MutationObserver` on `#notice`
+  (subtree, child list, character data, attributes) is set up in the page, three keystrokes go into the filter with `pressSequentially`, and it must have recorded nothing; a new cause
+  then changes the one row's text in place (`state.inlineCauses.add(...)` and `render()` through `page.evaluate`).
 - **Icons, odd attachment shapes, unreadable actions and the submit guard (R8 to R13).** `files-inline-icon.spec.js`: an item with an `iconId` holds no
   inline icon. The first put of the page fails (an init script added after `seed()`, counting `IDBObjectStore.prototype.put` calls), then a new icon is
   chosen and saved and the page reloaded; the second test seeds an item with both fields and spies on `Storage.prototype.setItem` from the
@@ -382,7 +389,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 
 - **`renderDescription` in a vm.** `tests/helpers/untrusted-vm.js` loads classic's `js/untrusted.js` (through `classicPath`) into a vm context that has `URL` and
   nothing else: `const u = loadUntrusted(); u.renderDescription(text)`, and `u.isSafeLinkURL`, `u.escapeHTML`, `u.sniffFileType`, `u.fileKind`, `u.isSafeImageKind`,
-  `u.pillBlobType`. A reference the file would make to anything else (a DOM name, `window`) fails the test with a ReferenceError, which is what keeps it pure.
+  `u.pillBlobType`, `u.markdownListItems` (the list rule's named step: R8's tests time it on 200,000 line breaks and compare it with the older regex). A reference the file would make to anything else (a DOM name, `window`) fails the test with a ReferenceError, which is what keeps it pure.
   `tests/unit/untrusted.test.js` has the corpus tests, with a scanner that tokenizes like HTML (whitespace and `/` separate attributes, unquoted values count) and
   throws on any element or attribute outside the allowed sets, on a `<` that survives in text, and on an href that `isSafeLinkURL` refuses.
 - **The XSS corpus** is data in `tests/helpers/desc-corpus.js` (`CORPUS`), shared by the unit test, which runs it through the scanner, and by
@@ -402,7 +409,16 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   resolves on a load; one `get` per icon and per pill with an id). `putRawFile(page, record)` writes a record exactly as given (no `blob`, or a string `blob`) after
   `seed()`; `rawFiles(page)` sums up the store (`readFiles` can't read a string blob); `canStoreBlob(page)` is the WebKit probe (Playwright's WebKit on Windows can't
   store a Blob), moved here from `smoke-engines.spec.js`.
-- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. `untrusted-svg-error.spec.js` has the one allowance of this part: Chromium reports a `connect-src` violation on the blob: URL of an SVG image that fails to load (engine; classic fetches nothing).
+- **The dialog's size (R11).** `files-dialog-size.spec.js` holds the reads with `holdGets`, opens the dialog and looks at it before any picture has filled in: four cards (the icon and three
+  attachments) with their captions, the file placeholder as every picture and the attachments' crosses. After `releaseGets` and until every picture is a `blob:` URL it compares the dialog's
+  `getBoundingClientRect()` with the first frame's (top, left, width and height, within 1 px), and a `requestAnimationFrame` sampler started before the click compares every frame in between
+  (and the card count in each). A task with a record that is missing keeps its card as built (caption, placeholder, cross).
+- **Fields of the wrong type (R10).** `untrusted-odd-fields.spec.js` seeds a list with one ordinary task and tasks whose `title`, `color`, `description`, `due` and attachment names are `{"toString":0}`, a 60-element array
+  and a number, and one whose `id` is `{"toString":0}`. The values are written as JSON into `hw.tasks`.
+  Under each sort option every card must draw (the odd ones as `(Untitled)`, with the default color and attachments named `file`), Edit must open on each with empty fields and the default color, and
+  `hw.tasks` must stay byte for byte; the same list imported (with data URLs for the attachments) draws too, and IMP-1's file (a bare reference without a name next to a data-URL attachment) imported with nothing
+  planted draws both items and keeps every record. The guard has no allowance in that spec.
+- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. `untrusted-svg-error.spec.js` turns tracing off and has no allowance: see "Tracing" in the guard section.
 - **Opening a pill in a new tab** is `openInNewTab(page, target)` in `bugs-b21.spec.js` (see its header): the URL is read and a `target=_blank` link clicked in one
   task of the page, the popup is read from positive evidence (a document of the site: its `contentType` and `characterSet`; a download; nothing), and a popup that is
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
