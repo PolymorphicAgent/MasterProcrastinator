@@ -197,7 +197,7 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
 - Branches follow roadmap §2.1: one per sub-version, named `v<maj>.<min>.<sub>-<slug>` (e.g. `v1.1.0-test-harness`), in its own worktree
   under `.claude/worktrees/`. The progress file with the brief is its first commit; the parent's `--no-ff` merge is the only
   commit made directly on `main`. Each commit message ends with the agent's `Co-Authored-By` trailer.
-- **Tags** (annotated, like `v1.0`) mark only the public releases that change the hosting or the app generation:
+- **Tags** (annotated from `v1.1` on) mark only the public releases that change the hosting or the app generation:
   `v1.1` (homelab), `v1.3` (the new app) and `v2.0`. A tag is set only after the owner signs off the checkpoint, on the
   signed-off merge commit. Other checkpoints go in `docs/progress/checkpoints.md`. Commit, never push. The owner pushes.
 - Long agent runs: keep the branch's progress file updated and commit often, so an interrupted run can resume. The state of the

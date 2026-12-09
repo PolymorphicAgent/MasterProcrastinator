@@ -62,12 +62,12 @@ reported in open_issues. It is never fixed by loosening a test, raising a timeou
 load-class messages are ERR_BLOB_OUT_OF_MEMORY, NotReadableError, "UNKNOWN: unknown error, open ...trace", "Close
 context", and 60 s timeouts. A failure that reproduces alone is a real failure.
 TESTS MUST BE ABLE TO FAIL: for every test you write or strengthen, show once, with a temporary mutation that is never
-committed, that it fails when the behaviour it checks is broken. Prefer a scratch copy of the worktree under {SCRATCH}
-(make it with `git -C "{WORKTREE}" archive HEAD | tar -x -C "{SCRATCH}/copy"`, then copy in the changed files; never `cp -r` the
-worktree, because the scratch folder is inside it; node_modules linked, and the link removed with a plain delete of the link,
-never a recursive delete through it). If a
-mutation must be made in the worktree, restore the file byte for byte (check with `cmp` against `git show HEAD:<path>`)
-and say so in the commit message.
+committed, that it fails when the behaviour it checks is broken. Prefer a scratch copy of the worktree under {SCRATCH}:
+make it with `mkdir -p "{SCRATCH}/copy" && git -C "{WORKTREE}" archive HEAD | tar -x -C "{SCRATCH}/copy"`, then copy in
+the changed files (never `cp -r` the worktree: the scratch folder is inside it), link node_modules, and remove the link
+afterwards with a plain delete of the link, never a recursive delete through it. If a mutation must be made in the
+worktree, restore the file byte for byte (check with `cmp` against `git show HEAD:<path>`, or against a copy taken before
+the mutation when the file has uncommitted changes) and say so in the commit message.
 BUG TESTS: a known bug is a `test.fail()` named with its B-id. When you fix one, remove `.fail` in the fix commit, and
 in the same commit delete every guard allowance that cites only that bug (and narrow any that also cites another open
 bug). A `test.fail()` of a bug you don't fix stays. A pin that the brief changes on purpose gets a "Changes on purpose in

@@ -10,7 +10,7 @@ machine can do it the same way. The process itself is roadmap §2; this page is 
 
 ## Roles and models
 
-The owner's policy, in the owner's words (December 2026 kickoff, `docs/decisions.md`, Standing instructions): "reserve
+The owner's policy, in the owner's words (2026-12-04 kickoff, `docs/decisions.md`, Standing instructions): "reserve
 Opus models for high-stakes review and planning, capped at high effort. You, the parent, should do most of the
 planning." / "reserve Sonnet models for brunt implementation, documentation, etc." / "reserve Haiku models for menial,
 simple tasks."

@@ -74,7 +74,7 @@ The owner's instructions that hold until the owner changes them, in the owner's 
 them in every session, including a new one on a new machine. A line labelled **parent's convention** is the parent's own
 rule, set to carry out these instructions; the owner may overrule it.
 
-### Models and effort (December 2026 kickoff)
+### Models and effort (2026-12-04 kickoff)
 
 - "reserve Opus models for high-stakes review and planning, capped at high effort. You, the parent, should do most of the planning."
 - "reserve Sonnet models for brunt implementation, documentation, etc."
@@ -82,22 +82,22 @@ rule, set to carry out these instructions; the owner may overrule it.
 
 The roles in roadmap §2.2 follow from these; `docs/agents/README.md` has the working shapes.
 
-### Git (December 2026 kickoff)
+### Git (2026-12-04 kickoff)
 
 - "leverage git to orchestrate agent work. create branches in this repo, and only merge a fully reviewed and tested branch to main. Tag major commits only."
 - "commit only, don't push." The owner pushes.
 
-### Interrupted runs (December 2026 kickoff)
+### Interrupted runs (2026-12-04 kickoff)
 
-- "Usage limits like to hit in the middle of agent workflows; instruct agents to frequently take note of their progress".
-  The rest of that sentence is not on record. **Paraphrase:** so an interrupted run can resume. Hence the progress files,
+- "Usage limits like to hit in the middle of agent workflows; instruct agents to frequently take note of their progress
+  so that if they get killed, a new round can continue with as little wasted time as possible." Hence the progress files,
   `docs/progress/state.md` and the resume procedure (roadmap §2.5).
 
-### Feel (December 2026 kickoff)
+### Feel (2026-12-04 kickoff)
 
 - "when refactoring the UI, try to preserve the original *feel*. it's nostalgic."
 
-### Bugs and improvements (December 2026 kickoff)
+### Bugs and improvements (2026-12-04 kickoff)
 
 - "If you find any additional bugs while reviewing, please bring them to my attention and plan to fix them."
 - "If you see any improvements and/or new features (without going overboard), please also bring those to my attention. I'll approve/deny."

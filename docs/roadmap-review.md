@@ -1227,7 +1227,7 @@ section, a "fresh clone" review dimension). It touches no file that `v1.1.3-file
 edits at the same lines (`git merge-tree` is clean against both).
 
 The audit that led to it: workflow run `wf_39089bbe-73a` (a read-only audit of what a fresh clone lacks: memory notes, scratch
-folders, machine paths, an untested Linux path, unwritten setup steps). Its items FC-01 to FC-18 were decided by the parent
+folders, machine paths, an untested Linux path, unwritten setup steps). Its items FC-01 to FC-19 were decided by the parent
 (D1 to D14) and built by a Sonnet implementer.
 
 The review was two independent reviews of the branch (19 findings, CS-01 to CS-19, and 17, HO-1 to HO-17; the
@@ -1271,3 +1271,20 @@ A second review of the fixed branch (4 findings, RC-01 to RC-04: **1 major, 3 mi
   `checkpoints.md`, `progress/README.md` and `state.md` after HO-11 changed only §2.8, so all four places now say that the
   parent commits each owner event at once, and §2.8 names the `docs/owner-events` branch for the case where no branch is
   open or a workflow is writing the worktree (RC-03).
+
+After the second review's recheck (4 findings, RR-01 to RR-04: **1 major, 2 minors, 1 nit**), the parent applied them
+itself, together with the first recheck's four nits that the loops had left (RC-05 to RC-08):
+- **Major (RR-01):** the `docs/owner-events` fallback said nothing about which file takes the event, and a branch's progress
+  file there would conflict when the branch merges. Fixed: a `docs/owner-events-<yyyy-mm-dd>` branch writes the event only in
+  `checkpoints.md`, and a Log line on the branch points to it once its workflow has stopped (§2.8, `progress/README.md`,
+  `checkpoints.md`, `state.md`).
+- **Minors:** the Windows clone is made by `git.exe init` (a folder that WSL creates under `/mnt/c` is case-sensitive, so a
+  clone made by WSL's git would not test case folding), checked with `fsutil.exe`, fetched with `--tags` (for `cp1` and
+  `cp2b`), checked out by the candidate's full hash, with a one-command `safe.directory` for dubious ownership (RR-02); and
+  `npm.cmd` instead of `npm` under Windows PowerShell's default execution policy (RR-03).
+- **Nits:** ragged lines (RR-04), the audit's range FC-01 to FC-19 (RC-05), `<dir>` for the worktree folder in §2.5 (RC-06),
+  `mkdir -p` before `tar -x -C` and a pre-mutation copy for uncommitted files (RC-07), and what to do when the look check's
+  same-tree run differs on the new OS (RC-08).
+- **HO-17 resolved:** CLAUDE.md's tag line now says "annotated from `v1.1` on", instead of citing the lightweight `v1.0` as
+  an annotated tag. The "Interrupted runs" quote in `decisions.md` is now the owner's full sentence from the kickoff message
+  of 2026-12-04, instead of a paraphrase of its second half.

@@ -30,8 +30,7 @@ Matches the last item of CP-1 in roadmap §8; the parent does it, the owner push
    `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if still needed.
 2. **The final `state.md`** is written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips, the old
    machine's last `npm test` counts and wall time at its worker count, the skipped tests by suite with the reason for each,
-   and what is still pending (the Oracle host's
-   retirement, any CP-1 follow-up).
+   and what is still pending (the Oracle host's retirement, any CP-1 follow-up).
 3. **The owner pushes** (the parent never does), in a separate hand-off message that the parent sends once step 2's merge is
    on `main`: `git push origin main`, `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then
    `git push origin <branch>` for every branch that `git branch --no-merged main` lists (`v*`, `chore/*`, `docs/*`; a stack's
@@ -99,10 +98,10 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
 5. **Size the workers** (section 4).
 6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set, before any new work. Compare the counts with
    `docs/progress/state.md`'s machine profiles (the old machine's CP-1 row): each suite's total (passed plus skipped plus
-   failed) must match. Expected here: every test that the old machine's CP-1 row lists as skipped
-   for being POSIX-only passes here, so those suites have that many more passes and that many fewer skips (4 in the server
-   suite as of v1.1.5: 2 POSIX signals, 2 file symlinks; v1.1.6 may add more, and the final `state.md` lists them). Every
-   other count is the same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
+   failed) must match. Expected here: every test that the old machine's CP-1 row lists as skipped for being POSIX-only
+   passes here, so those suites have that many more passes and that many fewer skips (4 in the server suite as of v1.1.5:
+   2 POSIX signals, 2 file symlinks; v1.1.6 may add more, and the final `state.md` lists them). Every other count is the
+   same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
    A failure that exists only here is **never skipped to get green**: it gets a `chore/first-run-wsl` branch, a fix reviewed
    like any change, and the owner is told in one line. Record the new machine's profile (CPUs, RAM, workers, counts, wall
    time) in `state.md`'s empty row on a `chore/*` branch.
@@ -186,7 +185,9 @@ something binds `0.0.0.0` and must be reported.
   first-run branch's to explain, not to hide.
 - **The look check** (`tools/look.mjs`) was calibrated on Windows (its noise floor of 64 pixels). Before the first Finalize
   here, run `node tools/look.mjs --base . --head .` from the main checkout once: it must report 0 differences, and any
-  "withinNoise" entries must stay at or under `--noise`. Record the largest count in `state.md`.
+  "withinNoise" entries must stay at or under `--noise`. Record the largest count in `state.md`. If it reports a
+  difference, do not raise `--noise` or edit the tool on the spot: open the `-diff.png` images, say what differs, and fix
+  the tool on a `chore/*` branch, reviewed like any change, before a Finalize relies on it.
 - **Shells:** in WSL the login shell (bash) is the shell `npm test` must pass in. On the Windows side of the same machine it
   must also pass (below).
 - **A Linux container check** (`tools/check-container.mjs`, from v1.1.6) runs on the homelab host, not here.
@@ -200,22 +201,31 @@ still stop a deploy.
 
 - **Who does what.** The owner installs Git for Windows and Node 24 for Windows once (installers need administrator rights).
   The parent asks once, with source and size, for that clone's `npm ci` (a few MB, about 19 MB on disk) and
-  `npx playwright install chromium firefox webkit` (about 1.25 GB on disk), and runs them. The clone is outside WSL, at a
-  short path outside OneDrive and Dropbox (for example `C:\src\master-procrastinator`), with `git config core.longpaths true`.
-- **Making the clone, the first time (no network):** from WSL,
-  `git clone ~/src/master-procrastinator /mnt/c/src/master-procrastinator` (the owner's clone is the source, so no push is
-  needed).
-- **Getting the commit:** from WSL,
-  `git -C /mnt/c/src/master-procrastinator fetch ~/src/master-procrastinator <branch>`, then
-  `git.exe -C 'C:\src\master-procrastinator' checkout --detach FETCH_HEAD` (single quotes: bash would eat the backslashes).
-  If git reports "dubious ownership", run the fetch with `git.exe` from the Windows side, with the UNC path of the WSL clone
-  (`\\wsl.localhost\<distro>\home\<you>\src\master-procrastinator`).
+  `npx playwright install chromium firefox webkit` (about 1.25 GB on disk), and runs them from WSL:
+  `powershell.exe -NoProfile -Command 'Set-Location C:\src\master-procrastinator; npm.cmd ci'`, then the same with
+  `npx.cmd playwright install chromium firefox webkit`. The clone is outside WSL, at a short path outside OneDrive and
+  Dropbox (for example `C:\src\master-procrastinator`).
+- **Making the clone, the first time (no network, no push):** create it from the Windows side, so that its folders are
+  ordinary case-insensitive Windows folders. A folder that WSL creates under `/mnt/c` is case-sensitive by default (the
+  drvfs option `case=dir`), and the folders made inside it inherit that, so a clone made by WSL's git would not test case
+  folding. From WSL: `git.exe init 'C:\src\master-procrastinator'`, then
+  `git.exe -C 'C:\src\master-procrastinator' config core.longpaths true`, then check with
+  `fsutil.exe file queryCaseSensitiveInfo 'C:\src\master-procrastinator'`, which must say that it is disabled. Use single
+  quotes everywhere: bash would eat the backslashes.
+- **Getting the commit:** from WSL, `git -C /mnt/c/src/master-procrastinator fetch --tags ~/src/master-procrastinator <branch>`
+  (the owner's WSL clone is the source; `--tags`, because `/__dev/ref/cp1/` and `cp2b/` need `v1.1` and `v1.3`), then
+  `git.exe -C 'C:\src\master-procrastinator' checkout --detach <commit>`, with `<commit>` the candidate's full hash
+  (`git rev-parse <branch>` in the WSL clone), and check that `git.exe -C 'C:\src\master-procrastinator' rev-parse HEAD`
+  prints it. If either git reports "dubious ownership", repeat that one command with
+  `-c safe.directory='<the path git prints>'` right after `git` or `git.exe`. Never change the global git config.
 - **Running it from the WSL session:**
-  `powershell.exe -NoProfile -Command 'Set-Location C:\src\master-procrastinator; $env:MP_WORKERS=<n>; npm test'`, as a
-  background task of the session's tool. Use single quotes, so bash passes `$env:` to PowerShell unchanged. A variable set in
-  bash reaches a Windows process only through `WSLENV`, so set it inside the command as shown; otherwise the Windows run falls
-  back to half the cores. If interop is off, the owner runs the same command in a Windows terminal (Git Bash or PowerShell)
-  and pastes the last lines.
+  `powershell.exe -NoProfile -Command 'Set-Location C:\src\master-procrastinator; $env:MP_WORKERS=<n>; npm.cmd test'`, as
+  a background task of the session's tool. Use single quotes, so bash passes `$env:` to PowerShell unchanged. Use
+  `npm.cmd`, not `npm`: under Windows PowerShell's default execution policy (Restricted on Windows 11) `npm` resolves to
+  `npm.ps1` and is refused, while `npm.cmd` runs the same scripts in `cmd.exe`; never change the policy for the owner. A
+  variable set in bash reaches a Windows process only through `WSLENV`, so set it inside the command as shown; otherwise
+  the Windows run falls back to half the cores. If interop is off, the owner runs the same command in a Windows terminal
+  (Git Bash or PowerShell) and pastes the last lines.
 - A failure that exists only on Windows gets a branch like any other. Record the commit, counts and wall time in
   `docs/progress/checkpoints.md`.
 
@@ -233,4 +243,6 @@ and Dropbox (under about 60 characters), `git config core.longpaths true`; Node 
 `npx playwright install chromium firefox webkit` (no `install-deps`); the resource check in PowerShell
 (`[Environment]::ProcessorCount`, `Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize, FreePhysicalMemory`,
 `Get-PSDrive`); `$env:MP_WORKERS=4; npm test`; and `npm test` must pass in **both Git Bash and PowerShell** (as it did on the old
-machine). Everything else (the first message, the downloads, the baseline, worktrees, ports) is the same.
+machine). In PowerShell, if `npm` is refused because running scripts is disabled, use `npm.cmd` (never change the
+execution policy for the owner). Everything else (the first message, the downloads, the baseline, worktrees, ports) is the
+same.

@@ -183,8 +183,8 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 
      Check each branch tip against the table in `state.md`: a tip that is behind the table means the owner's push is
      incomplete (ask), and one that is ahead means work happened after `state.md` was written (read its Log).
-     Recreate each worktree with `git worktree add .claude/worktrees/<branch> <branch>` (the folder is the branch name
-     with `/` replaced by `-`) and `npm ci --offline` (`docs/agents/new-machine.md`).
+     Recreate each worktree with `git worktree add .claude/worktrees/<dir> <branch>` (`<dir>` is the branch name with
+     `/` replaced by `-`) and `npm ci --offline` (`docs/agents/new-machine.md`, section 5).
   3. For each unmerged branch, read its progress file and `.findings.md`, and run `git log --oneline <base>..<branch>`
      with the base the progress file records (`main` once the base has merged).
   4. Continue at the step the Log names. A workflow run can be resumed (by run ID) only from the session that started
@@ -298,9 +298,12 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
   The parent commits each owner event at once: a Log line in the progress file of the open branch it concerns (a
   docs-only commit, allowed at any time, so a usage limit cannot lose it) and, for a checkpoint event, the checkpoint log in
   the same commit. It reaches `main` with that branch's merge. If no branch is open, or a workflow is writing that
-  branch's worktree at the moment, commit it on a `docs/owner-events` branch instead and merge that branch `--no-ff` before
-  the next Finalize. `docs/progress/state.md` takes it at the next Finalize (only a Finalize commit or a `chore/*` or
-  `docs/*` branch edits that file). A memory note, if the session keeps one, is only a cache.
+  branch's worktree at the moment, commit the event on a new `docs/owner-events-<yyyy-mm-dd>` branch from `main` instead,
+  and write it **only in `docs/progress/checkpoints.md`** (its CP row, or the "Before CP-N" heading below the table), never
+  in a branch's progress file: that file may not exist on `main` yet, and its Log belongs to the branch. Merge that branch
+  `--no-ff` before the next Finalize; once the workflow has stopped, add a Log line on the branch that points to the entry.
+  `docs/progress/state.md` takes the event at the next Finalize (only a Finalize commit or a `chore/*` or `docs/*` branch
+  edits that file). A memory note, if the session keeps one, is only a cache.
   Owner events outside a checkpoint (the drain, the SRI pin, the hand-off answers) go under a "Before CP-N" heading
   below the table.
 
