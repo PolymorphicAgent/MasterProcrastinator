@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The look check: the same scenes of two trees of this repository, screenshotted and compared pixel for pixel.
 //
-//   node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N]
+//   node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N] [--noise N]
 //
 // WHEN THE PARENT RUNS IT. In Finalize (roadmap section 2.4, step 5.2) of every version that can change what the page looks
 // like or how it is laid out (roadmap DoD 5): --base is main's checkout (or the worktree that has main checked out) and
@@ -22,7 +22,11 @@
 //                       (the base has no notice). It needs a head with js/store.js (v1.1.2 or later).
 // OUTPUT. <out> (default <head>/test-results/look/, which is git-ignored) gets the PNGs, summary.json, and each server's log.
 // EXIT. 0: no difference outside the mask and no new page error; 1: a difference (a pixel whose largest channel differs
-// by more than --tolerance, default 0, or a different size) or a page error only the head has; 2: the tool could not run.
+// by more than --tolerance, default 0, in more than --noise pixels of a scene, default 64, or a different size) or a page
+// error only the head has; 2: the tool could not run. The noise floor exists because Chromium's software raster leaves a
+// few stray pixels at the blurred shadow edge above the New task dialog even when both trees are the same checkout (8 to
+// 28 pixels, never more, in the run that set the default); a scene that differs by no more than --noise is listed in the
+// summary as "withinNoise" with its bounding box, and --noise 0 turns the floor off.
 // Every server it started is stopped by its PID before it exits, whatever happens.
 
 import { spawn } from 'node:child_process';
@@ -32,10 +36,10 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-const USAGE = 'usage: node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N]';
+const USAGE = 'usage: node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N] [--noise N]';
 
 export function parseArgs(argv) {
-  const opts = { base: null, head: null, out: null, scenario: 'compare', tolerance: 0, help: false };
+  const opts = { base: null, head: null, out: null, scenario: 'compare', tolerance: 0, noise: 64, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -50,12 +54,14 @@ export function parseArgs(argv) {
     else if (flag === '--out') opts.out = value();
     else if (flag === '--scenario') opts.scenario = value();
     else if (flag === '--tolerance') opts.tolerance = Number(value());
+    else if (flag === '--noise') opts.noise = Number(value());
     else if (flag === '--help' || flag === '-h') opts.help = true;
     else throw new Error(`unknown argument ${JSON.stringify(arg)}`);
   }
   if (opts.help) return opts;
   if (!opts.base || !opts.head) throw new Error('--base and --head are required');
   if (!Number.isFinite(opts.tolerance) || opts.tolerance < 0) throw new Error('--tolerance must be a number of at least 0');
+  if (!Number.isFinite(opts.noise) || opts.noise < 0) throw new Error('--noise must be a number of at least 0');
   const scenarios = opts.scenario.split(',').map((s) => s.trim()).filter(Boolean);
   for (const s of scenarios) if (!['compare', 'notices'].includes(s)) throw new Error(`unknown scenario ${JSON.stringify(s)}`);
   if (!scenarios.length) throw new Error('--scenario is empty');
@@ -152,6 +158,11 @@ function loadTasks(headDir) {
   });
 }
 
+// Headless Chromium's software-GL performance warning: it appears now and then, in either tree, and says nothing about the page
+// (the console guard of the test suite allows it everywhere for the same reason).
+const KNOWN_NOISE = /GL Driver Message|GPU stall due to ReadPixels/;
+const keepMessage = (m) => (m.type() === 'error' || m.type() === 'warning') && !KNOWN_NOISE.test(m.text());
+
 const VIEWPORTS = [
   { name: '1440', opts: { viewport: { width: 1440, height: 900 } }, dialogs: true },
   { name: '1024', opts: { viewport: { width: 1024, height: 768 } }, dialogs: true },
@@ -180,7 +191,7 @@ async function shoot(browser, server, vp, theme, tasks, outDir, label) {
   const ctx = await browser.newContext({ ...vp.opts });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`); });
+  page.on('console', (m) => { if (keepMessage(m)) errors.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   await seedPage(page, `http://127.0.0.1:${server.port}`, tasks, theme);
   const opts = { animations: 'disabled', caret: 'hide', mask: [page.locator('.typing-title')] };
@@ -261,7 +272,7 @@ async function noticeScenario(browser, server, tasks, outDir) {
         if (n.init) await ctx.addInitScript(n.init);
         const page = await ctx.newPage();
         const errors = [];
-        page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`); });
+        page.on('console', (m) => { if (keepMessage(m)) errors.push(`${m.type()}: ${m.text()}`); });
         page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
         await seedPage(page, `http://127.0.0.1:${server.port}`, tasks, theme, n.seed);
         const info = await page.evaluate(() => {
@@ -306,7 +317,7 @@ async function main() {
 
   let browser;
   let exit = 0;
-  const summary = { base, head, out: outDir, scenarios: opts.scenarios, tolerance: opts.tolerance, compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
+  const summary = { base, head, out: outDir, scenarios: opts.scenarios, tolerance: opts.tolerance, noise: opts.noise, withinNoise: [], compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
   try {
     const sBase = await startServer(base, 'base', outDir);
     const sHead = await startServer(head, 'head', outDir);
@@ -324,8 +335,10 @@ async function main() {
             const c = await compare(browser, A.shots[k], B.shots[k], opts.tolerance);
             fs.writeFileSync(path.join(outDir, `${vp.name}-${theme}-${k}-diff.png`), Buffer.from(c.diff, 'base64'));
             const sizeDiffers = c.base[0] !== c.head[0] || c.base[1] !== c.head[1];
-            row.scenes[k] = { base: c.base, head: c.head, differing: c.differing, sizeDiffers, bbox: c.bbox };
-            if (c.differing || sizeDiffers) summary.differences++;
+            const withinNoise = c.differing > 0 && c.differing <= opts.noise && !sizeDiffers;
+            row.scenes[k] = { base: c.base, head: c.head, differing: c.differing, sizeDiffers, bbox: c.bbox, withinNoise };
+            if (withinNoise) summary.withinNoise.push({ viewport: vp.name, theme, scene: k, differing: c.differing, bbox: c.bbox });
+            else if (c.differing || sizeDiffers) summary.differences++;
           }
           const fresh = B.errors.filter((e) => !A.errors.includes(e));
           for (const e of fresh) summary.newErrors.push({ viewport: vp.name, theme, error: e });
@@ -351,7 +364,7 @@ async function main() {
     summary.allServersExited = started.every((s) => s.child.exitCode !== null || s.child.signalCode !== null);
     summary.exit = exit;
     fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 1));
-    console.log(`look: ${summary.differences} differences, ${summary.newErrors.length} new page errors, exit ${exit}; summary in ${path.join(outDir, 'summary.json')}`);
+    console.log(`look: ${summary.differences} differences (${summary.withinNoise.length} more within the noise floor of ${opts.noise} pixels), ${summary.newErrors.length} new page errors, exit ${exit}; summary in ${path.join(outDir, 'summary.json')}`);
   }
   return exit;
 }
