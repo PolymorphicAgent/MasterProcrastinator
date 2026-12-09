@@ -18,14 +18,7 @@ How to write a spec against classic without reading the helpers' code. The rules
   port.
 - **Several runs at once** (several worktrees, or several spec authors): give each its own `--output=<dir>`. The reporter
   is `list`, so no HTML report gets overwritten.
-- **Load.** At most half the CPU cores are used as workers (`WORKERS` in `playwright.config.js`). Don't add `--workers`. That number was
-  chosen on the owner's laptop and is not a property of the suite: on a machine with more cores and more memory a run is much faster with
-  more workers, and on a smaller one half the cores can still be too many (a two-page spec with software WebGL is the heaviest). **A chat
-  that starts on a different machine tests what is available first** (`node -e "const os=require('node:os');console.log(os.availableParallelism(), os.totalmem()/1e9)"`
-  and the free memory of the OS) and sizes the workers to it, then confirms with one full run that no test fails only under that load
-  (a test that passes alone and fails only when the machine is busy is load-related: log it, never loosen it). The worker count is meant to be
-  configurable (an environment variable that overrides the default, with the default staying half the cores). `playwright.config.js` belongs
-  to v1.1.5 until it merges; the request to add the override is in `docs/progress/v1.1.3.md`, "Open questions / decisions".
+- **Load.** At most half the CPU cores are used as workers. Don't add `--workers`.
 - A global setup checks the `X-MP-Root` header of the server against this worktree and stops the run with a clear message
   when another tree answers.
 
@@ -405,13 +398,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 
 ## A fresh clone, and a machine change
 
-Everything a new chat needs is in the repository: `CLAUDE.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/progress/` (the Log of each version is the
-record of what was done and what is next) and `docs/progress/checkpoints.md`. What is **not** in a clone: `node_modules/` (`npm ci` with network, once,
-by the owner or the first chat; an agent run never installs anything), the Playwright browsers (`npx playwright install chromium firefox webkit`, the
-same), the agent memory and scratchpads of the old machine (their content is in the progress files, so read those first), and `.claude/worktrees/` (a
-worktree is made again with `git worktree add`, one per sub-version, roadmap 2.1). Branches that were not pushed are not in a clone: push them first.
-The `/__dev/ref/` copies (`live1.0`, `cp1`, `cp2b`) are made from old commits of the repository's own history, so a shallow clone breaks the tests that use
-them: clone the whole history. Then `npm test`, and size the workers (see "Load" above).
+See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do.
 
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
