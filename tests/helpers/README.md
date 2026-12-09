@@ -397,6 +397,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   resolves on a load; one `get` per icon and per pill with an id). `putRawFile(page, record)` writes a record exactly as given (no `blob`, or a string `blob`) after
   `seed()`; `rawFiles(page)` sums up the store (`readFiles` can't read a string blob); `canStoreBlob(page)` is the WebKit probe (Playwright's WebKit on Windows can't
   store a Blob), moved here from `smoke-engines.spec.js`.
+- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. `untrusted-svg-error.spec.js` has the one allowance of this part: Chromium reports a `connect-src` violation on the blob: URL of an SVG image that fails to load (engine; classic fetches nothing).
 - **Opening a pill in a new tab** is `openInNewTab(page, target)` in `bugs-b21.spec.js` (see its header): the URL is read and a `target=_blank` link clicked in one
   task of the page, the popup is read from positive evidence (a document of the site: its `contentType` and `characterSet`; a download; nothing), and a popup that is
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run

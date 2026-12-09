@@ -234,7 +234,8 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   reduced with an `untestable` annotation; either way it is listed under "Untestable here" in the progress file.
 - **The CSP is on in every test.** The e2e server is `mp-server --dev`, which sends classic's CSP (see Running it), so a
   violation is a failing test. The few allowances (the hostile theme value in
-  `look-custom-themes`, and three.js's own error in the one `bugs-b05` test where the renderer fails on purpose) say why in their spec; none loosens the policy.
+  `look-custom-themes`, three.js's own error in the one `bugs-b05` test where the renderer fails on purpose, and Chromium's own
+  `connect-src` report for an SVG image that fails to load, in `untrusted-svg-error`) say why in their spec; none loosens the policy.
 - **The characterization suite** (`tests/e2e/classic/`) pins what classic does today: `tasks-*` (list, order, persistence,
   unknown fields), `files-*` (icons, attachments, export and import, historical shapes, hostile input), `look-*` (themes,
   particles, About, the toggle). Behaviour that is a bug in roadmap §10 is a `test.fail()` whose title starts with its
