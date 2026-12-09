@@ -54,3 +54,33 @@ export async function recordDeletes(page) {
   });
   return () => page.evaluate(() => window.__deleteCalls.slice());
 }
+
+/**
+ * Do one side effect in the page, once, right after the first real delete of the processor's run has resolved: the run is then
+ * between two entries (v1.1.3, R17). The effect is plain data (the page's CSP forbids building code from a string):
+ *   { reference: id }   another tab's sealed commit makes the first task reference this file id
+ *   { append: entry }   another tab appends this entry to mp.pendingDeletes
+ * The wrapper keeps `deleteFileById`'s own behaviour. Install it after the page has loaded and before the run starts.
+ */
+export async function afterFirstDelete(page, effect) {
+  await page.evaluate((effect) => {
+    const original = window.deleteFileById;
+    let calls = 0;
+    window.deleteFileById = async function () {
+      const result = await original.apply(this, arguments);
+      if (++calls === 1) {
+        if (effect.reference) {
+          const list = JSON.parse(localStorage.getItem('hw.tasks'));
+          list[0].attachments = [{ id: effect.reference, name: effect.reference + '.txt', type: 'text/plain' }];
+          storeWriteTasks(JSON.stringify(list)); // as a 1.1 commit writes: the seal, then the list
+        }
+        if (effect.append) {
+          const queue = JSON.parse(localStorage.getItem('mp.pendingDeletes'));
+          queue.push(effect.append);
+          localStorage.setItem('mp.pendingDeletes', JSON.stringify(queue));
+        }
+      }
+      return result;
+    };
+  }, effect);
+}

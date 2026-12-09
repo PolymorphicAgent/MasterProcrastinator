@@ -14,7 +14,7 @@ import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { answerDialogs } from './tasks-support.js';
-import { DAY, fileIds, PROTECTED_KEY, pastTheDay, processNow, queueOf, queueRaw, queuedIds, QUEUE_KEY, recordDeletes, writeQueue } from './queue-support.js';
+import { afterFirstDelete, DAY, fileIds, PROTECTED_KEY, pastTheDay, processNow, queueOf, queueRaw, queuedIds, QUEUE_KEY, recordDeletes, writeQueue } from './queue-support.js';
 import {
   PNG_1X1, answerQuestion, cardOf, expectQuestion, openClassic, openLive1, plainOriginPage, seedSealed, storedRaw, storedTasks, tap, task, waitForLoaded, writeKey,
 } from './store-support.js';
@@ -272,6 +272,12 @@ test.describe('the processor\'s rules', () => {
     expect(await fileIds(page)).toEqual(['f_q1']);
     expect(await queueRaw(page)).toBe(queue);
     await answerQuestion(page, false); // Keep the other tab's list
+    // Changes on purpose in v1.1.3 (R6): the third tab's load wrote hw.tasksSealBroken, so the run keeps waiting for 24 hours after the
+    // answer too; it used to delete at once. The marker made 25 hours old lets the next run delete.
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_q1']);
+    expect(await queueRaw(page)).toBe(queue);
+    await writeKey(page, 'hw.tasksSealBroken', String(Date.now() - 25 * 3600_000));
     await expect.poll(async () => { await processNow(page); return fileIds(page); }).toEqual([]);
   });
 
@@ -299,6 +305,80 @@ test.describe('the processor\'s rules', () => {
     expect(await calls()).toEqual([{ id: 'f_hang1', abortOnDeadline: true }]); // the second entry was not tried
     expect(await queueOf(page)).toEqual(queue); // nothing was removed: both entries are kept for the next run
     expect(warnings.some((w) => w.includes('f_hang1') && w.includes('stays queued'))).toBe(true);
+  });
+
+  // v1.1.3, R6: after a broken seal (a classic 1.0 tab's write: a 1.1 load wrote hw.tasksSealBroken and resealed) another 1.1 tab may
+  // still put back a list that references a file which the 1.0 list dropped, so the processor deletes nothing for 24 hours.
+  for (const [name, age, stops] of [
+    ['is 1 hour old', 3600_000, true],
+    ['is 25 hours old', 25 * 3600_000, false],
+    ['is 1 hour ahead of now (a clock set back)', -3600_000, true],
+    ['is 3 days ahead of now (not within 24 hours)', -3 * 24 * 3600_000, false],
+    ['is not a number', 'x', false],
+  ]) {
+    test(`hw.tasksSealBroken that ${name}: a due entry ${stops ? 'is kept, nothing is deleted and nothing is written' : 'is deleted as usual'}`, async ({ page }) => {
+      await boot(page, [task('t_mk1', 'Alpha')], { files: [rec('f_mk1')] });
+      await writeKey(page, 'hw.tasksSealBroken', typeof age === 'string' ? age : String(Date.now() - age));
+      const calls = await recordDeletes(page);
+      const queue = JSON.stringify([pastEntry('f_mk1')]);
+      await writeQueue(page, queue);
+      await processNow(page);
+      if (stops) {
+        expect(await fileIds(page)).toEqual(['f_mk1']);
+        expect(await calls()).toEqual([]);
+        expect(await queueRaw(page)).toBe(queue); // byte for byte
+      } else {
+        expect(await fileIds(page)).toEqual([]);
+        expect(await queueOf(page)).toEqual([]);
+      }
+    });
+  }
+
+  // v1.1.3, R17 (QUE-1): the run reads hw.tasks and the queue again between two entries. Another tab's write lands after the first
+  // delete has resolved (afterFirstDelete); the file ids have no second underscore (f_mida), so they are file ids.
+  test('between two entries the run sees a commit of another tab: a file that the stored list now references is not deleted', async ({ page }) => {
+    await boot(page, [task('t_m1', 'Alpha')], { files: [rec('f_mida'), rec('f_midb')] });
+    await afterFirstDelete(page, { reference: 'f_midb' });
+    await writeQueue(page, [pastEntry('f_mida'), pastEntry('f_midb')]);
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_midb']); // the first was deleted; the second is used now
+    expect(await queueOf(page)).toEqual([]); // both entries were processed (the second needed no delete)
+  });
+
+  test('between two entries the run sees an entry another tab appended: even one for an id it processed stays in the queue', async ({ page }) => {
+    await boot(page, [task('t_m1', 'Alpha')], { files: [rec('f_mida'), rec('f_midb')] });
+    const appended = { id: 'f_mida', notBefore: Date.now() + DAY };
+    await afterFirstDelete(page, { append: appended });
+    await writeQueue(page, [pastEntry('f_mida')]);
+    await processNow(page);
+    expect(await queueOf(page)).toEqual([appended]); // the run removes what it processed, matched against a fresh read, never the rest
+  });
+
+  test('between two entries a later entry for the second id appended by another tab defers that delete', async ({ page }) => {
+    await boot(page, [task('t_m1', 'Alpha')], { files: [rec('f_mida'), rec('f_midb')] });
+    const appended = { id: 'f_midb', notBefore: Date.now() + DAY };
+    await afterFirstDelete(page, { append: appended });
+    await writeQueue(page, [pastEntry('f_mida'), pastEntry('f_midb')]);
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_midb']); // the later entry says it was released again: its day starts then
+    expect(await queueOf(page)).toEqual([appended]);
+  });
+
+  // v1.1.3, R19 (QUE-3): a missing seal is accepted only for the list this tab holds
+  test('a stored list with no seal that this tab does not hold stops the run, in a tab that has not heard of the write', async ({ page, context }) => {
+    await seedSealed(page, [task('t_sl1', 'Alpha')], { files: [rec('f_sl1')] }); // `page` only seeds; the tab under test is stale on purpose
+    const a = await openClassic(context, { stale: true });
+    const other = await plainOriginPage(context);
+    const written = JSON.stringify([task('t_sl1', 'Alpha'), task('t_sl1b', 'Written by another tab')]); // not a reference to f_sl1
+    await other.evaluate((v) => { localStorage.setItem('hw.tasks', v); localStorage.removeItem('hw.tasksSeal'); }, written);
+    await a.waitForFunction((v) => localStorage.getItem('hw.tasks') === v && localStorage.getItem('hw.tasksSeal') === null, written);
+    const queue = JSON.stringify([pastEntry('f_sl1')]);
+    await writeQueue(a, queue);
+    await processNow(a);
+    expect(await fileIds(a)).toEqual(['f_sl1']); // not the list this tab holds: nothing is deleted
+    expect(await queueRaw(a)).toBe(queue);
+    expect(await storedRaw(a)).toBe(written);
+    expect(await a.evaluate(() => localStorage.getItem('hw.tasksSeal'))).toBeNull(); // still no seal: the run wrote nothing
   });
 });
 
@@ -408,6 +488,58 @@ test.describe('only a written commit queues', () => {
     await expect.poll(() => dialogs.map((d) => d.message)).toEqual(['Delete this task?', "Couldn't save: browser storage is full. Export your tasks now."]);
     expect(await queueRaw(page)).toBeNull(); // the write failed: the file is still referenced by the list that is stored
     expect(await fileIds(page)).toEqual(['f_fw1a']);
+  });
+});
+
+test.describe('a Save whose own hw.tasks write fails (R18, R19)', () => {
+  const STORAGE_FULL = "Couldn't save: browser storage is full. Export your tasks now.";
+  const failTasksWrites = (page) => page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'hw.tasks') throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+
+  test('the new records are queued, 24 hours ahead: the change stays on screen, and nothing would reference them once it is dropped', async ({ page }) => {
+    await boot(page, [task('t_s1', 'Alpha')]);
+    const dialogs = answerDialogs(page, true);
+    await failTasksWrites(page);
+    await tap(page.locator('#newItemBtn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await page.fill('#titleInput', 'Saved');
+    await page.setInputFiles('#filesInput', { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('new file') });
+    await tap(page.locator('#saveItemBtn'));
+    await expect.poll(() => dialogs.map((d) => d.message)).toEqual([STORAGE_FULL]); // one alert
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    await expect(cardOf(page, 'Saved')).toBeVisible(); // the change stays on screen
+    expect((await storedTasks(page)).map((t) => t.title)).toEqual(['Alpha']); // and is not stored
+    const ids = await fileIds(page);
+    expect(ids).toHaveLength(1); // the record is still there: nothing is deleted at once
+    const queue = await queueOf(page);
+    expect(queue.map((e) => e.id)).toEqual(ids);
+    const now = await page.evaluate(() => Date.now());
+    expect(queue[0].notBefore).toBeGreaterThan(now + DAY - 60_000);
+    expect(queue[0].notBefore).toBeLessThanOrEqual(now + DAY);
+  });
+
+  test('a replaced icon is not queued, only the new record is: the stored list still uses the old icon', async ({ page }) => {
+    await boot(page, [task('t_s2', 'Alpha', { iconId: 'f_oldic1' })], { files: [{ id: 'f_oldic1', name: 'icon.png', type: 'image/png', base64: PNG_1X1 }] });
+    const dialogs = answerDialogs(page, true);
+    const before = await storedRaw(page);
+    await failTasksWrites(page);
+    await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await page.setInputFiles('#iconInput', { name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
+    await tap(page.locator('#saveItemBtn'));
+    await expect.poll(() => dialogs.map((d) => d.message)).toEqual([STORAGE_FULL]);
+    await expect(page.locator('#itemDialog')).toBeHidden();
+    expect(await storedRaw(page)).toBe(before); // the stored list is unchanged
+    const ids = await fileIds(page);
+    expect(ids).toHaveLength(2);
+    const created = ids.filter((id) => id !== 'f_oldic1');
+    expect(created).toHaveLength(1);
+    expect(await queuedIds(page)).toEqual(created); // the old icon is still used by the stored list: it is not queued
   });
 });
 
