@@ -535,6 +535,56 @@ test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG 
   await press(page, '#cancelItemBtn');
 });
 
+// Decoding: one decode per file however often the list is drawn (the cache is keyed by file id and holds promises), one decode or raster at
+// a time, and every ImageBitmap closed after use. An init script wraps createImageBitmap and ImageBitmap.close.
+test('B21: each file is decoded once however often the list is drawn, one at a time, and every bitmap is closed', async ({ page }) => {
+  await seed(page, {
+    local: {
+      ...KNOWN,
+      'hw.tasks': [
+        { ...kindsTask, id: 't_d1', title: 'First', iconId: 'f_kpng', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+        { ...kindsTask, id: 't_d2', title: 'Second', iconId: 'f_ibmp', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+      ],
+    },
+    files: [KINDS[0], ...IMAGE_FILES],
+  });
+  await watchFiles(page);
+  await page.addInitScript(() => {
+    const stats = (window.__bitmaps = { calls: 0, closed: 0, resolved: 0, inFlight: 0, maxInFlight: 0 });
+    const create = window.createImageBitmap;
+    window.createImageBitmap = function (...args) {
+      stats.calls += 1;
+      stats.inFlight += 1;
+      stats.maxInFlight = Math.max(stats.maxInFlight, stats.inFlight);
+      const p = create.apply(this, args);
+      p.then((b) => { stats.inFlight -= 1; if (b) stats.resolved += 1; }, () => { stats.inFlight -= 1; });
+      return p;
+    };
+    const close = ImageBitmap.prototype.close;
+    ImageBitmap.prototype.close = function () { stats.closed += 1; return close.call(this); };
+  });
+  await gotoClassic(page);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  const first = page.locator('#todoList .todo-item', { hasText: 'First' });
+  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/); // the PNG decodes
+  await expect(first.locator('a.attachment-pill').nth(1)).toHaveAttribute('href', /^blob:/);
+  // the cards share ids, and the list is drawn more than once before the reads resolve: a second and a third draw of the whole list
+  await page.evaluate(() => { render(); render(); });
+  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/);
+  await expect(page.locator('#todoList .todo-item', { hasText: 'Second' }).locator('img.icon')).toHaveAttribute('src', /^data:image\/png/); // the BMP's raster
+  // every read of the three draws has been delivered, then the decode chain is drained (nothing is waiting in it any more)
+  await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  const bitmaps = () => page.evaluate(() => ({ ...window.__bitmaps }));
+  const stats = await bitmaps();
+  // three files need a bitmap: the PNG and the broken PNG (the decode check) and the BMP (the raster); each is made once
+  expect(stats.calls).toBe(3);
+  expect(stats.resolved).toBe(2); // the broken PNG's decode fails: no bitmap
+  expect(stats.closed).toBe(2); // every bitmap that was made is closed
+  expect(stats.maxInFlight).toBe(1); // one decode at a time
+  expect(stats.inFlight).toBe(0);
+});
+
 test('B21: the dialog opens first, and its previews fill in as they are ready: a read held across two dialogs draws only for the second', async ({ page }) => {
   const tasks = [
     { ...kindsTask, id: 't_a', title: 'Task A', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }] },

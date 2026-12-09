@@ -86,7 +86,52 @@ test('B30: reads held across two renders: the first draw makes no URL when they 
   const shown = await shownURLs(page);
   await releaseGets(page);
   await expect.poll(async () => (await getCounts(page)).held).toBe(0);
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100))); // the released continuations have run
+  // the released continuations have run: the stale ones stop at their first check, and a continuation that didn't would only have promises
+  // that are settled already to wait for, so a drain of microtask turns is enough (no clock)
+  await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); });
   expect(await shownURLs(page)).toEqual(shown); // draw B is what is still shown
   expect((await liveURLs(page)).sort()).toEqual([...shown].sort());
+});
+
+test('B30: an SVG icon\'s rasterizer revokes its own object URL on load: nothing is left live', async ({ page }) => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8" fill="#0a0"/></svg>';
+  await open(page, {
+    tasks: [task('t_svg', 'Fine SVG', { iconId: 'f_svgok' })],
+    files: [{ id: 'f_svgok', name: 'ok.svg', type: 'image/svg+xml', text: svg }],
+  });
+  await expect(page.locator('.todo-item .icon')).toHaveAttribute('src', /^data:image\/png/);
+  await expect.poll(async () => (await getCounts(page)).delivered).toBeGreaterThanOrEqual(2);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  const created = await createdURLs(page);
+  expect(created.map((c) => c.type)).toEqual(['image/svg+xml']); // one, from the rasterizer: the list's second draw shares the cached raster
+  expect(await liveURLs(page)).toEqual([]); // revoked on the image's load
+  expect(await shownURLs(page)).toEqual([]);
+});
+
+test('B30: a draw that comes while a file\'s kind is being decided leaves the old card no object URL', async ({ page }) => {
+  // The load's reads are held from the start. When they are released, the current card's continuations pass their first check (the read)
+  // and wait for the file's kind (the first time that id is seen: a real read of the blob's bytes); a draw in that gap makes them stale,
+  // and the check after the kind is what keeps them from making a URL.
+  await seed(page, {
+    local: { ...KNOWN, 'hw.tasks': [task('t_b30k', 'Kind', { iconId: 'f_b30ico', attachments: [{ id: 'f_b30att', name: 'a.png', type: 'image/png' }] })] },
+    files: [{ id: 'f_b30ico', name: 'i.png', type: 'image/png', base64: png64 }, { id: 'f_b30att', name: 'a.png', type: 'image/png', base64: png64 }],
+  });
+  await watchFiles(page);
+  await page.addInitScript(() => { window.__gets.holding = true; });
+  await page.goto(CLASSIC_URL);
+  await waitForApp(page);
+  await expect.poll(async () => (await getCounts(page)).held).toBeGreaterThanOrEqual(2);
+  expect(await createdURLs(page)).toEqual([]); // nothing was made while the reads are held
+  await page.evaluate(async () => {
+    window.__releaseGets(); // the reads of the draws are delivered; the current draw's continuations now wait for the kind of each file
+    for (let i = 0; i < 5; i++) await Promise.resolve(); // (a few microtask turns: the continuations are at their await, the byte reads are not done)
+    render(); // a draw in that gap
+  });
+  await expect(icon(page)).toHaveAttribute('src', /^blob:/);
+  await expect(pill(page)).toHaveAttribute('href', /^blob:/);
+  await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
+  await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); }); // the stale continuations that were waiting have run
+  await expectLiveEqualsShown(page, 2);
+  expect(await liveURLs(page)).toHaveLength(2);
+  expect((await createdURLs(page)).length).toBe(2); // the draw that was current when the kinds resolved made none
 });
