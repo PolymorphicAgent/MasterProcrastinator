@@ -61,7 +61,7 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `docs/roadmap-review.md` | The Opus review rounds of the roadmap and how every finding was resolved. |
 | `docs/progress/` | One progress file per sub-version (format in its README), the checkpoint log `checkpoints.md`, and **`state.md`**: the one-page state of the whole project (what is in flight, the merge order, the time gates, the machine profiles, the known load flakes), rewritten in place. Resume interrupted work from here (roadmap §2.5). |
 | `docs/agents/` | How the parent runs agents: `README.md` (roles, workflow shapes, result fields, caps, the fallback, planning a version), `rules.md` (the rules block every agent prompt includes) and `new-machine.md` (a fresh clone or a new machine, the first message for a new session, worker sizing). |
-| `tools/look.mjs` | The look check of a UI version: serves a base tree and a head tree (each its own `mp-server`), screenshots the same scenes at 1440, 1024 and 390 px in Midnight and Soft Light, and compares them pixel for pixel. The parent runs it in Finalize (its header says how). |
+| `tools/look.mjs` | The look check of a UI version: serves a base tree and a head tree (each its own `mp-server`), screenshots the same scenes at 1440, 1024 and 390 px in Midnight and Soft Light, and compares them pixel for pixel. The parent runs it in Finalize (its header says how); its output goes to the git-ignored `test-results-look/`, which no test run empties. |
 | `version-readmes/<major>.<minor>.md` | "What's new" notes shown once after an upgrade. |
 | `latest.json` | Intended as the remote "latest version" marker (not wired up yet). |
 | `proposals/` | Design mockups (not part of the app). |
@@ -210,7 +210,7 @@ never `npm install` something new, never `npx playwright install` on a machine t
 A new machine's one-time setup (the online `npm ci`, the browsers, the worker count) is in `docs/agents/new-machine.md`, done by the parent after the owner
 approves the downloads; subagents never download. On Windows npm runs scripts in `cmd.exe`, so the globs in `package.json` are quoted.
 `npm test` must pass in each shell the owner uses on that OS: on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell
-(bash). While development runs in WSL, each checkpoint also gets one `npm test` run on the Windows side of the same machine.
+(bash). While development runs in WSL, each checkpoint candidate also gets, before the checkpoint message, one `npm test` run on the Windows side of the same machine.
 
 | Command | What it runs |
 |---|---|

@@ -1213,3 +1213,47 @@ applied in the commit that adds this log:
 **Outcome:** no blocker. Every major of the three rounds (CF-A1, CC-N2, CC-N4) and every minor is resolved; CC-N4
 reverses part of AM-D3. This supersedes the amendment review's outcome line. `docs/owner-answers` merges to `main`
 before v1.1.0's Finalize.
+
+## Amendment: `chore/handover` (2026-12-08)
+
+What it changes: nothing in the shipped app. The branch makes the repository carry what a fresh clone on the owner's new
+machine (Windows 11 with WSL 2) needs: `docs/progress/state.md` (the one-page state, machine profiles, merge order),
+`docs/agents/` (the roles, the workflow shapes and the rules block every agent prompt carries, and
+`new-machine.md`, the setup and the first message of a new session), `docs/decisions.md` ("Standing instructions" and
+"Open owner items"), `tools/look.mjs` (the look check, with its seed fixture and a syntax test), the roadmap's §2.2 to §2.5,
+§2.8, §4 wording, §6 Load (workers sized per machine), §8 CP-1 (the fresh-clone drill, the CRLF re-checkout and the hand-off
+to the new machine) and §7 v1.1.6 ("Environment and handover": the doctor tool, portability fixes, the README's Development
+section, a "fresh clone" review dimension). It touches no file that `v1.1.3-files-untrusted` or `v1.1.5-prod-server`
+edits at the same lines (`git merge-tree` is clean against both).
+
+The audit that led to it: workflow run `wf_39089bbe-73a` (a read-only audit of what a fresh clone lacks: memory notes, scratch
+folders, machine paths, an untested Linux path, unwritten setup steps). Its items FC-01 to FC-18 were decided by the parent
+(D1 to D14) and built by a Sonnet implementer.
+
+The review, by a Sonnet reviewer pair and a handover reviewer, found **1 blocker, 6 majors, 18 minors and 5 nits**; all
+were applied except the lightweight tag:
+- **Blocker (HO-1):** the default scratch folder `test-results/agents/` is inside Playwright's own output folder, which
+  every run without `--output` empties, `npm test` included, so the agents' resume notes, scratch copies and `npm test` logs
+  would be deleted by the first full run. Fixed: the default is `test-results-agents/<version>/` (git-ignored by
+  `test-results-*/`, never cleaned), `rules.md` says why and how to make a scratch copy without `cp -r` of the worktree
+  (CS-01), and `tools/look.mjs` writes to `test-results-look/`.
+- **Majors:** the 2-suite cap (CS-03, HO-2: restored in §6 Load, rules, README and new-machine, as CLAUDE.md and v1.1.5 keep
+  it); the Windows-side `npm test` from a WSL session (CS-02, HO-7: who installs, getting the commit without a push,
+  `powershell.exe` with `MP_WORKERS` set inside the command because `WSLENV` is not set, and before the checkpoint message,
+  not after); the push commands moved out of the CP-1 message (CS-05: the tag and the final `state.md` do not exist yet);
+  `install-deps` run before `node_modules` exists (CS-06, HO-12: reordered, run from `./node_modules/.bin`); and the clash in
+  meaning with v1.1.3's own fresh-clone text (CS-04, HO-3: recorded in `state.md`'s rows for v1.1.3 and v1.1.5, so that
+  v1.1.3's Finalize replaces it with a pointer and v1.1.5's Docs for Finalize still apply).
+- **Minors, applied:** the push list takes every unmerged branch and `v1.0` (CS-07, HO-9); no unconditional `git fetch`
+  (CS-08); the look tool records the commit and branch of each tree, warns when the base is not `main`, uses the suite's
+  software-WebGL flag, applies the noise floor to the dialog scenes only, escalates a server that outlives its kill, and
+  installs its signal handlers only when run as a script (CS-10, HO-5, HO-6, CS-19); the worker count reaches the session
+  through the owner's `.claude/settings.local.json` after sizing (CS-11); Node through NodeSource (CS-12); download sizes
+  split into download and disk (CS-13); a sharper baseline comparison and a stop before resuming (CS-14); `refs/wip/*` are
+  never deleted (CS-15); the first message reads `docs/agents/` and the port question is one line (CS-16); the file-mode
+  statement says when it becomes true (CS-17); `free -m`'s `available` column for "free RAM" (HO-8); DoD 5 names the look tool
+  and v1.1.6 gains its 320 px viewport (HO-10); owner events are committed at once (HO-11); "public" removed (HO-13);
+  `state.md` tips and the reasons of the e2e skips (CS-09, HO-4, HO-14); the `git checkout` and `git restore` wording
+  (HO-16); and the nits (CS-18, HO-15).
+- **Noted, not changed (HO-17):** the tag `v1.0` in the main checkout is a lightweight tag (it points at b08229d), while
+  CLAUDE.md calls such tags annotated. Nothing depends on its type; the owner is told in one line.

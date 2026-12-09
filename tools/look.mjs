@@ -20,16 +20,23 @@
 //   --scenario notices  adds the head's notice states (a broken seal, an unreadable hw.tasks, file storage unavailable, and
 //                       the last two together) in both themes at 1440 and 390: screenshots and notices.json, no diff
 //                       (the base has no notice). It needs a head with js/store.js (v1.1.2 or later).
-// OUTPUT. <out> (default <head>/test-results/look/, which is git-ignored) gets the PNGs, summary.json, and each server's log.
+// OUTPUT. <out> (default <head>/test-results-look/, which is git-ignored) gets the PNGs, summary.json, and each server's log.
+// Never put it under <head>/test-results/: the next `npm test` in that worktree empties that folder at start, and the diff
+// images must be read and described before then. summary.json and the first line also say which commit and branch each tree
+// is at, and the tool warns when the base is not `main`'s tip (a main checkout may have another branch checked out).
 // EXIT. 0: no difference outside the mask and no new page error; 1: a difference (a pixel whose largest channel differs
 // by more than --tolerance, default 0, in more than --noise pixels of a scene, default 64, or a different size) or a page
 // error only the head has; 2: the tool could not run. The noise floor exists because Chromium's software raster leaves a
 // few stray pixels at the blurred shadow edge above the New task dialog even when both trees are the same checkout (8 to
 // 28 pixels, never more, in the run that set the default); a scene that differs by no more than --noise is listed in the
-// summary as "withinNoise" with its bounding box, and --noise 0 turns the floor off.
+// summary as "withinNoise" with its bounding box, and --noise 0 turns the floor off. The floor applies to the dialog scenes
+// (Settings, New task, About) only, never to the task list, and a withinNoise entry is not a pass by itself: open its
+// -diff.png and name it in the progress file. It was calibrated on Windows; on Linux (other fonts, another raster) run the tool
+// once with the same tree as base and head (`--base . --head .`), which must report 0 differences, and record the largest
+// withinNoise count in docs/progress/state.md (docs/agents/new-machine.md, section 7).
 // Every server it started is stopped by its PID before it exits, whatever happens.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -75,6 +82,12 @@ const canon = (p) => {
 };
 
 const started = []; // { child, pid, label }
+
+// The commit and branch a tree is at (null when it is not a git checkout), and `main`'s tip as seen from the head tree.
+function gitOut(dir, args) {
+  try { return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+}
+const treeInfo = (dir) => ({ commit: gitOut(dir, ['rev-parse', 'HEAD']), branch: gitOut(dir, ['rev-parse', '--abbrev-ref', 'HEAD']) });
 
 // Kills each server this run started, by the PID it was given at spawn, once. Never by name or pattern.
 function stopAll() {
@@ -308,7 +321,7 @@ async function main() {
   for (const [name, dir] of [['base', base], ['head', head]]) {
     if (!fs.existsSync(path.join(dir, 'server', 'mp-server.mjs'))) { console.error(`look: ${name} ${dir} has no server/mp-server.mjs`); return 2; }
   }
-  const outDir = path.resolve(opts.out ?? path.join(head, 'test-results', 'look'));
+  const outDir = path.resolve(opts.out ?? path.join(head, 'test-results-look'));
   fs.mkdirSync(outDir, { recursive: true });
   const playwrightEntry = path.join(head, 'node_modules', '@playwright', 'test', 'index.mjs');
   if (!fs.existsSync(playwrightEntry)) { console.error(`look: ${head} has no node_modules/@playwright/test (run npm ci --offline there)`); return 2; }
@@ -317,14 +330,18 @@ async function main() {
 
   let browser;
   let exit = 0;
-  const summary = { base, head, out: outDir, scenarios: opts.scenarios, tolerance: opts.tolerance, noise: opts.noise, withinNoise: [], compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
+  const summary = { base, head, baseTree: treeInfo(base), headTree: treeInfo(head), mainTip: gitOut(head, ['rev-parse', 'main']), baseIsMain: null, out: outDir, scenarios: opts.scenarios, tolerance: opts.tolerance, noise: opts.noise, withinNoise: [], compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
   try {
     const sBase = await startServer(base, 'base', outDir);
     const sHead = await startServer(head, 'head', outDir);
     await checkRoot(sBase, base);
     await checkRoot(sHead, head);
-    console.log(`base ${sBase.root} port ${sBase.port} | head ${sHead.root} port ${sHead.port}`);
-    browser = await chromium.launch();
+    summary.baseIsMain = summary.mainTip && summary.baseTree.commit ? summary.baseTree.commit === summary.mainTip : null;
+    const at = (t) => `${t.branch ?? '?'} @ ${(t.commit ?? '?').slice(0, 9)}`;
+    console.log(`base ${sBase.root} (${at(summary.baseTree)}) port ${sBase.port} | head ${sHead.root} (${at(summary.headTree)}) port ${sHead.port}`);
+    if (summary.baseIsMain === false) console.error(`look: WARNING: the base is ${at(summary.baseTree)}, not main's tip ${summary.mainTip.slice(0, 9)}; the comparison is not against main`);
+    // The same software-WebGL flag as playwright.config.js, so the pages see the WebGL the tests see.
+    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
     if (opts.scenarios.includes('compare')) {
       for (const vp of VIEWPORTS) {
         for (const theme of THEMES) {
@@ -335,7 +352,7 @@ async function main() {
             const c = await compare(browser, A.shots[k], B.shots[k], opts.tolerance);
             fs.writeFileSync(path.join(outDir, `${vp.name}-${theme}-${k}-diff.png`), Buffer.from(c.diff, 'base64'));
             const sizeDiffers = c.base[0] !== c.head[0] || c.base[1] !== c.head[1];
-            const withinNoise = c.differing > 0 && c.differing <= opts.noise && !sizeDiffers;
+            const withinNoise = k !== 'list' && c.differing > 0 && c.differing <= opts.noise && !sizeDiffers;
             row.scenes[k] = { base: c.base, head: c.head, differing: c.differing, sizeDiffers, bbox: c.bbox, withinNoise };
             if (withinNoise) summary.withinNoise.push({ viewport: vp.name, theme, scene: k, differing: c.differing, bbox: c.bbox });
             else if (c.differing || sizeDiffers) summary.differences++;
@@ -361,7 +378,13 @@ async function main() {
     if (browser) await browser.close().catch(() => {});
     summary.stoppedServers = stopAll();
     await waitStopped();
-    summary.allServersExited = started.every((s) => s.child.exitCode !== null || s.child.signalCode !== null);
+    const running = () => started.filter((s) => s.child.exitCode === null && s.child.signalCode === null);
+    if (running().length) { // escalate: a server that outlived its kill is killed hard, by PID, and a survivor is an error
+      for (const s of running()) { try { process.kill(s.pid, 'SIGKILL'); } catch { /* already gone */ } }
+      await waitStopped();
+      if (running().length) { console.error(`look: a server did not stop: ${running().map((s) => `${s.label} pid ${s.pid}`).join(', ')}`); exit = 2; }
+    }
+    summary.allServersExited = running().length === 0;
     summary.exit = exit;
     fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 1));
     console.log(`look: ${summary.differences} differences (${summary.withinNoise.length} more within the noise floor of ${opts.noise} pixels), ${summary.newErrors.length} new page errors, exit ${exit}; summary in ${path.join(outDir, 'summary.json')}`);
@@ -369,10 +392,9 @@ async function main() {
   return exit;
 }
 
-// Stopped by PID on every way out, including Ctrl-C.
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopAll(); process.exit(2); });
-process.on('exit', () => { stopAll(); });
-
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  // Stopped by PID on every way out, including Ctrl-C. Installed only when run as a script, never when a test imports the module.
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopAll(); process.exit(2); });
+  process.on('exit', () => { stopAll(); });
   process.exitCode = await main();
 }

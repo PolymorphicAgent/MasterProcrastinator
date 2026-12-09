@@ -88,7 +88,8 @@ unavailable are in `docs/agents/README.md`; the rules every agent prompt carries
 
    ★ versions add the Opus reviewer. Confirmed findings are fixed and rechecked; minors left open are listed.
 5. UI versions: the parent's look-and-feel review against F3 at 1440 / 1024 / 390 px in Midnight and Soft Light (from
-   v1.3.3, every preset is screenshotted too).
+   v1.3.3, every preset is screenshotted too). For classic: `tools/look.mjs`, base `main`, head the branch; its exit code
+   and summary go in the progress file.
 6. Docs updated:
    - `CLAUDE.md` when architecture or conventions change;
    - `ABOUT.md` when user-visible behaviour changes;
@@ -139,7 +140,8 @@ unavailable are in `docs/agents/README.md`; the rules every agent prompt carries
    4. `npm test`, then `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1), and
       `npm run test:matrix` for UI versions (from v1.3.3). `npm test` must pass in each shell the owner uses on that OS:
       on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell. While development runs in WSL, each
-      checkpoint also gets one `npm test` run on the Windows side of the same machine (`docs/agents/new-machine.md`),
+      checkpoint candidate also gets, before the checkpoint message, one `npm test` run on the Windows side of the same
+      machine (`docs/agents/new-machine.md`, section 8),
       so the Windows code paths keep passing. Expected skip counts differ by OS and are recorded per machine in
       `docs/progress/state.md`;
    5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update
@@ -173,16 +175,16 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
      - `git worktree list`. **From a fresh clone it lists only the main checkout**, and only `main` is a local branch, so
        listing the local branches would print nothing and the session would wrongly conclude that nothing is in flight.
        Use the remote branches (below);
-     - `git fetch --tags` first, only if the owner approved network access (otherwise skip it and say so in the first
-       Log line);
+     - `git fetch --tags` first, only if the owner approved network access (otherwise skip it and say so in the parent's
+       first message to the owner);
      - `git branch -r --no-merged origin/main`, leaving out `origin/v2.0.0-fix-*` (those merge into the rc, not `main`);
        in a clone that has the branches locally, `git branch --list "v*" --no-merged main` does the same;
      - during v2.0.0, also the `v2.0.0-fix-*` branches that are not merged into `v2.0.0-rc`.
 
      Check each branch tip against the table in `state.md`: a tip that is behind the table means the owner's push is
      incomplete (ask), and one that is ahead means work happened after `state.md` was written (read its Log).
-     Recreate each worktree with `git worktree add .claude/worktrees/<branch> <branch>` and `npm ci --offline`
-     (`docs/agents/new-machine.md`).
+     Recreate each worktree with `git worktree add .claude/worktrees/<branch> <branch>` (the folder is the branch name
+     with `/` replaced by `-`) and `npm ci --offline` (`docs/agents/new-machine.md`).
   3. For each unmerged branch, read its progress file and `.findings.md`, and run `git log --oneline <base>..<branch>`
      with the base the progress file records (`main` once the base has merged).
   4. Continue at the step the Log names. A workflow run can be resumed (by run ID) only from the session that started
@@ -293,9 +295,10 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
   | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
   |---|---|---|---|---|---|
 
-  The parent records each owner event in the Log of the next commit on an open branch (usually the next brief or the
-  fix branch), so it reaches `main` with the next merge, and in the checkpoint log. `docs/progress/state.md` takes it at
-  the next Finalize (only a Finalize commit or a `chore/*` or `docs/*` branch edits that file). A memory note, if the
+  The parent commits each owner event at once: a Log line in the progress file of the open branch it concerns (a
+  docs-only commit, allowed at any time, so a usage limit cannot lose it) and, for a checkpoint event, the checkpoint log in
+  the same commit. It reaches `main` with that branch's merge. `docs/progress/state.md` takes it at the next Finalize (only
+  a Finalize commit or a `chore/*` or `docs/*` branch edits that file). A memory note, if the
   session keeps one, is only a cache.
   Owner events outside a checkpoint (the drain, the SRI pin, the hand-off answers) go under a "Before CP-N" heading
   below the table.
@@ -1118,14 +1121,17 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
   and size workers accordingly." **Workers are sized per machine.** A new chat on a new machine first tests the available
   resources (`npm run doctor` (from v1.1.6), or until it exists: logical CPUs, free and total RAM, free disk), sets
   `MP_WORKERS`, runs one full `npm test`, and records the profile and the counts in `docs/progress/state.md`.
-  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1.
+  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1. "Free RAM" means available
+    memory: in Linux the `available` column of `free -m` divided by 1024 (not the `free` column, which leaves out the page
+    cache), in Windows `FreePhysicalMemory`.
   - Above 8 is unproven: raise it only after two clean full runs with at least 2 GB free at the lowest point and no
     load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts).
   - Never copy another machine's number: this repo was developed on 16 CPUs and 31.5 GB at 8 workers, about 1.2 GB per
     worker, which took free RAM from 10.6 GB to under 1 GB.
   - Never pass `--workers`. Set the variable per command (`MP_WORKERS=4 npm test`; PowerShell: `$env:MP_WORKERS=4; npm test`).
-  - Concurrent suites share the budget: the sum of their `MP_WORKERS` stays within it, and one worktree never runs two
-    full suites at once.
+  - Concurrent suites share the budget: the parent runs at most 2 full e2e suites at once across worktrees, the sum of
+    their `MP_WORKERS` stays within it, and one worktree never runs two full suites at once. Raising the cap of 2 on a bigger
+    machine is the parent's reviewed change, recorded in `docs/progress/state.md`, not a default.
 
   The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
 - **Entry URLs** come from `tests/helpers/urls.js`: `CLASSIC_URL` (`'/'`) from v1.1.0; `V1_URL` (`'/v1/'`) and
@@ -1694,7 +1700,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       - whether `node_modules/@playwright/test` is 1.64.1, and whether the chromium, headless-shell, firefox and webkit
         executables exist (the paths come from the `playwright-core` registry);
       - the logical CPUs, the total and free RAM, the free disk on the repo's drive, the repo path's length (a warning above
-        100) and a warning for a OneDrive or Dropbox path;
+        60) and a warning for a OneDrive or Dropbox path;
       - the suggested `MP_WORKERS` from the formula of §6 Load.
 
       It exits 1 on a missing prerequisite, with the command that fixes it. An optional `--watch -- <cmd>` runs the command
@@ -1712,7 +1718,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       - `locale: 'en-US'` in the Playwright `use` block (no `timezoneId`: date tests compute in the browser's local time);
       - `server/lib/gitref.mjs` logs one stderr line when git fails for a reason other than a missing ref (dubious ownership,
         no git on `PATH`), so `/__dev/ref/` never 404s silently;
-      - the v1.1.6 and v1.3.1 briefs note that byte-for-byte tools hash text normalized to LF, or read it through git.
+      - the v1.1.6 and v1.3.1 briefs note that byte-for-byte tools hash text normalized to LF, or read it through git;
+      - `tools/look.mjs` gains a 320 px viewport (`--viewports`, default 1440, 1024 and 390), which this version's own look
+        check needs ("at 390 and 320 px" below).
     - **README's Development section** is rewritten: `npm run serve` (and `PORT=8081 npm run serve` when 8080 is busy), the
       test commands, and a link to `docs/agents/new-machine.md`. It replaces the line that says `py -m http.server`.
     - **A review dimension, "fresh clone"** (a reviewer runs the drill of §8's CP-1 preamble on the branch: a `--no-local`
@@ -2910,14 +2918,18 @@ log):
     1. **A quiet point:** CP-1 is signed off and the annotated tag `v1.1` is on the signed-off merge commit; no workflow is
        running; every worktree is clean (`git -C <worktree> status --porcelain` prints nothing); each progress file's Status
        and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>";
-       `refs/wip/*` backups are dropped as history, or turned into a branch if still needed.
+       the `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if
+       still needed.
     2. **The final `docs/progress/state.md`**, written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips,
        the old machine's last `npm test` counts and wall time at its worker count, and what is still pending (the Oracle
        host's retirement, CP-1 follow-ups).
-    3. **The owner's push commands**, given in the CP-1 message (the parent never pushes): `git push origin main`,
-       `git push origin v1.1`, then `git push origin <branch>` for every branch that `git branch --list 'v*' --no-merged main`
-       lists (a stack's root first). Check with `git branch -vv` (no "ahead") and `git ls-remote --heads --tags origin`.
-       Pushing `main` does not deploy anything. `refs/wip/*` and other local-only refs are not pushed; losing them is fine.
+    3. **The owner's push commands**, sent in a separate hand-off message once 11.2's merge is on `main` (the parent never
+       pushes; not in the CP-1 message, which goes out before the tag and the final `state.md` exist): `git push origin main`,
+       `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then `git push origin <branch>` for every branch
+       that `git branch --no-merged main` lists (`v*`, `chore/*`, `docs/*`; a stack's root first; not `worktree-agent-*`).
+       Check with `git branch -vv` (no "ahead") and `git ls-remote --heads --tags origin`, which must list `main`, `v1.0`,
+       `v1.1` and each pushed branch at the same hash as `git rev-parse <ref>`. Pushing `main` does not deploy anything.
+       `refs/wip/*` and other local-only refs are not pushed.
     4. **One writer:** no commits on the old machine after the push. The old checkout stays untouched as a fallback until
        the new machine's baseline `npm test` passes.
 

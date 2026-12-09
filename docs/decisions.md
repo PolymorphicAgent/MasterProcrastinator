@@ -139,5 +139,5 @@ Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.
 | The B23/B24 hotfix on the live site before CP-1 | Not answered: both stay in classic 1.1 at CP-1 (the row "A hotfix of B23 and B24" in "Hand-off answers", above). | Yes, in the 2026-12-05 hand-off. No answer. | Yes |
 | Folio's location for v1.9.1 (where its feedback service lives after its refactor, and whether agents may branch in the Folio repo) | Ask at CP-3b (roadmap §8). Nothing to do before. | Not yet | n/a |
 | The e2e worker count | **Answered 2026-12-08:** configurable, sized per machine (`MP_WORKERS`, from v1.1.5; roadmap §6 Load). | Answered | Yes |
-| B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and its brief). | n/a | Yes, 2026-12-08 |
+| B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and the brief, on v1.1.3's branch until it merges). | n/a | Yes, 2026-12-08 |
 | A tracked `.claude/settings.json` (allow and deny rules for subagents) | No file. Only if the owner asks. | Not yet | n/a |
