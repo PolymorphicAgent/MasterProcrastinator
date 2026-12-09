@@ -66,7 +66,7 @@ test.describe('a quota error on one put', () => {
   });
 
   test('a decode failure (bad base64 in a legacy item): that item is read-only with the cause "unreadable", nothing is put for it, and the others move', async ({ page }) => {
-    const bad = legacy('t_m6', 'Bad data', { atts: [{ name: 'bad.txt', dataURL: 'data:text/plain;base64,@@@@' }, { name: 'fine.txt', text: 'fine' }] });
+    const bad = legacy('t_m6', 'Bad data', { atts: [{ name: 'fine.txt', text: 'fine' }, { name: 'bad.txt', dataURL: 'data:text/plain;base64,@@@@' }] });
     const list = [bad, legacyOne('t_m7', 'Good', 'good')];
     await bootWith(page, list, { config: {} });
     const stored = await storedTasks(page);

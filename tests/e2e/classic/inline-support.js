@@ -19,6 +19,8 @@
 //                back when the hw.tasks write fails)
 //   openMode     'fail' or 'hang': indexedDB.open fails at once, or never settles
 //   deletes      (read only) the keys passed to IDBObjectStore.prototype.delete, in order; `puts` (read only) the keys of every put
+//                (a test can also `page.exposeFunction('__onPut', ...)` before the first navigation: it is called for every put, so a
+//                dialog handler, which can't read a page that the dialog blocks, still knows how many puts had started)
 //
 // `switchOff(page)` turns every fake of that tab off for the rest of the session: it survives a reload (it is a sessionStorage key), so a test can
 // "free the disk" and reload. A fake that is switched on again by `fakes()` on the next document stays off until the tab is closed.
@@ -69,6 +71,7 @@ export async function fakes(page, config = {}) {
       const key = args[0] && args[0].id;
       if (F.putFail === 'all' || (Array.isArray(F.putFail) && F.putFail.includes(F.putCalls))) throw quota();
       F.puts.push(key);
+      if (window.__onPut) window.__onPut(String(key)); // a test that must know from outside the page (while a dialog blocks it) exposes this
       try { this.transaction.__isPut = true; } catch (e) { /* not a real transaction */ }
       const req = put.apply(this, args);
       if (F.putAbortQuota) {

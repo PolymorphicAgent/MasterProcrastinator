@@ -347,6 +347,32 @@ in the 20-minute tick. `tests/e2e/classic/queue-support.js` has what a test need
   `crypto`, `atob`, `Blob`, `Uint8Array` and `TextEncoder` of Node), and `s.warns` is what `store.js` passed to `console.warn` (the other console methods are
   dropped). `s.advance(ms)` also runs the timer of `storeSettled()`.
 
+## The inline move, read-only items, imports and Export (v1.1.3)
+
+`tests/e2e/classic/inline-support.js` holds the IndexedDB and localStorage fakes of these specs (they are in `tests/e2e/classic/`, not here, because
+v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(page, config)` adds ONE init script, switched member by member through
+`window.__fake` (change one in the running page with `setFake(page, {...})`); add it after `seed()` and before the first navigation.
+`bootWith(page, list, { files, local, config, clock, wait })` does seed, fakes, an optional fake clock (time flows) and the navigation.
+
+- `putFail` ('all' or put numbers): `IDBObjectStore.prototype.put` throws a QuotaExceededError synchronously (bugs-b24's fake, with a counter per document).
+  `putAbortQuota`: the real put succeeds, then its transaction is aborted and `tx.error` is a QuotaExceededError (the shape of a real full disk).
+- `neverPut` / `neverRead`: every readwrite (or readonly) transaction is a stub that never settles. Wrapping `put` alone would let the empty transaction commit.
+  The deadlines then fire on the fake clock (`page.clock.fastForward(5100)`); `fakeLog(page, 'neverTx')` counts the stubs.
+- `holdOpen: n`: the next n readwrite transactions are held open by a chain of requests until `releaseOpen(page)`, and their `abort()` throws
+  InvalidStateError: the put's record is written at the late commit, and a clean-up delete started at the deadline runs only after it.
+- `holdComplete`: the `complete` event of every put transaction is delivered only at `releaseHeld(page)`; the transaction commits at once, so it blocks no
+  other tab. `heldCount(page)` says when the put is made. Keep the hold well under the put's deadline (5 s, 6 s for an import's put), or pause the clock.
+- `lsFail` ('all' or keys): `localStorage.setItem` of those keys throws QuotaExceededError (`['hw.tasks']` is "the hw.tasks write fails after every put
+  succeeded"; the seal is written first and put back). `openMode` ('fail' or 'hang'): `indexedDB.open` fails at once or never settles.
+- `switchOff(page)` turns every fake of the tab off for the rest of the session, across a reload (a sessionStorage key): "storage is freed, reload".
+- The log: `fakeLog(page, 'puts' | 'deletes' | 'abortCalls' | 'neverTx')`. A dialog handler can't read a page that its dialog blocks: for what a handler
+  needs to know about the page, `page.exposeFunction('__onPut', fn)` (called for every put) or a page-side spy on `window.alert`/`confirm` that records
+  what is on screen at that moment.
+- `legacy(id, title, { icon, atts })` is an item as classic wrote it before it kept files in IndexedDB (no iconId, inline data); `legacyOne` has one inline
+  attachment (the move's puts run one after another, so one put per item); `WORDS` holds the exact texts of the alerts, questions and notice.
+- A test on a **paused clock** (the two-tab move test) can't use `waitForFunction` or a locator click (they need `requestAnimationFrame`): poll with
+  `expect.poll(() => page.evaluate(...))` and click with `document.querySelector(...).click()` in the page.
+
 ## A fresh clone, and a machine change
 
 Everything a new chat needs is in the repository: `CLAUDE.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/progress/` (the Log of each version is the

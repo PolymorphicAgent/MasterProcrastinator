@@ -47,6 +47,7 @@ for (const how of ['fail', 'hang']) {
       await bootStuck(page, how, list);
       const raw = JSON.stringify(list);
       expect(await rawTasks(page)).toBe(raw);
+      expect(await page.evaluate(() => [...state.inlineCauses])).toEqual(['unavailable']); // the open failed or timed out: the move was skipped
       const seen = dialogsOf(page);
       const readOnly = { type: 'alert', message: WORDS.readOnly(cause) };
 
