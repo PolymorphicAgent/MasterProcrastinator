@@ -23,6 +23,7 @@ export function loadUntrusted() {
     escapeHTML: call('escapeHTML'),
     isSafeLinkURL: call('isSafeLinkURL'),
     renderDescription: call('renderDescription'),
+    markdownListItems: call('markdownListItems'),
     sniffFileType: call('sniffFileType'),
     fileKind: call('fileKind'),
     isSafeImageKind: call('isSafeImageKind'),

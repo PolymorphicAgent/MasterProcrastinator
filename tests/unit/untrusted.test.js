@@ -291,6 +291,25 @@ describe('renderDescription: what never becomes a link', () => {
     assert.equal(render('https://a.com/x\u00a0y'), anchor('https://a.com/x') + '\u00a0y', 'a no-break space ends the candidate');
   });
 
+  // v1.1.3, R9 (LNK-2): a line break ends a [label](url) candidate, in the label and in the url. The older `.` also stopped at U+2028 and
+  // U+2029; the scan here stops only at \r and \n, so those two stay inside a label or a url. That is harmless (a label is text, and
+  // a url with one in it is refused by isSafeLinkURL) and is not pinned.
+  test('a line break in the label ends the candidate: the brackets are text around the bare link', () => {
+    assert.equal(render('[a\nb](https://x.com)'), '[a\nb](' + anchor('https://x.com') + ')');
+    assert.equal(render('[a\rb](https://x.com)'), '[a\rb](' + anchor('https://x.com') + ')');
+    assert.equal(render('[a\r\nb](https://x.com)'), '[a\r\nb](' + anchor('https://x.com') + ')');
+  });
+
+  test('a line break in the url ends the candidate: the link is the bare URL before it, and the rest is text', () => {
+    assert.equal(render('[a](https://ok.com/\nfoo)'), '[a](' + anchor('https://ok.com/') + '\nfoo)');
+    assert.equal(render('[a](https://ok.com/\rfoo)'), '[a](' + anchor('https://ok.com/') + '\rfoo)');
+    assert.equal(render('[a](https://ok.com/\r\nfoo)'), '[a](' + anchor('https://ok.com/') + '\r\nfoo)');
+  });
+
+  test('a line break does not stop a later [label](url) on the next line from linking', () => {
+    assert.equal(render('[a\nb](https://x.com)\n[c](https://y.com)'), '[a\nb](' + anchor('https://x.com') + ')\n' + anchor('https://y.com', 'c'));
+  });
+
   test('uppercase schemes link as typed; other schemes and www. do not link', () => {
     assert.equal(render('HTTPS://A.COM/X'), anchor('HTTPS://A.COM/X'));
     assert.equal(render('Http://a.com'), anchor('Http://a.com'));
@@ -427,6 +446,59 @@ describe('renderDescription: the XSS corpus (OWASP filter evasion and more)', ()
     render('*'.repeat(20000));
     render('https://' + 'a'.repeat(200000));
     assert.ok(Date.now() - start < 3000, 'took too long');
+  });
+});
+
+describe('the list rule takes linear time and gives the older rule\'s output (v1.1.3, R8: LNK-1, OPS-1)', () => {
+  const OLD_RULE = (s) => s.replace(/^\s*[-*] (.*$)/gim, '<ul><li>$1</li></ul>');
+  const LS = String.fromCharCode(0x2028); // built in code: R16's scan fails on the character itself in a file
+
+  test('200,000 of a line break, a CR LF, a space and a line break, a line separator or a space render in under 500 ms each', () => {
+    for (const [name, unit] of [['\\n', '\n'], ['\\r\\n', '\r\n'], ['space + \\n', ' \n'], ['U+2028', LS], ['space', ' ']]) {
+      const typed = unit.repeat(200000);
+      const start = Date.now();
+      render(typed);
+      const took = Date.now() - start;
+      assert.ok(took < 500, `${name}: ${took} ms`);
+    }
+  });
+
+  test('a long run of white space before an item is one list item, not a scan per line', () => {
+    const start = Date.now();
+    assert.equal(render('\n'.repeat(100000) + '- a'), '<ul><li>a</li></ul>');
+    assert.ok(Date.now() - start < 500, 'took too long');
+  });
+
+  test('literal pins: a blank line before an item, an item after CR LF CR LF, an indented item, -a, "- " at the end, "* b"', () => {
+    const rule = u.markdownListItems;
+    assert.equal(rule('x\n\n- a'), 'x\n<ul><li>a</li></ul>');
+    assert.equal(rule('x\r\n\r\n- a'), 'x\r<ul><li>a</li></ul>');
+    assert.equal(rule('  - a'), '<ul><li>a</li></ul>');
+    assert.equal(rule('-a'), '-a');
+    assert.equal(rule('- '), '<ul><li></li></ul>');
+    assert.equal(rule('* b'), '<ul><li>b</li></ul>');
+    assert.equal(rule('a\n  \n * b\n- c'), 'a\n<ul><li>b</li></ul>\n<ul><li>c</li></ul>');
+  });
+
+  test('the named step gives the older regex\'s output on 30,000 short strings over line breaks, white space, - * a # (a fixed seed)', () => {
+    const alphabet = ['\n', ' ', '\t', '\r', '-', '*', 'a', LS, ' ', '#'];
+    let seed = 0x2f6e2b1; // mulberry32
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let n = 0; n < 30000; n++) {
+      let typed = '';
+      const length = Math.floor(next() * 15);
+      for (let i = 0; i < length; i++) typed += alphabet[Math.floor(next() * alphabet.length)];
+      assert.equal(u.markdownListItems(typed), OLD_RULE(typed), JSON.stringify(typed));
+    }
+  });
+
+  test('renderDescription uses that step: a list item comes out of it', () => {
+    assert.equal(render('a\n\n* b'), 'a\n<ul><li>b</li></ul>');
   });
 });
 

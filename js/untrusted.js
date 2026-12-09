@@ -121,6 +121,21 @@ function makeLinkFinder(raw) {
 }
 
 /**
+ * The list rule of the Markdown: a line that starts with `- ` or `* ` (after any white space, line breaks included, which the rule has
+ * always swallowed) becomes `<ul><li>...</li></ul>`. It is `^(\s*)(?:[-*] (.*$))?` with a replacer, and gives the same output as the older
+ * `/^\s*[-*] (.*$)/gim` (v1.1.3, R8). That one tried a run of white space again from every line start inside the run, so a description
+ * of n line breaks took time quadratic in n (18 s for 200,000 of them in WebKit). Here the greedy `\s*` takes a run once and the scan
+ * goes on after it; backtracking never helped the older rule, since `[-*]` isn't white space.
+ */
+const LIST_ITEM_RULE = /^(\s*)(?:[-*] (.*$))?/gim;
+function listItemReplacer(match, whiteSpace, item) {
+  return item === undefined ? match : '<ul><li>' + item + '</li></ul>';
+}
+function markdownListItems(escaped) {
+  return escaped.replace(LIST_ITEM_RULE, listItemReplacer);
+}
+
+/**
  * The HTML of a task's description. Order: (1) the text's own U+E000 and U+E001 become U+FFFD; (2) the accepted links are cut out
  * and replaced by placeholders (U+E000, an index, U+E001), so no Markdown rule can match anything inside them; (3) the rest is
  * escaped; (4) the Markdown rules run on the escaped text, in the order they always had; (5) the placeholders become the anchors,
@@ -163,16 +178,15 @@ function renderDescription(text) {
   }
   escaped += escapeHTML(raw.slice(pos));
 
-  const html = escaped
+  const ruled = escaped
     .replace(/^### (.*$)/gim, '<h3>$1</h3>')
     .replace(/^## (.*$)/gim, '<h2>$1</h2>')
     .replace(/^# (.*$)/gim, '<h1>$1</h1>')
     .replace(/^&gt; (.*$)/gim, '<blockquote>$1</blockquote>')
     .replace(/\*\*(.*?)\*\*/gim, '<b>$1</b>')
     .replace(/\*(.*?)\*/gim, '<i>$1</i>')
-    .replace(/`([^`]+)`/gim, '<code>$1</code>')
-    .replace(/^\s*[-*] (.*$)/gim, '<ul><li>$1</li></ul>')
-    .replace(/\n$/gim, '<br>');
+    .replace(/`([^`]+)`/gim, '<code>$1</code>');
+  const html = markdownListItems(ruled).replace(/\n$/gim, '<br>');
   return html.replace(PLACEHOLDER, (whole, i) => anchors[Number(i)] || '');
 }
 
