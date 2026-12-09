@@ -1257,3 +1257,17 @@ two overlap): **1 blocker, 5 distinct majors, and the rest minors and nits**. Al
   (HO-16); and the nits (CS-18, HO-15).
 - **Noted, not changed (HO-17):** the tag `v1.0` in the main checkout is a lightweight tag (it points at b08229d), while
   CLAUDE.md calls such tags annotated. Nothing depends on its type; the owner is told in one line.
+
+A second review of the fixed branch (4 findings, RC-01 to RC-04: **1 major, 3 minors**) was applied in full, none declined:
+- **Major (RC-01):** the Windows-side commands in `new-machine.md` section 8 did not work from the WSL session's bash.
+  Inside double quotes bash expands `$env` to nothing, so PowerShell never saw `$env:MP_WORKERS`; an unquoted
+  `C:\src\...` loses its backslashes; and nothing said who makes the Windows clone or from where. Fixed: single quotes for
+  both commands, the first clone made from WSL out of the owner's own clone (no push, no network), the commit fetched from
+  the same place, and the `WSLENV` reason kept.
+- **Minors:** the forcedark project needs the full Chromium build, not the headless shell (RC-02, the download bullet
+  reworded); the baseline's expected difference was hard-coded to the v1.1.5 counts, so it now reads "every test that the old
+  machine's CP-1 row lists as skipped for being POSIX-only", and the final `state.md` must list the skipped tests by suite
+  with each reason (RC-04, in `new-machine.md`, `state.md` and CP-1 11.2); and "the next commit" survived in
+  `checkpoints.md`, `progress/README.md` and `state.md` after HO-11 changed only §2.8, so all four places now say that the
+  parent commits each owner event at once, and §2.8 names the `docs/owner-events` branch for the case where no branch is
+  open or a workflow is writing the worktree (RC-03).
