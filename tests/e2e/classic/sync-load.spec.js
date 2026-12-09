@@ -133,9 +133,13 @@ test.describe('IndexedDB never settles', () => {
     await expect(notice(page)).toBeHidden(); // not failed yet
     expect(await stored(page)).toBe(JSON.stringify(list));
 
-    // the editor of a task with an icon waits for IndexedDB (its file read), so it opens only after the timeout
+    // Changes on purpose in v1.1.3 (item 10, "the dialog opens first"): the editor of a task with an icon used to wait for IndexedDB (its file
+    // read) and so opened only after the timeout. It opens at once now, with no previews; they fill in as they are ready, and after the
+    // timeout the notice says why the icon's file can't be read.
     await tap(cardOf(page, 'Has an icon').locator('.edit-btn'));
-    await expect(page.locator('#itemDialog')).toBeHidden();
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(notice(page)).toBeHidden(); // not failed yet
+    expect(await page.locator('#attachmentPreview .preview-card').count()).toBe(0);
     await page.clock.fastForward(5100); // about 5 s
     await expect(notice(page)).toContainText(FILES_NOTICE);
     await expect(page.locator('#itemDialog')).toBeVisible();
