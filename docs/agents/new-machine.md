@@ -29,7 +29,8 @@ Matches the last item of CP-1 in roadmap §8; the parent does it, the owner push
    and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>"; the
    `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if still needed.
 2. **The final `state.md`** is written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips, the old
-   machine's last `npm test` counts and wall time at its worker count, and what is still pending (the Oracle host's
+   machine's last `npm test` counts and wall time at its worker count, the skipped tests by suite with the reason for each,
+   and what is still pending (the Oracle host's
    retirement, any CP-1 follow-up).
 3. **The owner pushes** (the parent never does), in a separate hand-off message that the parent sends once step 2's merge is
    on `main`: `git push origin main`, `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then

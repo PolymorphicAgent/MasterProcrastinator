@@ -11,8 +11,9 @@ Both files live **on that version's branch**:
 - every agent working on that version keeps it current.
 
 The **checkpoint log**, `checkpoints.md` in this folder, records each checkpoint: the commit deployed, the deploy
-and sign-off dates, and any fix versions (format in roadmap §2.8). The parent adds owner events to it in the next
-commit on an open branch, so it reaches `main` with the next merge.
+and sign-off dates, and any fix versions (format in roadmap §2.8). The parent commits each owner event at once (roadmap
+§2.8): a Log line in the progress file of the open branch it concerns and, for a checkpoint event, this log in the same
+commit. It reaches `main` with that branch's merge.
 
 **[state.md](state.md)** is the one-page state of the whole project: what is in flight, the merge order, the time gates,
 the machine profiles, the known load flakes. It is rewritten in place, and edited only in a Finalize commit or on a

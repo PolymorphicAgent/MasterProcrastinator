@@ -297,9 +297,10 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 
   The parent commits each owner event at once: a Log line in the progress file of the open branch it concerns (a
   docs-only commit, allowed at any time, so a usage limit cannot lose it) and, for a checkpoint event, the checkpoint log in
-  the same commit. It reaches `main` with that branch's merge. `docs/progress/state.md` takes it at the next Finalize (only
-  a Finalize commit or a `chore/*` or `docs/*` branch edits that file). A memory note, if the
-  session keeps one, is only a cache.
+  the same commit. It reaches `main` with that branch's merge. If no branch is open, or a workflow is writing that
+  branch's worktree at the moment, commit it on a `docs/owner-events` branch instead and merge that branch `--no-ff` before
+  the next Finalize. `docs/progress/state.md` takes it at the next Finalize (only a Finalize commit or a `chore/*` or
+  `docs/*` branch edits that file). A memory note, if the session keeps one, is only a cache.
   Owner events outside a checkpoint (the drain, the SRI pin, the hand-off answers) go under a "Before CP-N" heading
   below the table.
 
@@ -2921,8 +2922,9 @@ log):
        the `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if
        still needed.
     2. **The final `docs/progress/state.md`**, written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips,
-       the old machine's last `npm test` counts and wall time at its worker count, and what is still pending (the Oracle
-       host's retirement, CP-1 follow-ups).
+       the old machine's last `npm test` counts and wall time at its worker count, the skipped tests by suite with the
+       reason for each (POSIX-only, by project, and so on), and what is still pending (the Oracle host's retirement, CP-1
+       follow-ups).
     3. **The owner's push commands**, sent in a separate hand-off message once 11.2's merge is on `main` (the parent never
        pushes; not in the CP-1 message, which goes out before the tag and the final `state.md` exist): `git push origin main`,
        `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then `git push origin <branch>` for every branch

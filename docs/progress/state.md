@@ -7,8 +7,8 @@ history is in the progress files (`docs/progress/vX.Y.Z.md`), `checkpoints.md` a
 repo wins**. A memory folder copied from another machine never overrides what is written here.
 
 **Who edits it.** Only a Finalize commit (merges are serial, so no conflict) or a `chore/*` or `docs/*` branch. Never a
-brief or build commit of a branch that runs in parallel with another. An owner event between merges goes in the next
-commit's Log line (roadmap §2.8) and reaches this file at the next Finalize.
+brief or build commit of a branch that runs in parallel with another. An owner event between merges is committed at once, as a Log line
+(roadmap §2.8), and reaches this file at the next Finalize.
 
 **As of 2026-12-08, about 23:45 UTC**, on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
 
@@ -73,7 +73,9 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 9
 skips are the same on every OS, because the tests skip themselves by project, with their reason (`grep -rn "test.skip(" tests/e2e`:
 `bugs-b05` outside the `nowebgl` project, `bugs-b26` outside `mobile`, one `rest-drag` case in `mobile`); a WebKit check that
-cannot store a Blob is an `untestable` annotation, not a skip. So a new machine's e2e total (passed plus skipped) must equal the row above.
+cannot store a Blob is an `untestable` annotation, not a skip. So a new machine's e2e total (passed plus skipped) must equal the row above. The final `state.md`
+(roadmap §8, CP-1 item 11.2) lists the skipped tests by suite, with the reason for each, so the new machine's baseline can
+be compared against it.
 
 At the default 8 workers, one full run took this machine's free RAM from 10.6 GB to under 1 GB (v1.1.2's Finalize). That is why
 workers are sized per machine (`docs/agents/new-machine.md`, roadmap §6 Load) and never copied from this row.
