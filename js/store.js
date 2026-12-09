@@ -397,6 +397,19 @@ function storeAdopt(read) {
   return storeAdoptList(read.kind === 'list' ? read.raw : '[]', read.list);
 }
 
+/**
+ * A `revertOnFail` commit's 'failed' result with `readRaw`: adopt the string it read as storeAdopt adopts a read (the stored list
+ * is what it was, and the list on screen is drawn from it). storeLastSealed is { raw: readRaw } when that read was a list and
+ * { raw: '[]' } when hw.tasks was absent or ''; state.tasks comes from a fresh parse, since `apply` may have changed the parsed
+ * list in place. Returns false when the result isn't one of these (a failure with no readRaw, Put back's own).
+ */
+function storeAdoptFailedRead(result) {
+  if (!result || result.status !== 'failed' || result.readRaw === undefined) return false;
+  const raw = result.readWasList ? result.readRaw : '[]';
+  storeAdoptList(raw, parseStoredList(raw).list || []);
+  return true;
+}
+
 function storeEnterUnreadable() {
   const wasUnreadable = state.unreadable;
   state.unreadable = true;
@@ -413,8 +426,20 @@ function storeGate(spec) {
   return null;
 }
 
+/**
+ * Hand the result to the spec's `done`, which must never throw out of here: a throw inside storePutBackAnswer's loop would skip
+ * storeFinishDecision() and leave every later commit queued until a reload, and one inside the queue's drain would stop the drain.
+ * Like storeApply with `apply`, it catches the throw and throws it again from a timer: a bug is still a page error (the console
+ * guard fails on it), and the queue and the decision go on (v1.1.3, item 4).
+ */
 function storeFinish(spec, result) {
-  if (spec.done) spec.done(result);
+  if (spec.done) {
+    try {
+      spec.done(result);
+    } catch (error) {
+      setTimeout(() => { throw error; }, 0);
+    }
+  }
   return result;
 }
 
@@ -476,6 +501,15 @@ function storeApply(spec, read) {
   const newRaw = JSON.stringify(out);
   if (read.kind === 'list' && newRaw === read.raw) return storeFinish(spec, { status: 'noop', ctx });
   if (!storeWriteTasks(newRaw)) {
+    if (spec.revertOnFail) {
+      // v1.1.3, item 4 (the import and the load's inline move): nothing changes on screen, state.tasks isn't set, nothing is drawn
+      // and the storage-full alert isn't shown here. The read, `apply` and the write ran in one synchronous step, so after the failed
+      // write storage holds exactly the string that was read (its seal is the old one, or none when putting it back failed: the
+      // "missing" rule accepts that since storeLastSealed will equal the string). The result carries that string and whether it was
+      // a list, and the spec's `done` adopts it (storeAdoptFailedRead). storeLastSealed is not the target: when another tab's
+      // sealed write hasn't been handled yet it is older than what storage holds.
+      return storeFinish(spec, { status: 'failed', ctx, readRaw: read.raw, readWasList: read.kind === 'list' });
+    }
     // The change stays on screen and in memory (Export includes it); the next mutation re-reads storage (item 10).
     state.tasks = taskEntries(JSON.parse(newRaw));
     storeUI.render();
@@ -837,19 +871,44 @@ function generateFileId() {
   return 'f_' + out;
 }
 
-/** Decode a data URL into a Blob (moved here from utils.js so the unit tests reach it; item 4 changes how it decodes). */
+/**
+ * Decode a data URL into a Blob (moved here from utils.js so the unit tests reach it). Everything after the FIRST comma is the data
+ * (today's code kept only the text up to a second comma: a percent-encoded URL with a comma lost its tail). Base64 is decoded with
+ * atob. Anything else is percent-decoded byte by byte: each %XX is that byte and any other character becomes its UTF-8 bytes; an
+ * invalid escape throws. The MIME rule is unchanged (header.match(/:(.*?);/), else application/octet-stream). A URL with no comma,
+ * or any decode failure, throws: the move leaves such an item inline and the import fails, so nothing is stored from bytes that
+ * were never read.
+ */
 function dataURLToBlob(dataURL) {
-  const parts = dataURL.split(',');
-  const header = parts[0];
-  const data = parts[1];
+  const comma = dataURL.indexOf(',');
+  if (comma < 0) throw new Error('Invalid data URL: no comma');
+  const header = dataURL.slice(0, comma);
+  const data = dataURL.slice(comma + 1);
   const isBase64 = header.indexOf('base64') !== -1;
   const mime = (header.match(/:(.*?);/) || [,'application/octet-stream'])[1];
-  let byteString;
-  if (isBase64) byteString = atob(data);
-  else byteString = decodeURIComponent(data);
-  const ia = new Uint8Array(byteString.length);
-  for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
-  return new Blob([ia], { type: mime });
+  let bytes;
+  if (isBase64) {
+    const byteString = atob(data);
+    bytes = new Uint8Array(byteString.length);
+    for (let i = 0; i < byteString.length; i++) bytes[i] = byteString.charCodeAt(i);
+  } else {
+    const out = [];
+    const encoder = new TextEncoder();
+    for (let i = 0; i < data.length;) {
+      if (data[i] === '%') {
+        const hex = data.slice(i + 1, i + 3);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new Error('Invalid percent escape in a data URL');
+        out.push(parseInt(hex, 16));
+        i += 3;
+      } else {
+        const cp = data.codePointAt(i);
+        for (const b of encoder.encode(String.fromCodePoint(cp))) out.push(b);
+        i += cp > 0xffff ? 2 : 1;
+      }
+    }
+    bytes = Uint8Array.from(out);
+  }
+  return new Blob([bytes], { type: mime });
 }
 
 /** The deadline of a put by Save or an import: 5 s, and 1 s more for each started 10 MB of the blob. The move uses 5 s flat. */
@@ -994,6 +1053,64 @@ function readProtectedFiles() {
   const read = parseStoredList(raw);
   if (read.kind !== 'list') return { ok: false, ids: new Set() };
   return { ok: true, ids: new Set(read.list.filter((x) => typeof x === 'string')) };
+}
+
+// ---------- Import and the read-only inline items (v1.1.3, brief items 4, 7 and 8) ----------
+
+/**
+ * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
+ * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
+ * moved over it (§4.4). (Moved here from utils.js: the import's question and the unit tests use it.)
+ */
+const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
+
+/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
+function holdsInlineData(task) {
+  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+}
+
+/**
+ * What an import file's entries hold, for the questions and the refusal while file storage is down. `entries` are the objects of
+ * data.tasks (odd shapes are tolerated: an `attachments` that isn't an array counts as [], and entries that aren't objects are
+ * skipped). hasFileData: a non-empty iconDataURL, a non-empty string iconId, an attachment with a dataURL or an id. hasMarkers:
+ * `iconOmitted: true` on an item or `omitted: true` on an attachment (v2's export markers, §4.13).
+ */
+function importFileInfo(entries) {
+  let hasFileData = false;
+  let hasMarkers = false;
+  for (const t of entries) {
+    if (!isObj(t)) continue;
+    if ((typeof t.iconDataURL === 'string' && t.iconDataURL) || (typeof t.iconId === 'string' && t.iconId)) hasFileData = true;
+    if (t.iconOmitted === true) hasMarkers = true;
+    if (!Array.isArray(t.attachments)) continue;
+    for (const a of t.attachments) {
+      if (!isObj(a)) continue;
+      if (a.dataURL || a.id) hasFileData = true;
+      if (a.omitted === true) hasMarkers = true;
+    }
+  }
+  return { hasFileData, hasMarkers };
+}
+
+/** An item that holds an inline icon or an inline attachment of the stored list (the import's inline question), from a parsed list. */
+function listHoldsInlineData(list) {
+  return list.some((t) => isObj(t) && holdsInlineData(t));
+}
+
+const INLINE_CAUSE_ORDER = ['full', 'unavailable', 'unreadable'];
+const INLINE_CAUSE_TEXT = {
+  full: 'browser storage is full',
+  unavailable: "file storage isn't available",
+  unreadable: "their data couldn't be read",
+};
+
+/**
+ * The words for the causes an inline item stays unmoved: every cause in the Set, in a fixed order, joined with "or". An empty Set
+ * (an inline item that arrived after the load, by adoption or Put back) says that file storage isn't available.
+ */
+function inlineCauseText(causes) {
+  const names = INLINE_CAUSE_ORDER.filter((c) => causes && causes.has && causes.has(c)).map((c) => INLINE_CAUSE_TEXT[c]);
+  return names.length ? names.join(' or ') : INLINE_CAUSE_TEXT.unavailable;
 }
 
 // ---------- "Export raw data" (frozen, brief item 6) ----------

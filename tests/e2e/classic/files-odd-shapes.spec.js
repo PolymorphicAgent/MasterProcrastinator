@@ -3,7 +3,8 @@
 //    array exports as []. Stored data is untouched. Before, `[null]` and `{x:1}` threw in the click handler: no file, no message.
 //  - R10 (FIL-5): the ✕ of an attachment that has no `id` (unmoved inline data, which a tab can hold after adopting another tab's
 //    list) does nothing: such a pill has none, and removeAttachment(task, undefined) changes nothing. Before, the filter
-//    `a.id === undefined` removed every id-less attachment of the task at once. v1.1.3 decides how such an item is edited.
+//    `a.id === undefined` removed every id-less attachment of the task at once. v1.1.3 decided how such an item is edited: it is
+//    read-only until its inline data has moved (B24; inline-readonly.spec.js has the gates), so the edit dialog never opens on it.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -77,16 +78,17 @@ test.describe('an attachment with no id', () => {
     await expect(page.locator('.attachment-pill')).toHaveCount(2);
   });
 
-  test('R10: the edit dialog shows no cross for them either, and a Save of another change keeps both', async ({ page, context }) => {
-    await adoptInline(page, context);
+  // Changes on purpose in v1.1.3 (B24's read-only gate): v1.1.2 opened the dialog on such an item, showed no cross for the id-less
+  // attachments and kept both on a Save of another change. The item is read-only now: the alert says why, no dialog opens, and
+  // nothing is written. The adopted item arrived after the load, so no cause was recorded: "file storage isn't available".
+  test('R10: the edit button of an item that holds inline attachments (adopted from another tab) says why and opens no dialog; nothing is written', async ({ page, context }) => {
+    const text = await adoptInline(page, context);
+    const seen = [];
+    page.on('dialog', async (d) => { seen.push({ type: d.type(), message: d.message() }); await d.accept(); });
     await tap(cardOf(page, 'Two inline').locator('.edit-btn'));
-    await expect(page.locator('#itemDialog')).toBeVisible();
-    await expect(page.locator('#attachPreview .remove-attachment-btn')).toHaveCount(0);
-    await page.fill('#titleInput', 'Renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await expect.poll(() => seen.length).toBe(1);
+    expect(seen[0]).toEqual({ type: 'alert', message: "This task still holds files that couldn't be moved into storage (file storage isn't available), so it can't be changed until a reload moves them. You can still export it, or delete it." });
     await expect(page.locator('#itemDialog')).toBeHidden();
-    await expect.poll(async () => JSON.parse(await storedRaw(page, 'hw.tasks'))[0].title).toBe('Renamed');
-    const [stored] = JSON.parse(await storedRaw(page, 'hw.tasks'));
-    expect(stored.attachments).toEqual(WITH_INLINE()[0].attachments); // unmoved inline data is kept exactly as it is
+    expect(await storedRaw(page, 'hw.tasks')).toBe(text); // unmoved inline data is kept exactly as it is
   });
 });

@@ -80,7 +80,9 @@ test.describe('IndexedDB fails to open', () => {
     expect(saved.slice(1)).toEqual(plainList().slice(1)); // everything else as it was
   });
 
-  test('the file actions say why instead of failing silently: open, the cross, Save with a chosen file, Export', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (the owner's Q1): Export while file storage is down no longer refuses with the files notice: it asks
+  // "... Export your tasks without them?", and OK writes the file with the omitted markers (inline-export.spec.js has the contents).
+  test('the file actions say why instead of failing silently: open, the cross, Save with a chosen file; Export asks to leave the files out', async ({ page }) => {
     await bootWith(page, 'fail');
     await waitForLoaded(page);
     const before = await stored(page);
@@ -94,9 +96,10 @@ test.describe('IndexedDB fails to open', () => {
     // the cross: it says why, asks nothing and removes nothing
     await tap(cardOf(page, 'Has a file').locator('.remove-attachment-btn'));
     await expect.poll(() => dialogs.length).toBe(2);
-    // export with files
+    // export with files: the question (accepted here), then the file without the stored files
     await tap(page.locator('#exportBtn'));
     await expect.poll(() => dialogs.length).toBe(3);
+    await expect.poll(() => downloads).toEqual(['todo-list.json']);
     // Save with a chosen file: it alerts, saves nothing, and the dialog stays open
     await tap(cardOf(page, 'Plain').locator('.edit-btn'));
     await expect(page.locator('#itemDialog')).toBeVisible();
@@ -104,12 +107,11 @@ test.describe('IndexedDB fails to open', () => {
     await page.fill('#titleInput', 'Plain, edited');
     await tap(page.locator('#saveItemBtn'));
     await expect.poll(() => dialogs.length).toBe(4);
-    expect(dialogs.map((d) => d.type)).toEqual(['alert', 'alert', 'alert', 'alert']);
-    expect(dialogs.map((d) => d.message)).toEqual([FILES_NOTICE, FILES_NOTICE, FILES_NOTICE, FILES_NOTICE]);
+    expect(dialogs.map((d) => d.type)).toEqual(['alert', 'alert', 'confirm', 'alert']);
+    expect(dialogs.map((d) => d.message)).toEqual([FILES_NOTICE, FILES_NOTICE, "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?", FILES_NOTICE]);
     await expect(page.locator('#itemDialog')).toBeVisible();
     expect(await stored(page)).toBe(before);
-    await page.waitForTimeout(300);
-    expect(downloads).toEqual([]); // no export file was made
+    expect(downloads).toEqual(['todo-list.json']); // the export file was made, once
   });
 
   test('a file-free mutation works (the checkbox)', async ({ page }) => {

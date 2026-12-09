@@ -1,9 +1,9 @@
 // Characterization of classic's export and import (v1.1.0): the file Export writes, the round trip through Import, the
 // overwrite confirmation, and the ways an import fails.
 //
-// Which icon fields classic removes, and when: a save deletes `iconDataURL` only (B24's behaviour: v1.1.3 keeps an
-// unmoved `iconDataURL`); an import deletes `iconDataURL`, `iconName` and `iconType`; the load deletes all three only when
-// it moves an inline icon into IndexedDB.
+// Which icon fields classic removes, and when: a save with a chosen icon deletes `iconDataURL`, `iconName` and `iconType`
+// (an item that holds an unmoved inline icon is read-only, v1.1.3); an import deletes all three (and `iconOmitted`); the load
+// deletes them only when it moves an inline icon into IndexedDB.
 //
 // What the historical export shapes and hostile files do on import is files-fixtures.spec.js. Not asserted here, because other
 // parts own them: the files an overwriting import frees (queued since v1.1.3: bugs-b08.spec.js), the legacy inline load (B24).
@@ -276,7 +276,8 @@ test.describe('An import that fails', () => {
     ['tasks that is not an array', { version: 1, tasks: 'nope' }, 'Import failed: Invalid file.'],
     ['a bare array instead of an object', [{ id: 't_x', title: 'bare array' }], 'Import failed: Invalid file.'],
     ['a data URL that is not valid base64', { tasks: [{ id: 't_a', title: 'A', attachments: [{ name: 'bad.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,@@@@' }] }] }, /^Import failed: /],
-    ['a null entry in tasks', { tasks: [{ id: 't_a', title: 'A' }, null] }, /^Import failed: /],
+    // an earlier item's put succeeded, a later item's data URL is bad: the import fails and the first item's record is deleted again
+    ['a later item that throws after an earlier put', { tasks: [{ id: 't_a', title: 'A', attachments: [{ name: 'ok.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,aGk=' }] }, { id: 't_b', title: 'B', attachments: [{ name: 'bad.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,@@@@' }] }] }, /^Import failed: /],
   ];
   for (const [label, content, message] of failures) {
     test(`${label}: an alert, and the current tasks stay`, async ({ page }) => {
@@ -291,9 +292,20 @@ test.describe('An import that fails', () => {
       else expect(d.seen[1].message).toMatch(message);
       await expect(page.locator('.todo-item .title')).toHaveText(['Keep me']);
       expect(await storedTasks(page)).toEqual(before);
+      expect((await readFiles(page)).map((f) => f.id)).toEqual([]); // every record the attempt wrote is deleted again
       await expect.poll(() => page.locator('#importFile').evaluate((i) => i.value)).toBe('');
     });
   }
+
+  // Changes on purpose in v1.1.3 (item 4): a non-object entry in `tasks` is skipped (Export skips one too), so a null entry is no failure.
+  test('a null entry in tasks is skipped: the other task is imported and there is no alert', async ({ page }) => {
+    const d = dialogs(page);
+    await boot(page, { tasks: [task('t_keep', 'Keep me')] });
+    await importFile(page, asPayload({ tasks: [{ id: 't_a', title: 'A' }, null, 7, 'x'] }));
+    await expect(page.locator('.todo-item .title')).toHaveText(['A']);
+    expect(d.seen.map((x) => x.type)).toEqual(['confirm']); // only the overwrite question
+    expect((await storedTasks(page)).map((t) => t.id)).toEqual(['t_a']);
+  });
 
   test('with nothing to overwrite there is no question, only the alert', async ({ page }) => {
     const d = dialogs(page);

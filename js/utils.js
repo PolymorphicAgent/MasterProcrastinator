@@ -19,6 +19,26 @@ const NOTICE_UNREADABLE = "Your saved tasks couldn't be read; nothing was change
 const NOTICE_FILES = "File storage isn't available right now, so icons and attachments can't be shown or added. Your tasks are safe. Reload to try again.";
 const NOTICE_SEAL_BROKEN = "Another tab running an older version changed your tasks. Close the site's other tabs, then reload.";
 
+// Items that still hold files that couldn't be moved into storage (B24, v1.1.3, item 7). The notice names the causes this load
+// recorded (state.inlineCauses) and offers the same Export as the header's button. It is present while any item of state.tasks
+// holds inline data once the load has finished, and gone when none does (updateInlineNotice, called by render()).
+function inlineNoticeText() {
+  return "Some tasks still hold files that couldn't be moved into storage, because " + inlineCauseText(state.inlineCauses) +
+    ". They can't be changed until a reload moves them. Export your tasks to keep a copy.";
+}
+
+/** The alert of an action that an item with unmoved inline data refuses (the gate in each commit, and openEditor). */
+function inlineReadOnlyMessage() {
+  return "This task still holds files that couldn't be moved into storage (" + inlineCauseText(state.inlineCauses) +
+    "), so it can't be changed until a reload moves them. You can still export it, or delete it.";
+}
+
+function updateInlineNotice() {
+  if (!state.loaded) return; // the move may still be running: the notice is judged once the load has finished
+  if (state.tasks.some((t) => isObj(t) && holdsInlineData(t))) setNotice('inline', inlineNoticeText(), { label: 'Export', onClick: () => runExport() });
+  else clearNotice('inline');
+}
+
 const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
 
 /** Show (or update) one notice entry: its row is created the first time and updated in place after that. */
@@ -164,6 +184,7 @@ async function loadLocal() {
         await moveInlineFiles();
       } catch (err) {
         console.warn('inline files were not moved: file storage is unavailable', err);
+        state.inlineCauses.add('unavailable'); // the open failed or timed out (or the move itself threw): the move was skipped for this load
       }
     }
   } finally {
@@ -174,63 +195,85 @@ async function loadLocal() {
   }
   // A write that another tab made during the load reached no listener (events before `state.loaded` are dropped): compare now
   storeResync();
+  updateInlineNotice(); // the items that still hold inline data after the move (render() keeps it up to date from now on)
   processDueDeletes(); // due entries of mp.pendingDeletes (item 3); the load doesn't wait for it, and it never rejects
 }
 
 /**
- * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
- * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
- * moved over it (§4.4).
+ * Start a clean-up delete of each of these file records (§4.4, §4.8): records that an attempt wrote and that nothing ever
+ * referenced (a failed or expired put, a refused or cancelled commit, a lost compare-and-swap). Each delete is its own call, started
+ * at once, never aborted and never awaited, so one that fails doesn't stop the others and a commit that is slow to finish doesn't
+ * make them give up. A failure is logged with console.warn.
  */
-const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
-
-/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
-function holdsInlineData(task) {
-  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+function cleanUpFiles(ids) {
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    deleteFileById(id).catch((err) => console.warn('cleanup of ' + id + ' failed', err));
+  }
 }
 
-// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
-// stays inline, an attachment whose put fails is dropped (B24 changes that in v1.1.3). The result is one commit through
-// the load-only entry of the store, and only when the move changed something: the patch deletes iconDataURL, iconName and
-// iconType only on an item whose icon put succeeded, and replaces an attachment entry only while it still holds the same
-// dataURL on the freshly read item.
+// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB (B24, §4.4: frozen). It runs on every load where an
+// item still holds inline data and the open resolved. Per item, in list order: everything is decoded first (a failure makes the
+// item unmovable for this load, cause "unreadable", and nothing is put for it), the ids are chosen, then the puts run one after
+// another, the icon first and then each inline attachment in its order. A failed put starts clean-up deletes of the item's records
+// and leaves its inline fields byte for byte (the cause comes from fileCauseOf); the first expiry (TimeoutError) ends the move for
+// this load: the item in flight and every item not yet tried count as failed ("unavailable"). One commit, `loadOnly` and
+// `revertOnFail`, patches only the items whose puts all succeeded, with a compare-and-swap per entry on the freshly read item
+// (the patch deletes iconDataURL, iconName and iconType only while the identical iconDataURL is still there, and replaces an
+// attachment entry only while it still holds the same dataURL). A failure of the move goes to console.warn, and the notice tells
+// the user. state.inlineCauses holds the causes this load recorded.
 async function moveInlineFiles() {
-  const jobs = [];
-  const writtenIds = []; // every record this move wrote
+  const causes = state.inlineCauses;
+  const jobs = []; // the items whose puts all succeeded
+  let ended = false; // a put expired: the move ends for this load
   for (const task of state.tasks) {
-    const job = { task, icon: undefined, attachments: [] };
-    if (inlineIconOf(task)) {
-      try {
+    if (!holdsInlineData(task)) continue;
+    if (ended) { causes.add('unavailable'); continue; }
+    const plan = [];
+    try {
+      if (inlineIconOf(task)) {
         const blob = dataURLToBlob(task.iconDataURL);
-        const id = generateFileId();
-        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type, id, FILE_PUT_DEADLINE_MS);
-        writtenIds.push(id);
-      } catch (e) {
-        console.warn('icon migration failed', e);
+        plan.push({ icon: true, blob, name: task.iconName || 'icon', type: task.iconType || blob.type });
       }
-    }
-    if (Array.isArray(task.attachments)) {
-      for (const a of task.attachments) {
+      for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
         if (!isObj(a) || !a.dataURL) continue;
-        try {
-          const blob = dataURLToBlob(a.dataURL);
-          const id = generateFileId();
-          await putFileBlob(blob, a.name || 'file', a.type || blob.type, id, FILE_PUT_DEADLINE_MS);
-          writtenIds.push(id);
-          job.attachments.push({ dataURL: a.dataURL, ref: { id, name: a.name || 'file', type: a.type || blob.type } });
-        } catch (e) {
-          console.warn('attachment migration failed', e);
-          job.attachments.push({ dataURL: a.dataURL, ref: null });
-        }
+        const blob = dataURLToBlob(a.dataURL);
+        plan.push({ icon: false, dataURL: a.dataURL, blob, name: a.name || 'file', type: a.type || blob.type });
       }
+    } catch (e) {
+      console.warn('inline files could not be read; the item stays as it is', e);
+      causes.add('unreadable');
+      continue;
     }
-    if (job.icon !== undefined || job.attachments.length) jobs.push(job);
+    for (const p of plan) p.id = generateFileId(); // every id is chosen before any put of the item
+    const job = { task, icon: undefined, attachments: [], ids: plan.map((p) => p.id) };
+    let failure = null;
+    for (const p of plan) {
+      try {
+        await putFileBlob(p.blob, p.name, p.type, p.id, FILE_PUT_DEADLINE_MS);
+      } catch (e) {
+        failure = e;
+        break;
+      }
+      if (p.icon) job.icon = p.id;
+      else job.attachments.push({ dataURL: p.dataURL, ref: { id: p.id, name: p.name, type: p.type } });
+    }
+    if (failure) {
+      console.warn('inline files were not moved for one item; it stays as it is', failure);
+      causes.add(fileCauseOf(failure));
+      cleanUpFiles(job.ids); // the records already written for this item (and the one that failed or expired)
+      if (failure.name === 'TimeoutError') ended = true;
+      continue;
+    }
+    jobs.push(job);
   }
   if (!jobs.length) return;
+  const writtenIds = jobs.flatMap((j) => j.ids);
 
   tasksCommit({
     name: 'inlineMove',
     loadOnly: true,
+    revertOnFail: true, // a failed write changes nothing on screen and shows no alert (the notice tells the user)
     apply(list) {
       let changed = false;
       for (const job of jobs) {
@@ -247,13 +290,16 @@ async function moveInlineFiles() {
           // each entry that still holds the dataURL this move read is replaced by its result, in order (two entries may
           // hold the same bytes); one that holds anything else is another tab's change and stays
           const queue = job.attachments.slice();
-          patch.attachments = cur.attachments.flatMap(a => {
+          let matched = 0;
+          const next = cur.attachments.flatMap(a => {
             if (!isObj(a) || !a.dataURL) return [a];
             const k = queue.findIndex(x => x.dataURL === a.dataURL);
             if (k < 0) return [a];
             const [m] = queue.splice(k, 1);
-            return m.ref ? [m.ref] : [];
+            matched++;
+            return [m.ref];
           });
+          if (matched) patch.attachments = next; // nothing matched (another tab moved the item first): the item is not touched
         }
         if (!Object.keys(patch).length) continue;
         list[i] = patchTaskItem(cur, patch, { remove });
@@ -262,22 +308,23 @@ async function moveInlineFiles() {
       return changed ? list : null;
     },
     done(result) {
-      // Records this move wrote that nothing in the stored list references (another tab moved the item first, or the item
-      // is gone). Nothing is deleted when the write failed: the list in memory references them.
-      if (result.status === 'written') releaseFiles(writtenIds, result.list);
-      else if (result.status === 'noop') releaseFiles(writtenIds, readStoredTasks().list || []);
+      if (result.status === 'written') {
+        // the records that the stored list doesn't reference (a lost compare-and-swap: another tab moved the item first, or it is gone)
+        const used = fileRefsOf(result.list);
+        cleanUpFiles(writtenIds.filter((id) => !used.has(id)));
+      } else if (result.status === 'failed') {
+        // the hw.tasks write failed (item 4's revertOnFail): the list read, which still holds the inline data, is adopted and drawn
+        // again, every item the move tried gets the cause "full", and all its records are deleted. A failure without readRaw is
+        // Put back's own write failing: it has drawn its list and shown its alert, and the move only cleans up and records the cause.
+        storeAdoptFailedRead(result);
+        causes.add('full');
+        cleanUpFiles(writtenIds);
+      } else {
+        cleanUpFiles(writtenIds); // noop, refused, error: state.tasks was never changed and nothing references these records
+      }
+      updateInlineNotice();
     },
   });
-}
-
-/** Delete the file records in `ids` that no task of `written` (the list just stored) references. */
-function releaseFiles(ids, written) {
-  const used = fileRefsOf(written);
-  const unused = ids.filter(id => id && !used.has(id));
-  if (!unused.length) return;
-  (async () => {
-    for (const id of unused) await deleteFileById(id);
-  })().catch(err => console.warn('cleanup failed', err));
 }
 
 // ---------- Deferred deletion: the due entries of mp.pendingDeletes (v1.1.3, roadmap §4.8, item 3) ----------
@@ -750,6 +797,8 @@ function setupDragAndDrop(listEl, completedFlag) {
         tasksCommit({
           name: 'drop',
           apply(list, ctx) {
+            const at = findTaskIndex(list, task);
+            if (at >= 0 && holdsInlineData(list[at])) { ctx.inline = true; return null; } // B24 (item 7): read-only until the inline data has moved
             const to = moveTaskInList(list, task, { before: beforeTasks, after: afterTasks });
             if (to < 0) { ctx.missing = true; return null; }
             // a drop between lists also changes `completed`; a reorder alone only gives an id-less task its id
@@ -761,7 +810,10 @@ function setupDragAndDrop(listEl, completedFlag) {
             return list;
           },
           // anything but a write puts the DOM back
-          done(result) { if (result.status !== 'written') render(); },
+          done(result) {
+            if (result.ctx.inline) storeDialog('alert', inlineReadOnlyMessage());
+            if (result.status !== 'written') render();
+          },
         });
       }
     });

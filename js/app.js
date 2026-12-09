@@ -27,6 +27,7 @@ function render() {
   // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
   // visibility changes, unload or the 20-minute tick)
   updateProgress();
+  updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
   //TODO: toggle particles based on state.particles
 }
 
@@ -392,6 +393,9 @@ async function openEditor(ref=null) {
   setSaving(false);
   const task = ref == null ? null : resolveTask(ref);
   if (ref != null && !task) return;
+  // B24 (item 7): an item that holds inline data is read-only: the alert says why and no dialog opens (the commit checks again on the
+  // fresh item: this tab's copy may be stale)
+  if (task && holdsInlineData(task)) { storeDialog('alert', inlineReadOnlyMessage()); return; }
   // the dialog's copy of the task as read: it finds the task again in the fresh list, and it is what "save as a new task" copies
   editingTask = task ? JSON.parse(JSON.stringify(task)) : null;
   els.dialogTitle.textContent = task ? 'Edit Task' : 'New Task';
@@ -417,10 +421,7 @@ async function openEditor(ref=null) {
 
 /** Delete file records that this save wrote and that nothing references. */
 function discardNewFiles(ids) {
-  if (!ids.length) return;
-  (async () => {
-    for (const id of ids) await deleteFileById(id);
-  })().catch(err => console.warn('cleanup failed', err));
+  cleanUpFiles(ids); // each delete is started at once and independently; never aborted, never awaited
 }
 
 const SAVE_AS_NEW_QUESTION = 'This task was deleted in another tab. Save your changes as a new task?';
@@ -529,6 +530,8 @@ els.itemForm.addEventListener('submit', async (e) => {
       // patch only what the user changed; an untouched field stays as stored (if another tab put the original back, the
       // edit's patch applies to it)
       const cur = list[i];
+      // B24 (item 7): the fresh item holds inline data (this tab's copy was stale): nothing is written, the commit says why
+      if (holdsInlineData(cur)) { ctx.inline = true; return null; }
       const patch = changedFields(cur);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
       if (newIconId) ctx.freed = [cur.iconId]; // the fresh item's old icon stops being used (queued in done, §4.8)
@@ -549,6 +552,15 @@ els.itemForm.addEventListener('submit', async (e) => {
           discardNewFiles(newFileIds);
           setSaving(false);
         }
+        return;
+      }
+      if (result.ctx.inline) {
+        // The read-only gate refused this Save: the records it wrote are deleted (nothing references them), the alert says why, and the
+        // dialog stays open with its input and Save enabled again, as when the save-as-new question is cancelled.
+        discardNewFiles(newFileIds);
+        setSaving(false);
+        storeDialog('alert', inlineReadOnlyMessage());
+        render();
         return;
       }
       if (result.status === 'written') queueFreedFiles(result.ctx.freed || [], result.list); // a replaced icon: queued, never deleted at once
@@ -575,6 +587,7 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       const i = findTaskIndex(list, target);
       if (i < 0) { ctx.missing = true; return null; }
       const cur = list[i];
+      if (holdsInlineData(cur)) { ctx.inline = true; return null; } // B24 (item 7): the item is read-only until its inline data has moved
       if (!Array.isArray(cur.attachments)) return null;
       const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
       if (next.length === cur.attachments.length) return null;
@@ -585,6 +598,7 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
     },
     done(result) {
       if (result.status === 'written') queueFreedFiles([fileId], result.list);
+      if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); }
       if (onDone) onDone(result);
     },
   });
@@ -593,21 +607,48 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
 /** The file ids that a task holds: its icon and its attachments. */
 const filesOfTask = (t) => [t.iconId, ...(Array.isArray(t.attachments) ? t.attachments : []).map(a => isObj(a) ? a.id : null)].filter(id => typeof id === 'string' && id);
 
+// An item that holds inline data is deleted only after its own confirmation (B24, §4.4): its files were never moved into storage and go
+// with it, for good. The plain question comes first for an item that doesn't hold any in this tab's copy; if the fresh item does,
+// the commit refuses (ctx.inline) and done asks again with this text.
+const INLINE_DELETE_QUESTION = "This task still holds files that couldn't be moved into storage. Deleting it deletes them too, for good. Export first to keep a copy. Delete anyway?";
+
 function deleteTask(ref, prompt=true) {
   const task = resolveTask(ref);
   if (!task || !taskCanMutate()) return;
   // a prompt ends the step: the mutation starts from the top (re-read, checks, patch, write) after it, and the commit waits
-  // 250 ms after the dialog (the settle, js/store.js) before it reads
-  if (prompt && !storeDialog('confirm', 'Delete this task?')) return;
+  // 250 ms after the dialog (the settle, js/store.js) before it reads. Which question was shown is recorded in the spec.
+  let confirmed = 'none';
+  if (prompt) {
+    if (holdsInlineData(task)) {
+      if (!storeDialog('confirm', INLINE_DELETE_QUESTION)) return;
+      confirmed = 'inline';
+    } else {
+      if (!storeDialog('confirm', 'Delete this task?')) return;
+      confirmed = 'plain';
+    }
+  }
+  commitDelete(task, confirmed);
+}
+
+function commitDelete(task, confirmed) {
   tasksCommit({
     name: 'delete',
+    confirmed,
     apply(list, ctx) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; } // already deleted elsewhere
+      // after the inline confirmation the delete commits whatever the fresh item holds (the user decided); after any other, an item that
+      // holds inline data now (another tab, or an adoption, changed it) is not deleted without that question
+      if (confirmed !== 'inline' && holdsInlineData(list[i])) { ctx.inline = true; return null; }
       ctx.removed = list.splice(i, 1)[0];
       return list;
     },
     done(result) {
+      if (result.ctx.inline) {
+        if (storeDialog('confirm', INLINE_DELETE_QUESTION)) commitDelete(task, 'inline'); // a new commit from the top, after the settle
+        else render();
+        return;
+      }
       // queue the removed task's files that no task of the stored list still uses (never when the write failed; §4.8)
       if (result.status === 'written' && result.ctx.removed) queueFreedFiles(filesOfTask(result.ctx.removed), result.list);
       if (result.status !== 'written') render();
@@ -623,6 +664,7 @@ function duplicateTask(ref) {
     apply(list, ctx) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; }
+      if (holdsInlineData(list[i])) { ctx.inline = true; return null; } // B24 (item 7)
       const copy = JSON.parse(JSON.stringify(list[i]));
       // B13 and item 8: a duplicate keeps " (copy)" and completed: false, gets a fresh id, createdAt = updatedAt = now and
       // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
@@ -636,6 +678,7 @@ function duplicateTask(ref) {
       list.splice(i + 1, 0, normalizeTaskItem(copy));
       return list;
     },
+    done(result) { if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); } },
   });
 }
 
@@ -650,12 +693,16 @@ function toggleComplete(ref, isDone) {
       // completing or un-completing is a content change (item 8): updatedAt, and completedAt = now or null. A toggle that
       // finds the task already in that state (another tab did it) changes nothing and stamps nothing.
       if (!!list[i].completed === !!isDone) return null;
+      if (holdsInlineData(list[i])) { ctx.inline = true; return null; } // B24 (item 7)
       const now = Date.now();
       list[i] = patchTaskItem(list[i], { completed: !!isDone, completedAt: isDone ? now : null }, { stamp: now });
       return list;
     },
     // a refused or no-op toggle puts the checkbox back
-    done(result) { if (result.status !== 'written') render(); },
+    done(result) {
+      if (result.ctx.inline) storeDialog('alert', inlineReadOnlyMessage());
+      if (result.status !== 'written') render();
+    },
   });
 }
 
@@ -685,72 +732,164 @@ els.clearCompletedBtn.addEventListener('click', () => {
     name: 'clearCompleted',
     apply(list, ctx) {
       ctx.removed = [];
+      ctx.keptInline = 0;
       const next = list.filter(e => {
-        const doomedNow = isObj(e) && e.completed && (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)));
-        if (doomedNow) ctx.removed.push(e);
-        return !doomedNow;
+        // frozen (§4.6, §4.12): only an object with completed === true, in the set taken after the confirm, whose kind is absent or
+        // 'task' (an 'event', and any kind a later version adds, stays and is never counted), and that holds no inline data
+        const doomedNow = isObj(e) && e.completed === true && (e.kind === undefined || e.kind === 'task') &&
+          (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)));
+        if (!doomedNow) return true;
+        if (holdsInlineData(e)) { ctx.keptInline++; return true; } // B24: skipped and counted, never stripped
+        ctx.removed.push(e);
+        return false;
       });
       return next.length === list.length ? null : next;
     },
-    // the removed items' files are queued (§4.8, B8), unless a task of the written list still references them
+    // the removed items' files are queued (§4.8, B8), unless a task of the written list still references them; then, for a write
+    // and for a no-op, the alert says how many completed items were kept because they hold inline data
     done(result) {
       if (result.status === 'written') queueFreedFiles(result.ctx.removed.flatMap(filesOfTask), result.list);
+      if ((result.status === 'written' || result.status === 'noop') && result.ctx.keptInline) {
+        const n = result.ctx.keptInline;
+        storeDialog('alert', n === 1
+          ? "1 completed task still holds files that couldn't be moved into storage, so it was kept. Export first to keep a copy, then delete it on its own."
+          : n + " completed tasks still hold files that couldn't be moved into storage, so they were kept. Export first to keep a copy, then delete them one by one.");
+      }
     },
   });
 });
 
 // ---------- Export/Import ----------
-els.exportBtn.addEventListener('click', async () => {
-  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
-  // unreadable while open still has the list it shows, and exports it.
-  if (state.unreadable && !storeLastSealed) {
-    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
-    return;
+// Export (B24 and the owner's Q1, v1.1.3, item 8). One function serves the header's button and the inline notice's Export button.
+//   - An item's inline icon and inline attachments (a dataURL and no id) are written exactly as stored, in their place.
+//   - A stored icon and stored attachments are read from IndexedDB, as before; a record that isn't there (a read that resolves with
+//     nothing) is left out, with no marker.
+//   - While file storage is down, or when reading a record fails (the open fails or times out, a read rejects or passes its deadline,
+//     or a record's blob can't be read), Export asks once: "... Export your tasks without them?" Cancel exports nothing. OK writes
+//     v2's markers (§4.13) for every stored reference: iconOmitted: true (and no iconId, iconDataURL, iconName or iconType) and
+//     {name, type, omitted: true} for each stored attachment, with the inline data in full.
+//   - A stored iconOmitted is deleted from the copy of every item unless this export writes its own marker for the item.
+//   - No rejection leaves the click handler.
+const EXPORT_WITHOUT_FILES_QUESTION = "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?";
+
+/** A failure to read a stored file while exporting (a record read, or a record's blob): the export then asks its question. */
+function exportFilesDownError(cause) {
+  const e = new Error('file storage could not be read for the export');
+  e.name = 'ExportFilesDown';
+  e.cause = cause;
+  return e;
+}
+
+/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. */
+async function exportRecord(id) {
+  let rec;
+  try {
+    rec = await getFileRecord(id);
+  } catch (err) {
+    throw exportFilesDownError(err);
   }
-  // An export with files needs file storage: if it is unavailable the export says why instead of leaving the files out
-  if (state.tasks.some(t => filesOfTask(t).length)) {
-    try {
-      await openDB();
-    } catch (err) {
-      alertIfFilesUnavailable();
-      return;
-    }
+  return rec && rec.blob ? rec : null;
+}
+
+async function exportDataURL(blob) {
+  try {
+    return await blobToDataURL(blob);
+  } catch (err) {
+    throw exportFilesDownError(err);
   }
-  // Build full export object with attachments inlined
-  const exportTasks = [];
-  for (const t of state.tasks) {
+}
+
+/** The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files. */
+async function buildExportTasks(tasks, down) {
+  const out = [];
+  for (const t of tasks) {
     const tcopy = { ...t };
-    // icon
-    if (t.iconId) {
-      const rec = await getFileRecord(t.iconId);
-      if (rec && rec.blob) {
-        tcopy.iconDataURL = await blobToDataURL(rec.blob);
-        tcopy.iconName = rec.name;
-        tcopy.iconType = rec.type;
+    delete tcopy.iconOmitted; // a stored marker is never copied (classic 1.0's import leaves it in hw.tasks); a marker of this export is set below
+    // icon: the inline fields (iconDataURL, iconName, iconType) pass through as they are
+    if (typeof t.iconId === 'string' && t.iconId) {
+      if (down) {
+        for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
+        tcopy.iconOmitted = true;
+      } else {
+        const rec = await exportRecord(t.iconId);
+        if (rec) {
+          tcopy.iconDataURL = await exportDataURL(rec.blob);
+          tcopy.iconName = rec.name;
+          tcopy.iconType = rec.type;
+        }
       }
     }
     // attachments
     const outAtt = [];
     for (const a of (Array.isArray(t.attachments) ? t.attachments : [])) { // an entry that isn't an object is kept in storage and left out (R9)
       if (!isObj(a)) continue;
-      const rec = await getFileRecord(a.id);
-      if (rec && rec.blob) {
+      if (a.dataURL && !a.id) { outAtt.push(a); continue; } // unmoved inline data: exactly as stored, every field kept (B24, §4.4)
+      if (!a.id) continue;
+      if (down) { outAtt.push({ name: a.name, type: a.type, omitted: true }); continue; }
+      const rec = await exportRecord(a.id);
+      if (rec) {
         outAtt.push({
           name: rec.name,
           type: rec.type,
-          dataURL: await blobToDataURL(rec.blob)
+          dataURL: await exportDataURL(rec.blob)
         });
       }
     }
     tcopy.attachments = outAtt;
-    exportTasks.push(tcopy);
+    out.push(tcopy);
+  }
+  return out;
+}
+
+async function exportTasksFile() {
+  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
+  // unreadable while open still has the list it shows, and exports it.
+  if (state.unreadable && !storeLastSealed) {
+    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
+    return;
+  }
+  const tasks = state.tasks;
+  // Is file storage down while the list references stored files? (state.filesUnavailable is set by a failed or timed-out open)
+  let down = false;
+  if (tasks.some(t => filesOfTask(t).length)) {
+    if (state.filesUnavailable) down = true;
+    else {
+      try {
+        await openDB();
+      } catch (err) {
+        down = true;
+      }
+    }
+  }
+  if (down && !storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
+  let exportTasks;
+  try {
+    exportTasks = await buildExportTasks(tasks, down);
+  } catch (err) {
+    if (down || !err || err.name !== 'ExportFilesDown') throw err;
+    // a record read failed: Export stops reading records and asks the same question once
+    console.warn('export: file storage could not be read', err.cause);
+    if (!storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
+    exportTasks = await buildExportTasks(tasks, true);
   }
   const blob = new Blob([JSON.stringify({ version:1, exportedAt: new Date().toISOString(), tasks: exportTasks }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = 'todo-list.json'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url), 3000);
-});
+}
+
+/** Export (the header's button and the inline notice's button): never rejects. */
+async function runExport() {
+  try {
+    await exportTasksFile();
+  } catch (err) {
+    console.warn('export failed', err);
+    storeDialog('alert', 'Export failed: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+els.exportBtn.addEventListener('click', () => { runExport(); });
 
 // ---------- Keyboard shortcuts ----------
 window.addEventListener('keydown', (e) => {

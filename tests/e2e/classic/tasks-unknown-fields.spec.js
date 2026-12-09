@@ -4,11 +4,11 @@
 // What the code does today, pinned here (it differs a little from the roadmap's summary):
 //   * item fields classic doesn't know are kept, in memory and in hw.tasks, through edit, duplicate and complete;
 //   * every save rebuilds attachments as { id, name, type } (other keys of an attachment are dropped);
-//   * every save drops `iconDataURL` from the stored copy (B24's behaviour; v1.1.3 keeps an unmoved one), but not `iconName` / `iconType`;
+//   * a save drops `iconDataURL` only when it stores a chosen icon (v1.1.2), and an item that still holds inline data is read-only (v1.1.3);
 //   * the load that moves inline data into IndexedDB deletes iconDataURL, iconName and iconType of that task;
-//   * the import deletes all three on every item;
+//   * the import deletes all three on every item, and keeps a bare file reference only if it is a file id whose record exists;
 //   * an attachment with neither a dataURL nor an id is dropped, by the load and by the import.
-// B24 (a failed move into IndexedDB loses the inline data) belongs to the bugs2 spec.
+// B24 (a failed move into IndexedDB loses the inline data) is bugs-b24.spec.js and inline-move.spec.js.
 //
 // Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (tasks-crud.spec.js has it).
 // Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
@@ -37,7 +37,7 @@ test.describe('fields classic does not know, as stored', () => {
     expect(stored[0].nested).toEqual({ x: { y: [true, null] } });
     expect(stored[0].unicode).toBe('café ☕');
     // iconName and iconType are NOT removed when there is no iconDataURL to move
-    expect(stored[0]).toMatchObject({ iconId: 'f_known_ico', iconName: 'kept-icon-name.png', iconType: 'image/png' });
+    expect(stored[0]).toMatchObject({ iconId: 'f_knownico', iconName: 'kept-icon-name.png', iconType: 'image/png' });
     expect(Object.keys(stored[0]).sort()).toEqual(Object.keys(t1).sort());
   });
 
@@ -56,7 +56,7 @@ test.describe('fields classic does not know, as stored', () => {
     expect(edited).toEqual({
       ...t1, updatedAt: undefined,
       title: 'Edited', description: 'edited',
-      attachments: [{ id: 'f_known_att', name: 'a.txt', type: 'text/plain' }],
+      attachments: [{ id: 'f_knownatt', name: 'a.txt', type: 'text/plain' }],
     });
     expectStamp(updatedAt, win); // the fixture's updatedAt is replaced by now (an edit is a content change)
   });
@@ -170,18 +170,19 @@ test.describe('import', () => {
       attachments: [
         { name: 'n.txt', type: 'text/plain', dataURL: txt },
         { name: 'nothing.txt', type: 'text/plain' }, // neither a dataURL nor an id: dropped
-        { id: 'f_known_att', name: 'a.txt', type: 'text/plain', size: 5 }, // an id: kept (rebuilt on save)
+        { id: 'f_knownatt', name: 'a.txt', type: 'text/plain', size: 5 }, // an id with a record: kept (rebuilt on save)
+        { id: 'f_odd_x', name: 'odd.txt', type: 'text/plain' }, // a record exists, but the id is not a file id (a second underscore): dropped
       ],
       extraField: { keep: ['me'] }, kind: 'note',
     },
     { title: 'No id, null attachments', completed: true, attachments: null, createdAt: 22 }, // gets a new id
-    { id: 't_imp00003', title: 'Icon id and names without data', iconId: 'f_known_ico', iconName: 'gone.png', iconType: 'image/gone', attachments: [], completed: false },
+    { id: 't_imp00003', title: 'Icon id and names without data', iconId: 'f_knownico', iconName: 'gone.png', iconType: 'image/gone', attachments: [], completed: false },
   ];
 
   const seedExisting = (page) =>
     boot(page, {
       tasks: [{ id: 't_existing1', title: 'Existing', due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1 }],
-      files: fixture('v1-classic-unknown-fields.json').files,
+      files: [...fixture('v1-classic-unknown-fields.json').files, { id: 'f_odd_x', name: 'odd.txt', type: 'text/plain', text: 'odd' }],
     });
 
   test('with tasks present it asks first; Cancel changes nothing', async ({ page }) => {
@@ -194,7 +195,8 @@ test.describe('import', () => {
     expect(await page.locator('#importFile').inputValue()).toBe(''); // the input is cleared, so the same file can be chosen again
   });
 
-  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is an f_ id whose record exists.
+  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is a file id (^f_[a-z0-9]+$) whose record
+  // exists. f_knownico and f_knownatt (renamed from f_known_ico and f_known_att, which are not file ids) are kept: their records exist.
   test('OK replaces the tasks: unknown fields kept, icon and attachment fields rebuilt, missing ids made', async ({ page }) => {
     await seedExisting(page);
     const seen = answerDialogs(page, true);
@@ -214,14 +216,14 @@ test.describe('import', () => {
     expect(stored[0]).toEqual({
       id: 't_imp00001', title: 'Inline icon and files', due: '2099-01-01', description: 'd', color: '#112233', completed: false, createdAt: 11,
       iconId: pic.id,
-      attachments: [{ id: note.id, name: 'n.txt', type: 'text/plain' }, { id: 'f_known_att', name: 'a.txt', type: 'text/plain' }],
+      attachments: [{ id: note.id, name: 'n.txt', type: 'text/plain' }, { id: 'f_knownatt', name: 'a.txt', type: 'text/plain' }],
       extraField: { keep: ['me'] }, kind: 'note',
     });
     // task 2: a fresh id, null attachments become []
     expect(stored[1].id).toMatch(/^t_[a-z0-9]{1,8}$/);
     expect(stored[1]).toEqual({ id: stored[1].id, title: 'No id, null attachments', completed: true, attachments: [], createdAt: 22 });
     // task 3: iconName and iconType are deleted by the import even with no iconDataURL (a save alone would keep them)
-    expect(stored[2]).toEqual({ id: 't_imp00003', title: 'Icon id and names without data', iconId: 'f_known_ico', attachments: [], completed: false });
+    expect(stored[2]).toEqual({ id: 't_imp00003', title: 'Icon id and names without data', iconId: 'f_knownico', attachments: [], completed: false });
     expect(stored[2]).not.toHaveProperty('iconName');
   });
 

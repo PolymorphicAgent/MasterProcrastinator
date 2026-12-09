@@ -4,7 +4,7 @@
 //   - hostile input (v1-hostile-*.json): HTML and SVG as attachments and icons, __proto__ payloads;
 //   - the legacy inline hw.tasks that the load moves into IndexedDB (v1-inline-*.json), small and near the 5 MB quota.
 //
-// The failure of that move (a put that fails) is B24 and belongs to the bugs part; opening an HTML or SVG file from its
+// The failure of that move (a put that fails) is B24 (bugs-b24.spec.js, inline-move.spec.js); opening an HTML or SVG file from its
 // pill is B21 and belongs to the bugs part too. Nothing here opens a hostile file: they are imported, rendered, previewed
 // in the editor and exported, and a canary (window.__pwned, plus the guard's request check) says whether anything ran.
 //
@@ -40,7 +40,7 @@ const tuple = (f) => [f.name, f.type, f.base64].join('|');
 /**
  * What Import (or the legacy load) makes of one fixture item, with matchers for the new file ids. The unconditional delete of
  * iconDataURL is right for an import, and for the load of every fixture used here, whose icons all move; an unmoved
- * iconDataURL (v1-inline-odd-shapes) is asserted on its own, because v1.1.3 (B24) keeps it.
+ * iconDataURL (v1-inline-odd-shapes) is asserted on its own, because B24 keeps it.
  */
 function expectedItem(t) {
   const out = { ...t };
@@ -167,11 +167,12 @@ test.describe('historical export shapes, imported', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('fields classic does not know', () => {
-  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is an f_ id whose record exists.
+  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is a file id whose record exists: f_unk_ref has
+  // no record and is dropped, f_unkkept has one (seeded here) and is kept.
   test('import keeps unknown item fields, rebuilds attachments as {id,name,type}, deletes the icon fields and drops attachments with neither dataURL nor id', async ({ page }) => {
     const fx = fixture('v1-export-unknown-fields.json');
     const d = dialogs(page);
-    await boot(page);
+    await boot(page, { files: [{ id: 'f_unkkept', name: 'kept.txt', type: 'text/plain', text: 'kept' }] });
     await importFile(page, 'v1-export-unknown-fields.json');
     await expect(page.locator('.todo-item')).toHaveCount(6);
     expect(d.seen).toEqual([]);
@@ -187,11 +188,11 @@ test.describe('fields classic does not know', () => {
     // The extra top-level key of the file is ignored.
     expect(JSON.stringify(stored)).not.toContain('extraTopLevel');
 
-    // Attachments: inline ones become stored files, an id-only one is kept (with no file behind it), one with neither is dropped,
-    // and a dataURL wins over an id.
+    // Attachments: inline ones become stored files, an id-only one is kept when its record exists (f_unkkept) and dropped when it has none
+    // (f_unk_ref), one with neither is dropped, and a dataURL wins over an id.
     expect(byId.t_unk_atts.attachments).toEqual([
       { id: expect.stringMatching(FILE_ID), name: 'inline.txt', type: 'text/plain' },
-      { id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain' },
+      { id: 'f_unkkept', name: 'kept.txt', type: 'text/plain' },
       { id: expect.stringMatching(FILE_ID), name: 'no-type.png', type: 'image/png' }, // type from the data URL
       { id: expect.stringMatching(FILE_ID), name: 'both.txt', type: 'text/plain' },
     ]);
@@ -200,7 +201,7 @@ test.describe('fields classic does not know', () => {
     // v1.1.2: memory now equals the written list (state.tasks is parsed from what was stored), so it no longer holds the
     // `note` of the id-only attachment that v1.1.0 saw there (the old save rebuilt storage but left memory alone).
     const memory = (await memoryTasks(page)).find((t) => t.id === 't_unk_atts');
-    expect(memory.attachments[1]).toEqual({ id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain' });
+    expect(memory.attachments[1]).toEqual({ id: 'f_unkkept', name: 'kept.txt', type: 'text/plain' });
     expect(memory.attachments[0]).not.toHaveProperty('extra');
 
     // A missing id is generated (and put last in the object); a missing attachments key becomes [].
@@ -214,24 +215,25 @@ test.describe('fields classic does not know', () => {
     expect(files.find((f) => f.id === plain.id)).toMatchObject({ name: 'plain.txt', type: 'text/plain', text: 'hello world' });
     expect((await blobTypes(page))[plain.id]).toBe('application/octet-stream');
 
-    // Only the inline data became files: inline.txt, no-type.png, both.txt, plain.txt.
-    expect(files.map((f) => f.name).sort()).toEqual(['both.txt', 'inline.txt', 'no-type.png', 'plain.txt']);
+    // Only the inline data became files (inline.txt, no-type.png, both.txt, plain.txt), next to the one seeded record.
+    expect(files.map((f) => f.name).sort()).toEqual(['both.txt', 'inline.txt', 'kept.txt', 'no-type.png', 'plain.txt']);
 
-    // The card of the item with the id-only attachment: the pill is drawn without a link.
+    // The card of the item with the id-only attachment: four pills, each with a link (the dangling reference is gone).
     const pills = card(page, 'Attachment kinds').locator('.attachment-pill');
     await expect(pills).toHaveCount(4);
-    await expect(pills.nth(1)).not.toHaveAttribute('href', /.*/);
+    await expect(pills.nth(1)).toHaveAttribute('href', /^blob:/);
     await expect(pills.nth(0)).toHaveAttribute('href', /^blob:/);
   });
 
-  test('a list entry that is a string becomes an untitled task whose keys are the characters (an odd corner, pinned as it is)', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (item 4): a list entry that isn't an object is skipped (it used to become an untitled task whose keys were
+  // the characters of the string), so the list is empty and hw.tasks is [].
+  test('a list entry that is a string is skipped: the list is empty and hw.tasks is []', async ({ page }) => {
     const d = dialogs(page);
     await boot(page);
     await page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"tasks":["abc"]}') });
-    await expect(page.locator('.todo-item')).toHaveCount(1);
+    await expect.poll(async () => await storedTasks(page)).toEqual([]);
+    await expect(page.locator('.todo-item')).toHaveCount(0);
     expect(d.seen).toEqual([]);
-    await expect(page.locator('.todo-item .title')).toHaveText('(Untitled)');
-    expect((await storedTasks(page))[0]).toEqual({ 0: 'a', 1: 'b', 2: 'c', attachments: [], id: expect.stringMatching(/^t_[a-z0-9]{1,8}$/) });
   });
 });
 
@@ -348,7 +350,8 @@ test.describe('hostile input', () => {
     expect(stored[0].attachments).toEqual([{ id: expect.stringMatching(FILE_ID), name: 'p.txt', type: 'text/plain' }]); // the attachment's own payload is gone
     expect(stored[1].id).toBe('__proto__');
     expect(stored[2]).toMatchObject({ constructor: { prototype: { polluted: 'item-constructor' } }, prototype: { polluted: 'item-prototype' }, toString: 'not a function', hasOwnProperty: 1 });
-    expect(stored[2].attachments).toEqual([{ id: '__proto__', name: '__proto__', type: 'constructor' }, { id: 'toString', name: 'toString', type: 'x' }]);
+    // Changes on purpose in v1.1.3 (§4.12): bare ids that are not file ids (and have no record) are dropped on import
+    expect(stored[2].attachments).toEqual([]);
 
     // The cards work: duplicate, edit-save and delete (an id of "__proto__" included) don't pollute anything either.
     await press(page, card(page, 'Item with __proto__').locator('.duplicate-btn'));

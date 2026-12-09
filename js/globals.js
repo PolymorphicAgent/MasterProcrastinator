@@ -60,6 +60,10 @@ let state = {
   // true once IndexedDB has failed to open (or timed out) for this page load: icons and attachments show as unavailable and
   // the file actions say why (v1.1.2, item 5). Nothing retries until a reload.
   filesUnavailable: false,
+  // The causes (v1.1.3, item 6) that this load recorded for items that still hold inline data: 'full', 'unavailable' or 'unreadable'.
+  // The alert of a refused action and the notice name them; an empty Set (an inline item that arrived after the load) says "file storage
+  // isn't available".
+  inlineCauses: new Set(),
 };
 // The copy of the task that the item dialog was opened on (null for New Task); see js/app.js (openEditor).
 let editingTask = null;
