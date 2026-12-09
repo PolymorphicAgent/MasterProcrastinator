@@ -88,7 +88,7 @@ Script order matters: they are plain globals loaded in sequence from `index.html
 
 IndexedDB `masterProcrastinator` v1, store `files`: `{ id: 'f_…', blob, name, type }`.
 Tasks reference blobs by id, and several tasks may share one (duplicates do).
-**An action never deletes a file record that something may still use.** One that stops using a file (deleting a task, the ✕ of an attachment, replacing an icon, Clear completed, an import that overwrites, Put back) appends `{id, notBefore}` to `mp.pendingDeletes` in its `done`, for a `'written'` commit only (`queueFreedFiles` in `js/store.js`: the ids it stopped using minus the ones the written list still references), and `processDueDeletes` deletes a due entry only if neither `hw.tasks` nor `mp.protectedFiles` references it and no later entry for the same id is still in the future. The only immediate deletes are records that nothing ever referenced (the ids of a save, an import or the inline move that didn't commit), through `deleteFileById`, never aborted. File ids are `^f_[a-z0-9]+$` (`isFileId`, `generateFileId`), chosen **before** the put.
+**An action never deletes a file record that something may still use.** One that stops using a file (deleting a task, the ✕ of an attachment, replacing an icon, Clear completed, an import that overwrites, Put back) appends `{id, notBefore}` to `mp.pendingDeletes` in its `done`, for a `'written'` commit only (`queueFreedFiles` in `js/store.js`: the ids it stopped using minus the ones the written list still references), and `processDueDeletes` deletes a due entry only if neither `hw.tasks` nor `mp.protectedFiles` references it and no later entry for the same id is still in the future. The only immediate deletes are records that nothing ever referenced (the ids of a save, an import or the inline move that didn't commit), through `deleteFileById`, never aborted. File ids are `^f_[a-z0-9]+$` (`isFileId`, `generateFileId`), chosen **before** the put. A save whose own `hw.tasks` write fails (R18) keeps its change on screen, so it deletes nothing at once, but it **queues the records it wrote** like every release: the next mutation or a reload drops the change, and a later write that stores it keeps them (the processor deletes a record only when no stored list references it after 24 h). Its replaced icon is queued only for a `'written'` result. A save that Put back's failed write dropped (`result.dropped`, R3) never ran: it deletes its records at once and keeps its dialog open. The processor also waits **24 hours after a broken seal** (R6): `dueDeletesMayRead` stops the run while `hw.tasksSealBroken` holds a finite number within 24 h of now, behind or ahead of it (one that isn't a finite number is ignored), because another 1.1 tab may still put back a list that references a file the 1.0 list dropped.
 
 Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURLs (`iconDataURL`, `attachments[].dataURL`).
 **Keep import backward compatible with every export ever made.**
@@ -98,6 +98,7 @@ From 1.1 on, classic and the new app share this storage under roadmap §4 (read-
 that are never dropped). Read §4 before changing any code that writes storage.
 An item whose `iconId` is set holds no inline icon, whatever `iconDataURL` it still has (`inlineIconOf` in `js/utils.js`): the move of inline
 data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` in the patch that sets `iconId`. An attachment with no `id` has no ✕.
+**Inline data is an attachment with a `dataURL` and no `id`** (`isInlineAttachment`, in `js/store.js`; R4), for `holdsInlineData`, the move's plan and its compare-and-swap, as for Export: an entry with both is a stored reference, so it isn't moved, doesn't make its item read-only, and the normalizer writes it back as read. Classic finds a task by its first id everywhere, and the move follows that: of two items with one id the first moves and the second stays inline and read-only (pinned, R5).
 
 ## Conventions
 
@@ -136,7 +137,9 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   them apart, and its format is frozen). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
   task, with no dialog before it, and no settle): unreadable, then the unreadable rule; resolved, then adopt and write nothing, whatever
   the answer; otherwise Put back writes the last sealed list (seal first) and Keep writes the stored list's seal when it doesn't match
-  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. A `storage` event or `storeResync` while the
+  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. When Put back's own write fails, the commits
+  it drops get `{ status: 'failed', ctx: {}, dropped: true }` (R3): a `done` tells that from its own failed write, which has no `dropped`
+  (Save deletes its records and keeps its dialog; the import and the move only clean up). A `storage` event or `storeResync` while the
   question is open runs the same "resolved" check and closes the question with no answer, so an answer in one tab is never overridden by
   another's. A question that waited for the item dialog or a drag (R3) is asked again by `storeDecide` unless the list is resolved by a
   1.1 tab: a string that another tab's load resealed (or Keep did) doesn't end it, a list that a 1.1 tab wrote does.
@@ -155,6 +158,15 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   when the 250 ms are over (`SETTLE_MS`); `storeDrain` checks it before each queued commit, so a `done` that showed a dialog holds the next one
   back too. A commit with no dialog in the 250 ms before it is synchronous, as it was. Code that needs a commit's result after a dialog
   uses its `done` callback (`themesCommit(apply, done)`, `commitThemeSave(edited, id, done)`), not the return value.
+- **A draw error never skips the end of a commit, and the import's commit is its point of no return (v1.1.3, R1).** Every `storeUI.render()` in
+  `js/store.js` goes through `storeDraw()`, which catches the error and throws it again from a timer (as `storeApply` does for an error in
+  `apply`): the error is still a page error, and the commit's `done`, the drain of the queue, the busy state, the notices and the end of a
+  seal decision still run. Never call `storeUI.render()` directly in the storage layer (`tests/unit/store-draw.test.js` has one test per
+  call site). The import in `js/triggers.js` sets `committing` just before it calls `commitImport()`: from then on its `catch` deletes
+  nothing and shows no "Import failed" (the commit's `done` owns every end, and an error that still comes out of the commit is rethrown
+  from a timer); before it, the `catch` cleans up, draws through `storeDraw()` and alerts. The import stores a reference (an attachment
+  with a file id and no string `dataURL`, whose record exists) as `{ id, name, type }` only, never the imported entry whole, and a name or
+  a type only as a non-empty string (`importString`: `'file'` and `'icon'` as the names' fallbacks, the blob's type or `''` as the type's).
 - **Stamps, Save, drag and failed writes (v1.1.2, rest part).** A content change sets `updatedAt` (an edit that changes something, completing
   and un-completing by the checkbox or a drag, an icon change, both attachment crosses; `patchTaskItem(item, patch, { stamp })`, `stamp: now`
   keeps `updatedAt` and `completedAt` the same instant); completing sets `completedAt`, un-completing sets it to `null`; a task made in New

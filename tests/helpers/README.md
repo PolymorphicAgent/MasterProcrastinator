@@ -312,7 +312,9 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   Put back question as `s.questions` (each opening, with the list shown then; `s.questionOpen()`, and `s.answer(true|false)` clicks a button;
   `putBackAnswers: true` or `[..]` answers at once, inside the opening, for a test that is not about what happens while it is open), a
   manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
-  stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+  stubbed `storeUI` hooks. A test of a draw that throws (`store-draw.test.js`) replaces `storeUI.render` with `s.run("storeUI.render = () => { events.push('render'); throw new Error('...'); }")`:
+  the error comes out of a timer, so the test runs the timers with `s.advance(ms)` inside a try (the file's `advanceCollect` collects every error that a timer
+  throws). `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
 
 ## Deferred deletion, the queue and the file deadlines (v1.1.3)
 
@@ -330,7 +332,17 @@ in the 20-minute tick. `tests/e2e/classic/queue-support.js` has what a test need
 - `recordDeletes(page)` records every call to `deleteFileById` with its `abortOnDeadline` flag (the processor passes `true`, a clean-up delete never does);
   `countFileDeletions` (`file-deletes.js`) records the ids only.
 - **The processor's stop rules** are tested by writing the situation (an unusable `mp.protectedFiles`, an open Put back question, an unreadable
-  `hw.tasks`), running `processNow`, and comparing the stored queue string byte for byte.
+  `hw.tasks`, a seal-less list that this tab doesn't hold, a `hw.tasksSealBroken` within 24 h of now, behind or ahead), running `processNow`, and
+  comparing the stored queue string byte for byte. A test that writes the marker with `writeKey(page, 'hw.tasksSealBroken', String(Date.now() - age))`
+  stops the processor for 24 h: a test that expects a delete after a third tab's load (which writes it) makes the marker 25 hours old first.
+- **Between two entries of one run** (R17): `afterFirstDelete(page, effect)` wraps `deleteFileById` so that, once, after the first real delete has
+  resolved, another tab's write lands: `{ reference: id }` writes a sealed `hw.tasks` whose first task references the id (`storeWriteTasks`),
+  `{ append: entry }` appends the entry to `mp.pendingDeletes`. The effect is plain data because the page's CSP forbids building code from a string.
+  The ids in these tests have no second underscore (`f_mida`): `f_a_b` is not a file id.
+- **A Save whose `hw.tasks` write fails** (R18, R19): a `Storage.prototype.setItem` that throws for `hw.tasks` only (the queue key still writes), New
+  Task or Edit with a chosen file, Save: one storage-full alert, the dialog closes, and `queueOf` holds the new records and not a replaced icon.
+  A Save that waits behind the Put back question while Put back's write fails (R3) uses the held `complete` of `inline-support.js`'s `holdComplete`
+  fake and `lsFail: ['hw.tasks']` (`store-putback.spec.js`).
 - **A transaction the page never hears the end of** (a delete or a put that "never settles" for the page): an init script or a `page.evaluate` wraps
   `IDBDatabase.prototype.transaction` and, for the transaction wanted, defines an `oncomplete` that ignores its assignment (`Object.defineProperty(tx,
   'oncomplete', { get: () => null, set() {} })`). The transaction itself commits, so it can't block another tab; wrapping `put` alone would let an empty
