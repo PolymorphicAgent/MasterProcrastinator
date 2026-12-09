@@ -67,3 +67,77 @@ Proposal B (Focus) won round 1, with these changes:
 - Themes resist Chrome's Force Dark, the way Folio does (`color-scheme` follows the theme, plus a probe that detects forced dark and falls back to a dark theme).
 - The List | Calendar switch moves out of the header (the typing title made it jump), under the progress strip, between "Active (n)" and "Select".
 - Ctrl+S exports all tasks.
+
+## Standing instructions
+
+The owner's instructions that hold until the owner changes them, in the owner's own words where quoted. Agents: follow
+them in every session, including a new one on a new machine. A line labelled **parent's convention** is the parent's own
+rule, set to carry out these instructions; the owner may overrule it.
+
+### Models and effort (2026-12-04 kickoff)
+
+- "reserve Opus models for high-stakes review and planning, capped at high effort. You, the parent, should do most of the planning."
+- "reserve Sonnet models for brunt implementation, documentation, etc."
+- "reserve Haiku models for menial, simple tasks."
+
+The roles in roadmap §2.2 follow from these; `docs/agents/README.md` has the working shapes.
+
+### Git (2026-12-04 kickoff)
+
+- "leverage git to orchestrate agent work. create branches in this repo, and only merge a fully reviewed and tested branch to main. Tag major commits only."
+- "commit only, don't push." The owner pushes.
+
+### Interrupted runs (2026-12-04 kickoff)
+
+- "Usage limits like to hit in the middle of agent workflows; instruct agents to frequently take note of their progress
+  so that if they get killed, a new round can continue with as little wasted time as possible." Hence the progress files,
+  `docs/progress/state.md` and the resume procedure (roadmap §2.5).
+
+### Feel (2026-12-04 kickoff)
+
+- "when refactoring the UI, try to preserve the original *feel*. it's nostalgic."
+
+### Bugs and improvements (2026-12-04 kickoff)
+
+- "If you find any additional bugs while reviewing, please bring them to my attention and plan to fix them."
+- "If you see any improvements and/or new features (without going overboard), please also bring those to my attention. I'll approve/deny."
+- **Parent's convention:** tell the owner in one line about each bug or improvement found, when it is found (B25 to B30 are the
+  precedent), and write it into the roadmap (§10 for a bug) and the next owner message. Never leave one only in a progress file.
+
+### Pausing (2026-12-07 and 2026-12-08)
+
+- 2026-12-07: "Please pause everything in a graceful manner"
+- 2026-12-08: "please non-destructively pause again."
+- **Parent's convention (the practice):** nothing is left running; uncommitted work is backed up as a `refs/wip/*` commit and a
+  patch; a Log line records the pause and the next step; never `git stash`, never a destructive reset.
+
+### Moving development to another machine (2026-12-08)
+
+- "I plan on moving development to a more powerful machine, in a new session, after the first checkpoint. So- please leave the number of workers configurable, and write down that a new chat should test available resources and size workers accordingly. Other implications include ensuring development can continue smoothly from a freshly cloned repo after checkpoint 1."
+- "It's a windows machine with wsl installed. It also has an RTX 3060Ti GPU, which you may leverage if practical. I can create the new chat's environment either in a plain windows folder or in WSL." The parent recommended WSL 2 with the repo inside
+  the distro, and the owner answered: "WSL2 it is!"
+
+The plan that follows from it is `docs/agents/new-machine.md` (setup, worker sizing, the hand-off steps) and roadmap §8, CP-1.
+
+### Conventions the parent set
+
+- **Log times are UTC** in every progress file (`<yyyy-mm-dd hh:mm>`), so a log reads the same on any machine.
+- **Agents never push, rebase, amend, reset, stash or switch branches**, and never start a server in the background from a
+  shell (`docs/agents/rules.md`).
+- **No tracked `.claude/settings.json`**: it is persistent configuration, so it is the owner's call. The default is no
+  file. A per-machine value such as `MP_WORKERS` goes in the git-ignored `.claude/settings.local.json`.
+
+## Open owner items
+
+Questions to the owner and what applies until they answer. Read this before asking the owner anything: a row marked
+"asked" is not asked again in a question box. The parent updates it when the owner answers or is told something, in a
+Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.md`).
+
+| Item | Default that applies | Asked | Told |
+|---|---|---|---|
+| Theme-value validation (roadmap §4.7): classic checks theme values on import, once B1 makes theme import reachable | v1.1.4, as the roadmap has it. Do not ask again in a question box. | Yes, by the parent after v1.1.1 (`docs/progress/v1.1.1.md`). No answer. | Yes (the question was the telling) |
+| The B23/B24 hotfix on the live site before CP-1 | Not answered: both stay in classic 1.1 at CP-1 (the row "A hotfix of B23 and B24" in "Hand-off answers", above). | Yes, in the 2026-12-05 hand-off. No answer. | Yes |
+| Folio's location for v1.9.1 (where its feedback service lives after its refactor, and whether agents may branch in the Folio repo) | Ask at CP-3b (roadmap §8). Nothing to do before. | Not yet | n/a |
+| The e2e worker count | **Answered 2026-12-08:** configurable, sized per machine (`MP_WORKERS`, from v1.1.5; roadmap §6 Load). | Answered | Yes |
+| B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and the brief, on v1.1.3's branch until it merges). | n/a | Yes, 2026-12-08 |
+| A tracked `.claude/settings.json` (allow and deny rules for subagents) | No file. Only if the owner asks. | Not yet | n/a |

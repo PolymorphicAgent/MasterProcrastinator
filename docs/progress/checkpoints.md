@@ -1,7 +1,10 @@
 # Checkpoint log
 
-Format: roadmap §2.8. The parent records each owner event in the agent memory note at once, and here in the next
-commit on an open branch, so it reaches `main` with the next merge.
+Format: roadmap §2.8. The parent commits each owner event at once (roadmap §2.8): a Log line in the progress file of the
+open branch it concerns and, for a checkpoint event, this log in the same commit. It reaches `main` with that branch's
+merge, and [state.md](state.md) at the next Finalize. If no branch is open, or a workflow is writing that branch's
+worktree, the event goes into this log alone, on a `docs/owner-events-<yyyy-mm-dd>` branch (roadmap §2.8). An agent memory
+note, if a session has one, is only a cache: where it disagrees with the repo, the repo wins.
 
 | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
 |---|---|---|---|---|---|

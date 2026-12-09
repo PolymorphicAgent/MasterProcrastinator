@@ -2,6 +2,9 @@
 
 Guidance for Claude (and other agents) working in this repository.
 
+**New machine or fresh clone: `docs/agents/new-machine.md` first.** Where the work stands: `docs/progress/state.md`. The owner's
+standing instructions and open questions: `docs/decisions.md`. How agents are run and the rules every agent prompt carries: `docs/agents/`.
+
 ## What this is
 
 **Master Procrastinator**: a fully client-side task manager, live at <https://todo.polimorph.dev>.
@@ -56,7 +59,9 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `docs/decisions.md` | The owner's decisions for 2.0. Read before planning. |
 | `docs/roadmap.md` | The plan to v2.0.0, one branch per sub-version. Agents follow its §2 (process) exactly; §4 is the storage contract between classic and the new app. |
 | `docs/roadmap-review.md` | The Opus review rounds of the roadmap and how every finding was resolved. |
-| `docs/progress/` | One progress file per sub-version (format in its README) and the checkpoint log `checkpoints.md`. Resume interrupted work from here (roadmap §2.5). |
+| `docs/progress/` | One progress file per sub-version (format in its README), the checkpoint log `checkpoints.md`, and **`state.md`**: the one-page state of the whole project (what is in flight, the merge order, the time gates, the machine profiles, the known load flakes), rewritten in place. Resume interrupted work from here (roadmap §2.5). |
+| `docs/agents/` | How the parent runs agents: `README.md` (roles, workflow shapes, result fields, caps, the fallback, planning a version), `rules.md` (the rules block every agent prompt includes) and `new-machine.md` (a fresh clone or a new machine, the first message for a new session, worker sizing). |
+| `tools/look.mjs` | The look check of a UI version: serves a base tree and a head tree (each its own `mp-server`), screenshots the same scenes at 1440, 1024 and 390 px in Midnight and Soft Light, and compares them pixel for pixel. The parent runs it in Finalize (its header says how); its output goes to the git-ignored `test-results-look/`, which no test run empties. |
 | `version-readmes/<major>.<minor>.md` | "What's new" notes shown once after an upgrade. |
 | `latest.json` | Intended as the remote "latest version" marker (not wired up yet). |
 | `proposals/` | Design mockups (not part of the app). |
@@ -192,16 +197,20 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
 - Branches follow roadmap §2.1: one per sub-version, named `v<maj>.<min>.<sub>-<slug>` (e.g. `v1.1.0-test-harness`), in its own worktree
   under `.claude/worktrees/`. The progress file with the brief is its first commit; the parent's `--no-ff` merge is the only
   commit made directly on `main`. Each commit message ends with the agent's `Co-Authored-By` trailer.
-- **Tags** (annotated, like `v1.0`) mark only the public releases that change the hosting or the app generation:
+- **Tags** (annotated from `v1.1` on) mark only the public releases that change the hosting or the app generation:
   `v1.1` (homelab), `v1.3` (the new app) and `v2.0`. A tag is set only after the owner signs off the checkpoint, on the
   signed-off merge commit. Other checkpoints go in `docs/progress/checkpoints.md`. Commit, never push. The owner pushes.
-- Long agent runs: keep a progress note (e.g. `PROGRESS.md` on the branch, or the agent memory) updated and commit often, so an interrupted run can resume.
+- Long agent runs: keep the branch's progress file updated and commit often, so an interrupted run can resume. The state of the
+  whole project is `docs/progress/state.md`. Agent memory, if a session has any, is only a cache: where it disagrees with the repo, the repo wins.
 
 ## Testing
 
 Everything runs from the repository root with Node 24 and the pinned dev dependency (`node_modules` from `npm ci --offline`;
-never `npm install` something new, never `npx playwright install`: Chromium 1248, Firefox and WebKit are already installed). On Windows npm runs
-scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must pass from both Git Bash and PowerShell.
+never `npm install` something new, never `npx playwright install` on a machine that is already set up: its Chromium, Firefox and WebKit are installed).
+A new machine's one-time setup (the online `npm ci`, the browsers, the worker count) is in `docs/agents/new-machine.md`, done by the parent after the owner
+approves the downloads; subagents never download. On Windows npm runs scripts in `cmd.exe`, so the globs in `package.json` are quoted.
+`npm test` must pass in each shell the owner uses on that OS: on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell
+(bash). While development runs in WSL, each checkpoint candidate also gets, before the checkpoint message, one `npm test` run on the Windows side of the same machine.
 
 | Command | What it runs |
 |---|---|
@@ -255,6 +264,7 @@ scripts in `cmd.exe`, so the globs in `package.json` are quoted. `npm test` must
   mobile (`tap` or `press` in each spec group's support file). A real touch tap is untested here.
 - The look and feel, real phones and real user data are checked by the owner at the checkpoints. When a change touches the UI,
   also check it by hand in a browser (add, edit, drag, export and import, themes, a reload, the console), with WebGL on and off.
+  The parent also runs `tools/look.mjs` in Finalize (base: `main`'s worktree, head: the branch's; roadmap DoD 5).
 - **Readiness (v1.1.2).** A render no longer means classic has loaded: the commit refuses every mutation until `state.loaded` is true.
   `waitForApp` (in `tasks-support.js` and `files-support.js`), `waitForLoaded` and `gotoClassic` (`tests/e2e/classic/ready.js`) wait for
   the first render **and** `state.loaded`; a spec that goes to classic by hand uses one of them. The two-page, stale-tab, classic 1.0
