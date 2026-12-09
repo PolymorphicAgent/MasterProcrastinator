@@ -25,11 +25,25 @@ export function workersFor({ env = process.env, cpus = os.availableParallelism()
 }
 
 // run-e2e.mjs forwards its extra arguments to both passes, and the timing pass must stay at one worker, so a worker
-// count on the command line is refused there (any spelling: --workers, -j, -j4, and bundled short flags such as -xj2;
-// run-e2e.mjs also appends its own count last, so it wins even if a spelling slips through). Throws; returns nothing.
+// count on the command line is refused there: --workers, --workers=<n>, -j, -j<n>, and -j inside a bundle of short flags.
+// A bundle is read the way Playwright's parser (commander) reads it. -x and -h take no value, so -xj2 is -x, then -j2.
+// The first flag that takes a value (-c, -g, -G, -u, -j) takes the rest of the bundle, so -gjson is a grep for "json"
+// and goes through (the short flags of `playwright test` 1.64, in node_modules/playwright/lib/program.js). run-e2e.mjs
+// also appends its own count last, so it wins even if a spelling slips through. Throws; returns nothing.
+const NO_VALUE_SHORT_FLAGS = new Set(['x', 'h']);
+
+function bundleSetsWorkers(arg) {
+  if (!/^-[A-Za-z]/.test(arg)) return false;
+  for (const flag of arg.slice(1)) {
+    if (flag === 'j') return true;
+    if (!NO_VALUE_SHORT_FLAGS.has(flag)) return false; // a flag that takes a value, or an unknown one: the rest is not a flag
+  }
+  return false;
+}
+
 export function checkE2eArgs(args) {
   for (const a of args) {
-    if (a === '--workers' || a.startsWith('--workers=') || /^-[A-Za-z]*j/.test(a)) {
+    if (a === '--workers' || a.startsWith('--workers=') || bundleSetsWorkers(a)) {
       throw new Error(`${JSON.stringify(a)} is not accepted: set the worker count with MP_WORKERS (MP_WORKERS=4 npm test, or $env:MP_WORKERS=4 in PowerShell); the timing pass always runs on one worker`);
     }
   }

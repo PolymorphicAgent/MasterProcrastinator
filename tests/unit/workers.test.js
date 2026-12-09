@@ -49,22 +49,27 @@ describe('workersFor', () => {
 });
 
 describe('checkE2eArgs', () => {
-  test('refuses --workers, --workers=<n>, -j, -j<n> and bundled forms like -xj2, pointing to MP_WORKERS', () => {
-    for (const bad of [['--workers'], ['--workers=3'], ['-j'], ['-j4'], ['--project=desktop', '--workers', '2'], ['x.spec.js', '-j2'], ['-xj2'], ['-xj'], ['-xj', '2']]) {
+  test('refuses --workers, --workers=<n>, -j, -j<n> and -j in a bundle of short flags (-xj2, -xxj3), pointing to MP_WORKERS', () => {
+    for (const bad of [['--workers'], ['--workers=3'], ['-j'], ['-j4'], ['--project=desktop', '--workers', '2'], ['x.spec.js', '-j2'], ['-xj2'], ['-xj'], ['-xj', '2'], ['-xxj3'], ['-hj2']]) {
       assert.throws(() => checkE2eArgs(bad), /MP_WORKERS/, JSON.stringify(bad));
     }
   });
 
-  test('lets every other argument through', () => {
-    for (const ok of [[], ['--project=desktop'], ['--output=out'], ['--grep', 'worker'], ['tests/e2e/classic/look-about.spec.js'], ['--pass-with-no-tests'], ['--list']]) {
+  test('lets every other argument through, a j in the value of -c, -g, -G or -u included (-gjson greps for "json")', () => {
+    for (const ok of [[], ['--project=desktop'], ['--output=out'], ['--grep', 'worker'], ['tests/e2e/classic/look-about.spec.js'], ['--pass-with-no-tests'], ['--list'], ['-x'], ['-gjson'], ['-xgjson'], ['-Gjunk'], ['-cjs/playwright.config.js'], ['-ujunk']]) {
       assert.doesNotThrow(() => checkE2eArgs(ok), JSON.stringify(ok));
     }
   });
 });
 
 describe('the wiring (a child process, nothing is started)', () => {
-  const run = (args, env = {}) =>
-    spawnSync(process.execPath, args, { cwd: new URL('../..', import.meta.url), env: { ...process.env, MP_WORKERS: '', ...env }, encoding: 'utf8', timeout: 60_000 });
+  // The caller's MP_E2E_PASS never reaches the child (MP_E2E_PASS=timing makes the config ignore MP_WORKERS); a test that
+  // wants a pass sets it.
+  const run = (args, env = {}) => {
+    const childEnv = { ...process.env, MP_WORKERS: '', ...env };
+    if (!('MP_E2E_PASS' in env)) delete childEnv.MP_E2E_PASS;
+    return spawnSync(process.execPath, args, { cwd: new URL('../..', import.meta.url), env: childEnv, encoding: 'utf8', timeout: 60_000 });
+  };
 
   test('run-e2e.mjs exits 2 with the MP_WORKERS message on --workers, before any test runs', () => {
     const r = run(['tests/run-e2e.mjs', '--workers=3', '--list']) /* --list: if the check were gone, nothing would run for real */;
@@ -77,5 +82,11 @@ describe('the wiring (a child process, nothing is started)', () => {
     const r = run(['node_modules/playwright/cli.js', 'test', '--list'], { MP_WORKERS: 'abc' });
     assert.notEqual(r.status, 0);
     assert.match(r.stdout + r.stderr, /MP_WORKERS must be a positive integer, got "abc"/);
+  });
+
+  test('the timing pass ignores MP_WORKERS, even a bad value: the config loads', () => {
+    const r = run(['node_modules/playwright/cli.js', 'test', '--list', '--pass-with-no-tests'], { MP_WORKERS: 'abc', MP_E2E_PASS: 'timing' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, /MP_WORKERS must be/);
   });
 });
