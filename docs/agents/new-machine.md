@@ -83,9 +83,9 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
    - `npm ci` online: a few MB from the npm registry, about 19 MB on disk (`@playwright/test` 1.64.1 and its dependencies).
      Afterwards `git status` must show `package-lock.json` unchanged. Later worktrees run `npm ci --offline` from the npm
      cache this fills.
-   - `npx playwright install chromium firefox webkit` for the pinned 1.64.1: chromium (with its headless shell, which the
-     `forcedark` project needs, and ffmpeg), firefox and webkit from Playwright's download host, about 1.25 GB on disk
-     (measured on Windows), less to download.
+   - `npx playwright install chromium firefox webkit` for the pinned 1.64.1: chromium (the headless
+     shell that most projects use, and the full build that the `forcedark` project needs), ffmpeg, firefox and webkit from
+     Playwright's download host, about 1.25 GB on disk (measured on Windows), less to download.
    - `git fetch --tags` from origin (GitHub, a few KB), only if a tip or tag `state.md` names is missing.
 
    Subagents never download anything; the parent runs these commands itself after the owner says yes.
@@ -98,8 +98,10 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
 5. **Size the workers** (section 4).
 6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set, before any new work. Compare the counts with
    `docs/progress/state.md`'s machine profiles (the old machine's CP-1 row): each suite's total (passed plus skipped plus
-   failed) must match. Expected here: server 4 more passed and 4 fewer skipped (2 POSIX signals, 2 file symlinks); unit and
-   e2e the same counts. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
+   failed) must match. Expected here: every test that the old machine's CP-1 row lists as skipped
+   for being POSIX-only passes here, so those suites have that many more passes and that many fewer skips (4 in the server
+   suite as of v1.1.5: 2 POSIX signals, 2 file symlinks; v1.1.6 may add more, and the final `state.md` lists them). Every
+   other count is the same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
    A failure that exists only here is **never skipped to get green**: it gets a `chore/first-run-wsl` branch, a fix reviewed
    like any change, and the owner is told in one line. Record the new machine's profile (CPUs, RAM, workers, counts, wall
    time) in `state.md`'s empty row on a `chore/*` branch.
@@ -199,16 +201,20 @@ still stop a deploy.
   The parent asks once, with source and size, for that clone's `npm ci` (a few MB, about 19 MB on disk) and
   `npx playwright install chromium firefox webkit` (about 1.25 GB on disk), and runs them. The clone is outside WSL, at a
   short path outside OneDrive and Dropbox (for example `C:\src\master-procrastinator`), with `git config core.longpaths true`.
-- **Getting the commit without a push:** from WSL,
-  `git -C /mnt/c/src/master-procrastinator fetch ~/src/master-procrastinator <branch>`, then on the Windows side
-  `git.exe -C C:\src\master-procrastinator checkout --detach FETCH_HEAD`. If git reports "dubious ownership", run the fetch
-  with `git.exe` instead, from the Windows side, with the UNC path of the WSL clone
+- **Making the clone, the first time (no network):** from WSL,
+  `git clone ~/src/master-procrastinator /mnt/c/src/master-procrastinator` (the owner's clone is the source, so no push is
+  needed).
+- **Getting the commit:** from WSL,
+  `git -C /mnt/c/src/master-procrastinator fetch ~/src/master-procrastinator <branch>`, then
+  `git.exe -C 'C:\src\master-procrastinator' checkout --detach FETCH_HEAD` (single quotes: bash would eat the backslashes).
+  If git reports "dubious ownership", run the fetch with `git.exe` from the Windows side, with the UNC path of the WSL clone
   (`\\wsl.localhost\<distro>\home\<you>\src\master-procrastinator`).
 - **Running it from the WSL session:**
-  `powershell.exe -NoProfile -Command "Set-Location C:\src\master-procrastinator; $env:MP_WORKERS=<n>; npm test"`, as a
-  background task of the session's tool. A variable set in bash reaches a Windows process only through `WSLENV`, so set it
-  inside the command as shown; otherwise the Windows run falls back to half the cores. If interop is off, the owner runs the
-  same command in a Windows terminal (Git Bash or PowerShell) and pastes the last lines.
+  `powershell.exe -NoProfile -Command 'Set-Location C:\src\master-procrastinator; $env:MP_WORKERS=<n>; npm test'`, as a
+  background task of the session's tool. Use single quotes, so bash passes `$env:` to PowerShell unchanged. A variable set in
+  bash reaches a Windows process only through `WSLENV`, so set it inside the command as shown; otherwise the Windows run falls
+  back to half the cores. If interop is off, the owner runs the same command in a Windows terminal (Git Bash or PowerShell)
+  and pastes the last lines.
 - A failure that exists only on Windows gets a branch like any other. Record the commit, counts and wall time in
   `docs/progress/checkpoints.md`.
 
