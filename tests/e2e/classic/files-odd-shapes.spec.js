@@ -146,16 +146,26 @@ test.describe('a file record with no Blob is a dangling reference', () => {
     expect(created[0].url).toBe(await pills.nth(2).getAttribute('href'));
   });
 
-  test('the editor opens with no page error, makes no URL for those records, and previews them as a missing record: no card', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (R11): a record with no Blob leaves its preview card as it was built (caption, the file placeholder and, for an
+  // attachment, the cross), so the dialog keeps the height it opened at. It used to show no card for such a record.
+  test('the editor opens with no page error, makes no URL for those records, and previews them as a missing record: a card as built', async ({ page }) => {
     await bootOdd(page);
     const before = (await createdURLs(page)).length;
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    const cards = page.locator('#attachmentPreview .preview-card');
     for (const title of ['Pills', 'Icons']) {
       await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
-      if (title === 'Pills') await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1); // the control only
-      else await page.waitForTimeout(300); // nothing to wait for: give a wrong card its chance to show
-      expect(await page.locator('#attachmentPreview .preview-card').count()).toBe(title === 'Pills' ? 1 : 0);
-      expect(await page.locator('#attachmentPreview').getByText('Current icon').count()).toBe(0);
+      if (title === 'Pills') {
+        await expect(cards.locator('div')).toHaveText(['Current icon', 'noblob.txt', 'strblob.txt', 'control.png']);
+        await expect(cards.nth(3).locator('img')).toHaveAttribute('src', /^blob:/); // the control's own picture
+        await expect(cards.locator('.remove-attachment-btn')).toHaveCount(3);
+      } else {
+        await expect(cards.locator('div')).toHaveText(['Current icon']);
+        await page.waitForTimeout(300); // nothing to wait for: give a wrong picture its chance to show
+      }
+      const sources = await cards.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
+      expect(sources.slice(0, title === 'Pills' ? 3 : 1), title).toEqual(title === 'Pills' ? [placeholder, placeholder, placeholder] : [placeholder]);
       await press(page, '#cancelItemBtn');
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     }

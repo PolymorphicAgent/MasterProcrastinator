@@ -259,17 +259,19 @@ test.describe('a hw.tasks array with a null entry', () => {
 });
 
 test.describe('a stored attachment without a name', () => {
-  // Not in roadmap §10; pinned as it is. renderItem calls ensurePathLength(a.name, 35) and a.name is undefined, so
-  // render() throws part-way, initApp stops, and the progress bar and the particles are never set up.
-  guard({ allow: [{ match: /Cannot read properties of undefined \(reading 'length'\)/, reason: 'pinned odd (not a §10 bug): render throws on an attachment without a name' }] });
+  guard();
 
-  test('the first render throws; storage is not rewritten by it', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (R10, OPS-4): render() used to throw on it (ensurePathLength(a.name, 35) with a.name undefined), so
+  // initApp stopped and no task was drawn. A name that isn't a non-empty string shows as 'file', the draw finishes and the progress
+  // bar is set, and nothing is written back. The odd-types spec (untrusted-odd-fields) covers the other types.
+  test('the card shows the name "file", the draw finishes, and storage is not rewritten by it', async ({ page }) => {
     const raw = JSON.stringify([task('t_noname01', 'Nameless attachment', { attachments: [{ id: 'f_noname01' }] })]);
     await seed(page, { local: { ...KNOWN, 'hw.tasks': raw } });
-    const failed = page.waitForEvent('pageerror');
     await page.goto(CLASSIC_URL);
-    expect((await failed).message).toMatch(/Cannot read properties of undefined/);
-    expect(await progress(page)).toBe(''); // updateProgress() was never reached
+    await waitForApp(page);
+    await expect(card(page, 'Nameless attachment').locator('.attachment-pill span')).toHaveText('file');
+    await expect(card(page, 'Nameless attachment').locator('.attachment-pill')).toHaveAttribute('title', 'file');
+    expect(await progress(page)).toBe('0%'); // updateProgress() was reached
     // nothing writes the list (v1.1.2: not the load, not the render), so the attachment is as it was stored
     expect((await storedTasks(page))[0].attachments).toEqual([{ id: 'f_noname01' }]);
   });

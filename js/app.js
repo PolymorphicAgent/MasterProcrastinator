@@ -6,6 +6,9 @@ const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
 // left the document (render() is the only code that removes cards), so it draws nothing and makes no object URL (B30).
 let renderGen = 0;
 
+// The picture of a file that has no picture of its own: a card's pill before and instead of a thumbnail, and the dialog's preview cards
+const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
+
 function render() {
   renderGen++;
   revokeAllObjectURLs(); // clean up any old object URLs
@@ -15,8 +18,10 @@ function render() {
   const active = state.tasks.filter(t => !t.completed);
   const done = state.tasks.filter(t => t.completed);
 
-  if (sort === 'dueAsc') active.sort((a,b)=>(a.due||'').localeCompare(b.due||''));
-  else if (sort === 'dueDesc') active.sort((a,b)=>(b.due||'').localeCompare(a.due||''));
+  // a due that isn't a string sorts as '' (R10): localeCompare would throw on it, and no task would be drawn
+  const dueText = t => (typeof t.due === 'string' ? t.due : '');
+  if (sort === 'dueAsc') active.sort((a,b)=>dueText(a).localeCompare(dueText(b)));
+  else if (sort === 'dueDesc') active.sort((a,b)=>dueText(b).localeCompare(dueText(a)));
   else if (sort === 'title') active.sort((a,b)=>sanitize(a.title).localeCompare(sanitize(b.title)));
   // manual: maintain stored order (implicit)
 
@@ -37,10 +42,10 @@ function render() {
 
 function renderItem(task, isCompleted=false) {
   const li = els.template.content.firstElementChild.cloneNode(true);
-  li.dataset.id = task.id;
+  try { li.dataset.id = task.id; } catch (err) { /* an id that can't be made a string (R10): the card is found by its task object, not by data-id */ }
   cardTasks.set(li, task); // handlers and the drop resolve this card to this task object, not to its data-id
 
-  li.querySelector('.color-strip').style.background = task.color || 'var(--primary)';
+  li.querySelector('.color-strip').style.background = textOr(task.color, 'var(--primary)'); // a color that isn't a string is the default (R10)
   const handle = li.querySelector('.drag-handle');
   // B22 (item 12): drag is off while the title filter is non-empty, and in the active list while the sort isn't manual. Both
   // the li (the template gives it draggable) and the handle then lose the attribute; the handlers below check as well.
@@ -80,7 +85,7 @@ function renderItem(task, isCompleted=false) {
     iconEl.style.display = 'block';
   }
 
-  li.querySelector('.title').textContent = task.title || '(Untitled)';
+  li.querySelector('.title').textContent = textOr(task.title, '(Untitled)'); // R10: and a title that isn't a string
   const dueEl = li.querySelector('.due');
   // A `due` or a `description` that isn't a string (a hand edit, an odd import) shows as empty; nothing is written back (R5)
   dueEl.textContent = formatDue(typeof task.due === 'string' ? task.due : '');
@@ -92,21 +97,21 @@ function renderItem(task, isCompleted=false) {
   attDiv.innerHTML = '';
   for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
     if (!isObj(a)) continue; // a null or a number in an attachments array is kept in storage and not shown
+    // A name that isn't a non-empty string shows as 'file' (R10): a legacy attachment that still holds inline data may have none (the
+    // list is drawn before the move, which names it 'file'), and a stored or imported one may hold any type. Nothing is written back.
+    const fileName = textOr(a.name, 'file');
     const pill = document.createElement('a');
     pill.className = 'attachment-pill';
-    pill.download = a.name || 'file'; // a plain click downloads under the file's name
-    pill.title = a.name || 'file';
+    pill.download = fileName; // a plain click downloads under the file's name
+    pill.title = fileName;
     pill.rel = 'noopener noreferrer';
 
     const nameSpan = document.createElement('span');
-    // A legacy attachment that still holds inline data may have no name: the list is drawn before the move (which names it 'file')
-    // and must not stop on it. A stored attachment (an id, no dataURL) without a name still throws here, as pinned in tasks-persistence.
-    nameSpan.textContent = ensurePathLength(a.dataURL && !a.name ? 'file' : a.name, 35) || 'file';
-    // nameSpan.download = a.name || 'file';
+    nameSpan.textContent = ensurePathLength(fileName, 35);
 
     // placeholder image for non-image types
     const img = document.createElement('img');
-    img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
+    img.src = FILE_PLACEHOLDER_SVG;
 
     const removeBtn = document.createElement('button');
     removeBtn.textContent = '✕';
@@ -143,7 +148,7 @@ function renderItem(task, isCompleted=false) {
       pill.href = url;
       if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
     }).catch(err => {
-      pill.title = (a.name || 'file') + ' (unavailable)';
+      pill.title = fileName + ' (unavailable)';
       console.warn('attachment load failed:', err);
     });
   }
@@ -301,8 +306,6 @@ function setSaving(on) {
   els.saveItemBtn.disabled = !!on;
 }
 
-const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
-
 /** A file read for the dialog: { rec } (null when there is no such record), or { unavailable: true } when file storage can't be read. */
 async function dialogFileRecord(id) {
   try {
@@ -312,34 +315,84 @@ async function dialogFileRecord(id) {
   }
 }
 
-/** A preview card that says a file can't be shown because file storage is unavailable. */
-function unavailablePreviewCard(label) {
-  const card = document.createElement('div');
-  card.className = 'preview-card';
-  const cap = document.createElement('div');
-  cap.textContent = label + ' (unavailable)';
-  card.append(cap);
-  els.attachPreview.appendChild(card);
-}
-
 // The dialog's preview of the task's current icon and attachments (the dialog's copy of the task). Its object URLs are the
 // dialog's own (revoked here and when the dialog closes), so a render of the list never blanks an open dialog. With file
 // storage down the dialog still opens and the previews say "unavailable". The dialog opens first and the previews fill in as
 // they are ready (v1.1.3, item 10): each call takes a new generation, and closing the dialog takes one too, so a preview that
 // resolves for an older generation or after the dialog closed draws nothing and makes no object URL.
+//
+// The cards themselves are built at once, before the first read (v1.1.3, R11): one per shown attachment and one for an icon, each
+// with its final caption, FILE_PLACEHOLDER_SVG as its picture and the cross of an attachment with an id, so the dialog opens at the
+// height it keeps (the previews used to add a row of cards after it was shown, and it grew and re-centred). A read only fills a
+// card in: the picture of a file that decodes, "(unavailable)" in its caption. A record that is missing leaves its card as built.
 let previewGen = 0;
 
+/** One preview card, added to the dialog: the placeholder picture and `caption`. */
+function addPreviewCard(caption) {
+  const card = document.createElement('div');
+  card.className = 'preview-card';
+  const img = document.createElement('img');
+  img.src = FILE_PLACEHOLDER_SVG;
+  const cap = document.createElement('div');
+  cap.textContent = caption;
+  card.append(img, cap);
+  els.attachPreview.appendChild(card);
+  return { card, img, cap };
+}
+
+/** The cross of an attachment's preview card (an attachment with an id only: the caller checks). */
+function previewRemoveButton(a) {
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
+  removeBtn.textContent = '✕';
+  removeBtn.className = 'remove-attachment-btn';
+  removeBtn.title = 'Remove this file';
+  removeBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (!storeDialog('confirm', 'Remove this attachment?')) return;
+    // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
+    // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
+    // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
+    // and the snapshot so that a later Save can't bring it back.
+    removeAttachment(editingTask, a.id, true, (result) => {
+      if (result.status !== 'written') return;
+      if (editingTask) {
+        if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
+        if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
+      }
+      if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
+      renderAttachmentPreview(editingTask);
+    });
+  };
+  return removeBtn;
+}
+
+/**
+ * Build the preview cards of `task` and start filling them in. The cards are in the page when this returns its promise, which is
+ * before the first read can settle: openEditor calls it before showModal(), so the dialog is shown with its cards.
+ */
 async function renderAttachmentPreview(task) {
   const gen = ++previewGen;
   const isCurrent = () => gen === previewGen && els.itemDialog.open;
   revokeDialogObjectURLs();
   els.attachPreview.innerHTML = '';
 
-  // Preview any existing attachments & icon
-  if (task?.iconId) {
+  // The cards, in the order they have always had: the icon, then each attachment that is an object (R10: a name that isn't a string shows as 'file')
+  const iconCard = task?.iconId ? addPreviewCard('Current icon') : null;
+  const attachmentCards = [];
+  for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
+    if (!isObj(a)) continue;
+    const name = ensurePathLength(textOr(a.name, 'file'), 24);
+    const shown = addPreviewCard(name);
+    if (typeof a.id === 'string' && a.id) shown.card.append(previewRemoveButton(a)); // no ✕ without an id, as on the card's pill (R10)
+    attachmentCards.push({ a, name, ...shown });
+  }
+
+  // The fills, one file at a time (a decode that another card waits behind is the brief's decision)
+  if (iconCard) {
     const { rec, unavailable } = await dialogFileRecord(task.iconId);
     if (!isCurrent()) return;
-    if (unavailable) unavailablePreviewCard('Current icon');
+    if (unavailable) iconCard.cap.textContent = 'Current icon (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
       let src;
@@ -350,59 +403,24 @@ async function renderAttachmentPreview(task) {
         src = PLACEHOLDER_ICON;
       }
       if (src === null) return;
-      const card = document.createElement('div'); card.className = 'preview-card';
-      const img = document.createElement('img'); img.src = src;
-      const cap = document.createElement('div'); cap.textContent = 'Current icon';
-      card.append(img, cap); els.attachPreview.appendChild(card);
+      iconCard.img.src = src;
     }
   }
 
-  for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
-    if (!isObj(a)) continue;
+  for (const { a, name, img, cap } of attachmentCards) {
     const { rec, unavailable } = await dialogFileRecord(a.id);
     if (!isCurrent()) return;
-    if (unavailable) unavailablePreviewCard(ensurePathLength(a.name || 'file', 24));
+    if (unavailable) cap.textContent = name + ' (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
-      // a safe image that decodes is shown from a typed copy; every other file gets the file placeholder
-      let src = FILE_PLACEHOLDER_SVG;
+      // a safe image that decodes is shown from a typed copy; every other file keeps the file placeholder
       try {
         const info = await fileInfo(a.id, blob);
         if (!isCurrent()) return;
-        if (isSafeImageKind(info.kind) && info.decodes) src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
+        if (isSafeImageKind(info.kind) && info.decodes) img.src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
       } catch (err) {
         console.warn('attachment preview failed', err);
       }
-      const card = document.createElement('div');
-      card.className = 'preview-card';
-      const img = document.createElement('img');
-      img.src = src;
-      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name || 'file', 24);
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
-      removeBtn.textContent = '✕';
-      removeBtn.className = 'remove-attachment-btn';
-      removeBtn.title = 'Remove this file';
-      removeBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (!storeDialog('confirm', 'Remove this attachment?')) return;
-        // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
-        // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
-        // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
-        // and the snapshot so that a later Save can't bring it back.
-        removeAttachment(editingTask, a.id, true, (result) => {
-          if (result.status !== 'written') return;
-          if (editingTask) {
-            if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
-            if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
-          }
-          if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
-          renderAttachmentPreview(editingTask);
-        });
-      };
-      card.append(img, cap);
-      if (typeof a.id === 'string' && a.id) card.append(removeBtn); // no ✕ without an id, as on the card's pill (R10)
-      els.attachPreview.appendChild(card);
     }
   }
 }
@@ -419,19 +437,23 @@ async function openEditor(ref=null) {
   editingTask = task ? JSON.parse(JSON.stringify(task)) : null;
   els.dialogTitle.textContent = task ? 'Edit Task' : 'New Task';
 
-  els.titleInput.value = task?.title || '';
-  els.dueInput.value = task?.due || '';
-  els.descInput.value = task?.description || '';
-  els.colorInput.value = task?.color || '#6d28d9';
+  // A field that isn't a string fills its control with '' (the color with the default), and so does not make the dialog throw or
+  // change on Save (R10): the snapshot below is taken from what the controls hold, and Save patches only what differs from it.
+  els.titleInput.value = textOr(task?.title, '');
+  els.dueInput.value = textOr(task?.due, '');
+  els.descInput.value = textOr(task?.description, '');
+  els.colorInput.value = textOr(task?.color, '#6d28d9');
   els.iconInput.value = '';
   els.filesInput.value = '';
   // the snapshot, before the first await: what the controls hold after the assignments above
   dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
+  // The preview cards are built before the dialog is shown (R11), so it opens at its final height; the call returns at its first read,
+  // and no read settles before showModal() below has run. The pictures fill in as they are ready; a failure leaves the dialog as it is.
+  const previews = renderAttachmentPreview(task);
   els.itemDialog.showModal();
   els.titleInput.focus();
-  // the previews fill in as they are ready; a failure in them leaves the dialog as it is
-  renderAttachmentPreview(task).catch(err => console.warn('previews failed', err));
+  previews.catch(err => console.warn('previews failed', err));
 }
 
 /** Delete file records that this save wrote and that nothing references. */

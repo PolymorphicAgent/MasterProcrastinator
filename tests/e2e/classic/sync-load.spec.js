@@ -139,9 +139,11 @@ test.describe('IndexedDB never settles', () => {
     await tap(cardOf(page, 'Has an icon').locator('.edit-btn'));
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(notice(page)).toBeHidden(); // not failed yet
-    expect(await page.locator('#attachmentPreview .preview-card').count()).toBe(0);
+    // Changes on purpose in v1.1.3 (R11): the icon's card is built before the dialog is shown, so it is there, with its caption and the placeholder (it was 0 cards)
+    await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('Current icon');
     await page.clock.fastForward(5100); // about 5 s
     await expect(notice(page)).toContainText(FILES_NOTICE);
+    await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('Current icon (unavailable)'); // the open's timeout is the read's answer
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Icon, retitled');
     await tap(page.locator('#saveItemBtn'));

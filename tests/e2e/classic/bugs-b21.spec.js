@@ -602,7 +602,10 @@ test('B21: the dialog opens first, and its previews fill in as they are ready: a
   await press(page, card('Task A').locator('.edit-btn').first());
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true); // the dialog opened before its previews: its read is held
   await expect.poll(async () => (await getCounts(page)).held).toBe(1);
-  expect(await page.locator('#attachmentPreview .preview-card').count()).toBe(0);
+  // Changes on purpose in v1.1.3 (R11): the cards are built before the dialog is shown, so the held read leaves a card with its caption and the placeholder (it was 0 cards)
+  await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1);
+  await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('blue.png');
+  await expect(page.locator('#attachmentPreview .preview-card img')).toHaveAttribute('src', await page.evaluate(() => FILE_PLACEHOLDER_SVG));
   await press(page, '#cancelItemBtn');
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 

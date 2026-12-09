@@ -584,7 +584,16 @@ async function showVersionReadme() {
 
 }
 
-function sanitize(str){ return (str || '').toString(); }
+// A task's title as the sort and the filter read it: the string, or '' for anything else (v1.1.3, R10: an object whose toString isn't
+// callable made `.toString()` throw, and no task was drawn on any load). Nothing is written back.
+function sanitize(str){ return typeof str === 'string' ? str : ''; }
+
+/**
+ * What a card and the item dialog show of a text field of a stored task (v1.1.3, R10): the value when it is a non-empty string, else
+ * `fallback`. A hand edit or an odd import can leave any type in a field, and the draw must not stop on it; the stored value is never
+ * changed by being shown (Save patches only what the form changed).
+ */
+function textOr(value, fallback) { return typeof value === 'string' && value ? value : fallback; }
 
 function updateProgress() {
   const done = state.tasks.filter(t => t.completed).length;

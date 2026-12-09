@@ -422,11 +422,15 @@ test.describe('references that point nowhere', () => {
     expect((await storedTasks(page))[0]).toMatchObject({ iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] });
   });
 
-  test('the edit dialog shows no preview card for a missing file', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (R11): a missing record leaves its card as it was built (caption, the file placeholder and, for an attachment,
+  // the cross), so the dialog keeps the height it opened at. It used to show no card for it.
+  test('the edit dialog keeps a preview card, as built, for a missing file', async ({ page }) => {
     await boot(page, {
       tasks: [task('t_gone', 'Dangling', { iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] })],
     });
     await openEdit(page, 'Dangling');
-    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
+    await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText(['Current icon', 'ghost.txt']);
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    expect(await page.locator('#attachmentPreview .preview-card img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')))).toEqual([placeholder, placeholder]);
   });
 });
