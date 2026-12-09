@@ -459,6 +459,82 @@ test('B21: the hostile fixtures: no <img> of an open dialog has a blob: URL', SM
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------------------
+// An image/* file that isn't a sniffed safe image (a BMP: no magic on the list) is rasterized from its decoded bitmap, and a safe
+// image whose bytes don't decode (a PNG's magic and then garbage) is not shown from its own bytes at all.
+
+/** A 4 x 2, 24-bit BMP: a header, then two rows of four pixels (blue, green, red, white; then the same upside down). */
+function bmp4x2() {
+  const rows = [[0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0xff, 0xff, 0xff], [0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0, 0xff, 0xff, 0xff]]; // BGR
+  const header = Buffer.alloc(54);
+  header.write('BM', 0, 'latin1');
+  header.writeUInt32LE(54 + 24, 2);
+  header.writeUInt32LE(54, 10);
+  header.writeUInt32LE(40, 14);
+  header.writeInt32LE(4, 18);
+  header.writeInt32LE(2, 22);
+  header.writeUInt16LE(1, 26);
+  header.writeUInt16LE(24, 28);
+  header.writeUInt32LE(24, 34);
+  return Buffer.concat([header, Buffer.from(rows.flat())]);
+}
+const BROKEN_PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3, 4, 5, 6, 7, 8]; // the PNG magic, then no image
+
+const IMAGE_FILES = [
+  { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp', base64: bmp4x2().toString('base64') },
+  { id: 'f_ibrk', name: 'broken.png', type: 'image/png', bytes: BROKEN_PNG },
+];
+const imageTasks = [
+  { ...kindsTask, id: 't_ibmp', title: 'BMP icon and file', iconId: 'f_ibmp', attachments: [{ id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+  { ...kindsTask, id: 't_ibrk', title: 'Broken PNG icon and file', iconId: 'f_ibrk', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }] },
+];
+
+test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG that does not decode gets the placeholder: no blob: URL on any <img>, in the list and in the dialog', SMOKE, async ({ page }, testInfo) => {
+  test.slow();
+  await seed(page, { local: { ...KNOWN }, files: [] });
+  await page.goto(CLASSIC_URL);
+  await waitForApp(page);
+  if (!(await canStoreBlob(page))) {
+    expect(testInfo.project.name, 'only WebKit on Windows is known to be unable to store a Blob in IndexedDB').toBe('webkit');
+    testInfo.annotations.push({ type: 'untestable', description: 'WebKit: IndexedDB cannot store a Blob here (engine), so the rasterized BMP icon and the broken PNG cannot be shown from the store' });
+    return;
+  }
+  await seed(page, { local: { ...KNOWN, 'hw.tasks': imageTasks }, files: IMAGE_FILES });
+  await gotoClassic(page);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  const card = (title) => page.locator('#todoList .todo-item', { hasText: title });
+  const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+
+  // the list
+  const bmpIcon = card('BMP icon and file').locator('img.icon');
+  await expect.poll(() => bmpIcon.getAttribute('src')).toMatch(/^data:image\/png/);
+  await expect.poll(() => bmpIcon.evaluate((el) => [el.complete && el.naturalWidth, el.naturalHeight])).toEqual([200, 100]); // 4 x 2 scaled to 200 on its longer side
+  const brokenIcon = card('Broken PNG icon and file').locator('img.icon');
+  await expect(brokenIcon).toHaveAttribute('src', 'img/placeholder.png');
+  // the pills: the BMP's copy is a download, the broken PNG's bytes are a PNG by their magic (so a tab opens it as an image document), and
+  // neither shows itself as its thumbnail: one is not a safe image, the other does not decode
+  await expect(card('BMP icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
+  await expect(card('Broken PNG icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
+  await expect(card('BMP icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
+  await expect(card('Broken PNG icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
+  expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
+
+  // the dialog
+  await press(page, card('BMP icon and file').locator('.edit-btn').first());
+  await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
+  await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', /^data:image\/png/);
+  await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
+  expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
+  await press(page, '#cancelItemBtn');
+  await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+  await press(page, card('Broken PNG icon and file').locator('.edit-btn').first());
+  await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
+  await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', 'img/placeholder.png');
+  await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
+  expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
+  await press(page, '#cancelItemBtn');
+});
+
 test('B21: the dialog opens first, and its previews fill in as they are ready: a read held across two dialogs draws only for the second', async ({ page }) => {
   const tasks = [
     { ...kindsTask, id: 't_a', title: 'Task A', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }] },
