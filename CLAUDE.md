@@ -233,7 +233,7 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
 | Command | What it runs |
 |---|---|
 | `npm test` | unit, then server, then e2e |
-| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`. No browser, no server. |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`, and the hidden-character scan (`hidden-chars.test.js`: no U+E000, U+E001, U+2028 or U+2029 in a tracked `.md` or `.js` file outside `vendor/` and `tests/fixtures/`; build one with `String.fromCharCode`). No browser, no server. |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports (traversal, query rule, `Host` check, dev-only features, the CSP, the ref-copy rewrite, global setup). |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker (empty so far). Extra arguments go through. |
 | `npx playwright test <files> --project=desktop --output=<dir>` | One spec in one project, without the timing pass. |
@@ -265,7 +265,8 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   `request`, `csp violation`, or a list) defaults to console errors and page errors, so a text meant for a console message
   can't silence a foreign request or a violation. A violation is usually two problems (the guard's line and the engine's own
   message), so its allowance matches both and names both kinds (`kind: ['console.error', 'csp violation']`). A bug's fix
-  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`).
+  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`). A spec that plants an error on purpose (`import-refs`, a draw or a commit that
+  throws once, R1) allows exactly that error (kind `page error`) with its reason.
   Never edit `guard.js` to allow something; v1.1.5 owns that file.
 - **Fixtures** (`tests/fixtures/v1-*.json`; `.gitignore` has `!tests/fixtures/**`) are data, never code, and can be hostile:
   classic data (legacy shapes, inline data, 300 tasks, shared files, corrupt `hw.tasks`), hostile input (HTML/SVG files,

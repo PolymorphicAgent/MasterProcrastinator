@@ -273,7 +273,7 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
   the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
   element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
-  R7: a `setNotice` with the text and the label an entry already has changes nothing in its row. The test is in `inline-readonly.spec.js`: a `MutationObserver` on `#notice`
+  v1.1.3 R7: a `setNotice` with the text and the label an entry already has changes nothing in its row. The test is in `inline-readonly.spec.js`: a `MutationObserver` on `#notice`
   (subtree, child list, character data, attributes) is set up in the page, three keystrokes go into the filter with `pressSequentially`, and it must have recorded nothing; a new cause
   then changes the one row's text in place (`state.inlineCauses.add(...)` and `render()` through `page.evaluate`).
 - **Icons, odd attachment shapes, unreadable actions and the submit guard (R8 to R13).** `files-inline-icon.spec.js`: an item with an `iconId` holds no
