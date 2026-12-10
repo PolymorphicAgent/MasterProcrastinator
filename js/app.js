@@ -349,6 +349,7 @@ function previewRemoveButton(a) {
   removeBtn.title = 'Remove this file';
   removeBtn.onclick = (e) => {
     e.stopPropagation();
+    if (alertIfFilesUnavailable()) return; // a file action, as on the card's pill: it says why instead of removing while storage is down
     if (!storeDialog('confirm', 'Remove this attachment?')) return;
     // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
     // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the

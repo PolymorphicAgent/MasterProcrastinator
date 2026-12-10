@@ -114,6 +114,25 @@ test.describe('IndexedDB fails to open', () => {
     expect(downloads).toEqual(['todo-list.json']); // the export file was made, once
   });
 
+  // v1.1.3, R11 (loop 2): the dialog's preview cards are built before any read, so a card of an attachment with an id has its cross while
+  // file storage is down. That cross is a file action like the pill's: it alerts why, asks nothing, and removes and queues nothing.
+  test('the cross of a preview card in the Edit dialog says why while file storage is down: no question, no removal, nothing queued', async ({ page }) => {
+    await bootWith(page, 'fail');
+    await waitForLoaded(page);
+    const before = await stored(page);
+    const dialogs = answer(page, true); // a confirm would be accepted: the test must see that none is asked
+    await tap(cardOf(page, 'Has a file').locator('.edit-btn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('a.txt (unavailable)');
+    await tap(page.locator('#attachmentPreview .preview-card .remove-attachment-btn'));
+    await expect.poll(() => dialogs.length).toBe(1);
+    expect(dialogs).toEqual([{ type: 'alert', message: FILES_NOTICE }]);
+    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1); // the card stays
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    expect(await stored(page)).toBe(before);
+    expect((await readLocal(page, ['mp.pendingDeletes']))['mp.pendingDeletes'] ?? null).toBeNull(); // nothing queued
+  });
+
   test('a file-free mutation works (the checkbox)', async ({ page }) => {
     await bootWith(page, 'fail');
     await waitForLoaded(page);

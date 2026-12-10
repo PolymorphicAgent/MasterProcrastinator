@@ -115,7 +115,7 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   with `.dragging` defers only the draw of an adopted list and the Put back question to `dragend`. The dialog's previews use
   `_dialogObjectURLs`, which `render()` doesn't revoke. `loadLocal` reads and draws `hw.tasks` before IndexedDB is opened (the `loading`
   class on `<body>` makes the controls inert until `state.loaded`); `openDB` has a 5 s timeout and a failure sets `state.filesUnavailable`
-  (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
+  (the notice says why, file actions `alert` it, the cross of a card in the Edit dialog's previews too, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
   "Save your changes as a new task?"; Cancel deletes the file records that save wrote and leaves the dialog open with the typed edit and Save enabled (Chrome answers a `confirm` with false when the user switches tabs), OK starts a new commit that waits out the settle (below).
   **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
   buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`. It keeps **one row per entry

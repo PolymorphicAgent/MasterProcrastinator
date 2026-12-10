@@ -286,7 +286,8 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   a second `submit` event (dispatched, or `requestSubmit()`) while Save is disabled; the Enter test dispatches classic's keypress and the click in one
   step (Enter is only classic's handler clicking Save), and it also passes without the handler's guard, because the disabled button alone stops a click.
 - **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
-  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
+  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`. The cross of an Edit-dialog preview card (built before any read, so a card of an attachment with an id has its cross
+  while storage is down) is a file action too: its test would accept a confirm, and expects one alert, no confirm, and nothing removed or queued.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
   `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
 - **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
