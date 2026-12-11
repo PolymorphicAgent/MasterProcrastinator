@@ -28,15 +28,18 @@ Matches the last item of CP-1 in roadmap §8; the parent does it, the owner push
    running; every worktree is clean (`git -C <worktree> status --porcelain` prints nothing); each progress file's Status
    and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>"; the
    `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if still needed.
+   The move of 2026-12-11 came earlier, at v1.1.3's merge, by the owner's leave (`docs/decisions.md`, "Moving development
+   to another machine"): its quiet point had no CP-1 sign-off and no tag `v1.1`, and CP-1 is signed off on the new machine.
 2. **The final `state.md`** is written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips, the old
    machine's last `npm test` counts and wall time at its worker count, the skipped tests by suite with the reason for each,
    and what is still pending (the Oracle host's retirement, any CP-1 follow-up).
 3. **The owner pushes** (the parent never does), in a separate hand-off message that the parent sends once step 2's merge is
-   on `main`: `git push origin main`, `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then
-   `git push origin <branch>` for every branch that `git branch --no-merged main` lists (`v*`, `chore/*`, `docs/*`; a stack's
-   root first; not `worktree-agent-*`). Check with `git branch -vv` (no "ahead") and `git ls-remote --heads --tags origin`,
-   which must list `main`, `v1.0`, `v1.1` and each pushed branch at the same hash as `git rev-parse <ref>`. Pushing `main`
-   does not deploy anything. The `refs/wip/*` refs are not pushed.
+   on `main`: `git push origin main`, `git push origin v1.0 v1.1` (a tag that is already there is a no-op; before CP-1
+   only `v1.0` exists), then `git push origin <branch>` for every branch that `git branch --no-merged main` lists (`v*`,
+   `chore/*`, `docs/*`; a stack's root first; not `worktree-agent-*`). Check with `git branch -vv` (no "ahead") and
+   `git ls-remote --heads --tags origin`, which must list `main`, `v1.0`, `v1.1` (once it exists) and each pushed branch
+   at the same hash as `git rev-parse <ref>`. Pushing `main` does not deploy anything. The `refs/wip/*` refs are not
+   pushed.
 4. **One writer:** no commits on the old machine after the push. The old checkout stays untouched as a fallback until the
    new machine's baseline `npm test` passes (section 3, step 6).
 
@@ -57,9 +60,9 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
    `git fetch --tags` afterwards if in doubt; `git rev-parse --is-shallow-repository` prints `false`.
 4. **The git identity:** `git config user.name` and `git config user.email` (your choice; the commits carry them). Line
    endings need nothing: `.gitattributes` forces LF.
-5. **Optional, the VM's size:** `%UserProfile%\.wslconfig` with `[wsl2]`, `memory=` about three quarters of the machine's RAM and
-   `processors=` the logical CPU count (the default is all of them), then `wsl --shutdown` and reopen the distro. Without it
-   WSL 2 takes a share of the host's memory by default.
+5. **Recommended, the VM's size:** `%UserProfile%\.wslconfig` with `[wsl2]`, `memory=` about three quarters of the machine's
+   RAM and `processors=` the logical CPU count (the default is all of them), then `wsl --shutdown` and reopen the distro.
+   Without it WSL 2 gets half of the host's memory, and a full run needs about 2.5 GB per worker (section 4).
 6. **The browsers' system libraries**, after the chat's `npm ci` (the chat asks you, section 3, step 3): in the repo, run
    `sudo env "PATH=$PATH" ./node_modules/.bin/playwright install-deps chromium firefox webkit` (the `env` keeps nvm's Node
    visible to `sudo`). If `./node_modules/.bin/playwright` does not exist, stop: `npx` would download another Playwright
@@ -96,9 +99,10 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
    (must print `false`) and `git cat-file -t 8a5ced6cd1fb22e17640323fd145ccae3582c13b` (must print `commit`); `git tag -l`
    (`v1.0`, and `v1.1` after CP-1); `npx playwright --version`; and the resource check in section 4.
 5. **Size the workers** (section 4).
-6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set, before any new work. Compare the counts with
-   `docs/progress/state.md`'s machine profiles (the old machine's CP-1 row): each suite's total (passed plus skipped plus
-   failed) must match. Expected here: every test that the old machine's CP-1 row lists as skipped for being POSIX-only
+6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set (until v1.1.5 merges, under `taskset`: section 4), before
+   any new work. Compare the counts with `docs/progress/state.md`'s machine profiles (the old machine's last rows; the
+   move of 2026-12-11 came before CP-1): each suite's total (passed plus skipped plus failed) must match. Expected
+   here: every test that the old machine's last rows list as skipped for being POSIX-only
    passes here, so those suites have that many more passes and that many fewer skips (4 in the server suite as of v1.1.5:
    2 POSIX signals, 2 file symlinks; v1.1.6 may add more, and the final `state.md` lists them). Every other count is the
    same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
@@ -121,16 +125,25 @@ runs one full `npm test`, and records the profile and the counts in `docs/progre
 
 - **Measure inside WSL**, because the VM's limits are what the tests get, not the host's: `nproc`, `free -m`, and `df -h .`
   on the repo's file system.
-- **Starting point:** `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1. "Free RAM" means available
+- **Starting point:** `min(floor(cpus / 2), floor((free RAM in GB - 2) / 2.5))`, at least 1. The 2.5 GB is v1.1.3's suite
+  (1915 e2e tests) on Windows: at 8 workers a full run took free RAM from 19.5 GB to under 0.1 GB at its peaks, about
+  2.4 GB per worker. "Free RAM" means available
   memory: the `available` column of `free -m` divided by 1024 (not the `free` column, which leaves out the page cache).
 - **Above 8 is unproven.** Raise it only after two clean full runs with at least 2 GB free at the lowest point and no
   load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts; `docs/agents/rules.md`).
   To see the lowest free memory, sample it during the run, for example `while true; do free -m | awk 'NR==2{print $7}'; sleep 5; done`
   as a separate background task of the session's tool, stopped by its task id afterwards (`npm run doctor -- --watch -- npm test`
   does it from v1.1.6).
-- **Never copy another machine's number.** This repository was developed on 16 logical CPUs and 31.5 GB at 8 workers, which
-  is about 1.2 GB per worker and took free RAM from 10.6 GB to under 1 GB.
+- **Never copy another machine's number.** This repository was developed on 16 logical CPUs and 31.5 GB at 8 workers. In
+  v1.1.2 that was about 1.2 GB per worker (free RAM from 10.6 GB to under 1 GB); in v1.1.3 about 2.4 GB, with the commit
+  charge near its limit, and each of the three PowerShell full runs of its Finalize had one load failure at such a peak.
+  At 6 workers (its process limited to 12 CPUs), v1.1.3's PowerShell run 4 passed with free RAM never below
+  14.8 GB and at most 43 browser processes, in 11.9 min against 13.3 to 15.9 min at 8.
 - **Never pass `--workers`.** The count comes from `MP_WORKERS` only; the `@timing` pass stays at one worker whatever it says.
+  Until v1.1.5 merges, `MP_WORKERS` does nothing: the config takes half of `os.availableParallelism()`, which follows the
+  process's CPU affinity, so `taskset -c 0-<2N-1> npm test` runs N workers (v1.1.3's Finalize ran 6 on Windows from a
+  PowerShell process limited to 12 CPUs). Until then the parent puts that prefix on every full run, its own and its
+  subagents'.
 - **Concurrent suites share the budget:** the parent runs at most 2 full e2e suites at once across worktrees, and the sum
   of their `MP_WORKERS` stays within the number sized above. One worktree never runs two at once. Raising the cap of 2 on
   this bigger machine is the parent's reviewed change, recorded in `state.md`, not a default.
