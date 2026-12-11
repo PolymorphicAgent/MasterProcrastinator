@@ -629,7 +629,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       That shadow can be weeks old (a user who stays in `/v1/`), so v2 never offers a one-click Restore here. It
       counts the items changed or added since the shadow was taken (by `updatedAt`) and shows a non-blocking notice:
       "Your tasks were changed by an older tab on <marker date>. A copy from <shadow date> is in Settings › Data."
-      Then it clears the marker. With no `shadow`, it only clears the marker.
+      Then it clears the marker, but only once the marker is more than 24 h old, so the processors' hold (§4.8) holds
+      in both apps; until then it handles the same marker only once (v1.2.2 decides where it keeps the time it
+      handled). With no `shadow`, it only clears the marker, by the same rule.
   - **Prevention:**
     - **Tabs:** at least 14 days pass between the CP-1 deploy and the switch-over. CP-1 asks the owner to reload or
       close every open tab of the site, and the 1.1 notes ask every user to do the same.
@@ -743,7 +745,9 @@ never deletes events.
 - **Deferred deletion.** Nothing is deleted at the moment of an action. There are four exceptions, all records that
   nothing ever referenced (§4.4): those written for an item whose inline-data move failed or lost its compare-and-swap;
   those written for a save that then didn't commit (a failed or expired put, a refused commit, a commit that classic's
-  inline gate declines, a cancelled save-as-new; `sync-save-as-new` pins it); those written by an import or restore
+  inline gate declines or that a failed Put back write drops, a cancelled save-as-new; `sync-save-as-new` pins it;
+  a save whose own `hw.tasks` write fails is not among them: its change stays on screen (§4.11), so classic from
+  v1.1.3 queues its new records like any release); those written by an import or restore
   attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question); and,
   after a failure past that commit, the records the action wrote that nothing it wrote references.
   - An action that stops using a file appends `{id, notBefore: now + 24 h}` to `mp.pendingDeletes` (**frozen** format).
@@ -758,6 +762,11 @@ never deletes events.
     to a backup record, e.g. an imported `iconId: "b_pre2_…"`, can therefore never delete the backup.
   - If any holder can't be parsed or read, it deletes nothing. A backup counts as readable when its record's `fileIds`
     is valid, whatever its blob holds, so a `preimport` taken while `hw.tasks` was unreadable never stops deletion.
+  - **It deletes nothing while `hw.tasksSealBroken` holds a finite number within 24 h of now**, either way; it checks
+    before the first delete and before each entry, and a value that isn't a finite number is ignored (**frozen**,
+    both apps: classic from v1.1.3, v2 from v1.2.2; D27). Only a classic 1.0 tab's write leads to the marker, and
+    within that window a 1.1 tab may still put back a list that references a file the 1.0 list dropped. So v2's
+    load, which clears the marker (§4.4), leaves it in place until it is 24 h old: the hold holds in both apps.
 - **Roll-off and deletion.** When a backup rolls off its retention or the user deletes it, the ids that only it held
   are queued in `mp.pendingDeletes`.
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
@@ -890,7 +899,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 |---|---|---|---|
 | `hw.tasks` | item array (§4.2), read-modify-write | both | both |
 | `hw.tasksSeal` | `"<length>:<8 hex>"`: 32-bit FNV-1a over the UTF-16 code units of the exact `hw.tasks` string (§4.1; vectors in `tests/fixtures/seal-vectors.json`), written before `hw.tasks` | both | both |
-| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | v2 | classic sets, v2 clears |
+| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets, v2 clears once it is 24 h old (§4.4) |
 | `attachments[]` | `{id,name,type}`; a legacy attachment with a `dataURL` and no `id` is kept as it is until moved | both | both |
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
 | `mp.pendingDeletes` | `[{id, notBefore}]`, read-modify-write | both | both |
@@ -1348,7 +1357,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       user edits; after the timeout a title edit saves; the B23 test turns green;
     - the corrupt fixture, and a malformed themes key that a theme save leaves untouched;
     - with `mp.reminders.device` seeded and `hw.tasks` corrupt, the raw export contains neither the token nor the topic.
-- [ ] **v1.1.3 — Classic files and untrusted content** ★ (after v1.1.2; both halves are about files and imports)
+- [x] **v1.1.3 — Classic files and untrusted content** ★ (after v1.1.2; both halves are about files and imports)
   - **B8:** deferred deletion (§4.8).
     - Today classic deletes files at once when a task is deleted or an attachment is removed (`js/app.js`), checking
       only its own in-memory list, which may be stale. Other actions never free their files at all (Clear completed,
@@ -3067,7 +3076,7 @@ the build").
 | D24 | Reminder sending budgets: per device, per key, and global, with reserved budgets for chosen keys. | One misbehaving key or device can't use up the server's ntfy allowance or the owner's own reminders. |
 | D25 | Six checkpoints rather than "a couple": CP-1 (hosting moves), CP-2a (the preview on your real data), CP-2b (the public switch-over), CP-3a (the first service worker), CP-3b (the first reminder server), CP-4 (final). To have fewer: CP-2b can already follow CP-2a in one sitting when no fixes are needed, and CP-3a and CP-3b can become one deploy, at more risk per deploy. | Each is the first time something risky meets real users, real data or real hosting, and only the owner can test it there. |
 | D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. From v1.8.2, classic at `/v1/` also reads `mp.reminders.enabled` (that field only: it never writes `mp.reminders` and never reads `mp.reminders.device`), so that field's name and boolean meaning are frozen too. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer of `mp.classic` and the new reader of `mp.reminders.enabled`. |
-| D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
+| D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2, and so does this: a processor deletes nothing while `hw.tasksSealBroken` is within 24 h of now, and v2 clears the marker only after that. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. After a classic 1.0 tab's write, a 1.1 tab's Put back may still restore a list that references a file the 1.0 list dropped. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
 
 ## 10. Traceability
 
