@@ -62,6 +62,7 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Q1 (v1.1.3): Export while file storage is down | Approved, 2026-12-07: "Add both suggestions to the plan, please". Classic 1.1's Export asks, then writes v2's omitted markers for every stored file it references, and an import of such a file over a list that references files asks first (roadmap §4.13, §7 v1.1.3, D27). |
 | Q2 (v1.1.3): bare links with trailing punctuation | Approved, 2026-12-07, in the same answer as Q1: "Add both suggestions to the plan, please". A bare URL ends before trailing punctuation, which stays as text after the link (roadmap §7 v1.1.3, and v2 the same from v1.2.0). |
 | Q3 (v1.1.3): the question before an import replaces tasks whose files never moved into storage | Kept, 2026-12-08: "Keep it" (roadmap §4.4, D27). |
+| D28 (v1.1.4): the particle count's cap of 1,000,000, a planner's decision the owner was told of | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" (roadmap §9 D28, §4.5, §4.12, §7 v1.1.4). The same answer kept B31 and B32 planned for v1.1.4. |
 
 ## UI direction (round 1 → round 2)
 

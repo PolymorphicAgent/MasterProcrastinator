@@ -434,7 +434,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
    over its UTF-16 code units (start at `0x811c9dc5`; for each `charCodeAt(i)`, XOR it in, then multiply by
    `0x01000193` modulo 2^32), as 8 lowercase hex digits. The vectors in `tests/fixtures/seal-vectors.json` (**frozen**,
    from v1.1.2) are read by classic's seal test and by v2's (v1.2.1). It is written by every writer from 1.1 on (§4.4). **`hw.tasksSealBroken`** (**frozen**, a
-   timestamp in ms) tells v2 that classic found a broken seal on load (§4.4).
+   timestamp in ms) tells v2 that classic found a broken seal on load, or from v1.1.4 that its Keep accepted an older
+   tab's list (B33, §4.4).
 3. **IndexedDB stays `masterProcrastinator` version 1 with the single `files` store.** Raising the version would make
    classic's `open(…, 1)` fail with `VersionError`. v2 opens it only with the literal `1`, enforced by a grep test.
    Record kinds by id prefix:
@@ -602,7 +603,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     - A confirmed mismatch means code older than 1.1 (a classic 1.0 tab still open) or a hand edit wrote the list.
   - **Order on a confirmed mismatch:**
     1. the tab keeps, as the previous state, the last list it adopted under a matching seal. That is what it shows,
-       unless it deferred an adoption for a dialog with unsaved input or a drag; then it shows that list first;
+       unless it deferred an adoption for a dialog with unsaved input or a drag; then it shows that list first. In
+       classic from v1.1.4, a list it received as a 1.1 write while it was deciding counts as such an adoption;
     2. it responds (below);
     3. only then does it adopt the stored list. A mutation that was waiting runs after that, on the adopted list.
   - **v2's response:** it keeps a `foreign` backup of the previous state (§4.9), reseals, and shows "An older tab
@@ -616,15 +618,27 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
         doesn't answer it), never `confirm()`, which a browser may answer by itself in a background tab. While it is
         open nothing is written, and mutations wait in the queue.
       - The answer acts on a fresh read. A list that another 1.1 tab wrote after answering is adopted with nothing
-        written: a readable list whose string differs from the one asked about, whose seal matches, and which this
-        tab didn't see resealed by a load (a matching seal that came with a change of `hw.tasksSealBroken`). Such a
-        write also closes an open question without an answer, so one tab's answer is never overridden by another's.
-      - Until this tab answers, the old tab's list resealed (by a load, or by another tab's Keep) or a new write from
-        the old tab still asks, about the string stored then.
-      - That check depends on when the tab looks at storage (B29, §10, fixed in v1.1.4): a tab that looks only after
-        a third tab's load and another 1.1 tab's answer and edit takes that edit for a resealed list, and a question
-        asked again forgets the strings it knew as the old tab's.
-    - On load: it writes `hw.tasksSealBroken` with the current time, reseals, and says to close the site's other tabs.
+        written. Such a write also closes an open question without an answer, so one tab's answer is never
+        overridden by another's, and a question that closes without its own answer shows the seal-broken notice.
+      - From v1.1.4 (B29) the tab tells such a write from the old tab's by the `storage` events of `hw.tasks` and
+        `hw.tasksSeal`, in the order they arrive, not by when it looks: a seal event followed by a list event whose
+        seal it is (a pair) is a 1.1 write; any other list event is the old tab's, and so is a list read with a
+        mismatched or missing seal. The tab remembers the seals of the old tab's strings for the page's life, across
+        every re-ask, so the old tab's list resealed (by a load, or by another tab's Keep) or written again still
+        asks, about the string stored then. So does a list that a load reseals before the question exists, within
+        the 250 ms re-read or before the tab has read at all (its events handed over late, in a batch).
+      - A fresh read that matches nothing the tab received (its events were late or lost: a bfcache restore, a
+        frozen tab, `localStorage.clear()`) waits 250 ms for them. Then it resolves if `hw.tasksSealBroken` hasn't
+        changed since the tab last looked at a sealed list, or if an item's `updatedAt` or `completedAt` is newer
+        than the question; otherwise it asks. A change that stamps nothing (a delete, a reorder, Clear completed, an
+        import), made in such a gap after a third tab's load, is undone by Put back: an accepted risk, which loses no
+        task data. An answer whose fresh read is a string the tab hasn't received, sealed or not, is held for those
+        250 ms too and decided on the re-check's read. No stored key is added.
+      - Keep writes `hw.tasksSealBroken` with the current time before it reseals the stored list, as a load does (from
+        v1.1.4, B33, D29), so the processors' 24 h hold (§4.8) also follows a live answer. A tab whose marker write
+        fails (storage full) still reseals, and holds its own processor for 24 h.
+    - On load: it writes `hw.tasksSealBroken` with the current time, reseals, and says to close the site's other tabs
+      (a marker write that fails: as for Keep, above).
       The next v2 load checks the marker before anything else and turns its `shadow` backup into a `foreign` one.
       That shadow can be weeks old (a user who stays in `/v1/`), so v2 never offers a one-click Restore here. It
       counts the items changed or added since the shadow was taken (by `updatedAt`) and shows a non-blocking notice:
@@ -686,9 +700,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 
 **Seeding on the first v2 load:**
 - Particles:
-  - count = `hw.particlesCount` if it is an integer ≥ 0, else 5,000;
-  - max = `hw.particlesMax` if set (classic 1.1), else the larger of 10,000 and count;
-  - count is clamped to max;
+  - count = `hw.particlesCount` if it is a decimal integer string (`/^[0-9]+$/`), else 5,000;
+  - max = `hw.particlesMax` if it is one (classic 1.1), else the larger of 10,000 and count;
+  - both are capped at 1,000,000 (D28), and count is clamped to max;
   - on unless `hw.particles` is `'0'`.
 - Sort: `hw.sort` (manual, dueAsc, dueDesc, title).
 - `mp.lastSeenVersion`: see the switch-over.
@@ -764,9 +778,11 @@ never deletes events.
     is valid, whatever its blob holds, so a `preimport` taken while `hw.tasks` was unreadable never stops deletion.
   - **It deletes nothing while `hw.tasksSealBroken` holds a finite number within 24 h of now**, either way; it checks
     before the first delete and before each entry, and a value that isn't a finite number is ignored (**frozen**,
-    both apps: classic from v1.1.3, v2 from v1.2.2; D27). Only a classic 1.0 tab's write leads to the marker, and
-    within that window a 1.1 tab may still put back a list that references a file the 1.0 list dropped. So v2's
-    load, which clears the marker (§4.4), leaves it in place until it is 24 h old: the hold holds in both apps.
+    both apps: classic from v1.1.3, v2 from v1.2.2; D27). Only a classic 1.0 tab's write leads to the marker (a 1.1
+    load that finds the broken seal writes it, and from v1.1.4 Keep too, B33), and within that window a 1.1 tab may
+    still put back a list that references a file the 1.0 list dropped. So v2's load, which clears the marker (§4.4),
+    leaves it in place until it is 24 h old: the hold holds in both apps. A classic tab whose marker write fails
+    (storage full) holds its own processor for 24 h.
 - **Roll-off and deletion.** When a backup rolls off its retention or the user deletes it, the ids that only it held
   are queued in `mp.pendingDeletes`.
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
@@ -899,14 +915,14 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 |---|---|---|---|
 | `hw.tasks` | item array (§4.2), read-modify-write | both | both |
 | `hw.tasksSeal` | `"<length>:<8 hex>"`: 32-bit FNV-1a over the UTF-16 code units of the exact `hw.tasks` string (§4.1; vectors in `tests/fixtures/seal-vectors.json`), written before `hw.tasks` | both | both |
-| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets, v2 clears once it is 24 h old (§4.4) |
+| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load, and from v1.1.4 when its Keep reseals an older tab's list (B33, D29) | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets, v2 clears once it is 24 h old (§4.4) |
 | `attachments[]` | `{id,name,type}`; a legacy attachment with a `dataURL` and no `id` is kept as it is until moved | both | both |
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
 | `mp.pendingDeletes` | `[{id, notBefore}]`, read-modify-write | both | both |
 | `mp.protectedFiles` | `[id]`; written before a reference is removed, and shrunk only on a complete view (§4.8) | both | v2 |
 | `mp.classic` | `'1'` or absent | both | both, only on an explicit choice (§4.5, D26) |
 | `mp.reminders.enabled` | boolean inside `mp.reminders`; a value that doesn't parse counts as off | v2; classic at `/v1/` from v1.8.2 (this field only, D26) | v2 |
-| `hw.particlesMax` | integer string | classic (v2 once, to seed) | classic |
+| `hw.particlesMax` | a decimal integer string from 0 to 1,000,000; `hw.particlesCount` is read with the same cap (D28) | classic (v2 once, to seed) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
 | Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped; a due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future (§4.8) | both | both |
@@ -932,8 +948,9 @@ decision and a classic compatibility patch.
 
   Both importers then drop the reference cleanly, and neither stores the markers themselves (§4.12): today classic's
   import keeps unknown item fields, so classic 1.1 deletes them explicitly (v1.1.3). v2's export computes them fresh.
-  Classic 1.1 writes the same markers, but only while file storage is down and after the user agrees to export
-  without the stored files (v1.1.3, the owner's Q1, D27).
+  Classic 1.1 writes the same markers while file storage is down, after the user agrees to export without the
+  stored files (v1.1.3, the owner's Q1, D27), and from v1.1.4 for a stored file whose bytes can't be read, which it
+  names after the download (B35).
 - **The export's `version` never changes how item fields are read.** A version-1 file from classic 1.1 can carry every
   v2 item field (`kind`, `dueTime`, `updatedAt`, …), and import reads them exactly as in a v2 file.
 - Classic can import a v2 export, because it reads only `data.tasks` and ignores unknown keys.
@@ -1460,26 +1477,63 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - **B28 (new, found in v1.1.1):** links in a task's description use the theme's `--link` colour, visited ones too
     (`.desc a`, `.desc a:visited`). Today no rule colours them, so they are the browser's default blue (visited:
     purple), nearly unreadable on the dark presets; `--link` reaches only the attachment pill and the checkbox tick.
-    E2E: in Midnight and Soft Light, a description link's computed colour equals the theme's `--link`, before and
-    after it is visited.
+    E2E: in Midnight and Soft Light, a description link's computed colour equals the theme's `--link`. A unit test of
+    the stylesheet pins the `:visited` rule: `getComputedStyle` reports a visited link with its unvisited colour (a
+    privacy rule of every engine), and visiting a link would load another origin.
   - **B29 (new, found in v1.1.2):** the Put back question (§4.4) tells another 1.1 tab's answer from the old tab's
     resealed list by a rule that doesn't depend on when the tab looks at storage. Since v1.1.2 a tab that looks late
     takes another tab's answer and edit for a resealed list, and a question asked again forgets the old tab's strings
     (the cases are in `docs/progress/v1.1.2.findings.md`, "Fix loops").
-    - The brief chooses the rule: classify the `storage` events by their own key and `newValue`, in order, and carry
-      the old tab's known strings across a re-ask (the v1.1.2 Opus recheck's proposal), or keep an explicit record of
-      each answer.
-    - It also decides whether a third tab's load and edit may close another tab's question without asking. Since
-      v1.1.2 it does, and that tab adopts the edited list.
+    - **The rule (chosen in v1.1.4's brief, from the v1.1.2 Opus recheck's proposal):** the tab classifies the
+      `storage` events by their own key and `newValue`, in order, and keeps the old tab's known strings for the
+      page's life, across every re-ask; a read that matches nothing received (a gap) waits 250 ms and then follows
+      the marker and the stamps (§4.4). A 1.1 list received while the tab decides is the list its question shows
+      and Put back writes. No stored key is added. An explicit record of each answer was rejected: a new cross-app
+      key that can't be written in the same step as the seal and the list, and that still can't tell a 1.1 edit
+      from the old tab's resealed list.
+    - A third tab's load and edit still closes another tab's question without asking, and that tab adopts the
+      edited list, now in every timing; a question that closes without its own answer shows the seal-broken notice.
+    - **The third case (found while planning v1.1.4):** a load that reseals the old tab's list before the question
+      exists (within the 250 ms re-read, or before the tab reads at all, when its events come late in a batch) no
+      longer makes the tab adopt it silently: the tab asks.
     - E2E for each sequence, in Chromium, Firefox and WebKit. The question's focus test (focus on `#putBackTitle`;
-      Firefox needs `autofocus`) is tagged `@smoke`, and a test fails if `storeResync` stops calling `storeNoteReseal`.
+      Firefox needs `autofocus`) is tagged `@smoke`, and a test fails if `storeResync` stops running the check.
   - **B4:** a missing `lastLoadedVersion` no longer throws; pre-2026 users see the 1.1 notes once. **B17:** version notes
     are fetched by relative path.
   - **B1:** the nested theme-editor form becomes a `<div>`, so the editor works, and Settings' bottom Close button closes
     the dialog (today the nested form's end tag leaves it outside the settings form, so it does nothing in any engine;
     found in v1.1.1); an E2E checks it. **B11:** settings buttons get
     `type="button"`, and Enter in a settings field doesn't close the dialog.
+  - **B31 (new, found while planning v1.1.4):** once B1 makes the editor work, an unsaved preview outlives Settings:
+    a colour changed in the editor is written inline on `<html>`, and nothing puts the active theme back when
+    Settings closes without Save, so the page shows a theme that a reload drops. Closing Settings (its ✕, the bottom
+    Close, Esc) applies the active theme again, writing nothing.
   - **B10, part 2:** the item dialog's Cancel gets `type="button"`, and Enter in a field never activates Cancel.
+  - **B32 (new, found while planning v1.1.4):** with the Put back question open over an unchanged item dialog, Enter
+    on the question's buttons clicks the item dialog's Save behind it instead of answering. Enter clicks Save only in
+    the title and the due date, while the item dialog is open and the question isn't.
+  - **B33 (new, found in v1.1.3's fix loops):** the processors' 24 h hold after a broken seal (§4.8) misses a live
+    answer: Keep reseals the old tab's list and writes no `hw.tasksSealBroken`, so another 1.1 tab's processor may
+    delete a file that list dropped, and a later Put back in a third tab restores a reference to it. A load whose
+    marker write fails (storage full) leaves the same gap. Keep writes the marker before it reseals, as a load does
+    (D29), and a tab whose marker write fails still reseals and holds its own processor for 24 h. E2E with a
+    `live1.0` tab and two 1.1 tabs: after Keep in one, Put back in the other restores a task whose file still exists.
+  - **B34 (new, found in v1.1.3's fix loops):** stored fields of the wrong type still break three actions: Duplicate
+    of a task whose title is an object that can't become a string throws; in Firefox, a drag of a card whose id is an
+    object throws in `setData`; and an attachment whose id is an object makes Export ask whether to export without
+    files, then write every stored file as a marker. Duplicate titles the copy `(copy)` when the title isn't a
+    string, the drag sets only a string id, and Export reads only file ids (§4.8): any other id is left out, as a
+    missing record is. E2E on a stored list with such fields: each action works with no page error, and Export
+    keeps every real file.
+  - **B35 (new, found in v1.1.3's Finalize):** one stored file whose bytes can't be read blocks a full export: Export
+    takes it for file storage being down, asks whether to export without files, and on OK leaves every file out.
+    Such a file is left out with v2's marker (§4.13), the others are exported in full, and one alert after the
+    download names the files left out; a store that is down still gets the question. E2E with one blob whose read
+    fails.
+  - **B36 (new, found in v1.1.3's Finalize):** a decode or raster that passes its 10 s deadline goes on, and its
+    file's cache entry is dropped at once, so a later draw starts a second decode of the same file while the first
+    still runs. The entry is dropped only once that work has settled; the deadline still frees the queue for the
+    next file. E2E on a fake clock with one decode held.
   - **B9, classic part:** removing an attachment in Edit is staged until Save and discarded on Cancel. Removing an icon
     stays new-app only (D2).
   - **O2/B15:** `n` is ignored while typing in any field, with modifiers, on key repeat, during IME composition, and while any dialog is open.
@@ -1487,7 +1541,9 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - the count is an integer from 0 to Max;
     - a new **Max** field (`hw.particlesMax`) sets the upper bound. Its default is the larger of 10,000 and the stored count, so nobody's count is cut;
     - the default and Reset are 5,000;
-    - lowering Max clamps the count.
+    - lowering Max clamps the count;
+    - both are capped at 1,000,000, and both are read as decimal integer strings (§4.5, §4.12, D28): tens of
+      millions of particles make the typed arrays throw or hang every load.
   - **B7:** the dead "Autosave attachments" checkbox is removed (its stored key is left alone).
   - **B25 (new, found in v1.1.0):** 🌗 reads `state.themeSystem.activeThemeId` instead of an undeclared global, so a
     click no longer throws. It switches to Soft Light from a dark theme and to Midnight from a light one (the first
@@ -1502,9 +1558,10 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - **B26 (new, found in v1.1.0):** classic fits the screen at every width below 980 px, the breakpoint where its lists
     already stack (`@media (max-width: 980px)` in `css/styles.css`). Today the header needs about 900 px (898 measured
     on 2026-12-05: the title block 720, the actions 138, the padding 40); the margin covers a desktop scrollbar and
-    font differences. All of B26's CSS sits in that query, except `flex-wrap: wrap` on `.app-header` at every width,
-    which only takes effect when the actions don't fit. So the desktop (1440) and tablet (1024) pins don't change, and
-    no width depends on hitting the breakpoint exactly.
+    font differences. All of B26's CSS sits in that query or a narrower one, except `flex-wrap: wrap` on
+    `.app-header` at every width, which only takes effect when the actions don't fit, and the header's two inline
+    styles that the query must override, moved to CSS with the same values. So the desktop (1440) and tablet (1024)
+    pins don't change, and no width depends on hitting the breakpoint exactly.
     - The title scales down with the viewport (its font size a `clamp()` with `vw`) and keeps its typing, cursor and
       glitch in Share Tech Mono, whole at every width. The cursor stays right after the last letter: `max-width:
       max-content` on the title (the animation sets `width`, so a declared width would be overridden; the shared
@@ -3062,7 +3119,7 @@ the build").
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check, B29 in v1.1.2's fix loops and B30 in v1.1.2's Finalize. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, B29 can lose an edit while a classic 1.0 tab is still open, and B30 keeps object URLs for cards that are gone. |
+| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check, B29 in v1.1.2's fix loops, B30 in v1.1.2's Finalize, and B31 and B32 while planning v1.1.4, and B33 and B34 in v1.1.3's fix loops. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, B29 can lose an edit while a classic 1.0 tab is still open, B30 keeps object URLs for cards that are gone, B31 leaves an unsaved theme preview on screen after Settings closes, B32 makes Enter on the Put back question click Save behind it, B33 can delete a file that a later Put back restores a reference to, and B34 makes three actions throw on stored fields of the wrong type. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -3077,6 +3134,8 @@ the build").
 | D25 | Six checkpoints rather than "a couple": CP-1 (hosting moves), CP-2a (the preview on your real data), CP-2b (the public switch-over), CP-3a (the first service worker), CP-3b (the first reminder server), CP-4 (final). To have fewer: CP-2b can already follow CP-2a in one sitting when no fixes are needed, and CP-3a and CP-3b can become one deploy, at more risk per deploy. | Each is the first time something risky meets real users, real data or real hosting, and only the owner can test it there. |
 | D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. From v1.8.2, classic at `/v1/` also reads `mp.reminders.enabled` (that field only: it never writes `mp.reminders` and never reads `mp.reminders.device`), so that field's name and boolean meaning are frozen too. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer of `mp.classic` and the new reader of `mp.reminders.enabled`. |
 | D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2, and so does this: a processor deletes nothing while `hw.tasksSealBroken` is within 24 h of now, and v2 clears the marker only after that. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. After a classic 1.0 tab's write, a 1.1 tab's Put back may still restore a list that references a file the 1.0 list dropped. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
+| D28 | Classic and the new app read `hw.particlesCount` and `hw.particlesMax` as decimal integer strings from 0 to 1,000,000, and cap both at 1,000,000 (classic from v1.1.4, B14; the new app's seeding, §4.5). | The owner's B14 gives Max no upper bound, but tens of millions of particles make the typed arrays throw or hang the page at every load. This is the §9 decision that §4.12 requires for the change to the `hw.particlesMax` format. |
+| D29 | Classic 1.1's Keep writes `hw.tasksSealBroken` (the current time) before it reseals an older tab's list, as a load does, and a classic tab whose marker write fails holds its own file processor for 24 h (from v1.1.4, B33). | The processors' 24 h hold (§4.8, D27) must also follow a live answer: after a Keep in one tab, another tab's Put back may restore a list that references a file the old tab's list dropped. The marker keeps its format and its meaning for v2 (an older tab changed the tasks), so §4.12's row changes only in who writes it. v1.1.4's analysis of B29 rejected this change as a fix for B29, which it doesn't close; made for the hold, it also stops a gap's check from taking another tab's Keep for a 1.1 write. |
 
 ## 10. Traceability
 
@@ -3200,8 +3259,14 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
 | B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
 | B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
-| B29 | **New (v1.1.2):** in classic 1.1, the Put back question's check that another 1.1 tab has answered (§4.4) depends on when the tab looks at storage. A tab that looks only after a third tab's load and another 1.1 tab's answer and edit (a busy or frozen tab, a bfcache restore, or storage events that Chromium and WebKit hand over in a batch after a browser dialog) takes that edit for the old tab's resealed list and asks again, and Put back then overwrites the edit. A question asked again also forgets the strings it knew as the old tab's: a 1.0 tab that writes X, then Y, then X again around a load closes the question without asking, and this tab's own new task is lost | v1.1.4 |
+| B29 | **New (v1.1.2):** in classic 1.1, the Put back question's check that another 1.1 tab has answered (§4.4) depends on when the tab looks at storage. A tab that looks only after a third tab's load and another 1.1 tab's answer and edit (a busy or frozen tab, a bfcache restore, or storage events that Chromium and WebKit hand over in a batch after a browser dialog) takes that edit for the old tab's resealed list and asks again, and Put back then overwrites the edit. A question asked again also forgets the strings it knew as the old tab's: a 1.0 tab that writes X, then Y, then X again around a load closes the question without asking, and this tab's own new task is lost. Also (found while planning v1.1.4): a load that reseals the old tab's list before the question exists (in the 250 ms re-read, or before the tab reads at all, when its events come late in a batch after a browser dialog) makes the tab adopt that list silently | v1.1.4 |
 | B30 | **New (v1.1.2):** in classic, a file read that resolves after the list was drawn again still makes an object URL for the card that is gone, and keeps it until the next draw; every load draws the list twice before its files are read, so it keeps at least twice the URLs it shows | v1.1.3 |
+| B31 | **New (v1.1.4):** in classic, once the theme editor works (B1), a colour changed in it is written inline on `<html>` and stays when Settings closes without Save; a reload drops it, so the page shows a theme that isn't saved | v1.1.4 |
+| B32 | **New (v1.1.4):** in classic 1.1, with the Put back question open over an unchanged item dialog, Enter on the question's buttons clicks the item dialog's Save behind it instead of answering | v1.1.4 |
+| B33 | **New (v1.1.3):** in classic 1.1, the file processors' 24 h hold after a broken seal (§4.8) misses a live answer: Keep reseals an older tab's list without writing `hw.tasksSealBroken`, so another tab's processor may delete a file that list dropped, and a later Put back in a third tab restores a reference to it; a load whose marker write fails (storage full) leaves the same gap | v1.1.4 |
+| B34 | **New (v1.1.3):** in classic, stored fields of the wrong type still break three actions: Duplicate of a task whose title is an object that can't become a string throws, a Firefox drag of a card whose id is an object throws, and an attachment whose id is an object makes Export ask whether to export without files and then write every stored file as a marker | v1.1.4 |
+| B35 | **New (v1.1.3):** in classic 1.1, one stored file whose bytes can't be read makes Export say that file storage isn't available and, on OK, leave every stored file out of the export (Cancel exports nothing) | v1.1.4 |
+| B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
 
 ## 11. Out of scope
 
