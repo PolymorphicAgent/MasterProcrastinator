@@ -139,6 +139,10 @@ The roles in roadmap §2.2 follow from these; `docs/agents/README.md` has the wo
 - 2026-12-09: the owner said the new machine's WSL was ready for the new session, and the parent asked whether to move
   before CP-1. The owner chose: "Keep going here until CP-1". Development stays on this machine until CP-1 is signed
   off; the move then follows `docs/agents/new-machine.md`.
+- 2026-12-11, in v1.1.3's Finalize, after the parent's note that full runs at 8 workers exhaust this machine's memory:
+  "if it's better, we can move to the beefier computer whenever you want; there are 64gb of ram there, plus it's wsl".
+  The parent moves at once after v1.1.3's merge, before CP-1: v1.1.4's branch is cut with its brief commit, no workflow
+  is running, and the move's `state.md` is written on `docs/machine-move`. CP-1 is signed off on the new machine.
 
 The plan that follows from it is `docs/agents/new-machine.md` (setup, worker sizing, the hand-off steps) and roadmap §8, CP-1.
 
@@ -167,3 +171,6 @@ Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.
 | v1.1.3's review findings (20, and the queue area's 3) | All in v1.1.3's fix list, fixed in its fix loops (`docs/progress/v1.1.3.findings.md`). | n/a | Yes, 2026-12-09 |
 | B31, B32 and D28 (the particle cap of 1,000,000), from v1.1.4's planning | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" Planned in v1.1.4. | n/a | Yes, 2026-12-09 |
 | B33 and B34, found in v1.1.3's fix loops (the 24 h hold misses Keep; three actions throw on fields of the wrong type) | Planned in v1.1.4, items 19 and 20 of its brief, with D29 (roadmap §10 with v1.1.4's first commit). | n/a | Yes: the problems 2026-12-10, the plan 2026-12-11 |
+| B35, found in v1.1.3's Finalize (one stored file that can't be read makes Export leave every file out) | Planned in v1.1.4, item 21 of its brief (roadmap §4.13, §7 and §10 with its first commit). | n/a | Yes, 2026-12-11 |
+| B36, found by the parent's audit of B21's blob work in v1.1.3's Finalize (a decode that passes its deadline goes on, and a later draw starts another of the same file) | Planned in v1.1.4, item 22 of its brief (roadmap §7 and §10 with its first commit). | n/a | Yes, 2026-12-11 |
+| Three optional improvements from the same audit: one object URL per stored file across draws, kept while a card shows it (no fetch and decode of every shown image again on each change); no separate decode check before an image is shown, its own `<img>` error showing the placeholder instead (B21's rule changes; a lower memory peak with large photos); an export built from parts (a lower memory peak) | Not built until the owner approves (Standing instructions). If approved, the parent plans it into v1.1.4 while its build hasn't finished, or else into the next classic version. | Yes, 2026-12-11 (the parent's message at v1.1.3's merge) | Yes |

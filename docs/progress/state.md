@@ -11,14 +11,21 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-09, about 03:10 UTC**, on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
+**As of 2026-12-11, about 20:17 UTC** (v1.1.3's Finalize), on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
 
 ## Now
 
-- The overhaul runs through roadmap §7 in order. v1.1.0, v1.1.1 and v1.1.2 are merged; v1.1.3 is being built; v1.1.5 is
-  built and reviewed and waits for its turn; v1.1.4 has no brief yet (it starts after v1.1.3 merges).
-- `chore/handover` is merged (the merge after 5f7d165): the repo carries everything a fresh clone needs, because the
-  owner moves development to a new machine in a new session right after CP-1 (`docs/agents/new-machine.md`).
+- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.3 are merged. v1.1.4 is next: its brief is written, and
+  its branch is cut from `main` right after v1.1.3's merge. v1.1.5 is built and reviewed and waits for its turn.
+- **The machine move comes now, before CP-1** (the owner, 2026-12-11; `docs/decisions.md`, "Moving development to another
+  machine"): right after this merge, v1.1.4's branch is cut with its brief commit and the move's `state.md` is written on
+  a `docs/machine-move` branch; then the owner pushes, and the work goes on in a new session on the new machine
+  (`docs/agents/new-machine.md`).
+- If `git branch` shows no `v1.1.4-classic-fixes` on this machine, it hasn't been cut yet: its brief and the scripts of
+  its first commit are in `refs/wip/v1.1.4-planning-paused` (never pushed; `wip/PAUSED.md` says what each file is; its
+  scripts carry path placeholders).
+- `chore/handover` is merged (the merge after 5f7d165): the repo carries everything a fresh clone needs for the move
+  (`docs/agents/new-machine.md`).
 - **Next step for a parent:** follow the merge order below; the open branch table says what each branch waits for.
 
 ## Open branches
@@ -27,8 +34,8 @@ Tips are the commits at the time of writing; trust `git log`, and check each tip
 
 | Branch | Base | Tip | Status | Next step | Docs for Finalize pending in its progress file |
 |---|---|---|---|---|---|
-| `v1.1.3-files-untrusted` (★, classic files and untrusted content) | `main` (5f7d165) | 9ddc403 (brief 928b4ea) | building (a Sonnet build workflow in parts: files, imports, untrusted, integrate) | its review, then fix loops, then Finalize | its CLAUDE.md and helpers README edits (the integrate step lists them); the PDF evidence copy under `docs/progress/v1.1.3/pdfcheck/` (see `docs/progress/README.md`, Evidence). **Reconcile its machine-move text with `docs/agents/new-machine.md`** (its CLAUDE.md Ports bullet from "That number was chosen ..." to "... an agent run never does."; `tests/helpers/README.md`'s "Load" paragraph and the section "A fresh clone, and a machine change"): after merging `main`, replace it with one pointer, "Worker sizing on another machine and a fresh clone's one-time setup: `docs/agents/new-machine.md`", and cut the helpers README section to "See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do." Leave the Ports sentence and the Load line otherwise as they are on `main`, so that v1.1.5's "Docs for Finalize" still apply |
-| `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95) | e1e2fd0 | waiting to merge (the addendum f98e040..e1e2fd0 added `MP_WORKERS`, the `run-e2e.mjs` argument check and printout, and `engines` plus `.nvmrc`; reviewed, and its last nits fixed by the parent in e1e2fd0) | its Finalize after v1.1.4 merges: merge `main` in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`, now including the `MP_WORKERS` lines; its replacement targets may have been reworded by v1.1.3's merge: apply them in meaning |
+| `v1.1.4-classic-fixes` (classic crash, render and input fixes; not ★, with an Opus reviewer on data safety) | `main` (the merge of v1.1.3) | not cut at the time of writing | brief written and re-checked against v1.1.3's merged code (`wf_fa899f65-d77`): 23 items (B29's third case, B25, B3 and O13, O4, B28, B26, B1, B31, B11, the settings write, B7, A12, B14, B4 and B17, B10 and B32, O2 and B15, B9, O3 and B16, B33, B34, B35, B36, the `readFiles` message) | cut it from `main`; its first commit (the brief, plus the roadmap and `docs/decisions.md` edits of the four scripts in the wip ref, among them the D28 and D29 rows); its build, a Sonnet workflow in parts (putback, layout, settings, input and data, decode and helper, integrate) | its own "Docs for Finalize" section |
+| `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95) | e1e2fd0 | waiting to merge (the addendum f98e040..e1e2fd0 added `MP_WORKERS`, the `run-e2e.mjs` argument check and printout, and `engines` plus `.nvmrc`; reviewed, and its last nits fixed by the parent in e1e2fd0) | its Finalize after v1.1.4 merges: merge `main` in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`, now including the `MP_WORKERS` lines; its replacement targets may have been reworded by the merges of v1.1.3 and v1.1.4: apply them in meaning |
 
 Worktrees live under `.claude/worktrees/<dir>` (the branch name with `/` replaced by `-`); recreate one on a new machine as
 `docs/agents/new-machine.md`, section 5, says.
@@ -41,13 +48,15 @@ Merged branches are kept; they are not listed here.
 | v1.1.0 test harness | 50103a0 | dev server, Playwright, helpers, console guard, characterization suite |
 | v1.1.1 vendored libraries and CSP | 8f9df95 | `vendor/`, classic's CSP on in every test, Firefox and WebKit `@smoke` |
 | v1.1.2 classic multi-tab and data safety | 5f7d165 | `js/store.js`, the seal, the settle, the Put back question; B29 deferred to v1.1.4 |
+| v1.1.3 classic files and untrusted content | the merge after 58f6d4c | late file deletion (`mp.pendingDeletes`, the processor's 24 h hold), the inline move and its notice entry, import references, `js/untrusted.js`; B33 and B34 planned in v1.1.4 |
 
 ## Merge order (roadmap §7)
 
-1. v1.1.3 (`chore/handover`, which touches no app code, merged before it).
-2. v1.1.4 (brief to be written; carries B25 to B29 and the theme-validation item in `docs/decisions.md`, Open owner items).
-3. v1.1.5 (merges `main` first; its Finalize applies the Docs for Finalize).
-4. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
+1. v1.1.4 (brief written; its 23 items include B29's third case, B33 and B34 from v1.1.3's fix loops, and B35, B36 and
+   the `readFiles` message from its Finalize; the theme-value checks and the blob audit's three improvements are not in
+   it, see Open owner items).
+2. v1.1.5 (merges `main` first; its Finalize applies the Docs for Finalize).
+3. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
    portability items and the fresh-clone review dimension (roadmap §7).
 
 v1.2.x stacks may be built meanwhile (§2.6), and merge only after CP-1 sign-off.
@@ -66,19 +75,29 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 
 | Machine | CPUs | RAM | Workers | Commit | Unit | Server | E2E | Wall time |
 |---|---|---|---|---|---|---|---|---|
-| Original (Windows 11) | 16 logical | 31.5 GB | 8 (the default, half the cores) | `main` 5f7d165 | 339 | 70 | 1447 passed, 9 skipped | Git Bash 12.3 min, PowerShell 9.2 min |
+| Original (Windows 11), Git Bash | 16 logical | 31.5 GB | 8 (the default, half the cores) | v1.1.3 540e361 | 493 | 70 | 1903 passed, 12 skipped | 15.9 min |
+| Original (Windows 11), PowerShell | 16 logical, 12 by the process's affinity | 31.5 GB | 6 (half of 12) | v1.1.3 540e361 | 493 | 70 | 1903 passed, 12 skipped | 11.9 min |
 | Original, v1.1.5's branch alone | 16 logical | 31.5 GB | 8 | v1.1.5 e06228a | 389 | 376 passed, 4 skipped (2 POSIX signals, 2 file symlinks) | not run for this row | not recorded |
 | New machine (WSL 2) | | | | | | | | |
 
-Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 9
+Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
-(`grep -rn "test.skip(" tests/e2e`: the two `bugs-b05` tests outside the `nowebgl` project, 6; `bugs-b26` outside `mobile`,
-2; one `rest-drag` case in `mobile`, 1); a WebKit check that cannot store a Blob is an `untestable` annotation, not a skip.
-So a new machine's e2e total (passed plus skipped) must equal the row above. The final `state.md` (roadmap §8, CP-1 item
-11.2) lists the skipped tests by suite, with the reason for each, so the new machine's baseline can be compared against it.
+(`grep -rn "test.skip(" tests/e2e`: the two `bugs-b05` tests outside the `nowebgl` project, 6; `bugs-b21`'s PDF viewer
+test outside `forcedark`, 3; `bugs-b26` outside `mobile`, 2; one `rest-drag` case in `mobile`, 1); a WebKit check that
+cannot store a Blob is an `untestable` annotation, not a skip. So a new machine's e2e total (passed plus skipped) must
+equal the row above. The final `state.md` (roadmap §8, CP-1 item 11.2) lists the skipped tests by suite, with the reason
+for each, so the new machine's baseline can be compared against it.
 
-At the default 8 workers, one full run took this machine's free RAM from 10.6 GB to under 1 GB (v1.1.2's Finalize). That is why
-workers are sized per machine (`docs/agents/new-machine.md`, roadmap §6 Load) and never copied from this row.
+At the default 8 workers, one full run took this machine's free RAM from 10.6 GB to under 1 GB (v1.1.2's Finalize). With
+v1.1.3's 1915 e2e tests it runs out at the peaks: in v1.1.3's PowerShell run 3, sampled every 5 s, free RAM fell from 19.5 GB
+to 97 MB and free commit to 645 MB, with up to 209 browser processes, and each of the three PowerShell runs at 8 workers had
+one load-related failure (Known load flakes, below). At 6 workers (run 4, its process limited to 12 CPUs, so the config took
+half of 12) free RAM never fell below 14.8 GB, with at most 43 browser processes, and the run was the fastest of all. So
+this machine's number is 6. That is why workers are sized per machine (`docs/agents/new-machine.md`, roadmap §6 Load) and
+never copied from this row. **Two full runs
+at once are too many for this machine:** when two rechecks of v1.1.3's fix run each ran `npm test` (8 workers each),
+Playwright workers exited with Windows error 0xC0000142 and pages crashed ("Target crashed", 152 failures). Run full
+suites here one at a time; CLAUDE.md's "at most 2 e2e suites at once" assumes fewer workers each.
 
 ## Known load flakes and their verdicts
 
@@ -94,8 +113,43 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   `wf_1fa6adfe-e27`, an Opus analyst and an Opus skeptic): **infrastructure**, I/O and memory pressure at 8 workers. Alone:
   30 of 30, 150 of 150, and both files 333 of 333 in desktop, tablet and mobile. Run 2 on the same commit passed. If
   `ERR_BLOB_OUT_OF_MEMORY` recurs, run the two specs on `main` under load before deciding.
+- **`NotReadableError` on stored blobs, more often since v1.1.3's B21** (one entry, not one-offs). A stored file that a
+  test (`readFiles`, three attempts) and the app could no longer read, in Chromium under full-run load, each time passing
+  alone: in v1.1.3's build after B21, `sync-save-as-new:62` [desktop], `tasks-submit-once:56` [tablet] and
+  `tasks-unknown-fields:145` [mobile] (all four files of the page at once); in its Finalize, PowerShell run 1 on 540e361,
+  `tasks-submit-once:38` [desktop] (alone 270 of 270 for the spec). None in the build's three full runs before B21. The
+  kind is older: once in v1.1.0's fix loop 2 (`infra/seed.spec.js`, no classic code) and once in v1.1.2's fix loop 1
+  (with `ERR_BLOB_OUT_OF_MEMORY`), both while two suites ran at once. Diagnosis `wf_d644ea41-e44` (an Opus analyst and
+  an Opus skeptic): load-related, Chromium's blob reading under memory pressure (a broken blob in the registry, or a
+  page that can no longer read any blob; the evidence can't tell them apart), and no classic path produces it. The
+  parent's audit `wf_38e87b86-d46`: v1.1.3's blob work adds no load that matters (nothing grows, a draw reads no more
+  bytes than `main`'s), but its 32-byte head read, the first byte read while drawing, can show a failing blob store in
+  more tests. When it recurs: from v1.1.4, `readFiles`' message says whether a fresh blob reads in the page and whether
+  the record reads in a new page; sample free memory during the full runs (as in v1.1.2's and v1.1.3's Finalize), and
+  note the failure's time.
+- **v1.1.3 (build, review, fix loops and Finalize), each passed alone:**
+  - the build: `tasks-persistence:245` [desktop] (logged then as the click timeout it ended) and `sync-save-as-new:62`
+    [mobile], both "Unexpected end of JSON input";
+  - the review's sweep: two Firefox `bugs-b21` teardown errors (`browserContext.close` after the test bodies passed;
+    alone, and in three more runs of the file);
+  - fixer A's run of the classic folder in desktop: `queue-processor:454` "a queue append that fails" ("Unexpected end
+    of JSON input"), `store-two-tabs` "an accepted confirm removes the attachment at once", `untrusted-svg-error`; and two
+    tablet console-guard failures from `ERR_NETWORK_CHANGED` (a network change on the machine; 18 of 18 alone);
+  - loop 1's recheck: `sync-notices:117` [desktop] (`download.path: canceled`), `rest-settings-writes:94` [tablet] (a
+    60 s click timeout), `tasks-persistence:104` [mobile] ("Unexpected end of JSON input"), each 3 of 3 alone;
+  - loop 2's: `untrusted-odd-fields:90` [desktop], no card 10 s after an import (alone 3 of 3, and 100 of 100 repeated).
+    It passed in every run of v1.1.3's Finalize; if it fails again, look for a race in the import first;
+  - Finalize, on 540e361 at 8 workers: PowerShell run 2, `tasks-persistence:50` [tablet], "Unexpected end of JSON
+    input" while the page loaded; run 3, `tasks-submit-once:47` [tablet], a page load that never finished in 60 s, at a
+    memory peak (each alone 90 of 90). PowerShell run 1's failure is the `NotReadableError` entry above. Run 4 at 6
+    workers passed.
+- **"Unexpected end of JSON input" has never been a test's own error.** Playwright's worker gets it as an uncaught
+  error whose stack holds no frame of the test's code, fails whichever test is running, at any step ("Close context"
+  included), and stops; the test's own steps may run on and pass. Three times in v1.1.2's runs and five in v1.1.3's,
+  each time a different test, each passing alone. Where it comes from inside Playwright isn't known.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
-  `Close context`, and 60 s timeouts.
+  `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
+  JSON input`, and 60 s timeouts.
 
 ## Open owner items
 
