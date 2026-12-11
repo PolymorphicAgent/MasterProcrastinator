@@ -2959,6 +2959,8 @@ log):
     `docs/agents/new-machine.md`, "Before the move"). It comes last, because the move is to happen right after CP-1 is signed
     off and the tag `v1.1` is set (the Oracle host's retirement, step 10, is a pending item for the new session, not a reason
     to wait).
+    The move of 2026-12-11 came earlier, at v1.1.3's merge, by the owner's leave (`docs/decisions.md`, "Moving development
+    to another machine"): this item is done, and CP-1's other steps run on the new machine.
     1. **A quiet point:** CP-1 is signed off and the annotated tag `v1.1` is on the signed-off merge commit; no workflow is
        running; every worktree is clean (`git -C <worktree> status --porcelain` prints nothing); each progress file's Status
        and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>";
