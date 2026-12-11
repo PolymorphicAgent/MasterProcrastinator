@@ -2,8 +2,15 @@
 // The sorts that reorder the active list (render() applies them; any other stored value shows the stored order).
 const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
 
+// Every render() takes a new generation. A file read of a card that resolves after the next render() belongs to a card that has
+// left the document (render() is the only code that removes cards), so it draws nothing and makes no object URL (B30).
+let renderGen = 0;
+
+// The picture of a file that has no picture of its own: a card's pill before and instead of a thumbnail, and the dialog's preview cards
+const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
+
 function render() {
-  
+  renderGen++;
   revokeAllObjectURLs(); // clean up any old object URLs
 
   const filter = els.searchInput.value.trim().toLowerCase();
@@ -11,8 +18,10 @@ function render() {
   const active = state.tasks.filter(t => !t.completed);
   const done = state.tasks.filter(t => t.completed);
 
-  if (sort === 'dueAsc') active.sort((a,b)=>(a.due||'').localeCompare(b.due||''));
-  else if (sort === 'dueDesc') active.sort((a,b)=>(b.due||'').localeCompare(a.due||''));
+  // a due that isn't a string sorts as '' (R10): localeCompare would throw on it, and no task would be drawn
+  const dueText = t => (typeof t.due === 'string' ? t.due : '');
+  if (sort === 'dueAsc') active.sort((a,b)=>dueText(a).localeCompare(dueText(b)));
+  else if (sort === 'dueDesc') active.sort((a,b)=>dueText(b).localeCompare(dueText(a)));
   else if (sort === 'title') active.sort((a,b)=>sanitize(a.title).localeCompare(sanitize(b.title)));
   // manual: maintain stored order (implicit)
 
@@ -27,15 +36,16 @@ function render() {
   // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
   // visibility changes, unload or the 20-minute tick)
   updateProgress();
+  updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
   //TODO: toggle particles based on state.particles
 }
 
 function renderItem(task, isCompleted=false) {
   const li = els.template.content.firstElementChild.cloneNode(true);
-  li.dataset.id = task.id;
+  try { li.dataset.id = task.id; } catch (err) { /* an id that can't be made a string (R10): the card is found by its task object, not by data-id */ }
   cardTasks.set(li, task); // handlers and the drop resolve this card to this task object, not to its data-id
 
-  li.querySelector('.color-strip').style.background = task.color || 'var(--primary)';
+  li.querySelector('.color-strip').style.background = textOr(task.color, 'var(--primary)'); // a color that isn't a string is the default (R10)
   const handle = li.querySelector('.drag-handle');
   // B22 (item 12): drag is off while the title filter is non-empty, and in the active list while the sort isn't manual. Both
   // the li (the template gives it draggable) and the handle then lose the attribute; the handlers below check as well.
@@ -50,16 +60,21 @@ function renderItem(task, isCompleted=false) {
   const checkbox = li.querySelector('.check');
   checkbox.checked = !!task.completed;
 
+  const gen = renderGen; // this card is current while no later render() has run
+  const isCurrent = () => gen === renderGen;
+
   const iconEl = li.querySelector('.icon');
   if (task.iconId) {
-    // show a small placeholder immediately, then fetch the blob
+    // src stays '' while the record is read and its kind decided; a missing record, or one with no Blob, keeps it (a dangling reference)
     iconEl.style.display = 'block';
-    iconEl.src = ''; // placeholder
-    getFileRecord(task.iconId).then(rec => {
-      if (!rec || !rec.blob) return;
-      const url = URL.createObjectURL(rec.blob);
-      _objectURLs.add(url);
-      iconEl.src = url;
+    iconEl.src = '';
+    getFileRecord(task.iconId).then(async rec => {
+      if (!isCurrent()) return;
+      const blob = fileBlobOf(rec);
+      if (!blob) return;
+      const src = await iconSourceFor(task.iconId, blob, isCurrent, _objectURLs);
+      if (src === null) return;
+      iconEl.src = src;
       iconEl.alt = rec.name || '';
     }).catch(err => {
       iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
@@ -70,12 +85,11 @@ function renderItem(task, isCompleted=false) {
     iconEl.style.display = 'block';
   }
 
-  li.querySelector('.title').textContent = task.title || '(Untitled)';
+  li.querySelector('.title').textContent = textOr(task.title, '(Untitled)'); // R10: and a title that isn't a string
   const dueEl = li.querySelector('.due');
   // A `due` or a `description` that isn't a string (a hand edit, an odd import) shows as empty; nothing is written back (R5)
   dueEl.textContent = formatDue(typeof task.due === 'string' ? task.due : '');
-  li.querySelector('.desc').innerHTML =
-    simpleMarkdown((typeof task.description === 'string' ? task.description : '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>'));
+  li.querySelector('.desc').innerHTML = renderDescription(task.description); // escaped first (js/untrusted.js); '' unless a string
 
 
   // Attachments
@@ -83,20 +97,21 @@ function renderItem(task, isCompleted=false) {
   attDiv.innerHTML = '';
   for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
     if (!isObj(a)) continue; // a null or a number in an attachments array is kept in storage and not shown
+    // A name that isn't a non-empty string shows as 'file' (R10): a legacy attachment that still holds inline data may have none (the
+    // list is drawn before the move, which names it 'file'), and a stored or imported one may hold any type. Nothing is written back.
+    const fileName = textOr(a.name, 'file');
     const pill = document.createElement('a');
     pill.className = 'attachment-pill';
-    pill.download = a.name || 'file';
-    pill.title = a.name || 'file';
+    pill.download = fileName; // a plain click downloads under the file's name
+    pill.title = fileName;
+    pill.rel = 'noopener noreferrer';
 
     const nameSpan = document.createElement('span');
-    // A legacy attachment that still holds inline data may have no name: the list is drawn before the move (which names it 'file')
-    // and must not stop on it. A stored attachment (an id, no dataURL) without a name still throws here, as pinned in tasks-persistence.
-    nameSpan.textContent = ensurePathLength(a.dataURL && !a.name ? 'file' : a.name, 35) || 'file';
-    // nameSpan.download = a.name || 'file';
+    nameSpan.textContent = ensurePathLength(fileName, 35);
 
     // placeholder image for non-image types
     const img = document.createElement('img');
-    img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
+    img.src = FILE_PLACEHOLDER_SVG;
 
     const removeBtn = document.createElement('button');
     removeBtn.textContent = '✕';
@@ -111,24 +126,6 @@ function renderItem(task, isCompleted=false) {
         }
     };
 
-    // preview/download link
-    const link = document.createElement('a');
-    // link.textContent = '📎';
-    link.title = 'Download';
-    link.style.marginRight = '6px';
-    link.onclick = async (e) => {
-        e.stopPropagation();
-        const rec = await getFileRecord(a.id);
-        if (rec?.blob) {
-        const url = URL.createObjectURL(rec.blob);
-        const temp = document.createElement('a');
-        temp.href = url;
-        temp.download = rec.name;
-        temp.click();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-        }
-    };
-
     // open: with file storage down the pill has no link, so the click says why
     pill.addEventListener('click', (e) => {
       if (!pill.href && alertIfFilesUnavailable()) e.preventDefault();
@@ -139,15 +136,19 @@ function renderItem(task, isCompleted=false) {
     if (typeof a.id === 'string' && a.id) pill.append(removeBtn);
     attDiv.appendChild(pill);
 
-    // fetch the blob and populate href + thumbnail if image
-    getFileRecord(a.id).then(rec => {
-      if (!rec) return;
-      const url = URL.createObjectURL(rec.blob);
-      _objectURLs.add(url);
+    // The href is an object URL of a typed copy (item 10): a safe kind opens in a tab, every other kind is octet-stream and downloads. A
+    // safe image that decodes is also the thumbnail, from the same URL. A missing record, or one with no Blob, leaves the pill as it is.
+    getFileRecord(a.id).then(async rec => {
+      if (!isCurrent()) return;
+      const blob = fileBlobOf(rec);
+      if (!blob) return;
+      const info = await fileInfo(a.id, blob);
+      if (!isCurrent()) return;
+      const url = typedObjectURL(blob, pillBlobType(info.kind), _objectURLs);
       pill.href = url;
-      if ((rec.type || '').startsWith('image/')) img.src = url;
+      if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
     }).catch(err => {
-      pill.title = (a.name || 'file') + ' (unavailable)';
+      pill.title = fileName + ' (unavailable)';
       console.warn('attachment load failed:', err);
     });
   }
@@ -293,6 +294,7 @@ putBackDialog.addEventListener('close', () => {
 els.itemDialog.addEventListener('close', () => {
   dialogSnapshot = null;
   setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
+  previewGen++; // a preview that resolves now belongs to a dialog that has closed
   revokeDialogObjectURLs();
   storeFlush();
 });
@@ -304,8 +306,6 @@ function setSaving(on) {
   els.saveItemBtn.disabled = !!on;
 }
 
-const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
-
 /** A file read for the dialog: { rec } (null when there is no such record), or { unavailable: true } when file storage can't be read. */
 async function dialogFileRecord(id) {
   try {
@@ -315,74 +315,113 @@ async function dialogFileRecord(id) {
   }
 }
 
-/** A preview card that says a file can't be shown because file storage is unavailable. */
-function unavailablePreviewCard(label) {
-  const card = document.createElement('div');
-  card.className = 'preview-card';
-  const cap = document.createElement('div');
-  cap.textContent = label + ' (unavailable)';
-  card.append(cap);
-  els.attachPreview.appendChild(card);
-}
-
 // The dialog's preview of the task's current icon and attachments (the dialog's copy of the task). Its object URLs are the
 // dialog's own (revoked here and when the dialog closes), so a render of the list never blanks an open dialog. With file
-// storage down the dialog still opens and the previews say "unavailable".
+// storage down the dialog still opens and the previews say "unavailable". The dialog opens first and the previews fill in as
+// they are ready (v1.1.3, item 10): each call takes a new generation, and closing the dialog takes one too, so a preview that
+// resolves for an older generation or after the dialog closed draws nothing and makes no object URL.
+//
+// The cards themselves are built at once, before the first read (v1.1.3, R11): one per shown attachment and one for an icon, each
+// with its final caption, FILE_PLACEHOLDER_SVG as its picture and the cross of an attachment with an id, so the dialog opens at the
+// height it keeps (the previews used to add a row of cards after it was shown, and it grew and re-centred). A read only fills a
+// card in: the picture of a file that decodes, "(unavailable)" in its caption. A record that is missing leaves its card as built.
+let previewGen = 0;
+
+/** One preview card, added to the dialog: the placeholder picture and `caption`. */
+function addPreviewCard(caption) {
+  const card = document.createElement('div');
+  card.className = 'preview-card';
+  const img = document.createElement('img');
+  img.src = FILE_PLACEHOLDER_SVG;
+  const cap = document.createElement('div');
+  cap.textContent = caption;
+  card.append(img, cap);
+  els.attachPreview.appendChild(card);
+  return { card, img, cap };
+}
+
+/** The cross of an attachment's preview card (an attachment with an id only: the caller checks). */
+function previewRemoveButton(a) {
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
+  removeBtn.textContent = '✕';
+  removeBtn.className = 'remove-attachment-btn';
+  removeBtn.title = 'Remove this file';
+  removeBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (alertIfFilesUnavailable()) return; // a file action, as on the card's pill: it says why instead of removing while storage is down
+    if (!storeDialog('confirm', 'Remove this attachment?')) return;
+    // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
+    // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
+    // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
+    // and the snapshot so that a later Save can't bring it back.
+    removeAttachment(editingTask, a.id, true, (result) => {
+      if (result.status !== 'written') return;
+      if (editingTask) {
+        if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
+        if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
+      }
+      if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
+      renderAttachmentPreview(editingTask);
+    });
+  };
+  return removeBtn;
+}
+
+/**
+ * Build the preview cards of `task` and start filling them in. The cards are in the page when this returns its promise, which is
+ * before the first read can settle: openEditor calls it before showModal(), so the dialog is shown with its cards.
+ */
 async function renderAttachmentPreview(task) {
+  const gen = ++previewGen;
+  const isCurrent = () => gen === previewGen && els.itemDialog.open;
   revokeDialogObjectURLs();
   els.attachPreview.innerHTML = '';
 
-  // Preview any existing attachments & icon
-  if (task?.iconId) {
+  // The cards, in the order they have always had: the icon, then each attachment that is an object (R10: a name that isn't a string shows as 'file')
+  const iconCard = task?.iconId ? addPreviewCard('Current icon') : null;
+  const attachmentCards = [];
+  for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
+    if (!isObj(a)) continue;
+    const name = ensurePathLength(textOr(a.name, 'file'), 24);
+    const shown = addPreviewCard(name);
+    if (typeof a.id === 'string' && a.id) shown.card.append(previewRemoveButton(a)); // no ✕ without an id, as on the card's pill (R10)
+    attachmentCards.push({ a, name, ...shown });
+  }
+
+  // The fills, one file at a time (a decode that another card waits behind is the brief's decision)
+  if (iconCard) {
     const { rec, unavailable } = await dialogFileRecord(task.iconId);
-    if (unavailable) unavailablePreviewCard('Current icon');
-    if (rec) {
-      const card = document.createElement('div'); card.className = 'preview-card';
-      const img = document.createElement('img'); img.src = URL.createObjectURL(rec.blob);
-      _dialogObjectURLs.add(img.src);
-      const cap = document.createElement('div'); cap.textContent = 'Current icon';
-      card.append(img, cap); els.attachPreview.appendChild(card);
+    if (!isCurrent()) return;
+    if (unavailable) iconCard.cap.textContent = 'Current icon (unavailable)';
+    const blob = fileBlobOf(rec);
+    if (blob) {
+      let src;
+      try {
+        src = await iconSourceFor(task.iconId, blob, isCurrent, _dialogObjectURLs);
+      } catch (err) {
+        console.warn('icon preview failed', err);
+        src = PLACEHOLDER_ICON;
+      }
+      if (src === null) return;
+      iconCard.img.src = src;
     }
   }
 
-  for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
-    if (!isObj(a)) continue;
+  for (const { a, name, img, cap } of attachmentCards) {
     const { rec, unavailable } = await dialogFileRecord(a.id);
-    if (unavailable) unavailablePreviewCard(ensurePathLength(a.name || 'file', 24));
-    if (rec) {
-      const card = document.createElement('div');
-      card.className = 'preview-card';
-      const img = document.createElement('img');
-      if ((rec.type || '').startsWith('image/')) img.src = URL.createObjectURL(rec.blob);
-      // keep previous fallback
-      else img.src = FILE_PLACEHOLDER_SVG;
-      _dialogObjectURLs.add(img.src);
-      const cap = document.createElement('div'); cap.textContent = ensurePathLength(a.name, 24);
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button'; // inside the form: without it the button submits, closes the dialog and saves
-      removeBtn.textContent = '✕';
-      removeBtn.className = 'remove-attachment-btn';
-      removeBtn.title = 'Remove this file';
-      removeBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (!storeDialog('confirm', 'Remove this attachment?')) return;
-        // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
-        // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
-        // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
-        // and the snapshot so that a later Save can't bring it back.
-        removeAttachment(editingTask, a.id, true, (result) => {
-          if (result.status !== 'written') return;
-          if (editingTask) {
-            if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
-            if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
-          }
-          if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
-          renderAttachmentPreview(editingTask);
-        });
-      };
-      card.append(img, cap);
-      if (typeof a.id === 'string' && a.id) card.append(removeBtn); // no ✕ without an id, as on the card's pill (R10)
-      els.attachPreview.appendChild(card);
+    if (!isCurrent()) return;
+    if (unavailable) cap.textContent = name + ' (unavailable)';
+    const blob = fileBlobOf(rec);
+    if (blob) {
+      // a safe image that decodes is shown from a typed copy; every other file keeps the file placeholder
+      try {
+        const info = await fileInfo(a.id, blob);
+        if (!isCurrent()) return;
+        if (isSafeImageKind(info.kind) && info.decodes) img.src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
+      } catch (err) {
+        console.warn('attachment preview failed', err);
+      }
     }
   }
 }
@@ -392,35 +431,35 @@ async function openEditor(ref=null) {
   setSaving(false);
   const task = ref == null ? null : resolveTask(ref);
   if (ref != null && !task) return;
+  // B24 (item 7): an item that holds inline data is read-only: the alert says why and no dialog opens (the commit checks again on the
+  // fresh item: this tab's copy may be stale)
+  if (task && holdsInlineData(task)) { storeDialog('alert', inlineReadOnlyMessage()); return; }
   // the dialog's copy of the task as read: it finds the task again in the fresh list, and it is what "save as a new task" copies
   editingTask = task ? JSON.parse(JSON.stringify(task)) : null;
   els.dialogTitle.textContent = task ? 'Edit Task' : 'New Task';
 
-  els.titleInput.value = task?.title || '';
-  els.dueInput.value = task?.due || '';
-  els.descInput.value = task?.description || '';
-  els.colorInput.value = task?.color || '#6d28d9';
+  // A field that isn't a string fills its control with '' (the color with the default), and so does not make the dialog throw or
+  // change on Save (R10): the snapshot below is taken from what the controls hold, and Save patches only what differs from it.
+  els.titleInput.value = textOr(task?.title, '');
+  els.dueInput.value = textOr(task?.due, '');
+  els.descInput.value = textOr(task?.description, '');
+  els.colorInput.value = textOr(task?.color, '#6d28d9');
   els.iconInput.value = '';
   els.filesInput.value = '';
   // the snapshot, before the first await: what the controls hold after the assignments above
   dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
-  try {
-    await renderAttachmentPreview(task);
-  } catch (err) {
-    dialogSnapshot = null; // the dialog never opened: nothing may hold adoption back
-    throw err;
-  }
+  // The preview cards are built before the dialog is shown (R11), so it opens at its final height; the call returns at its first read,
+  // and no read settles before showModal() below has run. The pictures fill in as they are ready; a failure leaves the dialog as it is.
+  const previews = renderAttachmentPreview(task);
   els.itemDialog.showModal();
   els.titleInput.focus();
+  previews.catch(err => console.warn('previews failed', err));
 }
 
 /** Delete file records that this save wrote and that nothing references. */
 function discardNewFiles(ids) {
-  if (!ids.length) return;
-  (async () => {
-    for (const id of ids) await deleteFileById(id);
-  })().catch(err => console.warn('cleanup failed', err));
+  cleanUpFiles(ids); // each delete is started at once and independently; never aborted, never awaited
 }
 
 const SAVE_AS_NEW_QUESTION = 'This task was deleted in another tab. Save your changes as a new task?';
@@ -457,15 +496,20 @@ els.itemForm.addEventListener('submit', async (e) => {
   let newIconId = null;
   const newAtt = [];
   try {
+    // Every id is chosen, and recorded in newFileIds, before its put starts: a put that fails or expires may still have written, and
+    // the clean-up below deletes it too (v1.1.3, §4.4). Each put has its deadline (5 s, and 1 s more for each started 10 MB).
     // icon
     if (iconFile) {
-      newIconId = await putFileBlob(iconFile, iconFile.name, iconFile.type);
-      newFileIds.push(newIconId);
+      const id = generateFileId();
+      newFileIds.push(id);
+      await putFileBlob(iconFile, iconFile.name, iconFile.type, id, filePutDeadlineMs(iconFile.size));
+      newIconId = id;
     }
     // attachments
     for (const f of chosen) {
-      const id = await putFileBlob(f, f.name, f.type);
+      const id = generateFileId();
       newFileIds.push(id);
+      await putFileBlob(f, f.name, f.type, id, filePutDeadlineMs(f.size));
       newAtt.push({ id, name: f.name, type: f.type });
     }
   } catch (err) {
@@ -524,8 +568,11 @@ els.itemForm.addEventListener('submit', async (e) => {
       // patch only what the user changed; an untouched field stays as stored (if another tab put the original back, the
       // edit's patch applies to it)
       const cur = list[i];
+      // B24 (item 7): the fresh item holds inline data (this tab's copy was stale): nothing is written, the commit says why
+      if (holdsInlineData(cur)) { ctx.inline = true; return null; }
       const patch = changedFields(cur);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
+      if (newIconId) ctx.freed = [cur.iconId]; // the fresh item's old icon stops being used (queued in done, §4.8)
       list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
       return list;
     },
@@ -545,10 +592,35 @@ els.itemForm.addEventListener('submit', async (e) => {
         }
         return;
       }
+      if (result.ctx.inline) {
+        // The read-only gate refused this Save: the records it wrote are deleted (nothing references them), the alert says why, and the
+        // dialog stays open with its input and Save enabled again, as when the save-as-new question is cancelled.
+        discardNewFiles(newFileIds);
+        setSaving(false);
+        storeDialog('alert', inlineReadOnlyMessage());
+        render();
+        return;
+      }
+      if (result.dropped) {
+        // Put back's own write failed while this Save waited behind the question (v1.1.3, R3): this commit never ran, Put back has
+        // shown the storage-full alert, and the list it restored doesn't reference what this save wrote. The records are deleted,
+        // and the dialog stays open with its input and Save enabled again, as after the save-as-new Cancel.
+        discardNewFiles(newFileIds);
+        setSaving(false);
+        return;
+      }
+      if (result.status === 'written') queueFreedFiles(result.ctx.freed || [], result.list); // a replaced icon: queued, never deleted at once
+      if (result.status === 'failed') {
+        // This save's own hw.tasks write failed (R18): the change stays on screen and in memory (B20), so nothing is deleted at once,
+        // but the next mutation or a reload drops it and nothing would reference these records. They are queued like every release:
+        // the processor deletes them after 24 h only if no stored list references them by then. The replaced icon is not queued:
+        // the stored list still uses it.
+        queueFileDeletes(newFileIds);
+      }
       if (result.status === 'written' || result.status === 'noop' || result.status === 'failed') {
         els.itemDialog.close();
       } else {
-        discardNewFiles(newFileIds); // refused or dropped: nothing references them
+        discardNewFiles(newFileIds); // refused: nothing references them
         setSaving(false);
       }
     },
@@ -556,8 +628,8 @@ els.itemForm.addEventListener('submit', async (e) => {
   commitSave(false);
 });
 
-// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file
-// record is deleted at once once the list is stored, but only if no task of the stored list references it.
+// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file is
+// queued in mp.pendingDeletes once the list is stored (v1.1.3, §4.8), unless a task of the stored list still references it.
 function removeAttachment(taskRef, fileId, fromDialog, onDone) {
   if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
   const target = resolveTask(taskRef);
@@ -568,6 +640,7 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       const i = findTaskIndex(list, target);
       if (i < 0) { ctx.missing = true; return null; }
       const cur = list[i];
+      if (holdsInlineData(cur)) { ctx.inline = true; return null; } // B24 (item 7): the item is read-only until its inline data has moved
       if (!Array.isArray(cur.attachments)) return null;
       const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
       if (next.length === cur.attachments.length) return null;
@@ -577,7 +650,8 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       return list;
     },
     done(result) {
-      if (result.status === 'written') releaseFiles([fileId], result.list);
+      if (result.status === 'written') queueFreedFiles([fileId], result.list);
+      if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); }
       if (onDone) onDone(result);
     },
   });
@@ -586,23 +660,50 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
 /** The file ids that a task holds: its icon and its attachments. */
 const filesOfTask = (t) => [t.iconId, ...(Array.isArray(t.attachments) ? t.attachments : []).map(a => isObj(a) ? a.id : null)].filter(id => typeof id === 'string' && id);
 
+// An item that holds inline data is deleted only after its own confirmation (B24, §4.4): its files were never moved into storage and go
+// with it, for good. The plain question comes first for an item that doesn't hold any in this tab's copy; if the fresh item does,
+// the commit refuses (ctx.inline) and done asks again with this text.
+const INLINE_DELETE_QUESTION = "This task still holds files that couldn't be moved into storage. Deleting it deletes them too, for good. Export first to keep a copy. Delete anyway?";
+
 function deleteTask(ref, prompt=true) {
   const task = resolveTask(ref);
   if (!task || !taskCanMutate()) return;
   // a prompt ends the step: the mutation starts from the top (re-read, checks, patch, write) after it, and the commit waits
-  // 250 ms after the dialog (the settle, js/store.js) before it reads
-  if (prompt && !storeDialog('confirm', 'Delete this task?')) return;
+  // 250 ms after the dialog (the settle, js/store.js) before it reads. Which question was shown is recorded in the spec.
+  let confirmed = 'none';
+  if (prompt) {
+    if (holdsInlineData(task)) {
+      if (!storeDialog('confirm', INLINE_DELETE_QUESTION)) return;
+      confirmed = 'inline';
+    } else {
+      if (!storeDialog('confirm', 'Delete this task?')) return;
+      confirmed = 'plain';
+    }
+  }
+  commitDelete(task, confirmed);
+}
+
+function commitDelete(task, confirmed) {
   tasksCommit({
     name: 'delete',
+    confirmed,
     apply(list, ctx) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; } // already deleted elsewhere
+      // after the inline confirmation the delete commits whatever the fresh item holds (the user decided); after any other, an item that
+      // holds inline data now (another tab, or an adoption, changed it) is not deleted without that question
+      if (confirmed !== 'inline' && holdsInlineData(list[i])) { ctx.inline = true; return null; }
       ctx.removed = list.splice(i, 1)[0];
       return list;
     },
     done(result) {
-      // delete the removed task's files that no task of the stored list still uses (never when the write failed)
-      if (result.status === 'written' && result.ctx.removed) releaseFiles(filesOfTask(result.ctx.removed), result.list);
+      if (result.ctx.inline) {
+        if (storeDialog('confirm', INLINE_DELETE_QUESTION)) commitDelete(task, 'inline'); // a new commit from the top, after the settle
+        else render();
+        return;
+      }
+      // queue the removed task's files that no task of the stored list still uses (never when the write failed; §4.8)
+      if (result.status === 'written' && result.ctx.removed) queueFreedFiles(filesOfTask(result.ctx.removed), result.list);
       if (result.status !== 'written') render();
     },
   });
@@ -616,6 +717,7 @@ function duplicateTask(ref) {
     apply(list, ctx) {
       const i = findTaskIndex(list, task);
       if (i < 0) { ctx.missing = true; return null; }
+      if (holdsInlineData(list[i])) { ctx.inline = true; return null; } // B24 (item 7)
       const copy = JSON.parse(JSON.stringify(list[i]));
       // B13 and item 8: a duplicate keeps " (copy)" and completed: false, gets a fresh id, createdAt = updatedAt = now and
       // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
@@ -629,6 +731,7 @@ function duplicateTask(ref) {
       list.splice(i + 1, 0, normalizeTaskItem(copy));
       return list;
     },
+    done(result) { if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); } },
   });
 }
 
@@ -643,12 +746,16 @@ function toggleComplete(ref, isDone) {
       // completing or un-completing is a content change (item 8): updatedAt, and completedAt = now or null. A toggle that
       // finds the task already in that state (another tab did it) changes nothing and stamps nothing.
       if (!!list[i].completed === !!isDone) return null;
+      if (holdsInlineData(list[i])) { ctx.inline = true; return null; } // B24 (item 7)
       const now = Date.now();
       list[i] = patchTaskItem(list[i], { completed: !!isDone, completedAt: isDone ? now : null }, { stamp: now });
       return list;
     },
     // a refused or no-op toggle puts the checkbox back
-    done(result) { if (result.status !== 'written') render(); },
+    done(result) {
+      if (result.ctx.inline) storeDialog('alert', inlineReadOnlyMessage());
+      if (result.status !== 'written') render();
+    },
   });
 }
 
@@ -676,65 +783,166 @@ els.clearCompletedBtn.addEventListener('click', () => {
   const texts = new Set(doomed.filter(t => typeof t.id !== 'string').map(t => JSON.stringify(t)));
   tasksCommit({
     name: 'clearCompleted',
-    apply(list) {
-      const next = list.filter(e => !(isObj(e) && e.completed && (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)))));
+    apply(list, ctx) {
+      ctx.removed = [];
+      ctx.keptInline = 0;
+      const next = list.filter(e => {
+        // frozen (§4.6, §4.12): only an object with completed === true, in the set taken after the confirm, whose kind is absent or
+        // 'task' (an 'event', and any kind a later version adds, stays and is never counted), and that holds no inline data
+        const doomedNow = isObj(e) && e.completed === true && (e.kind === undefined || e.kind === 'task') &&
+          (typeof e.id === 'string' ? ids.has(e.id) : texts.has(JSON.stringify(e)));
+        if (!doomedNow) return true;
+        if (holdsInlineData(e)) { ctx.keptInline++; return true; } // B24: skipped and counted, never stripped
+        ctx.removed.push(e);
+        return false;
+      });
       return next.length === list.length ? null : next;
+    },
+    // the removed items' files are queued (§4.8, B8), unless a task of the written list still references them; then, for a write
+    // and for a no-op, the alert says how many completed items were kept because they hold inline data
+    done(result) {
+      if (result.status === 'written') queueFreedFiles(result.ctx.removed.flatMap(filesOfTask), result.list);
+      if ((result.status === 'written' || result.status === 'noop') && result.ctx.keptInline) {
+        const n = result.ctx.keptInline;
+        storeDialog('alert', n === 1
+          ? "1 completed task still holds files that couldn't be moved into storage, so it was kept. Export first to keep a copy, then delete it on its own."
+          : n + " completed tasks still hold files that couldn't be moved into storage, so they were kept. Export first to keep a copy, then delete them one by one.");
+      }
     },
   });
 });
 
 // ---------- Export/Import ----------
-els.exportBtn.addEventListener('click', async () => {
-  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
-  // unreadable while open still has the list it shows, and exports it.
-  if (state.unreadable && !storeLastSealed) {
-    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
-    return;
+// Export (B24 and the owner's Q1, v1.1.3, item 8). One function serves the header's button and the inline notice's Export button.
+//   - An item's inline icon and inline attachments (a dataURL and no id) are written exactly as stored, in their place.
+//   - A stored icon and stored attachments are read from IndexedDB, as before; a record that isn't there (a read that resolves with
+//     nothing) is left out, with no marker.
+//   - While file storage is down, or when reading a record fails (the open fails or times out, a read rejects or passes its deadline,
+//     or a record's blob can't be read), Export asks once: "... Export your tasks without them?" Cancel exports nothing. OK writes
+//     v2's markers (§4.13) for every stored reference: iconOmitted: true (and no iconId, iconDataURL, iconName or iconType) and
+//     {name, type, omitted: true} for each stored attachment, with the inline data in full.
+//   - A stored iconOmitted is deleted from the copy of every item unless this export writes its own marker for the item.
+//   - No rejection leaves the click handler.
+const EXPORT_WITHOUT_FILES_QUESTION = "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?";
+
+/** A failure to read a stored file while exporting (a record read, or a record's blob): the export then asks its question. */
+function exportFilesDownError(cause) {
+  const e = new Error('file storage could not be read for the export');
+  e.name = 'ExportFilesDown';
+  e.cause = cause;
+  return e;
+}
+
+/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. */
+async function exportRecord(id) {
+  let rec;
+  try {
+    rec = await getFileRecord(id);
+  } catch (err) {
+    throw exportFilesDownError(err);
   }
-  // An export with files needs file storage: if it is unavailable the export says why instead of leaving the files out
-  if (state.tasks.some(t => filesOfTask(t).length)) {
-    try {
-      await openDB();
-    } catch (err) {
-      alertIfFilesUnavailable();
-      return;
-    }
+  return fileBlobOf(rec) ? rec : null;
+}
+
+async function exportDataURL(blob) {
+  try {
+    return await blobToDataURL(blob);
+  } catch (err) {
+    throw exportFilesDownError(err);
   }
-  // Build full export object with attachments inlined
-  const exportTasks = [];
-  for (const t of state.tasks) {
+}
+
+/** The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files. */
+async function buildExportTasks(tasks, down) {
+  const out = [];
+  for (const t of tasks) {
     const tcopy = { ...t };
-    // icon
-    if (t.iconId) {
-      const rec = await getFileRecord(t.iconId);
-      if (rec && rec.blob) {
-        tcopy.iconDataURL = await blobToDataURL(rec.blob);
-        tcopy.iconName = rec.name;
-        tcopy.iconType = rec.type;
+    delete tcopy.iconOmitted; // a stored marker is never copied (classic 1.0's import leaves it in hw.tasks); a marker of this export is set below
+    // icon: the inline fields (iconDataURL, iconName, iconType) pass through as they are
+    if (typeof t.iconId === 'string' && t.iconId) {
+      if (down) {
+        for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
+        tcopy.iconOmitted = true;
+      } else {
+        const rec = await exportRecord(t.iconId);
+        if (rec) {
+          tcopy.iconDataURL = await exportDataURL(rec.blob);
+          tcopy.iconName = rec.name;
+          tcopy.iconType = rec.type;
+        }
       }
     }
     // attachments
     const outAtt = [];
     for (const a of (Array.isArray(t.attachments) ? t.attachments : [])) { // an entry that isn't an object is kept in storage and left out (R9)
       if (!isObj(a)) continue;
-      const rec = await getFileRecord(a.id);
-      if (rec && rec.blob) {
+      if (a.dataURL && !a.id) { outAtt.push(a); continue; } // unmoved inline data: exactly as stored, every field kept (B24, §4.4)
+      if (!a.id) continue;
+      if (down) { outAtt.push({ name: a.name, type: a.type, omitted: true }); continue; }
+      const rec = await exportRecord(a.id);
+      if (rec) {
         outAtt.push({
           name: rec.name,
           type: rec.type,
-          dataURL: await blobToDataURL(rec.blob)
+          dataURL: await exportDataURL(rec.blob)
         });
       }
     }
     tcopy.attachments = outAtt;
-    exportTasks.push(tcopy);
+    out.push(tcopy);
+  }
+  return out;
+}
+
+async function exportTasksFile() {
+  // A tab that loaded unreadable data holds no list at all: a file with no tasks would look like a backup (R11). A tab that became
+  // unreadable while open still has the list it shows, and exports it.
+  if (state.unreadable && !storeLastSealed) {
+    storeDialog('alert', "Your saved tasks couldn't be read, so there is nothing to export here. Use Export raw data instead.");
+    return;
+  }
+  const tasks = state.tasks;
+  // Is file storage down while the list references stored files? (state.filesUnavailable is set by a failed or timed-out open)
+  let down = false;
+  if (tasks.some(t => filesOfTask(t).length)) {
+    if (state.filesUnavailable) down = true;
+    else {
+      try {
+        await openDB();
+      } catch (err) {
+        down = true;
+      }
+    }
+  }
+  if (down && !storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
+  let exportTasks;
+  try {
+    exportTasks = await buildExportTasks(tasks, down);
+  } catch (err) {
+    if (down || !err || err.name !== 'ExportFilesDown') throw err;
+    // a record read failed: Export stops reading records and asks the same question once
+    console.warn('export: file storage could not be read', err.cause);
+    if (!storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
+    exportTasks = await buildExportTasks(tasks, true);
   }
   const blob = new Blob([JSON.stringify({ version:1, exportedAt: new Date().toISOString(), tasks: exportTasks }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = 'todo-list.json'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url), 3000);
-});
+}
+
+/** Export (the header's button and the inline notice's button): never rejects. */
+async function runExport() {
+  try {
+    await exportTasksFile();
+  } catch (err) {
+    console.warn('export failed', err);
+    storeDialog('alert', 'Export failed: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+els.exportBtn.addEventListener('click', () => { runExport(); });
 
 // ---------- Keyboard shortcuts ----------
 window.addEventListener('keydown', (e) => {

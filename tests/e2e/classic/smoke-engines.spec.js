@@ -17,6 +17,7 @@ import { addTask, boot, card, png, waitForApp } from './files-support.js';
 import { seed } from '../../helpers/seed.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { canStoreBlob } from './files-view-support.js';
 
 guard();
 
@@ -115,30 +116,6 @@ test('a task added through the dialog is still there after a reload', SMOKE, asy
 // thumbnail path cannot run there. A probe tells; in WebKit without that ability the test checks the part that is the CSP's
 // business (a blob: image under img-src, drawn by an <img> of the page) and says what it could not check. Anywhere else the
 // probe failing is a failure. Listed under "Untestable here" in the progress file: the real thumbnail path in Safari.
-async function canStoreBlob(page) {
-  return page.evaluate(async () => {
-    try {
-      const db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open('mp-smoke-probe', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'id' });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const ok = await new Promise((resolve) => {
-        const tx = db.transaction('files', 'readwrite');
-        tx.objectStore('files').put({ id: 'p', blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }) });
-        tx.oncomplete = () => resolve(true);
-        tx.onabort = () => resolve(false);
-      });
-      db.close();
-      indexedDB.deleteDatabase('mp-smoke-probe');
-      return ok;
-    } catch {
-      return false;
-    }
-  });
-}
-
 test("an image attachment's thumbnail shows (a blob: URL under img-src), also after a reload", SMOKE, async ({ page }, testInfo) => {
   await boot(page);
   if (!(await canStoreBlob(page))) {

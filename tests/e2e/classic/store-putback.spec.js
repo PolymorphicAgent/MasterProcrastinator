@@ -23,6 +23,8 @@ import {
   answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic, plainOriginPage,
   putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
 } from './store-support.js';
+import { fileIds } from './queue-support.js';
+import { WORDS, bootWith, dialogsOf, heldCount, releaseHeld, setFake } from './inline-support.js';
 
 guard(); // every page is in the test's context
 
@@ -359,5 +361,39 @@ test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
     await expect(putBackDialog(page)).toBeHidden();
     expect(await questionsAsked(page)).toBe(0);
     expect(await storedTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
+  });
+});
+
+// v1.1.3, R3 (OPD-2): a Save that waits behind the question while Put back's own write fails. Put back finishes the commits it drops
+// with a result marked `dropped` (that commit never ran, and Put back has shown the storage-full alert), and Save's `done` takes it
+// for what it is: it deletes the records this save wrote at once (nothing references them) and leaves the dialog open with the typed
+// input and Save enabled, as after the save-as-new Cancel. It used to close the dialog and keep its new records.
+test.describe('a Save that waits behind the question when Put back write fails (R3)', () => {
+  test('one storage-full alert, the dialog stays open with its input and Save enabled, the records of the save are deleted and hw.tasks is as the old tab left it', async ({ page, context }) => {
+    // the fakes hold the end of the file put, so the old tab's write lands while Save waits for its file
+    await bootWith(page, [task('t_pb1', 'Alpha')], { config: { holdComplete: true } });
+    const seen = dialogsOf(page, true);
+    await tap(page.locator('#newItemBtn'));
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await page.fill('#titleInput', 'Saved with a file');
+    await page.setInputFiles('#filesInput', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await tap(page.locator('#saveItemBtn'));
+    await expect.poll(() => heldCount(page)).toBe(1); // the put is made; Save waits for its end
+    const oldTab = await plainOriginPage(context);
+    const oldRaw = raw([task('t_pb1', 'Alpha'), task('t_pb9', 'Only the old tab has this')]);
+    await writeKey(oldTab, 'hw.tasks', oldRaw); // no seal update
+    await releaseHeld(page); // Save's commit meets the mismatch and waits behind the question
+    await expectQuestion(page);
+    await expect.poll(() => page.evaluate(() => storeQueue.length)).toBe(1);
+    await setFake(page, { lsFail: ['hw.tasks'] });
+    await answerQuestion(page, true); // Put back, whose write fails
+    await expect.poll(() => seen.map((d) => d.message)).toEqual([WORDS.storageFull]); // Put back's alert, and only that one
+    await expect.poll(() => fileIds(page)).toEqual([]); // the record this save wrote is deleted
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#titleInput')).toHaveValue('Saved with a file');
+    await expect(page.locator('#saveItemBtn')).toBeEnabled();
+    await expect(page.locator('body')).not.toHaveClass(/busy/);
+    expect(await storedRaw(page)).toBe(oldRaw); // nothing was written over the old tab's list
+    expect(seen).toHaveLength(1); // still one alert, a moment later
   });
 });

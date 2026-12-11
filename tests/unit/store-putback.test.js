@@ -34,6 +34,30 @@ function openQuestion(s, oldList = [t('t_old', 'from the old tab')]) {
   s.log.length = 0;
 }
 
+describe('a Put back write that fails (v1.1.3, R3)', () => {
+  test('the commits it drops get a failed result marked `dropped` (no readRaw), so a done can tell them from its own failed write', () => {
+    const s = tab();
+    openQuestion(s);
+    s.run(`tasksCommit({ name: 'x', apply(list) { list.push({ id: 't_n', title: 'new' }); return list; }, done(r) { globalThis.got = r; } })`);
+    s.storage.failSetItem((key) => key === 'hw.tasks');
+    s.answer(true);
+    const got = s.plain(s.run('globalThis.got'));
+    assert.deepEqual(got, { status: 'failed', ctx: {}, dropped: true });
+    assert.ok(s.events.includes('writeFailed')); // the one storage-full alert is Put back's
+    assert.equal(s.questionOpen(), false);
+  });
+
+  test("a commit's own failed write is not dropped: its result has no `dropped`", () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.storage.failSetItem((key) => key === 'hw.tasks');
+    s.run(`tasksCommit({ name: 'x', apply(list) { list.push({ id: 't_n', title: 'new' }); return list; }, done(r) { globalThis.got = r; } })`);
+    const got = s.plain(s.run('globalThis.got'));
+    assert.equal(got.status, 'failed');
+    assert.ok(!('dropped' in got));
+  });
+});
+
 describe('the Put back question is a dialog of the page', () => {
   test('it opens through storeUI.putBackOpen with the exact words, after the tab shows the last sealed list, and no browser dialog is used', () => {
     const s = tab();

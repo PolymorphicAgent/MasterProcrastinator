@@ -43,9 +43,10 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 |---|---|
 | `index.html` | All markup: header, two list panels, the settings / item / readme `<dialog>`s, the Put back question's `#putBackDialog`, and the `#itemTemplate` card template. Loads three.js 0.149, `marked` and the fonts from `vendor/`, and nothing from another origin. |
 | `js/globals.js` | `VERSION`, the `els` DOM cache, the global `state` object, IndexedDB constants, the three.js scene/camera, and the renderer: created only after `webglAvailable()` could make a context on a scratch canvas (and in a `try`/`catch`), so `renderer` is `null` without WebGL. |
-| `js/store.js` | Classic's storage layer (v1.1.2), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, then the Put back question: `storeRespond` opens it, `storePutBackAnswer` answers it), `storeLoadBegin` / `storeSync` / `storeResync` / `storeFlush` (the load check, `storage` events, the check when the load has finished or the tab is shown again, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
-| `js/utils.js` | `loadLocal` (reads the list through the store, then `moveInlineFiles`: inlined dataURLs into IndexedDB through the commit's load-only entry; there is no `saveLocal` any more), `writeSetting`, `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), date formatting, `simpleMarkdown`, the IndexedDB helpers, and drag-and-drop. |
-| `js/app.js` | `render()` (read-only) / `renderItem()` (a card resolves to its task object, not to `data-id`), CRUD (`openEditor` with its form snapshot, the submit handler, `removeAttachment`, `deleteTask`, `duplicateTask`, `toggleComplete`: each a mutation through `tasksCommit`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
+| `js/store.js` | Classic's storage layer (v1.1.2; the file layer is v1.1.3's), loaded after `globals.js` and before `utils.js`; no DOM at top level. **`tasksCommit` is the one function that writes `hw.tasks`** (re-read, unreadable check, seal check, patch the fresh list, write the seal and then the list; queue and 250 ms re-read on a seal mismatch, then the Put back question: `storeRespond` opens it, `storePutBackAnswer` answers it), `storeLoadBegin` / `storeSync` / `storeResync` / `storeFlush` (the load check, `storage` events, the check when the load has finished or the tab is shown again, adoption held back by a dialog or a drag), the patch helpers and the item normalizer (`patchTaskItem`, `normalizeTaskItem`, `findTaskIndex`, `moveTaskInList`), `sealOf`, `buildRawExport`, and the custom-theme read-modify-write (`mergeThemeOverwrite`, `themesCommit`). **Added in v1.1.3:** `storeSettled()` (a promise for the end of the 250 ms settle, for code that reads storage without committing), `storeDraw()` (the one way the layer draws; R1), the `revertOnFail` commit (`storeApply` changes nothing on screen and the result carries `readRaw` and `readWasList`, which `storeAdoptFailedRead` adopts: the import and the inline move), the guard around `done` (`storeFinish` rethrows an error of a `done` from a timer, so the queue drains), the file layer (`isFileId`, `generateFileId`, `dataURLToBlob`, `listKeyCommit` for `mp.pendingDeletes`, `queueFileDeletes`, `queueFreedFiles`), `importFileInfo`, and the inline-data rule (`inlineIconOf`, `isInlineAttachment`, `holdsInlineData`). The page-side effects (`render`, the busy class, the notices, "is adoption blocked") go through `storeUI`. |
+| `js/untrusted.js` | Untrusted text and files (v1.1.3), loaded after `store.js` and before `utils.js`; **pure: no DOM, no storage and no global but `URL`**, so the unit tests load it into a vm (`tests/helpers/untrusted-vm.js`). `renderDescription(text)` is the only way a description reaches `innerHTML` (B6, B2): the accepted links are cut out first and replaced by placeholders (U+E000, an index, U+E001), the rest is escaped, today's Markdown rules run on the escaped text (the list rule is the named step `markdownListItems`, `^(\s*)(?:[-*] (.*$))?` with a replacer: linear in the text where the older `^\s*[-*] (.*$)` was quadratic in a run of line breaks, R8; a unit test compares it with the older regex on 30,000 short strings), and the anchors are put back in one pass with a replacer function; its output holds only `a, b, i, code, h1, h2, h3, blockquote, ul, li, br`, with `href`, `target="_blank"` and `rel="noopener noreferrer"` on `<a>` only. A link is `[label](url)` (the url ends at the first `)`) or a bare `https?://` URL, which ends before trailing punctuation (`.,;:!?'"*`, and a `)` the URL didn't open: the owner's rule of 2026-12-07), and only a string that passes `isSafeLinkURL` (http or https, no whitespace or control character, `new URL()` accepts it, no credentials) is linked; the href is the typed string, never `url.href`. Also `escapeHTML`, and the file-type helpers `sniffFileType(head)` (PNG, JPEG, GIF, WebP, AVIF and PDF by their first 32 bytes), `fileKind(blobType, head)` (a sniffed type wins, else the Blob's own type: `text/plain`, `svg`, `other-image`, `unsafe`; the labels in a file are never read), `isSafeImageKind` and `pillBlobType`. |
+| `js/utils.js` | `loadLocal` (reads the list through the store, then `moveInlineFiles`: inlined dataURLs into IndexedDB through the commit's load-only entry; there is no `saveLocal` any more), `writeSetting`, `onPageLoad` (first-visit README, version-notes check, 20-minute `periodicTasks`; it runs from the `load` listener this file registers, since `index.html` has no inline handler), `processDueDeletes` (the deferred deletion of files, v1.1.3: it runs at the end of `loadLocal` and from `periodicTasks`), date formatting, the IndexedDB helpers (`putFileBlob(blob, name, type, id, deadlineMs)`, `getFileRecord`, `deleteFileById`: each with a deadline and a once-only settle), `fileBlobOf(rec)` (a record whose `blob` isn't a Blob is a dangling reference), the viewing of stored files (`fileInfo`, `fileRaster`, `iconSourceFor`, `typedObjectURL`: the convention "Stored and imported files are untrusted" below), `showReadme` / `showVersionReadme` (their error is a red `<p>` with the message as text), and drag-and-drop. |
+| `js/app.js` | `render()` (read-only) / `renderItem()` (a card resolves to its task object, not to `data-id`; a task field that isn't the type classic expects never stops the draw: `textOr(value, fallback)` in `js/utils.js` gives a title `'(Untitled)'`, a color `'var(--primary)'` and an attachment name `'file'` unless they are non-empty strings, and the sorts and the filter read a title or a due that isn't a string as `''`, v1.1.3 R10), CRUD (`openEditor` with its form snapshot, the submit handler, `removeAttachment`, `deleteTask`, `duplicateTask`, `toggleComplete`: each a mutation through `tasksCommit`), export, keyboard shortcuts, the theme toggle button, `initApp`. |
 | `js/triggers.js` | Button/checkbox wiring, import, the settings toggles, the `storage` listener. Nothing saves on `beforeunload` or `visibilitychange`. |
 | `js/themeSystem.js` | Preset + custom themes (CSS variables written inline on `<html>`), tiles, editor, theme import/export. |
 | `js/particles.js` | The three.js particle background (mouse repulsion, click ripples, hue cycling). It does nothing that needs a renderer when `renderer` is `null`; the particle settings still work as settings. |
@@ -67,7 +68,7 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `proposals/` | Design mockups (not part of the app). |
 
 Script order matters: they are plain globals loaded in sequence from `index.html`
-(`globals → store → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
+(`globals → store → untrusted → utils → slider → particles → themeSystem → shadowPicker → triggers → app`).
 
 ## Data model
 
@@ -82,11 +83,12 @@ Script order matters: they are plain globals loaded in sequence from `index.html
   written on load. `hw.tasksSealBroken`: a timestamp, written when classic finds a broken seal on load (a classic 1.0 tab wrote the list).
 - `hw.sort`, `hw.autosaveAttachments` ('1'/'0'), `hw.particles` ('1'/'0'), `hw.particlesCount`
 - `hw.mp_custom_themes_v1`, `hw.mp_active_theme_v1`
+- `mp.pendingDeletes`: `[{ id, notBefore }]` (frozen), the files that an action stopped using, each to be deleted once `notBefore` (the action's time + 24 h) has passed and nothing references the file. `mp.protectedFiles`: `[id]`, written by v2 only; classic reads it and never writes it (roadmap §4.8).
 - `noFirstVisit`, `lastLoadedVersion` (un-prefixed). Users from before 2026-01-14 have `noFirstVisit` but **no** `lastLoadedVersion`.
 
 IndexedDB `masterProcrastinator` v1, store `files`: `{ id: 'f_…', blob, name, type }`.
 Tasks reference blobs by id, and several tasks may share one (duplicates do).
-Delete a blob only when no task still references it.
+**An action never deletes a file record that something may still use.** One that stops using a file (deleting a task, the ✕ of an attachment, replacing an icon, Clear completed, an import that overwrites, Put back) appends `{id, notBefore}` to `mp.pendingDeletes` in its `done`, for a `'written'` commit only (`queueFreedFiles` in `js/store.js`: the ids it stopped using minus the ones the written list still references), and `processDueDeletes` deletes a due entry only if neither `hw.tasks` nor `mp.protectedFiles` references it and no later entry for the same id is still in the future. The only immediate deletes are records that nothing ever referenced (the ids of a save, an import or the inline move that didn't commit), through `deleteFileById`, never aborted. File ids are `^f_[a-z0-9]+$` (`isFileId`, `generateFileId`), chosen **before** the put. A save whose own `hw.tasks` write fails (R18) keeps its change on screen, so it deletes nothing at once, but it **queues the records it wrote** like every release: the next mutation or a reload drops the change, and a later write that stores it keeps them (the processor deletes a record only when no stored list references it after 24 h). Its replaced icon is queued only for a `'written'` result. A save that Put back's failed write dropped (`result.dropped`, R3) never ran: it deletes its records at once and keeps its dialog open. The processor also waits **24 hours after a broken seal** (R6): `dueDeletesMayRead` stops the run while `hw.tasksSealBroken` holds a finite number within 24 h of now, behind or ahead of it (one that isn't a finite number is ignored), because another 1.1 tab may still put back a list that references a file the 1.0 list dropped.
 
 Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURLs (`iconDataURL`, `attachments[].dataURL`).
 **Keep import backward compatible with every export ever made.**
@@ -94,8 +96,9 @@ Export format: `{ version: 1, exportedAt, tasks }` with blobs inlined as dataURL
 From 1.1 on, classic and the new app share this storage under roadmap §4 (read-modify-write for every shared key, the
 `hw.tasksSeal`, deferred file deletion through `mp.pendingDeletes` and `mp.protectedFiles`, and legacy inline files
 that are never dropped). Read §4 before changing any code that writes storage.
-An item whose `iconId` is set holds no inline icon, whatever `iconDataURL` it still has (`inlineIconOf` in `js/utils.js`): the move of inline
+An item whose `iconId` is set holds no inline icon, whatever `iconDataURL` it still has (`inlineIconOf` in `js/store.js`, next to `holdsInlineData`): the move of inline
 data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` in the patch that sets `iconId`. An attachment with no `id` has no ✕.
+**Inline data is an attachment with a `dataURL` and no `id`** (`isInlineAttachment`, in `js/store.js`; R4), for `holdsInlineData`, the move's plan and its compare-and-swap, as for Export: an entry with both is a stored reference, so it isn't moved, doesn't make its item read-only, and the normalizer writes it back as read. Classic finds a task by its first id everywhere, and the move follows that: of two items with one id the first moves and the second stays inline and read-only (pinned, R5).
 
 ## Conventions
 
@@ -112,12 +115,14 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   with `.dragging` defers only the draw of an adopted list and the Put back question to `dragend`. The dialog's previews use
   `_dialogObjectURLs`, which `render()` doesn't revoke. `loadLocal` reads and draws `hw.tasks` before IndexedDB is opened (the `loading`
   class on `<body>` makes the controls inert until `state.loaded`); `openDB` has a 5 s timeout and a failure sets `state.filesUnavailable`
-  (the notice says why, file actions `alert` it, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
+  (the notice says why, file actions `alert` it, the cross of a card in the Edit dialog's previews too, Save with a chosen file saves nothing). An edit of a task that another tab deleted asks
   "Save your changes as a new task?"; Cancel deletes the file records that save wrote and leaves the dialog open with the typed edit and Save enabled (Chrome answers a `confirm` with false when the user switches tabs), OK starts a new commit that waits out the settle (below).
   **The notice** is the one `#notice` element at the top of `<main>` (`setNotice`/`clearNotice` in `js/utils.js`; theme variables only, its
   buttons are wired with `addEventListener`); "Export raw data" is `exportRawData()` over `buildRawExport`. It keeps **one row per entry
   id** (R6): a row is created on the entry's first `setNotice` and its text is changed in place after that, `clearNotice` removes only its
-  row, and a button that exists is never recreated, so a focused button keeps its focus.
+  row, and a button that exists is never recreated, so a focused button keeps its focus. A `setNotice` with the text and the button label
+  the entry already has changes nothing in the row (v1.1.3, R7), because `render()` sets the inline notice on every draw and an
+  `aria-live` region must not be told the same thing again for every keystroke in the filter.
 - **The Put back question (v1.1.2, R2 and R3).** When a tab running an older version replaces the list, classic 1.1 asks whether to put
   its own list back **in `#putBackDialog`, a `<dialog>` of the page, never in a `confirm()`**: Chrome answers a `confirm()` in a
   background tab with `false` at once, unseen, and the 1.0 tab that triggers the question is the one the user works in. Never ask it
@@ -134,7 +139,9 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   them apart, and its format is frozen). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (so it is a normal
   task, with no dialog before it, and no settle): unreadable, then the unreadable rule; resolved, then adopt and write nothing, whatever
   the answer; otherwise Put back writes the last sealed list (seal first) and Keep writes the stored list's seal when it doesn't match
-  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. A `storage` event or `storeResync` while the
+  (never `hw.tasks`); both show the seal-broken notice, and the live path writes no marker. When Put back's own write fails, the commits
+  it drops get `{ status: 'failed', ctx: {}, dropped: true }` (R3): a `done` tells that from its own failed write, which has no `dropped`
+  (Save deletes its records and keeps its dialog; the import and the move only clean up). A `storage` event or `storeResync` while the
   question is open runs the same "resolved" check and closes the question with no answer, so an answer in one tab is never overridden by
   another's. A question that waited for the item dialog or a drag (R3) is asked again by `storeDecide` unless the list is resolved by a
   1.1 tab: a string that another tab's load resealed (or Keep did) doesn't end it, a list that a 1.1 tab wrote does.
@@ -152,7 +159,17 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   greps `js/` and fails). `tasksCommit` and `themesCommit` queue a commit that starts inside the settle (the busy state shows) and run it
   when the 250 ms are over (`SETTLE_MS`); `storeDrain` checks it before each queued commit, so a `done` that showed a dialog holds the next one
   back too. A commit with no dialog in the 250 ms before it is synchronous, as it was. Code that needs a commit's result after a dialog
-  uses its `done` callback (`themesCommit(apply, done)`, `commitThemeSave(edited, id, done)`), not the return value.
+  uses its `done` callback (`themesCommit(apply, done)`, `commitThemeSave(edited, id, done)`), not the return value. Code that reads shared
+  storage after a possible dialog without committing (the import's first read, `processDueDeletes`) awaits `storeSettled()` first (v1.1.3).
+- **A draw error never skips the end of a commit, and the import's commit is its point of no return (v1.1.3, R1).** Every `storeUI.render()` in
+  `js/store.js` goes through `storeDraw()`, which catches the error and throws it again from a timer (as `storeApply` does for an error in
+  `apply`): the error is still a page error, and the commit's `done`, the drain of the queue, the busy state, the notices and the end of a
+  seal decision still run. Never call `storeUI.render()` directly in the storage layer (`tests/unit/store-draw.test.js` has one test per
+  call site). The import in `js/triggers.js` sets `committing` just before it calls `commitImport()`: from then on its `catch` deletes
+  nothing and shows no "Import failed" (the commit's `done` owns every end, and an error that still comes out of the commit is rethrown
+  from a timer); before it, the `catch` cleans up, draws through `storeDraw()` and alerts. The import stores a reference (an attachment
+  with a file id and no string `dataURL`, whose record exists) as `{ id, name, type }` only, never the imported entry whole, and a name or
+  a type only as a non-empty string (`importString`: `'file'` and `'icon'` as the names' fallbacks, the blob's type or `''` as the type's).
 - **Stamps, Save, drag and failed writes (v1.1.2, rest part).** A content change sets `updatedAt` (an edit that changes something, completing
   and un-completing by the checkbox or a drag, an icon change, both attachment crosses; `patchTaskItem(item, patch, { stamp })`, `stamp: now`
   keeps `updatedAt` and `completedAt` the same instant); completing sets `completedAt`, un-completing sets it to `null`; a task made in New
@@ -172,7 +189,8 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
 - Keep the original **feel**: the typing + glitch title in Share Tech Mono, the particle background, translucent rounded panels, purple→mint gradient buttons. Refactors should look like the same app, grown up.
 - The design reference for the new UI is **F3 · Rail** in `proposals/ui-proposals-r2.html` (roadmap §1). Presets use **solid buttons**, not gradients (U4, from v1.3.3); the purple→mint gradient stays in the classic look.
 - Theme colors come from CSS variables (`--bg`, `--surface`, `--surface-2`, `--text`, `--muted`, `--primary`, `--primary-500`, `--accent`, `--ring`, `--border`, `--link`, `--card-shadow`). Never hard-code colors in new UI.
-- Task text is user content: render it escaped or sanitized. Never feed raw strings to `innerHTML`.
+- Task text is user content: render it escaped or sanitized. Never feed raw strings to `innerHTML`: a description goes through `renderDescription` (`js/untrusted.js`), a title, a name, an error message and a notice through `textContent`.
+- **Stored and imported files are untrusted (v1.1.3, B21).** A file's kind comes from its bytes and its Blob's own type (`fileKind`), never from `rec.type` or an item's `a.type`. An `<img>` gets a `blob:` URL only for a sniffed safe image (PNG, JPEG, GIF, WebP, AVIF) that `createImageBitmap` decodes, as a copy typed with the sniffed type; an SVG, or an `image/*` its bytes don't back up, is rasterized to a 200 px PNG data URL (an off-screen `Image`, never in the document, for the SVG; one decode or raster at a time; `fileInfoCache` is keyed by file id, holds promises only, and never an object URL); every other kind shows `img/placeholder.png` (icon) or `FILE_PLACEHOLDER_SVG` (thumbnail, preview). A pill's `href` is an object URL of a typed copy: a safe kind (the images, PDF, `text/plain;charset=utf-8`) opens in a tab, every other kind is `application/octet-stream` and downloads; `download` stays the file's name and the pill has `rel="noopener noreferrer"`. Each `render()` takes a generation (`renderGen`), the dialog's previews take one (`previewGen`, also taken when the dialog closes), and a file read that resolves for an older generation draws nothing and makes no object URL (B30). The item dialog opens first and its previews fill in as they are ready: `openEditor` builds the preview cards (`renderAttachmentPreview`, before `showModal()`) with each card's final caption, `FILE_PLACEHOLDER_SVG` as its picture and the cross of an attachment with an id, so the dialog opens at the height it keeps (R11); a read only fills a picture in or says "(unavailable)", and a record that is missing leaves its card as built. The dialog fills a control with `''` for a field that isn't a string (R10), and Save patches only what the form changed, so showing such a field writes nothing. The stored record is never changed.
 - Bump `VERSION` in `js/globals.js` and add `version-readmes/<major>.<minor>.md` for each user-visible release.
 - `index.html` loads **only local files**: the libraries and fonts come from `vendor/` (never from a CDN), there is no inline
   event handler (`window.addEventListener('load', onPageLoad)` in `js/utils.js` replaced the last one), and the only inline thing the CSP
@@ -215,7 +233,7 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
 | Command | What it runs |
 |---|---|
 | `npm test` | unit, then server, then e2e |
-| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`. No browser, no server. |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`, and the hidden-character scan (`hidden-chars.test.js`: no U+E000, U+E001, U+2028 or U+2029 in a tracked `.md` or `.js` file outside `vendor/` and `tests/fixtures/`; build one with `String.fromCharCode`). No browser, no server. |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports (traversal, query rule, `Host` check, dev-only features, the CSP, the ref-copy rewrite, global setup). |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker (empty so far). Extra arguments go through. |
 | `npx playwright test <files> --project=desktop --output=<dir>` | One spec in one project, without the timing pass. |
@@ -230,8 +248,10 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   tablet and mobile. A check an engine cannot run for a reason outside our code is skipped there with its reason, or run
   reduced with an `untestable` annotation; either way it is listed under "Untestable here" in the progress file.
 - **The CSP is on in every test.** The e2e server is `mp-server --dev`, which sends classic's CSP (see Running it), so a
-  violation is a failing test. The few allowances (B21's blob: documents, the hostile theme value in
-  `look-custom-themes`, and three.js's own error in the one `bugs-b05` test where the renderer fails on purpose) say why in their spec; none loosens the policy.
+  violation is a failing test. The few allowances (the hostile theme value in
+  `look-custom-themes` and three.js's own error in the one `bugs-b05` test where the renderer fails on purpose) say why in their spec;
+  none loosens the policy. Playwright's trace recorder can report a `connect-src` violation for the revoked blob: URL of an image
+  that fails to load as an SVG, so `untrusted-svg-error` turns tracing off (`test.use({ trace: 'off' })`) and allows nothing.
 - **The characterization suite** (`tests/e2e/classic/`) pins what classic does today: `tasks-*` (list, order, persistence,
   unknown fields), `files-*` (icons, attachments, export and import, historical shapes, hostile input), `look-*` (themes,
   particles, About, the toggle). Behaviour that is a bug in roadmap §10 is a `test.fail()` whose title starts with its
@@ -245,7 +265,8 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   `request`, `csp violation`, or a list) defaults to console errors and page errors, so a text meant for a console message
   can't silence a foreign request or a violation. A violation is usually two problems (the guard's line and the engine's own
   message), so its allowance matches both and names both kinds (`kind: ['console.error', 'csp violation']`). A bug's fix
-  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`).
+  commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`). A spec that plants an error on purpose (`import-refs`, a draw or a commit that
+  throws once, R1) allows exactly that error (kind `page error`) with its reason.
   Never edit `guard.js` to allow something; v1.1.5 owns that file.
 - **Fixtures** (`tests/fixtures/v1-*.json`; `.gitignore` has `!tests/fixtures/**`) are data, never code, and can be hostile:
   classic data (legacy shapes, inline data, 300 tasks, shared files, corrupt `hw.tasks`), hostile input (HTML/SVG files,
@@ -254,7 +275,7 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
 - **Ports.** Each run uses `MP_PORT` or a free port the config picks, with `reuseExistingServer: false`, and a global setup
   checks that the server answers with this worktree's `X-MP-Root`. Specs use relative URLs. Several runs at once need their
   own `--output=<dir>`. Playwright uses at most half the cores: don't pass `--workers`. The parent runs at most 2 e2e suites
-  at once across worktrees.
+  at once across worktrees. Worker sizing on another machine and a fresh clone's one-time setup: `docs/agents/new-machine.md`.
 - **Entry URLs and paths.** `page.goto(CLASSIC_URL)` from `tests/helpers/urls.js` (add a query or hash with `withQuery` /
   `withHash`), never `page.goto('/')`; only `/__dev/` and `/tests/harness/` URLs may be written out. To read classic's files
   from disk use `classicPath()` from `tests/helpers/paths.js`, never `readFileSync('index.html')`.

@@ -16,6 +16,7 @@ import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealOf } from '../../helpers/seal.js';
+import { pastTheDay, queueOf, queuedIds } from './queue-support.js';
 import {
   DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked, within,
 } from './tasks-support.js';
@@ -258,17 +259,19 @@ test.describe('a hw.tasks array with a null entry', () => {
 });
 
 test.describe('a stored attachment without a name', () => {
-  // Not in roadmap §10; pinned as it is. renderItem calls ensurePathLength(a.name, 35) and a.name is undefined, so
-  // render() throws part-way, initApp stops, and the progress bar and the particles are never set up.
-  guard({ allow: [{ match: /Cannot read properties of undefined \(reading 'length'\)/, reason: 'pinned odd (not a §10 bug): render throws on an attachment without a name' }] });
+  guard();
 
-  test('the first render throws; storage is not rewritten by it', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (R10, OPS-4): render() used to throw on it (ensurePathLength(a.name, 35) with a.name undefined), so
+  // initApp stopped and no task was drawn. A name that isn't a non-empty string shows as 'file', the draw finishes and the progress
+  // bar is set, and nothing is written back. The odd-types spec (untrusted-odd-fields) covers the other types.
+  test('the card shows the name "file", the draw finishes, and storage is not rewritten by it', async ({ page }) => {
     const raw = JSON.stringify([task('t_noname01', 'Nameless attachment', { attachments: [{ id: 'f_noname01' }] })]);
     await seed(page, { local: { ...KNOWN, 'hw.tasks': raw } });
-    const failed = page.waitForEvent('pageerror');
     await page.goto(CLASSIC_URL);
-    expect((await failed).message).toMatch(/Cannot read properties of undefined/);
-    expect(await progress(page)).toBe(''); // updateProgress() was never reached
+    await waitForApp(page);
+    await expect(card(page, 'Nameless attachment').locator('.attachment-pill span')).toHaveText('file');
+    await expect(card(page, 'Nameless attachment').locator('.attachment-pill')).toHaveAttribute('title', 'file');
+    expect(await progress(page)).toBe('0%'); // updateProgress() was reached
     // nothing writes the list (v1.1.2: not the load, not the render), so the attachment is as it was stored
     expect((await storedTasks(page))[0].attachments).toEqual([{ id: 'f_noname01' }]);
   });
@@ -284,17 +287,23 @@ test.describe('long URLs', () => {
     await expect(link).toHaveCount(1);
     await expect(link).toHaveAttribute('href', fx.longUrl);
     await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer'); // v1.1.3
     await expect(link).toHaveText(fx.longUrl);
     expect(fx.longUrl.length).toBeGreaterThan(1000);
   });
 
-  test('in prose the link ends at the next space (a trailing full stop is part of the link)', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (the owner's choice, 2026-12-07): a bare link ends before trailing punctuation. The full stop after
+  // https://example.org/short used to be part of the link (href https://example.org/short.); now the link stops before it and the
+  // stop stays as text after the link.
+  test('in prose the link ends at the next space, before a trailing full stop', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-long-urls.json');
     const links = card(page, 'URL in prose').locator('.desc a');
     await expect(links).toHaveCount(2);
     await expect(links.nth(0)).toHaveAttribute('href', fx.longUrl);
-    await expect(links.nth(1)).toHaveAttribute('href', 'https://example.org/short.');
-    await expect(card(page, 'URL in prose').locator('.desc')).toContainText(' for the details, then ');
+    await expect(links.nth(1)).toHaveAttribute('href', 'https://example.org/short');
+    await expect(links.nth(1)).toHaveText('https://example.org/short');
+    await expect(card(page, 'URL in prose').locator('.desc')).toContainText(' for the details, then https://example.org/short.');
+    expect(await card(page, 'URL in prose').locator('.desc').evaluate((el) => el.lastChild.textContent)).toBe('.'); // the stop is text after the link
   });
 
   test('two URLs on two lines are two links', async ({ page }) => {
@@ -303,6 +312,7 @@ test.describe('long URLs', () => {
     await expect(links).toHaveCount(2);
     await expect(links.nth(0)).toHaveAttribute('href', 'http://example.com/one');
     await expect(links.nth(1)).toHaveAttribute('href', 'https://example.net/two?x=1&y=2');
+    await expect(links.nth(1)).toHaveAttribute('rel', 'noopener noreferrer'); // v1.1.3
   });
 
   test('a very long title is shown whole, and every long text survives edit-and-save and a reload', async ({ page }) => {
@@ -378,22 +388,29 @@ test.describe('tasks that share file ids', () => {
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('deleting tasks removes a file only when the last task using it is gone', async ({ page }) => {
+  test('deleting tasks queues a file only when the last task using it is gone, and the processor deletes it a day later', async ({ page }) => {
+    await page.clock.install(); // time still flows; the test lets a day pass at the end
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
     await tap(card(page, 'Shares icon and attachment').locator('.delete-btn')); // t_shared001: also had solo.txt
-    await expect.poll(() => fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico']);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001']); // the others are still used
     await tap(card(page, 'Shares icon and attachment (copy)').locator('.delete-btn')); // the last user of shared.txt
-    await expect.poll(() => fileIds(page)).toEqual(['f_sharedico']);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt']);
     await tap(card(page, 'Shares the icon only').locator('.delete-btn'));
-    await expect.poll(() => fileIds(page)).toEqual([]);
+    await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt', 'f_sharedico']);
     expect(await storedTasks(page)).toEqual([]);
+    expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // nothing was deleted at once
+
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
+    expect(await queueOf(page)).toEqual([]);
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
   test('a duplicate shares the files of its original: no blob is copied, and none is deleted while a copy uses it', async ({ page }) => {
+    await page.clock.install();
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
     const byId = (id) => page.locator(`.todo-item[data-id="${id}"]`);
@@ -412,8 +429,14 @@ test.describe('tasks that share file ids', () => {
     expect(await deletions()).toEqual([]); // deleteTask decides synchronously: a wrong deletion would have been called by now
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
+    // the three deleted originals queued only what the copy does not use (f_solo0001 is the copy's too: nothing is queued)
+    expect(await queueOf(page)).toEqual([]);
     await tap(byId(copy.id).locator('.delete-btn'));
-    await expect.poll(() => fileIds(page)).toEqual([]);
+    await expect.poll(() => queuedIds(page)).toHaveLength(3);
+    expect(await deletions()).toEqual([]); // queued, not deleted at once
+    expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
     expect((await deletions()).sort()).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // the counter does see real deletions
   });
 

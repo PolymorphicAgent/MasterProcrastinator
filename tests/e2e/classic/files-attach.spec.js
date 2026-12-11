@@ -2,7 +2,8 @@
 // storage looks like (hw.tasks holds { id, name, type } references, the bytes live in IndexedDB `files`).
 //
 // Steered around on purpose, because other parts own them: removal inside the edit dialog and what Cancel does to it (B9),
-// orphaned blobs after a replaced icon, an overwriting import or "Clear" (B8), and opening HTML/SVG files (B21).
+// opening HTML/SVG files (B21). Since v1.1.3 a file that an action stops using is queued in mp.pendingDeletes and deleted a day later
+// (B8): the card's and the task's deletes pin that here, and bugs-b08.spec.js and queue-processor.spec.js hold the rest.
 //
 // Project choice: desktop, tablet and mobile run everything.
 // @nowebgl: the test that adds a task with an icon and attachments (card, storage and reload): files go through IndexedDB
@@ -16,6 +17,7 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { countFileDeletions } from './file-deletes.js';
 import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
+import { DAY, fileIds, pastTheDay, queueOf, queuedIds } from './queue-support.js';
 
 guard();
 
@@ -24,7 +26,7 @@ const ICON_GREEN = { name: 'green.png', mimeType: 'image/png', buffer: png(10, 1
 const NOTES = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('remember the chain rule\n') };
 const BLUE = { name: 'blue.png', mimeType: 'image/png', buffer: png(12, 6, [37, 99, 235]) };
 const BIN = { name: 'data.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2, 253, 254, 255]) };
-const FILE_ID = /^f_[a-z0-9]{1,8}$/;
+const FILE_ID = /^f_[a-z0-9]{8,}$/;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const b64 = (buf) => Buffer.from(buf).toString('base64');
@@ -170,8 +172,9 @@ test.describe('opening an attachment', () => {
 
 test.describe('removing an attachment from the card', () => {
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('✕ asks first; "Cancel" keeps it, "OK" removes it and its stored file', async ({ page }) => {
+  test('✕ asks first; "Cancel" keeps it, "OK" removes it and queues its stored file, which goes a day later', async ({ page }) => {
     const d = dialogs(page, [false, true]);
+    await page.clock.install(); // time still flows; the test lets a day pass at the end
     await boot(page);
     await addTask(page, { title: 'Remove one', files: [NOTES, BIN] });
     const before = (await storedTasks(page))[0].attachments;
@@ -186,18 +189,30 @@ test.describe('removing an attachment from the card', () => {
     expect((await storedTasks(page))[0].attachments).toEqual(before);
     expect(await readFiles(page)).toHaveLength(2);
 
-    // Accepted: the pill, the reference and the stored file are gone; the other file stays.
+    // Accepted: the pill and the reference are gone, the file is queued for deletion a day later and still stored.
     await press(page, pills.first().locator('.remove-attachment-btn'));
     await expect(pills).toHaveCount(1);
     await expect(pills.locator('span')).toHaveText('data.bin');
     const after = (await storedTasks(page))[0].attachments;
     expect(after).toEqual([before[1]]);
-    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([before[1].id]);
+    expect(await queuedIds(page)).toEqual([before[0].id]);
+    const [entry] = await queueOf(page);
+    const now = await page.evaluate(() => Date.now());
+    expect(entry.notBefore).toBeGreaterThan(now + DAY - 60_000);
+    expect(entry.notBefore).toBeLessThanOrEqual(now + DAY);
+    expect(Object.keys(entry).sort()).toEqual(['id', 'notBefore']);
+    expect(await fileIds(page)).toEqual([before[0].id, before[1].id].sort());
+
+    // A day later the processor deletes the queued file, and the other one stays.
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([before[1].id]);
+    expect(await queueOf(page)).toEqual([]);
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('removing an attachment keeps a file that a duplicate still uses, and drops it with the last use', async ({ page }) => {
+  test('removing an attachment keeps a file that a duplicate still uses, and queues it with the last use', async ({ page }) => {
     dialogs(page); // accept everything
+    await page.clock.install();
     await boot(page);
     await addTask(page, { title: 'Original', files: [NOTES] });
     await press(page, card(page, 'Original').locator('.duplicate-btn'));
@@ -216,10 +231,14 @@ test.describe('removing an attachment from the card', () => {
     await expect(card(page, 'Original').locator('.attachment-pill')).toHaveCount(0);
     await expect(copy.locator('.attachment-pill')).toHaveCount(1);
     expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]); // the copy still needs it
+    expect(await queueOf(page)).toEqual([]); // so nothing is queued either
 
     await press(page, copy.locator('.remove-attachment-btn'));
     await expect(copy.locator('.attachment-pill')).toHaveCount(0);
-    await expect.poll(async () => (await readFiles(page)).length).toBe(0);
+    expect(await queuedIds(page)).toEqual([fileId]); // the last use: queued, and the record is still there
+    expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
   });
 });
 
@@ -298,7 +317,7 @@ test.describe('the edit dialog', () => {
     const c = card(page, 'Swap icon');
     await expect(c.locator('.icon')).toHaveAttribute('alt', 'green.png');
     expect(await c.locator('.icon').evaluate((i) => [i.naturalWidth, i.naturalHeight])).toEqual([10, 10]);
-    // The new file is stored with its bytes. (What happens to the old blob is B8's business and is not pinned here.)
+    // The new file is stored with its bytes. (What happens to the old blob is bugs-b08.spec.js's: it is queued, and deleted a day later.)
     const newFile = (await storedFiles(page)).find((f) => f.id === after.iconId);
     expect(newFile).toMatchObject({ name: 'green.png', type: 'image/png', base64: b64(ICON_GREEN.buffer) });
   });
@@ -324,8 +343,9 @@ test.describe('the edit dialog', () => {
 
 test.describe('deleting a task', () => {
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('deleting a task deletes its icon and attachments from IndexedDB', async ({ page }) => {
+  test('deleting a task queues its icon and attachments, and a day later they are gone from IndexedDB', async ({ page }) => {
     const d = dialogs(page, [false, true]);
+    await page.clock.install();
     await boot(page);
     await addTask(page, { title: 'Doomed', icon: ICON_RED, files: [NOTES, BIN] });
     await addTask(page, { title: 'Survivor', files: [BLUE] });
@@ -338,17 +358,22 @@ test.describe('deleting a task', () => {
     await expect(card(page, 'Doomed')).toBeVisible();
     expect(await readFiles(page)).toHaveLength(4);
 
-    // Accepted: only the survivor's file is left.
+    // Accepted: the task's three files are queued and still stored; a day later only the survivor's file is left.
+    const doomed = (await storedTasks(page)).find((t) => t.title === 'Doomed');
     await press(page, card(page, 'Doomed').locator('.delete-btn'));
     await expect(card(page, 'Doomed')).toHaveCount(0);
     const [survivor] = await storedTasks(page);
     expect(survivor.title).toBe('Survivor');
-    await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([survivor.attachments[0].id]);
+    expect((await queuedIds(page)).sort()).toEqual([doomed.iconId, ...doomed.attachments.map((a) => a.id)].sort());
+    expect(await readFiles(page)).toHaveLength(4);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([survivor.attachments[0].id]);
   });
 
   // Changes on purpose in v1.1.3 (B8): a freed file is queued in mp.pendingDeletes and deleted after 24 hours, not at once.
-  test('deleting the original keeps the files a duplicate uses; deleting the duplicate then removes them', async ({ page }) => {
+  test('deleting the original keeps the files a duplicate uses; deleting the duplicate queues them, and a day later they go', async ({ page }) => {
     dialogs(page);
+    await page.clock.install();
     await boot(page);
     await addTask(page, { title: 'Twin', icon: ICON_RED, files: [NOTES] });
     await press(page, card(page, 'Twin').locator('.duplicate-btn'));
@@ -364,14 +389,19 @@ test.describe('deleting a task', () => {
     // deleteTask decides synchronously which files to delete, so a wrong deletion has been called by now.
     expect(await deletions()).toEqual([]);
     expect(await readFiles(page)).toHaveLength(2);
+    expect(await queueOf(page)).toEqual([]); // the copy still uses both files: nothing is queued
     const copy = card(page, 'Twin (copy)');
     await expect(copy.locator('.icon')).toHaveAttribute('src', /^blob:/);
     await expect(copy.locator('.attachment-pill')).toHaveAttribute('href', /^blob:/);
 
     await press(page, copy.locator('.delete-btn'));
     await expect(copy).toHaveCount(0);
-    await expect.poll(async () => (await readFiles(page)).length).toBe(0);
-    expect(await deletions()).toHaveLength(2); // the counter does see real deletions
+    expect((await queuedIds(page)).sort()).toEqual([orig.iconId, orig.attachments[0].id].sort());
+    expect(await deletions()).toEqual([]); // queued, not deleted at once
+    expect(await readFiles(page)).toHaveLength(2);
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
+    expect((await deletions()).sort()).toEqual([orig.iconId, orig.attachments[0].id].sort()); // the counter does see real deletions
   });
 });
 
@@ -392,11 +422,15 @@ test.describe('references that point nowhere', () => {
     expect((await storedTasks(page))[0]).toMatchObject({ iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] });
   });
 
-  test('the edit dialog shows no preview card for a missing file', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (R11): a missing record leaves its card as it was built (caption, the file placeholder and, for an attachment,
+  // the cross), so the dialog keeps the height it opened at. It used to show no card for it.
+  test('the edit dialog keeps a preview card, as built, for a missing file', async ({ page }) => {
     await boot(page, {
       tasks: [task('t_gone', 'Dangling', { iconId: 'f_missing1', attachments: [{ id: 'f_missing2', name: 'ghost.txt', type: 'text/plain' }] })],
     });
     await openEdit(page, 'Dangling');
-    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
+    await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText(['Current icon', 'ghost.txt']);
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    expect(await page.locator('#attachmentPreview .preview-card img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')))).toEqual([placeholder, placeholder]);
   });
 });

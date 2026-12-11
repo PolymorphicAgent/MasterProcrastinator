@@ -33,6 +33,14 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   and 1.1 changes none, and Cloudflare's cache is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
   2026-12-12 19:53 UTC.**
 
+### The machine move (roadmap §8, CP-1 step 11)
+
+- **2026-12-08:** the owner plans to move development to a more powerful machine, in a new session, after CP-1, and
+  chose WSL 2 on it ("WSL2 it is!"; `docs/decisions.md`, Standing instructions; the plan is `docs/agents/new-machine.md`).
+- **2026-12-09:** a Windows restart on the old machine stopped the v1.1.3 build (`docs/progress/v1.1.3.md`, Log). The owner
+  said the WSL machine was ready and, asked whether to move now or keep going here until CP-1, answered "Keep going here
+  until CP-1". The move stays right after CP-1's sign-off and the tag `v1.1` (roadmap §8, CP-1 step 11).
+
 ### The SRI pin (roadmap §8)
 
 - **2026-12-05:** approved by the owner, prepared and checked by the parent, sent to the owner, and applied by the

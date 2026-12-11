@@ -3,12 +3,15 @@
 //    array exports as []. Stored data is untouched. Before, `[null]` and `{x:1}` threw in the click handler: no file, no message.
 //  - R10 (FIL-5): the ✕ of an attachment that has no `id` (unmoved inline data, which a tab can hold after adopting another tab's
 //    list) does nothing: such a pill has none, and removeAttachment(task, undefined) changes nothing. Before, the filter
-//    `a.id === undefined` removed every id-less attachment of the task at once. v1.1.3 decides how such an item is edited.
+//    `a.id === undefined` removed every id-less attachment of the task at once. v1.1.3 decided how such an item is edited: it is
+//    read-only until its inline data has moved (B24; inline-readonly.spec.js has the gates), so the edit dialog never opens on it.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import { bytesOfDataURL, exportJson } from './files-support.js';
+import { KNOWN, bytesOfDataURL, exportJson, png, press, waitForApp } from './files-support.js';
+import { seed } from '../../helpers/seed.js';
+import { createdURLs, getCounts, putRawFile, rawFiles, watchFiles } from './files-view-support.js';
 import { bootA, plainOriginPage, raw, seedSealed, storedRaw, tap, task, waitForLoaded, cardOf } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 
@@ -77,16 +80,112 @@ test.describe('an attachment with no id', () => {
     await expect(page.locator('.attachment-pill')).toHaveCount(2);
   });
 
-  test('R10: the edit dialog shows no cross for them either, and a Save of another change keeps both', async ({ page, context }) => {
-    await adoptInline(page, context);
+  // Changes on purpose in v1.1.3 (B24's read-only gate): v1.1.2 opened the dialog on such an item, showed no cross for the id-less
+  // attachments and kept both on a Save of another change. The item is read-only now: the alert says why, no dialog opens, and
+  // nothing is written. The adopted item arrived after the load, so no cause was recorded: "file storage isn't available".
+  test('R10: the edit button of an item that holds inline attachments (adopted from another tab) says why and opens no dialog; nothing is written', async ({ page, context }) => {
+    const text = await adoptInline(page, context);
+    const seen = [];
+    page.on('dialog', async (d) => { seen.push({ type: d.type(), message: d.message() }); await d.accept(); });
     await tap(cardOf(page, 'Two inline').locator('.edit-btn'));
-    await expect(page.locator('#itemDialog')).toBeVisible();
-    await expect(page.locator('#attachPreview .remove-attachment-btn')).toHaveCount(0);
-    await page.fill('#titleInput', 'Renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await expect.poll(() => seen.length).toBe(1);
+    expect(seen[0]).toEqual({ type: 'alert', message: "This task still holds files that couldn't be moved into storage (file storage isn't available), so it can't be changed until a reload moves them. You can still export it, or delete it." });
     await expect(page.locator('#itemDialog')).toBeHidden();
-    await expect.poll(async () => JSON.parse(await storedRaw(page, 'hw.tasks'))[0].title).toBe('Renamed');
-    const [stored] = JSON.parse(await storedRaw(page, 'hw.tasks'));
-    expect(stored.attachments).toEqual(WITH_INLINE()[0].attachments); // unmoved inline data is kept exactly as it is
+    expect(await storedRaw(page, 'hw.tasks')).toBe(text); // unmoved inline data is kept exactly as it is
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// v1.1.3 (item 10): a file record without a Blob is a dangling reference. Two odd records are written raw after seed(), one with no
+// `blob` and one whose `blob` is a string (no version of classic writes either; a restore or a hand edit could). Each is used as an
+// icon (task "Icons") and as an attachment (task "Pills"), and a control attachment with a stored PNG comes after them on the same item.
+test.describe('a file record with no Blob is a dangling reference', () => {
+  const CONTROL = png(6, 6, [200, 30, 30]);
+  const NO_BLOB = { id: 'f_noblob', name: 'noblob.txt', type: 'text/plain' };
+  const STRING_BLOB = { id: 'f_strblob', name: 'strblob.txt', type: 'text/plain', blob: 'not a Blob, a string' };
+  const LIST = [
+    task('t_pills', 'Pills', {
+      iconId: 'f_noblob',
+      attachments: [{ id: 'f_noblob', name: 'noblob.txt', type: 'text/plain' }, { id: 'f_strblob', name: 'strblob.txt', type: 'text/plain' }, { id: 'f_ctl', name: 'control.png', type: 'image/png' }],
+    }),
+    task('t_icons', 'Icons', { iconId: 'f_strblob' }),
+  ];
+
+  async function bootOdd(page) {
+    await seed(page, { local: { ...KNOWN, 'hw.tasks': LIST }, files: [{ id: 'f_ctl', name: 'control.png', type: 'image/png', base64: CONTROL.toString('base64') }] });
+    await putRawFile(page, NO_BLOB);
+    await putRawFile(page, STRING_BLOB);
+    await watchFiles(page);
+    await page.goto(CLASSIC_URL);
+    await waitForApp(page);
+    await expect(page.locator('.todo-item')).toHaveCount(2);
+    const control = page.locator('#todoList .todo-item', { hasText: 'Pills' }).locator('a.attachment-pill').nth(2);
+    await expect(control).toHaveAttribute('href', /^blob:/);
+    // every read of both draws has been delivered: 4 per draw for the first task (icon, three pills), 1 for the second
+    await expect.poll(async () => (await getCounts(page)).delivered).toBeGreaterThanOrEqual(10);
+  }
+
+  test('a pill has no href, the file placeholder and its own name as title; an icon keeps src "" and has no title; only the control makes a URL', async ({ page }) => {
+    await bootOdd(page);
+    const pills = page.locator('#todoList .todo-item', { hasText: 'Pills' }).locator('a.attachment-pill');
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    for (const [i, name] of ['noblob.txt', 'strblob.txt'].entries()) {
+      expect(await pills.nth(i).evaluate((el) => el.hasAttribute('href')), name).toBe(false);
+      await expect(pills.nth(i).locator('img')).toHaveAttribute('src', placeholder);
+      expect(await pills.nth(i).getAttribute('title'), `${name}: not "(unavailable)"`).toBe(name);
+    }
+    await expect(pills.nth(2).locator('img')).toHaveAttribute('src', /^blob:/);
+    for (const title of ['Pills', 'Icons']) {
+      const icon = page.locator('#todoList .todo-item', { hasText: title }).locator('img.icon');
+      expect(await icon.getAttribute('src'), title).toBe('');
+      expect(await icon.getAttribute('title'), `${title}: no title`).toBeNull();
+    }
+    // the control's pill is the only one that made a URL (its href is the thumbnail's too)
+    const created = await createdURLs(page);
+    expect(created.map((c) => c.type)).toEqual(['image/png']);
+    expect(created[0].url).toBe(await pills.nth(2).getAttribute('href'));
+  });
+
+  // Changes on purpose in v1.1.3 (R11): a record with no Blob leaves its preview card as it was built (caption, the file placeholder and, for an
+  // attachment, the cross), so the dialog keeps the height it opened at. It used to show no card for such a record.
+  test('the editor opens with no page error, makes no URL for those records, and previews them as a missing record: a card as built', async ({ page }) => {
+    await bootOdd(page);
+    const before = (await createdURLs(page)).length;
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    const cards = page.locator('#attachmentPreview .preview-card');
+    for (const title of ['Pills', 'Icons']) {
+      await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
+      await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
+      if (title === 'Pills') {
+        await expect(cards.locator('div')).toHaveText(['Current icon', 'noblob.txt', 'strblob.txt', 'control.png']);
+        await expect(cards.nth(3).locator('img')).toHaveAttribute('src', /^blob:/); // the control's own picture
+        await expect(cards.locator('.remove-attachment-btn')).toHaveCount(3);
+      } else {
+        await expect(cards.locator('div')).toHaveText(['Current icon']);
+        await page.waitForTimeout(300); // nothing to wait for: give a wrong picture its chance to show
+      }
+      const sources = await cards.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
+      expect(sources.slice(0, title === 'Pills' ? 3 : 1), title).toEqual(title === 'Pills' ? [placeholder, placeholder, placeholder] : [placeholder]);
+      await press(page, '#cancelItemBtn');
+      await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
+    }
+    const made = (await createdURLs(page)).slice(before);
+    expect(made.map((c) => c.type)).toEqual(['image/png']); // the control's preview, and nothing for the odd records
+  });
+
+  test('Export with both records downloads a file with every task, and storage is unchanged', async ({ page }) => {
+    await bootOdd(page);
+    const tasksBefore = await storedRaw(page, 'hw.tasks');
+    const filesBefore = await rawFiles(page);
+    const { json } = await exportJson(page);
+    expect(json.tasks.map((t) => t.title)).toEqual(['Pills', 'Icons']);
+    expect(json.tasks[0].attachments.map((a) => a.name)).toEqual(['control.png']); // the two dangling ones are left out, as a missing record is
+    expect(bytesOfDataURL(json.tasks[0].attachments[0].dataURL).equals(CONTROL)).toBe(true);
+    for (const t of json.tasks) {
+      expect(t.iconDataURL).toBeUndefined();
+      expect(t.iconOmitted).toBeUndefined(); // file storage is up: no marker
+    }
+    expect(await storedRaw(page, 'hw.tasks')).toBe(tasksBefore);
+    expect(await rawFiles(page)).toEqual(filesBefore);
   });
 });

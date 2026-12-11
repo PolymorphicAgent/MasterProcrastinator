@@ -19,11 +19,38 @@ const NOTICE_UNREADABLE = "Your saved tasks couldn't be read; nothing was change
 const NOTICE_FILES = "File storage isn't available right now, so icons and attachments can't be shown or added. Your tasks are safe. Reload to try again.";
 const NOTICE_SEAL_BROKEN = "Another tab running an older version changed your tasks. Close the site's other tabs, then reload.";
 
+// Items that still hold files that couldn't be moved into storage (B24, v1.1.3, item 7). The notice names the causes this load
+// recorded (state.inlineCauses) and offers the same Export as the header's button. It is present while any item of state.tasks
+// holds inline data once the load has finished, and gone when none does (updateInlineNotice, called by render()).
+function inlineNoticeText() {
+  return "Some tasks still hold files that couldn't be moved into storage, because " + inlineCauseText(state.inlineCauses) +
+    ". They can't be changed until a reload moves them. Export your tasks to keep a copy.";
+}
+
+/** The alert of an action that an item with unmoved inline data refuses (the gate in each commit, and openEditor). */
+function inlineReadOnlyMessage() {
+  return "This task still holds files that couldn't be moved into storage (" + inlineCauseText(state.inlineCauses) +
+    "), so it can't be changed until a reload moves them. You can still export it, or delete it.";
+}
+
+function updateInlineNotice() {
+  if (!state.loaded) return; // the move may still be running: the notice is judged once the load has finished
+  if (state.tasks.some((t) => isObj(t) && holdsInlineData(t))) setNotice('inline', inlineNoticeText(), { label: 'Export', onClick: () => runExport() });
+  else clearNotice('inline');
+}
+
 const noticeEntries = new Map(); // id -> { text, action: { label, onClick } | null }, in the order they were first shown
 
-/** Show (or update) one notice entry: its row is created the first time and updated in place after that. */
+/**
+ * Show (or update) one notice entry: its row is created the first time and updated in place after that. An entry set again to the
+ * text and the button label it already has changes nothing in the row (v1.1.3, R7): the page sets the inline notice on every draw, and
+ * a draw that didn't change its cause must not touch the aria-live region. The entry itself is replaced, so the click handler goes on
+ * reading the newest onClick.
+ */
 function setNotice(id, text, action = null) {
+  const before = noticeEntries.get(id);
   noticeEntries.set(id, { text, action });
+  if (before && before.text === text && (before.action ? before.action.label : null) === (action ? action.label : null) && noticeRow(id)) return;
   renderNotice(id);
 }
 
@@ -164,6 +191,7 @@ async function loadLocal() {
         await moveInlineFiles();
       } catch (err) {
         console.warn('inline files were not moved: file storage is unavailable', err);
+        state.inlineCauses.add('unavailable'); // the open failed or timed out (or the move itself threw): the move was skipped for this load
       }
     }
   } finally {
@@ -174,60 +202,85 @@ async function loadLocal() {
   }
   // A write that another tab made during the load reached no listener (events before `state.loaded` are dropped): compare now
   storeResync();
+  updateInlineNotice(); // the items that still hold inline data after the move (render() keeps it up to date from now on)
+  processDueDeletes(); // due entries of mp.pendingDeletes (item 3); the load doesn't wait for it, and it never rejects
 }
 
 /**
- * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
- * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
- * moved over it (§4.4).
+ * Start a clean-up delete of each of these file records (§4.4, §4.8): records that an attempt wrote and that nothing ever
+ * referenced (a failed or expired put, a refused or cancelled commit, a lost compare-and-swap). Each delete is its own call, started
+ * at once, never aborted and never awaited, so one that fails doesn't stop the others and a commit that is slow to finish doesn't
+ * make them give up. A failure is logged with console.warn.
  */
-const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
-
-/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
-function holdsInlineData(task) {
-  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(a => isObj(a) && a.dataURL));
+function cleanUpFiles(ids) {
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    deleteFileById(id).catch((err) => console.warn('cleanup of ' + id + ' failed', err));
+  }
 }
 
-// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB. Today's semantics: an icon whose put fails
-// stays inline, an attachment whose put fails is dropped (B24 changes that in v1.1.3). The result is one commit through
-// the load-only entry of the store, and only when the move changed something: the patch deletes iconDataURL, iconName and
-// iconType only on an item whose icon put succeeded, and replaces an attachment entry only while it still holds the same
-// dataURL on the freshly read item.
+// Move legacy inlined data (iconDataURL, attachments[].dataURL) into IndexedDB (B24, §4.4: frozen). It runs on every load where an
+// item still holds inline data and the open resolved. Per item, in list order: everything is decoded first (a failure makes the
+// item unmovable for this load, cause "unreadable", and nothing is put for it), the ids are chosen, then the puts run one after
+// another, the icon first and then each inline attachment in its order. A failed put starts clean-up deletes of the item's records
+// and leaves its inline fields byte for byte (the cause comes from fileCauseOf); the first expiry (TimeoutError) ends the move for
+// this load: the item in flight and every item not yet tried count as failed ("unavailable"). One commit, `loadOnly` and
+// `revertOnFail`, patches only the items whose puts all succeeded, with a compare-and-swap per entry on the freshly read item
+// (the patch deletes iconDataURL, iconName and iconType only while the identical iconDataURL is still there, and replaces an
+// attachment entry only while it still holds the same dataURL). A failure of the move goes to console.warn, and the notice tells
+// the user. state.inlineCauses holds the causes this load recorded.
 async function moveInlineFiles() {
-  const jobs = [];
-  const writtenIds = []; // every record this move wrote
+  const causes = state.inlineCauses;
+  const jobs = []; // the items whose puts all succeeded
+  let ended = false; // a put expired: the move ends for this load
   for (const task of state.tasks) {
-    const job = { task, icon: undefined, attachments: [] };
-    if (inlineIconOf(task)) {
-      try {
+    if (!holdsInlineData(task)) continue;
+    if (ended) { causes.add('unavailable'); continue; }
+    const plan = [];
+    try {
+      if (inlineIconOf(task)) {
         const blob = dataURLToBlob(task.iconDataURL);
-        job.icon = await putFileBlob(blob, task.iconName || 'icon', task.iconType || blob.type);
-        writtenIds.push(job.icon);
+        plan.push({ icon: true, blob, name: task.iconName || 'icon', type: task.iconType || blob.type });
+      }
+      for (const a of (Array.isArray(task.attachments) ? task.attachments : [])) {
+        if (!isInlineAttachment(a)) continue;
+        const blob = dataURLToBlob(a.dataURL);
+        plan.push({ icon: false, dataURL: a.dataURL, blob, name: a.name || 'file', type: a.type || blob.type });
+      }
+    } catch (e) {
+      console.warn('inline files could not be read; the item stays as it is', e);
+      causes.add('unreadable');
+      continue;
+    }
+    for (const p of plan) p.id = generateFileId(); // every id is chosen before any put of the item
+    const job = { task, icon: undefined, attachments: [], ids: plan.map((p) => p.id) };
+    let failure = null;
+    for (const p of plan) {
+      try {
+        await putFileBlob(p.blob, p.name, p.type, p.id, FILE_PUT_DEADLINE_MS);
       } catch (e) {
-        console.warn('icon migration failed', e);
+        failure = e;
+        break;
       }
+      if (p.icon) job.icon = p.id;
+      else job.attachments.push({ dataURL: p.dataURL, ref: { id: p.id, name: p.name, type: p.type } });
     }
-    if (Array.isArray(task.attachments)) {
-      for (const a of task.attachments) {
-        if (!isObj(a) || !a.dataURL) continue;
-        try {
-          const blob = dataURLToBlob(a.dataURL);
-          const id = await putFileBlob(blob, a.name || 'file', a.type || blob.type);
-          writtenIds.push(id);
-          job.attachments.push({ dataURL: a.dataURL, ref: { id, name: a.name || 'file', type: a.type || blob.type } });
-        } catch (e) {
-          console.warn('attachment migration failed', e);
-          job.attachments.push({ dataURL: a.dataURL, ref: null });
-        }
-      }
+    if (failure) {
+      console.warn('inline files were not moved for one item; it stays as it is', failure);
+      causes.add(fileCauseOf(failure));
+      cleanUpFiles(job.ids); // the records already written for this item (and the one that failed or expired)
+      if (failure.name === 'TimeoutError') ended = true;
+      continue;
     }
-    if (job.icon !== undefined || job.attachments.length) jobs.push(job);
+    jobs.push(job);
   }
   if (!jobs.length) return;
+  const writtenIds = jobs.flatMap((j) => j.ids);
 
   tasksCommit({
     name: 'inlineMove',
     loadOnly: true,
+    revertOnFail: true, // a failed write changes nothing on screen and shows no alert (the notice tells the user)
     apply(list) {
       let changed = false;
       for (const job of jobs) {
@@ -244,13 +297,16 @@ async function moveInlineFiles() {
           // each entry that still holds the dataURL this move read is replaced by its result, in order (two entries may
           // hold the same bytes); one that holds anything else is another tab's change and stays
           const queue = job.attachments.slice();
-          patch.attachments = cur.attachments.flatMap(a => {
-            if (!isObj(a) || !a.dataURL) return [a];
+          let matched = 0;
+          const next = cur.attachments.flatMap(a => {
+            if (!isInlineAttachment(a)) return [a];
             const k = queue.findIndex(x => x.dataURL === a.dataURL);
             if (k < 0) return [a];
             const [m] = queue.splice(k, 1);
-            return m.ref ? [m.ref] : [];
+            matched++;
+            return [m.ref];
           });
+          if (matched) patch.attachments = next; // nothing matched (another tab moved the item first): the item is not touched
         }
         if (!Object.keys(patch).length) continue;
         list[i] = patchTaskItem(cur, patch, { remove });
@@ -259,22 +315,130 @@ async function moveInlineFiles() {
       return changed ? list : null;
     },
     done(result) {
-      // Records this move wrote that nothing in the stored list references (another tab moved the item first, or the item
-      // is gone). Nothing is deleted when the write failed: the list in memory references them.
-      if (result.status === 'written') releaseFiles(writtenIds, result.list);
-      else if (result.status === 'noop') releaseFiles(writtenIds, readStoredTasks().list || []);
+      if (result.status === 'written') {
+        // the records that the stored list doesn't reference (a lost compare-and-swap: another tab moved the item first, or it is gone)
+        const used = fileRefsOf(result.list);
+        cleanUpFiles(writtenIds.filter((id) => !used.has(id)));
+      } else if (result.status === 'failed') {
+        // the hw.tasks write failed (item 4's revertOnFail): the list read, which still holds the inline data, is adopted and drawn
+        // again, every item the move tried gets the cause "full", and all its records are deleted. A failure without readRaw is
+        // Put back's own write failing: it has drawn its list and shown its alert, and the move only cleans up and records the cause.
+        storeAdoptFailedRead(result);
+        causes.add('full');
+        cleanUpFiles(writtenIds);
+      } else {
+        cleanUpFiles(writtenIds); // noop, refused, error: state.tasks was never changed and nothing references these records
+      }
+      updateInlineNotice();
     },
   });
 }
 
-/** Delete the file records in `ids` that no task of `written` (the list just stored) references. */
-function releaseFiles(ids, written) {
-  const used = fileRefsOf(written);
-  const unused = ids.filter(id => id && !used.has(id));
-  if (!unused.length) return;
-  (async () => {
-    for (const id of unused) await deleteFileById(id);
-  })().catch(err => console.warn('cleanup failed', err));
+// ---------- Deferred deletion: the due entries of mp.pendingDeletes (v1.1.3, roadmap §4.8, item 3) ----------
+
+let dueRun = null; // the run that is going, or null
+
+/**
+ * Delete the files whose entries in mp.pendingDeletes are due, if nothing uses them. Runs at the end of the load and from the 20-minute
+ * tick; the load never waits for it. It returns a promise of its run (a call made while one is going returns that one) and never
+ * rejects: every failure is logged with console.warn. It does nothing before the load has finished, or while the list is unreadable
+ * or file storage is down. The rules (brief item 3):
+ *   - it awaits openDB() (a failure ends the run) and the settle (storeSettled) before its first read, before each entry's check and
+ *     before the final removal; after each await it reads storage synchronously and decides with nothing awaited before it starts the
+ *     delete, so an entry's check and its delete transaction are made in one task;
+ *   - an entry that isn't an object with a file id and a finite notBefore is dropped without a delete;
+ *   - a due entry is done, with no delete, when hw.tasks or mp.protectedFiles references its id, or when the fresh queue holds
+ *     another entry for that id that is still in the future (the latest entry decides: a file goes no sooner than 24 h after its last
+ *     release); otherwise the record is deleted (aborting after 5 s) and a failure stops the run, keeping that entry and the rest;
+ *   - it stops, deleting nothing more, when hw.tasks is unreadable or its seal doesn't match, when this tab is deciding a seal mismatch
+ *     or the Put back question is open, when hw.tasksSealBroken holds a finite number within 24 h of now (either way; R6), or when
+ *     mp.protectedFiles is present and isn't a JSON array;
+ *   - it writes only at the end, once, and only the removal of the entries it processed (matched against a fresh read of the queue;
+ *     entries appended meanwhile stay). With nothing due and nothing to drop it writes nothing.
+ */
+function processDueDeletes() {
+  if (dueRun) return dueRun;
+  if (!state.loaded || state.unreadable || state.filesUnavailable) return Promise.resolve();
+  dueRun = runDueDeletes()
+    .catch((err) => console.warn('deferred deletion failed', err))
+    .finally(() => { dueRun = null; });
+  return dueRun;
+}
+
+/**
+ * Can the processor trust the stored list now? These are its stop rules about hw.tasks and this tab's own state: the list must be
+ * readable, its seal must match (`expectedSeal` is sealOf of its string), and this tab must not be deciding a seal mismatch or
+ * asking the Put back question. An absent or '' list is an empty list with nothing to check; a missing seal is accepted only
+ * when the list is the one this tab holds (a failed write removed the seal: nothing was replaced).
+ *
+ * It also waits 24 h after a broken seal (v1.1.3, R6): a classic 1.0 tab's write leads to the marker hw.tasksSealBroken (a load of a
+ * 1.1 tab writes it and reseals), and within that window another 1.1 tab may still put back a list that references a file which the
+ * 1.0 list dropped. A marker within 24 h of now stops the run, whether it lies behind or ahead (a clock set back); one that isn't a
+ * finite number is ignored.
+ */
+function dueDeletesMayRead(read, expectedSeal) {
+  if (read.kind === 'unreadable') return false;
+  if (storeDeciding || storeQuestionOpen || storeAsked) return false;
+  const marker = storeMarker();
+  if (marker !== null && marker !== '') {
+    const at = Number(marker);
+    if (Number.isFinite(at) && Math.abs(Date.now() - at) < FILE_DELETE_DELAY_MS) return false;
+  }
+  if (read.kind !== 'list') return true;
+  const seal = localStorage.getItem(TASKS_SEAL_KEY);
+  if (seal === expectedSeal) return true;
+  return seal === null && !!storeLastSealed && storeLastSealed.raw === read.raw;
+}
+
+async function runDueDeletes() {
+  await openDB(); // a failure or a timeout ends the run (it is logged by dueRun's catch)
+  await storeSettled();
+  const first = readQueueForRun();
+  if (!first) return;
+  const plan = planDueDeletes(first, Date.now());
+  if (!plan.due.length && !plan.dropped.length) return; // nothing due and nothing to drop: nothing is written
+
+  const done = []; // the entries whose delete succeeded, or that needed none
+  let seen = null; // hw.tasks as last read: { raw, read, seal, refs }; hw.tasks can be 5 MB, so it is parsed again only when its string changed
+  for (const entry of plan.due) {
+    await storeSettled();
+    // from here to the call of deleteFileById nothing is awaited: the checks and the delete's transaction share one task
+    const raw = localStorage.getItem(TASKS_KEY);
+    if (!seen || seen.raw !== raw) {
+      const read = { raw, ...parseStoredList(raw) };
+      seen = { raw, read, seal: sealOf(raw === null ? '' : raw), refs: read.list ? fileRefsOf(read.list) : new Set() };
+    }
+    if (!dueDeletesMayRead(seen.read, seen.seal)) break;
+    const protectedFiles = readProtectedFiles();
+    if (!protectedFiles.ok) break;
+    const queue = readQueueForRun();
+    if (!queue) break; // the queue became unreadable meanwhile: nothing is deleted or removed any more
+    const now = Date.now();
+    if (seen.refs.has(entry.id) || protectedFiles.ids.has(entry.id) || queueHoldsLaterEntry(queue, entry.id, now)) {
+      done.push(entry);
+      continue;
+    }
+    try {
+      await deleteFileById(entry.id, { abortOnDeadline: true });
+    } catch (err) {
+      console.warn('deferred deletion of ' + entry.id + ' failed; it stays queued', err);
+      break;
+    }
+    done.push(entry);
+  }
+
+  if (!done.length && !plan.dropped.length) return;
+  await storeSettled();
+  const result = listKeyCommit(PENDING_DELETES_KEY, (fresh) => removeQueueEntries(fresh, done, plan.dropped), { onUnreadable: 'skip' });
+  if (result.status === 'failed') console.warn(PENDING_DELETES_KEY + " couldn't be written; the processed entries stay queued");
+}
+
+/** mp.pendingDeletes as a list for a run, or null when it is absent, '' or unreadable (then a run writes nothing). */
+function readQueueForRun() {
+  let raw;
+  try { raw = localStorage.getItem(PENDING_DELETES_KEY); } catch (e) { return null; }
+  const read = parseStoredList(raw);
+  return read.kind === 'list' ? read.list : null;
 }
 
 // ---------- Utilities ----------
@@ -315,6 +479,8 @@ async function periodicTasks() {
 
     // Call render periodically so that due dates don't lag behind if the tab is left open overnight
     render();
+
+    processDueDeletes(); // due entries of mp.pendingDeletes (item 3)
 
     // TODO: Check for new version
     //  try {
@@ -366,36 +532,31 @@ function ensurePathLength(inpString, length){
     else return inpString;
 }
 
-function simpleMarkdown(md) {
-  return md
-    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-    .replace(/^\> (.*$)/gim, '<blockquote>$1</blockquote>')
-    .replace(/\*\*(.*?)\*\*/gim, '<b>$1</b>')
-    .replace(/\*(.*?)\*/gim, '<i>$1</i>')
-    .replace(/`([^`]+)`/gim, '<code>$1</code>')
-    .replace(/^\s*[-*] (.*$)/gim, '<ul><li>$1</li></ul>')
-    .replace(/\n$/gim, '<br>')
-    .replace(/\[(.*?)\]\((.*?)\)/gim, '<a href="$2" target="_blank">$1</a>');
+/** The error shown in the About and notes dialogs: a red <p> with the message as text, and "Error" as the title (v1.1.3, item 11). */
+function showReadmeError(content, title, message) {
+  const p = document.createElement('p');
+  p.style.color = 'red';
+  p.textContent = message;
+  content.replaceChildren(p);
+  title.textContent = 'Error';
+  title.style.color = 'red';
 }
 
 async function showReadme() {
   const modal = document.getElementById('readmeModal');
   const content = document.getElementById('readmeContent');
   const title = document.getElementById('readmeDialogTitle');
-  title.innerHTML = 'ℹ️ About';
-  content.innerHTML = 'Loading...';
+  title.textContent = 'ℹ️ About';
+  title.style.color = ''; // a later success shows the title as it is, not red from an earlier error
+  content.textContent = 'Loading...';
 
   try {
     const resp = await fetch('ABOUT.md');
     if (!resp.ok) throw new Error('ABOUT.md not found');
     const text = await resp.text();
-    content.innerHTML = marked.parse(text);
+    content.innerHTML = marked.parse(text); // ABOUT.md is the site's own file
   } catch (err) {
-    content.innerHTML = `<p style="color:red">Error loading About page: ${err.message}</p>`;
-    title.innerHTML = `Error`;
-    title.style = "color:red; "+title.style;
+    showReadmeError(content, title, 'Error loading About page: ' + err.message);
   }
 
   modal.showModal();
@@ -405,26 +566,34 @@ async function showVersionReadme() {
   const modal = document.getElementById('readmeModal');
   const content = document.getElementById('readmeContent');
   const title = document.getElementById('readmeDialogTitle');
-  content.innerHTML = 'Loading...';
+  content.textContent = 'Loading...';
 
   try {
     const path = '/version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md';
     const resp = await fetch(path);
     if (!resp.ok) throw new Error('Version README not found at '+path);
     const text = await resp.text();
-    content.innerHTML = marked.parse(text);
-    title.innerHTML = path;
+    content.innerHTML = marked.parse(text); // the version notes are the site's own files
+    title.textContent = path;
+    title.style.color = '';
   } catch (err) {
-    content.innerHTML = `<p style="color:red">Error loading Version README: ${err.message}</p>`;
-    title.innerHTML = `Error`;
-    title.style = "color:red; "+title.style;
+    showReadmeError(content, title, 'Error loading Version README: ' + err.message);
   }
 
   modal.showModal();
 
 }
 
-function sanitize(str){ return (str || '').toString(); }
+// A task's title as the sort and the filter read it: the string, or '' for anything else (v1.1.3, R10: an object whose toString isn't
+// callable made `.toString()` throw, and no task was drawn on any load). Nothing is written back.
+function sanitize(str){ return typeof str === 'string' ? str : ''; }
+
+/**
+ * What a card and the item dialog show of a text field of a stored task (v1.1.3, R10): the value when it is a non-empty string, else
+ * `fallback`. A hand edit or an odd import can leave any type in a field, and the draw must not stop on it; the stored value is never
+ * changed by being shown (Save patches only what the form changed).
+ */
+function textOr(value, fallback) { return typeof value === 'string' && value ? value : fallback; }
 
 function updateProgress() {
   const done = state.tasks.filter(t => t.completed).length;
@@ -494,61 +663,274 @@ function alertIfFilesUnavailable() {
   return true;
 }
 
-function generateFileId() {
-  return 'f_' + Math.random().toString(36).slice(2, 10);
+/** An error with a name, as the deadline errors have it (DOMException's names, without its constructor). */
+function namedError(name, message) {
+  const e = new Error(message);
+  e.name = name;
+  return e;
 }
 
-async function putFileBlob(blob, name = 'file', type = '') {
+/**
+ * Store a blob under an id the caller chose before the put (v1.1.3, item 1: so an attempt knows every id it may have written, and a
+ * put that times out can still be cleaned up). It rejects without writing when the id isn't a file id. It settles once, on the
+ * first of: the put request's error, the transaction's abort (rejects with tx.error, or an AbortError when that is null), its
+ * complete (resolves with the id), a synchronous throw from transaction() or put() (a QuotaExceededError of a full disk comes
+ * this way in some browsers), or the deadline, which runs from the transaction's creation. On expiry it aborts the transaction
+ * inside try/catch (an InvalidStateError means the write may already be committing), starts a clean-up delete of the id at once
+ * (IndexedDB runs it only after the aborted or committing transaction has finished, so a late commit leaves nothing behind) and
+ * rejects with a TimeoutError. Every settle clears the timer, and a put that completed is never aborted. tx.error is read only in
+ * onabort: while an error event is dispatched the transaction hasn't aborted yet, so it is still null there.
+ */
+async function putFileBlob(blob, name = 'file', type = '', id, deadlineMs = FILE_PUT_DEADLINE_MS) {
+  if (!isFileId(id)) throw new Error('putFileBlob: not a file id');
   const db = await openDB();
-  const id = generateFileId();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readwrite');
-    const store = tx.objectStore('files');
-    store.put({ id, blob, name, type });
-    tx.oncomplete = () => resolve(id);
-    tx.onabort = tx.onerror = () => reject(tx.error || new Error('putFileBlob failed'));
+    let settled = false;
+    let timer = null;
+    let tx = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      tx = db.transaction('files', 'readwrite');
+      tx.oncomplete = () => settle(resolve, id);
+      tx.onabort = () => settle(reject, tx.error || namedError('AbortError', 'The transaction was aborted'));
+      timer = setTimeout(() => {
+        if (settled) return;
+        try { tx.abort(); } catch (e) { /* InvalidStateError: it may be committing; the delete below removes the record either way */ }
+        deleteFileById(id).catch((err) => console.warn('cleanup of a timed-out put failed', err)); // never aborted, never awaited
+        settle(reject, namedError('TimeoutError', 'Storing a file timed out'));
+      }, deadlineMs);
+      const req = tx.objectStore('files').put({ id, blob, name, type });
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
+/** One file record, or null when there is none. Rejects with a TimeoutError after 5 s (nothing is aborted: a read changes nothing). */
 async function getFileRecord(id) {
   if (!id) return null;
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readonly');
-    const store = tx.objectStore('files');
-    const req = store.get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
+    let settled = false;
+    let timer = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      const tx = db.transaction('files', 'readonly');
+      timer = setTimeout(() => settle(reject, namedError('TimeoutError', 'Reading a file timed out')), FILE_READ_DEADLINE_MS);
+      const req = tx.objectStore('files').get(id);
+      req.onsuccess = () => settle(resolve, req.result || null);
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
-async function deleteFileById(id) {
+/** The Blob of a file record, or null when the record has none (or a `blob` that isn't a Blob): that is a dangling reference (v1.1.3). */
+function fileBlobOf(rec) {
+  return rec && rec.blob instanceof Blob ? rec.blob : null;
+}
+
+// ---------- Showing untrusted files (v1.1.3, item 10, B21) ----------
+// A stored file's kind comes from its bytes and its Blob's own type (fileKind, js/untrusted.js), never from the labels the file
+// came with. An <img> is given a blob: URL only for a sniffed safe image that decodes, as a copy typed with the sniffed type; an
+// SVG, or an image/* that isn't backed by its bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
+// A pill's href is a typed copy of the file (a safe type opens in a tab, everything else is application/octet-stream and downloads).
+
+const PLACEHOLDER_ICON = 'img/placeholder.png';
+const RASTER_SIZE = 200; // the longer side of a rasterized icon: twice the dialog's 100 px preview
+const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle must not hold up the others
+
+// id -> { info: Promise<{kind, decodes}> | null, png: Promise<string | null> | null }. One promise per file id from the first request,
+// so concurrent renders share the work. A failure of the bytes (a decode, a raster, a taint, a zero size) is part of the result and
+// stays cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. Ids are
+// never reused. It never holds an object URL (render() revokes them) or the Blob.
+const fileInfoCache = new Map();
+
+/** Decodes and rasters run one at a time. */
+let decodeChain = Promise.resolve();
+function decodeSerially(task) {
+  const run = decodeChain.then(() => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(namedError('TimeoutError', 'Decoding a file timed out')), DECODE_DEADLINE_MS);
+    task().then(resolve, reject).finally(() => clearTimeout(timer));
+  }));
+  decodeChain = run.catch(() => {});
+  return run;
+}
+
+/** Does the browser decode these bytes as an image? (createImageBitmap on the typed copy; the bitmap is closed at once.) */
+function imageDecodes(copy) {
+  return decodeSerially(async () => {
+    try {
+      const bitmap = await createImageBitmap(copy);
+      const ok = bitmap.width > 0 && bitmap.height > 0;
+      bitmap.close();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  });
+}
+
+function cacheEntryFor(id) {
+  let entry = fileInfoCache.get(id);
+  if (!entry) {
+    entry = { info: null, png: null };
+    fileInfoCache.set(id, entry);
+  }
+  return entry;
+}
+
+/** { kind, decodes } of a stored file (kind: see fileKind; decodes: a safe image kind whose bytes decode). */
+function fileInfo(id, blob) {
+  const entry = cacheEntryFor(id);
+  if (entry.info) return entry.info;
+  const p = (async () => {
+    const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
+    const kind = fileKind(blob.type, head);
+    const decodes = isSafeImageKind(kind) ? await imageDecodes(new Blob([blob], { type: kind })) : false;
+    return { kind, decodes };
+  })();
+  entry.info = p;
+  p.catch(() => { if (entry.info === p) entry.info = null; });
+  return p;
+}
+
+/** The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. */
+function fileRaster(id, blob, kind) {
+  const entry = cacheEntryFor(id);
+  if (entry.png) return entry.png;
+  const p = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
+  entry.png = p;
+  p.catch(() => { if (entry.png === p) entry.png = null; });
+  return p;
+}
+
+/** A canvas holding the source scaled to RASTER_SIZE on its longer side (alpha kept, no background), as a PNG data URL; null on failure. */
+function canvasPNG(source, w, h) {
+  try {
+    const scale = RASTER_SIZE / Math.max(w, h);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png'); // a tainted canvas throws a SecurityError
+  } catch (err) {
+    return null;
+  }
+}
+
+/** An off-screen Image (never in the document) loads an object URL of an image/svg+xml copy: this code owns that URL and revokes it on load or error. */
+function rasterizeSVG(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(new Blob([blob], { type: 'image/svg+xml' }));
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const usable = img.naturalWidth > 0 && img.naturalHeight > 0;
+        resolve(canvasPNG(img, usable ? img.naturalWidth : RASTER_SIZE, usable ? img.naturalHeight : RASTER_SIZE));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+/** An image/* file whose bytes aren't a safe image: drawn from the decoded bitmap directly, with no Image and no blob URL. */
+async function rasterizeBitmap(blob) {
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(blob);
+    if (!(bitmap.width > 0 && bitmap.height > 0)) return null;
+    return canvasPNG(bitmap, bitmap.width, bitmap.height);
+  } catch (err) {
+    return null;
+  } finally {
+    if (bitmap) bitmap.close();
+  }
+}
+
+/** An object URL of a copy of the blob with this type, kept in `urls` (the list's or the dialog's set), which revokes it. */
+function typedObjectURL(blob, type, urls) {
+  const url = URL.createObjectURL(new Blob([blob], { type }));
+  urls.add(url);
+  return url;
+}
+
+/**
+ * The `src` of an icon for a stored file: a typed object URL for a safe image that decodes, a PNG for an SVG or an unbacked image/*,
+ * and the placeholder for the rest and for every failure. `isCurrent()` is asked after each await and before anything is created:
+ * when it says no (the list was drawn again, the dialog closed) the answer is null and nothing was made.
+ */
+async function iconSourceFor(id, blob, isCurrent, urls) {
+  const info = await fileInfo(id, blob);
+  if (!isCurrent()) return null;
+  if (isSafeImageKind(info.kind) && info.decodes) return typedObjectURL(blob, info.kind, urls);
+  if (info.kind === 'svg' || info.kind === 'other-image') {
+    const png = await fileRaster(id, blob, info.kind);
+    if (!isCurrent()) return null;
+    return png || PLACEHOLDER_ICON;
+  }
+  return PLACEHOLDER_ICON;
+}
+
+/**
+ * Delete one file record: the only code that does. It settles on the transaction's complete, its abort, or the request's error.
+ * There is no deadline unless `abortOnDeadline` is set (only the deferred-deletion processor does): then after 5 s it aborts inside
+ * try/catch and rejects with a TimeoutError, since a late delete could remove a file that was referenced again meanwhile. Every
+ * clean-up delete (an expired put's id, an attempt's records, Save's own records) leaves it off: it is never aborted, so it still
+ * runs after a commit that is slow to finish.
+ */
+async function deleteFileById(id, { abortOnDeadline = false } = {}) {
   if (!id) return;
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('files', 'readwrite');
-    const store = tx.objectStore('files');
-    store.delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    let settled = false;
+    let timer = null;
+    let tx = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    try {
+      tx = db.transaction('files', 'readwrite');
+      tx.oncomplete = () => settle(resolve);
+      tx.onabort = () => settle(reject, tx.error || namedError('AbortError', 'The transaction was aborted'));
+      if (abortOnDeadline) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          try { tx.abort(); } catch (e) { /* it may already be committing */ }
+          settle(reject, namedError('TimeoutError', 'Deleting a file timed out'));
+        }, FILE_DELETE_DEADLINE_MS);
+      }
+      const req = tx.objectStore('files').delete(id);
+      req.onerror = () => settle(reject, req.error);
+    } catch (err) {
+      settle(reject, err);
+    }
   });
 }
 
-/* Helpers to convert between dataURL and Blob (for import/export) */
-function dataURLToBlob(dataURL) {
-  const parts = dataURL.split(',');
-  const header = parts[0];
-  const data = parts[1];
-  const isBase64 = header.indexOf('base64') !== -1;
-  const mime = (header.match(/:(.*?);/) || [,'application/octet-stream'])[1];
-  let byteString;
-  if (isBase64) byteString = atob(data);
-  else byteString = decodeURIComponent(data);
-  const ia = new Uint8Array(byteString.length);
-  for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
-  return new Blob([ia], { type: mime });
-}
-
+/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js */
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -590,6 +972,8 @@ function setupDragAndDrop(listEl, completedFlag) {
         tasksCommit({
           name: 'drop',
           apply(list, ctx) {
+            const at = findTaskIndex(list, task);
+            if (at >= 0 && holdsInlineData(list[at])) { ctx.inline = true; return null; } // B24 (item 7): read-only until the inline data has moved
             const to = moveTaskInList(list, task, { before: beforeTasks, after: afterTasks });
             if (to < 0) { ctx.missing = true; return null; }
             // a drop between lists also changes `completed`; a reorder alone only gives an id-less task its id
@@ -601,7 +985,10 @@ function setupDragAndDrop(listEl, completedFlag) {
             return list;
           },
           // anything but a write puts the DOM back
-          done(result) { if (result.status !== 'written') render(); },
+          done(result) {
+            if (result.ctx.inline) storeDialog('alert', inlineReadOnlyMessage());
+            if (result.status !== 'written') render();
+          },
         });
       }
     });

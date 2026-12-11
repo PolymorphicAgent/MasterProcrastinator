@@ -22,8 +22,8 @@ import { waitForLoaded } from './ready.js';
 
 guard({
   allow: (info) => [
-    ...(info.title.startsWith('when ABOUT.md cannot be loaded')
-      ? [{ match: 'status of 404', reason: 'the test makes ABOUT.md answer 404 on purpose; the browser logs the failed load' }]
+    ...(info.title.startsWith('when ABOUT.md cannot be loaded') || info.title.startsWith('when the version notes cannot be loaded')
+      ? [{ match: 'status of 404', reason: 'the test makes ABOUT.md or the version notes answer 404 on purpose; the browser logs the failed load' }]
       : []),
   ],
 });
@@ -133,4 +133,83 @@ test('when ABOUT.md cannot be loaded the dialog still opens, with a red error an
   expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
   // the visit was still recorded
   expect((await readLocal(page)).noFirstVisit).toBe('true');
+});
+
+// Changes on purpose in v1.1.3 (item 11): the error is built with the DOM, so a message that holds markup is text. To get one, the
+// page's marked.parse throws an error whose message is markup (a missing file never has one: the messages are constants).
+const MARKUP_MESSAGE = '<img src=x id="injected-by-message"><b id="injected-b">bold</b>';
+
+test('an error message with markup in it shows as text in the About dialog', async ({ page }) => {
+  await boot(page, RETURNING_USER);
+  await waitForLoaded(page);
+  await page.evaluate((message) => {
+    window.__realMarked = window.marked;
+    window.marked = { parse: () => { throw new Error(message); } };
+  }, MARKUP_MESSAGE);
+  await press(page, '#settingsBtn');
+  await press(page, page.locator('#settingsInfo'));
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
+  await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ' + MARKUP_MESSAGE); // the markup is the text
+  expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']); // no element came out of it
+  expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+  expect(await page.locator('#readmeDialogTitle').evaluate((t) => t.style.color)).toBe('red');
+});
+
+test('the title is red after an error and as before after a later successful open, and its display stays flex', async ({ page }) => {
+  await boot(page, RETURNING_USER);
+  await waitForLoaded(page);
+  const title = page.locator('#readmeDialogTitle');
+  const style = () => title.evaluate((t) => ({ color: t.style.color, display: t.style.display, align: t.style.alignItems }));
+  const open = async () => {
+    await press(page, '#settingsBtn');
+    await press(page, page.locator('#settingsInfo'));
+    await expect(dialog(page)).toBeVisible();
+  };
+  const close = async () => {
+    await press(page, '#closeReadmeBtn');
+    await expect(dialog(page)).toBeHidden();
+  };
+  expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' });
+
+  await page.evaluate(() => {
+    window.__realMarked = window.marked;
+    window.marked = { parse: () => { throw new Error('boom'); } };
+  });
+  await open();
+  await expect(title).toHaveText('Error');
+  expect(await style()).toEqual({ color: 'red', display: 'flex', align: 'center' }); // the inline display and align-items are not wiped
+  await close();
+
+  await page.evaluate(() => { window.marked = window.__realMarked; });
+  await open();
+  await expect(title).toHaveText('ℹ️ About');
+  await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+  expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' }); // no longer red
+});
+
+test('when the version notes cannot be loaded the error is the same red text, and a markup message is text too', async ({ page }) => {
+  await boot(page, RETURNING_USER);
+  await waitForLoaded(page);
+  await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
+  await page.evaluate(() => showVersionReadme());
+  await expect(dialog(page)).toBeVisible();
+  await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
+  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at /version-readmes/1.0.md');
+  expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
+  await press(page, '#closeReadmeBtn');
+
+  await page.unroute('**/version-readmes/*.md');
+  await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
+  // a later successful open shows the title as it is, no longer red
+  await page.evaluate(() => showVersionReadme());
+  await expect(page.locator('#readmeDialogTitle')).toHaveText('/version-readmes/1.0.md');
+  await expect(page.locator('#readmeContent h1')).toHaveText('notes');
+  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
+  await press(page, '#closeReadmeBtn');
+  await page.evaluate((message) => { window.marked = { parse: () => { throw new Error(message); } }; }, MARKUP_MESSAGE);
+  await page.evaluate(() => showVersionReadme());
+  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: ' + MARKUP_MESSAGE);
+  expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']);
 });

@@ -4,7 +4,7 @@
 //   - hostile input (v1-hostile-*.json): HTML and SVG as attachments and icons, __proto__ payloads;
 //   - the legacy inline hw.tasks that the load moves into IndexedDB (v1-inline-*.json), small and near the 5 MB quota.
 //
-// The failure of that move (a put that fails) is B24 and belongs to the bugs part; opening an HTML or SVG file from its
+// The failure of that move (a put that fails) is B24 (bugs-b24.spec.js, inline-move.spec.js); opening an HTML or SVG file from its
 // pill is B21 and belongs to the bugs part too. Nothing here opens a hostile file: they are imported, rendered, previewed
 // in the editor and exported, and a canary (window.__pwned, plus the guard's request check) says whether anything ran.
 //
@@ -19,20 +19,9 @@ import {
   addTask, blobTypes, boot, bootInline, bytesOfDataURL, card, dialogs, exportJson, fixture, importPayload, memoryTasks, openEdit, press, storedFiles, storedTasks,
 } from './files-support.js';
 
-// B21 under the CSP: classic draws an HTML file's blob: URL as an <img> (an HTML file used as a task icon, and a pill thumbnail
-// whose record claims image/png over HTML bytes). Chromium then loads the blob as a document, and connect-src 'self' refuses
-// the blob: URL, which it reports as a console error. The image stays broken as before; nothing runs. v1.1.3 stops drawing
-// unsafe files from blob: URLs, and this allowance then goes by §6's rule.
-const HTML_BLOB_IMAGE = {
-  // the browser's own console message, and the guard's report of the securitypolicyviolation event (both are problems)
-  match: /Connecting to 'blob:[^']+' violates the following Content Security Policy directive: "connect-src 'self'"|CSP violation: connect-src blocked blob /,
-  kind: ['console.error', 'csp violation'],
-  reason: 'B21: an HTML file is drawn as an <img> from a blob: URL (task icon, or a pill thumbnail typed image/png)',
-};
+guard(); // v1.1.3 (B21): no unsafe file is drawn from a blob: URL any more, so the hostile tests need no allowance
 
-guard({ allow: (info) => (info.titlePath.includes('hostile input') ? [HTML_BLOB_IMAGE] : []) });
-
-const FILE_ID = /^f_[a-z0-9]{1,8}$/;
+const FILE_ID = /^f_[a-z0-9]{8,}$/;
 const mimeOf = (dataURL) => /^data:([^;,]*)/.exec(dataURL)?.[1];
 const importFile = (page, name) => page.setInputFiles('#importFile', importPayload(name));
 const tuple = (f) => [f.name, f.type, f.base64].join('|');
@@ -40,7 +29,7 @@ const tuple = (f) => [f.name, f.type, f.base64].join('|');
 /**
  * What Import (or the legacy load) makes of one fixture item, with matchers for the new file ids. The unconditional delete of
  * iconDataURL is right for an import, and for the load of every fixture used here, whose icons all move; an unmoved
- * iconDataURL (v1-inline-odd-shapes) is asserted on its own, because v1.1.3 (B24) keeps it.
+ * iconDataURL (v1-inline-odd-shapes) is asserted on its own, because B24 keeps it.
  */
 function expectedItem(t) {
   const out = { ...t };
@@ -167,11 +156,12 @@ test.describe('historical export shapes, imported', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 test.describe('fields classic does not know', () => {
-  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is an f_ id whose record exists.
+  // Changes on purpose in v1.1.3 (§4.12): an import keeps a bare file reference only if it is a file id whose record exists: f_unk_ref has
+  // no record and is dropped, f_unkkept has one (seeded here) and is kept.
   test('import keeps unknown item fields, rebuilds attachments as {id,name,type}, deletes the icon fields and drops attachments with neither dataURL nor id', async ({ page }) => {
     const fx = fixture('v1-export-unknown-fields.json');
     const d = dialogs(page);
-    await boot(page);
+    await boot(page, { files: [{ id: 'f_unkkept', name: 'kept.txt', type: 'text/plain', text: 'kept' }] });
     await importFile(page, 'v1-export-unknown-fields.json');
     await expect(page.locator('.todo-item')).toHaveCount(6);
     expect(d.seen).toEqual([]);
@@ -187,11 +177,11 @@ test.describe('fields classic does not know', () => {
     // The extra top-level key of the file is ignored.
     expect(JSON.stringify(stored)).not.toContain('extraTopLevel');
 
-    // Attachments: inline ones become stored files, an id-only one is kept (with no file behind it), one with neither is dropped,
-    // and a dataURL wins over an id.
+    // Attachments: inline ones become stored files, an id-only one is kept when its record exists (f_unkkept) and dropped when it has none
+    // (f_unk_ref), one with neither is dropped, and a dataURL wins over an id.
     expect(byId.t_unk_atts.attachments).toEqual([
       { id: expect.stringMatching(FILE_ID), name: 'inline.txt', type: 'text/plain' },
-      { id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain' },
+      { id: 'f_unkkept', name: 'kept.txt', type: 'text/plain' },
       { id: expect.stringMatching(FILE_ID), name: 'no-type.png', type: 'image/png' }, // type from the data URL
       { id: expect.stringMatching(FILE_ID), name: 'both.txt', type: 'text/plain' },
     ]);
@@ -200,7 +190,7 @@ test.describe('fields classic does not know', () => {
     // v1.1.2: memory now equals the written list (state.tasks is parsed from what was stored), so it no longer holds the
     // `note` of the id-only attachment that v1.1.0 saw there (the old save rebuilt storage but left memory alone).
     const memory = (await memoryTasks(page)).find((t) => t.id === 't_unk_atts');
-    expect(memory.attachments[1]).toEqual({ id: 'f_unk_ref', name: 'by-id.txt', type: 'text/plain' });
+    expect(memory.attachments[1]).toEqual({ id: 'f_unkkept', name: 'kept.txt', type: 'text/plain' });
     expect(memory.attachments[0]).not.toHaveProperty('extra');
 
     // A missing id is generated (and put last in the object); a missing attachments key becomes [].
@@ -214,24 +204,25 @@ test.describe('fields classic does not know', () => {
     expect(files.find((f) => f.id === plain.id)).toMatchObject({ name: 'plain.txt', type: 'text/plain', text: 'hello world' });
     expect((await blobTypes(page))[plain.id]).toBe('application/octet-stream');
 
-    // Only the inline data became files: inline.txt, no-type.png, both.txt, plain.txt.
-    expect(files.map((f) => f.name).sort()).toEqual(['both.txt', 'inline.txt', 'no-type.png', 'plain.txt']);
+    // Only the inline data became files (inline.txt, no-type.png, both.txt, plain.txt), next to the one seeded record.
+    expect(files.map((f) => f.name).sort()).toEqual(['both.txt', 'inline.txt', 'kept.txt', 'no-type.png', 'plain.txt']);
 
-    // The card of the item with the id-only attachment: the pill is drawn without a link.
+    // The card of the item with the id-only attachment: four pills, each with a link (the dangling reference is gone).
     const pills = card(page, 'Attachment kinds').locator('.attachment-pill');
     await expect(pills).toHaveCount(4);
-    await expect(pills.nth(1)).not.toHaveAttribute('href', /.*/);
+    await expect(pills.nth(1)).toHaveAttribute('href', /^blob:/);
     await expect(pills.nth(0)).toHaveAttribute('href', /^blob:/);
   });
 
-  test('a list entry that is a string becomes an untitled task whose keys are the characters (an odd corner, pinned as it is)', async ({ page }) => {
+  // Changes on purpose in v1.1.3 (item 4): a list entry that isn't an object is skipped (it used to become an untitled task whose keys were
+  // the characters of the string), so the list is empty and hw.tasks is [].
+  test('a list entry that is a string is skipped: the list is empty and hw.tasks is []', async ({ page }) => {
     const d = dialogs(page);
     await boot(page);
     await page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"tasks":["abc"]}') });
-    await expect(page.locator('.todo-item')).toHaveCount(1);
+    await expect.poll(async () => await storedTasks(page)).toEqual([]);
+    await expect(page.locator('.todo-item')).toHaveCount(0);
     expect(d.seen).toEqual([]);
-    await expect(page.locator('.todo-item .title')).toHaveText('(Untitled)');
-    expect((await storedTasks(page))[0]).toEqual({ 0: 'a', 1: 'b', 2: 'c', attachments: [], id: expect.stringMatching(/^t_[a-z0-9]{1,8}$/) });
   });
 });
 
@@ -276,13 +267,18 @@ test.describe('hostile input', () => {
     expect(files.find((f) => f.name === 'looks-like-png.png')).toMatchObject({ type: 'image/png' });
     expect(files.find((f) => f.name === 'looks-like-png.png').text).toContain('<script>');
 
-    // The SVG icon is an <img> with a blob URL (so its script is inert); the HTML "icon" is a broken image.
+    // Changes on purpose in v1.1.3 (B21): the SVG icon is rasterized (a data:image/png URL: no SVG document is ever the icon's source,
+    // so the blob is never opened as one), and the HTML "icon" shows the placeholder. No <img> of the list has a blob: URL: none of
+    // these files is a safe image.
     const svgCard = card(page, 'SVG attachment and SVG icon');
-    await expect(svgCard.locator('.icon')).toHaveAttribute('src', /^blob:/);
-    expect(await svgCard.locator('.icon').evaluate((i) => i.naturalWidth)).toBe(24);
+    await expect(svgCard.locator('.icon')).toHaveAttribute('src', /^data:image\/png/);
+    await expect.poll(() => svgCard.locator('.icon').evaluate((i) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
     const htmlIcon = card(page, 'HTML as the icon').locator('.icon');
-    await expect(htmlIcon).toHaveAttribute('src', /^blob:/);
-    expect(await htmlIcon.evaluate((i) => i.complete && i.naturalWidth === 0)).toBe(true);
+    await expect(htmlIcon).toHaveAttribute('src', 'img/placeholder.png');
+    expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
+    // every pill of these files has the file placeholder, and its href is an octet-stream copy (bugs-b21 checks the type)
+    const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+    for (const img of await page.locator('#todoList .attachment-pill img').all()) expect(await img.getAttribute('src')).toBe(placeholder);
 
     // The color field is not trusted either: the invalid value changes nothing but the strip's own background.
     expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
@@ -299,6 +295,21 @@ test.describe('hostile input', () => {
       await openEdit(page, title);
       await expect(page.locator('#attachmentPreview .preview-card').first()).toBeVisible();
       await page.waitForTimeout(200);
+      // Changes on purpose in v1.1.3 (B21): the dialog's previews hold no blob: image either, and each file shows as the brief says
+      expect(await page.locator('#attachmentPreview img[src^="blob:"]').count(), title).toBe(0);
+      await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount({ 'SVG attachment and SVG icon': 2, 'HTML attachment': 1, 'HTML as the icon': 1, 'Hostile names and types': 4 }[title]); // the previews fill in as they are ready
+      const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
+      const previews = await page.locator('#attachmentPreview .preview-card img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
+      if (title === 'SVG attachment and SVG icon') {
+        expect(previews).toHaveLength(2);
+        expect(previews[0]).toMatch(/^data:image\/png/); // "Current icon": the rasterized SVG
+        await expect.poll(() => page.locator('#attachmentPreview .preview-card img').first().evaluate((i) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+        expect(previews[1]).toBe(placeholder); // the SVG attachment
+      } else if (title === 'HTML as the icon') {
+        expect(previews).toEqual(['img/placeholder.png']);
+      } else {
+        expect(previews.every((src) => src === placeholder), title).toBe(true); // HTML, text and looks-like-png.png: the file placeholder
+      }
       // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever the editor does with the files; here it is the
       // only evidence (the guard fails the test on the violation if a handler was ever attempted), not proof that nothing would run.
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
@@ -348,7 +359,8 @@ test.describe('hostile input', () => {
     expect(stored[0].attachments).toEqual([{ id: expect.stringMatching(FILE_ID), name: 'p.txt', type: 'text/plain' }]); // the attachment's own payload is gone
     expect(stored[1].id).toBe('__proto__');
     expect(stored[2]).toMatchObject({ constructor: { prototype: { polluted: 'item-constructor' } }, prototype: { polluted: 'item-prototype' }, toString: 'not a function', hasOwnProperty: 1 });
-    expect(stored[2].attachments).toEqual([{ id: '__proto__', name: '__proto__', type: 'constructor' }, { id: 'toString', name: 'toString', type: 'x' }]);
+    // Changes on purpose in v1.1.3 (§4.12): bare ids that are not file ids (and have no record) are dropped on import
+    expect(stored[2].attachments).toEqual([]);
 
     // The cards work: duplicate, edit-save and delete (an id of "__proto__" included) don't pollute anything either.
     await press(page, card(page, 'Item with __proto__').locator('.duplicate-btn'));

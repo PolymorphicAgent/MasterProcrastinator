@@ -72,7 +72,7 @@ describe('"Export raw data" (frozen, brief item 6)', () => {
 
   test('the raw strings are exported byte for byte, whatever they hold (quotes, newlines, a lone surrogate)', () => {
     const s = loadStore();
-    const raw = '[{"title":"line\nbreak \\ud83d   \\"q\\""';
+    const raw = '[{"title":"line\nbreak \\ud83d \u2028 \\"q\\""';
     s.sandbox.fakeStore = { 'hw.tasks': raw };
     const text = s.run('buildRawExport((k) => fakeStore[k] ?? null, 0).text');
     assert.equal(JSON.parse(text).keys['hw.tasks'], raw);

@@ -55,6 +55,14 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Removing the stale round-1 worktree | Approved, and removed on 2026-12-05. The owner also deleted the leftover round-2 folder `.claude/worktrees/r2-review`. |
 | A hotfix of B23 and B24 on the live site before CP-1 | Not answered. They stay planned for classic 1.1 (v1.1.2, v1.1.3) at CP-1. |
 
+## Answers during the build
+
+| Item | Answer |
+|---|---|
+| Q1 (v1.1.3): Export while file storage is down | Approved, 2026-12-07: "Add both suggestions to the plan, please". Classic 1.1's Export asks, then writes v2's omitted markers for every stored file it references, and an import of such a file over a list that references files asks first (roadmap §4.13, §7 v1.1.3, D27). |
+| Q2 (v1.1.3): bare links with trailing punctuation | Approved, 2026-12-07, in the same answer as Q1: "Add both suggestions to the plan, please". A bare URL ends before trailing punctuation, which stays as text after the link (roadmap §7 v1.1.3, and v2 the same from v1.2.0). |
+| Q3 (v1.1.3): the question before an import replaces tasks whose files never moved into storage | Kept, 2026-12-08: "Keep it" (roadmap §4.4, D27). |
+
 ## UI direction (round 1 → round 2)
 
 Proposal B (Focus) won round 1, with these changes:
@@ -104,18 +112,37 @@ The roles in roadmap §2.2 follow from these; `docs/agents/README.md` has the wo
 - **Parent's convention:** tell the owner in one line about each bug or improvement found, when it is found (B25 to B30 are the
   precedent), and write it into the roadmap (§10 for a bug) and the next owner message. Never leave one only in a progress file.
 
-### Pausing (2026-12-07 and 2026-12-08)
+### Pausing (2026-12-07 to 2026-12-10)
 
 - 2026-12-07: "Please pause everything in a graceful manner"
 - 2026-12-08: "please non-destructively pause again."
+- 2026-12-09: "please pause gracefully again"
+- 2026-12-10: "please non-destructively pause again", then "please pause non-destructively" and "need to pull the
+  plug in 30s": the run was stopped at once, and its Log line followed at the resume.
 - **Parent's convention (the practice):** nothing is left running; uncommitted work is backed up as a `refs/wip/*` commit and a
-  patch; a Log line records the pause and the next step; never `git stash`, never a destructive reset.
+  patch; a Log line records the pause and the next step; never `git stash`, never a destructive reset. A stopped
+  workflow is resumed from its cache (the same script and arguments), and the parent's planning files outside the
+  branches are backed up as a `refs/wip/*` commit with machine paths replaced by placeholders.
+
+### Parallel versions (2026-12-09)
+
+- "feel free to start work on another version in parallell, if possible"
+- **Parent's convention:** a version whose files overlap one still open is planned beside it (brief, maps, checks),
+  and its branch is cut and built only after the version it follows has merged (roadmap §2.6). v1.1.4 was planned
+  this way during v1.1.3's review and fix loops.
 
 ### Moving development to another machine (2026-12-08)
 
 - "I plan on moving development to a more powerful machine, in a new session, after the first checkpoint. So- please leave the number of workers configurable, and write down that a new chat should test available resources and size workers accordingly. Other implications include ensuring development can continue smoothly from a freshly cloned repo after checkpoint 1."
 - "It's a windows machine with wsl installed. It also has an RTX 3060Ti GPU, which you may leverage if practical. I can create the new chat's environment either in a plain windows folder or in WSL." The parent recommended WSL 2 with the repo inside
   the distro, and the owner answered: "WSL2 it is!"
+- 2026-12-09: the owner said the new machine's WSL was ready for the new session, and the parent asked whether to move
+  before CP-1. The owner chose: "Keep going here until CP-1". Development stays on this machine until CP-1 is signed
+  off; the move then follows `docs/agents/new-machine.md`.
+- 2026-12-11, in v1.1.3's Finalize, after the parent's note that full runs at 8 workers exhaust this machine's memory:
+  "if it's better, we can move to the beefier computer whenever you want; there are 64gb of ram there, plus it's wsl".
+  The parent moves at once after v1.1.3's merge, before CP-1: v1.1.4's branch is cut with its brief commit, no workflow
+  is running, and the move's `state.md` is written on `docs/machine-move`. CP-1 is signed off on the new machine.
 
 The plan that follows from it is `docs/agents/new-machine.md` (setup, worker sizing, the hand-off steps) and roadmap §8, CP-1.
 
@@ -135,9 +162,15 @@ Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.
 
 | Item | Default that applies | Asked | Told |
 |---|---|---|---|
-| Theme-value validation (roadmap §4.7): classic checks theme values on import, once B1 makes theme import reachable | v1.1.4, as the roadmap has it. Do not ask again in a question box. | Yes, by the parent after v1.1.1 (`docs/progress/v1.1.1.md`). No answer. | Yes (the question was the telling) |
+| Theme-value validation (roadmap §4.7): classic checks theme values on import, once B1 makes theme import reachable | Not built until the owner approves it (Standing instructions: improvements are approved first). v1.1.4 leaves theme import as v1.1.2 left it: read-modify-write, the values unchecked; the CSP keeps a hostile value from loading anything, and v2 checks every value on load (§4.7). Do not ask again in a question box. | Yes, by the parent after v1.1.1 (`docs/progress/v1.1.1.md`). No answer. | Yes (the question was the telling) |
 | The B23/B24 hotfix on the live site before CP-1 | Not answered: both stay in classic 1.1 at CP-1 (the row "A hotfix of B23 and B24" in "Hand-off answers", above). | Yes, in the 2026-12-05 hand-off. No answer. | Yes |
 | Folio's location for v1.9.1 (where its feedback service lives after its refactor, and whether agents may branch in the Folio repo) | Ask at CP-3b (roadmap §8). Nothing to do before. | Not yet | n/a |
 | The e2e worker count | **Answered 2026-12-08:** configurable, sized per machine (`MP_WORKERS`, from v1.1.5; roadmap §6 Load). | Answered | Yes |
 | B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and the brief, on v1.1.3's branch until it merges). | n/a | Yes, 2026-12-08 |
 | A tracked `.claude/settings.json` (allow and deny rules for subagents) | No file. Only if the owner asks. | Not yet | n/a |
+| v1.1.3's review findings (20, and the queue area's 3) | All in v1.1.3's fix list, fixed in its fix loops (`docs/progress/v1.1.3.findings.md`). | n/a | Yes, 2026-12-09 |
+| B31, B32 and D28 (the particle cap of 1,000,000), from v1.1.4's planning | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" Planned in v1.1.4. | n/a | Yes, 2026-12-09 |
+| B33 and B34, found in v1.1.3's fix loops (the 24 h hold misses Keep; three actions throw on fields of the wrong type) | Planned in v1.1.4, items 19 and 20 of its brief, with D29 (roadmap §10 with v1.1.4's first commit). | n/a | Yes: the problems 2026-12-10, the plan 2026-12-11 |
+| B35, found in v1.1.3's Finalize (one stored file that can't be read makes Export leave every file out) | Planned in v1.1.4, item 21 of its brief (roadmap §4.13, §7 and §10 with its first commit). | n/a | Yes, 2026-12-11 |
+| B36, found by the parent's audit of B21's blob work in v1.1.3's Finalize (a decode that passes its deadline goes on, and a later draw starts another of the same file) | Planned in v1.1.4, item 22 of its brief (roadmap §7 and §10 with its first commit). | n/a | Yes, 2026-12-11 |
+| Three optional improvements from the same audit: one object URL per stored file across draws, kept while a card shows it (no fetch and decode of every shown image again on each change); no separate decode check before an image is shown, its own `<img>` error showing the placeholder instead (B21's rule changes; a lower memory peak with large photos); an export built from parts (a lower memory peak) | Not built until the owner approves (Standing instructions). If approved, the parent plans it into v1.1.4 while its build hasn't finished, or else into the next classic version. | Yes, 2026-12-11 (the parent's message at v1.1.3's merge) | Yes |

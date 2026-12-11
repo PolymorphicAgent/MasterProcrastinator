@@ -46,7 +46,7 @@ export function fakeStorage(initial = {}) {
   return { map, log, api, failSetItem: (predicate) => { failing = predicate; } };
 }
 
-export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [], putBackAnswers = null } = {}) {
+export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [], putBackAnswers = null, globals = {} } = {}) {
   const storage = fakeStorage(local);
   const timers = [];
   let now = 0;
@@ -55,6 +55,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
   const prompts = [];
   const questions = [];
   const events = [];
+  const warns = [];
   const sandbox = {
     localStorage: storage.api,
     blocked: false,
@@ -78,7 +79,11 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
       timers.push({ fn, at: now + ms });
       return timers.length;
     },
-    console,
+    // what the page's own console gives store.js: warnings are recorded (`s.warns`), the rest is dropped
+    console: { log() {}, info() {}, error() {}, warn: (...args) => warns.push(args) },
+    // the browser APIs that file ids and data URLs need (v1.1.3); `globals` replaces any of them (a fake crypto, say)
+    crypto: globalThis.crypto, atob: globalThis.atob, Blob: globalThis.Blob, Uint8Array: globalThis.Uint8Array, TextEncoder: globalThis.TextEncoder,
+    ...globals,
   };
   const ctx = vm.createContext(sandbox);
   const init = { tasks: [], sort: 'manual', loaded: true, unreadable: false, ...state };
@@ -105,6 +110,8 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
     prompts,
     questions,
     events,
+    /** What store.js passed to console.warn, one array of arguments per call. */
+    warns,
     /** Evaluate code in the context (top-level const and let of store.js are visible). */
     run: (code) => vm.runInContext(code, ctx),
     /** A value out of the context as plain data of this realm. */

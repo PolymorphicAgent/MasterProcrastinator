@@ -14,12 +14,12 @@
         "due": "",
         "description": "x",
         "color": "#6d28d9",
-        "iconId": "f_known_ico",
+        "iconId": "f_knownico",
         "iconName": "kept-icon-name.png",
         "iconType": "image/png",
         "attachments": [
           {
-            "id": "f_known_att",
+            "id": "f_knownatt",
             "name": "a.txt",
             "type": "text/plain",
             "size": 5,
@@ -60,7 +60,7 @@
         "iconId": null,
         "attachments": [
           {
-            "id": "f_known_att",
+            "id": "f_knownatt",
             "name": "a.txt"
           }
         ],
@@ -72,13 +72,13 @@
   },
   "files": [
     {
-      "id": "f_known_ico",
+      "id": "f_knownico",
       "name": "dot.png",
       "type": "image/png",
       "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     },
     {
-      "id": "f_known_att",
+      "id": "f_knownatt",
       "name": "a.txt",
       "type": "text/plain",
       "text": "hello"

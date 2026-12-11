@@ -20,6 +20,7 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
+import { queuedIds } from './queue-support.js';
 import { bootA, cardOf, openClassic, seedSealed, storedRaw, storedTasks, storedTitles, tap, task, waitForLoaded } from './store-support.js';
 
 guard(); // both pages are in the test's context
@@ -80,8 +81,8 @@ for (const delay of [0, 300]) {
     });
 
     test(`the card's cross: the other tab's task survives and the attachment is removed`, async ({ page, context }) => {
-      const list = [task('t_st_a', 'Has a file', { attachments: [{ id: 'f_st_x', name: 'x.txt', type: 'text/plain' }] }), task('t_st_b', 'Other')];
-      await seedSealed(page, list, { files: [{ id: 'f_st_x', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
+      const list = [task('t_st_a', 'Has a file', { attachments: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain' }] }), task('t_st_b', 'Other')];
+      await seedSealed(page, list, { files: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
       await page.goto(CLASSIC_URL);
       await waitForLoaded(page);
       const b = await openClassic(context);
@@ -90,13 +91,15 @@ for (const delay of [0, 300]) {
       // the other tab's task is there from the start; the removal is the flow's own change
       await expect.poll(async () => (await storedTasks(page)).map((t) => [t.title, t.attachments.length])).toEqual([['Has a file', 0], ['Other', 0], [LATER, 0]]);
       expect(seen.map((d) => d.message)).toEqual(['Remove this attachment?']);
-      await expect.poll(async () => (await readFiles(page)).map((f) => f.id)).toEqual([]); // nothing references the file now
+      // Changes on purpose in v1.1.3 (B8): nothing references the file now, so it is queued for deletion a day later (not deleted at once)
+      expect(await queuedIds(page)).toEqual(['f_stx']);
+      expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_stx']);
       await sealMatches(page);
     });
 
     test(`the dialog's cross: the other tab's task survives, the attachment is removed, the typed title stays`, async ({ page, context }) => {
-      const list = [task('t_st_a', 'Has a file', { attachments: [{ id: 'f_st_x', name: 'x.txt', type: 'text/plain' }] }), task('t_st_b', 'Other')];
-      await seedSealed(page, list, { files: [{ id: 'f_st_x', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
+      const list = [task('t_st_a', 'Has a file', { attachments: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain' }] }), task('t_st_b', 'Other')];
+      await seedSealed(page, list, { files: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
       await page.goto(CLASSIC_URL);
       await waitForLoaded(page);
       const b = await openClassic(context);

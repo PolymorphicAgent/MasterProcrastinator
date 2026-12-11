@@ -21,6 +21,10 @@
 // It also holds the pure cores that the page code and the unit tests share: buildRawExport (item 6) and the custom-theme
 // read-modify-write (item 7).
 //
+// v1.1.3 adds the file side of the same discipline (the section "Files: ids, causes and the deferred-deletion queue"): file ids
+// (isFileId, generateFileId), dataURLToBlob, the cause classifier, listKeyCommit (the read-modify-write of a list key, used for
+// mp.pendingDeletes), the queue's pure parts (what is due, what to drop, the later-entry rule, the removal) and storeSettled.
+//
 // This file touches no DOM at top level, and everything the page must provide (confirm, alert and prompt, the render, the
 // busy class, the notices, the Put back question, "is the dialog or a drag holding adoption back") goes through storeUI, which the page replaces
 // and the unit tests stub; the defaults of the three dialogs call the browser's. Nothing in js/ calls confirm, alert or
@@ -37,6 +41,17 @@ const SEAL_REREAD_MS = 250;
 // After a dialog has closed, no commit reads storage for this long (the settle). The same as the re-read delay: a write that
 // another tab made while the dialog was open reached the page about 15 ms after it in WebKit, and 200 ms kept it every time.
 const SETTLE_MS = 250;
+
+// The deferred-deletion queue and the key v2 protects (roadmap §4.8, frozen). Classic only reads mp.protectedFiles.
+const PENDING_DELETES_KEY = 'mp.pendingDeletes';
+const PROTECTED_FILES_KEY = 'mp.protectedFiles';
+const FILE_DELETE_DELAY_MS = 24 * 60 * 60 * 1000;
+// The deadline of a file put (the move's: Save and import add 1 s for each started 10 MB, filePutDeadlineMs), and of a file read
+// or a due delete.
+const FILE_PUT_DEADLINE_MS = 5000;
+const FILE_PUT_STEP_BYTES = 10 * 1024 * 1024;
+const FILE_READ_DEADLINE_MS = 5000;
+const FILE_DELETE_DEADLINE_MS = 5000;
 
 const STORE_PUT_BACK_QUESTION = 'Another tab running an older version just replaced your tasks. Put back the tasks shown here?';
 
@@ -311,6 +326,23 @@ function storeSettleLeft() {
   return Math.max(0, SETTLE_MS - (performance.now() - storeDialogClosedAt));
 }
 
+/**
+ * A promise that resolves when storeSettleLeft() is 0: at once when no dialog closed within SETTLE_MS, and otherwise by a timer.
+ * When the timer fires it asks again and waits again while a dialog that closed meanwhile still holds the settle (a timer that is
+ * due during a dialog fires in the task right after the dialog closed, which is exactly the stale read the settle forbids). The
+ * deferred-deletion processor awaits it before it reads storage (item 3).
+ */
+function storeSettled() {
+  return new Promise((resolve) => {
+    const check = () => {
+      const left = storeSettleLeft();
+      if (left <= 0) resolve();
+      else setTimeout(check, Math.ceil(left));
+    };
+    check();
+  });
+}
+
 // ---------- The commit ----------
 
 // The exact hw.tasks string this tab last read with a matching seal, or last wrote itself: { raw } or null.
@@ -350,6 +382,20 @@ function storeAdoptList(raw, list) {
   return true;
 }
 
+/**
+ * Draw the page (`storeUI.render`) so that a draw error never skips what follows it: a commit's `done`, the drain of the queue, the
+ * busy state, the notices, the end of a seal decision. Like storeApply with `apply`, it catches the error and throws it again from a
+ * timer: a bug is still a page error (the console guard fails on it), and the storage layer goes on (v1.1.3, R1). Every draw in
+ * this file goes through it.
+ */
+function storeDraw() {
+  try {
+    storeUI.render();
+  } catch (error) {
+    setTimeout(() => { throw error; }, 0);
+  }
+}
+
 /** Draw an adopted list, unless a drag is in progress: then dragend draws it once (storeFlush). */
 function storeDrawAdopted() {
   if (storeUI.dragging()) {
@@ -357,12 +403,25 @@ function storeDrawAdopted() {
     return;
   }
   storeRenderDeferred = false;
-  storeUI.render();
+  storeDraw();
 }
 
 /** Adopt a read that matches (or is accepted): the list is the stored one, an absent or empty key is []. */
 function storeAdopt(read) {
   return storeAdoptList(read.kind === 'list' ? read.raw : '[]', read.list);
+}
+
+/**
+ * A `revertOnFail` commit's 'failed' result with `readRaw`: adopt the string it read as storeAdopt adopts a read (the stored list
+ * is what it was, and the list on screen is drawn from it). storeLastSealed is { raw: readRaw } when that read was a list and
+ * { raw: '[]' } when hw.tasks was absent or ''; state.tasks comes from a fresh parse, since `apply` may have changed the parsed
+ * list in place. Returns false when the result isn't one of these (a failure with no readRaw, Put back's own).
+ */
+function storeAdoptFailedRead(result) {
+  if (!result || result.status !== 'failed' || result.readRaw === undefined) return false;
+  const raw = result.readWasList ? result.readRaw : '[]';
+  storeAdoptList(raw, parseStoredList(raw).list || []);
+  return true;
 }
 
 function storeEnterUnreadable() {
@@ -381,8 +440,20 @@ function storeGate(spec) {
   return null;
 }
 
+/**
+ * Hand the result to the spec's `done`, which must never throw out of here: a throw inside storePutBackAnswer's loop would skip
+ * storeFinishDecision() and leave every later commit queued until a reload, and one inside the queue's drain would stop the drain.
+ * Like storeApply with `apply`, it catches the throw and throws it again from a timer: a bug is still a page error (the console
+ * guard fails on it), and the queue and the decision go on (v1.1.3, item 4).
+ */
 function storeFinish(spec, result) {
-  if (spec.done) spec.done(result);
+  if (spec.done) {
+    try {
+      spec.done(result);
+    } catch (error) {
+      setTimeout(() => { throw error; }, 0);
+    }
+  }
   return result;
 }
 
@@ -444,9 +515,18 @@ function storeApply(spec, read) {
   const newRaw = JSON.stringify(out);
   if (read.kind === 'list' && newRaw === read.raw) return storeFinish(spec, { status: 'noop', ctx });
   if (!storeWriteTasks(newRaw)) {
+    if (spec.revertOnFail) {
+      // v1.1.3, item 4 (the import and the load's inline move): nothing changes on screen, state.tasks isn't set, nothing is drawn
+      // and the storage-full alert isn't shown here. The read, `apply` and the write ran in one synchronous step, so after the failed
+      // write storage holds exactly the string that was read (its seal is the old one, or none when putting it back failed: the
+      // "missing" rule accepts that since storeLastSealed will equal the string). The result carries that string and whether it was
+      // a list, and the spec's `done` adopts it (storeAdoptFailedRead). storeLastSealed is not the target: when another tab's
+      // sealed write hasn't been handled yet it is older than what storage holds.
+      return storeFinish(spec, { status: 'failed', ctx, readRaw: read.raw, readWasList: read.kind === 'list' });
+    }
     // The change stays on screen and in memory (Export includes it); the next mutation re-reads storage (item 10).
     state.tasks = taskEntries(JSON.parse(newRaw));
-    storeUI.render();
+    storeDraw();
     storeUI.onWriteFailed(spec);
     return storeFinish(spec, { status: 'failed', ctx });
   }
@@ -455,7 +535,7 @@ function storeApply(spec, read) {
   storeDeferred = false;
   storeRenderDeferred = false;
   state.tasks = taskEntries(written);
-  storeUI.render();
+  storeDraw();
   return storeFinish(spec, { status: 'written', ctx, list: written });
 }
 
@@ -589,7 +669,7 @@ function storeRespond(read) {
   state.tasks = taskEntries(parseStoredList(storeLastSealed.raw).list || []);
   storeDeferred = false;
   storeRenderDeferred = false;
-  storeUI.render();
+  storeDraw();
   // 2. the question stays open until a button is clicked (or another 1.1 tab resolves it); nothing is written meanwhile
   storeQuestionOpen = true;
   storeUI.putBackOpen(STORE_PUT_BACK_QUESTION);
@@ -619,15 +699,20 @@ function storePutBackAnswer(putBack) {
       if (!storeWriteTasks(storeLastSealed.raw)) {
         storeUI.onWriteFailed({ name: 'putBack' });
         const dropped = storeQueue.splice(0);
-        for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {} });
+        // `dropped`: this commit never ran and wrote nothing, and Put back has shown the storage-full alert (R3). A done that took
+        // this for its own failed write would keep records that nothing references.
+        for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {}, dropped: true });
+      } else if (now.kind === 'list') {
+        // The stored list is the one on screen now, and its seal matches. The list it overwrote (the fresh read) stopped using its
+        // files unless the list put back still references them: they are queued, never deleted here (§4.8, B8).
+        queueFreedFiles(fileRefsOf(now.list), parseStoredList(storeLastSealed.raw).list || []);
       }
-      // else: the stored list is the one on screen now, and its seal matches
     } else {
       // Keep: what is stored stays; only its seal is written, when it doesn't match, and the list is adopted
       if (now.kind === 'list' && sealStatus(now) !== 'ok') storeWriteSealOnly(now.raw);
       storeLastSealed = { raw: now.kind === 'list' ? now.raw : '[]' };
       state.tasks = taskEntries(now.list);
-      storeUI.render();
+      storeDraw();
     }
     storeUI.onSealBroken();
   }
@@ -658,7 +743,7 @@ function storeFlush() {
     storeSync();
   } else if (storeRenderDeferred) {
     storeRenderDeferred = false;
-    storeUI.render();
+    storeDraw();
   }
 }
 
@@ -775,7 +860,279 @@ function storeLoadDecide() {
     }
     storeLastSealed = { raw: read.raw };
   }
-  storeUI.render();
+  storeDraw();
+}
+
+// ---------- Files: ids, causes and the deferred-deletion queue (v1.1.3, brief items 1, 2 and 3) ----------
+
+/**
+ * A file id: `f_` and one or more of [a-z0-9] (frozen, roadmap §4.8). Ids of any other shape (a backup's `b_pre2_...`, `f_UPPER`,
+ * `__proto__`) are not file ids: the queue never holds them, nothing deletes them, and an import never keeps them.
+ */
+function isFileId(v) {
+  return typeof v === 'string' && /^f_[a-z0-9]+$/.test(v);
+}
+
+/** A new file id: `f_` and 12 characters of [a-z0-9] from crypto.getRandomValues (no modulo bias), so every id is a file id. */
+function generateFileId() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  while (out.length < 12) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length && out.length < 12; i++) {
+      if (bytes[i] < 252) out += alphabet[bytes[i] % 36]; // 252 = 7 * 36: the rest would favour the first characters
+    }
+  }
+  return 'f_' + out;
+}
+
+/**
+ * Decode a data URL into a Blob (moved here from utils.js so the unit tests reach it). Everything after the FIRST comma is the data
+ * (today's code kept only the text up to a second comma: a percent-encoded URL with a comma lost its tail). Base64 is decoded with
+ * atob. Anything else is percent-decoded byte by byte: each %XX is that byte and any other character becomes its UTF-8 bytes; an
+ * invalid escape throws. The MIME rule is unchanged (header.match(/:(.*?);/), else application/octet-stream). A URL with no comma,
+ * or any decode failure, throws: the move leaves such an item inline and the import fails, so nothing is stored from bytes that
+ * were never read.
+ */
+function dataURLToBlob(dataURL) {
+  const comma = dataURL.indexOf(',');
+  if (comma < 0) throw new Error('Invalid data URL: no comma');
+  const header = dataURL.slice(0, comma);
+  const data = dataURL.slice(comma + 1);
+  const isBase64 = header.indexOf('base64') !== -1;
+  const mime = (header.match(/:(.*?);/) || [,'application/octet-stream'])[1];
+  let bytes;
+  if (isBase64) {
+    const byteString = atob(data);
+    bytes = new Uint8Array(byteString.length);
+    for (let i = 0; i < byteString.length; i++) bytes[i] = byteString.charCodeAt(i);
+  } else {
+    const out = [];
+    const encoder = new TextEncoder();
+    for (let i = 0; i < data.length;) {
+      if (data[i] === '%') {
+        const hex = data.slice(i + 1, i + 3);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new Error('Invalid percent escape in a data URL');
+        out.push(parseInt(hex, 16));
+        i += 3;
+      } else {
+        const cp = data.codePointAt(i);
+        for (const b of encoder.encode(String.fromCodePoint(cp))) out.push(b);
+        i += cp > 0xffff ? 2 : 1;
+      }
+    }
+    bytes = Uint8Array.from(out);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+/** The deadline of a put by Save or an import: 5 s, and 1 s more for each started 10 MB of the blob. The move uses 5 s flat. */
+function filePutDeadlineMs(size) {
+  const n = Number(size);
+  return FILE_PUT_DEADLINE_MS + 1000 * (n > 0 ? Math.ceil(n / FILE_PUT_STEP_BYTES) : 0);
+}
+
+/**
+ * Why a file action failed, for the notice and the alert: 'full' for an error named QuotaExceededError (the browser's storage is
+ * full), 'unavailable' for anything else (a TimeoutError, an AbortError, an open that failed).
+ */
+function fileCauseOf(error) {
+  return error && error.name === 'QuotaExceededError' ? 'full' : 'unavailable';
+}
+
+/**
+ * Read-modify-write of a key that holds a JSON array (mp.pendingDeletes). It reads the key, parses it, calls `apply(list, ctx)`
+ * on the parsed list (which patches it or returns a new array; nothing or a falsy value means no change) and writes the result
+ * with one setItem inside try/catch. The key is never written when the result equals what was read, and never created for an
+ * empty result. An unreadable value (present, not '', not an array) follows `onUnreadable`: 'replace' counts it as [] (so the write
+ * replaces it with an array of only the caller's entries; ctx.replaced says so), 'skip' writes nothing and returns 'noop'.
+ * @returns {{status: 'written'|'noop'|'failed', ctx: object, list?: any[]}}
+ */
+function listKeyCommit(key, apply, { onUnreadable = 'replace' } = {}) {
+  const ctx = {};
+  let raw;
+  try {
+    raw = localStorage.getItem(key);
+  } catch (e) {
+    return { status: 'failed', ctx };
+  }
+  const read = parseStoredList(raw);
+  let list = read.list;
+  if (read.kind === 'unreadable') {
+    if (onUnreadable === 'skip') return { status: 'noop', ctx };
+    ctx.replaced = true;
+    list = [];
+  }
+  const out = apply(list, ctx);
+  if (!out) return { status: 'noop', ctx };
+  if (!out.length && read.kind !== 'list') return { status: 'noop', ctx }; // never creates the key for an empty result
+  const newRaw = JSON.stringify(out);
+  if (newRaw === raw) return { status: 'noop', ctx };
+  try {
+    localStorage.setItem(key, newRaw);
+  } catch (e) {
+    return { status: 'failed', ctx };
+  }
+  return { status: 'written', ctx, list: out };
+}
+
+/** The queue entries for some freed ids, each with a deadline 24 h after `now` (frozen format: [{id, notBefore}]). */
+function newQueueEntries(ids, now) {
+  return ids.map((id) => ({ id, notBefore: now + FILE_DELETE_DELAY_MS }));
+}
+
+/**
+ * Queue freed files for deletion: one entry per distinct file id, appended to mp.pendingDeletes whatever the queue already holds
+ * (an existing entry is never changed or removed: the processor lets the latest one decide). A malformed queue is replaced by
+ * an array of the new entries (logged); a failed write is logged and nothing else happens, so no action is ever refused or
+ * undone because of it (the orphan is accepted, §4.4). Never throws, never alerts.
+ */
+function queueFileDeletes(ids, now = Date.now()) {
+  const unique = [...new Set(ids)].filter(isFileId);
+  if (!unique.length) return { status: 'noop', ctx: {} };
+  try {
+    const result = listKeyCommit(PENDING_DELETES_KEY, (list) => list.concat(newQueueEntries(unique, now)), { onUnreadable: 'replace' });
+    if (result.ctx.replaced) console.warn(PENDING_DELETES_KEY + ' was unreadable and has been replaced');
+    if (result.status === 'failed') console.warn(PENDING_DELETES_KEY + " couldn't be written; these files stay as orphans:", unique);
+    return result;
+  } catch (e) {
+    console.warn('queueing files for deletion failed; they stay as orphans', e);
+    return { status: 'failed', ctx: {} };
+  }
+}
+
+/** The file ids among `candidates` that no item of the stored `list` references any more (and that are file ids). */
+function filesFreed(candidates, list) {
+  const used = fileRefsOf(list);
+  return [...candidates].filter((id) => isFileId(id) && !used.has(id));
+}
+
+/** Queue the candidates that the written list no longer references (an action's `done`, for 'written' only). */
+function queueFreedFiles(candidates, writtenList) {
+  return queueFileDeletes(filesFreed(candidates, writtenList));
+}
+
+/** A queue entry that the processor can act on: an object with a file id and a finite numeric notBefore. */
+function isQueueEntry(e) {
+  return isObj(e) && isFileId(e.id) && typeof e.notBefore === 'number' && Number.isFinite(e.notBefore);
+}
+
+/**
+ * What a run of the processor has to do with a parsed queue at time `now`: `due` are the well-formed entries with
+ * notBefore <= now, in queue order, as {id, notBefore}; `dropped` is the JSON text of each entry that isn't well-formed (it is
+ * dropped without a delete: a stray `b_...` id can never delete a backup, §4.8). Entries that are not due yet are in neither.
+ */
+function planDueDeletes(list, now) {
+  const due = [];
+  const dropped = [];
+  for (const e of list) {
+    if (!isQueueEntry(e)) dropped.push(String(JSON.stringify(e)));
+    else if (e.notBefore <= now) due.push({ id: e.id, notBefore: e.notBefore });
+  }
+  return { due, dropped };
+}
+
+/**
+ * The later-entry rule (§4.8, frozen, both apps): does the queue hold an entry for `id` that is still in the future at `now`,
+ * wherever it sits in the queue? Then a due entry of that id deletes nothing, so a file goes no sooner than 24 h after its last
+ * release.
+ */
+function queueHoldsLaterEntry(list, id, now) {
+  return list.some((e) => isQueueEntry(e) && e.id === id && e.notBefore > now);
+}
+
+/**
+ * The fresh queue without the entries a run has processed: each `done` entry ({id, notBefore}) removes the first entry that has
+ * both, each `dropped` text the first entry whose JSON text it is, one occurrence per processed entry, so entries appended
+ * meanwhile (even for the same id) stay. Returns a new array.
+ */
+function removeQueueEntries(list, done, dropped) {
+  const out = list.slice();
+  for (const d of done) {
+    const i = out.findIndex((e) => isQueueEntry(e) && e.id === d.id && e.notBefore === d.notBefore);
+    if (i >= 0) out.splice(i, 1);
+  }
+  for (const text of dropped) {
+    const i = out.findIndex((e) => String(JSON.stringify(e)) === text);
+    if (i >= 0) out.splice(i, 1);
+  }
+  return out;
+}
+
+/** mp.protectedFiles as stored: { ok, ids }. Not ok when it is present and isn't a JSON array ('' counts as unreadable here). */
+function readProtectedFiles() {
+  let raw;
+  try { raw = localStorage.getItem(PROTECTED_FILES_KEY); } catch (e) { return { ok: false, ids: new Set() }; }
+  if (raw === null) return { ok: true, ids: new Set() };
+  if (raw === '') return { ok: false, ids: new Set() };
+  const read = parseStoredList(raw);
+  if (read.kind !== 'list') return { ok: false, ids: new Set() };
+  return { ok: true, ids: new Set(read.list.filter((x) => typeof x === 'string')) };
+}
+
+// ---------- Import and the read-only inline items (v1.1.3, brief items 4, 7 and 8) ----------
+
+/**
+ * An item's inline icon: its iconDataURL, unless the item has an iconId (v1.1.2, R8). An item whose iconId is set holds no inline
+ * icon, whatever iconDataURL it still has: the user chose that icon (or an earlier move stored it), and the leftover is never
+ * moved over it (§4.4). (Moved here from utils.js: the import's question and the unit tests use it.)
+ */
+const inlineIconOf = (task) => (task.iconId ? '' : task.iconDataURL || '');
+
+/**
+ * An attachment entry that is inline data: a dataURL and no id (§4.4, the rule Export and the brief use too). An entry with an id
+ * is a stored reference, whatever else it carries: it is never moved, and it never makes its item read-only (v1.1.3, R4).
+ */
+const isInlineAttachment = (a) => isObj(a) && !!a.dataURL && !a.id;
+
+/** An item that still holds inline data from before classic kept files in IndexedDB (the move needs IndexedDB for it). */
+function holdsInlineData(task) {
+  return !!inlineIconOf(task) || (Array.isArray(task.attachments) && task.attachments.some(isInlineAttachment));
+}
+
+/**
+ * What an import file's entries hold, for the questions and the refusal while file storage is down. `entries` are the objects of
+ * data.tasks (odd shapes are tolerated: an `attachments` that isn't an array counts as [], and entries that aren't objects are
+ * skipped). hasFileData: a non-empty iconDataURL, a non-empty string iconId, an attachment with a dataURL or an id. hasMarkers:
+ * `iconOmitted: true` on an item or `omitted: true` on an attachment (v2's export markers, §4.13).
+ */
+function importFileInfo(entries) {
+  let hasFileData = false;
+  let hasMarkers = false;
+  for (const t of entries) {
+    if (!isObj(t)) continue;
+    if ((typeof t.iconDataURL === 'string' && t.iconDataURL) || (typeof t.iconId === 'string' && t.iconId)) hasFileData = true;
+    if (t.iconOmitted === true) hasMarkers = true;
+    if (!Array.isArray(t.attachments)) continue;
+    for (const a of t.attachments) {
+      if (!isObj(a)) continue;
+      if (a.dataURL || a.id) hasFileData = true;
+      if (a.omitted === true) hasMarkers = true;
+    }
+  }
+  return { hasFileData, hasMarkers };
+}
+
+/** An item that holds an inline icon or an inline attachment of the stored list (the import's inline question), from a parsed list. */
+function listHoldsInlineData(list) {
+  return list.some((t) => isObj(t) && holdsInlineData(t));
+}
+
+const INLINE_CAUSE_ORDER = ['full', 'unavailable', 'unreadable'];
+const INLINE_CAUSE_TEXT = {
+  full: 'browser storage is full',
+  unavailable: "file storage isn't available",
+  unreadable: "their data couldn't be read",
+};
+
+/**
+ * The words for the causes an inline item stays unmoved: every cause in the Set, in a fixed order, joined with "or". An empty Set
+ * (an inline item that arrived after the load, by adoption or Put back) says that file storage isn't available.
+ */
+function inlineCauseText(causes) {
+  const names = INLINE_CAUSE_ORDER.filter((c) => causes && causes.has && causes.has(c)).map((c) => INLINE_CAUSE_TEXT[c]);
+  return names.length ? names.join(' or ') : INLINE_CAUSE_TEXT.unavailable;
 }
 
 // ---------- "Export raw data" (frozen, brief item 6) ----------

@@ -151,6 +151,10 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
 - A guard problem never turns a `test.fail()` whose body passed into a failure: the guard then attaches the problems as an
   annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
   Everything else with a problem throws.
+- **Tracing.** Playwright's trace recorder can report a `connect-src` violation for the revoked blob: URL of an image that failed to load (an SVG that
+  isn't one). A spec that loads such images turns tracing off (`test.use({ trace: 'off' })`); it never allows the report. Without the recorder Chromium
+  and Firefox report nothing (WebKit too, in the review; its Playwright build on Windows can't store the Blob the spec seeds), so such a spec also proves that nothing fetches the rasterizer's URL. The config's `trace: 'retain-on-failure'`
+  records every test, which is why only a spec that turns it off is free of the report.
 - **Deleting allowances.** The version that fixes a bug in one app deletes, in its fix commit, the allowances in `tests/e2e/`
   that cite only that B-id for that app, and narrows any that also cite another open bug. A whole-word search finds them:
   `grep -rnw B25 tests/e2e`. An allowance for a `/__dev/ref/` copy of an older commit names the ref in its reason (for example
@@ -269,6 +273,9 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **The notice's rows (R6).** `sync-notice-rows.spec.js`: the unreadable notice has its "Export raw data" button, the button gets focus, then
   the page's fake clock passes the 5 s open timeout and the `files` entry arrives; the button must still have focus (and be the same
   element). `setNotice`, `clearNotice` and `renderNotice(id)` are called through `page.evaluate` for the update-in-place and clear-one-row cases.
+  v1.1.3 R7: a `setNotice` with the text and the label an entry already has changes nothing in its row. The test is in `inline-readonly.spec.js`: a `MutationObserver` on `#notice`
+  (subtree, child list, character data, attributes) is set up in the page, three keystrokes go into the filter with `pressSequentially`, and it must have recorded nothing; a new cause
+  then changes the one row's text in place (`state.inlineCauses.add(...)` and `render()` through `page.evaluate`).
 - **Icons, odd attachment shapes, unreadable actions and the submit guard (R8 to R13).** `files-inline-icon.spec.js`: an item with an `iconId` holds no
   inline icon. The first put of the page fails (an init script added after `seed()`, counting `IDBObjectStore.prototype.put` calls), then a new icon is
   chosen and saved and the page reloaded; the second test seeds an item with both fields and spies on `Storage.prototype.setItem` from the
@@ -279,7 +286,8 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   a second `submit` event (dispatched, or `requestSubmit()`) while Save is disabled; the Enter test dispatches classic's keypress and the click in one
   step (Enter is only classic's handler clicking Save), and it also passes without the handler's guard, because the disabled button alone stops a click.
 - **File storage down.** `sync-load.spec.js` makes `indexedDB.open` fail or never settle with an init script added after `seed()`, and puts the
-  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`.
+  page on `page.clock.install()` so that the 5 s timeout is moved with `fastForward`. The cross of an Edit-dialog preview card (built before any read, so a card of an attachment with an id has its cross
+  while storage is down) is a file action too: its test would accept a confirm, and expects one alert, no confirm, and nothing removed or queued.
 - **A page with no app** for writes that no classic code makes (an old tab, another origin's script): `plainOriginPage(context)` in
   `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
 - **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
@@ -312,7 +320,115 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   Put back question as `s.questions` (each opening, with the list shown then; `s.questionOpen()`, and `s.answer(true|false)` clicks a button;
   `putBackAnswers: true` or `[..]` answers at once, inside the opening, for a test that is not about what happens while it is open), a
   manual clock (`advance(ms)` runs the 250 ms re-read and the settle after a dialog; `performance.now()` in the context reads it) and
-  stubbed `storeUI` hooks. `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+  stubbed `storeUI` hooks. A test of a draw that throws (`store-draw.test.js`) replaces `storeUI.render` with `s.run("storeUI.render = () => { events.push('render'); throw new Error('...'); }")`:
+  the error comes out of a timer, so the test runs the timers with `s.advance(ms)` inside a try (the file's `advanceCollect` collects every error that a timer
+  throws). `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+
+## Deferred deletion, the queue and the file deadlines (v1.1.3)
+
+`mp.pendingDeletes` is `[{id, notBefore}]`, `notBefore` = the time of the action + 24 h (frozen, roadmap 4.8). An action that stops using a file
+appends one entry per freed id in its `done`, for a `'written'` commit only; `processDueDeletes()` (`js/utils.js`) deletes the due ones on load and
+in the 20-minute tick. `tests/e2e/classic/queue-support.js` has what a test needs:
+
+- `queueOf(page)`, `queuedIds(page)`, `queueRaw(page)`, `writeQueue(page, value)` (a string is written as it is), `fileIds(page)` (the stored records),
+  `DAY`, `QUEUE_KEY` and `PROTECTED_KEY`.
+- **Time.** A test that lets a day pass calls `await page.clock.install()` (`context.clock.install()` for two pages) before its first navigation,
+  then `pastTheDay(page)` (a jump of 24:00:05 and a run of the processor), or two steps of `fastForward` (`'23:59:00'`, then past the boundary: one
+  jump could not show that the file survived). `processNow(page)` is `page.evaluate(() => processDueDeletes())`: **after each clock step or reload, a test
+  that checks that nothing was deleted, or that the queue was kept, awaits it first**, because the load's run and the tick start runs of their own
+  (a call made while a run is going returns that run's promise), and a check made before the run ends proves nothing.
+- `recordDeletes(page)` records every call to `deleteFileById` with its `abortOnDeadline` flag (the processor passes `true`, a clean-up delete never does);
+  `countFileDeletions` (`file-deletes.js`) records the ids only.
+- **The processor's stop rules** are tested by writing the situation (an unusable `mp.protectedFiles`, an open Put back question, an unreadable
+  `hw.tasks`, a seal-less list that this tab doesn't hold, a `hw.tasksSealBroken` within 24 h of now, behind or ahead), running `processNow`, and
+  comparing the stored queue string byte for byte. A test that writes the marker with `writeKey(page, 'hw.tasksSealBroken', String(Date.now() - age))`
+  stops the processor for 24 h: a test that expects a delete after a third tab's load (which writes it) makes the marker 25 hours old first.
+- **Between two entries of one run** (R17): `afterFirstDelete(page, effect)` wraps `deleteFileById` so that, once, after the first real delete has
+  resolved, another tab's write lands: `{ reference: id }` writes a sealed `hw.tasks` whose first task references the id (`storeWriteTasks`),
+  `{ append: entry }` appends the entry to `mp.pendingDeletes`. The effect is plain data because the page's CSP forbids building code from a string.
+  The ids in these tests have no second underscore (`f_mida`): `f_a_b` is not a file id.
+- **A Save whose `hw.tasks` write fails** (R18, R19): a `Storage.prototype.setItem` that throws for `hw.tasks` only (the queue key still writes), New
+  Task or Edit with a chosen file, Save: one storage-full alert, the dialog closes, and `queueOf` holds the new records and not a replaced icon.
+  A Save that waits behind the Put back question while Put back's write fails (R3) uses the held `complete` of `inline-support.js`'s `holdComplete`
+  fake and `lsFail: ['hw.tasks']` (`store-putback.spec.js`).
+- **A transaction the page never hears the end of** (a delete or a put that "never settles" for the page): an init script or a `page.evaluate` wraps
+  `IDBDatabase.prototype.transaction` and, for the transaction wanted, defines an `oncomplete` that ignores its assignment (`Object.defineProperty(tx,
+  'oncomplete', { get: () => null, set() {} })`). The transaction itself commits, so it can't block another tab; wrapping `put` alone would let an empty
+  transaction commit and settle. `queue-processor.spec.js` does it for the processor's delete and for Save's put; the deadline then fires on the fake clock
+  (`page.clock.runFor(5100)`).
+- **Unit tests** (`tests/unit/store-files.test.js`): `loadStore({ globals: { crypto: fake } })` replaces a browser API of the context (the context has
+  `crypto`, `atob`, `Blob`, `Uint8Array` and `TextEncoder` of Node), and `s.warns` is what `store.js` passed to `console.warn` (the other console methods are
+  dropped). `s.advance(ms)` also runs the timer of `storeSettled()`.
+
+## The inline move, read-only items, imports and Export (v1.1.3)
+
+`tests/e2e/classic/inline-support.js` holds the IndexedDB and localStorage fakes of these specs (they are in `tests/e2e/classic/`, not here, because
+v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(page, config)` adds ONE init script, switched member by member through
+`window.__fake` (change one in the running page with `setFake(page, {...})`); add it after `seed()` and before the first navigation.
+`bootWith(page, list, { files, local, config, clock, wait })` does seed, fakes, an optional fake clock (time flows) and the navigation.
+
+- `putFail` ('all' or put numbers): `IDBObjectStore.prototype.put` throws a QuotaExceededError synchronously (bugs-b24's fake, with a counter per document).
+  `putAbortQuota`: the real put succeeds, then its transaction is aborted and `tx.error` is a QuotaExceededError (the shape of a real full disk).
+- `neverPut` / `neverRead`: every readwrite (or readonly) transaction is a stub that never settles. Wrapping `put` alone would let the empty transaction commit.
+  The deadlines then fire on the fake clock (`page.clock.fastForward(5100)`); `fakeLog(page, 'neverTx')` counts the stubs.
+- `holdOpen: n`: the next n readwrite transactions are held open by a chain of requests until `releaseOpen(page)`, and their `abort()` throws
+  InvalidStateError: the put's record is written at the late commit, and a clean-up delete started at the deadline runs only after it.
+- `holdComplete`: the `complete` event of every put transaction is delivered only at `releaseHeld(page)`; the transaction commits at once, so it blocks no
+  other tab. `heldCount(page)` says when the put is made. Keep the hold well under the put's deadline (5 s, 6 s for an import's put), or pause the clock.
+- `lsFail` ('all' or keys): `localStorage.setItem` of those keys throws QuotaExceededError (`['hw.tasks']` is "the hw.tasks write fails after every put
+  succeeded"; the seal is written first and put back). `openMode` ('fail' or 'hang'): `indexedDB.open` fails at once or never settles.
+- `switchOff(page)` turns every fake of the tab off for the rest of the session, across a reload (a sessionStorage key): "storage is freed, reload".
+- The log: `fakeLog(page, 'puts' | 'deletes' | 'abortCalls' | 'neverTx')`. A dialog handler can't read a page that its dialog blocks: for what a handler
+  needs to know about the page, `page.exposeFunction('__onPut', fn)` (called for every put) or a page-side spy on `window.alert`/`confirm` that records
+  what is on screen at that moment.
+- `legacy(id, title, { icon, atts })` is an item as classic wrote it before it kept files in IndexedDB (no iconId, inline data); `legacyOne` has one inline
+  attachment (the move's puts run one after another, so one put per item); `WORDS` holds the exact texts of the alerts, questions and notice.
+- A test on a **paused clock** (the two-tab move test) can't use `waitForFunction` or a locator click (they need `requestAnimationFrame`): poll with
+  `expect.poll(() => page.evaluate(...))` and click with `document.querySelector(...).click()` in the page.
+
+## Descriptions and untrusted files (v1.1.3, items 9 to 11)
+
+- **`renderDescription` in a vm.** `tests/helpers/untrusted-vm.js` loads classic's `js/untrusted.js` (through `classicPath`) into a vm context that has `URL` and
+  nothing else: `const u = loadUntrusted(); u.renderDescription(text)`, and `u.isSafeLinkURL`, `u.escapeHTML`, `u.sniffFileType`, `u.fileKind`, `u.isSafeImageKind`,
+  `u.pillBlobType`, `u.markdownListItems` (the list rule's named step: R8's tests time it on 200,000 line breaks and compare it with the older regex). A reference the file would make to anything else (a DOM name, `window`) fails the test with a ReferenceError, which is what keeps it pure.
+  `tests/unit/untrusted.test.js` has the corpus tests, with a scanner that tokenizes like HTML (whitespace and `/` separate attributes, unquoted values count) and
+  throws on any element or attribute outside the allowed sets, on a `<` that survives in text, and on an href that `isSafeLinkURL` refuses.
+- **The XSS corpus** is data in `tests/helpers/desc-corpus.js` (`CORPUS`), shared by the unit test, which runs it through the scanner, and by
+  `untrusted-desc.spec.js`, which draws it as cards and parses every output in the browser through an inert `<template>`. A string that needs a private-use
+  character is built with `String.fromCharCode`: do not type U+E000 or U+2028 in a source file written by a tool that expands escapes (the character itself
+  would land in the file; it did, twice, while v1.1.3 was written). `tests/unit/hidden-chars.test.js` scans every `.md` and `.js` file outside `vendor/` and
+  `tests/fixtures/` for U+E000, U+E001, U+2028 and U+2029 and fails on one; a file that needs one on purpose goes into its `ALLOWED` with the reason.
+- **`desc-support.js`** (`tests/e2e/classic/`): `descShapeProblems`, a function that runs in the page (pass it to `locator.evaluate` or `page.evaluate`; it can see
+  nothing of its module) and returns the problems it finds under an element, or in `{ corpus: [...] }` rendered through the page's own `renderDescription`. An empty
+  list is a pass. An e2e assertion about a description is about this shape and about `textContent`, never about a flag that the CSP already keeps unset. An inline
+  event handler attribute in a test's own markup is a CSP violation even inside a `<template>`: use `title` or another harmless attribute.
+- **`files-view-support.js`** (`tests/e2e/classic/`): `watchFiles(page)` is ONE init script (add it after `seed()`, before the first navigation) that records
+  `URL.createObjectURL` and `URL.revokeObjectURL` (`createdURLs(page)` gives `[{ url, type }]`, `liveURLs(page)` the created and not revoked ones, `shownURLs(page)`
+  every `blob:` URL the document shows) and counts the `get` requests on the `files` store. `holdGets(page)` keeps back the delivery of the success event to the
+  page's handler for the requests made from then on until `releaseGets(page)`; `getCounts(page)` gives `{ requested, delivered, held }`. It wraps
+  `IDBObjectStore.prototype.get` and catches the handler that `getFileRecord` sets on the returned request, because `getFileRecord` sets `onsuccess` after `get()` returns.
+  A test that must see "every read has been delivered" polls `getCounts(page).delivered` against the number of reads it expects (two draws before any read
+  resolves on a load; one `get` per icon and per pill with an id). `putRawFile(page, record)` writes a record exactly as given (no `blob`, or a string `blob`) after
+  `seed()`; `rawFiles(page)` sums up the store (`readFiles` can't read a string blob); `canStoreBlob(page)` is the WebKit probe (Playwright's WebKit on Windows can't
+  store a Blob), moved here from `smoke-engines.spec.js`.
+- **The dialog's size (R11).** `files-dialog-size.spec.js` holds the reads with `holdGets`, opens the dialog and looks at it before any picture has filled in: four cards (the icon and three
+  attachments) with their captions, the file placeholder as every picture and the attachments' crosses. After `releaseGets` and until every picture is a `blob:` URL it compares the dialog's
+  `getBoundingClientRect()` with the first frame's (top, left, width and height, within 1 px), and a `requestAnimationFrame` sampler started before the click compares every frame in between
+  (and the card count in each). A task with a record that is missing keeps its card as built (caption, placeholder, cross).
+- **Fields of the wrong type (R10).** `untrusted-odd-fields.spec.js` seeds a list with one ordinary task and tasks whose `title`, `color`, `description`, `due` and attachment names are `{"toString":0}`, a 60-element array
+  and a number, and one whose `id` is `{"toString":0}`. The values are written as JSON into `hw.tasks`.
+  Under each sort option every card must draw (the odd ones as `(Untitled)`, with the default color and attachments named `file`), Edit must open on each with empty fields and the default color, and
+  `hw.tasks` must stay byte for byte; the same list imported (with data URLs for the attachments) draws too, and IMP-1's file (a bare reference without a name next to a data-URL attachment) imported with nothing
+  planted draws both items and keeps every record. The guard has no allowance in that spec.
+- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. `untrusted-svg-error.spec.js` turns tracing off and has no allowance: see "Tracing" in the guard section.
+- **Opening a pill in a new tab** is `openInNewTab(page, target)` in `bugs-b21.spec.js` (see its header): the URL is read and a `target=_blank` link clicked in one
+  task of the page, the popup is read from positive evidence (a document of the site: its `contentType` and `characterSet`; a download; nothing), and a popup that is
+  still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
+  `reducedWithoutBlobs` (annotation `untestable`), which checks `fileKind` on blobs made in the page and an octet-stream object URL opened through a link.
+
+## A fresh clone, and a machine change
+
+See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do.
 
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
