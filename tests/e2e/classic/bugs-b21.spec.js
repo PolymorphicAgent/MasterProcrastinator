@@ -11,9 +11,9 @@
 // what a document is loaded as (`document.contentType`) and whether a download came instead.
 //
 // A popup is read from positive evidence only:
-//  - the URL is read and opened in one task of the page. classic's render() revokes every object URL and builds new pills whose href
-//    is filled in later (on a tab switch, after a drag or a save), so a read and a click in separate steps can hit a revoked URL or
-//    an href that is still empty;
+//  - the URL is read and opened in one task of the page. classic's render() builds new pills whose href is filled in later (on a tab
+//    switch, after a drag or a save) and, from v1.1.4, revokes the URL of a file that no drawn card reads any more, so a read and a click
+//    in separate steps can hit a revoked URL or an href that is still empty;
 //  - a popup on the site's origin (blob: or http) is a document: it is read inside the popup;
 //  - a download means nothing ran; a popup on the browser's error page (a URL revoked in the meantime) is opened again, at most
 //    three times, then the test throws. An attempt that gives neither a document nor a download in time is opened again the same way
@@ -141,7 +141,7 @@ async function reducedWithoutBlobs(page, testInfo) {
 /**
  * Open the URL of an element in a new tab, from inside the page, in one task. classic's getFileRecord(fileId) is a read queued after
  * the one render() made for the same file, so once it returns the element has its URL if it ever will. The attribute is read and the
- * link clicked with nothing in between, so no render() can revoke the URL first. An empty attribute repeats the read (a render() in
+ * link clicked with nothing in between, so no render() can revoke the URL first (one that drops the card does). An empty attribute repeats the read (a render() in
  * between made a new element, whose own read was queued before the next one) until it is set or 5 s pass. `index` picks among the
  * elements of the row that match `selector`. Returns the URL, or null for no URL (or one that can't open as a page of the site, such
  * as data:).

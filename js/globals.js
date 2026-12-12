@@ -5,9 +5,11 @@ const VERSION = {
     ver: 1.0
 };
 
-// The object URLs of the list's icons and attachment pills (render() revokes these) and, apart from them, the item dialog's
-// previews (revoked when the preview is rebuilt and when the dialog closes), so a list render never blanks an open dialog.
-const _objectURLs = new Set();
+// The object URLs of the list's icons and attachment pills: a Map from a stored file's id to a Map from the type of the typed copy to
+// its URL (v1.1.4, item 24: Maps, so an id like __proto__ stays data). A URL is made once per file and type and kept across draws;
+// render() revokes at its end the URLs of the files that no drawn card reads (revokeUnusedListURLs). Apart from them, the item
+// dialog's previews (revoked when the preview is rebuilt and when the dialog closes), so a list render never blanks an open dialog.
+const _listURLs = new Map();
 const _dialogObjectURLs = new Set();
 
 const uid = () => 't_' + Math.random().toString(36).slice(2,10);

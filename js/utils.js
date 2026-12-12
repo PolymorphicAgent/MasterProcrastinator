@@ -1,8 +1,33 @@
-// Revokes the list's object URLs (icons, attachment pills). The item dialog's previews are not among them (item 3: a render
-// triggered by another tab's write must not blank an open dialog).
-function revokeAllObjectURLs() {
-  for (const u of _objectURLs) URL.revokeObjectURL(u);
-  _objectURLs.clear();
+// The list's object URLs (icons, attachment pills) live in `_listURLs` (js/globals.js): one URL per stored file and type, made by the
+// first card that needs it and kept across draws. The item dialog's previews are not among them (item 3: a render triggered by
+// another tab's write must not blank an open dialog); they have their own set, below.
+
+/**
+ * The list's URL for a typed copy of a stored file's blob: the one already made for this id and type, or a new one that is kept (v1.1.4,
+ * item 24). A card's icon, its pill and its thumbnail, and the cards of a duplicate, share one URL for a safe image. Only a continuation
+ * that has passed its card's `isCurrent()` check calls this (B30), so an older draw neither makes nor takes a URL.
+ */
+function listObjectURL(id, blob, type) {
+  let byType = _listURLs.get(id);
+  if (!byType) {
+    byType = new Map();
+    _listURLs.set(id, byType);
+  }
+  let url = byType.get(type);
+  if (!url) {
+    url = URL.createObjectURL(new Blob([blob], { type }));
+    byType.set(type, url);
+  }
+  return url;
+}
+
+/** Revokes every list URL of a file whose id isn't in `keepIds` (the ids that the draw just made reads for) and forgets it. */
+function revokeUnusedListURLs(keepIds) {
+  for (const [id, byType] of _listURLs) {
+    if (keepIds.has(id)) continue;
+    for (const url of byType.values()) URL.revokeObjectURL(url);
+    _listURLs.delete(id);
+  }
 }
 
 function revokeDialogObjectURLs() {
@@ -779,7 +804,7 @@ const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle mu
 // id -> { info: Promise<{kind, decodes}> | null, png: Promise<string | null> | null }. One promise per file id from the first request,
 // so concurrent renders share the work. A failure of the bytes (a decode, a raster, a taint, a zero size) is part of the result and
 // stays cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. Ids are
-// never reused. It never holds an object URL (render() revokes them) or the Blob.
+// never reused. It never holds an object URL (the list's are in `_listURLs`, the dialog's in its own set) or the Blob.
 const fileInfoCache = new Map();
 
 /** Decodes and rasters run one at a time. */
@@ -891,7 +916,7 @@ async function rasterizeBitmap(blob) {
   }
 }
 
-/** An object URL of a copy of the blob with this type, kept in `urls` (the list's or the dialog's set), which revokes it. */
+/** An object URL of a copy of the blob with this type, kept in `urls` (the item dialog's set, which revokes it; the list uses listObjectURL). */
 function typedObjectURL(blob, type, urls) {
   const url = URL.createObjectURL(new Blob([blob], { type }));
   urls.add(url);
@@ -899,20 +924,22 @@ function typedObjectURL(blob, type, urls) {
 }
 
 /**
- * The `src` of an icon for a stored file: a typed object URL for a safe image that decodes, a PNG for an SVG or an unbacked image/*,
- * and the placeholder for the rest and for every failure. `isCurrent()` is asked after each await and before anything is created:
- * when it says no (the list was drawn again, the dialog closed) the answer is null and nothing was made.
+ * The `src` of an icon for a stored file, as `{ src, info }`: a typed object URL for a sniffed safe image kind (the `urlFor(type)` callback
+ * makes it: the list's own map or the dialog's set; `info` is then the cached object that fileInfo resolved to, for setStoredImage), a
+ * PNG for an SVG or an unbacked image/*, and the placeholder for the rest and for every failure (`info` is null for those two).
+ * `isCurrent()` is asked after each await and before anything is created: when it says no (the list was drawn again, the dialog
+ * closed) the answer is null and nothing was made.
  */
-async function iconSourceFor(id, blob, isCurrent, urls) {
+async function iconSourceFor(id, blob, isCurrent, urlFor) {
   const info = await fileInfo(id, blob);
   if (!isCurrent()) return null;
-  if (isSafeImageKind(info.kind) && info.decodes) return typedObjectURL(blob, info.kind, urls);
+  if (isSafeImageKind(info.kind) && info.decodes) return { src: urlFor(info.kind), info };
   if (info.kind === 'svg' || info.kind === 'other-image') {
     const png = await fileRaster(id, blob, info.kind);
     if (!isCurrent()) return null;
-    return png || PLACEHOLDER_ICON;
+    return { src: png || PLACEHOLDER_ICON, info: null };
   }
-  return PLACEHOLDER_ICON;
+  return { src: PLACEHOLDER_ICON, info: null };
 }
 
 /**

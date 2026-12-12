@@ -6,12 +6,15 @@ const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
 // left the document (render() is the only code that removes cards), so it draws nothing and makes no object URL (B30).
 let renderGen = 0;
 
+// The ids of the stored files that the cards of the current draw read (v1.1.4, item 24): renderItem adds an id when its card starts the
+// read of that file, never when the read resolves. At its end render() revokes the list URLs of every other id (revokeUnusedListURLs).
+let drawnFileIds = new Set();
+
 // The picture of a file that has no picture of its own: a card's pill before and instead of a thumbnail, and the dialog's preview cards
 const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
 
 function render() {
   renderGen++;
-  revokeAllObjectURLs(); // clean up any old object URLs
 
   const filter = els.searchInput.value.trim().toLowerCase();
   const sort = state.sort;
@@ -29,15 +32,22 @@ function render() {
 
   els.todoList.innerHTML = '';
   els.completedList.innerHTML = '';
+  drawnFileIds = new Set();
 
-  active.filter(match).forEach(t => els.todoList.appendChild(renderItem(t)));
-  done.filter(match).forEach(t => els.completedList.appendChild(renderItem(t, true)));
+  // The old cards are gone from here on, so whatever happens below the list URLs of the files that no drawn card reads are revoked
+  // at the end (a throw before this line, in the sorts or the filter, leaves the old cards and their URLs as they are and sweeps nothing).
+  try {
+    active.filter(match).forEach(t => els.todoList.appendChild(renderItem(t)));
+    done.filter(match).forEach(t => els.completedList.appendChild(renderItem(t, true)));
 
-  // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
-  // visibility changes, unload or the 20-minute tick)
-  updateProgress();
-  updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
-  //TODO: toggle particles based on state.particles
+    // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
+    // visibility changes, unload or the 20-minute tick)
+    updateProgress();
+    updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
+    //TODO: toggle particles based on state.particles
+  } finally {
+    revokeUnusedListURLs(drawnFileIds);
+  }
 }
 
 function renderItem(task, isCompleted=false) {
@@ -68,13 +78,14 @@ function renderItem(task, isCompleted=false) {
     // src stays '' while the record is read and its kind decided; a missing record, or one with no Blob, keeps it (a dangling reference)
     iconEl.style.display = 'block';
     iconEl.src = '';
+    if (typeof task.iconId === 'string') drawnFileIds.add(task.iconId); // this draw reads the file: its URL survives the sweep
     getFileRecord(task.iconId).then(async rec => {
       if (!isCurrent()) return;
       const blob = fileBlobOf(rec);
       if (!blob) return;
-      const src = await iconSourceFor(task.iconId, blob, isCurrent, _objectURLs);
-      if (src === null) return;
-      iconEl.src = src;
+      const result = await iconSourceFor(task.iconId, blob, isCurrent, type => listObjectURL(task.iconId, blob, type));
+      if (result === null) return;
+      iconEl.src = result.src;
       iconEl.alt = rec.name || '';
     }).catch(err => {
       iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
@@ -138,13 +149,14 @@ function renderItem(task, isCompleted=false) {
 
     // The href is an object URL of a typed copy (item 10): a safe kind opens in a tab, every other kind is octet-stream and downloads. A
     // safe image that decodes is also the thumbnail, from the same URL. A missing record, or one with no Blob, leaves the pill as it is.
+    if (typeof a.id === 'string' && a.id) drawnFileIds.add(a.id); // this draw reads the file: its URL survives the sweep
     getFileRecord(a.id).then(async rec => {
       if (!isCurrent()) return;
       const blob = fileBlobOf(rec);
       if (!blob) return;
       const info = await fileInfo(a.id, blob);
       if (!isCurrent()) return;
-      const url = typedObjectURL(blob, pillBlobType(info.kind), _objectURLs);
+      const url = listObjectURL(a.id, blob, pillBlobType(info.kind));
       pill.href = url;
       if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
     }).catch(err => {
@@ -395,15 +407,15 @@ async function renderAttachmentPreview(task) {
     if (unavailable) iconCard.cap.textContent = 'Current icon (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
-      let src;
+      let result;
       try {
-        src = await iconSourceFor(task.iconId, blob, isCurrent, _dialogObjectURLs);
+        result = await iconSourceFor(task.iconId, blob, isCurrent, type => typedObjectURL(blob, type, _dialogObjectURLs));
       } catch (err) {
         console.warn('icon preview failed', err);
-        src = PLACEHOLDER_ICON;
+        result = { src: PLACEHOLDER_ICON, info: null };
       }
-      if (src === null) return;
-      iconCard.img.src = src;
+      if (result === null) return;
+      iconCard.img.src = result.src;
     }
   }
 
