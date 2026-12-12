@@ -59,6 +59,8 @@ for (const particles of ['1', '0']) {
       'hw.autosaveAttachments': '0',
       'hw.particles': particles,
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000', // v1.1.4: two more settings keys that a load never writes
+      'mp.classic': '1',
     };
     await seed(page, { local: stored });
     await gotoClassic(page);
@@ -76,6 +78,8 @@ for (const particles of ['1', '0']) {
       'hw.autosaveAttachments': '0',
       'hw.particles': particles,
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000',
+      'mp.classic': '1',
     });
   });
 }
@@ -124,6 +128,8 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
       'hw.autosaveAttachments': '0',
       'hw.particles': '1',
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000',
+      'mp.classic': '1',
     },
   });
   await gotoClassic(page);
@@ -145,6 +151,8 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
     'hw.autosaveAttachments': '0',
     'hw.particles': '1',
     'hw.particlesCount': '1234',
+    'hw.particlesMax': '5000',
+    'mp.classic': '1',
   });
 });
 
@@ -184,8 +192,9 @@ test('B5: without WebGL the particle controls are settings: shown, stored, and t
   expect(await local('hw.particlesCount')).toBe('200');
   expect(await page.evaluate(() => state.particlesCount)).toBe(200);
   await page.locator('#particle-reset').click();
-  expect(await local('hw.particlesCount')).toBe('3500');
-  await expect(page.locator('#particleCount')).toHaveValue('3500');
+  // Changes on purpose in v1.1.4 (B14): Reset gives 5,000 (it gave 3,500)
+  expect(await local('hw.particlesCount')).toBe('5000');
+  await expect(page.locator('#particleCount')).toHaveValue('5000');
 
   await page.mouse.click(300, 300); // a click ripple has nothing to animate
   await page.setViewportSize({ width: 1000, height: 700 }); // resize

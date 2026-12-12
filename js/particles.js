@@ -87,12 +87,27 @@ window.addEventListener('click', (e) => {
   });
 });
 
+// The amount and Max (v1.1.4, B14). Both are whole numbers from 0, Max at most 1,000,000 and the count at most Max. A value the
+// browser doesn't parse to one (empty, negative, 12.5) puts the field back to the current value and writes nothing. Every handler
+// writes first, through the settings write, and changes the state, the field and the scene only when the write worked.
+function wholeNumberOf(field) {
+    const n = field.valueAsNumber;
+    return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/** Make the count `next` (already clamped to Max): write it, then the state, the field and the scene. False when the write fails. */
+function setParticleCount(next) {
+    if (!writeSetting('hw.particlesCount', next)) return false;
+    state.particlesCount = next;
+    document.getElementById('particleCount').value = next;
+    regenerateParticles();
+    return true;
+}
+
 document.getElementById('particle-reset').addEventListener('click', (e) => {
     e.preventDefault();
-    if (!writeSetting('hw.particlesCount', 3500)) return; // the write fails (item 10): nothing else changes
-    state.particlesCount=3500;
-    document.getElementById('particleCount').value = 3500;
-    regenerateParticles();
+    // Reset sets the count to the smaller of 5,000 and Max; when the write fails nothing changes
+    if (!setParticleCount(Math.min(PARTICLE_DEFAULT_COUNT, state.particlesMax))) document.getElementById('particleCount').value = state.particlesCount;
 });
 
 function repelParticles() {
@@ -201,13 +216,26 @@ window.addEventListener('resize', () => {
   if (renderer) renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-document.getElementById('particleCount').value = state.particlesCount;
 document.getElementById('particleCount').addEventListener('change', (e) => {
-    //console.log("Change detected");
-    const newCount = parseInt(e.target.value, 10);
-    if (!isNaN(newCount)) {
-        if (!writeSetting('hw.particlesCount', newCount)) { e.target.value = state.particlesCount; return; } // the write fails (item 10)
-        state.particlesCount = newCount;
+    const n = wholeNumberOf(e.target);
+    if (n === null) { e.target.value = state.particlesCount; return; }
+    if (!setParticleCount(Math.min(n, state.particlesMax))) e.target.value = state.particlesCount; // a count above Max becomes Max
+});
+
+document.getElementById('particleMax').addEventListener('change', (e) => {
+    const n = wholeNumberOf(e.target);
+    if (n === null) { e.target.value = state.particlesMax; return; }
+    const max = Math.min(n, PARTICLE_CAP);
+    if (!writeSetting('hw.particlesMax', max)) { e.target.value = state.particlesMax; return; } // nothing else changes
+    state.particlesMax = max;
+    e.target.value = max;
+    document.getElementById('particleCount').max = max;
+    if (state.particlesCount > max) {
+        // the count becomes Max in the field, the state and the scene, and is written; when that write fails Max stays written and
+        // the count stays Max in memory (a reload shows the stored count clamped to Max), and the message has shown once
+        state.particlesCount = max;
+        document.getElementById('particleCount').value = max;
+        writeSetting('hw.particlesCount', max);
         regenerateParticles();
     }
 });

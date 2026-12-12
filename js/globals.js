@@ -50,7 +50,10 @@ let state = {
     preEditThemeSnapshot: null      // to restore if user cancels
   },
   particles: true,
-  particlesCount: parseInt(localStorage.getItem("hw.particlesCount")) || 3500,
+  // the particle settings start at the defaults and read no storage (this file runs before js/store.js): loadLocal sets them from
+  // particleSettingsOf, before the first scene is made (v1.1.4, B14)
+  particlesCount: 5000,
+  particlesMax: 10000,
   // v1.1.2 (js/store.js): `loaded` is true once the task list has been read and the load has finished (until then no
   // mutation is committed); `unreadable` is true while hw.tasks can't be read (nothing is written then, and mutations
   // are refused).

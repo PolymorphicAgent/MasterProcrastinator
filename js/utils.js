@@ -174,7 +174,14 @@ async function loadLocal() {
   state.particles = ps !== '0';
   document.getElementById("particlesToggle").checked = state.particles;
 
-  document.getElementById("particleCount").value = parseInt(localStorage.getItem("hw.particlesCount")) || 3500;
+  // B14: the count and Max as the stored strings give them (js/store.js), before the first scene is made; nothing is written
+  const amounts = particleSettingsOf(localStorage.getItem('hw.particlesCount'), localStorage.getItem('hw.particlesMax'));
+  state.particlesCount = amounts.count;
+  state.particlesMax = amounts.max;
+  const countField = document.getElementById('particleCount');
+  countField.max = amounts.max;
+  countField.value = amounts.count;
+  document.getElementById('particleMax').value = amounts.max;
   // hide/show particle count input
   let clst = document.getElementById("particleOpts").classList;
   if(state.particles){

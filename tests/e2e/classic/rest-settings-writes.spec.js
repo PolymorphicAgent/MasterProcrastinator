@@ -1,7 +1,8 @@
 // v1.1.2, brief item 11: the other classic keys are written only when they change, each by its own handler and by nothing else:
 // `hw.sort` by the sort menu, `hw.particles` by its toggle (which no longer writes hw.tasks), `hw.autosaveAttachments` by nothing (v1.1.4, B7:
 // the checkbox is gone, and the stored key is left alone),
-// `hw.particlesCount` by the amount field and Reset, the active theme as in item 7 (rest-themes.spec.js). A load writes none of
+// `hw.particlesCount` by the amount field and Reset, `hw.particlesMax` by the Max field (v1.1.4, B14), `mp.classic` by the version
+// radios (A12; settings-version-choice.spec.js), the active theme as in item 7 (rest-themes.spec.js). A load writes none of
 // them, whatever they hold or lack: the widgets show the stored values before IndexedDB opens, so they never write a default.
 // B27 (the sort menu after a reload) is checked in tasks-order.spec.js and rest-drag.spec.js.
 //
@@ -54,17 +55,22 @@ async function openSettings(page) {
 const labelOf = (page, id) => page.locator('label.styled-checkbox', { has: page.locator(`#${id}`) });
 
 test('a load with every setting stored writes nothing, and the widgets show what is stored', async ({ page, context }) => {
-  const writes = await boot(page, context, { 'hw.sort': 'dueDesc', 'hw.particles': '0', 'hw.particlesCount': '250', 'hw.autosaveAttachments': '0' });
+  const writes = await boot(page, context, { 'hw.sort': 'dueDesc', 'hw.particles': '0', 'hw.particlesCount': '250', 'hw.particlesMax': '9000', 'mp.classic': '1', 'hw.autosaveAttachments': '0' });
   expect(writes).toEqual([]);
   await expect(page.locator('#sortSelect')).toHaveValue('dueDesc');
   await expect(page.locator('#particlesToggle')).not.toBeChecked();
   await expect(page.locator('#particleCount')).toHaveValue('250');
+  await expect(page.locator('#particleMax')).toHaveValue('9000');
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#classicStay')).toBeChecked();
+  await page.locator('#closeSettingsBtn').click();
+  expect(writes).toEqual([]); // opening and closing Settings writes nothing either
 });
 
 test('a load with no setting stored writes no default for any of them', async ({ page, context }) => {
   const writes = await boot(page, context);
   expect(writes).toEqual([]);
-  for (const key of ['hw.sort', 'hw.particles', 'hw.particlesCount', 'hw.autosaveAttachments']) expect(await storedRaw(page, key), key).toBeUndefined();
+  for (const key of ['hw.sort', 'hw.particles', 'hw.particlesCount', 'hw.particlesMax', 'mp.classic', 'hw.autosaveAttachments']) expect(await storedRaw(page, key), key).toBeUndefined();
 });
 
 test('the sort menu writes hw.sort when it changes, and only that', async ({ page, context }) => {
@@ -115,8 +121,23 @@ test('the particle amount writes hw.particlesCount when typed and on Reset, and 
   await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('120');
   expect(writes).toEqual(['setItem hw.particlesCount']);
   await page.locator('#particle-reset').click();
-  await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('3500');
+  await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('5000'); // changes on purpose in v1.1.4 (B14): Reset gives 5,000
   expect(writes).toEqual(['setItem hw.particlesCount', 'setItem hw.particlesCount']);
+});
+
+test('the Max field writes hw.particlesMax when typed; below the count it writes the count too, and nothing else', async ({ page, context }) => {
+  const writes = await boot(page, context, { 'hw.particlesCount': '250' });
+  await openSettings(page);
+  const max = page.locator('#particleMax');
+  await max.fill('20000');
+  await max.blur();
+  await expect.poll(() => storedRaw(page, 'hw.particlesMax')).toBe('20000');
+  expect(writes).toEqual(['setItem hw.particlesMax']); // raising Max writes only Max
+  await max.fill('100');
+  await max.blur();
+  await expect.poll(() => storedRaw(page, 'hw.particlesMax')).toBe('100');
+  expect(await storedRaw(page, 'hw.particlesCount')).toBe('100'); // the count is clamped to Max and written
+  expect(writes).toEqual(['setItem hw.particlesMax', 'setItem hw.particlesMax', 'setItem hw.particlesCount']);
 });
 
 test('none of these writes touches the task list or its seal', async ({ page, context }) => {

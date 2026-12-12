@@ -38,7 +38,8 @@ for (const [label, close] of Object.entries(CLOSERS)) {
 
     await close(page);
     await expect(page.locator('#settingsModal')).toBeHidden();
-    expect(await rootVar(page, '--bg')).toBe('#0b1220'); // Midnight
+    // the dialog's `close` event is queued after it closes, so the page puts the theme back a moment after the dialog is hidden
+    await expect.poll(() => rootVar(page, '--bg')).toBe('#0b1220'); // Midnight
     expect(await rootVar(page, '--primary')).not.toBe('#00ff00');
     await expect(page.locator('input[data-var="--bg"]')).toHaveValue('#0b1220');
     await expect(page.locator('#theme-name')).toHaveValue('');
@@ -64,7 +65,7 @@ test('a custom active theme is the one that comes back, and a saved theme stays 
   await expect.poll(() => rootVar(page, '--bg')).toBe('#ff0000');
   await page.locator('#closeSettingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeHidden();
-  expect(await rootVar(page, '--bg')).toBe('#112233'); // the saved theme, not the preview
+  await expect.poll(() => rootVar(page, '--bg')).toBe('#112233'); // the saved theme, not the preview
   await page.locator('#settingsBtn').click();
   await expect(page.locator('input[data-var="--bg"]')).toHaveValue('#112233');
   await expect(page.locator('#theme-name')).toHaveValue('B31 saved');

@@ -7,7 +7,7 @@
 // Fixed in v1.1.4: every button in Settings has type="button" (the custom tile's cross included, which would become the default
 // button once the others have a type), and the settings form's `submit` event is cancelled, so no Enter submits Settings, in a
 // text, number, radio or checkbox field. About opens over Settings; closing About returns to Settings. The fields that only
-// later items add (the Max field of B14) are covered in their own spec (settings-particle-max).
+// later items add are in the matrix too (the version radios, the Max field of B14).
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -58,6 +58,7 @@ const FIELDS = [
   ['the amount field (#particleCount), unchanged', '#particleCount', async () => {}],
   ['the particles checkbox', '#particlesToggle', async () => {}],
   ['a radio (the version choice)', '#classicMove', async () => {}],
+  ['the Max field (#particleMax), unchanged', '#particleMax', async () => {}],
   ['a colour input', 'input[data-var="--text"]', async () => {}],
 ];
 for (const [name, selector, prepare] of FIELDS) {
@@ -88,6 +89,18 @@ test('B11: Enter in the amount field after a change writes only the amount, and 
   await expect(page.locator('#settingsModal')).toBeVisible();
   expect(await spiedWrites(page)).toEqual(['hw.particlesCount']);
   expect(await page.evaluate(() => localStorage.getItem('hw.particlesCount'))).toBe('800');
+});
+
+test('B11: Enter in the Max field after a change writes only Max, and leaves Settings open', async ({ page }) => {
+  await openSettings(page);
+  await spyWrites(page);
+  await page.locator('#particleMax').fill('20000');
+  await page.locator('#particleMax').press('Enter');
+  await settle(page, 300);
+
+  await expect(page.locator('#settingsModal')).toBeVisible();
+  expect(await spiedWrites(page)).toEqual(['hw.particlesMax']);
+  expect(await page.evaluate(() => localStorage.getItem('hw.particlesMax'))).toBe('20000');
 });
 
 test('B11: Enter in #theme-name with a custom theme stored asks nothing, keeps the theme and leaves Settings open', { tag: '@smoke' }, async ({ page }) => {

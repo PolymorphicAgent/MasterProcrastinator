@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { stripComments } from '../helpers/js-code.js';
+import { loadStore } from '../helpers/store-vm.js';
 import { classicPath } from '../helpers/paths.js';
 
 const dir = path.dirname(classicPath('js', 'store.js'));
@@ -64,5 +65,73 @@ describe('the settings write', () => {
         assert.fail(`${file} writes ${m[2]} directly`);
       }
     }
+  });
+});
+
+describe('hw.particlesCount and hw.particlesMax (B14)', () => {
+  const settings = (rawCount, rawMax) => {
+    const s = loadStore();
+    return s.plain(s.run(`particleSettingsOf(${JSON.stringify(rawCount)}, ${JSON.stringify(rawMax)})`));
+  };
+
+  test('particleSettingsOf gives §4.5\'s values for absent, empty, text, a suffix, a fraction, a negative, zero, a big value, Max below the count and the cap', () => {
+    assert.deepEqual(settings(null, null), { count: 5000, max: 10000 }); // absent
+    assert.deepEqual(settings('', ''), { count: 5000, max: 10000 });
+    assert.deepEqual(settings('abc', 'abc'), { count: 5000, max: 10000 });
+    assert.deepEqual(settings('12abc', null), { count: 5000, max: 10000 }); // not a decimal integer string: the default, not parseInt's 12
+    assert.deepEqual(settings('2.7', null), { count: 5000, max: 10000 });
+    assert.deepEqual(settings('-5', null), { count: 5000, max: 10000 });
+    assert.deepEqual(settings(' 7', null), { count: 5000, max: 10000 });
+    assert.deepEqual(settings('1e3', null), { count: 5000, max: 10000 });
+    assert.deepEqual(settings('0', null), { count: 0, max: 10000 }); // 0 is a count (`|| 3500` made it the default)
+    assert.deepEqual(settings('007', null), { count: 7, max: 10000 });
+    assert.deepEqual(settings('20000', null), { count: 20000, max: 20000 }); // Max: the larger of 10,000 and the count
+    assert.deepEqual(settings('9999', null), { count: 9999, max: 10000 });
+    assert.deepEqual(settings('900', '400'), { count: 400, max: 400 }); // Max below the count: the count is clamped
+    assert.deepEqual(settings('300', '400'), { count: 300, max: 400 });
+    assert.deepEqual(settings(null, '300'), { count: 300, max: 300 }); // the default count 5,000 is clamped to a Max below it
+    assert.deepEqual(settings(null, '0'), { count: 0, max: 0 });
+    assert.deepEqual(settings('5000', '-1'), { count: 5000, max: 10000 }); // a Max that isn't one reads as absent
+    assert.deepEqual(settings('1000000', null), { count: 1000000, max: 1000000 });
+    assert.deepEqual(settings('1000001', null), { count: 1000000, max: 1000000 }); // above the cap: both are capped
+    assert.deepEqual(settings('99999999999999999999', null), { count: 1000000, max: 1000000 });
+    assert.deepEqual(settings('5000', '99999999999'), { count: 5000, max: 1000000 });
+    assert.deepEqual(settings('2000000', '3000000'), { count: 1000000, max: 1000000 });
+  });
+
+  test('it reads no storage and writes none: the same values from the same strings, and no write in the log', () => {
+    const s = loadStore({ local: { 'hw.particlesCount': '123', 'hw.particlesMax': '456' } });
+    assert.deepEqual(s.plain(s.run("particleSettingsOf(null, null)")), { count: 5000, max: 10000 }); // it takes the strings it is given only
+    assert.deepEqual(s.log, []);
+  });
+
+  test('the two keys are written only through the settings write, from js/particles.js, and read only by js/utils.js\'s load', () => {
+    for (const key of ['hw.particlesCount', 'hw.particlesMax']) {
+      const uses = all(key);
+      assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], `${key}: no write that bypasses writeSetting`);
+      assert.ok(uses.filter((u) => u.kind === 'write').every((u) => u.file === 'particles.js'), `${key} is written from js/particles.js only`);
+      assert.deepEqual(uses.filter((u) => u.kind === 'read').map((u) => u.file), ['utils.js'], `${key} is read by the load only`);
+    }
+    // hw.particlesMax: one handler, writing the clamped Max; hw.particlesCount: setParticleCount (every count change and Reset) and the Max handler's clamp
+    assert.deepEqual(all('hw.particlesMax').filter((u) => u.kind === 'write').map((u) => u.value), ['max']);
+    assert.deepEqual(all('hw.particlesCount').filter((u) => u.kind === 'write').map((u) => u.value).sort(), ['max', 'next']);
+  });
+
+  test('the load calls particleSettingsOf and no code parses the stored count with parseInt or `|| 3500`', () => {
+    assert.match(sources['utils.js'], /particleSettingsOf\(localStorage\.getItem\('hw\.particlesCount'\), localStorage\.getItem\('hw\.particlesMax'\)\)/);
+    for (const [file, code] of Object.entries(sources)) {
+      assert.doesNotMatch(code, /parseInt\([^)]*particles/, `${file}: no parseInt of the particle keys`);
+      assert.doesNotMatch(code, /\b3500\b/, `${file}: the old default is gone`);
+    }
+    assert.match(sources['globals.js'], /particlesCount: 5000,/);
+    assert.match(sources['globals.js'], /particlesMax: 10000,/);
+    assert.doesNotMatch(sources['globals.js'], /localStorage\.getItem\(["']hw\.particles/, 'globals.js reads no particle key: it runs before js/store.js');
+  });
+
+  test('the markup: the count has min 0, step 1 and max, Max has min 0, step 1 and max 1,000,000, and no 3500 is left', () => {
+    const html = fs.readFileSync(classicPath('index.html'), 'utf8');
+    assert.match(html, /<input type="number" id="particleCount" min="0" step="1" max="10000" value="5000">/);
+    assert.match(html, /<input type="number" id="particleMax" min="0" step="1" max="1000000" value="10000">/);
+    assert.doesNotMatch(html, /3500/);
   });
 });

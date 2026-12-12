@@ -42,6 +42,26 @@ const SEAL_REREAD_MS = 250;
 // another tab made while the dialog was open reached the page about 15 ms after it in WebKit, and 200 ms kept it every time.
 const SETTLE_MS = 250;
 
+// The particle settings (v1.1.4, B14; roadmap §4.5 and §4.12, frozen): hw.particlesCount and hw.particlesMax are decimal integer strings
+// from 0 to 1,000,000, and both are capped at 1,000,000. `particleSettingsOf(rawCount, rawMax)` is the one function that reads them,
+// for the load; it takes the two raw stored values (a string, or null for an absent key) and writes nothing.
+const PARTICLE_CAP = 1000000;
+const PARTICLE_DEFAULT_COUNT = 5000;
+const PARTICLE_DEFAULT_MAX = 10000;
+
+/**
+ * The particle count and Max as the stored strings give them, the way the new app seeds them (§4.5): the count is the stored
+ * `hw.particlesCount` if it is a decimal integer string (`/^[0-9]+$/`: '0' counts, '-5', '2.7', '12abc' and '' don't), else 5,000;
+ * Max is the stored `hw.particlesMax` if it is one, else the larger of 10,000 and the count; both are capped at 1,000,000, and the
+ * count is clamped to Max. Returns { count, max }.
+ */
+function particleSettingsOf(rawCount, rawMax) {
+  const isWhole = (v) => typeof v === 'string' && /^[0-9]+$/.test(v);
+  const count = isWhole(rawCount) ? Math.min(Number(rawCount), PARTICLE_CAP) : PARTICLE_DEFAULT_COUNT;
+  const max = isWhole(rawMax) ? Math.min(Number(rawMax), PARTICLE_CAP) : Math.min(Math.max(PARTICLE_DEFAULT_MAX, count), PARTICLE_CAP);
+  return { count: Math.min(count, max), max };
+}
+
 // The deferred-deletion queue and the key v2 protects (roadmap §4.8, frozen). Classic only reads mp.protectedFiles.
 const PENDING_DELETES_KEY = 'mp.pendingDeletes';
 const PROTECTED_FILES_KEY = 'mp.protectedFiles';

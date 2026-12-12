@@ -954,17 +954,12 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'n' && !els.itemDialog.open && !putBackDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
 });
 
-// fixes hitting reset on enter
+// Enter in the amount or the Max field leaves the field, so its `change` stores the value (it never reset anything)
 window.addEventListener("keypress", (e) => {
-  if (e.key === "Enter" && (document.activeElement === document.getElementById('particleCount'))) {
-    // Cancel the default action
+  const field = document.activeElement;
+  if (e.key === "Enter" && (field === document.getElementById('particleCount') || field === document.getElementById('particleMax'))) {
     e.preventDefault();
-    
-    //unfocus the element
-    document.getElementById('particleCount').blur();
-
-    //force-update particles
-    document.getElementById('particleCount').value = document.getElementById('particleCount').value;
+    field.blur();
   }
   else if(e.key === "Enter" && els.itemDialog.open && els.descInput != document.activeElement){
     e.preventDefault();
