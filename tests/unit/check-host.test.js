@@ -1,0 +1,432 @@
+// tools/check-host.mjs, the pure parts and each check's judge on canned responses (v1.1.6 brief item 6, "Tests > Tools"). No
+// server, no network: a canned world answers every path from the repository's own files and server modules, and a test changes
+// one thing in it. The real servers are tests/server/check-host.test.js and check-host-public.test.js.
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import zlib from 'node:zlib';
+import {
+  ORIGIN_IDS, PUBLIC_IDS, ToolError, buildPrivateProbes, diagnoseBytes, expectedCacheControl, judgeCsp, loadRepoModules, main,
+  parseArgs, probesFromHtml, runChecks, show, urlPathOf,
+} from '../../tools/check-host.mjs';
+import { REPO_ROOT } from '../helpers/paths.js';
+
+const mods = await loadRepoModules(REPO_ROOT);
+const FILES = mods.allowlist.listSiteFiles(REPO_ROOT);
+const disk = (file) => fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')));
+
+/** What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw. */
+function world({ change = (req, res) => res } = {}) {
+  const sec = mods.headers.securityHeaders({ production: true });
+  const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+  const answer = (status, body, mime, cache, extra = {}) => ({
+    status,
+    body: Buffer.isBuffer(body) ? body : Buffer.from(body),
+    headers: lower({ ...sec, 'Cache-Control': cache, 'Content-Type': mime, ...extra }),
+  });
+  const calls = [];
+  const transport = async (req) => {
+    calls.push(req);
+    const p = req.path.split('?')[0];
+    let res;
+    const file = p === '/' ? 'index.html' : FILES.find((f) => urlPathOf(f) === p);
+    if (req.base.startsWith('http://') && !req.base.includes('127.0.0.1')) {
+      res = { status: 301, body: Buffer.alloc(0), headers: { location: `https://${new URL(req.base).hostname}${req.path}` } };
+    } else if (p === '/sw.js') res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
+    else if (p === '/api/health') res = answer(200, '{"ok":true,"reminders":"off"}', 'application/json; charset=utf-8', mods.headers.CACHE_API);
+    else if (file) {
+      const mime = mods.mime.mimeFor(file);
+      res = answer(200, disk(file), mime, expectedCacheControl(file, mods.headers), mods.headers.cspHeaders(file, mime));
+    } else res = answer(404, 'Not found\n', 'text/plain; charset=utf-8', mods.headers.CACHE_DEFAULT);
+    if (res.status === 200 && p !== '/api/health') {
+      // ETag, 304 and gzip as the server does them, so the origin-only checks pass in the canned world too.
+      const etag = `"${createHash('sha256').update(res.body).digest('base64url')}"`;
+      const compressible = /^(text\/(html|css|javascript|markdown)|application\/json|image\/svg)/.test(res.headers['content-type']);
+      const gz = res.body.length >= 1024 && compressible && /gzip/.test(req.headers['accept-encoding'] ?? '');
+      if (compressible) res.headers.vary = 'Accept-Encoding';
+      res.headers.etag = etag;
+      if (req.headers['if-none-match'] === etag) res = { ...res, status: 304, body: Buffer.alloc(0) };
+      else if (gz) res = { ...res, body: zlib.gzipSync(res.body), headers: { ...res.headers, 'content-encoding': 'gzip' } };
+    }
+    return change(req, res);
+  };
+  transport.calls = calls;
+  return transport;
+}
+
+const run = (transport, mode = 'origin', base = mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test') =>
+  runChecks({ mode, base, repo: REPO_ROOT, transport, modules: mods });
+const byId = (results, id) => results.find((r) => r.id === id);
+const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id);
+const setHeader = (res, name, value) => ({ ...res, headers: { ...res.headers, [name]: value } });
+const dropHeader = (res, name) => {
+  const { [name]: _gone, ...headers } = res.headers;
+  return { ...res, headers };
+};
+
+describe('parseArgs', () => {
+  const cwd = path.resolve(os.tmpdir(), 'somewhere');
+  test('--origin and --public, each alone, in both flag forms', () => {
+    const a = parseArgs(['--origin', 'http://127.0.0.1:8385'], { cwd });
+    assert.deepEqual([a.mode, a.base, a.json], ['origin', 'http://127.0.0.1:8385', false]);
+    const b = parseArgs(['--public=https://todo.example.org/', '--json'], { cwd });
+    assert.deepEqual([b.mode, b.base, b.json], ['public', 'https://todo.example.org', true]);
+    assert.equal(parseArgs(['--origin', 'https://host.example.org'], { cwd }).base, 'https://host.example.org');
+  });
+  test('--repo defaults to the working directory and is resolved against it', () => {
+    assert.equal(parseArgs(['--origin', 'http://h:1'], { cwd }).repo, cwd);
+    assert.equal(parseArgs(['--origin', 'http://h:1', '--repo', 'sub'], { cwd }).repo, path.join(cwd, 'sub'));
+  });
+  test('neither mode, both modes and a repeated mode are usage errors', () => {
+    assert.throws(() => parseArgs([], { cwd }), ToolError);
+    assert.throws(() => parseArgs(['--json'], { cwd }), /exactly one/);
+    assert.throws(() => parseArgs(['--origin', 'http://a:1', '--public', 'https://b.example.org'], { cwd }), /exactly one/);
+    assert.throws(() => parseArgs(['--origin', 'http://a:1', '--origin', 'http://b:1'], { cwd }), /exactly one/);
+  });
+  test('--public takes an https host only; --origin takes no path, query, hash or credentials', () => {
+    for (const bad of ['http://todo.example.org', 'https://todo.example.org/index.html', 'https://todo.example.org/?x=1', 'https://todo.example.org#a', 'https://user@todo.example.org', 'https://todo.example.org:8443', 'todo.example.org']) {
+      assert.throws(() => parseArgs(['--public', bad], { cwd }), ToolError, bad);
+    }
+    for (const bad of ['http://a:1/x', 'http://a:1/?q', 'http://a:1#h', 'http://u:p@a:1', 'ftp://a:1', 'a:1']) {
+      assert.throws(() => parseArgs(['--origin', bad], { cwd }), ToolError, bad);
+    }
+  });
+  test('an unknown flag and a missing value are usage errors, and --help wins over everything', () => {
+    assert.throws(() => parseArgs(['--origin', 'http://a:1', '--bogus'], { cwd }), /unknown argument/);
+    assert.throws(() => parseArgs(['--origin'], { cwd }), /needs a value/);
+    assert.throws(() => parseArgs(['--origin', 'http://a:1', '--repo'], { cwd }), /needs a value/);
+    assert.deepEqual(parseArgs(['--help', '--bogus'], { cwd }), { help: true });
+  });
+});
+
+describe('probesFromHtml', () => {
+  test('on the real index.html: the first script is a versioned vendor path, the first non-vendor script is js/globals.js', () => {
+    const html = disk('index.html').toString('utf8');
+    const probes = probesFromHtml(html);
+    assert.equal(probes.length, 3);
+    assert.ok(mods.headers.isVersionedVendorPath(probes[0].split('?')[0].slice(1)), probes[0]);
+    assert.match(probes[0], /\.js\?v=/);
+    assert.match(probes[1], /^\/css\/[^?]+\.css\?v=/);
+    assert.match(probes[2], /^\/js\/globals\.js\?v=/, 'the first script outside vendor/');
+  });
+  test('planted HTML: a commented-out tag, rel=icon, another host, a module script', () => {
+    const html = [
+      '<!-- <script src="js/old.js?v=0"></script> -->',
+      '<link rel="icon" href="img/favicon.ico">',
+      '<link rel="stylesheet" href="https://fonts.example.org/x.css">',
+      '<link rel="stylesheet" href="//cdn.example.org/y.css">',
+      '<script src="https://cdn.example.org/lib.js"></script>',
+      '<script type="module" src="/src/main.js?v=2"></script>',
+      '<script>inline()</script>',
+      "<link href='css/a.css?v=2' rel='stylesheet'>",
+      '<script src="./js/app.js?v=2"></script>',
+    ].join('\n');
+    assert.deepEqual(probesFromHtml(html), ['/src/main.js?v=2', '/css/a.css?v=2', '/src/main.js?v=2'].filter((x, i, a) => a.indexOf(x) === i));
+  });
+  test('no script, no stylesheet: nothing to probe', () => {
+    assert.deepEqual(probesFromHtml('<html><link rel="icon" href="a.ico"></html>'), []);
+  });
+});
+
+describe('the cache expectation, the bytes diagnosis and the probe builder', () => {
+  test('expectedCacheControl: immutable for a versioned vendor file, no-cache for the rest, no-store for the API', () => {
+    const vendor = FILES.find((f) => mods.headers.isVersionedVendorPath(f));
+    assert.ok(vendor, 'the repo has a versioned vendor file');
+    assert.equal(expectedCacheControl(vendor, mods.headers), mods.headers.CACHE_IMMUTABLE);
+    assert.equal(expectedCacheControl('vendor/MANIFEST.json', mods.headers), 'no-cache');
+    assert.equal(expectedCacheControl('index.html', mods.headers), 'no-cache');
+    assert.equal(expectedCacheControl('api/health', mods.headers), 'no-store');
+  });
+  test('diagnoseBytes: line endings, injected markup, the first differing byte', () => {
+    const file = Buffer.from('<html>\n<body>hi</body>\n</html>\n');
+    assert.match(diagnoseBytes(Buffer.from(file.toString().replace(/\n/g, '\r\n')), file, { isHtml: true }), /^line endings only/);
+    assert.match(diagnoseBytes(Buffer.from(file.toString().replace('<body>', '<body><script>x()</script>')), file, { isHtml: true }), /injected markup \(<script added\)/);
+    assert.match(diagnoseBytes(Buffer.from(file.toString().replace('<html>', '<html><style>a{}</style>')), file, { isHtml: true }), /<style added/);
+    assert.match(diagnoseBytes(Buffer.from(`${file}<!-- cdn-cgi -->`), file, { isHtml: true }), /cdn-cgi added/);
+    assert.match(diagnoseBytes(Buffer.from(`${file} `), file, { isHtml: true }), /first difference at byte 31 \(served 32 bytes, the file 31\)/);
+    // a script word in a file that is not HTML is not "injected markup"
+    assert.match(diagnoseBytes(Buffer.from('a <script'), Buffer.from('a b'), { isHtml: false }), /^first difference at byte 2/);
+    // an already-present marker is not an injection
+    const withScript = Buffer.from('<script>1</script>x');
+    assert.match(diagnoseBytes(Buffer.from('<script>1</script>y'), withScript, { isHtml: true }), /^first difference at byte 18/);
+  });
+  test('buildPrivateProbes: a file probe for each DEV_ONLY entry that has a file, and a written skip for one that has none', () => {
+    const probes = buildPrivateProbes(REPO_ROOT, mods.allowlist.DEV_ONLY);
+    const paths = probes.map((p) => p.path);
+    const harness = fs.readdirSync(path.join(REPO_ROOT, 'tests', 'harness')).sort()[0];
+    assert.ok(paths.includes(`/tests/harness/${harness}`), 'the first harness file on disk');
+    assert.ok(paths.includes('/tests/harness/') && paths.includes('/src/') && paths.includes('/node_modules/') && paths.includes('/docs/'));
+    for (const fixed of ['/package.json', '/deploy/.env', '/.git/HEAD', '/__dev/fault', '/..%2fpackage.json', '/%2e%2e/package.json', '/js%5capp.js', '/index.html%00']) {
+      assert.ok(paths.includes(fixed), fixed);
+    }
+    const srcDir = fs.existsSync(path.join(REPO_ROOT, 'src'));
+    const note = probes.find((p) => p.path === '/src/')?.note;
+    assert.equal(note === undefined, srcDir, 'src/ has a skip note exactly when it has no file on disk');
+    // a scratch repo: one dir with a file deep inside (the first sorted file), one without any file
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-probes-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'tests', 'harness', 'b'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'tests', 'harness', 'b', 'z.html'), 'x');
+      fs.writeFileSync(path.join(tmp, 'tests', 'harness', 'c.html'), 'x');
+      fs.writeFileSync(path.join(tmp, 'tests', 'harness', '.hidden'), 'x');
+      const own = buildPrivateProbes(tmp, mods.allowlist.DEV_ONLY);
+      assert.ok(own.some((p) => p.path === '/tests/harness/b/z.html'), 'sorted, depth first: b/ before c.html');
+      assert.ok(!own.some((p) => p.path.includes('.hidden')));
+      assert.match(own.find((p) => p.path === '/src/').note, /no file under src\/ on disk/);
+      assert.match(own.find((p) => p.path === '/docs/').note, /no file under docs\//);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+  test('show() cuts and cleans a value', () => {
+    assert.equal(show('a\u0007b\r\nc'), 'a?b??c');
+    assert.equal(show('x'.repeat(300)).length, 100);
+  });
+});
+
+describe('judgeCsp', () => {
+  const X = mods.headers.CLASSIC_CSP;
+  test('right, missing, both headers, Report-Only alone, an extra directive, a changed value, a header on a non-HTML file', () => {
+    assert.equal(judgeCsp({ enforced: X, reportOnly: undefined, expected: X }), null);
+    assert.match(judgeCsp({ enforced: undefined, reportOnly: undefined, expected: X }), /no Content-Security-Policy/);
+    assert.match(judgeCsp({ enforced: X, reportOnly: "script-src 'none'; report-uri https://csp-reporting.example/r", expected: X }), /a Report-Only policy the server didn't send \(an edge feature such as Page Shield\?\)/);
+    assert.match(judgeCsp({ enforced: undefined, reportOnly: X, expected: X }), /CSP_MODE is set to report-only/);
+    const extra = judgeCsp({ enforced: `${X}; report-uri https://csp-reporting.example/r`, reportOnly: undefined, expected: X });
+    assert.match(extra, /directives added: report-uri/);
+    assert.ok(!extra.includes('csp-reporting'), 'a directive name only, never its value');
+    assert.match(judgeCsp({ enforced: X.replace("'self'", "'none'"), reportOnly: undefined, expected: X }), /changed value/);
+    assert.match(judgeCsp({ enforced: X, reportOnly: undefined, expected: undefined }), /not HTML/);
+    assert.equal(judgeCsp({ enforced: undefined, reportOnly: undefined, expected: undefined }), null);
+  });
+});
+
+describe('each check on canned responses', () => {
+  test('the canned world passes every judge of both modes', async () => {
+    const o = await run(world());
+    assert.deepEqual(failing(o), [], JSON.stringify(o.filter((r) => !r.ok)));
+    assert.deepEqual(o.map((r) => r.id), [...ORIGIN_IDS]);
+    const p = await run(world(), 'public');
+    assert.deepEqual(p.map((r) => r.id), [...PUBLIC_IDS]);
+    assert.deepEqual(failing(p), [], JSON.stringify(failing(p)));
+  });
+
+  test('a check that reads nothing fails: a world that answers 404 to everything fails every file check', async () => {
+    const r = await run(world({ change: (req, res) => ({ ...res, status: 404 }) }));
+    for (const id of ['content-type', 'csp', 'bytes', 'sw-js', 'health']) assert.equal(byId(r, id).ok, false, id);
+  });
+
+  test('both CSP headers fail with the Page Shield text; Report-Only alone fails with the CSP_MODE text; an extra directive fails', async () => {
+    const html = (req) => /^\/(index\.html)?$/.test(req.path);
+    const both = await run(world({ change: (req, res) => (html(req) ? setHeader(res, 'content-security-policy-report-only', "script-src 'none'; report-uri https://csp-reporting.example/r") : res) }));
+    assert.deepEqual(failing(both), ['csp']);
+    assert.match(byId(both, 'csp').detail, /Page Shield/);
+    const only = await run(world({ change: (req, res) => (html(req) ? setHeader(dropHeader(res, 'content-security-policy'), 'content-security-policy-report-only', mods.headers.CLASSIC_CSP) : res) }));
+    assert.deepEqual(failing(only), ['csp']);
+    assert.match(byId(only, 'csp').detail, /CSP_MODE is set to report-only/);
+    const extra = await run(world({ change: (req, res) => (html(req) ? setHeader(res, 'content-security-policy', `${mods.headers.CLASSIC_CSP}; report-uri https://x.example/`) : res) }));
+    assert.deepEqual(failing(extra), ['csp']);
+    const onJs = await run(world({ change: (req, res) => (req.path === '/js/app.js' ? setHeader(res, 'content-security-policy', 'default-src none') : res) }));
+    assert.deepEqual(failing(onJs), ['csp']);
+  });
+
+  test('Clear-Site-Data on any response fails security-headers', async () => {
+    for (const where of ['/', '/mp-check-host-404', '/sw.js']) {
+      const r = await run(world({ change: (req, res) => (req.path === where ? setHeader(res, 'clear-site-data', '"storage"') : res) }));
+      assert.deepEqual(failing(r), ['security-headers'], where);
+      assert.match(byId(r, 'security-headers').detail, /Clear-Site-Data present/);
+    }
+  });
+
+  test('a changed or missing security header fails security-headers, and HSTS is judged by hsts alone', async () => {
+    const changed = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'x-content-type-options', 'sniff') : res) }));
+    assert.deepEqual(failing(changed), ['security-headers']);
+    const missing = await run(world({ change: (req, res) => (req.path === '/sw.js' ? dropHeader(res, 'permissions-policy') : res) }));
+    assert.deepEqual(failing(missing), ['security-headers']);
+    const hsts = await run(world({ change: (req, res) => setHeader(res, 'strict-transport-security', 'max-age=1') }));
+    assert.deepEqual(failing(hsts), ['hsts']);
+    const noHsts = await run(world({ change: (req, res) => dropHeader(res, 'strict-transport-security') }));
+    assert.deepEqual(failing(noHsts), ['hsts']);
+  });
+
+  test('a dev response: X-MP-Root fails security-headers, and its value (a planted path) is in neither the text nor the --json output', async () => {
+    const planted = ['', 'srv', 'planted-root-xyz'].join('/');
+    const transport = world({ change: (req, res) => setHeader(res, 'x-mp-root', encodeURIComponent(planted)) });
+    const r = await run(transport);
+    assert.deepEqual(failing(r), ['security-headers']);
+    assert.match(byId(r, 'security-headers').detail, /X-MP-Root present \(a --dev server\)/);
+    for (const flags of [[], ['--json']]) {
+      const lines = [];
+      const code = await main(['--origin', 'http://127.0.0.1:9', '--repo', REPO_ROOT, ...flags], { transport, out: (l) => lines.push(l), err: (l) => lines.push(l) });
+      assert.equal(code, 1);
+      const text = lines.join('\n');
+      assert.ok(!text.includes('planted-root-xyz') && !text.includes(encodeURIComponent(planted)), text);
+    }
+  });
+
+  test('the cache expectation: a changed Cache-Control, and a missing one, fail cache-control; an added max-age is named', async () => {
+    const r = await run(world({ change: (req, res) => (req.path === '/css/todo.css' ? setHeader(res, 'cache-control', 'no-cache, max-age=14400') : res) }));
+    assert.deepEqual(failing(r), ['cache-control']);
+    assert.match(byId(r, 'cache-control').detail, /added max-age or s-maxage/);
+    const vendor = FILES.find((f) => mods.headers.isVersionedVendorPath(f));
+    const r2 = await run(world({ change: (req, res) => (req.path === urlPathOf(vendor) ? setHeader(res, 'cache-control', 'no-cache') : res) }));
+    assert.deepEqual(failing(r2), ['cache-control']);
+    const r3 = await run(world({ change: (req, res) => (req.path === '/api/health' ? setHeader(res, 'cache-control', 'no-cache') : res) }));
+    assert.deepEqual(failing(r3), ['cache-control']);
+  });
+
+  test('a private path answered 200 fails private-paths; a 403 challenge in public mode is the challenge failure, never a pass', async () => {
+    const leak = await run(world({ change: (req, res) => (req.path === '/package.json' ? { ...res, status: 200 } : res) }));
+    assert.deepEqual(failing(leak), ['private-paths']);
+    assert.match(byId(leak, 'private-paths').detail, /\/package\.json: status 200, expected 404/);
+    const challenged = await run(world({ change: (req, res) => (req.path === '/.env' ? { ...setHeader(res, 'cf-mitigated', 'challenge'), status: 403 } : res) }), 'public');
+    assert.deepEqual(failing(challenged), ['private-paths']);
+    assert.match(byId(challenged, 'private-paths').detail, /challenged by the edge/);
+    // a plain 403 from the edge's firewall is accepted in public mode and refused in origin mode
+    const plain403 = (req, res) => (req.path === '/.env' ? { ...res, status: 403 } : res);
+    assert.deepEqual(failing(await run(world({ change: plain403 }), 'public')), []);
+    assert.deepEqual(failing(await run(world({ change: plain403 }))), ['private-paths']);
+    // a redirect or a 200 is never a pass
+    for (const status of [200, 301, 302]) {
+      const r = await run(world({ change: (req, res) => (req.path === '/docs/' ? { ...res, status } : res) }), 'public');
+      assert.deepEqual(failing(r), ['private-paths'], String(status));
+    }
+  });
+
+  test('a challenge page on every request is the one failure, "challenged by the edge", with no other check run', async () => {
+    const page = (req, res) => ({ status: 403, body: Buffer.from('<html>Just a moment...</html>'), headers: { 'content-type': 'text/html; charset=UTF-8' } });
+    const r = await run(world({ change: page }), 'public');
+    assert.deepEqual(r.map((x) => [x.id, x.ok]), [['challenge', false]]);
+    assert.match(r[0].detail, /challenged by the edge/);
+    const header = await run(world({ change: (req, res) => setHeader(res, 'cf-mitigated', 'challenge') }), 'public');
+    assert.deepEqual(header.map((x) => x.id), ['challenge']);
+  });
+
+  test('a TLS error fails the check that met it, and only that one', async () => {
+    const inner = world();
+    const transport = async (req) => {
+      if (req.path === '/js/app.js') throw Object.assign(new Error('certificate has expired for /secret/path'), { code: 'CERT_HAS_EXPIRED' });
+      return inner(req);
+    };
+    const r = await run(transport);
+    assert.deepEqual(failing(r).sort(), ['bytes', 'cache-control', 'content-type', 'csp']);
+    assert.match(byId(r, 'content-type').detail, /\/js\/app\.js: request failed \(CERT_HAS_EXPIRED\)/);
+    assert.ok(!JSON.stringify(r).includes('secret'), 'the error message is never printed');
+    const probe = async (req) => {
+      if (req.path === '/package.json') throw Object.assign(new Error('x'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+      return inner(req);
+    };
+    assert.deepEqual(failing(await run(probe)), ['private-paths']);
+  });
+
+  test('sw-js: wrong type, a CSP, another body; and a repository sw.js is what it must serve', async () => {
+    const wrongBody = await run(world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('//x') } : res) }));
+    assert.deepEqual(failing(wrongBody), ['sw-js']);
+    const withCsp = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-security-policy', mods.headers.CLASSIC_CSP) : res) }));
+    assert.deepEqual(failing(withCsp), ['sw-js']);
+    const wrongType = await run(world({ change: (req, res) => (req.path === '/sw.js' ? setHeader(res, 'content-type', 'text/plain') : res) }));
+    assert.deepEqual(failing(wrongType), ['sw-js']);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-sw-'));
+    try {
+      fs.cpSync(path.join(REPO_ROOT, 'server'), path.join(tmp, 'server'), { recursive: true });
+      for (const f of FILES) fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }), fs.copyFileSync(path.join(REPO_ROOT, f), path.join(tmp, f));
+      fs.writeFileSync(path.join(tmp, 'sw.js'), '// a real worker\n');
+      const real = await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world() });
+      assert.equal(byId(real, 'sw-js').ok, false, 'the tombstone is served but the repository has its own sw.js');
+      const t2 = world({ change: (req, res) => (req.path === '/sw.js' ? { ...res, body: Buffer.from('// a real worker\n') } : res) });
+      assert.equal(byId(await runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: t2 }), 'sw-js').ok, true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('health: misconfigured by name, an unexpected value, ok false, not JSON, a bad status', async () => {
+    const health = (body, extra = {}) => world({ change: (req, res) => (req.path === '/api/health' ? { ...res, body: Buffer.from(body), ...extra } : res) });
+    const mis = byId(await run(health('{"ok":true,"reminders":"misconfigured"}')), 'health');
+    assert.equal(mis.ok, false);
+    assert.match(mis.detail, /^reminders: misconfigured/);
+    const odd = byId(await run(health('{"ok":true,"reminders":"perhaps"}')), 'health');
+    assert.equal(odd.detail, 'reminders: unexpected value');
+    assert.equal(byId(await run(health('{"ok":false,"reminders":"off"}')), 'health').ok, false);
+    assert.equal(byId(await run(health('nope')), 'health').ok, false);
+    assert.equal(byId(await run(health('{"ok":true,"reminders":"on"}')), 'health').ok, true);
+    assert.equal(byId(await run(health('{}', { status: 500 })), 'health').ok, false);
+  });
+
+  test('public mode: an IP literal is a warning, the checks still run', async () => {
+    const r = await run(world(), 'public', 'https://203.0.113.9');
+    assert.equal(r[0].id, 'public-host');
+    assert.equal(r[0].ok, true);
+    assert.equal(r[0].warn, true);
+    assert.deepEqual(r.slice(1).map((x) => x.id), [...PUBLIC_IDS]);
+  });
+
+  test('https-redirect: 301 to the same host over https with path and query kept; anything else fails', async () => {
+    const ok = await run(world(), 'public');
+    assert.equal(byId(ok, 'https-redirect').ok, true);
+    const bad = (mutate) => world({ change: (req, res) => (req.base.startsWith('http://') ? mutate(req, res) : res) });
+    const found = await run(bad((req, res) => ({ ...res, status: 302 })), 'public');
+    assert.deepEqual(failing(found), ['https-redirect']);
+    const other = await run(bad((req, res) => setHeader(res, 'location', `https://evil.example${req.path}`)), 'public');
+    assert.deepEqual(failing(other), ['https-redirect']);
+    const lost = await run(bad((req, res) => setHeader(res, 'location', 'https://fake.test/')), 'public');
+    assert.deepEqual(failing(lost), ['https-redirect'], 'the query of /index.html?x=1 is lost');
+    const plain = await run(bad((req, res) => ({ ...res, status: 200, headers: {} })), 'public');
+    assert.deepEqual(failing(plain), ['https-redirect']);
+  });
+
+  test('cache-as-delivered probes what the delivered HTML names, and prints cf-cache-status without failing', async () => {
+    const t = world({ change: (req, res) => setHeader(res, 'cf-cache-status', 'DYNAMIC') });
+    const r = await run(t, 'public');
+    assert.equal(byId(r, 'cache-as-delivered').ok, true);
+    assert.match(byId(r, 'cache-as-delivered').detail, /cf-cache-status: DYNAMIC/);
+    const asked = t.calls.map((c) => c.path);
+    assert.ok(asked.some((p) => /^\/js\/globals\.js\?v=/.test(p)), 'a probe with its query');
+    assert.ok(asked.some((p) => /^\/vendor\/.*\.js\?v=/.test(p)));
+    const added = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'cache-control', 'no-cache, s-maxage=60') : res) }), 'public');
+    assert.deepEqual(failing(added).sort(), ['cache-as-delivered', 'cache-control']);
+    assert.match(byId(added, 'cache-as-delivered').detail, /added max-age or s-maxage/);
+  });
+
+  test('runChecks refuses a folder that is not the repository, naming the module and no path', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-notrepo-'));
+    try {
+      await assert.rejects(
+        runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: tmp, transport: world() }),
+        (err) => err instanceof ToolError && /server\/lib\/headers\.mjs/.test(err.message) && !err.message.includes(tmp),
+      );
+      const lines = [];
+      const code = await main(['--origin', 'http://127.0.0.1:9', '--repo', tmp], { out: (l) => lines.push(l), err: (l) => lines.push(l) });
+      assert.equal(code, 2);
+      assert.ok(!lines.join('\n').includes(tmp));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('main', () => {
+  test('--help exits 0 and starts with "usage:"; a usage error exits 2; the exit code follows the checks', async () => {
+    const lines = [];
+    assert.equal(await main(['--help'], { out: (l) => lines.push(l) }), 0);
+    assert.match(lines[0], /^usage: /);
+    const err = [];
+    assert.equal(await main(['--origin'], { err: (l) => err.push(l) }), 2);
+    assert.equal(await main([], { err: () => {} }), 2);
+    const out = [];
+    assert.equal(await main(['--origin', 'http://127.0.0.1:9', '--repo', REPO_ROOT, '--json'], { transport: world(), out: (l) => out.push(l) }), 0);
+    const parsed = JSON.parse(out.join('\n'));
+    assert.deepEqual(parsed.map((r) => r.id), [...ORIGIN_IDS]);
+    assert.ok(parsed.every((r) => typeof r.ok === 'boolean' && typeof r.detail === 'string'));
+  });
+  test('one line per check in the text form: "ok|FAIL|warn <id> <detail>" and a summary', async () => {
+    const out = [];
+    await main(['--public', 'https://203.0.113.9', '--repo', REPO_ROOT], { transport: world(), out: (l) => out.push(l) });
+    assert.match(out[0], /^warn public-host /);
+    assert.ok(out.slice(1, -1).every((l) => /^(ok|FAIL) [a-z-]+ /.test(l)));
+    assert.match(out.at(-1), /^check-host public https:\/\/203\.0\.113\.9: 12 checks, 0 failed, 1 warnings$/);
+  });
+});
