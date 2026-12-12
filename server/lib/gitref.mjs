@@ -6,6 +6,7 @@
 // that an HTML document gets the CDN-to-vendored rewrite of refrewrite.mjs (v1.1.1), done by the server per response.
 
 import { execFile } from 'node:child_process';
+import { errorLabel } from './log.mjs';
 
 /** name -> commit hash, or tag. */
 export const REF_MAP = Object.freeze({
@@ -31,18 +32,25 @@ function git(args, cwd) {
   });
 }
 
-/** The commit hash a name points to in the repository at `cwd`, or null. */
+/**
+ * The commit hash a name points to in the repository at `cwd`, or null when the name is unknown or git says the ref is not
+ * there (exit code 1 of `rev-parse --verify --quiet`: `cp1` before the tag v1.1 exists, a commit this clone doesn't have).
+ * Every other failure is rethrown (v1.1.6): exit 128 (not a repository, dubious ownership), ENOENT (no git on PATH), a
+ * timeout. A caller that swallowed them all would serve a 404 for a checkout that git merely cannot read, and nobody would know.
+ */
 export async function resolveRef(name, cwd) {
   if (!isRefName(name)) return null;
   const entry = REF_MAP[name];
   const spec = entry.commit ? `${entry.commit}^{commit}` : `refs/tags/${entry.tag}^{commit}`;
+  let out;
   try {
-    const out = await git(['rev-parse', '--verify', '--quiet', spec], cwd);
-    const hash = out.toString('utf8').trim();
-    return /^[0-9a-f]{40}$/.test(hash) ? hash : null;
-  } catch {
-    return null;
+    out = await git(['rev-parse', '--verify', '--quiet', spec], cwd);
+  } catch (err) {
+    if (err?.code === 1) return null;
+    throw err;
   }
+  const hash = out.toString('utf8').trim();
+  return /^[0-9a-f]{40}$/.test(hash) ? hash : null;
 }
 
 function field(buf, start, len) {
@@ -102,17 +110,48 @@ export function parseTar(buf) {
   return { files, dirs };
 }
 
+/** The one stderr line of a git failure (v1.1.5's logging policy: a fixed message and a code or name, never a path, a URL or git's stderr). */
+export function gitFailureLine(label) {
+  return `mp-server: /__dev/ref/ git failed (${label}); check that git is on PATH and the folder is a repository you own`;
+}
+
+/** `exit <n>` for git's numeric exit status, else the error's code or name as v1.1.5's errorLabel gives it. */
+export function gitFailureLabel(err) {
+  return typeof err?.code === 'number' ? `exit ${err.code}` : errorLabel(err);
+}
+
 /**
  * Lazy per-server store of archive copies, keyed by commit hash.
  * A name that resolved to a commit keeps that hash for the life of the server (a commit hash never changes, and a tag
  * that exists is not moved during a run), so a page with fifteen files costs one `git rev-parse`, not fifteen. Requests
  * that arrive while the first one is still resolving share it. A miss (an unknown name, a tag that doesn't exist yet,
  * a git failure) is never kept: a tag created later (v1.1 at CP-1) is found by the next request.
- * `resolve` and `archive` are for tests; they default to git.
+ * A git failure (not a plain missing ref) answers like a miss and is reported with `log`, one line per label per store, so a
+ * broken checkout is not a silent 404 and a page of fifteen files is not fifteen lines. `log` defaults to stderr.
+ * `resolve`, `archive` and `log` are for tests; they default to git and to a stderr line writer.
  */
-export function createRefStore(cwd, { resolve = resolveRef, archive = (hash) => git(['archive', '--format=tar', hash], cwd) } = {}) {
+export function createRefStore(
+  cwd,
+  { resolve = resolveRef, archive = (hash) => git(['archive', '--format=tar', hash], cwd), log = (line) => console.error(line) } = {},
+) {
   const loaded = new Map();
   const hashes = new Map(); // name -> Promise<hash|null>, dropped again when it didn't resolve to a hash
+  const reported = new Set(); // the labels already written: this store's own, so two stores never share one
+  const report = (err) => {
+    let label;
+    try {
+      label = gitFailureLabel(err);
+    } catch {
+      label = 'unknown';
+    }
+    if (reported.has(label)) return;
+    reported.add(label);
+    try {
+      log(gitFailureLine(label));
+    } catch {
+      // a logger that throws must not turn a miss into a 500
+    }
+  };
   const hashOf = (name) => {
     if (!hashes.has(name)) {
       const pending = resolve(name, cwd);
@@ -124,7 +163,10 @@ export function createRefStore(cwd, { resolve = resolveRef, archive = (hash) => 
   return {
     /** Resolves to { hash, files, dirs } or null when the name is unknown, its tag is missing, or git fails. */
     async get(name) {
-      const hash = await hashOf(name).catch(() => null);
+      const hash = await hashOf(name).catch((err) => {
+        report(err);
+        return null;
+      });
       if (!hash) return null;
       if (!loaded.has(hash)) {
         loaded.set(hash, Promise.resolve(archive(hash)).then(parseTar));
@@ -132,7 +174,8 @@ export function createRefStore(cwd, { resolve = resolveRef, archive = (hash) => 
       }
       try {
         return { hash, ...(await loaded.get(hash)) };
-      } catch {
+      } catch (err) {
+        report(err);
         return null;
       }
     },
