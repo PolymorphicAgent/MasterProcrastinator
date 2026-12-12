@@ -218,12 +218,16 @@ inline-readonly, bugs-o3 and the new ones) pass in every project they run in.` }
 - I2 (item 25): fileInfo reads the head only (imageDecodes goes; decodes = isSafeImageKind(kind), "not known to fail");
   setStoredImage(img, url, info, fallback, isCurrent) at the four blob: <img> sites, listener before src, acting only
   for the current draw and while src is still its URL, never revoking. Move BROKEN_PNG out of the trace-on specs into
-  the new untrusted-broken-image.spec.js (trace off, no allowance). FIRST run that spec in firefox and webkit: if an
-  engine logs the failed decode as a console error the guard counts, stop and return ok false (never an allowance).
+  the new untrusted-broken-image.spec.js (trace off, no allowance).
+- BEFORE ANY CODE of this part: item 25's probe (its "a probe first": a throwaway spec under ${SCRATCH}, guard() with
+  tracing off, an <img> given a blob: URL of BROKEN_PNG, in chromium, firefox and webkit). If an engine reports a console
+  error or page error, stop and return ok false before your first commit (never an allowance). Also check canStoreBlob
+  in WebKit on this machine and write the answer in the Log.
 - B36 (item 22, js/utils.js, rasters only after I2): after a deadline, fileRaster's png stays the rejected promise until
   the raster behind it has settled, then the entry is dropped. decodeSerially still frees the queue at the deadline, a
-  failure of the bytes stays cached, a head read that fails still drops the entry at once, and decodeChain stays the
-  global the specs drain. Its test holds one BMP's createImageBitmap call on a fake clock (page.clock).
+  failure of the bytes stays cached, fileInfo (head read only) is left as item 25 made it, and decodeChain stays the
+  global the specs drain. Its test holds one BMP's createImageBitmap call on a fake clock (page.clock) and counts
+  calls in flight per file (the brief's Tests, B36).
 - Item 23 (tests/helpers/seed.js): readFiles keeps its three attempts, 100 ms apart, and its words ("failed with
   NotReadableError in all 3 attempts"). When it gives up it names the record whose read failed and adds two probes: a
   fresh Blob read with blob.text() in the same page (never Blob.prototype.arrayBuffer, and no getAll in the test's
