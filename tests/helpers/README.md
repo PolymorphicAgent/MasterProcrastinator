@@ -426,6 +426,60 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
   `reducedWithoutBlobs` (annotation `untestable`), which checks `fileKind` on blobs made in the page and an octet-stream object URL opened through a link.
 
+## Deploy files, tools and the repository's own checks (v1.1.6)
+
+Nothing here needs Docker, a browser or the network. Run them with `npm run test:unit` and `npm run test:server`.
+
+- **`deploy-parse.js`** reads the three deploy files for `tests/unit/deploy-agreement.test.js`, `deploy-compose.test.js`,
+  `deploy-readme.test.js` and `tests/server/deploy-image.test.js`: `readDockerfile()` (instructions in order, upper-cased, with
+  continuations joined and comments dropped; `parseCopy`, `jsonForm`, `parseEnv`, `parseArg` read one instruction's
+  arguments), `readDockerignore()` with `contextFiles(rules, files)` (an emulated build context: the last matching rule wins),
+  and `readCompose()` over `parseYaml`, which reads only the YAML the compose file uses. **Every parser throws
+  `DeployParseError` on what it doesn't know** (an unknown instruction, a here-document, an anchor, a duplicate key, a bracket
+  pattern in the `.dockerignore`), so a file the test can't read fails and never passes. Every test that uses it also asserts
+  that it read a `FROM`, a `COPY` and a `CMD`: a parser that reads nothing must fail. Paths come from `SITE` and `DEV_ONLY` in
+  `server/lib/allowlist.mjs` (`listSiteFiles`), never from a literal in a test. A failure of the set comparison says which
+  three files to edit (`allowlist.mjs`, `deploy/Dockerfile`, `.dockerignore`).
+- **The image tree** (`deploy-image.test.js`, POSIX only): the test carries out the Dockerfile's own `COPY` list into a
+  temporary folder, filtered through the `.dockerignore`, makes it read-only, and starts the parsed `CMD` from it with
+  `process.execPath`, `HOST=127.0.0.1` and `PORT=0`. A `COPY` of a folder the `.dockerignore` keeps out passes there, as it
+  would in Docker; `deploy-agreement` catches that one.
+- **The fake Cloudflare** (`tests/server/check-host-public.test.js`): `check-host --public` runs through a transport that maps
+  `https://fake.test` to an in-test proxy in front of a production server (`startServer({ dev: false })`) and
+  `http://fake.test` to a server that answers a redirect. The proxy buffers each answer and lets the test's `mode.edge`
+  change it (a header added, the body rewritten, a challenge page), so every edge behaviour of the README is a few lines, and no
+  request leaves the machine. Each case asserts the **exact set of failing check ids** (`failing(results)`), and that every other
+  id passes. `tests/server/check-host.test.js` does the same against real servers (a `--dev` one, a production one, and
+  `copyServer(dest, { extra })` copies with one file changed); a case never asserts on prose, only on ids and, for a
+  diagnosis, on one phrase.
+- **`canonicalPath(p)`** (`paths.js`): the one form in which two paths to the same folder compare equal (`realpathSync.native`,
+  then `path.resolve`, lower-cased on win32). Compare `canonicalPath(a) === canonicalPath(b)`, never the raw strings;
+  `global-setup.js` and the root comparisons of `tests/server/static.test.js` use it. A test that makes a symlink (a junction on
+  win32) of its own is `tests/unit/canonical-path.test.js`.
+- **`repo-lint.js`** is behind `line-endings.test.js` and `case-references.test.js`: `git(args)` runs git through `execFile` with
+  `LC_ALL=C` and throws `GitUnavailable`, whose message names the cause (git missing, not a repository, dubious ownership) and
+  never repeats git's own text. These tests **fail when git can't run**, never skip. The readers (`parseEolList`,
+  `htmlReferences`, `cssUrls`, `jsPathLiterals`) and the verdicts (`eolViolations`, `caseProblems`) are pure and are tested on
+  planted input; compare with `git ls-files`, never with `fs.existsSync` (a case-insensitive disk would pass a wrong case).
+- **`machine-patterns.js`** is behind `machine-paths.test.js`: `findings(text)` returns a home folder, a Windows user path,
+  an application-data spelling or an e-mail address. Every pattern is built from pieces, so the file holds none of what it looks
+  for. A test or a document that needs such a string builds it from pieces too; the **allow-list is exact** (file, string,
+  reason) and an entry that matches nothing fails. A URL's user-and-password part and an address at a reserved example host
+  (`example.com`, `*.example`, `*.test`) are not addresses. **The progress files describe the allowed strings and never spell
+  them.**
+- **`docs-commands.js`** is behind `docs-commands.test.js`: a document's `npm run <name>` must be a `package.json` script, the
+  `tools/`, `tests/`, `docs/`, `deploy/` and `server/` paths it names must exist, and a version marker ("from v1.1.x", "until it
+  exists") is a failure. v1.1.6's README Development section is checked by the same helper.
+- **The tools' own tests** import the tool and call its exported functions with a fake `deps` or `transport`
+  (`runChecks({ mode, base, repo, transport })`, `main(argv, deps)`), and `tests/unit/tools-syntax.test.js` runs every
+  `tools/*.mjs` with `--help` (exit 0, first line `usage:`) and imports it in a child whose `child_process` throws on a
+  spawn: importing prints nothing, spawns nothing and exits. A tool's `main` is guarded with
+  `import.meta.url === pathToFileURL(process.argv[1]).href`. Windows-looking paths and user-and-password URLs in a test are
+  built from pieces, for the machine-paths scan.
+- **The locale.** `playwright.config.js` sets `locale: 'en-US'` in its top-level `use` (and no `timezoneId`), pinned in
+  `tests/unit/launch-json.test.js` and checked by `smoke-locale.spec.js` in every engine, so a test that reads a formatted date
+  or number gets the same text on every machine.
+
 ## A fresh clone, and a machine change
 
 See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do.
