@@ -584,6 +584,96 @@ test('B21: each file is rasterized once however often the list is drawn, one at 
   expect(stats.inFlight).toBe(0);
 });
 
+// B36 (found in v1.1.3's Finalize, fixed in v1.1.4, item 22): a raster that passed its deadline went on, and the next draw started another
+// raster of the same file while the first still ran. Now the file's entry keeps the deadline's rejection until the raster it started has
+// settled; the deadline still frees the queue for the next file. The clock is Playwright's (page.clock: installed, time moves only when the
+// test moves it), and an init script wraps createImageBitmap: it counts the calls and the calls in flight per file (by the blob's size: the two
+// BMPs differ in size) and holds the first call that is made until the test releases it.
+test('B21: B36: a raster that passed its deadline is not started again before it has settled, and the queue goes on at the deadline', async ({ page }) => {
+  const SIZE = { f_ibmp: bmp(4, 2).length, f_ibmp2: bmp(6, 3).length };
+  expect(SIZE.f_ibmp).not.toBe(SIZE.f_ibmp2);
+  await seed(page, {
+    local: {
+      ...KNOWN,
+      'hw.tasks': [
+        { ...kindsTask, id: 't_h1', title: 'First BMP', iconId: 'f_ibmp', attachments: [] },
+        { ...kindsTask, id: 't_h2', title: 'Second BMP', iconId: 'f_ibmp2', attachments: [] },
+      ],
+    },
+    files: IMAGE_FILES,
+  });
+  await watchFiles(page); // for the reads of a draw: when they are all delivered, a raster that the draw would start has been started
+  await page.addInitScript(() => {
+    const stats = (window.__held = { calls: {}, inFlight: {}, maxInFlight: {}, totalInFlight: 0, maxTotalInFlight: 0, heldSize: null, release: null });
+    const create = window.createImageBitmap;
+    window.createImageBitmap = function (...args) {
+      const size = args[0] && args[0].size;
+      stats.calls[size] = (stats.calls[size] || 0) + 1;
+      stats.inFlight[size] = (stats.inFlight[size] || 0) + 1;
+      stats.maxInFlight[size] = Math.max(stats.maxInFlight[size] || 0, stats.inFlight[size]);
+      stats.totalInFlight += 1;
+      stats.maxTotalInFlight = Math.max(stats.maxTotalInFlight, stats.totalInFlight);
+      const done = () => { stats.inFlight[size] -= 1; stats.totalInFlight -= 1; };
+      let p;
+      if (stats.heldSize === null) { // the first call of the page is held until the test releases it
+        stats.heldSize = size;
+        p = new Promise((resolve) => { stats.release = () => resolve(); }).then(() => create.apply(this, args));
+      } else {
+        p = create.apply(this, args);
+      }
+      p.then(done, done);
+      return p;
+    };
+  });
+  await page.clock.install(); // time moves only when the test moves it: the deadline is then the test's to pass
+  await gotoClassic(page);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  const stats = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__held)));
+  await expect.poll(async () => (await stats()).heldSize).not.toBeNull(); // the first raster is under way, and held
+  const heldSize = (await stats()).heldSize;
+  const heldId = Object.keys(SIZE).find((id) => SIZE[id] === heldSize);
+  const otherId = Object.keys(SIZE).find((id) => id !== heldId);
+  const iconOf = (id) => page.locator('#todoList .todo-item', { hasText: id === 'f_ibmp' ? 'First BMP' : 'Second BMP' }).locator('img.icon');
+  expect((await stats()).calls).toEqual({ [heldSize]: 1 }); // one raster at a time: the other file waits behind it
+
+  // the deadline: the held file shows what it shows at the deadline, and the queue goes on to the other file
+  await page.clock.fastForward(10_100);
+  await expect(iconOf(otherId)).toHaveAttribute('src', /^data:image\/png/);
+  await expect(iconOf(heldId)).toHaveAttribute('title', 'Unavailable');
+  await expect(iconOf(heldId)).toHaveAttribute('src', '');
+  let now = await stats();
+  expect(now.calls[SIZE[otherId]]).toBe(1);
+  expect(now.maxTotalInFlight).toBe(2); // the held raster still runs while the next file's is made: the queue moved on, as decided
+
+  // two more draws and another deadline: the held file starts no second raster
+  const readsDone = () => expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
+  await readsDone();
+  const requested = (await getCounts(page)).requested;
+  await page.evaluate(() => { render(); render(); });
+  await expect.poll(async () => (await getCounts(page)).requested).toBe(requested + 4); // two draws, two icons
+  await readsDone();
+  await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); }); // and the continuations of those reads have run
+  await page.clock.fastForward(10_100);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  now = await stats();
+  expect(now.calls[heldSize]).toBe(1); // no second raster while the first is held
+  expect(now.maxInFlight[heldSize]).toBe(1);
+  expect(now.calls[SIZE[otherId]]).toBe(1); // and the other one's raster is cached
+  await expect(iconOf(otherId)).toHaveAttribute('src', /^data:image\/png/);
+  await expect(iconOf(heldId)).toHaveAttribute('title', 'Unavailable');
+
+  // the test releases the held call: its raster settles, the entry is dropped, and the next draw rasterizes the file once more
+  await page.evaluate(() => window.__held.release());
+  await expect.poll(() => page.evaluate((id) => fileInfoCache.get(id).png === null, heldId)).toBe(true); // (a boolean: the promise itself is the rejection)
+  await page.evaluate(() => render());
+  await expect(iconOf(heldId)).toHaveAttribute('src', /^data:image\/png/);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  now = await stats();
+  expect(now.calls[heldSize]).toBe(2);
+  expect(now.maxInFlight[heldSize]).toBe(1); // never two rasters of one file at once
+  expect(now.calls[SIZE[otherId]]).toBe(1);
+});
+
 test('B21: the dialog opens first, and its previews fill in as they are ready: a read held across two dialogs draws only for the second', async ({ page }) => {
   const tasks = [
     { ...kindsTask, id: 't_a', title: 'Task A', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }] },

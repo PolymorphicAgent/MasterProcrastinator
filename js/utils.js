@@ -809,15 +809,28 @@ const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle mu
 // never holds an object URL (the list's are in `_listURLs`, the dialog's in its own set) or the Blob.
 const fileInfoCache = new Map();
 
-/** Rasters run one at a time (the only work left here since v1.1.4: fileInfo reads the head only and an <img> decodes its own file). */
+/**
+ * Rasters run one at a time. Returns `{ result, finished }`: `result` settles with the task, or rejects with a TimeoutError at the
+ * deadline, and the queue goes on to the next task then (one raster that doesn't settle must not hold up the others); `finished` resolves
+ * (never rejects) when the task itself has settled, which is later than `result` after a deadline: the createImageBitmap or the off-screen
+ * Image behind it goes on (v1.1.4, B36: fileRaster keeps its rejection until then, so no second raster of that file starts meanwhile).
+ */
 let decodeChain = Promise.resolve();
 function decodeSerially(task) {
-  const run = decodeChain.then(() => new Promise((resolve, reject) => {
+  let finish;
+  const finished = new Promise((resolve) => { finish = resolve; });
+  const result = decodeChain.then(() => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(namedError('TimeoutError', 'Decoding a file timed out')), DECODE_DEADLINE_MS);
-    task().then(resolve, reject).finally(() => clearTimeout(timer));
+    let running;
+    try {
+      running = Promise.resolve(task());
+    } catch (err) {
+      running = Promise.reject(err);
+    }
+    running.then(resolve, reject).finally(() => { clearTimeout(timer); finish(); });
   }));
-  decodeChain = run.catch(() => {});
-  return run;
+  decodeChain = result.catch(() => {});
+  return { result, finished };
 }
 
 function cacheEntryFor(id) {
@@ -846,13 +859,17 @@ function fileInfo(id, blob) {
   return p;
 }
 
-/** The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. */
+/**
+ * The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. After a deadline (a
+ * TimeoutError) the entry keeps that rejection until the raster it started has settled, and is dropped then, so a draw in between gets
+ * the rejection and starts no second raster of the same file (B36); any other rejection drops the entry the same way.
+ */
 function fileRaster(id, blob, kind) {
   const entry = cacheEntryFor(id);
   if (entry.png) return entry.png;
-  const p = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
+  const { result: p, finished } = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
   entry.png = p;
-  p.catch(() => { if (entry.png === p) entry.png = null; });
+  p.catch(() => finished.then(() => { if (entry.png === p) entry.png = null; }));
   return p;
 }
 
