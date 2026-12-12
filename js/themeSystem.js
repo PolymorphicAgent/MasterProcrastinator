@@ -239,6 +239,11 @@ function initThemeSystem() {
     renderThemeTiles();
     setupThemeEditorListeners();
     populateEditorFromCurrentTheme();
+    // B31 (v1.1.4): a colour changed in the editor is a preview on <html>; when Settings closes (its cross, the bottom Close, Esc) the
+    // active theme is applied again and the editor shows it. Nothing is written. What applyThemeToDOM doesn't set (the shadow picker's
+    // --card-shadow) stays as it is.
+    const settings = document.getElementById('settingsModal');
+    if (settings) settings.addEventListener('close', resetEditorToCurrentTheme);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
