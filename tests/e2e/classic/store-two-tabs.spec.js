@@ -179,29 +179,34 @@ test.describe('the dialog\'s attachment cross', () => {
   });
 
   // Changes on purpose in v1.1.3 (B8): the freed file is queued in mp.pendingDeletes and deleted a day later, not at once.
-  test('an accepted confirm removes the attachment at once, keeps the typed title, and the next Save does not bring the attachment back', async ({ page }) => {
+  // Changes on purpose in v1.1.4 (B9): the cross only stages the removal; the removal, its stamp and its queue entry come at Save.
+  test('an accepted confirm stages the removal and keeps the typed title; Save then removes the attachment, stamps it and queues its file', async ({ page }) => {
     await page.clock.install(); // time still flows; the test lets a day pass below
     await openIt(page);
     await page.fill('#titleInput', 'Typed before');
+    const before = await storedRaw(page);
     answerDialogs(page, true);
     await cross(page).click();
-    // removed at once: stored; its file (no task references it) is queued, and still there until the day has passed
-    await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
-    expect((await storedTasks(page))[0].title).toBe('Has a file'); // the typed title is not saved by the cross
-    expect(await queuedIds(page)).toEqual(['f_s1x']);
-    expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
-    await pastTheDay(page);
-    expect(await fileIds(page)).toEqual([]);
-    // the dialog stays open with the typed field, and the preview shows no attachment any more
+    // staged: the preview has no attachment any more, and nothing is stored, queued or deleted
+    await expect(cross(page)).toHaveCount(0);
+    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#titleInput')).toHaveValue('Typed before');
-    await expect(cross(page)).toHaveCount(0);
+    await page.waitForTimeout(500); // a negative check: the settle (250 ms) is over, and no commit has run
+    expect(await storedRaw(page)).toBe(before);
+    expect(await queuedIds(page)).toEqual([]);
+    expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
 
     await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const [t] = await storedTasks(page);
     expect(t.title).toBe('Typed before');
-    expect(t.attachments).toEqual([]); // not brought back
+    expect(t.attachments).toEqual([]); // removed by Save
+    expect(typeof t.updatedAt).toBe('number');
+    expect(await queuedIds(page)).toEqual(['f_s1x']);
+    expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']); // still there until the day has passed
+    await pastTheDay(page);
+    expect(await fileIds(page)).toEqual([]);
   });
 
   // Changes on purpose in v1.1.3 (B8): the freed file is queued in mp.pendingDeletes and deleted a day later, not at once.

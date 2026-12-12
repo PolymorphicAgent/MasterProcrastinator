@@ -234,11 +234,16 @@ function formValues() {
 // its attachment ids. Save patches only the fields whose value differs from it.
 let dialogSnapshot = null;
 
+// B9 (v1.1.4): the attachments that the dialog's cross removed and Save has not stored yet (file ids, memory only). openEditor and the dialog's
+// close event clear it, so Cancel, the dialog's close button and Esc discard it; Save copies it before its first await.
+let stagedRemovals = new Set();
+
 const attachmentIdsOf = (task) => (Array.isArray(task?.attachments) ? task.attachments : []).filter(a => isObj(a) && a.id).map(a => a.id);
 
 /** Unsaved input in the item dialog: a value Save would compute differs from the snapshot, or a file was chosen. */
 function dialogHasUnsavedInput() {
   if (!dialogSnapshot) return false;
+  if (stagedRemovals.size) return true; // a staged removal is unsaved input, as typed text is
   if (els.iconInput.files?.length || els.filesInput.files?.length) return true;
   const now = formValues();
   return Object.keys(now).some(k => now[k] !== dialogSnapshot.values[k]);
@@ -293,6 +298,7 @@ putBackDialog.addEventListener('close', () => {
 // The dialog has closed (Save, Cancel, the cross, Esc): drop its snapshot and previews, then do what waited for it.
 els.itemDialog.addEventListener('close', () => {
   dialogSnapshot = null;
+  stagedRemovals = new Set(); // Cancel, the cross and Esc discard a staged removal (B9); Save has its own copy
   setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
   previewGen++; // a preview that resolves now belongs to a dialog that has closed
   revokeDialogObjectURLs();
@@ -351,19 +357,11 @@ function previewRemoveButton(a) {
     e.stopPropagation();
     if (alertIfFilesUnavailable()) return; // a file action, as on the card's pill: it says why instead of removing while storage is down
     if (!storeDialog('confirm', 'Remove this attachment?')) return;
-    // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
-    // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
-    // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
-    // and the snapshot so that a later Save can't bring it back.
-    removeAttachment(editingTask, a.id, true, (result) => {
-      if (result.status !== 'written') return;
-      if (editingTask) {
-        if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
-        if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
-      }
-      if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
-      renderAttachmentPreview(editingTask);
-    });
+    // B9 (v1.1.4): the removal is staged until Save and discarded by Cancel, the dialog's close button and Esc. Nothing is written
+    // here: the preview is drawn again without the card, and Save removes the attachment from the fresh item. The typed fields
+    // and the unsaved state stay as they are: the dialog isn't opened again.
+    stagedRemovals.add(a.id);
+    renderAttachmentPreview(editingTask).catch(err => console.warn('previews failed', err));
   };
   return removeBtn;
 }
@@ -383,6 +381,7 @@ async function renderAttachmentPreview(task) {
   const attachmentCards = [];
   for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
     if (!isObj(a)) continue;
+    if (typeof a.id === 'string' && stagedRemovals.has(a.id)) continue; // staged for removal (B9): no card, so the pins count what Save will keep
     const name = ensurePathLength(textOr(a.name, 'file'), 24);
     const shown = addPreviewCard(name);
     if (typeof a.id === 'string' && a.id) shown.card.append(previewRemoveButton(a)); // no ✕ without an id, as on the card's pill (R10)
@@ -446,6 +445,7 @@ async function openEditor(ref=null) {
   els.colorInput.value = textOr(task?.color, '#6d28d9');
   els.iconInput.value = '';
   els.filesInput.value = '';
+  stagedRemovals = new Set();
   // the snapshot, before the first await: what the controls hold after the assignments above
   dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
@@ -486,6 +486,7 @@ els.itemForm.addEventListener('submit', async (e) => {
   // captured before any await: Cancel and a second click can change them
   const task = editingTask;
   const snap = dialogSnapshot;
+  const staged = new Set(stagedRemovals); // B9: Save's own copy, before the first await: a Cancel during the file puts clears the dialog's set, not this one
   const iconFile = els.iconInput.files && els.iconInput.files[0] ? els.iconInput.files[0] : null;
   const chosen = els.filesInput.files ? [...els.filesInput.files] : [];
 
@@ -523,13 +524,21 @@ els.itemForm.addEventListener('submit', async (e) => {
   // once iconId is set), so no later load's move can put the old inline icon back over the chosen one (R8)
   const inlineIconKeys = newIconId ? ['iconDataURL', 'iconName', 'iconType'] : undefined;
 
-  // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments plus the new ones
-  const changedFields = (cur) => {
+  // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments without the staged removals
+  // (only entries with an id, B9) plus the new ones. `removed` collects the ids that the filter took out: an id another tab already
+  // removed is not there, so it stamps nothing, writes nothing and queues nothing. `attachments` is in the patch only when the filter
+  // removed something or a file was chosen; the new files are appended to the fresh task's attachments, which include any that another
+  // tab added.
+  const changedFields = (cur, removed) => {
     const patch = {};
     for (const k of ['title', 'due', 'description', 'color']) if (values[k] !== snap.values[k]) patch[k] = values[k];
     if (newIconId) patch.iconId = newIconId;
-    // appended to the fresh task's attachments, which include any that another tab added
-    if (newAtt.length) patch.attachments = [...(Array.isArray(cur.attachments) ? cur.attachments : []), ...newAtt];
+    const curAtt = Array.isArray(cur.attachments) ? cur.attachments : [];
+    const kept = staged.size ? curAtt.filter(a => !(isObj(a) && typeof a.id === 'string' && staged.has(a.id))) : curAtt;
+    if (kept.length !== curAtt.length) {
+      for (const a of curAtt) if (isObj(a) && typeof a.id === 'string' && staged.has(a.id) && !removed.includes(a.id)) removed.push(a.id);
+    }
+    if (newAtt.length || kept.length !== curAtt.length) patch.attachments = [...kept, ...newAtt];
     return patch;
   };
 
@@ -559,8 +568,9 @@ els.itemForm.addEventListener('submit', async (e) => {
         // fields and appended files applied, a fresh id, createdAt = updatedAt = now, completed as it was and completedAt
         // now if completed, else null. File references in the copy are kept, even if their records are gone.
         const now = Date.now();
+        // (the staged removals are not in the copy; the old task's files are queued by the tab that deleted it, so nothing is freed)
         list.unshift(patchTaskItem(task, {
-          ...changedFields(task),
+          ...changedFields(task, []),
           id: uid(), createdAt: now, updatedAt: now, completedAt: task.completed ? now : null,
         }, { remove: inlineIconKeys }));
         return list;
@@ -570,9 +580,11 @@ els.itemForm.addEventListener('submit', async (e) => {
       const cur = list[i];
       // B24 (item 7): the fresh item holds inline data (this tab's copy was stale): nothing is written, the commit says why
       if (holdsInlineData(cur)) { ctx.inline = true; return null; }
-      const patch = changedFields(cur);
+      const removed = [];
+      const patch = changedFields(cur, removed);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
-      if (newIconId) ctx.freed = [cur.iconId]; // the fresh item's old icon stops being used (queued in done, §4.8)
+      // the files that stop being used (queued in done, §4.8): the fresh item's old icon, and the attachments the filter removed
+      if (newIconId || removed.length) ctx.freed = [...(newIconId ? [cur.iconId] : []), ...removed];
       list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
       return list;
     },
@@ -628,13 +640,14 @@ els.itemForm.addEventListener('submit', async (e) => {
   commitSave(false);
 });
 
-// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file is
-// queued in mp.pendingDeletes once the list is stored (v1.1.3, §4.8), unless a task of the stored list still references it.
-function removeAttachment(taskRef, fileId, fromDialog, onDone) {
+// Remove one attachment from a task (the card's pill): a by-id patch on the fresh task. Its file is queued in mp.pendingDeletes once the
+// list is stored (v1.1.3, §4.8), unless a task of the stored list still references it. The Edit dialog's cross doesn't come here any more:
+// it stages the removal until Save (B9, v1.1.4).
+function removeAttachment(taskRef, fileId) {
   if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
   const target = resolveTask(taskRef);
   if (!target) return;
-  return (fromDialog ? dialogCommit : tasksCommit)({
+  return tasksCommit({
     name: 'removeAttachment',
     apply(list, ctx) {
       const i = findTaskIndex(list, target);
@@ -644,15 +657,12 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       if (!Array.isArray(cur.attachments)) return null;
       const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
       if (next.length === cur.attachments.length) return null;
-      const hadId = typeof cur.id === 'string';
       list[i] = patchTaskItem(cur, { attachments: next }, { stamp: true }); // an attachment removal is a content change (item 8)
-      if (!hadId) ctx.assignedId = list[i].id;
       return list;
     },
     done(result) {
       if (result.status === 'written') queueFreedFiles([fileId], result.list);
       if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); }
-      if (onDone) onDone(result);
     },
   });
 }

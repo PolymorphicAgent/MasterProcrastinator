@@ -97,7 +97,9 @@ for (const delay of [0, 300]) {
       await sealMatches(page);
     });
 
-    test(`the dialog's cross: the other tab's task survives, the attachment is removed, the typed title stays`, async ({ page, context }) => {
+    // Changes on purpose in v1.1.4 (B9): the dialog's cross only stages the removal, so the flow this test aims at is Save: the other
+    // tab's write that landed while the cross's confirm was open survives Save's commit, which waits out the settle after the confirm.
+    test(`the dialog's cross, then Save: the other tab's task survives, the attachment is removed, the typed title is saved`, async ({ page, context }) => {
       const list = [task('t_st_a', 'Has a file', { attachments: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain' }] }), task('t_st_b', 'Other')];
       await seedSealed(page, list, { files: [{ id: 'f_stx', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
       await page.goto(CLASSIC_URL);
@@ -108,13 +110,16 @@ for (const delay of [0, 300]) {
       await page.fill('#titleInput', 'Typed before');
       const seen = answerDuring(page, bAppends(b), { delay });
       await page.locator('#attachmentPreview .remove-attachment-btn').click();
-      // the other tab's task is there from the start; the removal is the flow's own change
-      await expect.poll(async () => (await storedTasks(page)).map((t) => [t.title, t.attachments.length])).toEqual([['Has a file', 0], ['Other', 0], [LATER, 0]]);
       expect(seen.map((d) => d.message)).toEqual(['Remove this attachment?']);
-      // the dialog stays open with the typed title, and its preview shows no attachment any more
+      // staged: the dialog stays open with the typed title, its preview shows no attachment any more, and nothing has been written yet
       await expect(page.locator('#itemDialog')).toBeVisible();
       await expect(page.locator('#titleInput')).toHaveValue('Typed before');
       await expect(page.locator('#attachmentPreview .remove-attachment-btn')).toHaveCount(0);
+      await page.locator('#saveItemBtn').click();
+      await expect(page.locator('#itemDialog')).toBeHidden();
+      // the other tab's task is there from the start; the save is the flow's own change
+      await expect.poll(async () => (await storedTasks(page)).map((t) => [t.title, t.attachments.length])).toEqual([['Typed before', 0], ['Other', 0], [LATER, 0]]);
+      expect(await queuedIds(page)).toEqual(['f_stx']);
       await sealMatches(page);
     });
 

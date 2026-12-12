@@ -92,7 +92,7 @@ test.describe('edits', () => {
     expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(before);
   });
 
-  test("an attachment's cross, on the card and in the dialog, is a content change (updatedAt); nothing but the attachments and the stamp changes", async ({ page }) => {
+  test("an attachment's cross, on the card and in the dialog (at Save), is a content change (updatedAt); nothing but the attachments and the stamp changes", async ({ page }) => {
     const att = (n) => ({ id: `f_stat${n}`, name: `${n}.txt`, type: 'text/plain' });
     await boot(page, {
       tasks: [task('t_st00001', 'One', { attachments: [att('a'), att('b')], createdAt: 1000 })],
@@ -110,11 +110,14 @@ test.describe('edits', () => {
     expectStamp(t.updatedAt, first);
     expect(t).toMatchObject({ title: 'One', createdAt: 1000, completed: false });
 
-    // the dialog's cross
+    // the dialog's cross: Changes on purpose in v1.1.4 (B9): it stages the removal, so the stamp comes at Save
     await openEdit(page, 'One');
+    await page.locator('#attachmentPreview .remove-attachment-btn').click();
+    await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
+    expect((await storedTasks(page))[0].attachments).toEqual([att('b')]); // nothing written yet
     const second = await within(page, async () => {
-      await page.locator('#attachmentPreview .remove-attachment-btn').click();
-      await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
+      await page.locator('#saveItemBtn').click();
+      await expect(page.locator('#itemDialog')).toBeHidden();
     });
     t = (await storedTasks(page))[0];
     expect(t.attachments).toEqual([]);
