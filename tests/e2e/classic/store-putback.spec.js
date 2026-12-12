@@ -108,6 +108,31 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
+  // v1.1.4 (B32, item 15): the window keypress handler used to turn every Enter into a click on Save, behind the question
+  test('B32: Enter on "Keep the other tab\'s list" answers the question, and the unchanged item dialog behind it stays as it was', { tag: '@smoke' }, async ({ page, context }) => {
+    await bootA(page, THREE());
+    const dialogs = watchDialogs(page);
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#titleInput')).toHaveValue('Alpha'); // nothing typed: the dialog has no unsaved input, so the question may open
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(page);
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await spyWrites(page);
+    await page.locator('#putBackKeepBtn').focus();
+    await expect(page.locator('#putBackKeepBtn')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(putBackDialog(page)).toBeHidden();
+    // Keep answered: the marker, then the seal (no hw.tasks write), and Save behind the question was not clicked
+    expect(await spiedWrites(page)).toEqual(['hw.tasksSealBroken', 'hw.tasksSeal']);
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#titleInput')).toHaveValue('Alpha');
+    await expect(page.locator('#saveItemBtn')).toBeEnabled();
+    expect(await storedRaw(page)).toBe(raw(OLD()));
+    expect(dialogs).toEqual([]);
+  });
+
   test('"Put back" writes the last sealed list, seal first, byte for byte; the notice tells the user to close the other tab', async ({ page, context }) => {
     const { dialogs, sealed } = await questionOpen(page, context);
     await spyWrites(page);

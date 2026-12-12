@@ -949,9 +949,20 @@ async function runExport() {
 els.exportBtn.addEventListener('click', () => { runExport(); });
 
 // ---------- Keyboard shortcuts ----------
+// O2/B15 (v1.1.4): `n` opens New Task only for a plain `n`: no Ctrl, Meta or Alt, no key repeat, no IME composition (keyCode 229 too), an
+// event nobody handled before, no open dialog at all (Settings, About, the item dialog and the Put back question, which is a modal of
+// its own: a New Task dialog opened on top of it would leave it unanswerable behind), and the target and the focused element are not a
+// field (input, textarea, select, contenteditable). Shift gives 'N', which opens nothing.
+const isTypingTarget = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
 window.addEventListener('keydown', (e) => {
-  // (the Put back question is a modal of its own: a New Task dialog opened on top of it would leave it unanswerable behind)
-  if (e.key === 'n' && !els.itemDialog.open && !putBackDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
+  if (e.key !== 'n') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.repeat || e.isComposing || e.keyCode === 229) return;
+  if (e.defaultPrevented) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+  e.preventDefault();
+  openEditor();
 });
 
 // Enter in the amount or the Max field leaves the field, so its `change` stores the value (it never reset anything)
@@ -961,7 +972,10 @@ window.addEventListener("keypress", (e) => {
     e.preventDefault();
     field.blur();
   }
-  else if(e.key === "Enter" && els.itemDialog.open && els.descInput != document.activeElement){
+  // B10 part 2 and B32 (v1.1.4): Enter saves only from the title or the due date, with the item dialog open and the Put back question
+  // not. Everywhere else Enter does what the browser does: Cancel cancels, the cross closes, an attachment's cross asks, the
+  // description adds a line, the Put back question's buttons answer it.
+  else if (e.key === "Enter" && els.itemDialog.open && !putBackDialog.open && (e.target === els.titleInput || e.target === els.dueInput)) {
     e.preventDefault();
     //save
     els.saveItemBtn.click();
