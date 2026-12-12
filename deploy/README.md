@@ -47,10 +47,10 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    (`create_host_path: false`), instead of Docker creating it empty and owned by root:
 
    ```sh
-   sudo mkdir -p /srv/mp/data && sudo chown 1000:1000 /srv/mp/data
+   sudo mkdir -p /mnt/sata512/mp/data && sudo chown 1000:1000 /mnt/sata512/mp/data
    ```
 
-   `/srv/mp/data` is `MP_DATA_DIR` in `deploy/.env.example`. A different folder means changing both that line and these
+   `/mnt/sata512/mp/data` is `MP_DATA_DIR` in `deploy/.env.example`. A different folder means changing both that line and these
    two commands. Without `MP_DATA_DIR` the compose file falls back to `deploy/data/`, which is inside the checkout, where
    `git clean -x` and a fresh clone delete it: don't rely on that.
 
@@ -228,5 +228,5 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | A 502 from Cloudflare | The tunnel's target isn't the address in the `ports:` line | Make the tunnel and the compose file name the same address and port |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
-| `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /srv/mp/data` |
+| `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |

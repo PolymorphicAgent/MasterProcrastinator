@@ -98,7 +98,7 @@ export function probeData({ dataDir, fsx = fs, pid, hex }) {
     return pass('data', 'a new file in the data folder is written with mode 0600 and removed');
   } catch (err) {
     const code = codeOf(err);
-    if (code === 'EACCES' || code === 'EPERM') return fail('data', `the data folder isn't writable by this user (${code}): on the host run: sudo chown 1000:1000 <the data folder> (/srv/mp/data in deploy/README.md)`);
+    if (code === 'EACCES' || code === 'EPERM') return fail('data', `the data folder isn't writable by this user (${code}): on the host run: sudo chown 1000:1000 <the data folder> (/mnt/sata512/mp/data in deploy/README.md)`);
     if (code === 'EROFS') return fail('data', 'the data folder is on a read-only file system (EROFS): the volume isn\'t mounted writable');
     if (code === 'EEXIST') return fail('data', `a leftover probe file ${name} is in the data folder (an earlier run was killed): remove it`);
     if (code === 'ENOENT') return fail('data', 'the data folder does not exist (ENOENT): is the volume mounted at --data?');

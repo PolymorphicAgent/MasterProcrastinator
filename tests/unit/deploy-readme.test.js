@@ -141,7 +141,7 @@ describe('the README\'s commands', () => {
 
 describe('the README\'s phrases', () => {
   test('the phrases the owner relies on are there', () => {
-    for (const phrase of ['mp-server: stopped', '--public', 'Always Use HTTPS', 'Rocket Loader', 'Cloudflare Fonts', 'Page Shield', 'exec -T mp', '/srv/mp/data', 'git clean -x']) {
+    for (const phrase of ['mp-server: stopped', '--public', 'Always Use HTTPS', 'Rocket Loader', 'Cloudflare Fonts', 'Page Shield', 'exec -T mp', '/mnt/sata512/mp/data', 'git clean -x']) {
       assert.ok(README.includes(phrase), `the README says ${phrase}`);
     }
   });
