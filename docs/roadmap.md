@@ -1534,6 +1534,14 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     file's cache entry is dropped at once, so a later draw starts a second decode of the same file while the first
     still runs. The entry is dropped only once that work has settled; the deadline still frees the queue for the
     next file. E2E on a fake clock with one decode held.
+  - **The blob audit's three improvements (the owner approved them on 2026-12-11, after the brief commit):** one
+    object URL per stored file across draws, kept while a card shows it, so that a draw doesn't read and decode every
+    shown image again; no separate decode before an image is shown, the `<img>`'s own error showing the placeholder
+    instead (one transient full decode less per image and page; this changes v1.1.3's B21 rule above, since an
+    `<img>` may now get the `blob:` URL of a file with a safe image's magic that doesn't decode, and it ends on the
+    placeholder); and an export built from parts, writing the same bytes as today (a lower memory peak, and no single
+    string holding the whole file). The brief plans them as items with their tests before the build starts; one that
+    proves too big moves to the next classic version.
   - **B9, classic part:** removing an attachment in Edit is staged until Save and discarded on Cancel. Removing an icon
     stays new-app only (D2).
   - **O2/B15:** `n` is ignored while typing in any field, with modifiers, on key repeat, during IME composition, and while any dialog is open.

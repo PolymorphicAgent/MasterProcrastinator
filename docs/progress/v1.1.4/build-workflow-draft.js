@@ -7,6 +7,10 @@
 // - drop the MAPS sentence of CONTEXT: the code maps were the parent's working notes and are not kept.
 // The phases and the PARTS prompts follow the brief (docs/progress/v1.1.4.md, "The build's parts"); the brief wins
 // wherever they differ.
+// Before it runs: the owner approved the blob audit's three improvements on 2026-12-11, after this draft was written.
+// Plan them into the brief first (its paragraph "Approved after the brief commit", after item 23), then into PARTS, the
+// phases' details and the item ranges below ("items 1-23"). I2 also changes the 'decode' part: item 22's held decode
+// becomes a BMP's raster, since a PNG no longer reaches createImageBitmap.
 export const meta = {
   name: 'v1.1.4-build',
   description: 'Build v1.1.4 (classic crash, render and input fixes) with Sonnet implementers in the v1.1.4 worktree, one part at a time',
