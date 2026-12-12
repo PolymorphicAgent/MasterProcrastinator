@@ -1500,6 +1500,73 @@ function buildRawExport(getItem, now) {
   };
 }
 
+// ---------- The export from parts (v1.1.4, item 26) ----------
+
+/** The attempts that `parts` makes with a new nonce before it gives up (a nonce that a user's text holds makes a count mismatch). */
+const EXPORT_HOLD_TRIES = 8;
+
+/** A random nonce for the export's tokens: base 36, a letter first (a token never looks like a number) and `_` last. */
+function newExportNonce() {
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const bytes = new Uint32Array(3);
+  crypto.getRandomValues(bytes);
+  return letters[bytes[0] % 26] + bytes[1].toString(36) + bytes[2].toString(36) + '_';
+}
+
+/**
+ * Holds the data URLs of an export outside the export's text. `hold(dataURL)` takes a stored file's data URL right after its encode, makes
+ * a Blob of its JSON text (`new Blob([JSON.stringify(dataURL)])`: the quotes and escapes included) and returns a sentinel whose toJSON()
+ * gives a token (the nonce and the part's index); a value that isn't a string is returned as it is and makes no Blob. `parts(root)` runs
+ * one `JSON.stringify(root, null, 2)`: with no sentinel it returns [that string] (today's file); otherwise it cuts the text at the quoted
+ * tokens and puts each part's Blob in the token's place, so the array makes the same bytes as one stringify of the tree with the data
+ * URLs in place, and no string of the size of the export is ever made. It accepts a text only when the nonce occurs in it exactly as often
+ * as toJSON was called in that stringify and every index was used once; else it stringifies again with a new nonce (the skeleton only:
+ * nothing is read or encoded again), and it throws after EXPORT_HOLD_TRIES. Correctness comes from that count check, not from the nonce:
+ * a user's text that holds the nonce makes the count differ.
+ * @param {function(): string} [makeNonce]
+ */
+function newExportHold(makeNonce) {
+  const blobs = [];
+  let nonce = '';
+  let used = []; // the indexes toJSON gave in the current stringify
+  return {
+    hold(dataURL) {
+      if (typeof dataURL !== 'string') return dataURL;
+      const index = blobs.length;
+      blobs.push(new Blob([JSON.stringify(dataURL)]));
+      return { toJSON() { used.push(index); return nonce + index; } };
+    },
+    parts(root) {
+      if (!blobs.length) return [JSON.stringify(root, null, 2)];
+      for (let attempt = 0; attempt < EXPORT_HOLD_TRIES; attempt++) {
+        nonce = String((makeNonce || newExportNonce)());
+        if (!nonce) continue; // (an empty nonce would match everywhere)
+        used = [];
+        const text = JSON.stringify(root, null, 2);
+        const seen = [];
+        const pieces = [];
+        let at = 0;
+        let count = 0;
+        for (let i = text.indexOf(nonce); i >= 0; i = text.indexOf(nonce, i + 1)) count++;
+        if (count !== used.length || used.length !== blobs.length) continue; // the nonce occurs as often as toJSON was called (no text of the user's holds it), and every held value was in the tree
+        const token = new RegExp('"' + nonce.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)"', 'g');
+        let m;
+        while ((m = token.exec(text)) !== null) {
+          const index = Number(m[1]);
+          seen.push(index);
+          if (m.index > at) pieces.push(text.slice(at, m.index));
+          pieces.push(blobs[index]);
+          at = m.index + m[0].length;
+        }
+        if (seen.length !== blobs.length || ![...seen].sort((x, y) => x - y).every((index, i) => index === i)) continue; // every index once: the tokens in the text are the held values (in the text's order, which key positions decide)
+        if (at < text.length) pieces.push(text.slice(at));
+        return pieces;
+      }
+      throw new Error('the export could not be put together');
+    },
+  };
+}
+
 // ---------- Custom themes: read-modify-write (frozen behaviour, brief item 7) ----------
 
 /**

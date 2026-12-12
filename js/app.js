@@ -885,7 +885,10 @@ function omitIcon(tcopy) {
 /**
  * The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files.
  * `run` is the carrier of one run (v1.1.4): `run.unreadable` collects the names of the files whose bytes couldn't be read and that were
- * left out with a marker (B35); without it nothing is collected.
+ * left out with a marker (B35); without it nothing is collected. `run.hold` (item 26, I3) is the export's hold (newExportHold in
+ * js/store.js): each stored file's data URL is handed to it right after its encode and the copy holds its sentinel, so the export's text
+ * is cut at the sentinels and every data URL is its own Blob. With no `run.hold` the copies hold the data URL strings, as before: the
+ * oracle of the tests is buildExportTasks(state.tasks, false).
  */
 async function buildExportTasks(tasks, down, run) {
   const out = [];
@@ -904,7 +907,7 @@ async function buildExportTasks(tasks, down, run) {
             omitIcon(tcopy);
             if (run) run.unreadable.push(textOr(rec.name, textOr(t.iconName, 'file')));
           } else {
-            tcopy.iconDataURL = url;
+            tcopy.iconDataURL = run && run.hold ? run.hold.hold(url) : url;
             tcopy.iconName = rec.name;
             tcopy.iconType = rec.type;
           }
@@ -925,7 +928,7 @@ async function buildExportTasks(tasks, down, run) {
           outAtt.push({ name: a.name, type: a.type, omitted: true }); // B35: the bytes can't be read: this file only, as the files question writes it
           if (run) run.unreadable.push(textOr(rec.name, textOr(a.name, 'file')));
         } else {
-          outAtt.push({ name: rec.name, type: rec.type, dataURL: url });
+          outAtt.push({ name: rec.name, type: rec.type, dataURL: run && run.hold ? run.hold.hold(url) : url });
         }
       }
     }
@@ -957,7 +960,7 @@ async function exportTasksFile() {
   }
   if (down && !storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
   let exportTasks;
-  let run = { unreadable: [] }; // fresh for each build attempt (the retry's has no reads)
+  let run = { unreadable: [], hold: newExportHold() }; // fresh for each build attempt (the retry's has no reads), so a retry holds no part of the first
   try {
     exportTasks = await buildExportTasks(tasks, down, run);
   } catch (err) {
@@ -965,10 +968,12 @@ async function exportTasksFile() {
     // a record read failed or passed its deadline, or an encode did: Export stops reading records and asks the same question once
     console.warn('export: file storage could not be read', err.cause);
     if (!storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
-    run = { unreadable: [] };
+    run = { unreadable: [], hold: newExportHold() };
     exportTasks = await buildExportTasks(tasks, true, run);
   }
-  const blob = new Blob([JSON.stringify({ version:1, exportedAt: new Date().toISOString(), tasks: exportTasks }, null, 2)], { type: 'application/json' });
+  // the file's Blob is made from parts (item 26): the text between the stored files' data URLs, and one Blob per data URL, in order; the bytes
+  // are those of one JSON.stringify(..., null, 2) of the same tree
+  const blob = new Blob(run.hold.parts({ version: 1, exportedAt: new Date().toISOString(), tasks: exportTasks }), { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = 'todo-list.json'; a.click();
