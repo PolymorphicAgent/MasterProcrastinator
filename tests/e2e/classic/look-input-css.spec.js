@@ -50,3 +50,17 @@ for (const themeId of THEMES) {
     expect(primary).not.toBe(surface2);
   });
 }
+
+for (const themeId of THEMES) {
+  test(`B28: a link in a description has the theme's --link colour (${themeId})`, async ({ page }) => {
+    const task = { id: 't_link', title: 'Links', due: '', description: 'A bare https://example.com/page and [a labelled one](https://example.org/x).', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, updatedAt: 1757450000000, completedAt: null };
+    await boot(page, themeId, { 'hw.tasks': [task] });
+    await expect(page.locator('.todo-item .desc a')).toHaveCount(2);
+    const link = await resolved(page, '--link');
+    for (const color of await page.locator('.todo-item .desc a').evaluateAll((els) => els.map((a) => getComputedStyle(a).color))) {
+      expect(color).toBe(link);
+    }
+    // a link colour that is not the browser's default blue (rgb(0, 0, 238)) and that the theme set
+    expect(link).not.toBe('rgb(0, 0, 238)');
+  });
+}

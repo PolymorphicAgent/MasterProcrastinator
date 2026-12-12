@@ -48,3 +48,22 @@ describe('O4: the description textarea', () => {
     }
   });
 });
+
+describe('B28: a link in a description', () => {
+  test('one rule colours .desc a and .desc a:visited with var(--link)', () => {
+    const rules = rulesOf(read('todo.css')).filter((r) => r.selectors.includes('.desc a') && r.selectors.includes('.desc a:visited'));
+    assert.equal(rules.length, 1, 'exactly one rule has both selectors');
+    assert.equal(rules[0].declarations.get('color'), 'var(--link)');
+  });
+
+  test('no other rule colours a description link with something else', () => {
+    for (const name of ['todo.css', 'styles.css', 'themeSystem.css', 'dialog.css', 'form-grid.css']) {
+      for (const r of rulesOf(read(name))) {
+        if (r.selectors.includes('.desc a') && r.selectors.includes('.desc a:visited')) continue;
+        for (const s of r.selectors) {
+          if (/\.desc\s+a\b/.test(s) && r.declarations.has('color')) assert.fail(`${name}: ${s} sets a color`);
+        }
+      }
+    }
+  });
+});
