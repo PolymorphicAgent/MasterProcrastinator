@@ -789,8 +789,11 @@ never deletes events.
   for more than a day while another tab deletes that task, saving brings the task back without its files.
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
 - **A record is written once.** A file record is written under a fresh id and never again under an id that has
-  held a record: a changed file is a new record with a new id. Classic keeps one object URL per file id while a card
-  shows it (v1.1.4), so a record rewritten in place would show its old bytes until a reload. (Frozen, both apps.)
+  held a record: a changed file is a new record with a new id. Classic caches a file's kind and raster per id for the
+  page (v1.1.3) and keeps one object URL per file id while a card shows it (v1.1.4), so a record rewritten in place
+  would show its old bytes, typed by its old kind, until a reload. Both classic versions write each record under a new
+  random id (1.0: 8 base-36 characters from `Math.random`; 1.1: 12 from `crypto.getRandomValues`) with `put` and no
+  existence check. (Frozen, both apps.)
 - **Old orphans** (files nothing references, left by v1.0) are removed only by the manual, two-phase cleanup (v1.7.3, D4).
 
 ### 4.9 Backups (v2)
