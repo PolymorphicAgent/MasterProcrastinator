@@ -136,6 +136,7 @@ header,
   border-radius: 18px;
   box-shadow: var(--card-shadow);
   overflow: clip;
+  min-width: 0; /* v1.1.4 (B3): a grid item shrinks below its longest word instead of widening the page */
 }
 .panel-header {
   display: flex; align-items: center; justify-content: space-between;
