@@ -27,6 +27,7 @@ import {
   readDockerignore,
 } from '../helpers/deploy-parse.js';
 import { REPO_ROOT, childEnv, request } from '../helpers/mpserver.js';
+import { classicPath } from '../helpers/paths.js';
 
 const POSIX = process.platform !== 'win32';
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -182,13 +183,13 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
   });
 
   test('/ and every local URL of index.html answer 200 with the file\'s own bytes', async () => {
-    const html = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
+    const html = fs.readFileSync(classicPath('index.html'), 'utf8');
     const urls = localUrls(html);
     assert.ok(urls.length > 20, `only ${urls.length} local URLs found in index.html: the scan reads nothing`);
     assert.ok(urls.some((u) => u.startsWith('js/')) && urls.some((u) => u.startsWith('css/')) && urls.some((u) => u.startsWith('vendor/')) && urls.some((u) => u.startsWith('img/')));
     const root = await request(srv, '/');
     assert.equal(root.status, 200);
-    assert.ok(root.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
+    assert.ok(root.body.equals(fs.readFileSync(classicPath('index.html'))));
     for (const u of urls) {
       const res = await request(srv, `/${u}`);
       assert.equal(res.status, 200, `GET /${u}`);
@@ -197,10 +198,10 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
   });
 
   test('every url() of every stylesheet the page loads (and of css/) answers 200', async () => {
-    const html = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
+    const html = fs.readFileSync(classicPath('index.html'), 'utf8');
     const sheets = new Set([
       ...localUrls(html).map((u) => u.replace(/\?.*$/, '')).filter((u) => u.endsWith('.css')),
-      ...fs.readdirSync(path.join(REPO_ROOT, 'css')).filter((f) => f.endsWith('.css')).map((f) => `css/${f}`),
+      ...fs.readdirSync(classicPath('css')).filter((f) => f.endsWith('.css')).map((f) => `css/${f}`),
     ]);
     let seen = 0;
     for (const sheet of sheets) {
