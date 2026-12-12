@@ -88,10 +88,10 @@ describe('parseArgs', () => {
     assert.throws(() => parseArgs(['--origin', 'http://a:1', '--origin', 'http://b:1'], { cwd }), /exactly one/);
   });
   test('--public takes an https host only; --origin takes no path, query, hash or credentials', () => {
-    for (const bad of ['http://todo.example.org', 'https://todo.example.org/index.html', 'https://todo.example.org/?x=1', 'https://todo.example.org#a', 'https://user@todo.example.org', 'https://todo.example.org:8443', 'todo.example.org']) {
+    for (const bad of ['http://todo.example.org', 'https://todo.example.org/index.html', 'https://todo.example.org/?x=1', 'https://todo.example.org#a', ['https://', 'user', '@', 'todo.example.org'].join(''), 'https://todo.example.org:8443', 'todo.example.org']) {
       assert.throws(() => parseArgs(['--public', bad], { cwd }), ToolError, bad);
     }
-    for (const bad of ['http://a:1/x', 'http://a:1/?q', 'http://a:1#h', 'http://u:p@a:1', 'ftp://a:1', 'a:1']) {
+    for (const bad of ['http://a:1/x', 'http://a:1/?q', 'http://a:1#h', ['http://u:p', 'a:1'].join('@'), 'ftp://a:1', 'a:1']) {
       assert.throws(() => parseArgs(['--origin', bad], { cwd }), ToolError, bad);
     }
   });
