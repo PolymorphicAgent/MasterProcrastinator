@@ -155,7 +155,7 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
   annotation and logs them, and Playwright reports "Expected to fail, but passed", which is how a fixed bug must show.
   Everything else with a problem throws.
 - **Tracing.** Playwright's trace recorder can report a `connect-src` violation for the revoked blob: URL of an image that failed to load (an SVG that
-  isn't one). A spec that loads such images turns tracing off (`test.use({ trace: 'off' })`); it never allows the report. Without the recorder Chromium
+  isn't one). A spec that loads such images turns tracing off (`test.use({ trace: 'off' })`); it never allows the report. Two do: `untrusted-svg-error.spec.js` and, since v1.1.4 (item 25), `untrusted-broken-image.spec.js` (a stored PNG that doesn't decode: its `<img>` gets a `blob:` URL and fires `error`, which is the page's design). Without the recorder Chromium
   and Firefox report nothing (WebKit too, in the review; its Playwright build on Windows can't store the Blob the spec seeds), so such a spec also proves that nothing fetches the rasterizer's URL. The config's `trace: 'retain-on-failure'`
   records every test, which is why only a spec that turns it off is free of the report.
 - **Deleting allowances.** The version that fixes a bug in one app deletes, in its fix commit, the allowances in `tests/e2e/`
@@ -192,8 +192,12 @@ await seed(page, {
 await page.goto(CLASSIC_URL);                        // classic boots on the seeded data
 ```
 
-- Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) classic
-  throws at start-up, which is the legacy-user case from CLAUDE.md (a fixture of its own).
+- Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) the version notes open once and the
+  version is recorded (B4 is fixed since v1.1.4: classic used to throw at start-up). That is the legacy-user case from CLAUDE.md (a fixture of its own).
+  `version-notes-support.js` (`tests/e2e/classic/`) routes the notes of classic's current `VERSION` (`version-readmes/<major>.<minor>.md`, which the repository
+  has no file for until v1.1.6) to a stub body, so the load's 404 doesn't fail the guard; `notesPath()` is the title the dialog shows.
+  `tests/helpers/js-code.js` (`stripComments`) reads classic's source for the unit tests of what `js/` writes (`classic-settings.test.js`,
+  `classic-paths.test.js`): comments blanked, strings kept.
 - `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
   `keyPath: 'id'`). It runs on a blank same-origin page and leaves classic's own boot to you.
 - `readLocal(page, keys?)` returns the raw localStorage strings; `readFiles(page)` returns
@@ -201,8 +205,12 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - `readFiles` retries a blob read that fails with a `NotReadableError` (v1.1.1; it happened once when two suites ran at
   once, most likely a short lock on a fresh blob file; classic was not involved). It reads the whole store again in a new
   transaction, at most 3 attempts, 100 ms apart. If all 3 fail it throws an error that says so ("failed with
-  NotReadableError in all 3 attempts"); any other error is thrown at once. `tests/e2e/infra/seed.spec.js` covers all three
-  cases by making `Blob.prototype.arrayBuffer` reject from an init script. It also counts the `getAll` calls on the `files`
+  NotReadableError in all 3 attempts"); any other error is thrown at once. The message (v1.1.4, item 23) also names the record whose read failed and carries two probes, so that its evidence can tell a broken blob from a
+  page that can no longer read any blob: whether a fresh `Blob` reads in the same page (`blob.text()`, never `arrayBuffer`, which the failure may be
+  on) and whether the same record reads in a new page of the same context (closed again, with a deadline). Each probe reports its own error by name
+  and never hides the original one. `tests/e2e/infra/seed.spec.js` covers all three
+  cases by making `Blob.prototype.arrayBuffer` reject from an init script, and `tests/e2e/helpers/read-files.spec.js` the message (the folder is outside
+  `e2e/infra/`, which v1.1.5 owned): first with the failure in the test's page only, then in every page of the context with `Blob.prototype.text` failing too. It also counts the `getAll` calls on the `files`
   store (a delta around `readFiles`): 2 after one failure, 3 after three, 1 after an error that is not retried. That tells a
   retry that reads the store again in a new transaction from one that reuses the first result.
 - A fresh test starts with empty storage (Playwright gives each test a new context), so you rarely need `clear`.
@@ -251,14 +259,24 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   The dialog's cross can't be set up in Playwright's WebKit on Windows (a Blob can't be stored in IndexedDB there), so it runs in the Chromium projects only.
 - **The Put back question (R2, R3).** It is `#putBackDialog`, a `<dialog>` of the page, and **a test answers it by clicking its buttons**,
   never through `page.on('dialog')`: `expectQuestion(page)` waits for it (the exact words, both buttons), `answerQuestion(page, true)` clicks
-  "Put back" and `answerQuestion(page, false)` clicks "Keep the other tab's list" (through `tap`, so the mobile project dispatches the
-  click) and waits for it to close. `watchDialogs(page)` records (and dismisses) the browser dialogs of a page: a Put back test asserts
+  "Put back" and `answerQuestion(page, false)` clicks "Keep the other tab's list" (a real `locator.click()` in every project since v1.1.4, B26: the
+  dialog is a `<dialog>` inside the viewport at 390 px; a click that Playwright refuses is a layout bug) and waits for it to close. `watchDialogs(page)` records (and dismisses) the browser dialogs of a page: a Put back test asserts
   that its list stays empty, because a `confirm()` there would be answered by Chrome itself in a background tab. `countQuestions(page)`
   (after the load) and `questionsAsked(page)` count how many times the question opened ("no second question"). Nothing is written while the
   question is open, so a test that wants to see that lets time pass (`waitForTimeout(2000)`, the one place where a fixed wait is the
   point) and compares `spiedWrites(page)` and the stored string. To make a tab not hear another tab's write while its question is open
-  (what the answer's own fresh read is for), `store-putback.spec.js` ignores `storage` events from the moment the test sets
-  `window.__holdStorage` (`holdLater`). On a **paused clock** (`store-between-writes.spec.js`) a locator click can't run (its actionability
+  (what the answer's own fresh read is for), a test ignores `storage` events from the moment it sets
+  `window.__holdStorage` (`holdLater` before the first navigation and `hold`; since v1.1.4 both are in `store-support.js`, not in `store-putback.spec.js`).
+  **The rule is the events' (v1.1.4, B29)**, so a test of it controls which events a tab gets and when. A tab that is busy, frozen or behind a browser
+  dialog gets its events in a batch, late: `recordLater(page)` (an init script, before the first navigation) adds a `storage` listener that comes before the
+  page's own and, once `startRecording(page)` has set `window.__recording`, stops each *trusted* event (`stopImmediatePropagation`: at the target
+  `stopPropagation` would not stop the page's listener) and records its `key`, `oldValue` and `newValue`; `recordedKeys(page)` lists them and
+  `replayRecorded(page)` hands them all over at once, in order, in one synchronous `evaluate`, each as `new StorageEvent('storage', { key, oldValue,
+  newValue, storageArea: localStorage })`, which is untrusted, so the recorder lets it through. A *gap* (events that never arrive: a bfcache restore, a
+  frozen tab) is `holdLater` and `hold`, then a dispatched `visibilitychange`; the question then closes after about 250 ms (a re-check), so the
+  assertions poll. `store-putback-events.spec.js` has the sequences (C4 with the recorder and with a real `alert`, C5 to C9, C12, the third case, a 1.1 write
+  during a decision); the third case needs a page with no app (`plainOriginPage`) writing the marker and then the seal of a load. A test of a string that
+  no event announced waits 250 ms (the held answer), so it polls the adopted titles and then checks `spiedWrites`. On a **paused clock** (`store-between-writes.spec.js`) a locator click can't run (its actionability
   check waits for `requestAnimationFrame`), so the test looks and clicks from the page: `document.getElementById('putBackDialog').open`, then
   `document.getElementById('putBackKeepBtn').click()`. Esc doesn't answer the question (its `cancel` is prevented, and a dialog that closes
   anyway opens again in a later task). Its first focus is the title, so a test that types a key right after it opens (`press('Enter')`,
@@ -307,12 +325,15 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 - **Drag in tests (B22).** Drag is off in a filtered view and in a sorted active list, so a spec that needs a drag to move something
   keeps the filter empty and the sort manual. `rest-drag.spec.js` dispatches `dragstart` on a handle, `dragover` and `drop` on a list
   (with a `DataTransfer` from `page.evaluateHandle`) and `dragend`, which is how a disabled drag is shown to move nothing; a real mouse
-  drag is `dragCard` (`tasks-support.js`, which dispatches on the mobile project). A card dispatched `dragstart` gets `.dragging` only
+  drag is `dragCard` (`tasks-support.js`). It dispatches the events on the mobile project, since v1.1.4 for an engine reason: classic fits the screen now (B26),
+  and Playwright's `dragTo` finds the handle and the target there and moves nothing, with no error (Chromium's mobile emulation doesn't turn mouse movements
+  into an HTML5 drag). `rest-drag.spec.js` skips its mouse-drag test there for the same reason. A card dispatched `dragstart` gets `.dragging` only
   when the drag is allowed.
-- **Theme saves.** The editor's Save and Import are unreachable (B1), so `rest-themes.spec.js` calls `commitThemeSave(edited, targetId, done)`,
+- **Theme saves.** B1's fix (v1.1.4) made the editor reachable: `bugs-b01.spec.js` and `settings-theme-preview.spec.js` click through it (Save, Export, Import
+  through the file chooser with the name prompt, Reset to Current, the bottom Close). `rest-themes.spec.js` still calls `commitThemeSave(edited, targetId, done)`,
   `commitThemeImport(theme, done)` and `handleThemeImport({ target: { files: [file] } })` through `page.evaluate`, with a second tab held stale
-  (`openClassic(context, { stale: true })`). Dialogs are recorded with `answer(page, ...)`. B1's fix (v1.1.4) makes the editor reachable;
-  these cores stay what the handlers call. Since R1 they obey the settle: with no dialog in the 250 ms before, they run at once and return
+  (`openClassic(context, { stale: true })`), because a click can't hold one tab stale; each handler also has one click-through. Dialogs are recorded with
+  `answer(page, ...)`. These cores are what the handlers call. Since R1 they obey the settle: with no dialog in the 250 ms before, they run at once and return
   the saved id (or `null`); after a dialog (an alert of a failed write, a prompt) the commit waits, the function returns `undefined`, and
   `done(id)` is called when it has run. A test that makes a second save right after a dialog passes
   `new Promise((resolve) => commitThemeSave(edited, id, resolve))` and awaits it (`themesCommit(apply, done)` works the same way).
@@ -326,6 +347,15 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   stubbed `storeUI` hooks. A test of a draw that throws (`store-draw.test.js`) replaces `storeUI.render` with `s.run("storeUI.render = () => { events.push('render'); throw new Error('...'); }")`:
   the error comes out of a timer, so the test runs the timers with `s.advance(ms)` inside a try (the file's `advanceCollect` collects every error that a timer
   throws). `store-settle.test.js` also greps `js/` and fails on any `confirm(`, `alert(` or `prompt(` that doesn't go through `storeDialog`. Compare values that come out of the context through `s.plain(...)`.
+  **Other tabs' writes and their events (v1.1.4, B29).** `s.other(writes, { deliver })` stands for another tab: `writes` is a list of `[key, value]` pairs written in
+  order to the fake storage without touching `s.log` (a `null` value removes the key; `['clear']` clears it). Each write records one `storage` event for a key whose
+  value changed (`key`, `oldValue`, `newValue` as at that write; a `setItem` of an unchanged value records none; `clear()` is one event with a null key). `deliver` says when the
+  events reach the tab: `'after'` (the default) after all of the group's writes, so the tab looks only after both writes of a 1.1 tab, `'each'` right after its own write (the usual
+  order in a browser: a seal event is read before its list lands, which the third case's false positives need) and `'hold'`, kept until `s.release()` hands every held
+  event over in order (a batch after a browser dialog, or a busy tab). Handing an event over does what the page's listener does: `storeNoteEvent(e)`, then `storeSync()` for `hw.tasks`,
+  `hw.tasksSeal` and a null key, and nothing for another key (the marker). A write through `s.storage.map` stays silent (a gap), and `storeSync()` alone is a look with no
+  event. g2 compares a stamp with `Date.now()` at the time the question opened, which the manual clock doesn't move: a test makes its stamp `s.run('storeAsked.at') + 1`, read after the
+  question opens, and the g1 and g3 tests use tasks without stamps (`t()` gives none).
 
 ## Deferred deletion, the queue and the file deadlines (v1.1.3)
 
@@ -385,7 +415,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   needs to know about the page, `page.exposeFunction('__onPut', fn)` (called for every put) or a page-side spy on `window.alert`/`confirm` that records
   what is on screen at that moment.
 - `legacy(id, title, { icon, atts })` is an item as classic wrote it before it kept files in IndexedDB (no iconId, inline data); `legacyOne` has one inline
-  attachment (the move's puts run one after another, so one put per item); `WORDS` holds the exact texts of the alerts, questions and notice.
+  attachment (the move's puts run one after another, so one put per item); `WORDS` holds the exact texts of the alerts, questions and notice (`WORDS.leftOut` is B35's alert that names the files left out of an export).
 - A test on a **paused clock** (the two-tab move test) can't use `waitForFunction` or a locator click (they need `requestAnimationFrame`): poll with
   `expect.poll(() => page.evaluate(...))` and click with `document.querySelector(...).click()` in the page.
 
@@ -408,7 +438,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 - **`files-view-support.js`** (`tests/e2e/classic/`): `watchFiles(page)` is ONE init script (add it after `seed()`, before the first navigation) that records
   `URL.createObjectURL` and `URL.revokeObjectURL` (`createdURLs(page)` gives `[{ url, type }]`, `liveURLs(page)` the created and not revoked ones, `shownURLs(page)`
   every `blob:` URL the document shows) and counts the `get` requests on the `files` store. `holdGets(page)` keeps back the delivery of the success event to the
-  page's handler for the requests made from then on until `releaseGets(page)`; `getCounts(page)` gives `{ requested, delivered, held }`. It wraps
+  page's handler for the requests made from then on until `releaseGets(page)`; `getCounts(page)` gives `{ requested, delivered, held }`. Since v1.1.4 (item 24) the list keeps **one object URL per stored file and type across draws**: after a draw that completed, `liveURLs` equals `shownURLs` (apart from the one URL that a card drawn as dangling keeps), a second draw of the same cards makes and revokes nothing, and two cards of one file share a URL. `files-url-reuse.spec.js` is where that is shown; `bugs-b30.spec.js`'s newest test (a filter, reads held, a second draw, the reads released) is the one that fails when the render-generation checks are removed, since a shared URL hides that mutation from the older B30 tests. It wraps
   `IDBObjectStore.prototype.get` and catches the handler that `getFileRecord` sets on the returned request, because `getFileRecord` sets `onsuccess` after `get()` returns.
   A test that must see "every read has been delivered" polls `getCounts(page).delivered` against the number of reads it expects (two draws before any read
   resolves on a load; one `get` per icon and per pill with an id). `putRawFile(page, record)` writes a record exactly as given (no `blob`, or a string `blob`) after
@@ -422,8 +452,9 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   and a number, and one whose `id` is `{"toString":0}`. The values are written as JSON into `hw.tasks`.
   Under each sort option every card must draw (the odd ones as `(Untitled)`, with the default color and attachments named `file`), Edit must open on each with empty fields and the default color, and
   `hw.tasks` must stay byte for byte; the same list imported (with data URLs for the attachments) draws too, and IMP-1's file (a bare reference without a name next to a data-URL attachment) imported with nothing
-  planted draws both items and keeps every record. The guard has no allowance in that spec.
-- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. `untrusted-svg-error.spec.js` turns tracing off and has no allowance: see "Tracing" in the guard section.
+  planted draws both items and keeps every record. The guard has no allowance in that spec. Since v1.1.4 (B34) it also holds a task titled `{"toString":0}`, one whose id is `{"toString":0}` and one with a real stored file and an attachment whose id is `{}`: Duplicate gives `(copy)`, a drag moves the card (`@smoke`: Firefox is where it threw), and one click on Export asks nothing.
+- **Export from parts and the unreadable file (v1.1.4, items 21 and 26).** `export-parts.spec.js` fixes the clock (`exportedAt`), compares the file's text with the page's own oracle (`JSON.stringify({ version: 1, exportedAt, tasks: await buildExportTasks(state.tasks, false) }, null, 2)`) and with a text built in the test, and shows the `Blob`'s parts through **a `Proxy` of the native `Blob` constructor** (an init script that sets `window.Blob`; its `construct` trap records the parts and their kinds, so `instanceof Blob` and `Blob.prototype` stay native: a subclass would make `fileBlobOf` refuse every stored record) and a wrapper of `FileReader.prototype.readAsDataURL`, counting only the export's own calls. The cap is scaled: `JSON.stringify` wrapped to throw `RangeError('Invalid string length')` for a result over 4,000,000 characters. `tests/unit/export-parts.test.js` loads `js/store.js` through `loadStore` (whose context has Node's `Blob`) and checks `newExportHold(...).parts` against `JSON.stringify` for hostile trees and a seeded fuzz; its hold is strict (it throws unless every held value is in the tree once), which is how "one hold reused for the retry" fails. `export-unreadable.spec.js` makes `FileReader.prototype.readAsDataURL` fire `error` with a `NotReadableError` for the blob of one size only (the sizes tell the files apart), so one file is left out with its marker and one alert names it; a never-settling reader and a failing record read still give the files question. Both run in the Chromium projects (a Blob is stored); the bytes test with inline data only is `@smoke`.
+- **Decoding checks.** `decodeChain` (a global of `js/utils.js`) is the tail of the serial decode queue: `do { c = decodeChain; await c } while (c !== decodeChain)` in `page.evaluate` drains it, so a test can count `createImageBitmap` calls and closes (`bugs-b21`) without a timer. Since v1.1.4 (item 25) a PNG, JPEG, GIF, WebP or AVIF makes **no** `createImageBitmap` call: only an `other-image` (a BMP) is rasterized, so the decode counters of `bugs-b21` use BMPs; a PNG that doesn't decode is `untrusted-broken-image.spec.js`'s (its `<img>`'s `error` event, the `fileInfoCache` `decodes` flag). B36's test runs on `page.clock` (installed; `fastForward`, because `runFor(10_100)` takes about 5 s of real time with the page's own timers) with the first `createImageBitmap` call held, and counts calls and calls in flight per file by the blob's size. `untrusted-svg-error.spec.js` turns tracing off and has no allowance: see "Tracing" in the guard section.
 - **Opening a pill in a new tab** is `openInNewTab(page, target)` in `bugs-b21.spec.js` (see its header): the URL is read and a `target=_blank` link clicked in one
   task of the page, the popup is read from positive evidence (a document of the site: its `contentType` and `characterSet`; a download; nothing), and a popup that is
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
