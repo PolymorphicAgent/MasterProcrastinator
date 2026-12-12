@@ -123,12 +123,14 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     expect(dialogs).toEqual([]);
   });
 
-  test('"Keep the other tab\'s list" writes only the seal of the stored list (no hw.tasks write), and the tab shows that list', async ({ page, context }) => {
+  // Changes on purpose in v1.1.4 (B33): Keep on a list whose seal doesn't match writes the marker first, then the seal (no hw.tasks write)
+  test('"Keep the other tab\'s list" writes the marker and then the seal of the stored list (no hw.tasks write), and the tab shows that list', async ({ page, context }) => {
     const { dialogs } = await questionOpen(page, context);
     await spyWrites(page);
     await answerQuestion(page, false);
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Only the old tab has this']);
-    expect(await spiedWrites(page)).toEqual(['hw.tasksSeal']);
+    expect(await spiedWrites(page)).toEqual(['hw.tasksSealBroken', 'hw.tasksSeal']);
+    expect(Number(await storedRaw(page, 'hw.tasksSealBroken'))).toBeGreaterThan(0);
     expect(await storedRaw(page)).toBe(raw(OLD()));
     expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(OLD())));
     expect(dialogs).toEqual([]);
@@ -145,12 +147,14 @@ test.describe('a list that another 1.1 tab wrote while the question was open', (
       expect(await storedRaw(page)).toBe(written);
       await spyWrites(page);
       await answerQuestion(page, putBack);
+      // Changes on purpose in v1.1.4 (B29): the fresh read matches nothing this tab received (its events are held), so the answer is held
+      // 250 ms and decided on the re-check's read; the question closed with no answer of its own, so the seal-broken notice shows
+      await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma', 'From tab B']);
       expect(await spiedWrites(page)).toEqual([]);
       expect(await storedRaw(page)).toBe(written);
       expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(written));
-      await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma', 'From tab B']);
       expect(await questionsAsked(page)).toBe(1);
-      await expect(page.locator('#notice')).toBeHidden();
+      await expect(page.locator('#notice')).toContainText("Another tab running an older version changed your tasks. Close the site's other tabs, then reload.");
       expect(dialogs).toEqual([]);
     });
   }

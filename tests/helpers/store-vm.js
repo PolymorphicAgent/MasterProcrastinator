@@ -102,6 +102,12 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
     storeUI.putBackOpen = (message) => { events.push('question'); putBackAsked(message, JSON.stringify(state.tasks)); };
     storeUI.putBackClose = () => events.push('questionClosed');
   `, ctx);
+  // what the page's `storage` listener does with an event (js/triggers.js): record it, then the seal check; the marker's event does nothing
+  const handOverEvent = (e) => {
+    if (e.key !== null && e.key !== 'hw.tasks' && e.key !== 'hw.tasksSeal') return;
+    sandbox.__event = e;
+    vm.runInContext('storeNoteEvent(__event); storeSync();', ctx);
+  };
   return {
     sandbox,
     storage,
@@ -140,11 +146,6 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
      */
     other(writes, { deliver = 'after' } = {}) {
       const group = [];
-      const handOver = (e) => {
-        if (e.key !== null && e.key !== 'hw.tasks' && e.key !== 'hw.tasksSeal') return;
-        sandbox.__event = e;
-        vm.runInContext('if (typeof storeNoteEvent === "function") storeNoteEvent(__event); storeSync();', ctx); // TEMP-GUARD
-      };
       for (const [key, value] of writes) {
         let event = null;
         if (key === 'clear') {
@@ -158,19 +159,16 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
           if (oldValue !== newValue) event = { key, oldValue, newValue };
         }
         if (!event) continue;
-        if (deliver === 'each') handOver(event);
+        if (deliver === 'each') handOverEvent(event);
         else group.push(event);
       }
-      if (deliver === 'after') for (const e of group) handOver(e);
+      if (deliver === 'after') for (const e of group) handOverEvent(e);
       else if (deliver === 'hold') held.push(...group);
     },
     /** Hand over every event that a 'hold' group kept, in order (a batch after a browser dialog, or a busy tab). */
     release() {
       while (held.length) {
-        const e = held.shift();
-        if (e.key !== null && e.key !== 'hw.tasks' && e.key !== 'hw.tasksSeal') continue;
-        sandbox.__event = e;
-        vm.runInContext('if (typeof storeNoteEvent === "function") storeNoteEvent(__event); storeSync();', ctx); // TEMP-GUARD
+        handOverEvent(held.shift());
       }
     },
     /** Is the Put back question on screen? */

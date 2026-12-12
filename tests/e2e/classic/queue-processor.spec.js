@@ -239,6 +239,13 @@ test.describe('the processor\'s rules', () => {
     expect(await fileIds(page)).toEqual(['f_pb1']); // the question is open: the list can't be trusted yet
     expect(await queuedIds(page)).toEqual(['f_pb1']);
     await answerQuestion(page, false); // keep the other tab's list
+    // Changes on purpose in v1.1.4 (B33): Keep reseals the old tab's list, so it writes the marker first, and v1.1.3's R6 then holds the
+    // run for 24 hours (a 1.1 tab may still put back a list that references the file); it used to delete at once. The marker made 25
+    // hours old lets the next run delete.
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_pb1']);
+    expect(await queuedIds(page)).toEqual(['f_pb1']);
+    await writeKey(page, 'hw.tasksSealBroken', String(Date.now() - 25 * 3600_000));
     await expect.poll(async () => { await processNow(page); return fileIds(page); }).toEqual([]);
     expect(await queueOf(page)).toEqual([]);
   });
@@ -333,6 +340,32 @@ test.describe('the processor\'s rules', () => {
       }
     });
   }
+
+  // v1.1.4, B33: a load whose marker write throws (storage full, so the marker can't be stored) still reseals, and holds this page's own
+  // processor for 24 hours (storeMarkerHold, which dueDeletesMayRead asks): another tab can't see a marker that was never written
+  test('a load that finds a broken seal while the marker can\'t be written reseals and holds this page\'s processor: a due entry stays', async ({ page }) => {
+    const list = [task('t_b33', 'Alpha')];
+    const oldTabsList = [task('t_b33', 'Alpha'), task('t_b33b', 'Only the old tab has this')]; // references no file
+    await seedSealed(page, oldTabsList, { files: [rec('f_b33')], local: { 'hw.tasksSeal': sealOf(JSON.stringify(list)) } }); // a seal that doesn't match
+    await page.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'hw.tasksSealBroken') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    });
+    await page.goto(CLASSIC_URL);
+    await waitForLoaded(page);
+    expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(page))); // the load resealed
+    expect(await storedRaw(page, 'hw.tasksSealBroken')).toBeUndefined(); // and the marker could not be written
+    const calls = await recordDeletes(page);
+    const queue = JSON.stringify([pastEntry('f_b33')]);
+    await writeQueue(page, queue);
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_b33']);
+    expect(await calls()).toEqual([]);
+    expect(await queueRaw(page)).toBe(queue);
+  });
 
   // v1.1.3, R17 (QUE-1): the run reads hw.tasks and the queue again between two entries. Another tab's write lands after the first
   // delete has resolved (afterFirstDelete); the file ids have no second underscore (f_mida), so they are file ids.

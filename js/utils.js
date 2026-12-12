@@ -379,6 +379,7 @@ function processDueDeletes() {
 function dueDeletesMayRead(read, expectedSeal) {
   if (read.kind === 'unreadable') return false;
   if (storeDeciding || storeQuestionOpen || storeAsked) return false;
+  if (storeMarkerHold()) return false; // this page's own marker write failed (B33): it waits 24 h on performance.now()
   const marker = storeMarker();
   if (marker !== null && marker !== '') {
     const at = Number(marker);

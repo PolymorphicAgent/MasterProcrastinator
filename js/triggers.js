@@ -234,13 +234,17 @@ window.addEventListener("pageshow", (e) => {
 });
 
 // Another tab wrote (a storage event). Classic acts only on the keys it owns:
-//   hw.tasks, hw.tasksSeal  the seal check, then adopt the stored list (storeSync in js/store.js), which holds adoption back
-//                           while the item dialog has unsaved input or a card is being dragged;
+//   hw.tasks, hw.tasksSeal  record the event (storeNoteEvent), then the seal check and adoption of the stored list (storeSync in
+//                           js/store.js), which holds adoption back while the item dialog has unsaved input or a card is being dragged;
+//                           a hw.tasksSealBroken event is passed on to nothing: the tab takes the marker at the load and in a consistent look;
 //   the two theme keys      refresh the custom themes and the tiles, apply the stored active theme (never writes);
 //   key === null            another tab cleared all of storage: both of the above.
 // Every other key is ignored (the settings keys are applied on the next load, as before).
 window.addEventListener('storage', (e) => {
   if (e.storageArea && e.storageArea !== localStorage) return;
-  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') storeSync();
+  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') {
+    storeNoteEvent(e); // record what the event says first (B29): before storeSync's early returns and before the load has finished
+    storeSync();
+  }
   if (e.key === null || e.key === THEME_STORAGE_KEY || e.key === ACTIVE_THEME_KEY) refreshThemesFromStorage();
 });
