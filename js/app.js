@@ -946,13 +946,28 @@ async function exportTasksFile() {
   setTimeout(()=>URL.revokeObjectURL(url), 3000);
 }
 
+// O3/B16 (v1.1.4): Export is single-flight. The flag is set before the first await and cleared in the same `finally` that puts the button's
+// text back, so every exit ends the run: Cancel at the files question, the unreadable alert, a failure, an expired encode and the
+// download. A call while a run goes returns at once, from the header's button and from the notice's. The notice's button is not
+// relabelled (its row is setNotice's, which rewrites a row only when its text or label changes).
+let exporting = false;
+
 /** Export (the header's button and the inline notice's button): never rejects. */
 async function runExport() {
+  if (exporting) return;
+  exporting = true;
+  const label = els.exportBtn.textContent;
+  els.exportBtn.disabled = true;
+  els.exportBtn.textContent = 'Exporting…';
   try {
     await exportTasksFile();
   } catch (err) {
     console.warn('export failed', err);
     storeDialog('alert', 'Export failed: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    exporting = false;
+    els.exportBtn.disabled = false;
+    els.exportBtn.textContent = label;
   }
 }
 

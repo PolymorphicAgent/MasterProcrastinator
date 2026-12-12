@@ -954,12 +954,31 @@ async function deleteFileById(id, { abortOnDeadline = false } = {}) {
   });
 }
 
-/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js */
+/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js.
+ * It always ends (v1.1.4, O3): the reader's `error` rejects with the reader's own error (a NotReadableError, NotFoundError and the
+ * like), its `abort` with an AbortError, and a deadline of 5 s plus 1 s for each started 10 MB of the blob (a file put's deadline,
+ * filePutDeadlineMs) aborts the reader and rejects with a TimeoutError. The handlers stay property handlers (`onload`, `onerror`,
+ * `onabort`): the specs' fakes of FileReader call them. */
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
-    fr.onload = () => resolve(fr.result);
-    fr.onerror = reject;
+    let settled = false;
+    let timer = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      fn(value);
+    };
+    fr.onload = () => settle(resolve, fr.result);
+    fr.onerror = () => settle(reject, fr.error || namedError('NotReadableError', 'The file could not be read'));
+    fr.onabort = () => settle(reject, namedError('AbortError', 'The file read was aborted'));
+    timer = setTimeout(() => {
+      timer = null;
+      if (settled) return;
+      settle(reject, namedError('TimeoutError', 'Reading a file timed out'));
+      try { fr.abort(); } catch (err) { /* it may have finished meanwhile */ }
+    }, filePutDeadlineMs(blob && blob.size));
     fr.readAsDataURL(blob);
   });
 }
