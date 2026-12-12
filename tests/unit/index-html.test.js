@@ -162,3 +162,27 @@ describe("every local script and stylesheet URL in classic's index.html carries 
     assert.ok(findVersionQueryProblems(html, { major: 1, minor: 1, ver: 1.1 }).length >= 20);
   });
 });
+
+/** A `<form>` opened while another form is open (the HTML parser drops it: B1). Returns the ids (or the position) of the nested ones. */
+export function findNestedForms(source) {
+  const nested = [];
+  let depth = 0;
+  for (const m of source.matchAll(/<(\/?)form\b([^>]*)>/gi)) {
+    if (m[1]) { depth = Math.max(0, depth - 1); continue; }
+    if (depth > 0) nested.push(/\bid\s*=\s*"([^"]*)"/.exec(m[2])?.[1] ?? `at ${m.index}`);
+    depth++;
+  }
+  return nested;
+}
+
+describe("classic's forms (v1.1.4, B1)", () => {
+  test('no <form> sits inside another <form>, and the theme editor is a div', () => {
+    assert.deepEqual(findNestedForms(html), []);
+    assert.equal(tags(html).find((t) => t.attrs.id === 'theme-editor')?.name, 'div');
+  });
+
+  test('the scanner can fail: it finds a planted nested form', () => {
+    assert.deepEqual(findNestedForms('<form id="a"><div><form id="theme-editor" autocomplete="off"></form></div></form>'), ['theme-editor']);
+    assert.deepEqual(findNestedForms('<form id="a"></form><form id="b"></form>'), []);
+  });
+});

@@ -7,6 +7,12 @@ document.getElementById("closeSettingsBtn").onclick = () => {
   document.getElementById("settingsModal").close();
 };
 
+// The bottom Close sits inside the settings form (v1.1.4, B1: the theme editor is a div now, so the form no longer ends early) and has
+// type="button": it closes Settings as the header's cross does.
+document.getElementById("closeSettingsBottomBtn").onclick = () => {
+  document.getElementById("settingsModal").close();
+};
+
 document.getElementById("settingsInfo").onclick = e => {
     showReadme();
 };

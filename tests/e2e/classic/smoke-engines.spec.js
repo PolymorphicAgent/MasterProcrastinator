@@ -38,15 +38,15 @@ test('classic loads under the CSP: the policy is on the document, the app is up,
   // the guard (every test here) fails the test on a violation, a console error, a page error or a foreign request
 });
 
-// Settings has a third "Close" button at the bottom, but the HTML parser drops the nested theme-editor <form> and its end tag
-// ends the settings form early (B1), so that button has no form (`button.form === null`) and does nothing, in every engine and
-// with or without the CSP. It is not tested here; v1.1.4's fix of B1 puts it back inside the form.
-test('Settings opens, and closes with Esc and with its X', SMOKE, async ({ page }) => {
+// Settings has a third "Close" button at the bottom. Until v1.1.4 the HTML parser dropped the nested theme-editor <form> and its end tag
+// ended the settings form early (B1), so that button had no form and did nothing; it closes Settings now (bugs-b01 clicks it too).
+test('Settings opens, and closes with Esc, with its X and with its bottom Close', SMOKE, async ({ page }) => {
   await boot(page);
   const dialog = page.locator('#settingsModal');
   for (const close of [
     () => page.keyboard.press('Escape'),
     () => page.locator('#closeSettingsBtn').click(),
+    () => page.locator('#closeSettingsBottomBtn').click(),
   ]) {
     await page.locator('#settingsBtn').click();
     await expect(dialog).toHaveJSProperty('open', true);

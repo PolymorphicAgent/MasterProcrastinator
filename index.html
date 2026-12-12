@@ -141,7 +141,7 @@
             <small class="hint">Customize colors and save as a new theme. Changes preview live!</small>
           </div>
     
-          <form id="theme-editor" autocomplete="off">
+          <div id="theme-editor">
             <div class="editor-grid">
               <!-- CSS variables we allow the user to edit -->
               <label class="field" title="Background color of the entire app">
@@ -254,7 +254,7 @@
 
             </div>
             <div class="editor-controls">
-            <input id="theme-name" type="text" placeholder="Enter a name for your custom theme..."/>
+            <input id="theme-name" type="text" autocomplete="off" placeholder="Enter a name for your custom theme..."/>
             <div class="button-row">
                 <button id="save-theme" type="button" class="btn">Save as Custom Theme</button>
                 <button id="delete-theme" type="button" class="btn ghost">Reset to Current</button>
@@ -269,7 +269,7 @@
                 
               </div>
             </div>
-          </form>
+          </div>
         </section>
 
         <p style="height: 0px; margin-top: 0;"></p>
@@ -278,7 +278,7 @@
         </div>
       </div>
       <menu class="dialog-actions">
-        <button class="primary-btn">Close</button>
+        <button type="button" class="primary-btn" id="closeSettingsBottomBtn">Close</button>
       </menu>
     </form>
   </dialog>
