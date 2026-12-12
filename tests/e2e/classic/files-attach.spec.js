@@ -16,7 +16,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { countFileDeletions } from './file-deletes.js';
-import { addTask, boot, card, dialogs, openEdit, png, press, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
+import { addTask, boot, card, dialogs, openEdit, png, saveDialog, storedFiles, storedTasks, task } from './files-support.js';
 import { DAY, fileIds, pastTheDay, queueOf, queuedIds } from './queue-support.js';
 
 guard();
@@ -107,7 +107,7 @@ test.describe('adding', () => {
 
   test('the dialog offers images for the icon and any number of files for attachments', async ({ page }) => {
     await boot(page);
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#iconInput')).toHaveAttribute('accept', 'image/*');
     await expect(page.locator('#iconInput')).not.toHaveAttribute('multiple', /.*/);
     await expect(page.locator('#filesInput')).toHaveAttribute('multiple', '');
@@ -137,11 +137,11 @@ test.describe('adding', () => {
 
   test('Cancel on a new task with files chosen saves nothing and writes no file', async ({ page }) => {
     await boot(page);
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await page.fill('#titleInput', 'Never saved');
     await page.setInputFiles('#iconInput', ICON_RED);
     await page.setInputFiles('#filesInput', [NOTES]);
-    await press(page, '#cancelItemBtn');
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     await expect(page.locator('.todo-item')).toHaveCount(0);
     expect(await storedTasks(page)).toBeNull(); // v1.1.2: nothing was written, so there is no list at all (it used to be '[]'): absent, not '[]'
@@ -159,7 +159,7 @@ test.describe('opening an attachment', () => {
     await expect(pills.nth(1)).toHaveAttribute('href', /^blob:/);
 
     for (const [i, file] of [NOTES, BIN].entries()) {
-      const [download] = await Promise.all([page.waitForEvent('download'), press(page, pills.nth(i))]);
+      const [download] = await Promise.all([page.waitForEvent('download'), pills.nth(i).click()]);
       expect(download.suggestedFilename()).toBe(file.name);
       const chunks = [];
       for await (const chunk of await download.createReadStream()) chunks.push(chunk);
@@ -182,7 +182,7 @@ test.describe('removing an attachment from the card', () => {
     await expect(pills).toHaveCount(2);
 
     // Dismissed: nothing changes.
-    await press(page, pills.first().locator('.remove-attachment-btn'));
+    await pills.first().locator('.remove-attachment-btn').click();
     await expect.poll(() => d.seen.length).toBe(1);
     expect(d.seen[0]).toEqual({ type: 'confirm', message: 'Remove this attachment?' });
     await expect(pills).toHaveCount(2);
@@ -190,7 +190,7 @@ test.describe('removing an attachment from the card', () => {
     expect(await readFiles(page)).toHaveLength(2);
 
     // Accepted: the pill and the reference are gone, the file is queued for deletion a day later and still stored.
-    await press(page, pills.first().locator('.remove-attachment-btn'));
+    await pills.first().locator('.remove-attachment-btn').click();
     await expect(pills).toHaveCount(1);
     await expect(pills.locator('span')).toHaveText('data.bin');
     const after = (await storedTasks(page))[0].attachments;
@@ -215,7 +215,7 @@ test.describe('removing an attachment from the card', () => {
     await page.clock.install();
     await boot(page);
     await addTask(page, { title: 'Original', files: [NOTES] });
-    await press(page, card(page, 'Original').locator('.duplicate-btn'));
+    await card(page, 'Original').locator('.duplicate-btn').click();
     const copy = card(page, 'Original (copy)');
     await expect(copy).toBeVisible();
 
@@ -227,13 +227,13 @@ test.describe('removing an attachment from the card', () => {
     const fileId = orig.attachments[0].id;
     expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]);
 
-    await press(page, card(page, 'Original').locator('.remove-attachment-btn'));
+    await card(page, 'Original').locator('.remove-attachment-btn').click();
     await expect(card(page, 'Original').locator('.attachment-pill')).toHaveCount(0);
     await expect(copy.locator('.attachment-pill')).toHaveCount(1);
     expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]); // the copy still needs it
     expect(await queueOf(page)).toEqual([]); // so nothing is queued either
 
-    await press(page, copy.locator('.remove-attachment-btn'));
+    await copy.locator('.remove-attachment-btn').click();
     await expect(copy.locator('.attachment-pill')).toHaveCount(0);
     expect(await queuedIds(page)).toEqual([fileId]); // the last use: queued, and the record is still there
     expect((await readFiles(page)).map((f) => f.id)).toEqual([fileId]);
@@ -332,7 +332,7 @@ test.describe('the edit dialog', () => {
     await page.fill('#titleInput', 'changed but cancelled');
     await page.setInputFiles('#iconInput', ICON_GREEN);
     await page.setInputFiles('#filesInput', [BLUE]);
-    await press(page, '#cancelItemBtn');
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 
     expect(await storedTasks(page)).toEqual(tasksBefore);
@@ -352,7 +352,7 @@ test.describe('deleting a task', () => {
     expect(await readFiles(page)).toHaveLength(4);
 
     // Dismissed: the task and its files stay.
-    await press(page, card(page, 'Doomed').locator('.delete-btn'));
+    await card(page, 'Doomed').locator('.delete-btn').click();
     await expect.poll(() => d.seen.length).toBe(1);
     expect(d.seen[0]).toEqual({ type: 'confirm', message: 'Delete this task?' });
     await expect(card(page, 'Doomed')).toBeVisible();
@@ -360,7 +360,7 @@ test.describe('deleting a task', () => {
 
     // Accepted: the task's three files are queued and still stored; a day later only the survivor's file is left.
     const doomed = (await storedTasks(page)).find((t) => t.title === 'Doomed');
-    await press(page, card(page, 'Doomed').locator('.delete-btn'));
+    await card(page, 'Doomed').locator('.delete-btn').click();
     await expect(card(page, 'Doomed')).toHaveCount(0);
     const [survivor] = await storedTasks(page);
     expect(survivor.title).toBe('Survivor');
@@ -376,7 +376,7 @@ test.describe('deleting a task', () => {
     await page.clock.install();
     await boot(page);
     await addTask(page, { title: 'Twin', icon: ICON_RED, files: [NOTES] });
-    await press(page, card(page, 'Twin').locator('.duplicate-btn'));
+    await card(page, 'Twin').locator('.duplicate-btn').click();
     await expect(card(page, 'Twin (copy)')).toBeVisible();
     const [orig, dup] = await storedTasks(page);
     expect(dup.iconId).toBe(orig.iconId);
@@ -384,7 +384,7 @@ test.describe('deleting a task', () => {
     expect(await readFiles(page)).toHaveLength(2);
 
     const deletions = await countFileDeletions(page);
-    await press(page, card(page, 'Twin').locator('.delete-btn'));
+    await card(page, 'Twin').locator('.delete-btn').click();
     await expect(card(page, 'Twin')).toHaveCount(0);
     // deleteTask decides synchronously which files to delete, so a wrong deletion has been called by now.
     expect(await deletions()).toEqual([]);
@@ -394,7 +394,7 @@ test.describe('deleting a task', () => {
     await expect(copy.locator('.icon')).toHaveAttribute('src', /^blob:/);
     await expect(copy.locator('.attachment-pill')).toHaveAttribute('href', /^blob:/);
 
-    await press(page, copy.locator('.delete-btn'));
+    await copy.locator('.delete-btn').click();
     await expect(copy).toHaveCount(0);
     expect((await queuedIds(page)).sort()).toEqual([orig.iconId, orig.attachments[0].id].sort());
     expect(await deletions()).toEqual([]); // queued, not deleted at once

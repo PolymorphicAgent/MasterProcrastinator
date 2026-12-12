@@ -19,10 +19,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import {
-  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic, plainOriginPage,
-  putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
-} from './store-support.js';
+import { answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic, plainOriginPage, putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, task, watchDialogs, writeKey } from './store-support.js';
 import { fileIds } from './queue-support.js';
 import { WORDS, bootWith, dialogsOf, heldCount, releaseHeld, setFake } from './inline-support.js';
 
@@ -238,7 +235,7 @@ test.describe('a question that waited for the item dialog (R3)', () => {
     const sealed = await storedRaw(page);
     await countQuestions(page);
     const dialogs = watchDialogs(page);
-    await tap(cardOf(page, 'Beta').locator('.edit-btn'));
+    await cardOf(page, 'Beta').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Beta typed'); // unsaved input holds the question back
     const oldTab = await plainOriginPage(context);
@@ -251,7 +248,7 @@ test.describe('a question that waited for the item dialog (R3)', () => {
       expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(again ? OLD_AGAIN() : OLD())));
     }
     expect(await questionsAsked(page)).toBe(0);
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     return { dialogs, sealed };
   }
@@ -343,7 +340,7 @@ test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
     const b = await openClassic(context);
     await countQuestions(page);
     await countQuestions(b);
-    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await cardOf(page, 'Gamma').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Gamma typed'); // unsaved input holds A's question back
     const oldTab = await plainOriginPage(context);
@@ -354,7 +351,7 @@ test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
 
     await answerQuestion(b, true);
     await renameIn(b, 'Alpha', 'Alpha from B');
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect.poll(() => memoryTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
     await page.waitForTimeout(500);
@@ -373,11 +370,11 @@ test.describe('a Save that waits behind the question when Put back write fails (
     // the fakes hold the end of the file put, so the old tab's write lands while Save waits for its file
     await bootWith(page, [task('t_pb1', 'Alpha')], { config: { holdComplete: true } });
     const seen = dialogsOf(page, true);
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Saved with a file');
     await page.setInputFiles('#filesInput', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => heldCount(page)).toBe(1); // the put is made; Save waits for its end
     const oldTab = await plainOriginPage(context);
     const oldRaw = raw([task('t_pb1', 'Alpha'), task('t_pb9', 'Only the old tab has this')]);

@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
-import { cardOf, tap, task } from './store-support.js';
+import { cardOf, task } from './store-support.js';
 import { exportJson, storedFiles, bytesOfDataURL } from './files-support.js';
 import { fileIds } from './queue-support.js';
 import { PNG_DATA, WORDS, bootWith, dialogsOf, fakeLog, legacy, rawTasks, setFake } from './inline-support.js';
@@ -31,7 +31,7 @@ const list = () => [inlineItem(), storedItem(), task('t_e3', 'Plain')];
 
 /** Click an Export control and read the download (the file's text, parsed). */
 async function download(page, control) {
-  const [d] = await Promise.all([page.waitForEvent('download'), tap(control)]);
+  const [d] = await Promise.all([page.waitForEvent('download'), control.click()]);
   const chunks = [];
   for await (const c of await d.createReadStream()) chunks.push(c);
   const text = Buffer.concat(chunks).toString('utf8');
@@ -61,7 +61,7 @@ test.describe('Export while file storage is down (the open failing)', () => {
     const seen = dialogsOf(page, false);
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'confirm', message: WORDS.exportWithout });
     await page.waitForTimeout(500);
@@ -142,7 +142,7 @@ test.describe('Export when a record read fails with file storage up', () => {
       seen.length = 0;
       const n = await fakeLog(page, 'neverTx');
       const downloaded = page.waitForEvent('download');
-      await tap(control);
+      await control.click();
       await expect.poll(() => fakeLog(page, 'neverTx')).toBeGreaterThan(n); // the icon's read started
       expect(seen).toEqual([]); // nothing is asked while the read is pending
       await page.clock.fastForward(5100); // its deadline
@@ -176,7 +176,7 @@ test.describe('Export when a record read fails with file storage up', () => {
     const seen = dialogsOf(page, false);
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => seen.length).toBe(1);
     await page.waitForTimeout(500);
     expect(downloads).toEqual([]);

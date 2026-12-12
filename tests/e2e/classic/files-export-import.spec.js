@@ -16,7 +16,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
-import { KNOWN, boot, bytesOfDataURL, card, dialogs, exportJson, fixture, png, press, storedFiles, storedTasks, task } from './files-support.js';
+import { KNOWN, boot, bytesOfDataURL, card, dialogs, exportJson, fixture, png, storedFiles, storedTasks, task } from './files-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { waitForLoaded } from './ready.js';
 
@@ -223,7 +223,7 @@ test.describe('Round trip', () => {
     await emptyClassic(page);
 
     await expect(page.locator('#importFile')).toHaveAttribute('accept', '.json');
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, '#importBtn')]);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#importBtn').click()]);
     expect(chooser.isMultiple()).toBe(false);
     await chooser.setFiles(asPayload(first.text));
     await expect(page.locator('.todo-item')).toHaveCount(4);

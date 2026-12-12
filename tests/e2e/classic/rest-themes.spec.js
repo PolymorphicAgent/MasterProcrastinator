@@ -158,8 +158,9 @@ test.describe('delete (the tile\'s cross)', () => {
     await untilThemes(b, 'T3 from A');
     expect(await names(b)).toEqual(['T1', 'T2']);
 
+    await b.locator('#settingsBtn').click(); // the tiles are in Settings: a real click needs them open
     answer(b, true);
-    await b.locator('#theme-presets .theme-tile', { hasText: 'T1' }).locator('.theme-tile-delete').dispatchEvent('click');
+    await b.locator('#theme-presets .theme-tile', { hasText: 'T1' }).locator('.theme-tile-delete').click();
     await expect.poll(async () => (await stored(b)).map((t) => t.name)).toEqual(['T2', 'T3 from A']);
     expect(await names(b)).toEqual(['T2', 'T3 from A']);
   });
@@ -225,26 +226,28 @@ test.describe('the active theme key (a scalar: last writer wins)', () => {
   test('it is written only when it changes: the active theme\'s own tile writes nothing, another one writes once', async ({ page }) => {
     await bootThemes(page, [theme('custom_t1', 'T1', '#123456')], { local: { [ACTIVE]: 'soft-light' } });
     await spyWrites(page);
-    await tile(page, 'soft-light').dispatchEvent('click'); // already active
+    await page.locator('#settingsBtn').click(); // the tiles are in Settings: a real click needs them open
+    await tile(page, 'soft-light').click(); // already active
     expect(await spiedWrites(page)).toEqual([]);
-    await tile(page, 'custom_t1').dispatchEvent('click');
+    await tile(page, 'custom_t1').click();
     expect(await spiedWrites(page)).toEqual([ACTIVE]);
     expect(await storedRaw(page, ACTIVE)).toBe('custom_t1');
     expect(await bgOf(page)).toBe('#123456');
-    await tile(page, 'custom_t1').dispatchEvent('click');
+    await tile(page, 'custom_t1').click();
     expect(await spiedWrites(page)).toEqual([ACTIVE]); // no second write
   });
 
   test('a custom theme that the stored list no longer has is never written as the active theme: Midnight shows, the tiles are refreshed', async ({ page, context }) => {
     await bootThemes(page, [theme('custom_t1', 'T1', '#123456'), theme('custom_t2', 'T2', '#654321')], { local: { [ACTIVE]: 'soft-light' } });
     const b = await openClassic(context, { stale: true });
+    await b.locator('#settingsBtn').click(); // B's Settings are open, so its stale tile can be clicked for real
     answer(page, true);
     await page.evaluate(() => deleteCustomTheme('custom_t1')); // A deletes T1; B still has its tile
     await b.waitForFunction(([k]) => !localStorage.getItem(k).includes('custom_t1'), [KEY]);
     await expect(tile(b, 'custom_t1')).toHaveCount(1);
     await spyWrites(b);
 
-    await tile(b, 'custom_t1').dispatchEvent('click'); // the stale tile
+    await tile(b, 'custom_t1').click(); // the stale tile
     expect(await spiedWrites(b)).toEqual([]); // nothing was written
     expect(await storedRaw(b, ACTIVE)).toBe('soft-light');
     const midnight = await b.evaluate(() => PRESET_THEMES.find((t) => t.id === 'midnight').vars['--bg']);

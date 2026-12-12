@@ -17,9 +17,7 @@ import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealOf } from '../../helpers/seal.js';
 import { pastTheDay, queueOf, queuedIds } from './queue-support.js';
-import {
-  DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, tap, setChecked, within,
-} from './tasks-support.js';
+import { DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, setChecked, within } from './tasks-support.js';
 
 const progress = (page) => page.evaluate(() => document.getElementById('progressBar').style.width);
 
@@ -57,7 +55,7 @@ test.describe('reload persistence', () => {
     await boot(page, { tasks: [task('t_per00001', 'Before')] });
     await openEdit(page, 'Before');
     await page.fill('#titleInput', 'After');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect((await storedTasks(page))[0].title).toBe('After');
   });
@@ -103,21 +101,21 @@ test.describe('legacy item shapes', () => {
   // (v1.1.0 pinned that it opened the empty New Task dialog, because openEditor looked the task up by its undefined id).
   test('a task without an id: Edit opens that task, Delete and the checkbox still work', async ({ page }) => {
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
-    await tap(card(page, 'No id at all').locator('.edit-btn'));
+    await card(page, 'No id at all').locator('.edit-btn').click();
     await expect(page.locator('#dialogTitle')).toHaveText('Edit Task');
     await expect(page.locator('#titleInput')).toHaveValue('No id at all');
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
 
     await setChecked(card(page, 'No id at all').locator('.check'), true);
     await expect(page.locator(`${DONE} .title`).filter({ hasText: 'No id at all' })).toHaveCount(1);
     answerDialogs(page, true);
-    await tap(card(page, 'No id at all').locator('.delete-btn'));
+    await card(page, 'No id at all').locator('.delete-btn').click();
     await expect(page.locator('.todo-item .title').filter({ hasText: 'No id at all' })).toHaveCount(0);
   });
 
   test('a stored task without createdAt can be duplicated and completed like any other', async ({ page }) => {
     await bootFixture(page, 'v1-classic-legacy-shapes.json');
-    await tap(card(page, 'No createdAt').locator('.duplicate-btn'));
+    await card(page, 'No createdAt').locator('.duplicate-btn').click();
     await expect(card(page, 'No createdAt (copy)')).toBeVisible();
     const win = await within(page, () => setChecked(card(page, 'No createdAt').locator('.check'), true));
     await expect(page.locator(`${DONE} .title`).filter({ hasText: /^No createdAt$/ })).toHaveCount(1);
@@ -178,7 +176,7 @@ test.describe('the empty first visit', () => {
     await page.goto(CLASSIC_URL);
     await waitForApp(page);
     await expect(page.locator('#readmeModal')).toBeVisible();
-    await tap(page.locator('#closeReadmeBtn'));
+    await page.locator('#closeReadmeBtn').click();
     await expect(page.locator('#readmeModal')).toBeHidden();
     await addTask(page, { title: 'My first task' });
     await page.reload();
@@ -215,7 +213,7 @@ test.describe('a corrupt hw.tasks', () => {
       expect(warnings.some((w) => w.startsWith('loadLocal error'))).toBe(['truncated JSON', 'not JSON at all'].includes(c.name));
 
       // New Task does nothing (openEditor's gate and the commit's), and the shortcut neither
-      await tap(page.locator('#newItemBtn'));
+      await page.locator('#newItemBtn').click();
       await page.keyboard.press('n');
       await expect(page.locator('#itemDialog')).toBeHidden();
       expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(c.raw);
@@ -322,7 +320,7 @@ test.describe('long URLs', () => {
 
     await openEdit(page, 'Bare long URL');
     await expect(page.locator('#descInput')).toHaveValue(fx.longUrl);
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await page.reload();
     await waitForApp(page);
@@ -357,12 +355,12 @@ test.describe('300 tasks', () => {
     await page.fill('#searchInput', '');
     await expect(page.locator(TODO)).toHaveCount(200);
 
-    await tap(card(page, 'Bulk task 150').locator('.duplicate-btn')); // 150 is divisible by 3: completed, so the copy is active
+    await card(page, 'Bulk task 150').locator('.duplicate-btn').click(); // 150 is divisible by 3: completed, so the copy is active
     await expect(page.locator(TODO)).toHaveCount(201);
     await setChecked(card(page, 'Bulk task 299').locator('.check'), true);
     await expect(page.locator(DONE)).toHaveCount(101);
     answerDialogs(page, true);
-    await tap(card(page, 'Bulk task 298').locator('.delete-btn'));
+    await card(page, 'Bulk task 298').locator('.delete-btn').click();
     await addTask(page, { title: 'Bulk task 300' });
 
     await expect(page.locator(TODO)).toHaveCount(200); // 200 + copy - 299 - 298 + new
@@ -394,11 +392,11 @@ test.describe('tasks that share file ids', () => {
     answerDialogs(page, true);
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
-    await tap(card(page, 'Shares icon and attachment').locator('.delete-btn')); // t_shared001: also had solo.txt
+    await card(page, 'Shares icon and attachment').locator('.delete-btn').click(); // t_shared001: also had solo.txt
     await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001']); // the others are still used
-    await tap(card(page, 'Shares icon and attachment (copy)').locator('.delete-btn')); // the last user of shared.txt
+    await card(page, 'Shares icon and attachment (copy)').locator('.delete-btn').click(); // the last user of shared.txt
     await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt']);
-    await tap(card(page, 'Shares the icon only').locator('.delete-btn'));
+    await card(page, 'Shares the icon only').locator('.delete-btn').click();
     await expect.poll(() => queuedIds(page)).toEqual(['f_solo0001', 'f_sharedatt', 'f_sharedico']);
     expect(await storedTasks(page)).toEqual([]);
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // nothing was deleted at once
@@ -414,7 +412,7 @@ test.describe('tasks that share file ids', () => {
     await bootFixture(page, 'v1-classic-shared-files.json');
     answerDialogs(page, true);
     const byId = (id) => page.locator(`.todo-item[data-id="${id}"]`);
-    await tap(byId('t_shared001').locator('.duplicate-btn'));
+    await byId('t_shared001').locator('.duplicate-btn').click();
     await expect(page.locator('.todo-item')).toHaveCount(4);
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']); // nothing new was stored
     const copy = (await storedTasks(page))[1]; // inserted right after the original
@@ -424,14 +422,14 @@ test.describe('tasks that share file ids', () => {
 
     // delete the three originals: the copy still uses all three files
     const deletions = await countFileDeletions(page);
-    for (const id of ['t_shared001', 't_shared002', 't_shared003']) await tap(byId(id).locator('.delete-btn'));
+    for (const id of ['t_shared001', 't_shared002', 't_shared003']) await byId(id).locator('.delete-btn').click();
     await expect(page.locator('.todo-item')).toHaveCount(1);
     expect(await deletions()).toEqual([]); // deleteTask decides synchronously: a wrong deletion would have been called by now
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
 
     // the three deleted originals queued only what the copy does not use (f_solo0001 is the copy's too: nothing is queued)
     expect(await queueOf(page)).toEqual([]);
-    await tap(byId(copy.id).locator('.delete-btn'));
+    await byId(copy.id).locator('.delete-btn').click();
     await expect.poll(() => queuedIds(page)).toHaveLength(3);
     expect(await deletions()).toEqual([]); // queued, not deleted at once
     expect(await fileIds(page)).toEqual(['f_sharedatt', 'f_sharedico', 'f_solo0001']);
@@ -444,7 +442,7 @@ test.describe('tasks that share file ids', () => {
     await bootFixture(page, 'v1-classic-shared-files.json');
     await openEdit(page, 'Shares the icon only');
     await page.fill('#titleInput', 'Renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const t = (await storedTasks(page)).find((x) => x.id === 't_shared003');
     expect(t).toMatchObject({ title: 'Renamed', iconId: 'f_sharedico', attachments: [] });

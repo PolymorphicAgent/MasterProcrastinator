@@ -11,7 +11,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
-import { cardOf, holdStale, plainOriginPage, sealedLocal, storedTasks, task, tap, waitForLoaded } from './store-support.js';
+import { cardOf, holdStale, plainOriginPage, sealedLocal, storedTasks, task, waitForLoaded } from './store-support.js';
 import { dragCard } from './tasks-support.js';
 import { exportJson } from './files-support.js';
 import { queuedIds, queueRaw } from './queue-support.js';
@@ -51,17 +51,17 @@ for (const how of ['fail', 'hang']) {
       const seen = dialogsOf(page);
       const readOnly = { type: 'alert', message: WORDS.readOnly(cause) };
 
-      await tap(cardOf(page, 'Inline icon').locator('.edit-btn'));
+      await cardOf(page, 'Inline icon').locator('.edit-btn').click();
       await expect.poll(() => seen.length).toBe(1);
       expect(seen[0]).toEqual(readOnly);
       await expect(page.locator('#itemDialog')).toBeHidden();
 
-      await tap(cardOf(page, 'Inline file').locator('.check'));
+      await cardOf(page, 'Inline file').locator('.check').click();
       await expect.poll(() => seen.length).toBe(2);
       expect(seen[1]).toEqual(readOnly);
       await expect(cardOf(page, 'Inline file').locator('.check')).not.toBeChecked(); // the checkbox is put back
 
-      await tap(cardOf(page, 'Inline file').locator('.duplicate-btn'));
+      await cardOf(page, 'Inline file').locator('.duplicate-btn').click();
       await expect.poll(() => seen.length).toBe(3);
       expect(seen[2]).toEqual(readOnly);
       await expect(page.locator('.todo-item')).toHaveCount(3);
@@ -74,7 +74,7 @@ for (const how of ['fail', 'hang']) {
       expect(await rawTasks(page)).toBe(raw); // byte-identical
 
       // another task's completion saves, and writes the inline items back exactly as they were
-      await tap(cardOf(page, 'Plain').locator('.check'));
+      await cardOf(page, 'Plain').locator('.check').click();
       await expect.poll(async () => (await storedTasks(page))[2].completed).toBe(true);
       const after = await storedTasks(page);
       same(after[0], list[0]);
@@ -96,7 +96,7 @@ for (const how of ['fail', 'hang']) {
       expect(header.json.tasks[0].attachments).toEqual(list[0].attachments);
       expect(header.json.tasks[1].attachments).toEqual(list[1].attachments);
 
-      const [download] = await Promise.all([page.waitForEvent('download'), tap(noticeRow(page).locator('button'))]);
+      const [download] = await Promise.all([page.waitForEvent('download'), noticeRow(page).locator('button').click()]);
       expect(download.suggestedFilename()).toBe('todo-list.json');
       const chunks = [];
       for await (const c of await download.createReadStream()) chunks.push(c);
@@ -161,7 +161,7 @@ test.describe('a quota fake that always fails', () => {
   test('completing another task and reloading: the inline data is byte-identical and the completion is kept', async ({ page }) => {
     const list = list3();
     await bootStuck(page, 'quota', list);
-    await tap(cardOf(page, 'Plain').locator('.check'));
+    await cardOf(page, 'Plain').locator('.check').click();
     await expect.poll(async () => (await storedTasks(page))[2].completed).toBe(true);
     await page.reload();
     await waitForLoaded(page);
@@ -177,7 +177,7 @@ test.describe('a quota fake that always fails', () => {
     const list = list3();
     await bootStuck(page, 'quota', list);
     const seen = dialogsOf(page, true);
-    await tap(cardOf(page, 'Inline file').locator('.delete-btn'));
+    await cardOf(page, 'Inline file').locator('.delete-btn').click();
     await expect(page.locator('.todo-item')).toHaveCount(2);
     expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', WORDS.deleteInline]]); // not "Delete this task?"
     await page.reload();
@@ -194,7 +194,7 @@ test.describe('a quota fake that always fails', () => {
     await bootStuck(page, 'quota', list);
     const raw = JSON.stringify(list);
     const seen = dialogsOf(page, false);
-    await tap(cardOf(page, 'Inline file').locator('.delete-btn'));
+    await cardOf(page, 'Inline file').locator('.delete-btn').click();
     await expect.poll(() => seen.length).toBe(1);
     await page.waitForTimeout(400);
     expect(await rawTasks(page)).toBe(raw);
@@ -213,7 +213,7 @@ test.describe('a quota fake that always fails', () => {
 
     for (const [ok, finalTitles] of [[false, ['Stale item', 'Other']], [true, ['Other']]]) {
       const seen = dialogsOf(page, (message) => (message === WORDS.deletePlain ? true : ok));
-      await tap(cardOf(page, 'Stale item').locator('.delete-btn'));
+      await cardOf(page, 'Stale item').locator('.delete-btn').click();
       await expect.poll(() => seen.length).toBe(2); // the plain question, then the inline one
       expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', WORDS.deletePlain], ['confirm', WORDS.deleteInline]]);
       await expect.poll(async () => (await storedTasks(page)).map((t) => t.title)).toEqual(finalTitles);
@@ -231,7 +231,7 @@ test.describe('a quota fake that always fails', () => {
     list[0].completed = true;
     await bootWith(page, list, { config: { putFail: 'all' }, files: [{ id: 'f_k3stored', name: 'k3.txt', type: 'text/plain', text: 'k3' }] });
     const seen = dialogsOf(page, true);
-    await tap(page.locator('#clearCompletedBtn'));
+    await page.locator('#clearCompletedBtn').click();
     await expect.poll(() => seen.length).toBe(2);
     expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', 'Clear all completed tasks?'], ['alert', WORDS.clearKept(2)]]);
     const after = await storedTasks(page);
@@ -247,7 +247,7 @@ test.describe('a quota fake that always fails', () => {
     await bootWith(page, list, { config: { putFail: 'all' } });
     const raw = JSON.stringify(list);
     const seen = dialogsOf(page, true);
-    await tap(page.locator('#clearCompletedBtn'));
+    await page.locator('#clearCompletedBtn').click();
     await expect.poll(() => seen.length).toBe(2);
     expect(seen[1]).toEqual({ type: 'alert', message: WORDS.clearKept(1) });
     expect(await rawTasks(page)).toBe(raw);
@@ -262,7 +262,7 @@ test.describe('a quota fake that always fails', () => {
     const raw = JSON.stringify(list);
     const seen = dialogsOf(page, true);
     await expect(cardOf(page, 'Mixed').locator('.remove-attachment-btn')).toHaveCount(1); // only the stored one has a cross
-    await tap(cardOf(page, 'Mixed').locator('.remove-attachment-btn'));
+    await cardOf(page, 'Mixed').locator('.remove-attachment-btn').click();
     await expect.poll(() => seen.length).toBe(2);
     expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', 'Remove this attachment?'], ['alert', WORDS.readOnly(cause)]]);
     expect(await rawTasks(page)).toBe(raw);
@@ -274,7 +274,7 @@ test.describe('a quota fake that always fails', () => {
     const plain = [task('t_v1', 'Has an icon', { iconId: 'f_vicon' }), task('t_v2', 'Other')];
     await bootWith(page, plain, { files: [{ id: 'f_vicon', name: 'v.png', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }] });
     const seen = dialogsOf(page, true);
-    await tap(cardOf(page, 'Has an icon').locator('.edit-btn'));
+    await cardOf(page, 'Has an icon').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.setInputFiles('#filesInput', { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('new attachment') }); // unsaved input holds adoption back
 
@@ -285,7 +285,7 @@ test.describe('a quota fake that always fails', () => {
     await expect.poll(() => rawTasks(page)).toBe(written['hw.tasks']);
     const before = await readFiles(page);
 
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'alert', message: WORDS.readOnly(WORDS.UNAVAILABLE) }); // no cause was recorded: the item arrived after the load
     await expect(page.locator('#itemDialog')).toBeVisible();
@@ -300,7 +300,7 @@ test.describe('a quota fake that always fails', () => {
     await bootWith(page, list, { config: { putFail: 'all' } });
     await expect(noticeRow(page)).toHaveCount(1);
     const seen = dialogsOf(page, true);
-    await tap(cardOf(page, 'Only inline').locator('.delete-btn'));
+    await cardOf(page, 'Only inline').locator('.delete-btn').click();
     await expect(page.locator('.todo-item')).toHaveCount(1);
     await expect(noticeRow(page)).toHaveCount(0);
     expect(seen.map((d) => d.message)).toEqual([WORDS.deleteInline]);

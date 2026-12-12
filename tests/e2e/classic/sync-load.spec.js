@@ -13,7 +13,7 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealedLocal } from '../../helpers/seal.js';
-import { answer, cardOf, task, tap, PNG_1X1 } from './store-support.js';
+import { answer, cardOf, task, PNG_1X1 } from './store-support.js';
 import { waitForLoaded } from './ready.js';
 
 guard();
@@ -68,11 +68,11 @@ test.describe('IndexedDB fails to open', () => {
   test('editing the title of a task that has an icon saves, and its iconId is unchanged', async ({ page }) => {
     await bootWith(page, 'fail');
     await waitForLoaded(page);
-    await tap(cardOf(page, 'Has an icon').locator('.edit-btn'));
+    await cardOf(page, 'Has an icon').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible(); // the editor opens although its file reads fail
     await expect(page.locator('#attachmentPreview')).toContainText('unavailable');
     await page.fill('#titleInput', 'Renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const saved = JSON.parse(await stored(page));
     expect(saved[0].title).toBe('Renamed');
@@ -91,21 +91,21 @@ test.describe('IndexedDB fails to open', () => {
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
 
     // open: the pill has no link
-    await tap(cardOf(page, 'Has a file').locator('.attachment-pill span'));
+    await cardOf(page, 'Has a file').locator('.attachment-pill span').click();
     await expect.poll(() => dialogs.length).toBe(1);
     // the cross: it says why, asks nothing and removes nothing
-    await tap(cardOf(page, 'Has a file').locator('.remove-attachment-btn'));
+    await cardOf(page, 'Has a file').locator('.remove-attachment-btn').click();
     await expect.poll(() => dialogs.length).toBe(2);
     // export with files: the question (accepted here), then the file without the stored files
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => dialogs.length).toBe(3);
     await expect.poll(() => downloads).toEqual(['todo-list.json']);
     // Save with a chosen file: it alerts, saves nothing, and the dialog stays open
-    await tap(cardOf(page, 'Plain').locator('.edit-btn'));
+    await cardOf(page, 'Plain').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.setInputFiles('#filesInput', { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
     await page.fill('#titleInput', 'Plain, edited');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => dialogs.length).toBe(4);
     expect(dialogs.map((d) => d.type)).toEqual(['alert', 'alert', 'confirm', 'alert']);
     expect(dialogs.map((d) => d.message)).toEqual([FILES_NOTICE, FILES_NOTICE, "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?", FILES_NOTICE]);
@@ -121,10 +121,10 @@ test.describe('IndexedDB fails to open', () => {
     await waitForLoaded(page);
     const before = await stored(page);
     const dialogs = answer(page, true); // a confirm would be accepted: the test must see that none is asked
-    await tap(cardOf(page, 'Has a file').locator('.edit-btn'));
+    await cardOf(page, 'Has a file').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('a.txt (unavailable)');
-    await tap(page.locator('#attachmentPreview .preview-card .remove-attachment-btn'));
+    await page.locator('#attachmentPreview .preview-card .remove-attachment-btn').click();
     await expect.poll(() => dialogs.length).toBe(1);
     expect(dialogs).toEqual([{ type: 'alert', message: FILES_NOTICE }]);
     await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1); // the card stays
@@ -136,7 +136,7 @@ test.describe('IndexedDB fails to open', () => {
   test('a file-free mutation works (the checkbox)', async ({ page }) => {
     await bootWith(page, 'fail');
     await waitForLoaded(page);
-    await tap(cardOf(page, 'Plain').locator('.check'));
+    await cardOf(page, 'Plain').locator('.check').click();
     await expect(page.locator('#completedList .todo-item')).toHaveCount(1);
     expect(JSON.parse(await stored(page)).find((t) => t.id === 't_l1plain').completed).toBe(true);
   });
@@ -155,7 +155,7 @@ test.describe('IndexedDB never settles', () => {
     // Changes on purpose in v1.1.3 (item 10, "the dialog opens first"): the editor of a task with an icon used to wait for IndexedDB (its file
     // read) and so opened only after the timeout. It opens at once now, with no previews; they fill in as they are ready, and after the
     // timeout the notice says why the icon's file can't be read.
-    await tap(cardOf(page, 'Has an icon').locator('.edit-btn'));
+    await cardOf(page, 'Has an icon').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(notice(page)).toBeHidden(); // not failed yet
     // Changes on purpose in v1.1.3 (R11): the icon's card is built before the dialog is shown, so it is there, with its caption and the placeholder (it was 0 cards)
@@ -165,7 +165,7 @@ test.describe('IndexedDB never settles', () => {
     await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('Current icon (unavailable)'); // the open's timeout is the read's answer
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Icon, retitled');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const saved = JSON.parse(await stored(page));
     expect(saved.map((t) => t.title)).toEqual(['Icon, retitled', 'Has a file', 'Plain']);
@@ -207,7 +207,7 @@ test.describe('IndexedDB never settles', () => {
     await expect(notice(page)).toContainText(FILES_NOTICE);
     expect(await stored(page)).toBe(JSON.stringify(list)); // the move was skipped: the inline icon is still inline, byte for byte
     // and the tab works again
-    await tap(cardOf(page, 'Other').locator('.check'));
+    await cardOf(page, 'Other').locator('.check').click();
     await expect(page.locator('#completedList .todo-item')).toHaveCount(1);
     const saved = JSON.parse(await stored(page));
     expect(saved[0]).toEqual(inline);

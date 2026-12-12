@@ -6,14 +6,14 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
-import { fixture, tap } from './bugs1-support.js';
+import { fixture } from './bugs1-support.js';
 
 guard();
 
 async function openSettings(page) {
   await seed(page, fixture('v1-bug-b10.json')); // a returning user with no tasks: no About dialog, no version notes
   await gotoClassic(page);
-  await tap(page.locator('#settingsBtn'));
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -31,7 +31,7 @@ test.fail('B1: "Save as Custom Theme" saves the edited theme', async ({ page }) 
   await openSettings(page);
   await page.locator('input[data-var="--primary"]').fill('#00aa44');
   await page.locator('#theme-name').fill('B1 theme');
-  await tap(page.locator('#save-theme'));
+  await page.locator('#save-theme').click();
 
   await expect(page.locator('#theme-presets .theme-tile', { hasText: 'B1 theme' })).toHaveCount(1);
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('hw.mp_custom_themes_v1') || '[]'));
@@ -43,6 +43,6 @@ test.fail('B1: "Export Theme" downloads the edited theme', async ({ page }) => {
   await openSettings(page);
   await page.locator('#theme-name').fill('B1 export');
   const download = page.waitForEvent('download', { timeout: 3000 });
-  await tap(page.locator('#export-theme'));
+  await page.locator('#export-theme').click();
   expect((await download).suggestedFilename()).toBe('theme-b1-export.json');
 });

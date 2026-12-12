@@ -280,9 +280,10 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   `withHash`), never `page.goto('/')`; only `/__dev/` and `/tests/harness/` URLs may be written out. To read classic's files
   from disk use `classicPath()` from `tests/helpers/paths.js`, never `readFileSync('index.html')`.
   `tests/unit/specs-grep.test.js` fails on either, and the switch-over (v1.3) changes both files instead of every spec.
-- **The mobile project.** Classic's page is about 880 px wide on the 390 px screen, and its title block covers the header
-  buttons, so Playwright's pointer clicks are refused there. The specs click through a helper that dispatches the click event on
-  mobile (`tap` or `press` in each spec group's support file). A real touch tap is untested here.
+- **The mobile project.** Classic fits the 390 px screen since v1.1.4 (B26), so every spec clicks for real (`locator.click()`) in
+  every project and none dispatches a click; `layout-widths.spec.js` measures the layout at 390, 360, 320, 768, 979 and 981 px and
+  `bugs-b26.spec.js` taps the header buttons. A control that is inert on purpose (`body.loading`) is clicked with
+  `page.evaluate(() => el.click())` and a comment. A real touch tap on a phone is untested here.
 - The look and feel, real phones and real user data are checked by the owner at the checkpoints. When a change touches the UI,
   also check it by hand in a browser (add, edit, drag, export and import, themes, a reload, the console), with WebGL on and off.
   The parent also runs `tools/look.mjs` in Finalize (base: `main`'s worktree, head: the branch's; roadmap DoD 5).

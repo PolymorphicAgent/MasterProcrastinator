@@ -9,7 +9,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
 import { gotoClassic, waitForLoaded } from './ready.js';
-import { fixture, fixtureBuffer, PNG_1X1, tap, settle } from './bugs1-support.js';
+import { fixture, fixtureBuffer, PNG_1X1, settle } from './bugs1-support.js';
 
 guard();
 
@@ -38,7 +38,7 @@ async function afterADay(page) {
 test('B8: Clear completed frees the file of the task it removed', async ({ page }) => {
   page.on('dialog', (d) => d.accept()); // "Clear all completed tasks?"
   await boot(page);
-  await tap(page.locator('#clearCompletedBtn'));
+  await page.locator('#clearCompletedBtn').click();
   await expect(page.locator('.todo-item')).toHaveCount(1);
   expect(await taskIds(page)).toEqual(['t_b08b']);
 
@@ -63,10 +63,10 @@ test('B8: an import that overwrites the list frees the files of the old tasks', 
 
 test('B8: replacing an icon frees the old icon file', async ({ page }) => {
   await boot(page);
-  await tap(page.locator('.todo-item', { hasText: 'Active with an icon' }).getByRole('button', { name: 'Edit' }));
+  await page.locator('.todo-item', { hasText: 'Active with an icon' }).getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.locator('#iconInput').setInputFiles({ name: 'new.png', mimeType: 'image/png', buffer: PNG_1X1 });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).not.toBeVisible();
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('hw.tasks')));
   const iconId = stored.find((t) => t.id === 't_b08b').iconId;

@@ -21,7 +21,7 @@ import { readFiles } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import { queuedIds } from './queue-support.js';
-import { bootA, cardOf, openClassic, seedSealed, storedRaw, storedTasks, storedTitles, tap, task, waitForLoaded } from './store-support.js';
+import { bootA, cardOf, openClassic, seedSealed, storedRaw, storedTasks, storedTitles, task, waitForLoaded } from './store-support.js';
 
 guard(); // both pages are in the test's context
 
@@ -63,7 +63,7 @@ for (const delay of [0, 300]) {
       await bootA(page, [task('t_st_a', 'Alpha'), task('t_st_b', 'Beta'), task('t_st_c', 'Gamma')]);
       const b = await openClassic(context);
       const seen = answerDuring(page, bAppends(b), { delay });
-      await tap(cardOf(page, 'Beta').locator('.delete-btn'));
+      await cardOf(page, 'Beta').locator('.delete-btn').click();
       await expect.poll(() => storedTitles(page)).toEqual(['Alpha', 'Gamma', LATER]);
       expect(seen.map((d) => d.message)).toEqual(['Delete this task?']);
       await sealMatches(page);
@@ -75,7 +75,7 @@ for (const delay of [0, 300]) {
       await bootA(page, [task('t_st_a', 'Done one', { completed: true }), task('t_st_b', 'Open'), task('t_st_c', 'Done two', { completed: true })]);
       const b = await openClassic(context);
       answerDuring(page, bAppends(b), { delay });
-      await tap(page.locator('#clearCompletedBtn'));
+      await page.locator('#clearCompletedBtn').click();
       await expect.poll(() => storedTitles(page)).toEqual(['Open', LATER]);
       await sealMatches(page);
     });
@@ -87,7 +87,7 @@ for (const delay of [0, 300]) {
       await waitForLoaded(page);
       const b = await openClassic(context);
       const seen = answerDuring(page, bAppends(b), { delay });
-      await tap(page.locator('.attachment-pill .remove-attachment-btn'));
+      await page.locator('.attachment-pill .remove-attachment-btn').click();
       // the other tab's task is there from the start; the removal is the flow's own change
       await expect.poll(async () => (await storedTasks(page)).map((t) => [t.title, t.attachments.length])).toEqual([['Has a file', 0], ['Other', 0], [LATER, 0]]);
       expect(seen.map((d) => d.message)).toEqual(['Remove this attachment?']);
@@ -103,11 +103,11 @@ for (const delay of [0, 300]) {
       await page.goto(CLASSIC_URL);
       await waitForLoaded(page);
       const b = await openClassic(context);
-      await tap(cardOf(page, 'Has a file').locator('.edit-btn'));
+      await cardOf(page, 'Has a file').locator('.edit-btn').click();
       await expect(page.locator('#itemDialog')).toBeVisible();
       await page.fill('#titleInput', 'Typed before');
       const seen = answerDuring(page, bAppends(b), { delay });
-      await tap(page.locator('#attachmentPreview .remove-attachment-btn'));
+      await page.locator('#attachmentPreview .remove-attachment-btn').click();
       // the other tab's task is there from the start; the removal is the flow's own change
       await expect.poll(async () => (await storedTasks(page)).map((t) => [t.title, t.attachments.length])).toEqual([['Has a file', 0], ['Other', 0], [LATER, 0]]);
       expect(seen.map((d) => d.message)).toEqual(['Remove this attachment?']);
@@ -121,7 +121,7 @@ for (const delay of [0, 300]) {
     test(`save-as-new: the other tab's task survives and so does the new task`, async ({ page, context }) => {
       await bootA(page, [task('t_st_a', 'Alpha'), task('t_st_b', 'Beta'), task('t_st_c', 'Gamma')]);
       const b = await openClassic(context);
-      await tap(cardOf(page, 'Beta').locator('.edit-btn'));
+      await cardOf(page, 'Beta').locator('.edit-btn').click();
       await expect(page.locator('#itemDialog')).toBeVisible();
       await page.fill('#titleInput', 'Beta typed'); // unsaved input: A takes in nothing meanwhile
       // B deletes Beta
@@ -130,7 +130,7 @@ for (const delay of [0, 300]) {
       });
       await expect.poll(() => storedTitles(page)).toEqual(['Alpha', 'Gamma']);
       const seen = answerDuring(page, bAppends(b), { delay });
-      await tap(page.locator('#saveItemBtn'));
+      await page.locator('#saveItemBtn').click();
       await expect(page.locator('#itemDialog')).toBeHidden();
       await expect.poll(() => storedTitles(page)).toEqual(['Beta typed', 'Alpha', 'Gamma', LATER]);
       expect(seen.map((d) => d.message)).toEqual(['This task was deleted in another tab. Save your changes as a new task?']);
@@ -152,8 +152,9 @@ for (const delay of [0, 300]) {
     test(`the tile's delete: the other tab's theme survives and the deleted one is gone`, async ({ page, context }) => {
       await bootThemes(page);
       const b = await openClassic(context);
+      await page.locator('#settingsBtn').click(); // the tiles are in Settings: a real click needs them open
       const seen = answerDuring(page, bSaves(b), { delay });
-      await page.locator('#theme-presets .theme-tile', { hasText: 'T1' }).locator('.theme-tile-delete').dispatchEvent('click');
+      await page.locator('#theme-presets .theme-tile', { hasText: 'T1' }).locator('.theme-tile-delete').click();
       await expect.poll(() => storedNames(page)).toEqual(['T2', LATER]);
       expect(seen.map((d) => d.message)).toEqual(['Delete this custom theme?']);
       // the tab's own list and tiles follow the stored list once the commit has run
@@ -220,7 +221,7 @@ test('a commit that waits out the settle shows the busy state and ends it', asyn
     }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     window.__cursors = cursors;
   });
-  await tap(cardOf(page, 'Beta').locator('.delete-btn'));
+  await cardOf(page, 'Beta').locator('.delete-btn').click();
   await expect(page.locator('body')).toHaveClass(/\bbusy\b/);
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha']);
   await expect(page.locator('body')).not.toHaveClass(/\bbusy\b/);

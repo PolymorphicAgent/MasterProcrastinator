@@ -17,7 +17,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard(); // nothing to allow: with WebGL available classic's console stays clean
@@ -34,7 +33,7 @@ async function boot(page, local = {}) {
 }
 
 async function openSettings(page) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -101,14 +100,14 @@ test('toggling off removes the particles, hides the amount field and stores 0; t
   await boot(page);
   await openSettings(page);
 
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   let p = await readParticles(page);
   expect(p).toMatchObject({ hasParticles: false, sceneChildren: 0, animating: false, stateOn: false, toggleChecked: false, optsHidden: true, fieldSpan2: true, spacerHidden: true, originalPositions: 0 });
   expect((await readLocal(page))['hw.particles']).toBe('0');
   await expect(page.locator('#particleOpts')).toBeHidden();
   expect((await readLocal(page))['hw.particlesCount']).toBeUndefined(); // the amount is not touched
 
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.waitForFunction(() => animationId !== null);
   p = await readParticles(page);
   expect(p).toMatchObject({ hasParticles: true, points: 3500, sceneChildren: 1, animating: true, stateOn: true, toggleChecked: true, optsHidden: false, fieldSpan2: false, spacerHidden: false });
@@ -120,7 +119,7 @@ test('toggling off removes the particles, hides the amount field and stores 0; t
 test('particles switched off stay off after a reload', async ({ page }) => {
   await boot(page);
   await openSettings(page);
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.reload();
   await waitForLoaded(page);
   const p = await readParticles(page);
@@ -154,7 +153,7 @@ test('Reset puts the amount back to 3500 in the field, the state, storage and th
   await boot(page, { 'hw.particlesCount': '250' });
   expect((await readParticles(page)).points).toBe(250);
   await openSettings(page);
-  await press(page, page.locator('#particle-reset'));
+  await page.locator('#particle-reset').click();
   await page.waitForFunction(() => particles.geometry.attributes.position.count === 3500);
   const p = await readParticles(page);
   expect(p).toMatchObject({ points: 3500, stateCount: 3500, countValue: '3500' });
@@ -260,9 +259,9 @@ test('a theme picked while the particles are off is not applied to them when the
   // none, so the preset's particle settings are dropped and the new material uses the built-in dark entry (opacity 0.22).
   await boot(page, { 'hw.particles': '0' });
   await openSettings(page);
-  await press(page, page.locator('.theme-tile[data-theme-id="cyberpunk"]'));
+  await page.locator('.theme-tile[data-theme-id="cyberpunk"]').click();
   expect(await page.evaluate(() => state.theme)).toBe('dark');
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.waitForFunction(() => typeof particles !== 'undefined' && !!particles && animationId !== null);
   expect(await page.evaluate(() => material.opacity)).toBe(0.22); // Cyberpunk's own particle opacity is 0.35
 });

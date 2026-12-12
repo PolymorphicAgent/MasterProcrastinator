@@ -19,7 +19,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard();
@@ -53,7 +52,7 @@ const TOGGLE_OPTIONS = { tag: ['@forcedark', '@nowebgl'] };
 
 /** Click 🌗 once and wait for the theme to change; returns the look after it. */
 async function toggle(page, from) {
-  await press(page, '#themeToggle');
+  await page.locator('#themeToggle').click();
   await expect.poll(async () => (await look(page)).active, { timeout: 3000 }).not.toBe(from);
   return look(page);
 }

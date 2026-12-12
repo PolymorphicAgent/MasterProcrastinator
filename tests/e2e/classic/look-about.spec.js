@@ -17,7 +17,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { classicPath } from '../../helpers/paths.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard({
@@ -85,7 +84,7 @@ test('the visit is recorded as soon as About is requested, before ABOUT.md has l
 test('the dialog closes with its X, and a reload does not show it again', async ({ page }) => {
   await boot(page, {});
   await expect(dialog(page)).toBeVisible();
-  await press(page, page.locator('#closeReadmeBtn'));
+  await page.locator('#closeReadmeBtn').click();
   await expect(dialog(page)).toBeHidden();
   await page.reload();
   await waitForLoaded(page);
@@ -115,9 +114,9 @@ test('a returning user on the current version gets no dialog and no fetch of ABO
 test('Settings -> About opens the About dialog with the same content', async ({ page }) => {
   await boot(page, RETURNING_USER);
   await waitForLoaded(page);
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
-  await press(page, page.locator('#settingsInfo'));
+  await page.locator('#settingsInfo').click();
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
   await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
@@ -146,8 +145,8 @@ test('an error message with markup in it shows as text in the About dialog', asy
     window.__realMarked = window.marked;
     window.marked = { parse: () => { throw new Error(message); } };
   }, MARKUP_MESSAGE);
-  await press(page, '#settingsBtn');
-  await press(page, page.locator('#settingsInfo'));
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingsInfo').click();
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
   await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ' + MARKUP_MESSAGE); // the markup is the text
@@ -162,12 +161,12 @@ test('the title is red after an error and as before after a later successful ope
   const title = page.locator('#readmeDialogTitle');
   const style = () => title.evaluate((t) => ({ color: t.style.color, display: t.style.display, align: t.style.alignItems }));
   const open = async () => {
-    await press(page, '#settingsBtn');
-    await press(page, page.locator('#settingsInfo'));
+    await page.locator('#settingsBtn').click();
+    await page.locator('#settingsInfo').click();
     await expect(dialog(page)).toBeVisible();
   };
   const close = async () => {
-    await press(page, '#closeReadmeBtn');
+    await page.locator('#closeReadmeBtn').click();
     await expect(dialog(page)).toBeHidden();
   };
   expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' });
@@ -198,7 +197,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at /version-readmes/1.0.md');
   expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
-  await press(page, '#closeReadmeBtn');
+  await page.locator('#closeReadmeBtn').click();
 
   await page.unroute('**/version-readmes/*.md');
   await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
@@ -207,7 +206,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await expect(page.locator('#readmeDialogTitle')).toHaveText('/version-readmes/1.0.md');
   await expect(page.locator('#readmeContent h1')).toHaveText('notes');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
-  await press(page, '#closeReadmeBtn');
+  await page.locator('#closeReadmeBtn').click();
   await page.evaluate((message) => { window.marked = { parse: () => { throw new Error(message); } }; }, MARKUP_MESSAGE);
   await page.evaluate(() => showVersionReadme());
   await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: ' + MARKUP_MESSAGE);

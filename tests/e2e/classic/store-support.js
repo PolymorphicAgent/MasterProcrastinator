@@ -6,11 +6,10 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { sealedLocal } from '../../helpers/seal.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { tap } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 export { sealOf, sealedLocal } from '../../helpers/seal.js';
-export { tap, waitForLoaded };
+export { waitForLoaded };
 
 export const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 // classic 1.0's own VERSION (see tests/e2e/infra/ref-live1.spec.js: a literal on purpose)
@@ -142,7 +141,7 @@ export async function expectQuestion(page) {
 
 /** Click "Put back" (true) or "Keep the other tab's list" (false), and wait for the question to close. */
 export async function answerQuestion(page, putBack = true) {
-  await tap(page.locator(putBack ? '#putBackPutBtn' : '#putBackKeepBtn'));
+  await page.locator(putBack ? '#putBackPutBtn' : '#putBackKeepBtn').click();
   await expect(putBackDialog(page)).toBeHidden();
 }
 
@@ -188,10 +187,10 @@ export async function bootA(page, list, options) {
 
 /** Rename a task through the edit dialog of `page`, and wait until it is stored. */
 export async function renameIn(page, title, newTitle) {
-  await tap(cardOf(page, title).locator('.edit-btn'));
+  await cardOf(page, title).locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.locator('#titleInput').fill(newTitle);
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toContain(newTitle);
 }

@@ -11,7 +11,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
 import { storedFiles } from './files-support.js';
-import { storedTitles, tap, waitForLoaded } from './store-support.js';
+import { storedTitles, waitForLoaded } from './store-support.js';
 
 guard();
 
@@ -20,7 +20,7 @@ async function prepare(page) {
   await seed(page, { local: { ...knownUser() } });
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.fill('#titleInput', 'Once');
   await page.setInputFiles('#filesInput', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });

@@ -31,7 +31,6 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { KNOWN, png, waitForApp } from './files-support.js';
-import { press } from './mobile-click.js';
 import { gotoClassic } from './ready.js';
 import { canStoreBlob, createdURLs, getCounts, holdGets, liveURLs, releaseGets, watchFiles } from './files-view-support.js';
 
@@ -319,7 +318,7 @@ test('B21: a plain click on the HTML pill downloads it under its name, and nothi
   await boot(page);
   const pill = page.locator('#todoList .todo-item', { hasText: 'Has an HTML attachment' }).locator('a.attachment-pill');
   await expect(pill).toHaveAttribute('href', /^blob:/);
-  const [download] = await Promise.all([page.waitForEvent('download'), press(page, pill)]);
+  const [download] = await Promise.all([page.waitForEvent('download'), pill.click()]);
   expect(download.suggestedFilename()).toBe('page.html');
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
@@ -448,12 +447,12 @@ test('B21: the hostile fixtures: no <img> of an open dialog has a blob: URL', SM
   if (await reducedWithoutBlobs(page, testInfo)) return;
   await bootHostile(page);
   for (const title of ['SVG attachment and SVG icon', 'HTML attachment', 'HTML as the icon', 'Hostile names and types']) {
-    await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
+    await page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first().click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
     await expect(page.locator('#attachmentPreview .preview-card').first()).toBeVisible();
     await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount({ 'SVG attachment and SVG icon': 2, 'HTML attachment': 1, 'HTML as the icon': 1, 'Hostile names and types': 4 }[title]);
     expect(await page.locator('#attachmentPreview img[src^="blob:"]').count(), title).toBe(0);
-    await press(page, '#cancelItemBtn');
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
   }
 });
@@ -520,19 +519,19 @@ test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG 
   expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
 
   // the dialog
-  await press(page, card('BMP icon and file').locator('.edit-btn').first());
+  await card('BMP icon and file').locator('.edit-btn').first().click();
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
   await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', /^data:image\/png/);
   await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
   expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
-  await press(page, card('Broken PNG icon and file').locator('.edit-btn').first());
+  await card('Broken PNG icon and file').locator('.edit-btn').first().click();
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
   await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', 'img/placeholder.png');
   await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
   expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
 });
 
 // Decoding: one decode per file however often the list is drawn (the cache is keyed by file id and holds promises), one decode or raster at
@@ -599,17 +598,17 @@ test('B21: the dialog opens first, and its previews fill in as they are ready: a
   const urlsBefore = (await createdURLs(page)).length;
 
   await holdGets(page);
-  await press(page, card('Task A').locator('.edit-btn').first());
+  await card('Task A').locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true); // the dialog opened before its previews: its read is held
   await expect.poll(async () => (await getCounts(page)).held).toBe(1);
   // Changes on purpose in v1.1.3 (R11): the cards are built before the dialog is shown, so the held read leaves a card with its caption and the placeholder (it was 0 cards)
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1);
   await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('blue.png');
   await expect(page.locator('#attachmentPreview .preview-card img')).toHaveAttribute('src', await page.evaluate(() => FILE_PLACEHOLDER_SVG));
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 
-  await press(page, card('Task B').locator('.edit-btn').first());
+  await card('Task B').locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect.poll(async () => (await getCounts(page)).held).toBe(2);
   await releaseGets(page); // A's read is delivered first, then B's
@@ -621,7 +620,7 @@ test('B21: the dialog opens first, and its previews fill in as they are ready: a
   const created = await createdURLs(page);
   const mine = created.slice(urlsBefore).map((c) => c.url);
   expect(mine).toHaveLength(1);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
   expect((await liveURLs(page)).filter((u) => mine.includes(u))).toEqual([]); // closing the dialog revoked it
 });

@@ -12,11 +12,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import {
-  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic,
-  plainOriginPage, putBackDialog, questionsAsked, raw, recordLater, recordedKeys, renameIn, replayRecorded, spiedWrites, spyWrites,
-  startRecording, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
-} from './store-support.js';
+import { answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic, plainOriginPage, putBackDialog, questionsAsked, raw, recordLater, recordedKeys, renameIn, replayRecorded, spiedWrites, spyWrites, startRecording, storedRaw, storedTitles, task, watchDialogs, writeKey } from './store-support.js';
 
 guard(); // every page is in the test's context
 
@@ -67,7 +63,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     await bootA(page, THREE());
     await countQuestions(page);
     const dialogs = watchDialogs(page);
-    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await cardOf(page, 'Gamma').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Gamma typed'); // unsaved input holds A's question back
     const oldTab = await plainOriginPage(context);
@@ -78,7 +74,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     await expect.poll(() => storedRaw(c, 'hw.tasksSealBroken')).toBeTruthy();
     await writeKey(oldTab, 'hw.tasks', raw(OLD_AGAIN())); // Y
     await listenStorage(page);
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expectQuestion(page); // A asks, about Y
     await writeKey(oldTab, 'hw.tasks', raw(OLD())); // X again: C's reseal makes its seal match
@@ -119,7 +115,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     await countQuestions(b);
     const dialogsA = watchDialogs(page);
     const dialogsB = watchDialogs(b);
-    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await cardOf(page, 'Gamma').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Gamma typed'); // A's item dialog holds A's question back
     const oldTab = await plainOriginPage(context);
@@ -135,7 +131,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     await expectQuestion(b);
     expect(await questionsAsked(page)).toBe(0);
 
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expectQuestion(page);
     await expect(todoTitles(page)).toHaveText(['Alpha from B', 'Beta', 'Gamma']); // the list B wrote, not A's older one
@@ -208,7 +204,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     await holdLater(page);
     await bootA(page, THREE());
     await countQuestions(page);
-    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await cardOf(page, 'Gamma').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Gamma typed');
     const oldTab = await plainOriginPage(context);
@@ -218,7 +214,7 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     const c = await openClassic(context);
     await expect.poll(() => storedRaw(c, 'hw.tasksSealBroken')).toBeTruthy();
     await writeKey(oldTab, 'hw.tasks', raw(OLD_AGAIN())); // Y
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expectQuestion(page); // A asks, about Y
     await hold(page); // A misses the last event

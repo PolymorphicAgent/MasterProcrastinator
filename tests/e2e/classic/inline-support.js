@@ -25,7 +25,7 @@
 // `switchOff(page)` turns every fake of that tab off for the rest of the session: it survives a reload (it is a sessionStorage key), so a test can
 // "free the disk" and reload. A fake that is switched on again by `fakes()` on the next document stays off until the tab is closed.
 
-import { seedSealed, storedRaw, tap, task } from './store-support.js';
+import { seedSealed, storedRaw, task } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { waitForLoaded } from './ready.js';
 
@@ -194,4 +194,3 @@ export const WORDS = {
   UNREADABLE: "their data couldn't be read",
 };
 
-export { tap };

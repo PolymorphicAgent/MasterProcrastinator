@@ -13,10 +13,7 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { answerDialogs } from './tasks-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
-import {
-  answerQuestion, cardOf, expectQuestion, heardKey, listenStorage, openClassic, plainOriginPage, seedSealed, settledOnStored, storedRaw, storedTasks,
-  storedTitles, tap, task, waitForLoaded, watchDialogs,
-} from './store-support.js';
+import { answerQuestion, cardOf, expectQuestion, heardKey, listenStorage, openClassic, plainOriginPage, seedSealed, settledOnStored, storedRaw, storedTasks, storedTitles, task, waitForLoaded, watchDialogs } from './store-support.js';
 
 guard();
 
@@ -40,7 +37,7 @@ async function setup(page, context, alphaExtra = {}) {
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   const b = await openClassic(context);
-  await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+  await cardOf(page, 'Alpha').locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.fill('#titleInput', 'Alpha typed');
   await page.setInputFiles('#filesInput', { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('new file') });
@@ -51,7 +48,7 @@ async function setup(page, context, alphaExtra = {}) {
 async function bDeletes(page, b, title) {
   await listenStorage(page);
   answerDialogs(b, true);
-  await tap(cardOf(b, title).locator('.delete-btn'));
+  await cardOf(b, title).locator('.delete-btn').click();
   await expect.poll(() => storedTitles(b)).not.toContain(title);
   await settledOnStored(page);
 }
@@ -68,7 +65,7 @@ for (const completed of [false, true]) {
     const asked = [];
     page.on('dialog', async (dialog) => { asked.push(dialog.message()); await dialog.accept(); });
     const before = Date.now();
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect(asked).toEqual([QUESTION]);
 
@@ -112,7 +109,7 @@ test('Cancel deletes at once the file records this save wrote and leaves the dia
     if (accept) await dialog.accept();
     else await dialog.dismiss();
   });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect.poll(() => asked.length).toBe(1);
   expect(asked).toEqual([QUESTION]);
   // the record written for the chosen file is gone: the set of f_ records is what it was before the Save
@@ -126,7 +123,7 @@ test('Cancel deletes at once the file records this save wrote and leaves the dia
 
   // Save again: asked again; OK saves the new task, with the chosen file stored again
   accept = true;
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   expect(asked).toEqual([QUESTION, QUESTION]);
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta', 'Gamma']);
@@ -142,7 +139,7 @@ test('Cancel, then Esc on the dialog, leaves the stored list as it was and the f
   const filesBefore = await fileIds(page);
   const asked = [];
   page.on('dialog', async (dialog) => { asked.push(dialog.message()); await dialog.dismiss(); });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect.poll(() => asked.length).toBe(1);
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -164,7 +161,7 @@ test('a write from the other tab that lands while the question is open survives,
     });
     await dialog.accept();
   });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta', 'Gamma', 'Landed meanwhile']);
 });
@@ -180,7 +177,7 @@ test('if another tab put the original task back while the question was open, the
     }, list()[0]);
     await dialog.accept();
   });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toEqual(['Alpha typed', 'Beta', 'Gamma']);
   const stored = await storedTasks(page);
@@ -195,14 +192,14 @@ test('a seal mismatch before the save: the Put back question comes first, "Put b
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   const asked = watchDialogs(page);
-  await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+  await cardOf(page, 'Alpha').locator('.edit-btn').click();
   await page.fill('#titleInput', 'Alpha typed');
   const old = await plainOriginPage(context);
   await listenStorage(page);
   // an old tab's write: the same tasks without Alpha, no seal update
   await old.evaluate(() => localStorage.setItem('hw.tasks', JSON.stringify(JSON.parse(localStorage.getItem('hw.tasks')).slice(1))));
   await heardKey(page, 'hw.tasks');
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expectQuestion(page); // a dialog of the page, over the item dialog, which waits for the answer with the Save pending
   await expect(page.locator('#itemDialog')).toBeVisible();
   await answerQuestion(page, true);

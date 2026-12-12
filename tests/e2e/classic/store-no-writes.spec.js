@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
-import { LOADED, noWebGL, plainOriginPage, seedSealed, storedRaw, task, tap, waitForLoaded } from './store-support.js';
+import { LOADED, noWebGL, plainOriginPage, seedSealed, storedRaw, task, waitForLoaded } from './store-support.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 
 guard();
@@ -120,7 +120,7 @@ test('a mutation writes the seal and then the list, and nothing else', async ({ 
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
   writes.length = 0;
-  await tap(page.locator('#todoList .todo-item').first().locator('.check'));
+  await page.locator('#todoList .todo-item').first().locator('.check').click();
   await expect(page.locator('#completedList .todo-item')).toHaveCount(2);
   expect(keys(writes)).toEqual(['setItem hw.tasksSeal', 'setItem hw.tasks']);
 });

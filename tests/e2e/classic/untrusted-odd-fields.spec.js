@@ -12,7 +12,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { storedFiles } from './files-support.js';
 import { queueRaw } from './queue-support.js';
-import { cardOf, storedTasks, task, tap } from './store-support.js';
+import { cardOf, storedTasks, task } from './store-support.js';
 import { TXT, bootWith, dialogsOf, rawTasks } from './inline-support.js';
 
 guard(); // no allowance: a page error or a console error fails the test
@@ -74,14 +74,14 @@ test.describe('a stored list with a task whose fields have the wrong types', () 
     await bootWith(page, ODD_LIST());
     const before = await rawTasks(page);
     for (let i = 1; i < 4; i++) {
-      await tap(cards(page).nth(i).locator('.edit-btn'));
+      await cards(page).nth(i).locator('.edit-btn').click();
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
       await expect(page.locator('#titleInput')).toHaveValue('');
       await expect(page.locator('#dueInput')).toHaveValue('');
       await expect(page.locator('#descInput')).toHaveValue('');
       await expect(page.locator('#colorInput')).toHaveValue('#6d28d9');
       await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText(['file', 'file']);
-      await tap(page.locator('#cancelItemBtn'));
+      await page.locator('#cancelItemBtn').click();
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     }
     expect(await rawTasks(page)).toBe(before);

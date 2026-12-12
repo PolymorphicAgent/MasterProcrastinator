@@ -4,15 +4,13 @@
 // Reordering is not a content change, and neither are the inline move, a delete, Clear completed or an import (it keeps the
 // stamps the file carries). A task made in New Task and a duplicate are covered in tasks-crud and bugs-b13.
 //
-// Project choice: desktop, tablet and mobile run everything (the specs click through tap, see mobile-click.js).
+// Project choice: desktop, tablet and mobile run everything (the specs click for real).
 // Not @forcedark / @nowebgl: nothing here depends on painting or on WebGL.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
-import {
-  answerDialogs, boot, bootFixture, card, dragCard, expectLists, expectStamp, openEdit, storedTasks, task, tap, setChecked, within,
-} from './tasks-support.js';
+import { answerDialogs, boot, bootFixture, card, dragCard, expectLists, expectStamp, openEdit, storedTasks, task, setChecked, within } from './tasks-support.js';
 import { PNG_1X1, bootA, cardOf, openClassic, storedRaw, untilTasksInclude } from './store-support.js';
 
 guard();
@@ -62,7 +60,7 @@ test.describe('completing and un-completing', () => {
     await expect(cardOf(b, 'One').locator('.check')).not.toBeChecked(); // B still shows it as active
     const stored = await storedRaw(b);
 
-    await tap(cardOf(b, 'One').locator('.check')); // B ticks the box of a task that is already completed
+    await cardOf(b, 'One').locator('.check').click(); // B ticks the box of a task that is already completed
     await expect.poll(() => cardOf(b, 'One').locator('.check').isChecked()).toBe(false); // the box is put back
     expect(await storedRaw(b)).toBe(stored); // not rewritten: completedAt is still the first tab's instant, and so is updatedAt
   });
@@ -74,7 +72,7 @@ test.describe('edits', () => {
     await openEdit(page, 'One');
     await page.setInputFiles('#iconInput', { name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
     const win = await within(page, async () => {
-      await tap(page.locator('#saveItemBtn'));
+      await page.locator('#saveItemBtn').click();
       await expect(page.locator('#itemDialog')).toBeHidden();
     });
     const t = (await storedTasks(page))[0];
@@ -89,7 +87,7 @@ test.describe('edits', () => {
     await boot(page, { tasks: [task('t_st00001', 'One')] });
     const before = (await readLocal(page, ['hw.tasks']))['hw.tasks'];
     await openEdit(page, 'One');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(before);
   });
@@ -104,7 +102,7 @@ test.describe('edits', () => {
 
     // the card's pill
     const first = await within(page, async () => {
-      await tap(card(page, 'One').locator('.attachment-pill', { hasText: 'a.txt' }).locator('.remove-attachment-btn'));
+      await card(page, 'One').locator('.attachment-pill', { hasText: 'a.txt' }).locator('.remove-attachment-btn').click();
       await expect(card(page, 'One').locator('.attachment-pill')).toHaveCount(1);
     });
     let t = (await storedTasks(page))[0];
@@ -115,7 +113,7 @@ test.describe('edits', () => {
     // the dialog's cross
     await openEdit(page, 'One');
     const second = await within(page, async () => {
-      await tap(page.locator('#attachmentPreview .remove-attachment-btn'));
+      await page.locator('#attachmentPreview .remove-attachment-btn').click();
       await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
     });
     t = (await storedTasks(page))[0];
@@ -145,9 +143,9 @@ test.describe('what is not a content change', () => {
     const list = [task('t_st00001', 'One'), task('t_st00002', 'Two', { completed: true }), task('t_st00003', 'Three')];
     await boot(page, { tasks: list });
     answerDialogs(page, true);
-    await tap(card(page, 'One').locator('.delete-btn'));
+    await card(page, 'One').locator('.delete-btn').click();
     await expectLists(page, ['Three'], ['Two']);
-    await tap(page.locator('#clearCompletedBtn'));
+    await page.locator('#clearCompletedBtn').click();
     await expectLists(page, ['Three'], []);
     expect(await storedTasks(page)).toEqual([list[2]]);
   });

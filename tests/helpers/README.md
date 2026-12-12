@@ -82,10 +82,13 @@ project, and a load where the probe succeeds and the renderer then fails (an ini
 probe `null`): classic carries on without the background. That one test has an allowance, for three.js's own console error,
 scoped to it by title; nothing else in the spec has one.
 
-**Clicking classic on the mobile project (B26).** At 390 px classic is about 880 px wide and the header intercepts real taps, so
-the classic specs click through `tap(locator)` or `press(page, target)` from `tests/e2e/classic/mobile-click.js`: a click event
-is dispatched on the mobile project, a real click elsewhere. `bugs-b26.spec.js` is the one spec with real taps. v1.1.4 fixes
-B26 and deletes that helper.
+**Clicking classic on the mobile project (B26, fixed in v1.1.4).** Classic fits the 390 px screen, so every spec clicks for real
+(`locator.click()`) in every project, and no spec dispatches a click: a click that Playwright refuses ("intercepts pointer
+events", "not visible") is a layout bug to fix in the page, not a click to dispatch. A control that is inert on purpose (the
+`loading` class makes the list's controls inert until `state.loaded`, as `sync-load` tests) is clicked with
+`page.evaluate(() => el.click())`, with a comment that says so. The theme tiles are inside Settings, so a test opens Settings
+(`#settingsBtn`) before it clicks one. `layout-widths.spec.js` measures the layout at 390, 360, 320, 768, 979 and 981 px
+(`setViewportSize`; each test skips itself outside its project), and `bugs-b26.spec.js` taps the header buttons.
 
 **Checking that no file was deleted.** `countFileDeletions(page)` in `tests/e2e/classic/file-deletes.js` wraps classic's
 `deleteFileById` after the page has loaded and returns an async function that gives the ids it was called with so far.

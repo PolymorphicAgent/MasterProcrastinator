@@ -14,7 +14,6 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { seedSealed, storedRaw, task, waitForLoaded } from './store-support.js';
-import { press } from './mobile-click.js';
 
 guard();
 
@@ -47,7 +46,7 @@ async function boot(page, context, local = {}) {
 }
 
 async function openSettings(page) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -83,10 +82,10 @@ test('the sort menu writes hw.sort when it changes, and only that', async ({ pag
 test('the particles toggle writes hw.particles and no hw.tasks, in either direction', async ({ page, context }) => {
   const writes = await boot(page, context);
   await openSettings(page);
-  await press(page, labelOf(page, 'particlesToggle'));
+  await labelOf(page, 'particlesToggle').click();
   expect(writes).toEqual(['setItem hw.particles']);
   expect(await storedRaw(page, 'hw.particles')).toBe('0');
-  await press(page, labelOf(page, 'particlesToggle'));
+  await labelOf(page, 'particlesToggle').click();
   expect(writes).toEqual(['setItem hw.particles', 'setItem hw.particles']);
   expect(await storedRaw(page, 'hw.particles')).toBe('1');
 });
@@ -94,10 +93,10 @@ test('the particles toggle writes hw.particles and no hw.tasks, in either direct
 test('the autosave toggle writes hw.autosaveAttachments and no hw.tasks', async ({ page, context }) => {
   const writes = await boot(page, context);
   await openSettings(page);
-  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  await labelOf(page, 'autosaveAttachmentsToggle').click();
   expect(writes).toEqual(['setItem hw.autosaveAttachments']);
   expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('0');
-  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  await labelOf(page, 'autosaveAttachmentsToggle').click();
   expect(writes).toEqual(['setItem hw.autosaveAttachments', 'setItem hw.autosaveAttachments']);
   expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('1');
 });
@@ -110,7 +109,7 @@ test('the particle amount writes hw.particlesCount when typed and on Reset, and 
   await input.blur(); // the change event
   await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('120');
   expect(writes).toEqual(['setItem hw.particlesCount']);
-  await press(page, page.locator('#particle-reset'));
+  await page.locator('#particle-reset').click();
   await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('3500');
   expect(writes).toEqual(['setItem hw.particlesCount', 'setItem hw.particlesCount']);
 });
@@ -121,8 +120,8 @@ test('none of these writes touches the task list or its seal', async ({ page, co
   const seal = await storedRaw(page, 'hw.tasksSeal');
   await page.selectOption('#sortSelect', 'dueAsc');
   await openSettings(page);
-  await press(page, labelOf(page, 'particlesToggle'));
-  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  await labelOf(page, 'particlesToggle').click();
+  await labelOf(page, 'autosaveAttachmentsToggle').click();
   expect(writes.filter((w) => /hw\.tasks/.test(w))).toEqual([]);
   expect(await storedRaw(page)).toBe(before);
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(seal);

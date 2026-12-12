@@ -7,7 +7,6 @@ import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 
 // A negative count makes `new Float32Array(count * 3)` in particles.js throw a RangeError (in a change handler when
 // the field is edited, and in the start-up chain when it is loaded). That error is the bug's own symptom.
@@ -31,7 +30,7 @@ async function openClassic(page, extraLocal = {}) {
 
 /** Type a count into Settings > Particle Amount and leave the field, which fires its `change` handler. */
 async function typeCount(page, text) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
   const field = page.locator('#particleCount');
   await field.fill(text);
@@ -73,7 +72,7 @@ test.fail('B14: a count above the default maximum (10,000) is not stored', async
 test.fail('B14: a negative count saved earlier loads as a valid one', async ({ page }) => {
   // Data an old classic wrote: the field must not show a negative count after loading.
   await openClassic(page, { 'hw.particlesCount': '-5' });
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#particleCount')).toBeVisible();
 
   const shown = Number(await page.locator('#particleCount').inputValue());

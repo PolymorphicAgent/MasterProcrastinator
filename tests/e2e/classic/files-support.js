@@ -7,7 +7,6 @@ import { expect, test } from '@playwright/test';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
@@ -32,17 +31,9 @@ export function task(id, title, extra = {}) {
   return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra };
 }
 
-/**
- * Wait until classic's first render has run (render() always sets the progress bar's width) and the 3 s typing animation of
- * the title has finished: while it runs, the header covers the buttons on a narrow screen and clicks don't land.
- */
+/** Wait until classic's first render has run (render() always sets the progress bar's width) and its load has finished (ready.js). */
 export async function waitForApp(page) {
   await waitForLoaded(page); // the first render and state.loaded (v1.1.2, ready.js)
-  await page.waitForFunction(() => {
-    const el = document.querySelector('.typing-title');
-    const typing = el?.getAnimations().find((a) => a.animationName === 'typing');
-    return !typing || typing.playState === 'finished';
-  });
 }
 
 /** Seed storage (known user by default), open classic, wait for its first render. */
@@ -58,8 +49,6 @@ export async function bootInline(page, name) {
   await boot(page, { local: fx.local, files: fx.files ?? [] });
   return fx;
 }
-
-export { press }; // B26's workaround on the mobile project lives in mobile-click.js
 
 /** The parsed hw.tasks, or null if the key is missing. */
 export async function storedTasks(page) {
@@ -130,33 +119,33 @@ export function dialogs(page, answers = []) {
 
 /** Open New Task, fill the title and optional files, and click Save (a click, never Enter: B10). */
 export async function addTask(page, { title, due, description, icon, files } = {}) {
-  await press(page, '#newItemBtn');
+  await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await page.fill('#titleInput', title);
   if (due !== undefined) await page.fill('#dueInput', due);
   if (description !== undefined) await page.fill('#descInput', description);
   if (icon) await page.setInputFiles('#iconInput', icon);
   if (files) await page.setInputFiles('#filesInput', files);
-  await press(page, '#saveItemBtn');
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 }
 
 /** Open the editor of the card with this title. */
 export async function openEdit(page, title) {
-  await press(page, card(page, title).locator('.edit-btn'));
+  await card(page, title).locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect(page.locator('#dialogTitle')).toHaveText('Edit Task');
 }
 
 /** Click Save in the open dialog and wait for it to close. */
 export async function saveDialog(page) {
-  await press(page, '#saveItemBtn');
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 }
 
 /** Click Export and return the downloaded JSON (parsed) with its raw text and the suggested file name. */
 export async function exportJson(page) {
-  const [download] = await Promise.all([page.waitForEvent('download'), press(page, '#exportBtn')]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#exportBtn').click()]);
   const stream = await download.createReadStream();
   const chunks = [];
   for await (const c of stream) chunks.push(c);

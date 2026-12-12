@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
-import { fixture, tap } from './bugs1-support.js';
+import { fixture } from './bugs1-support.js';
 
 guard();
 
@@ -18,10 +18,10 @@ test.fail('B9: removing an attachment in Edit and pressing Cancel keeps the atta
   const card = page.locator('.todo-item', { hasText: 'Has a file' });
   await expect(card.locator('.attachment-pill')).toHaveCount(1);
 
-  await tap(card.getByRole('button', { name: 'Edit' }));
+  await card.getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator('#itemDialog')).toBeVisible();
-  await tap(page.locator('#attachmentPreview .remove-attachment-btn'));
-  await tap(page.locator('#cancelItemBtn'));
+  await page.locator('#attachmentPreview .remove-attachment-btn').click();
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).not.toBeVisible();
   // The removal's commit waits out the settle after the confirm (R1, v1.1.2), so it lands up to 250 ms after Cancel: look only once
   // the store is idle, or a fast pass would see the list before the removal and pass by chance.

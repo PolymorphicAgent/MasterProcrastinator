@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
-import { fixture, tap } from './bugs1-support.js';
+import { fixture } from './bugs1-support.js';
 
 guard();
 
@@ -29,7 +29,7 @@ test('shortcut control: n on the bare page opens New Task', async ({ page }) => 
 
 test.fail('B15 (O2): typing "n" in a Settings field types it and opens nothing', async ({ page }) => {
   await boot(page);
-  await tap(page.locator('#settingsBtn'));
+  await page.locator('#settingsBtn').click();
   await page.locator('#theme-name').focus();
   await page.keyboard.press('n');
 
@@ -39,7 +39,7 @@ test.fail('B15 (O2): typing "n" in a Settings field types it and opens nothing',
 
 test.fail('B15 (O2): n while Settings is open (focus not in a field) does not open New Task', async ({ page }) => {
   await boot(page);
-  await tap(page.locator('#settingsBtn'));
+  await page.locator('#settingsBtn').click();
   await page.locator('#closeSettingsBtn').focus();
   await page.keyboard.press('n');
 

@@ -9,7 +9,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard();
@@ -36,7 +35,7 @@ const resolved = (page, variable, property = 'color') =>
 for (const themeId of THEMES) {
   test(`O4: #descInput has a thin scrollbar in --primary and --surface-2 (${themeId})`, async ({ page }) => {
     await boot(page, themeId);
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     const style = await page.locator('#descInput').evaluate((el) => {
       const cs = getComputedStyle(el);

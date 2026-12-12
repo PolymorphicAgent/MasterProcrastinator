@@ -12,7 +12,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { tap } from './bugs1-support.js';
 
 guard();
 
@@ -45,7 +44,7 @@ async function boot(page) {
 
 test.fail('B16 (O3): while an export is encoding, the Export button is disabled and says so', async ({ page }) => {
   await boot(page);
-  await tap(page.locator('#exportBtn'));
+  await page.locator('#exportBtn').click();
   await expect(page.locator('#exportBtn')).toBeDisabled({ timeout: 500 });
   await expect(page.locator('#exportBtn')).toHaveText(/Exporting…/, { timeout: 500 });
 });

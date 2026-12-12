@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
-import { fixture, tap, settle } from './bugs1-support.js';
+import { fixture, settle } from './bugs1-support.js';
 
 guard();
 
@@ -19,7 +19,7 @@ async function openSettings(page) {
   await seed(page, fixture('v1-bug-b11.json')); // hw.particlesCount = 1000, a returning user
   await gotoClassic(page);
   await expect(page.locator('#particleCount')).toHaveValue('1000'); // the control: the stored count is what the field shows
-  await tap(page.locator('#settingsBtn'));
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -36,7 +36,7 @@ test.fail('B11: Enter in a settings field keeps the dialog open and the particle
 
 test.fail('B11: the About button opens About and leaves Settings open', async ({ page }) => {
   await openSettings(page);
-  await tap(page.locator('#settingsInfo'));
+  await page.locator('#settingsInfo').click();
   await expect(page.locator('#readmeModal')).toBeVisible();
 
   await expect(page.locator('#settingsModal')).toBeVisible();

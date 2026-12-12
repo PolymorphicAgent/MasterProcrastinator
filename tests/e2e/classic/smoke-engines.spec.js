@@ -16,7 +16,6 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { addTask, boot, card, png, waitForApp } from './files-support.js';
 import { seed } from '../../helpers/seed.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { canStoreBlob } from './files-view-support.js';
 
 guard();
@@ -47,9 +46,9 @@ test('Settings opens, and closes with Esc and with its X', SMOKE, async ({ page 
   const dialog = page.locator('#settingsModal');
   for (const close of [
     () => page.keyboard.press('Escape'),
-    () => press(page, '#closeSettingsBtn'),
+    () => page.locator('#closeSettingsBtn').click(),
   ]) {
-    await press(page, '#settingsBtn');
+    await page.locator('#settingsBtn').click();
     await expect(dialog).toHaveJSProperty('open', true);
     await close();
     await expect(dialog).toHaveJSProperty('open', false);
@@ -61,10 +60,10 @@ test('the item dialog opens, and closes with Esc, with its X and with Cancel', S
   const dialog = page.locator('#itemDialog');
   for (const close of [
     () => page.keyboard.press('Escape'),
-    () => press(page, '#closeDialogBtn'),
-    () => press(page, '#cancelItemBtn'), // closes through its click handler (preventDefault, then close()), not by submitting the form
+    () => page.locator('#closeDialogBtn').click(),
+    () => page.locator('#cancelItemBtn').click(), // closes through its click handler (preventDefault, then close()), not by submitting the form
   ]) {
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(dialog).toHaveJSProperty('open', true);
     await expect(page.locator('#dialogTitle')).toHaveText('New Task');
     await close();
@@ -95,7 +94,7 @@ test('a form method="dialog" submit button closes its dialog with its value unde
   });
   const dialog = page.locator('#smokeFormDialog');
   await expect(dialog).toHaveJSProperty('open', true);
-  await press(page, '#smokeFormDialogBtn');
+  await page.locator('#smokeFormDialogBtn').click();
   await expect(dialog).toHaveJSProperty('open', false);
   await expect(dialog).toHaveJSProperty('returnValue', 'x');
 });

@@ -13,7 +13,7 @@ import { readFiles } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import { answerDialogs, dragCard } from './tasks-support.js';
-import { bootA, cardOf, openClassic, renameIn, seedSealed, storedRaw, storedTasks, storedTitles, tap, task, untilTasksInclude, waitForLoaded } from './store-support.js';
+import { bootA, cardOf, openClassic, renameIn, seedSealed, storedRaw, storedTasks, storedTitles, task, untilTasksInclude, waitForLoaded } from './store-support.js';
 import { fileIds, pastTheDay, queueOf, queuedIds } from './queue-support.js';
 
 guard(); // both pages are in the test's context
@@ -39,7 +39,7 @@ test.describe('a stale tab patches the stored list', () => {
     await expect(b.locator('#todoList .todo-item .title').first()).toHaveText('Alpha'); // B is stale
 
     answerDialogs(b, true);
-    await tap(cardOf(b, 'Beta').locator('.delete-btn'));
+    await cardOf(b, 'Beta').locator('.delete-btn').click();
     await expect(b.locator('#todoList .todo-item .title')).toHaveText([EDIT, 'Gamma']); // memory is the written list
     expect(await storedTitles(b)).toEqual([EDIT, 'Gamma']);
     expect(await storedRaw(b, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(b)));
@@ -63,14 +63,14 @@ test.describe('a stale tab patches the stored list', () => {
     await bootA(page, tasks);
     const b = await openClassic(context, { stale: true });
     // A un-completes "A done" and completes "B open"
-    await tap(cardOf(page, 'A done').locator('.check'));
-    await tap(cardOf(page, 'B open').locator('.check'));
+    await cardOf(page, 'A done').locator('.check').click();
+    await cardOf(page, 'B open').locator('.check').click();
     await expect.poll(async () => (await storedTasks(page)).map((t) => t.completed)).toEqual([false, true, false, true]);
     await b.waitForFunction(() => JSON.parse(localStorage.getItem('hw.tasks')).find((t) => t.id === 't_s1b').completed === true);
     await expect(b.locator('#completedList .todo-item .title')).toHaveText(['A done', 'D done']); // B is stale
 
     answerDialogs(b, true);
-    await tap(b.locator('#clearCompletedBtn'));
+    await b.locator('#clearCompletedBtn').click();
     // "D done" is completed in B and in the stored list: gone. "A done" is completed in B but no longer in the stored list: stays.
     // "B open" is completed in the stored list but not in B's: stays.
     await expect.poll(async () => (await storedTitles(b))).toEqual(['A done', 'B open', 'C open']);
@@ -82,9 +82,9 @@ test.describe('a stale tab patches the stored list', () => {
     const b = await openClassic(context, { stale: true });
     await expect(b.locator('.todo-item')).toHaveCount(0);
     // A adds a task: the stored list now has one, while B still shows none
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await page.fill('#titleInput', 'Added in A');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await untilTasksInclude(b, 'Added in A');
     await expect(b.locator('.todo-item')).toHaveCount(0);
@@ -107,19 +107,19 @@ test.describe('the edit dialog patches only what the user changed', () => {
     const list = [task('t_s1host', 'Hostile color', { color: hostile, description: 'a\r\nb' })];
     await bootA(page, list);
     const before = await storedRaw(page);
-    await tap(cardOf(page, 'Hostile color').locator('.edit-btn'));
+    await cardOf(page, 'Hostile color').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     // the color input turns the invalid color into #000000, and the textarea turns CRLF into LF: not edits by the user
     await expect(page.locator('#colorInput')).toHaveValue('#000000');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect(await storedRaw(page)).toBe(before);
     expect((await storedTasks(page))[0].color).toBe(hostile);
 
     // an edit of the title alone changes the title alone
-    await tap(cardOf(page, 'Hostile color').locator('.edit-btn'));
+    await cardOf(page, 'Hostile color').locator('.edit-btn').click();
     await page.fill('#titleInput', 'Hostile color, renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     // (a changed title is a content change: it also sets updatedAt, v1.1.2 item 8)
     const { updatedAt, ...renamed } = (await storedTasks(page))[0];
@@ -134,7 +134,7 @@ test.describe('the edit dialog patches only what the user changed', () => {
     await waitForLoaded(page);
     const b = await openClassic(context, { stale: true });
     // tab B opens the edit dialog and chooses a file, then tab A (through a sealed write of its own) adds an attachment
-    await tap(cardOf(b, 'With files').locator('.edit-btn'));
+    await cardOf(b, 'With files').locator('.edit-btn').click();
     await expect(b.locator('#itemDialog')).toBeVisible();
     await b.setInputFiles('#filesInput', { name: 'three.txt', mimeType: 'text/plain', buffer: Buffer.from('three') });
     await page.evaluate(() => {
@@ -145,7 +145,7 @@ test.describe('the edit dialog patches only what the user changed', () => {
       storeWriteTasks(text);
     });
     await untilTasksInclude(b, 'f_s1two');
-    await tap(b.locator('#saveItemBtn'));
+    await b.locator('#saveItemBtn').click();
     await expect(b.locator('#itemDialog')).toBeHidden();
     const stored = await storedTasks(b);
     expect(stored[0].attachments.map((a) => a.name)).toEqual(['one.txt', 'two.txt', 'three.txt']);
@@ -161,7 +161,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await seedSealed(page, withFile(), { files: [{ id: 'f_s1x', name: 'x.txt', type: 'text/plain', text: 'hello' }] });
     await page.goto(CLASSIC_URL);
     await waitForLoaded(page);
-    await tap(cardOf(page, 'Has a file').locator('.edit-btn'));
+    await cardOf(page, 'Has a file').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(cross(page)).toHaveCount(1);
   }
@@ -171,7 +171,7 @@ test.describe('the dialog\'s attachment cross', () => {
     const before = await storedRaw(page);
     await page.fill('#titleInput', 'Typed before');
     answerDialogs(page, false);
-    await tap(cross(page));
+    await cross(page).click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#titleInput')).toHaveValue('Typed before');
     expect(await storedRaw(page)).toBe(before);
@@ -184,7 +184,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await openIt(page);
     await page.fill('#titleInput', 'Typed before');
     answerDialogs(page, true);
-    await tap(cross(page));
+    await cross(page).click();
     // removed at once: stored; its file (no task references it) is queued, and still there until the day has passed
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
     expect((await storedTasks(page))[0].title).toBe('Has a file'); // the typed title is not saved by the cross
@@ -197,7 +197,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await expect(page.locator('#titleInput')).toHaveValue('Typed before');
     await expect(cross(page)).toHaveCount(0);
 
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const [t] = await storedTasks(page);
     expect(t.title).toBe('Typed before');
@@ -211,7 +211,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await page.goto(CLASSIC_URL);
     await waitForLoaded(page);
     answerDialogs(page, true);
-    await tap(page.locator('.attachment-pill .remove-attachment-btn'));
+    await page.locator('.attachment-pill .remove-attachment-btn').click();
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
     expect(await queuedIds(page)).toEqual(['f_s1x']);
     expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']);
@@ -226,7 +226,7 @@ test.describe('the dialog\'s attachment cross', () => {
     await page.goto(CLASSIC_URL);
     await waitForLoaded(page);
     answerDialogs(page, true);
-    await tap(cardOf(page, 'Has a file').locator('.attachment-pill .remove-attachment-btn'));
+    await cardOf(page, 'Has a file').locator('.attachment-pill .remove-attachment-btn').click();
     await expect.poll(async () => (await storedTasks(page))[0].attachments).toEqual([]);
     expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_s1x']); // still used by the other task
     expect(await queueOf(page)).toEqual([]); // so it is not even queued (B8: the written list still references it)

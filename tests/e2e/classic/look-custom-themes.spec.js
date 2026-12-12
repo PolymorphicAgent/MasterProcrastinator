@@ -19,7 +19,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 const HOSTILE = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-themes.json', import.meta.url), 'utf8'));
@@ -87,7 +86,7 @@ async function boot(page, themes, local = {}) {
 }
 
 async function openSettings(page) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -99,7 +98,7 @@ const tile = (page, id) => page.locator(`xpath=//*[contains(concat(' ', @class, 
  */
 async function clickDelete(page, id) {
   await ensureSettingsOpen(page);
-  await press(page, tile(page, id).locator('.theme-tile-delete'));
+  await tile(page, id).locator('.theme-tile-delete').click();
 }
 
 async function ensureSettingsOpen(page) {
@@ -157,7 +156,7 @@ test.describe('ordinary custom themes', () => {
   test('picking one applies its variables, data-theme and particle colours, and stores its id', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
     await boot(page, [SUNSET, DAWN]);
     await openSettings(page);
-    await press(page, tile(page, DAWN.id));
+    await tile(page, DAWN.id).click();
     const t = await readTheme(page);
     expect(t.vars).toMatchObject({ '--bg': '#fdf6e3', '--text': '#073642', '--surface': '#ffffff', '--accent': '#ffd43b' });
     expect(t.dataTheme).toBe('light');
@@ -174,7 +173,7 @@ test.describe('ordinary custom themes', () => {
   test('a picked custom theme is still applied after a reload, and the stored list is unchanged', async ({ page }) => {
     await boot(page, [SUNSET, DAWN]);
     await openSettings(page);
-    await press(page, tile(page, SUNSET.id));
+    await tile(page, SUNSET.id).click();
     await page.reload();
     await waitForLoaded(page);
     const t = await readTheme(page);
@@ -215,7 +214,7 @@ test.describe('ordinary custom themes', () => {
   test('deleting the active custom theme falls back to Midnight and stores that', async ({ page }) => {
     await boot(page, [SUNSET, DAWN]);
     await openSettings(page);
-    await press(page, tile(page, DAWN.id));
+    await tile(page, DAWN.id).click();
     expect((await readTheme(page)).dataTheme).toBe('light');
     page.once('dialog', (d) => d.accept());
     await clickDelete(page, DAWN.id);
@@ -230,7 +229,7 @@ test.describe('ordinary custom themes', () => {
   test('deleting another custom theme leaves the active one and the stored id alone', async ({ page }) => {
     await boot(page, [SUNSET, DAWN]);
     await openSettings(page);
-    await press(page, tile(page, DAWN.id));
+    await tile(page, DAWN.id).click();
     page.once('dialog', (d) => d.accept());
     await clickDelete(page, SUNSET.id);
     await expect(tile(page, SUNSET.id)).toHaveCount(0);
@@ -244,8 +243,8 @@ test.describe('ordinary custom themes', () => {
     // applyThemeToDOM only calls setProperty for the keys of the picked theme. Odd, pinned as it is.
     await boot(page, HOSTILE.partial);
     await openSettings(page);
-    await press(page, tileByName(page, 'Cyberpunk'));
-    await press(page, tileByName(page, 'Partial vars'));
+    await tileByName(page, 'Cyberpunk').click();
+    await tileByName(page, 'Partial vars').click();
     const t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#f4f4f4');
     expect(t.vars['--accent']).toBe('#ff7700');
@@ -270,8 +269,8 @@ test.describe('hostile and odd theme values', () => {
     // nothing in the tiles is an element made from the strings
     expect(await page.locator('#theme-presets img, #theme-presets svg, #theme-presets script, #theme-presets b').count()).toBe(0);
 
-    await press(page, t1);
-    await press(page, t2);
+    await t1.click();
+    await t2.click();
     await page.waitForTimeout(200); // a broken onerror / onload would have fired by now
     const t = await readTheme(page);
     // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever classic does; the element count above and the
@@ -287,7 +286,7 @@ test.describe('hostile and odd theme values', () => {
     await openSettings(page);
     const before = await readTheme(page);
     expect(before.vars['--surface']).toBe('#151f32'); // Midnight's, set at start-up
-    await press(page, tileByName(page, 'CSS values'));
+    await tileByName(page, 'CSS values').click();
     await page.waitForTimeout(200);
     const t = await readTheme(page);
     // The only evidence here is this flag, and a javascript: URL in a CSS value never runs in any engine (the browser refuses the scheme;
@@ -301,8 +300,8 @@ test.describe('hostile and odd theme values', () => {
     // a number is stored as its string
     expect(t.vars['--muted']).toBe('12345');
     // the page is still usable
-    await press(page, page.locator('#closeSettingsBtn'));
-    await press(page, '#newItemBtn');
+    await page.locator('#closeSettingsBtn').click();
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
@@ -310,7 +309,7 @@ test.describe('hostile and odd theme values', () => {
     // A theme can set any CSS property on <html>, not just variables (here a border). Nothing ever removes it again.
     await boot(page, HOSTILE.propertyNames);
     await openSettings(page);
-    await press(page, tileByName(page, 'Property names'));
+    await tileByName(page, 'Property names').click();
     let t = await readTheme(page);
     expect(t.vars['--extra']).toBe('13px');
     expect(t.vars['border-top-width']).toBe('9px');
@@ -318,7 +317,7 @@ test.describe('hostile and odd theme values', () => {
     expect(await page.evaluate(() => ({}).polluted)).toBeUndefined();
     expect(Object.keys(t.vars)).not.toContain('__proto__');
 
-    await press(page, tileByName(page, 'Midnight'));
+    await tileByName(page, 'Midnight').click();
     t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#0b1220'); // Midnight's own variables are back...
     expect(t.vars['--extra']).toBe('13px'); // ...but what the other theme added is still there
@@ -341,7 +340,7 @@ test.describe('hostile and odd theme values', () => {
     await boot(page, HOSTILE.luminance);
     await openSettings(page);
     for (const [id, want] of Object.entries(expected)) {
-      await press(page, tile(page, id));
+      await tile(page, id).click();
       expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), id).toBe(want);
     }
   });
@@ -349,9 +348,9 @@ test.describe('hostile and odd theme values', () => {
   test('a theme with an empty vars object changes no variable, counts as dark, and still sets the particle colours', async ({ page }) => {
     await boot(page, HOSTILE.partial);
     await openSettings(page);
-    await press(page, tileByName(page, 'Soft Light'));
+    await tileByName(page, 'Soft Light').click();
     expect((await readTheme(page)).dataTheme).toBe('light');
-    await press(page, tileByName(page, 'Empty vars'));
+    await tileByName(page, 'Empty vars').click();
     const t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#f6f7fb'); // still Soft Light's
     expect(t.dataTheme).toBe('dark'); // the missing --bg defaults to Midnight's for the luminance check
@@ -363,14 +362,14 @@ test.describe('hostile and odd theme values', () => {
     await boot(page, HOSTILE.partial);
     await openSettings(page);
     const before = await page.evaluate(() => JSON.stringify(PARTICLE_COLORS));
-    await press(page, tileByName(page, 'Partial vars'));
+    await tileByName(page, 'Partial vars').click();
     expect(await page.evaluate(() => JSON.stringify(PARTICLE_COLORS))).toBe(before);
   });
 
   test('particle settings that are text, null, negative or huge are copied as they are, and the animation keeps running', async ({ page }) => {
     await boot(page, HOSTILE.particleValues);
     await openSettings(page);
-    await press(page, tileByName(page, 'Particle values'));
+    await tileByName(page, 'Particle values').click();
     await page.waitForTimeout(300);
     const p = await page.evaluate(() => ({ dark: PARTICLE_COLORS.dark, opacity: material.opacity, running: animationId !== null }));
     expect(p.dark).toEqual({ h: 'abc', s: null, l: -5, opacity: 99 });
@@ -388,20 +387,20 @@ test.describe('hostile and odd theme values', () => {
     expect(t.activeTiles).toEqual(['midnight', 'midnight']);
 
     // clicking the impostor applies the preset (getThemeById finds presets first)
-    await press(page, tileByName(page, 'Impostor of a preset id'));
+    await tileByName(page, 'Impostor of a preset id').click();
     t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#0b1220');
     expect(t.dataTheme).toBe('dark');
 
     // two themes with the same id: the second tile applies the first one's colours
-    await press(page, tileByName(page, 'Duplicate id, second'));
+    await tileByName(page, 'Duplicate id, second').click();
     t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#112233');
     expect(t.stored).toBe('custom_dup');
     expect(t.activeTiles).toEqual(['custom_dup', 'custom_dup']);
 
     // an id with quotes and markup is only ever used as data
-    await press(page, tileByName(page, 'Id with markup and quotes'));
+    await tileByName(page, 'Id with markup and quotes').click();
     t = await readTheme(page);
     expect(t.vars['--bg']).toBe('#221133');
     expect(t.stored).toBe(`quote"and'space <b>`);
@@ -420,7 +419,7 @@ test.describe('hostile and odd theme values', () => {
     await expect(names.nth(10)).toHaveText('✦ Custom');
     await expect(names.nth(11)).toHaveText('42✦ Custom');
     await expect(names.nth(12)).toContainText('evil');
-    await press(page, tile(page, 'custom_name_empty'));
+    await tile(page, 'custom_name_empty').click();
     expect((await readTheme(page)).stored).toBe('custom_name_empty');
   });
 });
@@ -446,7 +445,7 @@ test.describe('stored custom themes that break start-up code or are not a list',
     const t = await readTheme(page);
     expect(t.tileIds).toEqual(PRESET_IDS); // the 10 presets were appended before the throw
     expect(t.vars['--bg']).toBe('#0b1220'); // the active theme was applied before it
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
@@ -459,7 +458,7 @@ test.describe('stored custom themes that break start-up code or are not a list',
     const t = await readTheme(page);
     expect(t.tileIds).toEqual([]); // loadActiveTheme threw first
     expect(t.dataTheme).toBeNull();
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
@@ -472,7 +471,7 @@ test.describe('stored custom themes that break start-up code or are not a list',
     const t = await readTheme(page);
     expect(t.tileIds).toEqual([...PRESET_IDS, 'custom_before_null', 'custom_after_null']);
     expect(warnings.filter((w) => w.startsWith('Failed to load custom themes:'))).toHaveLength(1);
-    await press(page, page.locator('.theme-tile', { hasText: 'Cyberpunk' }));
+    await page.locator('.theme-tile', { hasText: 'Cyberpunk' }).click();
     expect(JSON.parse(await page.evaluate((k) => localStorage.getItem(k), THEMES_KEY))).toEqual(HOSTILE.crashers.nullEntry);
   });
 
@@ -491,7 +490,7 @@ test.describe('stored custom themes that break start-up code or are not a list',
     await openSettings(page);
     expect((await readTheme(page)).tileIds).toEqual(PRESET_IDS);
     expect(warnings.some((w) => w.startsWith('Failed to load custom themes:'))).toBe(true);
-    await press(page, page.locator('.theme-tile', { hasText: 'Ocean Depths' }));
+    await page.locator('.theme-tile', { hasText: 'Ocean Depths' }).click();
     expect(await page.evaluate((k) => localStorage.getItem(k), THEMES_KEY)).toBe(HOSTILE.crashers.corruptJson);
   });
 });

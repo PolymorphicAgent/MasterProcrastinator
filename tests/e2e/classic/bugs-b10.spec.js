@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
-import { fixture, tap, settle } from './bugs1-support.js';
+import { fixture, settle } from './bugs1-support.js';
 import { waitForLoaded } from './ready.js';
 
 guard();
@@ -21,7 +21,7 @@ test('B10: a fast double click on Save makes one task, not two', async ({ page }
   await seed(page, fixture('v1-bug-b10.json'));
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await page.locator('#titleInput').fill('Only once');
   // An attachment makes Save asynchronous (the file is written to IndexedDB before the task is added).
   await page.locator('#filesInput').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
@@ -45,16 +45,16 @@ test('B10: Save is disabled in the same step as the click while it stores files,
   const save = page.locator('#saveItemBtn');
 
   // a click that stops at the empty title returns in the same step: Save is enabled again and the dialog stays open
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await page.locator('#titleInput').fill('   ');
   expect(await save.evaluate((btn) => { btn.click(); return btn.disabled; })).toBe(false);
   await expect(page.locator('#itemDialog')).toBeVisible(); // a title of spaces is refused
   await expect(save).toBeEnabled();
 
   // Cancel, then the next New Task: enabled
-  await tap(page.locator('#cancelItemBtn'));
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await expect(save).toBeEnabled();
 
   // a Save that stores a file disables it in the same step (it awaits the put), and the dialog's close enables it again
@@ -66,15 +66,15 @@ test('B10: Save is disabled in the same step as the click while it stores files,
   expect(await storedTitles(page)).toEqual(['Saved once']);
 
   // Esc and the cross end the dialog with Save enabled too
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await page.locator('#titleInput').fill('Never saved');
   await save.evaluate((btn) => { btn.disabled = true; }); // as if a Save were pending when the user gives up
   await page.keyboard.press('Escape');
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect(save).toBeEnabled();
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await save.evaluate((btn) => { btn.disabled = true; });
-  await tap(page.locator('#closeDialogBtn'));
+  await page.locator('#closeDialogBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect(save).toBeEnabled();
   expect(await storedTitles(page)).toEqual(['Saved once']);
@@ -84,7 +84,7 @@ test.fail('B10: Enter with the Cancel button focused does not save the task', as
   await seed(page, fixture('v1-bug-b10.json'));
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await page.locator('#titleInput').fill('Should not be saved');
   await page.locator('#cancelItemBtn').focus();
   await expect(page.locator('#cancelItemBtn')).toBeFocused();
