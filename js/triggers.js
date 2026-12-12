@@ -208,6 +208,8 @@ document.getElementById("autosaveAttachmentsToggle").onchange = e => {
   writeSetting('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
 };
 document.getElementById("particlesToggle").onchange = e => {
+  // the write comes first (v1.1.4, item 10): when it fails the checkbox goes back and nothing else changes
+  if (!writeSetting('hw.particles', e.target.checked ? '1' : '0')) { e.target.checked = state.particles; return; }
   state.particles = e.target.checked;
   // hide/show particle count input
   let clst = document.getElementById("particleOpts").classList;
@@ -225,7 +227,6 @@ document.getElementById("particlesToggle").onchange = e => {
   }
 
   toggleParticles(state.particles);
-  writeSetting('hw.particles', state.particles ? '1' : '0');
 };
 
 // Nothing is saved when the page closes or the tab is hidden (v1.1.2): hw.tasks is written only by a mutation, through the

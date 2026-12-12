@@ -141,12 +141,20 @@ storeUI.onWriteFailed = () => storeDialog('alert', STORAGE_FULL_ALERT);
 // tick. This file reads the list at load and moves legacy inline files into IndexedDB; the other keys are written by the
 // handlers that change them.
 
-/** Write one settings key (hw.sort, hw.particles, hw.autosaveAttachments). */
+/**
+ * The settings write (v1.1.4, item 10): the one way a settings key is written (hw.sort, hw.particles, hw.particlesCount,
+ * hw.particlesMax, mp.classic). `value === null` removes the key, any other value is written as a string. Both are inside try/catch:
+ * a full storage (or one that refuses writes) shows the save-failure message and logs nothing, and the function returns false. A
+ * handler writes first and changes its state only on true; on false its control goes back to the value it showed before.
+ */
 function writeSetting(key, value) {
   try {
-    localStorage.setItem(key, value);
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(value));
+    return true;
   } catch (err) {
-    console.error('saving ' + key + ' failed', err);
+    storeDialog('alert', STORAGE_FULL_ALERT);
+    return false;
   }
 }
 

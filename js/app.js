@@ -767,8 +767,12 @@ els.searchInput.addEventListener('input', () => {
 els.sortSelect.addEventListener('change', (e) => {
   cancelDrag();
   const changed = e.target.value !== state.sort; // a key is written only when it changes (item 11)
+  if (changed && !writeSetting('hw.sort', e.target.value)) {
+    // the write failed (v1.1.4, item 10): the menu shows the sort it showed before, and the state and the list stay as they were
+    e.target.value = [...e.target.options].some((o) => o.value === state.sort) ? state.sort : 'manual';
+    return;
+  }
   state.sort = e.target.value;
-  if (changed) writeSetting('hw.sort', state.sort);
   render();
 });
 

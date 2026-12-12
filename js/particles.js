@@ -89,9 +89,9 @@ window.addEventListener('click', (e) => {
 
 document.getElementById('particle-reset').addEventListener('click', (e) => {
     e.preventDefault();
+    if (!writeSetting('hw.particlesCount', 3500)) return; // the write fails (item 10): nothing else changes
     state.particlesCount=3500;
     document.getElementById('particleCount').value = 3500;
-    localStorage.setItem('hw.particlesCount', 3500);
     regenerateParticles();
 });
 
@@ -206,7 +206,7 @@ document.getElementById('particleCount').addEventListener('change', (e) => {
     //console.log("Change detected");
     const newCount = parseInt(e.target.value, 10);
     if (!isNaN(newCount)) {
-        localStorage.setItem('hw.particlesCount', newCount);
+        if (!writeSetting('hw.particlesCount', newCount)) { e.target.value = state.particlesCount; return; } // the write fails (item 10)
         state.particlesCount = newCount;
         regenerateParticles();
     }
