@@ -10,9 +10,10 @@
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
-import { storedFiles } from './files-support.js';
+import { bytesOfDataURL, exportJson, storedFiles } from './files-support.js';
 import { queueRaw } from './queue-support.js';
 import { cardOf, storedTasks, task } from './store-support.js';
+import { dragCard } from './tasks-support.js';
 import { TXT, bootWith, dialogsOf, rawTasks } from './inline-support.js';
 
 guard(); // no allowance: a page error or a console error fails the test
@@ -121,5 +122,49 @@ test.describe('IMP-1\'s file imported with nothing planted (R10)', () => {
     expect((await storedFiles(page)).map((f) => f.id).sort()).toEqual(['f_ref1', newId].sort()); // the reference's record and the new one are kept
     expect(await queueRaw(page)).toBeNull();
     expect(seen.filter((d) => d.type === 'alert')).toEqual([]);
+  });
+});
+
+// v1.1.4, B34 (item 20): three actions that still threw on a stored field of the wrong type. A hand edit or a hostile file makes such data.
+// The guard has no allowance: a page error fails the test.
+test.describe('Duplicate, the drag and Export survive stored fields of the wrong type (B34)', () => {
+  test('Duplicate of a task whose title is an object that can\'t become a string adds a task titled "(copy)"; a string title keeps its " (copy)" suffix', async ({ page }) => {
+    await bootWith(page, [{ ...task('t_dup1', 'unused'), title: NO_TOSTRING }, task('t_dup2', 'Plain')]);
+    await expect(cards(page)).toHaveCount(2);
+    await cards(page).filter({ has: page.locator('.title', { hasText: '(Untitled)' }) }).locator('.duplicate-btn').click();
+    await expect.poll(async () => (await storedTasks(page)).length).toBe(3);
+    const stored = await storedTasks(page);
+    expect(stored.map((t) => t.title)).toEqual([NO_TOSTRING, '(copy)', 'Plain']);
+    expect(stored[1].id).not.toBe('t_dup1');
+    await cardOf(page, 'Plain').locator('.duplicate-btn').click();
+    await expect.poll(async () => (await storedTasks(page)).length).toBe(4);
+    expect((await storedTasks(page)).map((t) => t.title)).toEqual([NO_TOSTRING, '(copy)', 'Plain', 'Plain (copy)']);
+  });
+
+  // the card's id is {"toString":0}: an id {} becomes "[object Object]" in setData and throws in no engine, so only this one makes the fix testable
+  test('a drag of a card whose id is an object moves it, with no page error', { tag: '@smoke' }, async ({ page }) => {
+    await bootWith(page, [task('t_dr1', 'First'), { ...task('t_dr2', 'Odd id'), id: NO_TOSTRING }, task('t_dr3', 'Third')]);
+    await expect(cards(page).locator('.title')).toHaveText(['First', 'Odd id', 'Third']);
+    await dragCard(page, 'Odd id', 'First', { where: 'above' });
+    await expect.poll(async () => (await storedTasks(page)).map((t) => t.title)).toEqual(['Odd id', 'First', 'Third']);
+    await expect(cards(page).locator('.title')).toHaveText(['Odd id', 'First', 'Third']);
+  });
+
+  test('Export reads only file ids: one click asks nothing, keeps the real attachment\'s data and leaves out the entry whose id is an object', async ({ page }) => {
+    const odd = { ...task('t_ex1', 'Stored and odd'), attachments: [
+      { id: 'f_b34real', name: 'real.txt', type: 'text/plain' },
+      { id: {}, name: 'bad.txt', type: 'text/plain' },
+      { id: NO_TOSTRING, name: 'worse.txt', type: 'text/plain' },
+    ] };
+    await bootWith(page, [odd], { files: [{ id: 'f_b34real', name: 'real.txt', type: 'text/plain', text: 'real bytes' }] });
+    const seen = dialogsOf(page, true);
+    const before = await rawTasks(page);
+    const { json } = await exportJson(page);
+    expect(seen).toEqual([]); // no files question: file storage is up
+    expect(json.tasks[0].attachments).toHaveLength(1);
+    expect(json.tasks[0].attachments[0]).toMatchObject({ name: 'real.txt', type: 'text/plain' });
+    expect(bytesOfDataURL(json.tasks[0].attachments[0].dataURL).toString('utf8')).toBe('real bytes');
+    expect(JSON.stringify(json)).not.toMatch(/omitted|bad\.txt|worse\.txt/);
+    expect(await rawTasks(page)).toBe(before); // Export changes nothing
   });
 });

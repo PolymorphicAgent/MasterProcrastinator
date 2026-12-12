@@ -166,7 +166,7 @@ function renderItem(task, isCompleted=false) {
     // a dispatched dragstart (the mobile project's test path) must not start a drag that is off either
     if (!dragAllowed(isCompleted)) { e.preventDefault(); return; }
     li.classList.add('dragging');
-    e.dataTransfer.setData('text/plain', task.id);
+    e.dataTransfer.setData('text/plain', typeof task.id === 'string' ? task.id : ''); // an id that isn't a string throws in Firefox (B34); the drop finds the task by the card's object, not by this value
     e.dataTransfer.effectAllowed = 'move';
   });
   li.addEventListener('dragend', () => {
@@ -733,7 +733,7 @@ function duplicateTask(ref) {
       // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
       const now = Date.now();
       copy.id = uid();
-      copy.title = copy.title + ' (copy)';
+      copy.title = typeof copy.title === 'string' ? copy.title + ' (copy)' : '(copy)'; // a title that can't become a string would throw here (B34)
       copy.completed = false;
       copy.createdAt = now;
       copy.updatedAt = now;
@@ -847,8 +847,11 @@ function exportFilesDownError(cause) {
   return e;
 }
 
-/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. */
+/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. Only a file id is read
+ *  (B34): any other id, an object above all (the record read throws on it, and that was taken for file storage being down), is left out as a
+ *  missing record is, with no question. */
 async function exportRecord(id) {
+  if (!isFileId(id)) return null;
   let rec;
   try {
     rec = await getFileRecord(id);
