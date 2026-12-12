@@ -124,6 +124,7 @@ test('Settings -> About opens the About dialog with the same content', async ({ 
   await expect(page.locator('#settingsModal')).toBeVisible();
 });
 
+// Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/1.0.md` and the title is that path.
 // Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
 test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
   await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
@@ -199,7 +200,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await page.evaluate(() => showVersionReadme());
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
-  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at /version-readmes/1.0.md');
+  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at version-readmes/1.0.md');
   expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
   await page.locator('#closeReadmeBtn').click();
@@ -208,7 +209,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
   // a later successful open shows the title as it is, no longer red
   await page.evaluate(() => showVersionReadme());
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('/version-readmes/1.0.md');
+  await expect(page.locator('#readmeDialogTitle')).toHaveText('version-readmes/1.0.md');
   await expect(page.locator('#readmeContent h1')).toHaveText('notes');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
   await page.locator('#closeReadmeBtn').click();

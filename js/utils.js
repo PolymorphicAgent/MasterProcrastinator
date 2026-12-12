@@ -463,22 +463,34 @@ function onPageLoad(){
     // If this is the user's first visit, show the readme dialog
     if(!localStorage.noFirstVisit){
         showReadme();
-        localStorage.noFirstVisit=true;
-        localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        // a failed write (a full or blocked storage) is silent; the About page then shows again at the next load
+        try {
+            localStorage.noFirstVisit=true;
+            localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        } catch (err) { /* nothing to tell the user: the next load tries again */ }
         return;
     }
 
     console.log("lastLoadedVersion: "+ localStorage.lastLoadedVersion);
     console.log("currentVersion: "+ JSON.stringify(VERSION));
-    
-    // Check if the current version is newer than the previous version
-    if(VERSION.ver > JSON.parse(localStorage.lastLoadedVersion).ver){
+
+    // Check if the current version is newer than the previous version (B4, v1.1.4). A stored value that is absent, isn't JSON, or
+    // isn't an object with a finite number `ver` counts as older: the notes show once and the version is recorded. The same or a
+    // newer stored version shows nothing and writes nothing.
+    let previous = -Infinity;
+    try {
+        const stored = JSON.parse(localStorage.lastLoadedVersion);
+        if (stored !== null && typeof stored === 'object' && Number.isFinite(stored.ver)) previous = stored.ver;
+    } catch (err) { /* absent or not JSON: older */ }
+    if(VERSION.ver > previous){
 
         // Show the version readme
         showVersionReadme();
 
-        // Save the current version
-        localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        // Save the current version; a failed write is silent and the notes show again at the next load
+        try {
+            localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        } catch (err) { /* the next load tries again */ }
     }
 }
 
@@ -496,7 +508,7 @@ async function periodicTasks() {
 
     // TODO: Check for new version
     //  try {
-    //     const resp = await fetch('/latest.json');
+    //     const resp = await fetch('latest.json');
     //     if (!resp.ok) throw new Error('latest.json not found');
     //     const text = await resp.text();
     //     var latest = JSON.parse(text).latestVersion;
@@ -581,7 +593,7 @@ async function showVersionReadme() {
   content.textContent = 'Loading...';
 
   try {
-    const path = '/version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md';
+    const path = 'version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md'; // relative, as ABOUT.md is (B17: a site under a path still finds it)
     const resp = await fetch(path);
     if (!resp.ok) throw new Error('Version README not found at '+path);
     const text = await resp.text();

@@ -2,8 +2,7 @@
 // finds (every legacy shape, a user without lastLoadedVersion, the empty first visit, a corrupt hw.tasks), long URLs,
 // 300 tasks, and tasks that share file ids. Fixtures: tests/fixtures/v1-classic-*.json.
 //
-// B4 (the version check throws for noFirstVisit without lastLoadedVersion) is declared with an allowance where a
-// scenario cannot avoid its page error; its test.fail() belongs to the bugs1 spec.
+// B4 (the version check threw for noFirstVisit without lastLoadedVersion) was fixed in v1.1.4: those users see the notes once.
 //
 // Project choice: desktop, tablet and mobile run everything. No @nowebgl subset (tasks-crud.spec.js has it).
 // Not @forcedark: Force Dark changes how pixels are painted, and every assertion here reads the DOM, storage, files or
@@ -15,6 +14,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
+import { notesPath, stubVersionNotes } from './version-notes-support.js';
 import { sealOf } from '../../helpers/seal.js';
 import { pastTheDay, queueOf, queuedIds } from './queue-support.js';
 import { DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, setChecked, within } from './tasks-support.js';
@@ -132,18 +132,24 @@ test.describe('legacy item shapes', () => {
   });
 });
 
-// Changes on purpose in v1.1.4 (B4): the missing lastLoadedVersion no longer throws, and these users see the 1.1 notes once (the hidden readme dialog and the B4 allowance go).
+// Changes on purpose in v1.1.4 (B4): the missing lastLoadedVersion no longer throws and these users see the notes once (the dialog that
+// the test used to find closed, and the B4 allowance, are gone). The notes are stubbed (version-notes-support.js).
 test.describe('users from before lastLoadedVersion existed', () => {
-  // B4: the onload version check does JSON.parse(undefined) and throws, after the app has started.
-  guard({ allow: [{ match: /"undefined" is not valid JSON/, reason: 'B4: noFirstVisit without lastLoadedVersion makes onPageLoad throw' }] });
+  guard();
 
-  test('their tasks load and the app works', async ({ page }) => {
+  test('their tasks load, the notes open once, and the app works', async ({ page }) => {
+    const requests = await stubVersionNotes(page);
     const fx = fixture('v1-classic-legacy-no-version.json');
     await seed(page, { local: fx.local });
     await page.goto(CLASSIC_URL);
     await waitForApp(page);
     await expectLists(page, ['Old user task one'], ['Old user task two']);
-    await expect(page.locator('#readmeModal')).toBeHidden(); // they are not first-time visitors
+    await expect(page.locator('#readmeModal')).toBeVisible(); // the notes, once
+    await expect(page.locator('#readmeDialogTitle')).toHaveText(notesPath());
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse((await readLocal(page, ['lastLoadedVersion'])).lastLoadedVersion)).toEqual(classicVersion());
+    await page.locator('#closeReadmeBtn').click();
+    await expect(page.locator('#readmeModal')).toBeHidden();
     await addTask(page, { title: 'Added by an old user' });
     await expectLists(page, ['Added by an old user', 'Old user task one'], ['Old user task two']);
     expect((await storedTasks(page)).map((t) => t.title)).toEqual(['Added by an old user', 'Old user task one', 'Old user task two']);
