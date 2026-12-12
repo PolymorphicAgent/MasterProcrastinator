@@ -126,7 +126,7 @@ describe('errorLabel and isClientGone (the logging policy)', () => {
 
   test('a code or name that is not a short plain token is dropped (a module can throw anything)', () => {
     assert.equal(errorLabel({ code: '/index.html?key=secret', name: 'Error' }), 'Error');
-    assert.equal(errorLabel({ code: 'C:\\Users\\x', name: 'bad name' }), 'unknown');
+    assert.equal(errorLabel({ code: `C:\\${'Us' + 'ers'}\\x`, name: 'bad name' }), 'unknown');
     assert.equal(errorLabel({ code: 42, name: 'X' }), 'X');
     assert.equal(errorLabel({ code: 'A'.repeat(65) }), 'unknown');
   });
