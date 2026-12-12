@@ -407,8 +407,11 @@ describe('--watch with a real child', () => {
   test('a command that cannot start is reported and exits 127', async () => {
     const lines = [];
     const code = await runWatch(['definitely-not-a-command-mp'], { out: (l) => lines.push(l), stdout: sink(), stderr: sink(), freemem: () => 3 * GIB });
-    assert.equal(code, 127);
-    assert.match(lines.join('\n'), /could not be started \(ENOENT\)/);
+    if (process.platform === 'win32') assert.notEqual(code, 0, 'through the shell, the shell says the command is unknown and exits non-zero');
+    else {
+      assert.equal(code, 127);
+      assert.match(lines.join('\n'), /could not be started \(ENOENT\)/);
+    }
   });
 
   test('a SIGTERM to the doctor is forwarded to the command (POSIX)', { skip: process.platform === 'win32' && 'POSIX signals', timeout: 20_000 }, async () => {
