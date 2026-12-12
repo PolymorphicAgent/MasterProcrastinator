@@ -81,7 +81,7 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     expect(dialogs).toEqual([]);
   });
 
-  test('a key the user is already typing when it opens answers nothing: the first focus is the title, not a button', async ({ page, context }) => {
+  test('a key the user is already typing when it opens answers nothing: the first focus is the title, not a button', { tag: '@smoke' }, async ({ page, context }) => {
     await bootA(page, THREE());
     await page.locator('#searchInput').focus();
     const dialogs = watchDialogs(page);
