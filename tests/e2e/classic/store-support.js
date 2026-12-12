@@ -71,6 +71,39 @@ export const untilTasksInclude = (page, text) => page.waitForFunction((t) => (lo
 /** Keep a page's classic from hearing `storage` events: its in-memory list stays stale while its localStorage updates. */
 export const holdStale = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
 
+/**
+ * Keep a tab from hearing `storage` events once `window.__holdStorage` is true (call `holdLater` before the first navigation and `hold`
+ * when the events should stop): its question stays open while the stored list changes, and its in-memory state is stale on purpose.
+ */
+export const holdLater = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => { if (window.__holdStorage) e.stopImmediatePropagation(); }, true));
+export const hold = (page) => page.evaluate(() => { window.__holdStorage = true; });
+
+/**
+ * The recorder (v1.1.4, B29): a `storage` listener on `window` that comes before the page's own (an init script). While `window.__recording`
+ * is true it stops each trusted event (`stopImmediatePropagation`: at the target `stopPropagation` would not stop the page's listener)
+ * and records its key, oldValue and newValue; an untrusted event passes (the replay's own). Call `recordLater` before the first
+ * navigation, `startRecording` when the events should stop reaching the page, and `replayRecorded` to hand them all over at once, in
+ * order, in one synchronous `evaluate`: each as `new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage })`.
+ * It resolves to the number of events replayed. This is what a tab that was busy, frozen or behind a browser dialog receives in a batch.
+ */
+export const recordLater = (page) => page.addInitScript(() => {
+  window.__recorded = [];
+  window.addEventListener('storage', (e) => {
+    if (!window.__recording || !e.isTrusted) return;
+    window.__recorded.push({ key: e.key, oldValue: e.oldValue, newValue: e.newValue });
+    e.stopImmediatePropagation();
+  });
+});
+export const startRecording = (page) => page.evaluate(() => { window.__recorded = []; window.__recording = true; });
+export const recordedKeys = (page) => page.evaluate(() => window.__recorded.map((e) => e.key));
+export const replayRecorded = (page) => page.evaluate(() => {
+  window.__recording = false;
+  const events = window.__recorded;
+  window.__recorded = [];
+  for (const e of events) window.dispatchEvent(new StorageEvent('storage', { key: e.key, oldValue: e.oldValue, newValue: e.newValue, storageArea: localStorage }));
+  return events.length;
+});
+
 /** Record every dialog of a page and answer it: `answer` is true, false, or a function of the message. Returns the list of { type, message }. */
 export function answer(page, answerWith = true) {
   const seen = [];

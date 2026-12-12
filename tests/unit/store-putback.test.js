@@ -447,3 +447,97 @@ describe('an error in the load (R5)', () => {
     assert.equal(settled, true);
   });
 });
+
+// ---------- B29 (v1.1.4): the rule classifies the `storage` events by their own key and newValue, not by when the tab looks ----------
+// The old tab (classic 1.0) writes hw.tasks and no seal. Another 1.1 tab (B) writes its seal and then its list. A third tab (C) that
+// loads finds the old tab's list, writes the marker and reseals that string. `s.other(writes, { deliver })` stands for those tabs:
+// it records the events they cause and hands them to this tab (A) the way the page's listener does (tests/helpers/store-vm.js).
+
+describe('B29: what a 1.1 tab wrote and what the old tab wrote (the sequences of the analysis)', () => {
+  const X = [t('t_old', 'X from the old tab')];
+  const Y = [t('t_old', 'Y from the old tab')];
+  const L2 = [t('t_1', 'one from B'), t('t_2', 'two')];
+  const raw = (list) => JSON.stringify(list);
+  /** A 1.1 tab's write: its seal, then its list. */
+  const pair = (list) => [[SEAL, sealOf(raw(list))], ['hw.tasks', raw(list)]];
+  /** A third tab's load of the old tab's string: the marker, then the seal. */
+  const loadOf = (list) => [[MARKER, '1700000000000'], [SEAL, sealOf(raw(list))]];
+  /** A loaded holding L1, the old tab wrote `list` (its event handled), and the question is open. */
+  function asks(s, list = X) {
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(list)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questionOpen(), true);
+    s.log.length = 0;
+  }
+
+  test('C4: B answers and edits after C loaded, and A gets all the events late, in a batch: A\'s question closes, A writes nothing', () => {
+    const s = tab();
+    asks(s);
+    s.other([...loadOf(X), ...pair(L1), ...pair(L2)], { deliver: 'hold' });
+    assert.equal(s.questionOpen(), true); // nothing was handed over yet
+    s.release();
+    s.advance(250);
+    assert.equal(s.questionOpen(), false);
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+    assert.deepEqual(s.log, []);
+    assert.equal(s.stored(), raw(L2));
+    assert.ok(s.events.includes('sealBroken'));
+    assert.equal(s.questions.length, 1);
+    assert.equal(s.run('storeDeciding'), false);
+  });
+
+  test('C6: X, then C loads, then Y, then X again with a matching seal: the question about Y stays open, and Put back restores A\'s list with the waiting task', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.sandbox.blocked = true; // A's item dialog has unsaved input
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    s.other(loadOf(X), { deliver: 'each' });
+    s.other([['hw.tasks', raw(Y)]], { deliver: 'each' });
+    s.sandbox.blocked = false;
+    s.run('storeFlush()');
+    assert.equal(s.questionOpen(), true);
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' }); // its seal matches now (C's reseal)
+    s.advance(500);
+    assert.equal(s.questionOpen(), true);
+    s.run(`tasksCommit({ name: 'x', apply(list) { list.push({ id: 't_n', title: 'new' }); return list; } })`);
+    s.log.length = 0;
+    s.answer(true);
+    assert.deepEqual(JSON.parse(s.stored()).map((x) => x.id), ['t_1', 't_2', 't_n']);
+    assert.equal(s.questions.length, 1);
+  });
+
+  test('C8: B keeps the old tab\'s newer string (a reseal of Y): A\'s question about X stays open, and Put back writes A\'s list', () => {
+    const s = tab();
+    asks(s);
+    s.other([['hw.tasks', raw(Y)]], { deliver: 'each' }); // the old tab writes Y: still no seal
+    assert.equal(s.questionOpen(), true);
+    s.other([[SEAL, sealOf(raw(Y))]], { deliver: 'each' }); // B clicks Keep
+    s.advance(500);
+    assert.equal(s.questionOpen(), true);
+    s.answer(true);
+    assert.equal(s.stored(), raw(L1));
+    assert.equal(s.stored(SEAL), sealOf(raw(L1)));
+  });
+
+  test('a 1.1 write during a decision: A asks about X with the list B wrote while the question waited, and Put back writes that list', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.sandbox.blocked = true; // the item dialog holds A's question back
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questions.length, 0);
+    s.other(pair(L1), { deliver: 'each' }); // B's Put back
+    s.other(pair(L2), { deliver: 'each' }); // B's rename
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' }); // the old tab writes X again (its seal doesn't match L2's)
+    s.sandbox.blocked = false;
+    s.run('storeFlush()');
+    assert.equal(s.questions.length, 1);
+    assert.deepEqual(s.questions[0].shown.map((x) => x.title), ['one from B', 'two']);
+    s.log.length = 0;
+    s.answer(true);
+    assert.deepEqual(s.log.map((e) => [e.key, e.value]), [[SEAL, sealOf(raw(L2))], ['hw.tasks', raw(L2)]]);
+    assert.equal(s.stored(), raw(L2));
+  });
+});

@@ -20,7 +20,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
 import {
-  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic, plainOriginPage,
+  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic, plainOriginPage,
   putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
 } from './store-support.js';
 import { fileIds } from './queue-support.js';
@@ -32,10 +32,6 @@ const THREE = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb3'
 const OLD = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'Only the old tab has this')];
 const OLD_AGAIN = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'The old tab wrote again')];
 const todoTitles = (page) => page.locator('#todoList .todo-item .title');
-
-/** The tab ignores storage events once `window.__holdStorage` is true, so its question stays open while the stored list changes. */
-const holdLater = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => { if (window.__holdStorage) e.stopImmediatePropagation(); }, true));
-const hold = (page) => page.evaluate(() => { window.__holdStorage = true; });
 
 /** A 1.1 tab's write: the seal first, then the list (from a page with no app). Returns the list's string. */
 async function write11(other, list) {

@@ -56,6 +56,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
   const questions = [];
   const events = [];
   const warns = [];
+  const held = [];
   const sandbox = {
     localStorage: storage.api,
     blocked: false,
@@ -127,6 +128,51 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
       }
     },
     pendingTimers: () => timers.length,
+    /**
+     * Another tab's writes (v1.1.4, B29). `writes` is a list of [key, value] pairs written in order to the fake storage without
+     * touching `s.log` (which holds this tab's own writes only): a null value removes the key, and ['clear'] clears the storage.
+     * Each write records one `storage` event for a key whose value changed ({ key, oldValue, newValue }; a clear is one event with a
+     * null key), and a setItem with an unchanged value records none. `deliver` says when the events reach the tab: 'after' (the
+     * default) after all of the group's writes, 'each' right after its own write (the usual order in a browser: a seal event is read
+     * before its list lands) and 'hold' not until `s.release()`. Handing an event over does what the page's listener does: for
+     * hw.tasks, hw.tasksSeal and a null key it calls storeNoteEvent(e) and then storeSync(); for any other key (the marker) nothing.
+     * A write through `s.storage.map` stays silent (a gap), and a bare storeSync() is a look with no event.
+     */
+    other(writes, { deliver = 'after' } = {}) {
+      const group = [];
+      const handOver = (e) => {
+        if (e.key !== null && e.key !== 'hw.tasks' && e.key !== 'hw.tasksSeal') return;
+        sandbox.__event = e;
+        vm.runInContext('if (typeof storeNoteEvent === "function") storeNoteEvent(__event); storeSync();', ctx); // TEMP-GUARD
+      };
+      for (const [key, value] of writes) {
+        let event = null;
+        if (key === 'clear') {
+          storage.map.clear();
+          event = { key: null, oldValue: null, newValue: null };
+        } else {
+          const oldValue = storage.map.has(key) ? storage.map.get(key) : null;
+          const newValue = value === null || value === undefined ? null : String(value);
+          if (newValue === null) storage.map.delete(key);
+          else storage.map.set(key, newValue);
+          if (oldValue !== newValue) event = { key, oldValue, newValue };
+        }
+        if (!event) continue;
+        if (deliver === 'each') handOver(event);
+        else group.push(event);
+      }
+      if (deliver === 'after') for (const e of group) handOver(e);
+      else if (deliver === 'hold') held.push(...group);
+    },
+    /** Hand over every event that a 'hold' group kept, in order (a batch after a browser dialog, or a busy tab). */
+    release() {
+      while (held.length) {
+        const e = held.shift();
+        if (e.key !== null && e.key !== 'hw.tasks' && e.key !== 'hw.tasksSeal') continue;
+        sandbox.__event = e;
+        vm.runInContext('if (typeof storeNoteEvent === "function") storeNoteEvent(__event); storeSync();', ctx); // TEMP-GUARD
+      }
+    },
     /** Is the Put back question on screen? */
     questionOpen: () => vm.runInContext('storeQuestionOpen', ctx),
     /** Click a button of the Put back question: true is "Put back", false is "Keep the other tab's list". */
