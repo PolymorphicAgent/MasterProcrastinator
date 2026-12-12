@@ -18,6 +18,7 @@ import { seed, readLocal } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 guard(); // nothing to allow: with WebGL available classic's console stays clean
 
@@ -27,7 +28,7 @@ const RETURNING_USER = knownUser();
 async function boot(page, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null); // loadLocal ends with saveLocal()
+  await waitForLoaded(page);
   const off = local['hw.particles'] === '0';
   if (!off) await page.waitForFunction(() => typeof particles !== 'undefined' && !!particles && animationId !== null);
 }
@@ -74,7 +75,7 @@ test('with nothing stored: particles on, 3500 of them, the amount is not stored 
   });
   expect(p.originalPositions).toBe(3500 * 3);
   const local = await readLocal(page);
-  expect(local['hw.particles']).toBe('1');
+  expect(local['hw.particles']).toBeUndefined(); // changes on purpose in v1.1.2: a setting is written when it changes (the load wrote '1')
   expect(local['hw.particlesCount']).toBeUndefined();
   // the canvas is the renderer's own element, moved to the end of <body>, behind the page
   expect(await page.evaluate(() => renderer.domElement === document.getElementById('three-canvas'))).toBe(true);
@@ -121,7 +122,7 @@ test('particles switched off stay off after a reload', async ({ page }) => {
   await openSettings(page);
   await press(page, toggleLabel(page));
   await page.reload();
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
   const p = await readParticles(page);
   expect(p).toMatchObject({ hasParticles: false, sceneChildren: 0, animating: false, toggleChecked: false, optsHidden: true });
 });

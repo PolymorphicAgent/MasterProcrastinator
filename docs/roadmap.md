@@ -70,6 +70,9 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
 | ★ Reviewer | Opus, effort **high** (never higher) | A second, independent review of ★ versions. |
 | Chores | Haiku | Menial work: fixture permutations, renames, table updates, image resizing scripts. |
 
+The working shapes of these roles (workflows, result fields, caps) and the fallback when the Workflow tool or a model is
+unavailable are in `docs/agents/README.md`; the rules every agent prompt carries are in `docs/agents/rules.md`.
+
 ### 2.3 Definition of Done (every sub-version)
 
 1. The scope in §7 is implemented. Anything deferred is written into the progress file with a reason.
@@ -85,7 +88,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
 
    ★ versions add the Opus reviewer. Confirmed findings are fixed and rechecked; minors left open are listed.
 5. UI versions: the parent's look-and-feel review against F3 at 1440 / 1024 / 390 px in Midnight and Soft Light (from
-   v1.3.3, every preset is screenshotted too).
+   v1.3.3, every preset is screenshotted too). For classic: `tools/look.mjs`, base `main`, head the branch; its exit code
+   and summary go in the progress file.
 6. Docs updated:
    - `CLAUDE.md` when architecture or conventions change;
    - `ABOUT.md` when user-visible behaviour changes;
@@ -95,7 +99,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
    - the stamp written, and `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1) pass;
    - §7 ticked;
    - the Summary, the rollback target (§2.9), and the untestable items for the next checkpoint, in the progress file;
-   - the agent memory note updated.
+   - `docs/progress/state.md` updated (an agent memory note, if the session has one, is only a cache: where it
+     disagrees with `state.md`, the repo wins).
 
 ### 2.4 One sub-version, step by step
 
@@ -113,7 +118,9 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
      - Playwright's Firefox and WebKit builds, if the owner approves them.
 
      Each new worktree runs `npm ci --offline`, so a cache miss fails loudly instead of downloading. The installed
-     Chromium is reused: `npx playwright install` is never run for it;
+     Chromium is reused: `npx playwright install` is never run for it. **The one exception is the one-time setup of a
+     new machine** (the online `npm ci` and Playwright's browsers: `docs/agents/new-machine.md`): the parent runs it
+     after the owner approves it in chat, with source and size, and subagents never do;
    - commit the brief as the branch's first commit.
 2. **Build** (Sonnet implementer): commits often, and adds a Log line to the progress file after each commit.
    Implementers never run the stamp; only Finalize does (§2.7).
@@ -131,8 +138,14 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
       the build that the server printed;
    3. `npm run stamp -- <X.Y.Z>` (from v1.3.1, §2.7);
    4. `npm test`, then `npm run check:stamp` (from v1.3.1) and `npm run test:sw-prod` (from v1.7.1), and
-      `npm run test:matrix` for UI versions (from v1.3.3);
-   5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update the agent memory note;
+      `npm run test:matrix` for UI versions (from v1.3.3). `npm test` must pass in each shell the owner uses on that OS:
+      on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell. While development runs in WSL, each
+      checkpoint candidate also gets, before the checkpoint message, one `npm test` run on the Windows side of the same
+      machine (`docs/agents/new-machine.md`, section 8),
+      so the Windows code paths keep passing. Expected skip counts differ by OS and are recorded per machine in
+      `docs/progress/state.md`;
+   5. tick §7; write the progress Summary; update the checkpoint log if a checkpoint changed; update
+      `docs/progress/state.md` (the memory rule above applies);
    6. commit.
 
    Any change after this step starts it again, with one exception: a commit that touches only `docs/progress/` and
@@ -156,15 +169,27 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 - The progress file is the source of truth for an interrupted run: what is done, what is next, the branch and
   worktree, and the workflow run ID if one is running.
 - **Resume procedure** for a new parent session:
-  1. Read the agent memory note and the checkpoint log (on `main`, or on the newest open branch if it is newer).
+  1. Read `docs/progress/state.md` and the checkpoint log (on `main`, or on the newest open branch if it is newer). An
+     agent memory note, if the session has one, is only a cache: where it disagrees with `state.md`, the repo wins.
   2. List the work in flight:
-     - `git worktree list`;
-     - `git branch --list "v*" --no-merged main`, leaving out `v2.0.0-fix-*` (those merge into the rc, not `main`);
-     - during v2.0.0, also `git branch --list "v2.0.0-fix-*" --no-merged v2.0.0-rc`.
+     - `git worktree list`. **From a fresh clone it lists only the main checkout**, and only `main` is a local branch, so
+       listing the local branches would print nothing and the session would wrongly conclude that nothing is in flight.
+       Use the remote branches (below);
+     - `git fetch --tags` first, only if the owner approved network access (otherwise skip it and say so in the parent's
+       first message to the owner);
+     - `git branch -r --no-merged origin/main`, leaving out `origin/v2.0.0-fix-*` (those merge into the rc, not `main`);
+       in a clone that has the branches locally, `git branch --list "v*" --no-merged main` does the same;
+     - during v2.0.0, also the `v2.0.0-fix-*` branches that are not merged into `v2.0.0-rc`.
+
+     Check each branch tip against the table in `state.md`: a tip that is behind the table means the owner's push is
+     incomplete (ask), and one that is ahead means work happened after `state.md` was written (read its Log).
+     Recreate each worktree with `git worktree add .claude/worktrees/<dir> <branch>` (`<dir>` is the branch name with
+     `/` replaced by `-`) and `npm ci --offline` (`docs/agents/new-machine.md`, section 5).
   3. For each unmerged branch, read its progress file and `.findings.md`, and run `git log --oneline <base>..<branch>`
      with the base the progress file records (`main` once the base has merged).
   4. Continue at the step the Log names. A workflow run can be resumed (by run ID) only from the session that started
-     it. Otherwise that step is run again, with the findings already recorded passed in as known so they are not reviewed twice.
+     it. **In any session that did not start the run, after a machine move included, a run ID is history only:** run the
+     Log's step again, with the findings already recorded passed in as known so they are not reviewed twice.
 - Implementers commit work in progress before long test runs.
 
 ### 2.6 Parallel work and merge order
@@ -270,8 +295,15 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
   | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
   |---|---|---|---|---|---|
 
-  The parent records each owner event in the agent memory note at once. It also adds it to the log in the next
-  commit on an open branch (usually the next brief or the fix branch), so it reaches `main` with the next merge.
+  The parent commits each owner event at once: a Log line in the progress file of the open branch it concerns (a
+  docs-only commit, allowed at any time, so a usage limit cannot lose it) and, for a checkpoint event, the checkpoint log in
+  the same commit. It reaches `main` with that branch's merge. If no branch is open, or a workflow is writing that
+  branch's worktree at the moment, commit the event on a new `docs/owner-events-<yyyy-mm-dd>` branch from `main` instead,
+  and write it **only in `docs/progress/checkpoints.md`** (its CP row, or the "Before CP-N" heading below the table), never
+  in a branch's progress file: that file may not exist on `main` yet, and its Log belongs to the branch. Merge that branch
+  `--no-ff` before the next Finalize; once the workflow has stopped, add a Log line on the branch that points to the entry.
+  `docs/progress/state.md` takes the event at the next Finalize (only a Finalize commit or a `chore/*` or `docs/*` branch
+  edits that file). A memory note, if the session keeps one, is only a cache.
   Owner events outside a checkpoint (the drain, the SRI pin, the hand-off answers) go under a "Before CP-N" heading
   below the table.
 
@@ -398,7 +430,10 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 1. **`hw.tasks` stays the single item store:** a JSON array whose order is the manual order, with active and completed
    items mixed. v2 only **adds** fields; it never renames or removes them.
 2. **`hw.tasksSeal`** (**frozen**) is a short fingerprint of the exact `hw.tasks` string: length and FNV-1a hash, as
-   `"<length>:<8 hex>"`. It is written by every writer from 1.1 on (§4.4). **`hw.tasksSealBroken`** (**frozen**, a
+   `"<length>:<8 hex>"`. The length is the JavaScript string length of the stored string; the hash is 32-bit FNV-1a
+   over its UTF-16 code units (start at `0x811c9dc5`; for each `charCodeAt(i)`, XOR it in, then multiply by
+   `0x01000193` modulo 2^32), as 8 lowercase hex digits. The vectors in `tests/fixtures/seal-vectors.json` (**frozen**,
+   from v1.1.2) are read by classic's seal test and by v2's (v1.2.1). It is written by every writer from 1.1 on (§4.4). **`hw.tasksSealBroken`** (**frozen**, a
    timestamp in ms) tells v2 that classic found a broken seal on load (§4.4).
 3. **IndexedDB stays `masterProcrastinator` version 1 with the single `files` store.** Raising the version would make
    classic's `open(…, 1)` fail with `VersionError`. v2 opens it only with the literal `1`, enforced by a grep test.
@@ -462,6 +497,11 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   `hw.mp_custom_themes_v1`, `mp.settings`, `mp.tiles`, `mp.pendingDeletes` and `mp.protectedFiles`.
   - A mutation re-reads the key, applies its change as a patch (by id or by field), and writes it back. Once the seal
     matches (below), the read, patch and write happen in one synchronous step.
+  - **After a browser dialog the read waits.** A commit that follows a dialog (`confirm`, `alert`, `prompt`) reads
+    storage only 250 ms after the dialog closed, and waits in the queue until then. Chromium and WebKit give the page
+    another tab's write that landed while the dialog was open only later: Chromium in the next task, WebKit up to tens
+    of milliseconds later. An earlier read would match its stale seal (found in v1.1.2; for reads inside the
+    `mp.tasks` lock see §7 v1.2.3).
   - **On a seal mismatch the mutation waits.** It is queued in order, and later mutations queue behind it (classic
     shows a brief busy state; v2 keeps holding the `mp.tasks` lock). After the asynchronous 250 ms re-read decides,
     each queued patch applies to the list read then. Busy-waiting is forbidden: another tab's writes arrive as
@@ -513,20 +553,26 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       above). v2 runs the puts outside the `mp.tasks` lock and takes the lock only for each item's compare-and-swap
       patch, so a slow disk never holds up other tabs or the rest of the list.
     - No writer removes inline data that hasn't been moved: `iconDataURL` goes only once `iconId` is set, and an
-      attachment with a `dataURL` but no `id` is kept exactly as it is. Export passes such data through unchanged.
+      attachment with a `dataURL` but no `id` is kept exactly as it is. Export passes such data through unchanged. The
+      only exceptions are a delete after its own confirmation and classic's replacing import, after its own question
+      (both below; v1.1.3, D27).
     - **The items that still hold unmoved inline data are read-only** (no edit, completion, duplication or move) until
       a move succeeds: while v2's move is still running, and for the rest of the load once it has failed for them. The
       rest of the list stays writable, since no writer can strip that data. Whole-list actions (Clear completed, bulk
-      actions) skip those items and say how many they skipped. A notice names the cause, storage full or file storage
-      unavailable, and offers Export; in v2 it also offers "Manage backups" and the storage readout (S1), since backups
-      share the quota. The move is retried on the next load.
+      actions) skip those items and say how many they skipped. Classic's replacing import doesn't skip them: it asks
+      its own question first (v1.1.3, D27). A notice names the cause, storage full or file storage unavailable, and
+      offers Export; in v2 it also offers "Manage backups" and the storage readout (S1), since backups share the quota.
+      The move is retried on the next load.
     - **Deleting such an item is allowed, after its own confirmation.** It says that the item's files were never moved
       into storage and will be lost with it, and offers Export first. That is the user's decision, not the silent loss
       this rule prevents, and it keeps an item that can never move (a quota that never recovers, a browser without
-      IndexedDB) from being stuck for good. v2 can undo it within the session.
+      IndexedDB) from being stuck for good. v2 can undo it within the session. The other exception is classic's
+      replacing import, after its own question (v1.1.3, D27): classic keeps no backups, so it asks instead of skipping
+      the items.
     - Import and restore move inline data the same way, and write in a fixed order: every file put (tasks' and
       tiles'), then `hw.tasks`, **the commit**, then v2's other groups (themes, `mp.tiles`, `mp.settings`).
-      - If they fail before the commit, at a put or at the `hw.tasks` write itself (a full `localStorage`), they
+      - If they fail before the commit, at a put or at the `hw.tasks` write itself (a full `localStorage`), or end
+        there without committing (the commit was refused, or the user cancelled at the import's question), they
         change nothing, in storage or on screen: the records written during that attempt are deleted at once (§4.8),
         and the `preimport` or `prerestore` backup stays.
       - A failure after the commit isn't rolled back (§4.11). The tab re-reads storage and reports what was saved
@@ -550,10 +596,13 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     storage event, and inside every read-modify-write before its patch applies.
     - A mismatch is read again after 250 ms, because another tab's two writes may not both have landed, and only then
       declared. This holds on load too.
-    - A missing seal is simply written.
+    - A missing seal is written on load when `hw.tasks` is present, readable and not `''`. An absent or `''`
+      `hw.tasks` writes nothing at load; a seal left over without `hw.tasks` is ignored (the list is empty, nothing to
+      check), and the first mutation writes both.
     - A confirmed mismatch means code older than 1.1 (a classic 1.0 tab still open) or a hand edit wrote the list.
   - **Order on a confirmed mismatch:**
-    1. the tab keeps the list it held in memory, not yet replaced, as the previous state;
+    1. the tab keeps, as the previous state, the last list it adopted under a matching seal. That is what it shows,
+       unless it deferred an adoption for a dialog with unsaved input or a drag; then it shows that list first;
     2. it responds (below);
     3. only then does it adopt the stored list. A mutation that was waiting runs after that, on the adopted list.
   - **v2's response:** it keeps a `foreign` backup of the previous state (§4.9), reseals, and shows "An older tab
@@ -563,12 +612,26 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   - **Classic 1.1's response:**
     - Live: it asks "Another tab running an older version just replaced your tasks. Put back the tasks shown here?",
       offering the list it held before the change.
+      - The question is a dialog of the page (`#putBackDialog`: "Put back" or "Keep the other tab's list"; `Esc`
+        doesn't answer it), never `confirm()`, which a browser may answer by itself in a background tab. While it is
+        open nothing is written, and mutations wait in the queue.
+      - The answer acts on a fresh read. A list that another 1.1 tab wrote after answering is adopted with nothing
+        written: a readable list whose string differs from the one asked about, whose seal matches, and which this
+        tab didn't see resealed by a load (a matching seal that came with a change of `hw.tasksSealBroken`). Such a
+        write also closes an open question without an answer, so one tab's answer is never overridden by another's.
+      - Until this tab answers, the old tab's list resealed (by a load, or by another tab's Keep) or a new write from
+        the old tab still asks, about the string stored then.
+      - That check depends on when the tab looks at storage (B29, §10, fixed in v1.1.4): a tab that looks only after
+        a third tab's load and another 1.1 tab's answer and edit takes that edit for a resealed list, and a question
+        asked again forgets the strings it knew as the old tab's.
     - On load: it writes `hw.tasksSealBroken` with the current time, reseals, and says to close the site's other tabs.
       The next v2 load checks the marker before anything else and turns its `shadow` backup into a `foreign` one.
       That shadow can be weeks old (a user who stays in `/v1/`), so v2 never offers a one-click Restore here. It
       counts the items changed or added since the shadow was taken (by `updatedAt`) and shows a non-blocking notice:
       "Your tasks were changed by an older tab on <marker date>. A copy from <shadow date> is in Settings › Data."
-      Then it clears the marker. With no `shadow`, it only clears the marker.
+      Then it clears the marker, but only once the marker is more than 24 h old, so the processors' hold (§4.8) holds
+      in both apps; until then it handles the same marker only once (v1.2.2 decides where it keeps the time it
+      handled). With no `shadow`, it only clears the marker, by the same rule.
   - **Prevention:**
     - **Tabs:** at least 14 days pass between the CP-1 deploy and the switch-over. CP-1 asks the owner to reload or
       close every open tab of the site, and the 1.1 notes ask every user to do the same.
@@ -634,8 +697,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 
 v2 stores a dismissed event as `completed: true`, so classic shows it under Completed. An event that is over but not
 dismissed shows in classic as an overdue task. A classic edit that clears an event's date leaves an undated event (§4.2).
-Classic 1.1's "Clear completed" removes completed tasks only and keeps every item with `kind: 'event'` (**frozen**
-behaviour, v1.1.3), so clearing tasks in classic never deletes events.
+Classic 1.1's "Clear completed" removes only completed items whose `kind` is absent or `'task'`, and keeps every item
+with `kind: 'event'` and any kind a later version adds (**frozen** behaviour, v1.1.3), so clearing tasks in classic
+never deletes events.
 
 ### 4.7 Themes
 
@@ -678,18 +742,31 @@ behaviour, v1.1.3), so clearing tasks in classic never deletes events.
   (through their `fileIds`). A rolled-back build recomputes `mp.protectedFiles` from the holders it knows, so a holder
   added later would lose its protection. A new holder therefore needs a §9 decision and must be visible to the rollback
   floor's `refs.js`.
-- **Deferred deletion.** Nothing is deleted at the moment of an action. There are three exceptions, all records that
+- **Deferred deletion.** Nothing is deleted at the moment of an action. There are four exceptions, all records that
   nothing ever referenced (§4.4): those written for an item whose inline-data move failed or lost its compare-and-swap;
-  those written by an import or restore attempt that failed before it wrote `hw.tasks`; and, after a failure past that
-  commit, the records the action wrote that nothing it wrote references.
+  those written for a save that then didn't commit (a failed or expired put, a refused commit, a commit that classic's
+  inline gate declines or that a failed Put back write drops, a cancelled save-as-new; `sync-save-as-new` pins it;
+  a save whose own `hw.tasks` write fails is not among them: its change stays on screen (§4.11), so classic from
+  v1.1.3 queues its new records like any release); those written by an import or restore
+  attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question); and,
+  after a failure past that commit, the records the action wrote that nothing it wrote references.
   - An action that stops using a file appends `{id, notBefore: now + 24 h}` to `mp.pendingDeletes` (**frozen** format).
   - Any tab of either app (classic from v1.1.3) processes due entries on load and every 20 minutes.
   - For each due entry it re-reads `hw.tasks` and `mp.protectedFiles` (v2 also checks the tiles, the default icon and
     every backup's `fileIds`), deletes the record only if nothing references it, and drops the entry either way.
+  - **A due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in
+    the future**, wherever it sits in the queue (the due entry is dropped all the same). That entry decides, so a file
+    is deleted no sooner than 24 h after its last release (**frozen**, both apps: classic from v1.1.3, v2 from v1.2.2;
+    D27).
   - It deletes only ids matching `^f_[a-z0-9]+$` and drops any other entry (**frozen**, both apps). A stray reference
     to a backup record, e.g. an imported `iconId: "b_pre2_…"`, can therefore never delete the backup.
   - If any holder can't be parsed or read, it deletes nothing. A backup counts as readable when its record's `fileIds`
     is valid, whatever its blob holds, so a `preimport` taken while `hw.tasks` was unreadable never stops deletion.
+  - **It deletes nothing while `hw.tasksSealBroken` holds a finite number within 24 h of now**, either way; it checks
+    before the first delete and before each entry, and a value that isn't a finite number is ignored (**frozen**,
+    both apps: classic from v1.1.3, v2 from v1.2.2; D27). Only a classic 1.0 tab's write leads to the marker, and
+    within that window a 1.1 tab may still put back a list that references a file the 1.0 list dropped. So v2's
+    load, which clears the marker (§4.4), leaves it in place until it is 24 h old: the hold holds in both apps.
 - **Roll-off and deletion.** When a backup rolls off its retention or the user deletes it, the ids that only it held
   are queued in `mp.pendingDeletes`.
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
@@ -821,8 +898,8 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | Key, record or behaviour | Format | Read by | Written by |
 |---|---|---|---|
 | `hw.tasks` | item array (§4.2), read-modify-write | both | both |
-| `hw.tasksSeal` | `"<length>:<8 hex FNV-1a>"`, written before `hw.tasks` | both | both |
-| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | v2 | classic sets, v2 clears |
+| `hw.tasksSeal` | `"<length>:<8 hex>"`: 32-bit FNV-1a over the UTF-16 code units of the exact `hw.tasks` string (§4.1; vectors in `tests/fixtures/seal-vectors.json`), written before `hw.tasks` | both | both |
+| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets, v2 clears once it is 24 h old (§4.4) |
 | `attachments[]` | `{id,name,type}`; a legacy attachment with a `dataURL` and no `id` is kept as it is until moved | both | both |
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
 | `mp.pendingDeletes` | `[{id, notBefore}]`, read-modify-write | both | both |
@@ -832,13 +909,13 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | `hw.particlesMax` | integer string | classic (v2 once, to seed) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
-| Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped (§4.8) | both | both |
+| Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped; a due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future (§4.8) | both | both |
 | File references on import | a bare id (no dataURL) is kept only if it is an `f_` id whose record exists; otherwise it is dropped. The export markers `iconOmitted` and `attachments[].omitted` are dropped and never stored | both | both |
 | File holders | `hw.tasks`, the icon tiles, the default icon, the `b_` records through their `fileIds` (§4.8, §4.9); a new holder needs a §9 decision | both | — |
-| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation; an import or restore that fails before writing `hw.tasks` deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
+| Inline files | the move runs on every load, atomically per item, with a compare-and-swap patch per entry and a deadline per put (an expired put is aborted and its pre-chosen id deleted); a failed move leaves the item's inline data unchanged and deletes the records it wrote; no writer removes inline data that wasn't moved; those items are read-only until moved, except a delete after its own confirmation and classic's replacing import, after its own question (v1.1.3, D27); an import or restore attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question) deletes the records it wrote, and after a later failure only those that nothing it wrote references (§4.4) | both | both |
 | Unreadable shared keys | `hw.tasks` and the themes key, if they don't parse to their type, are never overwritten by a patch, and the mutation is refused; a malformed `mp.pendingDeletes` is replaced by a fresh array (§4.4) | both | both |
-| "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*` | — | both |
-| Classic "Clear completed" | removes completed tasks only; items with `kind: 'event'` stay (§4.6) | — | classic |
+| "Export raw data" | only the raw strings of the keys that failed to parse, labelled by key; never any other key, never `mp.reminders*`. The file is 2-space JSON with the keys in the order `rawExport` (`1`), `exportedAt` (an ISO time), `keys` (key name to raw string), named `master-procrastinator-raw-<YYYY-MM-DD>.json` with the UTC date of `exportedAt` | — | both |
+| Classic "Clear completed" | removes only completed items whose `kind` is absent or `'task'`; items with `kind: 'event'`, and any kind added later, stay (§4.6) | — | classic |
 
 A unit test pins these formats, and the characterization suite pins classic's behaviours. Changing one needs a §9
 decision and a classic compatibility patch.
@@ -855,6 +932,8 @@ decision and a classic compatibility patch.
 
   Both importers then drop the reference cleanly, and neither stores the markers themselves (§4.12): today classic's
   import keeps unknown item fields, so classic 1.1 deletes them explicitly (v1.1.3). v2's export computes them fresh.
+  Classic 1.1 writes the same markers, but only while file storage is down and after the user agrees to export
+  without the stored files (v1.1.3, the owner's Q1, D27).
 - **The export's `version` never changes how item fields are read.** A version-1 file from classic 1.1 can carry every
   v2 item field (`kind`, `dueTime`, `updatedAt`, …), and import reads them exactly as in a v2 file.
 - Classic can import a v2 export, because it reads only `data.tasks` and ignores unknown keys.
@@ -1067,8 +1146,24 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
   - Linux-only behaviour is checked in the container by `tools/check-container.mjs` (v1.1.6).
 - **Ports:** each run uses `MP_PORT` or a free port, with `reuseExistingServer: false`. A global setup checks that the
   server it reached serves this worktree.
-- **Load:** Playwright uses at most half the CPU cores per run, and the parent runs at most 2 e2e suites at once
-  across worktrees. The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
+- **Load:** the e2e worker count is sized per machine (`MP_WORKERS`, from v1.1.5). The owner asked for it on 2026-12-08:
+  "please leave the number of workers configurable, and write down that a new chat should test available resources
+  and size workers accordingly." **Workers are sized per machine.** A new chat on a new machine first tests the available
+  resources (`npm run doctor` (from v1.1.6), or until it exists: logical CPUs, free and total RAM, free disk), sets
+  `MP_WORKERS`, runs one full `npm test`, and records the profile and the counts in `docs/progress/state.md`.
+  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1. "Free RAM" means available
+    memory: in Linux the `available` column of `free -m` divided by 1024 (not the `free` column, which leaves out the page
+    cache), in Windows `FreePhysicalMemory`.
+  - Above 8 is unproven: raise it only after two clean full runs with at least 2 GB free at the lowest point and no
+    load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts).
+  - Never copy another machine's number: this repo was developed on 16 CPUs and 31.5 GB at 8 workers, about 1.2 GB per
+    worker, which took free RAM from 10.6 GB to under 1 GB.
+  - Never pass `--workers`. Set the variable per command (`MP_WORKERS=4 npm test`; PowerShell: `$env:MP_WORKERS=4; npm test`).
+  - Concurrent suites share the budget: the parent runs at most 2 full e2e suites at once across worktrees, the sum of
+    their `MP_WORKERS` stays within it, and one worktree never runs two full suites at once. Raising the cap of 2 on a bigger
+    machine is the parent's reviewed change, recorded in `docs/progress/state.md`, not a default.
+
+  The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
 - **Entry URLs** come from `tests/helpers/urls.js`: `CLASSIC_URL` (`'/'`) from v1.1.0; `V1_URL` (`'/v1/'`) and
   `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0; `PREVIEW_URL` and `REAL_URL` from v1.3.1. The
   switch-over changes `CLASSIC_URL` to `'/v1/'`, `REAL_URL` to `'/'` and `CHARACTERIZATION_URLS` to `[V1_URL]`, so
@@ -1210,7 +1305,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - The dev server sends the classic CSP (§3). From here the guard fails on CSP violations and on any request to
     another origin. The firefox and webkit smoke projects start here.
   - E2E: no-WebGL loads without errors; with every external request blocked, the app loads fully, fonts included.
-- [ ] **v1.1.2 — Classic multi-tab and data safety** ★
+- [x] **v1.1.2 — Classic multi-tab and data safety** ★
   - **B19:** classic follows §4.4.
     - Read-modify-write for `hw.tasks`.
     - No saves on render (today `render()` saves), focus, visibility or unload.
@@ -1264,43 +1359,54 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       user edits; after the timeout a title edit saves; the B23 test turns green;
     - the corrupt fixture, and a malformed themes key that a theme save leaves untouched;
     - with `mp.reminders.device` seeded and `hw.tasks` corrupt, the raw export contains neither the token nor the topic.
-- [ ] **v1.1.3 — Classic files and untrusted content** ★ (after v1.1.2; both halves are about files and imports)
+- [x] **v1.1.3 — Classic files and untrusted content** ★ (after v1.1.2; both halves are about files and imports)
   - **B8:** deferred deletion (§4.8).
     - Today classic deletes files at once when a task is deleted or an attachment is removed (`js/app.js`), checking
       only its own in-memory list, which may be stale. Other actions never free their files at all (Clear completed,
       import, replacing an icon).
-    - From 1.1, every action that stops using a file queues it in `mp.pendingDeletes` (read-modify-write), and nothing
-      deletes immediately. Those actions are deleting a task, removing an attachment, replacing an icon, Clear completed
-      and import (overwrite).
+    - From 1.1, every action that stops using a file queues it in `mp.pendingDeletes` (read-modify-write), and none of
+      them deletes a file at once (§4.8's immediate deletes are only records that nothing ever referenced). Those actions
+      are deleting a task, removing an attachment, replacing an icon, Clear completed and import (overwrite).
     - A malformed `mp.pendingDeletes` is replaced by an array holding only the new entries, and never blocks an action
       (§4.4).
     - Classic processes due entries on load and in its 20-minute task, checking `hw.tasks` and `mp.protectedFiles`.
-      It deletes only `f_` ids and drops any other entry (§4.8).
+      It deletes only `f_` ids and drops any other entry (§4.8). A due entry deletes nothing while the queue holds
+      another entry for the same id that isn't due yet (§4.8, D27).
     - Import keeps a bare file reference (no dataURL) only if it is an `f_` id whose record exists, and deletes the
       export markers `iconOmitted` and `attachments[].omitted` before storing (§4.12).
-    - "Clear completed" removes completed tasks only and keeps events (§4.6).
+    - "Clear completed" removes only completed items whose `kind` is absent or `'task'`, so events and any kind added
+      later stay (§4.6, D27).
     - No automatic cleanup of old orphans (D4).
   - **B24 (new): inline files are never lost (§4.4, frozen).** Today the move drops an attachment whose put fails,
-    `saveLocal()` deletes `iconDataURL` and rebuilds attachments on every save, and the export skips an attachment
-    without an `id`. It builds on v1.1.2's load order (B23).
+    and the export skips an attachment without an `id` (until v1.1.2, `saveLocal()` also deleted `iconDataURL` and
+    rebuilt attachments on every save). It builds on v1.1.2's load order (B23).
     - The move runs on every load where inline data remains, atomically per item, with a compare-and-swap patch per
       entry and a deadline of about 5 s per put (the first expiry ends the move for that load). A failed put leaves the
       item's inline fields as they were, and the records written for that item are deleted at once. Ids are chosen
       before the put (passed into `putFileBlob`), so an expired put is aborted and its id deleted too (§4.4).
-    - The serializer removes `iconDataURL` only once `iconId` is set, and keeps an attachment that has a `dataURL` but
-      no `id` exactly as it is. The export passes such data through. v1.1.0's pin of the old `iconDataURL` deletion
-      (it cites B24) is replaced in the same commit.
+    - v1.1.2 removed the whole-list serializer: a write patches only what a mutation changes, and its item normalizer
+      never touches `iconDataURL`, so an unmoved inline icon already survives every save (B24's icon test became a
+      plain test in v1.1.2, and v1.1.0's pin of the old deletion changed there). The normalizer already keeps an
+      attachment that has a `dataURL` but no `id` exactly as it is; any further B24 rule goes there, not into a new
+      whole-list pass. The export passes such data through.
     - The items still holding unmoved inline data are read-only for that load, and Clear completed skips them and says
       how many it skipped; the rest of the list stays writable. The notice names the cause (storage full, or file
       storage unavailable) and offers Export. Deleting such an item asks its own confirmation: "This task still holds
       files that couldn't be moved into storage. Deleting it deletes them too, for good. Export first to keep a copy.
       Delete anyway?"
-    - An import that fails, at a put or at the final `hw.tasks` write, deletes the records it wrote during that attempt
-      and shows the stored list again (today the records stay as orphans).
+    - An import that fails, at a put or at the final `hw.tasks` write, or that ends at a refused commit or at Cancel on
+      its question, deletes the records it wrote during that attempt and shows the stored list again (today the
+      records stay as orphans).
+    - Export while file storage is down asks, then writes the stored files' references as v2's omitted markers
+      (§4.13), and an import of such a file over a list that references files asks first (the owner, 2026-12-07). An
+      import over items that hold unmoved inline data asks first (the owner, 2026-12-08; §4.4, D27).
   - **B6, B2:** links and escaping.
     - Descriptions are escaped before the mini-Markdown runs.
     - `[text](url)` and bare URLs become links only after `new URL()` accepts them with `http:` or `https:`.
     - Attributes are escaped, quotes included. Links get `rel="noopener noreferrer"`.
+    - A bare URL ends before trailing punctuation: `.` `,` `;` `:` `!` `?` `'` `"` `*`, and a `)` while the URL holds
+      more `)` than `(`, trimmed one at a time from the end. The trimmed characters stay as text after the link (the
+      owner, 2026-12-07).
   - **B21:** files from imports can no longer run script on the site.
     - Attachments open in a new tab only for a safe list of types (PNG, JPEG, GIF, WebP, AVIF, plain text, and PDF if
       the check below passes), through an object URL of that type.
@@ -1310,6 +1416,10 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       `image/png` over HTML bytes shows the generic file icon). No `<img>` ever gets a `blob:` URL of bytes that aren't
       an image of a safe type, so v1.1.1's `files-fixtures` "hostile input" allowance (`HTML_BLOB_IMAGE`, B21) is
       deleted (found in v1.1.1: under the CSP such an image logs a `connect-src` violation).
+    - **B30 (new, found in v1.1.2's Finalize):** a list read that resolves after the next render draws nothing and
+      makes no object URL.
+    - A file record without a Blob is a dangling reference, on the card, in the dialog and in Export (found in v1.1.2's
+      Finalize).
   - **PDF check.** The parent checks in headed Chromium whether a PDF opened this way renders under the CSP
     (`object-src 'none'` is inherited). If it doesn't, PDFs download instead; the CSP is not loosened.
   - Error messages in the About and notes dialogs are shown as text.
@@ -1330,7 +1440,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       - Clear completed keeps events;
       - two loads move the same legacy item while one tab adds an attachment to it: nothing is lost, and the losing
         tab leaves no record behind.
-    - B24 (its `test.fail` turns green):
+    - B24 (its two remaining `test.fail()`s turn green; v1.1.2 made the inline-icon one a plain test):
       - the legacy inline fixture with the open failing, and with it never settling: the inline items refuse edits and
         stay byte-identical, another task's completion saves, and Export contains every inline icon and attachment;
       - three legacy items with one inline attachment each, and a quota fake that fails the second put: the first and
@@ -1354,6 +1464,17 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     purple), nearly unreadable on the dark presets; `--link` reaches only the attachment pill and the checkbox tick.
     E2E: in Midnight and Soft Light, a description link's computed colour equals the theme's `--link`, before and
     after it is visited.
+  - **B29 (new, found in v1.1.2):** the Put back question (§4.4) tells another 1.1 tab's answer from the old tab's
+    resealed list by a rule that doesn't depend on when the tab looks at storage. Since v1.1.2 a tab that looks late
+    takes another tab's answer and edit for a resealed list, and a question asked again forgets the old tab's strings
+    (the cases are in `docs/progress/v1.1.2.findings.md`, "Fix loops").
+    - The brief chooses the rule: classify the `storage` events by their own key and `newValue`, in order, and carry
+      the old tab's known strings across a re-ask (the v1.1.2 Opus recheck's proposal), or keep an explicit record of
+      each answer.
+    - It also decides whether a third tab's load and edit may close another tab's question without asking. Since
+      v1.1.2 it does, and that tab adopts the edited list.
+    - E2E for each sequence, in Chromium, Firefox and WebKit. The question's focus test (focus on `#putBackTitle`;
+      Firefox needs `autofocus`) is tagged `@smoke`, and a test fails if `storeResync` stops calling `storeNoteReseal`.
   - **B4:** a missing `lastLoadedVersion` no longer throws; pre-2026 users see the 1.1 notes once. **B17:** version notes
     are fetched by relative path.
   - **B1:** the nested theme-editor form becomes a `<div>`, so the editor works, and Settings' bottom Close button closes
@@ -1613,6 +1734,51 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - `ABOUT.md` where behaviour changed, including the version choice.
   - Rollback target: the Oracle host (switch the route back).
   - Checkpoint CP-1 (§8).
+  - **Environment and handover** (added with `chore/handover`, 2026-12-08, so that development can continue from a fresh
+    clone on the owner's new machine; the setup is `docs/agents/new-machine.md`):
+    - **`tools/doctor.mjs`**, run as `npm run doctor` (the script goes into `package.json` after v1.1.5 has merged). Read-only,
+      no network, no writes, no dependencies. It prints:
+      - the OS, its release and the shell; Node (it fails below 24);
+      - git: the version, the HEAD branch, whether `user.name` is set, `git rev-parse --is-shallow-repository` (it fails if
+        true, and prints `git fetch --unshallow --tags`), whether the pinned `live1.0` commit
+        (`8a5ced6cd1fb22e17640323fd145ccae3582c13b`) and the tag `v1.0` exist, and `v1.1` after CP-1;
+      - whether `node_modules/@playwright/test` is 1.64.1, and whether the chromium, headless-shell, firefox and webkit
+        executables exist (the paths come from the `playwright-core` registry);
+      - the logical CPUs, the total and free RAM, the free disk on the repo's drive, the repo path's length (a warning above
+        60) and a warning for a OneDrive or Dropbox path;
+      - the suggested `MP_WORKERS` from the formula of §6 Load.
+
+      It exits 1 on a missing prerequisite, with the command that fixes it. An optional `--watch -- <cmd>` runs the command
+      and samples the free memory every 5 s, then prints the minimum free RAM, the wall time and the number of load-class
+      failure strings in the output (this replaces a separate load-sampling tool). Unit tests cover its pure parts (the
+      formula, the argument parsing, the version comparison); `tests/unit/tools-syntax.test.js` runs `node --check` on every
+      `tools/*.mjs`. `docs/agents/new-machine.md` names it, and loses its "(from v1.1.6)" markers.
+    - **Portability fixes and tests** (each small; none blocks the move):
+      - `tests/server/static.test.js` compares `path.resolve(decodeURIComponent(<X-MP-Root>))` with the repo root without
+        canonicalizing: use `realpathSync.native` on both sides, lower-cased on win32, as `tests/global-setup.js` does;
+      - `tests/unit/line-endings.test.js`: `git ls-files --eol` shows no `i/crlf` or `i/mixed`, and `.gitattributes` keeps
+        `* text=auto eol=lf` and `vendor/** -text`;
+      - `tests/unit/case-references.test.js`: every local `src` and `href` in `index.html` and every CSS `url()` matches the
+        case of a `git ls-files` path, so a mistake is caught before the Linux container does;
+      - `locale: 'en-US'` in the Playwright `use` block (no `timezoneId`: date tests compute in the browser's local time);
+      - `server/lib/gitref.mjs` logs one stderr line when git fails for a reason other than a missing ref (dubious ownership,
+        no git on `PATH`), so `/__dev/ref/` never 404s silently;
+      - the v1.1.6 and v1.3.1 briefs note that byte-for-byte tools hash text normalized to LF, or read it through git;
+      - `tools/look.mjs` gains a 320 px viewport (`--viewports`, default 1440, 1024 and 390), which this version's own look
+        check needs ("at 390 and 320 px" below).
+    - **README's Development section** is rewritten: `npm run serve` (and `PORT=8081 npm run serve` when 8080 is busy), the
+      test commands, and a link to `docs/agents/new-machine.md`. It replaces the line that says `py -m http.server`.
+    - **A review dimension, "fresh clone"** (a reviewer runs the drill of §8's CP-1 preamble on the branch: a `--no-local`
+      clone with `core.autocrlf=true`, `npm ci --offline`, `npm run doctor`, `npm test` with `MP_WORKERS` set, and the
+      machine-path grep): a hidden dependency, an untracked helper, a machine path, a document that assumes a memory note
+      or a scratchpad.
+    - **Acceptance items, "environment and handover":**
+      - `MP_WORKERS` (with its argument check and printout in `tests/run-e2e.mjs`), `engines` and `.nvmrc`, and `npm run doctor`
+        are present and tested;
+      - `docs/agents/new-machine.md` contains no "(from v1.1.x)" marker any more, and every command it gives works as written
+        on the branch (the reviewer runs them);
+      - `docs/progress/state.md`, `docs/agents/` and `docs/decisions.md`'s "Standing instructions" and "Open owner items"
+        are current, and no tracked file contains a machine path, an email address or the owner's personal details.
 
 ### v1.2 — v2 core modules (no UI change)
 
@@ -1632,6 +1798,8 @@ chain. Merged after CP-1 sign-off, in order.
   - `core/markdown.js`:
     - a token tree (text, link, bold, italic, code, line break), never HTML;
     - links only `http(s)`, through `new URL()`;
+    - a bare URL ends before trailing punctuation, by classic 1.1's rule (v1.1.3, the owner, 2026-12-07), so both
+      apps link the same text alike;
     - **R3:** long links display as the hostname plus a shortened path, and the full URL stays for `href` and `title`;
     - a linear-time tokenizer: a 100 KB pathological input finishes in under 200 ms.
   - Tests: DST transitions, and v1.1.3's XSS corpus, extended.
@@ -1666,7 +1834,8 @@ chain. Merged after CP-1 sign-off, in order.
     listing, never parses a backup blob, shrinks it only on a complete view, and writes it before any reference is
     removed (§4.8).
   - Deferred deletion (§4.8): queue, process, roll-off and backup deletion, all under the `mp.tasks` lock. It never
-    deletes when any holder can't be read, and deletes only `f_` ids.
+    deletes when any holder can't be read, and deletes only `f_` ids. A due entry deletes nothing while the queue
+    holds another entry for the same id whose `notBefore` is still in the future, as classic does from v1.1.3 (D27).
   - **Deadlines inside the lock (§4.4):** every IndexedDB operation started under `mp.tasks` is aborted after about
     10 s; the step counts as failed and the lock is released.
   - `core/backups.js`: create, list, delete, and retention per kind (§4.9), including `prerelease` (the newest 3 plus
@@ -1733,6 +1902,9 @@ chain. Merged after CP-1 sign-off, in order.
       takes a `prerestore` backup first; Restore and Replace import work while `hw.tasks` is corrupt;
     - a malformed `mp.pendingDeletes` plus a task delete gives a valid queue and a completed delete;
     - with `mp.reminders.device` seeded and `hw.tasks` corrupt, the raw export contains neither the token nor the topic.
+  - **Stale reads inside the lock.** v1.2.3 checks, in Chromium, Firefox and WebKit, that a `localStorage` read inside
+    the `mp.tasks` lock sees the previous holder's writes. If a read can be stale there (v1.1.2 found that one right
+    after a browser dialog is, §4.4), the store adds a check that doesn't depend on timing.
 - [ ] **v1.2.4 — Migration and undo** ★
   - `core/migrate.js`, the first-load steps, in order:
     1. the automatic backups (§4.9): `pre2` first if none exists, which also counts as this build's `prerelease`;
@@ -2757,6 +2929,22 @@ log):
 
 **CP-1 (after v1.1.6): homelab hosting and classic 1.1.** Only once the drain has been in effect for at least 7 days
 (the checkpoint log has the date). While waiting, v1.2.x may be built.
+
+**Before the CP-1 message, the parent does two things by hand, and records both in the checkpoint log.**
+- **The fresh-clone drill**, with a clone that holds only what was committed, as the new machine's session will see it:
+  1. `git -c core.autocrlf=true clone --no-local <the main checkout> <a scratch folder>/fc`, then in it `npm ci --offline`,
+     `npm run doctor` (from v1.1.6), and `npm test` with `MP_WORKERS` set (one shell is enough for the drill).
+  2. Read only `CLAUDE.md`, `docs/decisions.md`, `docs/progress/state.md` and `docs/agents/new-machine.md`, as a new session
+     would, and list anything missing or wrong (a hidden dependency, an untracked helper, a doc that assumes a memory note).
+  3. `git grep -n -i -E "C:[\\/]Users|App[D]ata"` in the clone: every hit is judged and named in the record (history lines are
+     allowed; a path in a new file is not).
+  4. Record the result and `git ls-files | wc -l` in `docs/progress/checkpoints.md`, then delete the clone.
+- **The stale CRLF files of the main checkout.** Some working-tree files were checked out before `.gitattributes` existed
+  (`git ls-files --eol | grep w/crlf`; 31 at 5f7d165). The index is clean, so a clone is unaffected, but the byte-level checks of
+  CP-1 would compare CRLF files here. With `git status --porcelain` empty and no server running from the checkout, delete
+  those files and run `git checkout -- <files>`, then confirm the same grep prints nothing. Do the same in each worktree
+  when it is idle.
+
 1. Export a backup from the live site.
 2. Deploy on the homelab with `deploy/README.md`, creating the data folder as it says. On the homelab host, run the
    README's two pre-check commands: `check-host --origin` against `http://172.18.0.1:8385`, and check-container.
@@ -2775,6 +2963,30 @@ log):
    fits the screen with no sideways scroll, the title types and glitches in full, and a tap on New Task, 🌗 and
    Settings works, as does closing a dialog.
 10. Use the site normally for a few days, then retire the Oracle host.
+11. **Hand-off to the new machine** (the parent does it, the owner pushes; the same steps, with the setup that follows, are in
+    `docs/agents/new-machine.md`, "Before the move"). It comes last, because the move is to happen right after CP-1 is signed
+    off and the tag `v1.1` is set (the Oracle host's retirement, step 10, is a pending item for the new session, not a reason
+    to wait).
+    The move of 2026-12-11 came earlier, at v1.1.3's merge, by the owner's leave (`docs/decisions.md`, "Moving development
+    to another machine"): this item is done, and CP-1's other steps run on the new machine.
+    1. **A quiet point:** CP-1 is signed off and the annotated tag `v1.1` is on the signed-off merge commit; no workflow is
+       running; every worktree is clean (`git -C <worktree> status --porcelain` prints nothing); each progress file's Status
+       and last Log line are current; a paused run is closed with a Log line "paused for machine move, next: <step>";
+       the `refs/wip/*` backups stay in the old checkout and are not pushed (never deleted), or are turned into a branch if
+       still needed.
+    2. **The final `docs/progress/state.md`**, written on a `docs/machine-move` branch and merged `--no-ff`: the branch tips,
+       the old machine's last `npm test` counts and wall time at its worker count, the skipped tests by suite with the
+       reason for each (POSIX-only, by project, and so on), and what is still pending (the Oracle host's retirement, CP-1
+       follow-ups).
+    3. **The owner's push commands**, sent in a separate hand-off message once 11.2's merge is on `main` (the parent never
+       pushes; not in the CP-1 message, which goes out before the tag and the final `state.md` exist): `git push origin main`,
+       `git push origin v1.0 v1.1` (a tag that is already there is a no-op), then `git push origin <branch>` for every branch
+       that `git branch --no-merged main` lists (`v*`, `chore/*`, `docs/*`; a stack's root first; not `worktree-agent-*`).
+       Check with `git branch -vv` (no "ahead") and `git ls-remote --heads --tags origin`, which must list `main`, `v1.0`,
+       `v1.1` and each pushed branch at the same hash as `git rev-parse <ref>`. Pushing `main` does not deploy anything.
+       `refs/wip/*` and other local-only refs are not pushed.
+    4. **One writer:** no commits on the old machine after the push. The old checkout stays untouched as a fallback until
+       the new machine's baseline `npm test` passes.
 
 If Firefox and WebKit couldn't be installed: in Safari or Firefox, open Settings and the task dialog, close them with
 Enter, Esc and the buttons, and open an image attachment. (Not needed: both were installed on 2026-12-05.)
@@ -2843,6 +3055,8 @@ the rollback commit (the CP-2b commit), whose rollback v1.7.2 tested for real.
 
 On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, and approved D3, D4, D6 and D15
 (`docs/decisions.md`). D26 came afterwards, from the owner's addition to D2, and the owner confirmed it the same day.
+D27 came during v1.1.3's planning; its Q1 and Q3 parts are the owner's answers (`docs/decisions.md`, "Answers during
+the build").
 
 | # | Decision | Why |
 |---|---|---|
@@ -2858,7 +3072,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D10 | Fonts and libraries are vendored, pinned to what the live site loads today (three.js 0.149.0, marked 15.0.12, the fonts from Fontsource 5.3.0), in both script and module builds. | Offline/PWA, a CSP of `'self'`, and the same rendering as today. |
 | D11 | ES modules, no bundler, static imports only. | No build step (an owner constraint), real modules for structure and tests, and no mixed releases in one page. |
 | D12 | An event needs a date. An event whose date was cleared in classic shows as an undated event until it gets one. | A dateless event can't be placed on the calendar or dismissed meaningfully. |
-| D13 | B19 to B24 are new bugs found while planning, and B25 and B26 while building v1.1.0. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, and B26 makes classic hard to use on a phone. |
+| D13 | B19 to B24 are new bugs found while planning, B25 and B26 while building v1.1.0, B27 while planning v1.1.2, B28 in v1.1.1's look check, B29 in v1.1.2's fix loops and B30 in v1.1.2's Finalize. They are fixed in v1.1.2 to v1.1.4, although they weren't on the approved list. | The owner asked for new bugs to be brought up and planned. B19, B22, B23 and B24 can lose data, B21 can run foreign script, B25 breaks a button, B26 makes classic hard to use on a phone, B27 shows the wrong sort, B28 makes description links unreadable on dark themes, B29 can lose an edit while a classic 1.0 tab is still open, and B30 keeps object URLs for cards that are gone. |
 | D14 | Hosting moves first (CP-1), before any new-app code reaches users. | Headers, caching and the CSP must be under our control before ES modules and a service worker ship. |
 | D15 | The new app is tested on the real origin in a sandbox (a copy of the data in its own database) before the switch-over (CP-2a). | Only the real origin has the owner's real profile, and the sandbox can't harm it. |
 | D16 | The switch-over happens at parity. Until v1.6, themes are edited and imported in classic (`/v1/`), which shares them. | Users lose nothing at the switch, and the full editor stays one version. |
@@ -2872,6 +3086,7 @@ On 2026-12-05 the owner confirmed D2, D7, D14, D16, D17, D19, D21, D22 and D25, 
 | D24 | Reminder sending budgets: per device, per key, and global, with reserved budgets for chosen keys. | One misbehaving key or device can't use up the server's ntfy allowance or the owner's own reminders. |
 | D25 | Six checkpoints rather than "a couple": CP-1 (hosting moves), CP-2a (the preview on your real data), CP-2b (the public switch-over), CP-3a (the first service worker), CP-3b (the first reminder server), CP-4 (final). To have fewer: CP-2b can already follow CP-2a in one sitting when no fixes are needed, and CP-3a and CP-3b can become one deploy, at more risk per deploy. | Each is the first time something risky meets real users, real data or real hosting, and only the owner can test it there. |
 | D26 | A12 reuses the frozen `mp.classic` key. Both apps write it, only on an explicit choice, and absent means "move to the new app". Only the new app's boot script acts on it, from the switch-over on and never for a `?v2` load; classic never redirects. The choice is per browser and never travels in exports, imports or restores. From v1.8.2, classic at `/v1/` also reads `mp.reminders.enabled` (that field only: it never writes `mp.reminders` and never reads `mp.reminders.device`), so that field's name and boolean meaning are frozen too. (The planner's reading of the owner's addition to D2, which the owner confirmed on 2026-12-05.) | One choice per browser, shown by both apps. A redirect inside classic could loop or strand users when the root or `/v1/` changes (rollbacks, the Oracle fallback). This is the §9 decision that §4.12 requires for the new writer of `mp.classic` and the new reader of `mp.reminders.enabled`. |
+| D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2, and so does this: a processor deletes nothing while `hw.tasksSealBroken` is within 24 h of now, and v2 clears the marker only after that. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. After a classic 1.0 tab's write, a 1.1 tab's Put back may still restore a list that references a file the 1.0 list dropped. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
 
 ## 10. Traceability
 
@@ -2990,10 +3205,13 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B21 | **New:** an imported HTML or SVG file, opened from its pill or icon, runs script on the site | v1.1.3, v1.2.2, v1.3.7 |
 | B22 | **New:** in classic, dragging a task while the title filter is on deletes every task the filter hides, and a drop in a sorted view overwrites the manual order | v1.1.0 (`test.fail`), v1.1.2, v1.3.6 (§5) |
 | B23 | **New:** in classic, if IndexedDB fails or is slow to open, the task list stays empty in memory, and the next render, tab switch, unload or 20-minute tick saves the empty list over the stored tasks | v1.1.0 (`test.fail`), v1.1.2, v1.2.3 |
-| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
+| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.2 (the icon half), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
 | B25 | **New (v1.1.0):** in classic, every click on 🌗 throws a ReferenceError (`activeThemeId` is not declared), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
+| B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
 | B28 | **New (v1.1.1):** in classic, links in a task's description ignore the theme's `--link` colour: no rule colours them, so they show the browser's default blue (visited: purple), nearly unreadable on the dark presets | v1.1.4 |
+| B29 | **New (v1.1.2):** in classic 1.1, the Put back question's check that another 1.1 tab has answered (§4.4) depends on when the tab looks at storage. A tab that looks only after a third tab's load and another 1.1 tab's answer and edit (a busy or frozen tab, a bfcache restore, or storage events that Chromium and WebKit hand over in a batch after a browser dialog) takes that edit for the old tab's resealed list and asks again, and Put back then overwrites the edit. A question asked again also forgets the strings it knew as the old tab's: a 1.0 tab that writes X, then Y, then X again around a load closes the question without asking, and this tab's own new task is lost | v1.1.4 |
+| B30 | **New (v1.1.2):** in classic, a file read that resolves after the list was drawn again still makes an object URL for the card that is gone, and keeps it until the next draw; every load draws the list twice before its files are read, so it keeps at least twice the URLs it shows | v1.1.3 |
 
 ## 11. Out of scope
 

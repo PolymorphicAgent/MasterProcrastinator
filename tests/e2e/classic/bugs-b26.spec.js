@@ -15,7 +15,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic } from './ready.js';
 import { knownUser } from '../../helpers/classic-version.js';
 
 guard({
@@ -35,7 +35,7 @@ const TAP = { timeout: 2000 };
 test.fail('B26: at 390 px classic fits the screen, and real taps reach the header buttons and the dialogs\' close buttons', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'B26 is about the 390 px layout: only the mobile project has it');
   await seed(page, { local: { ...RETURNING_USER, 'hw.tasks': [] } });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#newItemBtn')).toBeAttached();
 
   // The title types out in 3 s and its width changes while it does: measure after the animation has finished.

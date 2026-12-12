@@ -1,0 +1,129 @@
+// v1.1.2, brief item 11: the other classic keys are written only when they change, each by its own handler and by nothing else:
+// `hw.sort` by the sort menu, `hw.particles` and `hw.autosaveAttachments` by their toggles (which no longer write hw.tasks),
+// `hw.particlesCount` by the amount field and Reset, the active theme as in item 7 (rest-themes.spec.js). A load writes none of
+// them, whatever they hold or lack: the widgets show the stored values before IndexedDB opens, so they never write a default.
+// B27 (the sort menu after a reload) is checked in tasks-order.spec.js and rest-drag.spec.js.
+//
+// A spy on Storage.prototype reports every write of every page through context.exposeBinding (the same spy as
+// store-no-writes.spec.js); the seed's own writes are dropped from the record.
+//
+// Project choice: desktop, tablet and mobile run everything. Not @forcedark / @nowebgl: nothing here depends on painting; the
+// particle toggle needs WebGL for the scene but its stored value does not (look-particles covers the scene).
+
+import { expect, test } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { CLASSIC_URL } from '../../helpers/urls.js';
+import { seedSealed, storedRaw, task, waitForLoaded } from './store-support.js';
+import { press } from './mobile-click.js';
+
+guard();
+
+/** Install the spy in the context; returns the list that fills with "op key" for every write of every page. */
+async function spy(context) {
+  const writes = [];
+  await context.exposeBinding('__settingsSpy', (_source, op, key) => { writes.push(`${op} ${key}`); });
+  await context.addInitScript(() => {
+    for (const name of ['setItem', 'removeItem', 'clear']) {
+      const original = Storage.prototype[name];
+      Storage.prototype[name] = function (...args) {
+        try { window.__settingsSpy(name, name === 'clear' ? '' : String(args[0])); } catch (e) { /* the page must not notice the spy */ }
+        return original.apply(this, args);
+      };
+    }
+  });
+  return writes;
+}
+
+const LIST = () => [task('t_sw1', 'Alpha'), task('t_sw2', 'Beta', { completed: true })];
+
+async function boot(page, context, local = {}) {
+  const writes = await spy(context);
+  await seedSealed(page, LIST(), { local });
+  writes.length = 0; // the seed's own writes
+  await page.goto(CLASSIC_URL);
+  await waitForLoaded(page);
+  await expect(page.locator('.todo-item')).toHaveCount(2);
+  return writes;
+}
+
+async function openSettings(page) {
+  await press(page, '#settingsBtn');
+  await expect(page.locator('#settingsModal')).toBeVisible();
+}
+
+const labelOf = (page, id) => page.locator('label.styled-checkbox', { has: page.locator(`#${id}`) });
+
+test('a load with every setting stored writes nothing, and the widgets show what is stored', async ({ page, context }) => {
+  const writes = await boot(page, context, { 'hw.sort': 'dueDesc', 'hw.particles': '0', 'hw.particlesCount': '250', 'hw.autosaveAttachments': '0' });
+  expect(writes).toEqual([]);
+  await expect(page.locator('#sortSelect')).toHaveValue('dueDesc');
+  await expect(page.locator('#particlesToggle')).not.toBeChecked();
+  await expect(page.locator('#autosaveAttachmentsToggle')).not.toBeChecked();
+  await expect(page.locator('#particleCount')).toHaveValue('250');
+});
+
+test('a load with no setting stored writes no default for any of them', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  expect(writes).toEqual([]);
+  for (const key of ['hw.sort', 'hw.particles', 'hw.particlesCount', 'hw.autosaveAttachments']) expect(await storedRaw(page, key), key).toBeUndefined();
+});
+
+test('the sort menu writes hw.sort when it changes, and only that', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  await page.selectOption('#sortSelect', 'title');
+  expect(writes).toEqual(['setItem hw.sort']);
+  expect(await storedRaw(page, 'hw.sort')).toBe('title');
+  await page.selectOption('#sortSelect', 'title'); // not a change: no event, no write
+  expect(writes).toEqual(['setItem hw.sort']);
+  await page.selectOption('#sortSelect', 'manual');
+  expect(writes).toEqual(['setItem hw.sort', 'setItem hw.sort']);
+  expect(await storedRaw(page, 'hw.sort')).toBe('manual');
+});
+
+test('the particles toggle writes hw.particles and no hw.tasks, in either direction', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  await openSettings(page);
+  await press(page, labelOf(page, 'particlesToggle'));
+  expect(writes).toEqual(['setItem hw.particles']);
+  expect(await storedRaw(page, 'hw.particles')).toBe('0');
+  await press(page, labelOf(page, 'particlesToggle'));
+  expect(writes).toEqual(['setItem hw.particles', 'setItem hw.particles']);
+  expect(await storedRaw(page, 'hw.particles')).toBe('1');
+});
+
+test('the autosave toggle writes hw.autosaveAttachments and no hw.tasks', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  await openSettings(page);
+  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  expect(writes).toEqual(['setItem hw.autosaveAttachments']);
+  expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('0');
+  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  expect(writes).toEqual(['setItem hw.autosaveAttachments', 'setItem hw.autosaveAttachments']);
+  expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('1');
+});
+
+test('the particle amount writes hw.particlesCount when typed and on Reset, and nothing else', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  await openSettings(page);
+  const input = page.locator('#particleCount');
+  await input.fill('120');
+  await input.blur(); // the change event
+  await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('120');
+  expect(writes).toEqual(['setItem hw.particlesCount']);
+  await press(page, page.locator('#particle-reset'));
+  await expect.poll(() => storedRaw(page, 'hw.particlesCount')).toBe('3500');
+  expect(writes).toEqual(['setItem hw.particlesCount', 'setItem hw.particlesCount']);
+});
+
+test('none of these writes touches the task list or its seal', async ({ page, context }) => {
+  const writes = await boot(page, context);
+  const before = await storedRaw(page);
+  const seal = await storedRaw(page, 'hw.tasksSeal');
+  await page.selectOption('#sortSelect', 'dueAsc');
+  await openSettings(page);
+  await press(page, labelOf(page, 'particlesToggle'));
+  await press(page, labelOf(page, 'autosaveAttachmentsToggle'));
+  expect(writes.filter((w) => /hw\.tasks/.test(w))).toEqual([]);
+  expect(await storedRaw(page)).toBe(before);
+  expect(await storedRaw(page, 'hw.tasksSeal')).toBe(seal);
+});

@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import {
-  addTask, answerDialogs, boot, card, dragCard, expectLists, storedTasks, task, tap, setChecked,
+  addTask, answerDialogs, boot, card, dragCard, expectLists, expectStamp, storedTasks, task, tap, setChecked, waitForApp, within,
 } from './tasks-support.js';
 
 guard();
@@ -46,11 +46,14 @@ test.describe('drag between lists and reorder', () => {
 
   test('dragging a completed task back onto Active makes it active again, at the drop position', async ({ page }) => {
     await boot(page, { tasks: abcd() });
-    await dragCard(page, 'D', 'B', { where: 'above' });
+    const win = await within(page, () => dragCard(page, 'D', 'B', { where: 'above' }));
     await expectLists(page, ['A', 'D', 'B', 'C'], ['E']);
     expect(await flags(page)).toEqual(['A', 'D', 'B', 'C', 'E*']);
-    // the stored task changed only in its completed flag
-    expect((await storedTasks(page))[1]).toEqual({ ...abcd()[3], completed: false });
+    // the stored task changed only in its completed flag and its stamps (v1.1.2, item 8: un-completing sets completedAt to null and
+    // updatedAt to now; the fixture has neither)
+    const { updatedAt, ...dropped } = (await storedTasks(page))[1];
+    expect(dropped).toEqual({ ...abcd()[3], completed: false, completedAt: null });
+    expectStamp(updatedAt, win);
   });
 
   test('reordering inside Active: drop above the first card, and below the last', async ({ page }) => {
@@ -69,15 +72,17 @@ test.describe('drag between lists and reorder', () => {
     expect(await flags(page)).toEqual(['A', 'B', 'C', 'E*', 'D*']);
   });
 
-  // Changes on purpose in v1.1.2 (B22): a drop becomes a by-id move on the fresh list, so storage is no longer regrouped.
-  test('any drop regroups storage, even a drop that changes nothing: an interleaved stored order becomes active-then-completed', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (B22): a drop is a by-id move patch on the freshly read list, so storage is no longer
+  // regrouped as active-then-completed (v1.1.0 pinned that any drop did that, even one that changed nothing). Only the
+  // dragged task moves: it lands right before the next visible card, and every other task keeps its place.
+  test('a drop moves only the dragged task: it lands right before the next visible card, the others keep their stored order', async ({ page }) => {
     // stored order D*, A, E*, B: the lists show A, B and D, E
     await boot(page, { tasks: [task('t_drg00004', 'D', { completed: true }), task('t_drg00001', 'A'), task('t_drg00005', 'E', { completed: true }), task('t_drg00002', 'B')] });
     await expectLists(page, ['A', 'B'], ['D', 'E']);
     expect(await flags(page)).toEqual(['D*', 'A', 'E*', 'B']);
-    await dragCard(page, 'A', 'B', { where: 'above' }); // A is already above B
+    await dragCard(page, 'A', 'B', { where: 'above' }); // A is already above B in the list
     await expectLists(page, ['A', 'B'], ['D', 'E']);
-    expect(await flags(page)).toEqual(['A', 'B', 'D*', 'E*']);
+    expect(await flags(page)).toEqual(['D*', 'E*', 'A', 'B']); // A moved to just before B; D and E did not regroup around it
   });
 
   test('a drag keeps every field of the task, and the order survives a reload', async ({ page }) => {
@@ -138,9 +143,10 @@ test.describe('sort', () => {
     await expectLists(page, ['banana', 'Apple', 'cherry', 'Date'], ['zz done B', 'aa done A']);
   });
 
-  test('the sort is saved as hw.sort, and a new task is placed by the sort', async ({ page }) => {
+  // Changes on purpose in v1.1.2: hw.sort is written only when the sort changes (the load used to write 'manual').
+  test('the sort is saved as hw.sort when it changes, and a new task is placed by the sort', async ({ page }) => {
     await boot(page, { tasks: tasks() });
-    expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('manual');
+    expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBeUndefined();
     await page.selectOption('#sortSelect', 'title');
     expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('title');
     await addTask(page, { title: 'Blueberry' });
@@ -148,12 +154,15 @@ test.describe('sort', () => {
     expect((await storedTasks(page))[0].title).toBe('Blueberry'); // stored: still unshifted
   });
 
-  test('after a reload the saved sort is applied, but the select is back on "Manual" (odd: loadLocal never sets it)', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (B27, brief items 5 and 11): the select used to be back on "Manual" after a reload while the saved
+  // sort was applied; the load now sets it from the stored sort, before IndexedDB is opened.
+  test('after a reload the saved sort is applied and the select shows it', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     await page.selectOption('#sortSelect', 'title');
     await page.reload();
+    await waitForApp(page);
     await expectLists(page, ['Apple', 'banana', 'cherry', 'Date'], ['zz done B', 'aa done A']);
-    await expect(page.locator('#sortSelect')).toHaveValue('manual');
+    await expect(page.locator('#sortSelect')).toHaveValue('title');
     expect(await page.evaluate(() => state.sort)).toBe('title');
     expect((await readLocal(page, ['hw.sort']))['hw.sort']).toBe('title');
   });

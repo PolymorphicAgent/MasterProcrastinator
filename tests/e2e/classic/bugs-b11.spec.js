@@ -10,14 +10,14 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic } from './ready.js';
 import { fixture, tap, settle } from './bugs1-support.js';
 
 guard();
 
 async function openSettings(page) {
   await seed(page, fixture('v1-bug-b11.json')); // hw.particlesCount = 1000, a returning user
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#particleCount')).toHaveValue('1000'); // the control: the stored count is what the field shows
   await tap(page.locator('#settingsBtn'));
   await expect(page.locator('#settingsModal')).toBeVisible();

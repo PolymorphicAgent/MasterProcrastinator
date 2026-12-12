@@ -20,6 +20,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 const HOSTILE = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-themes.json', import.meta.url), 'utf8'));
 
@@ -82,7 +83,7 @@ const DAWN = {
 async function boot(page, themes, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, [THEMES_KEY]: themes, ...local } });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null); // loadLocal ends with saveLocal()
+  await waitForLoaded(page);
 }
 
 async function openSettings(page) {
@@ -175,7 +176,7 @@ test.describe('ordinary custom themes', () => {
     await openSettings(page);
     await press(page, tile(page, SUNSET.id));
     await page.reload();
-    await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+    await waitForLoaded(page);
     const t = await readTheme(page);
     expect(t.vars).toMatchObject({ '--bg': '#2b1020', '--primary': '#e8590c' });
     expect(t.dataTheme).toBe('dark');
@@ -462,13 +463,15 @@ test.describe('stored custom themes that break start-up code or are not a list',
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
-  test('a null entry in the list drops every custom theme (a warning, not an error); the stored text is untouched', async ({ page }) => {
+  // Changes on purpose in v1.1.2 (brief item 6): an entry that is not an object with a string id is skipped on display, and only
+  // that entry (it used to drop every custom theme). It stays in storage as it is, and the loader warns once, with the same prefix.
+  test('a null entry in the list hides only itself (one warning, not an error); the stored text is untouched', async ({ page }) => {
     const warnings = problem(page);
     await boot(page, HOSTILE.crashers.nullEntry);
     await openSettings(page);
     const t = await readTheme(page);
-    expect(t.tileIds).toEqual(PRESET_IDS);
-    expect(warnings.some((w) => w.startsWith('Failed to load custom themes:'))).toBe(true);
+    expect(t.tileIds).toEqual([...PRESET_IDS, 'custom_before_null', 'custom_after_null']);
+    expect(warnings.filter((w) => w.startsWith('Failed to load custom themes:'))).toHaveLength(1);
     await press(page, page.locator('.theme-tile', { hasText: 'Cyberpunk' }));
     expect(JSON.parse(await page.evaluate((k) => localStorage.getItem(k), THEMES_KEY))).toEqual(HOSTILE.crashers.nullEntry);
   });

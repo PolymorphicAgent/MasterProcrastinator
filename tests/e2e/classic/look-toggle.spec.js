@@ -20,6 +20,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
+import { waitForLoaded } from './ready.js';
 
 guard({
   allow: (info) => [
@@ -39,7 +40,7 @@ const RETURNING_USER = knownUser();
 async function boot(page, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
   await page.goto(CLASSIC_URL);
-  await page.waitForFunction(() => localStorage.getItem('hw.tasks') !== null);
+  await waitForLoaded(page);
 }
 
 const look = (page) =>

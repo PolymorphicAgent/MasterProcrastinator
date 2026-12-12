@@ -1,0 +1,52 @@
+{
+ "port": 63032,
+ "serverPid": 14828,
+ "cases": [
+  {
+   "label": "classic, CSP, window.open",
+   "path": "/",
+   "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+   "info": {
+    "url": "blob:http://127.0.0.1:63032/fcf8314b-837d-4154-8595-ba534d7394ec",
+    "contentType": "application/pdf",
+    "embeds": [],
+    "bodyText": ""
+   },
+   "shot": "popup-1.png",
+   "log": [
+    "[popup log] Saving..."
+   ]
+  },
+  {
+   "label": "classic, CSP, <a target=_blank rel=noopener>",
+   "path": "/",
+   "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+   "info": {
+    "url": "blob:http://127.0.0.1:63032/9569ee77-6e1f-44b8-b419-7939b93f98d6",
+    "contentType": "application/pdf",
+    "embeds": [],
+    "bodyText": ""
+   },
+   "shot": "popup-2.png",
+   "log": [
+    "[popup log] Saving..."
+   ]
+  },
+  {
+   "label": "live1.0 copy, no CSP, window.open (control)",
+   "path": "/__dev/ref/live1.0/",
+   "csp": null,
+   "info": {
+    "url": "blob:http://127.0.0.1:63032/2160b79d-87b9-482e-ad9e-95fa482280f7",
+    "contentType": "application/pdf",
+    "embeds": [],
+    "bodyText": ""
+   },
+   "shot": "popup-3.png",
+   "log": [
+    "[popup log] Saving..."
+   ]
+  }
+ ],
+ "browserVersion": "156.0.8078.4"
+}

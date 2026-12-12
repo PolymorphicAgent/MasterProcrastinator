@@ -1,0 +1,21 @@
+{
+  "description": "v1.1.3, Clear completed (§4.6, §4.12): classic removes only completed items whose kind is absent or 'task'. Items with kind 'event' (completed or not, as v2's dismissed events are), a kind that a later version adds ('note', 'future'), and kind null all stay. The two removable items hold stored files (records below): they are queued for deletion, not deleted. The completed event's file is not queued.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": { "major": 1, "minor": 0, "ver": 1 },
+    "hw.tasks": [
+      { "id": "t_ev_done", "title": "Done, no kind", "due": "", "description": "", "color": "#6d28d9", "iconId": "f_evdoneico", "attachments": [{ "id": "f_evdoneatt", "name": "done.txt", "type": "text/plain" }], "completed": true, "createdAt": 1757450000001 },
+      { "id": "t_ev_taskkind", "title": "Done, kind task", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": true, "kind": "task", "createdAt": 1757450000002 },
+      { "id": "t_ev_event_done", "title": "Event, completed", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [{ "id": "f_eveventatt", "name": "event.txt", "type": "text/plain" }], "completed": true, "kind": "event", "createdAt": 1757450000003 },
+      { "id": "t_ev_event_open", "title": "Event, open", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": false, "kind": "event", "createdAt": 1757450000004 },
+      { "id": "t_ev_note", "title": "Note, completed", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": true, "kind": "note", "createdAt": 1757450000005 },
+      { "id": "t_ev_null", "title": "Done, kind null", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": true, "kind": null, "createdAt": 1757450000006 },
+      { "id": "t_ev_open", "title": "Open task", "due": "", "description": "", "color": "#6d28d9", "iconId": null, "attachments": [], "completed": false, "createdAt": 1757450000007 }
+    ]
+  },
+  "files": [
+    { "id": "f_evdoneico", "name": "done.png", "type": "image/png", "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" },
+    { "id": "f_evdoneatt", "name": "done.txt", "type": "text/plain", "text": "done" },
+    { "id": "f_eveventatt", "name": "event.txt", "type": "text/plain", "text": "event" }
+  ]
+}

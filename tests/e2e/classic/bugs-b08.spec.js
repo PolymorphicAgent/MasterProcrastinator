@@ -1,14 +1,14 @@
-// B8: orphaned blobs. Clear completed, an import that overwrites the list, and replacing an icon never free the files
-// they stop using, so the records stay in IndexedDB for good. From v1.1.3 every such action queues the file in
-// mp.pendingDeletes (deferred 24 h, roadmap 4.8), and classic deletes the due ones on load and in its 20-minute task.
-// So each test does the action, lets 25 hours pass on a fake clock (the 20-minute tick fires, then a reload processes
-// due entries on load too), and expects the unreferenced record to be gone. They are test.fail() until v1.1.3.
-// (Deleting a task, or removing an attachment, frees the file at once today; that is not an orphan, so no test here.)
+// B8: orphaned blobs. Clear completed, an import that overwrites the list, and replacing an icon used to free nothing, so the
+// records stayed in IndexedDB for good. Since v1.1.3 every action that stops using a file queues it in mp.pendingDeletes (deferred
+// 24 h, roadmap 4.8), and classic deletes the due ones on load and in its 20-minute task. So each test does the action, lets 25
+// hours pass on a fake clock (the 20-minute tick fires, then a reload processes due entries on load too), and expects the
+// unreferenced record to be gone. (Deleting a task or removing an attachment queues the same way: files-attach, tasks-persistence
+// and store-two-tabs pin it; queue-processor.spec.js holds the rest of B8's tests: the processor's stop rules and the later-entry rule.)
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { fixture, fixtureBuffer, PNG_1X1, tap, settle } from './bugs1-support.js';
 
 guard();
@@ -18,7 +18,7 @@ guard();
 async function boot(page) {
   await seed(page, fixture('v1-bug-b08-orphans.json'));
   await page.clock.install(); // time still flows; it only lets the test jump ahead
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('.todo-item')).toHaveCount(2);
   expect((await readFiles(page)).map((f) => f.id)).toEqual(['f_b08att', 'f_b08icon']);
 }
@@ -31,10 +31,11 @@ async function afterADay(page) {
   await page.clock.fastForward('25:00:00');
   await settle(page, 300);
   await page.reload();
+  await waitForLoaded(page);
   await expect(page.locator('#newItemBtn')).toBeVisible();
 }
 
-test.fail('B8: Clear completed frees the file of the task it removed', async ({ page }) => {
+test('B8: Clear completed frees the file of the task it removed', async ({ page }) => {
   page.on('dialog', (d) => d.accept()); // "Clear all completed tasks?"
   await boot(page);
   await tap(page.locator('#clearCompletedBtn'));
@@ -45,7 +46,7 @@ test.fail('B8: Clear completed frees the file of the task it removed', async ({ 
   await expect.poll(() => fileIds(page), { timeout: 5000 }).toEqual(['f_b08icon']); // the icon is still in use and stays
 });
 
-test.fail('B8: an import that overwrites the list frees the files of the old tasks', async ({ page }) => {
+test('B8: an import that overwrites the list frees the files of the old tasks', async ({ page }) => {
   page.on('dialog', (d) => d.accept()); // "Importing will OVERWRITE your current tasks..."
   await boot(page);
   await page.locator('#importFile').setInputFiles({
@@ -60,7 +61,7 @@ test.fail('B8: an import that overwrites the list frees the files of the old tas
   await expect.poll(() => fileIds(page), { timeout: 5000 }).toEqual([]); // nothing references either file any more
 });
 
-test.fail('B8: replacing an icon frees the old icon file', async ({ page }) => {
+test('B8: replacing an icon frees the old icon file', async ({ page }) => {
   await boot(page);
   await tap(page.locator('.todo-item', { hasText: 'Active with an icon' }).getByRole('button', { name: 'Edit' }));
   await expect(page.locator('#itemDialog')).toBeVisible();

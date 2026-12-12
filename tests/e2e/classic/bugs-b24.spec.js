@@ -1,7 +1,9 @@
 // B24 (roadmap §10): in classic, a legacy inline icon or attachment whose move into IndexedDB fails (for example when
-// storage is full) is dropped, and the load saves the loss: loadLocal() skips an attachment whose put failed, leaves
-// iconDataURL on the item, and saveLocal() then deletes iconDataURL and rebuilds the attachments. Fixed in v1.1.3
-// (inline files are never lost), with the failing put left as it was.
+// storage is full) was dropped, and the load saved the loss. Fixed: v1.1.2 fixed the icon half (the inline move deletes
+// iconDataURL only on an item whose icon put succeeded), and v1.1.3 the attachment half: the move is atomic per item, so a failed
+// put leaves the item's inline fields byte for byte and deletes the records already written for it. The two tests that were
+// test.fail() until v1.1.3 (the second put fails, every put fails) are plain tests now, next to the first-put test, which has been
+// plain since v1.1.2. inline-move.spec.js has the rest of B24's cases.
 //
 // The legacy fixture has three items with six inline files, moved in this order: icon of "one", one.txt, two-a.txt,
 // two-b.txt, icon of "three", three.txt. An init script (added after seed(), which needs IndexedDB itself) makes chosen
@@ -11,10 +13,10 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic, waitForLoaded } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 
-// A failed move only logs console.warn('icon/attachment migration failed'), which is not a guard problem.
+// A failed move only logs console.warn('inline files were not moved ...'), which is not a guard problem.
 guard();
 
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b24.json', import.meta.url), 'utf8'));
@@ -58,9 +60,10 @@ async function loadWithFailingPuts(page, failing) {
       return put.apply(this, args);
     };
   }, failing);
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
   await page.reload();
+  await waitForLoaded(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
 }
 
@@ -70,17 +73,17 @@ async function expectNothingLost(page) {
   expect(lost).toEqual([]);
 }
 
-test.fail('B24: when the second file put fails, no inline icon or attachment is lost', async ({ page }) => {
+test('B24: when the second file put fails, no inline icon or attachment is lost', async ({ page }) => {
   await loadWithFailingPuts(page, [2]); // one.txt cannot be moved
   await expectNothingLost(page);
 });
 
-test.fail('B24: when the first put (an inline icon) fails, no inline icon or attachment is lost', async ({ page }) => {
-  await loadWithFailingPuts(page, [1]); // iconDataURL stays on the item, and saveLocal() deletes it
+test('B24: when the first put (an inline icon) fails, no inline icon or attachment is lost', async ({ page }) => {
+  await loadWithFailingPuts(page, [1]); // iconDataURL stays on the item; no save deletes it any more (v1.1.2's patches)
   await expectNothingLost(page);
 });
 
-test.fail('B24: when every put fails, no inline icon or attachment is lost', async ({ page }) => {
+test('B24: when every put fails, no inline icon or attachment is lost', async ({ page }) => {
   await loadWithFailingPuts(page, 'all');
   await expectNothingLost(page);
 });

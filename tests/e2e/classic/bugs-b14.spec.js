@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { press } from './mobile-click.js';
 
@@ -19,7 +19,7 @@ const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
 async function openClassic(page, extraLocal = {}) {
   await seed(page, { local: { 'hw.tasks': [], noFirstVisit: 'true', lastLoadedVersion: LOADED, ...extraLocal } });
-  await page.goto(CLASSIC_URL);
+  await gotoClassic(page);
   await expect(page.locator('#newItemBtn')).toBeVisible(); // visible at parse time, so this does not wait for loadLocal
   // loadLocal() awaits openDB() and only then sets #particleCount (to the stored count or 3500). A programmatic set
   // after the test typed into the field fires no change event: nothing is stored, the field shows 3500, and

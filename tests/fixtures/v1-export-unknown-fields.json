@@ -1,5 +1,5 @@
 {
-  "_note": "Hand-made, not a historical shape: pins what classic does with fields it does not know. Items keep their unknown fields; attachments are rebuilt as { id, name, type } (an attachment with a dataURL becomes a new file, one with only an id is kept as it is, one with neither is dropped); iconDataURL, iconName and iconType are deleted on import; a missing id is generated.",
+  "_note": "Hand-made, not a historical shape: pins what classic does with fields it does not know. Items keep their unknown fields; attachments are rebuilt as { id, name, type } (an attachment with a dataURL becomes a new file, one with only an id is kept only if it is a file id whose record exists, one with neither is dropped); iconDataURL, iconName and iconType are deleted on import; a missing id is generated.",
   "version": 1,
   "exportedAt": "2026-12-05T00:00:00.000Z",
   "extraTopLevel": {
@@ -60,6 +60,12 @@
           "name": "by-id.txt",
           "type": "text/plain",
           "note": "kept as it is, including this extra key"
+        },
+        {
+          "id": "f_unkkept",
+          "name": "kept.txt",
+          "type": "text/plain",
+          "note": "kept: its record exists in the test, and the rebuild drops this extra key"
         },
         {
           "name": "neither.txt",

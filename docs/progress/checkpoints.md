@@ -1,7 +1,10 @@
 # Checkpoint log
 
-Format: roadmap §2.8. The parent records each owner event in the agent memory note at once, and here in the next
-commit on an open branch, so it reaches `main` with the next merge.
+Format: roadmap §2.8. The parent commits each owner event at once (roadmap §2.8): a Log line in the progress file of the
+open branch it concerns and, for a checkpoint event, this log in the same commit. It reaches `main` with that branch's
+merge, and [state.md](state.md) at the next Finalize. If no branch is open, or a workflow is writing that branch's
+worktree, the event goes into this log alone, on a `docs/owner-events-<yyyy-mm-dd>` branch (roadmap §2.8). An agent memory
+note, if a session has one, is only a cache: where it disagrees with the repo, the repo wins.
 
 | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
 |---|---|---|---|---|---|
@@ -29,6 +32,14 @@ commit on an open branch, so it reaches `main` with the next merge.
   accepted that (roadmap §8): classic 1.1 requests its scripts and styles with a version query, images carry no code
   and 1.1 changes none, and Cloudflare's cache is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
   2026-12-12 19:53 UTC.**
+
+### The machine move (roadmap §8, CP-1 step 11)
+
+- **2026-12-08:** the owner plans to move development to a more powerful machine, in a new session, after CP-1, and
+  chose WSL 2 on it ("WSL2 it is!"; `docs/decisions.md`, Standing instructions; the plan is `docs/agents/new-machine.md`).
+- **2026-12-09:** a Windows restart on the old machine stopped the v1.1.3 build (`docs/progress/v1.1.3.md`, Log). The owner
+  said the WSL machine was ready and, asked whether to move now or keep going here until CP-1, answered "Keep going here
+  until CP-1". The move stays right after CP-1's sign-off and the tag `v1.1` (roadmap §8, CP-1 step 11).
 
 ### The SRI pin (roadmap §8)
 
