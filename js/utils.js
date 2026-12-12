@@ -793,8 +793,9 @@ function fileBlobOf(rec) {
 
 // ---------- Showing untrusted files (v1.1.3, item 10, B21) ----------
 // A stored file's kind comes from its bytes and its Blob's own type (fileKind, js/untrusted.js), never from the labels the file
-// came with. An <img> is given a blob: URL only for a sniffed safe image that decodes, as a copy typed with the sniffed type; an
-// SVG, or an image/* that isn't backed by its bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
+// came with. An <img> is given a blob: URL only for a sniffed safe image kind, as a copy typed with the sniffed type, and its own
+// `error` (setStoredImage) swaps in the placeholder when the browser can't decode it; an SVG, or an image/* that isn't backed by its
+// bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
 // A pill's href is a typed copy of the file (a safe type opens in a tab, everything else is application/octet-stream and downloads).
 
 const PLACEHOLDER_ICON = 'img/placeholder.png';
@@ -802,12 +803,13 @@ const RASTER_SIZE = 200; // the longer side of a rasterized icon: twice the dial
 const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle must not hold up the others
 
 // id -> { info: Promise<{kind, decodes}> | null, png: Promise<string | null> | null }. One promise per file id from the first request,
-// so concurrent renders share the work. A failure of the bytes (a decode, a raster, a taint, a zero size) is part of the result and
-// stays cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. Ids are
-// never reused. It never holds an object URL (the list's are in `_listURLs`, the dialog's in its own set) or the Blob.
+// so concurrent renders share the work. A failure of the bytes (a raster, a taint, a zero size) is part of the result and stays
+// cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. `info` resolves to
+// one object per file, which setStoredImage changes when an <img> can't decode the file (`decodes: false`). Ids are never reused. It
+// never holds an object URL (the list's are in `_listURLs`, the dialog's in its own set) or the Blob.
 const fileInfoCache = new Map();
 
-/** Decodes and rasters run one at a time. */
+/** Rasters run one at a time (the only work left here since v1.1.4: fileInfo reads the head only and an <img> decodes its own file). */
 let decodeChain = Promise.resolve();
 function decodeSerially(task) {
   const run = decodeChain.then(() => new Promise((resolve, reject) => {
@@ -816,20 +818,6 @@ function decodeSerially(task) {
   }));
   decodeChain = run.catch(() => {});
   return run;
-}
-
-/** Does the browser decode these bytes as an image? (createImageBitmap on the typed copy; the bitmap is closed at once.) */
-function imageDecodes(copy) {
-  return decodeSerially(async () => {
-    try {
-      const bitmap = await createImageBitmap(copy);
-      const ok = bitmap.width > 0 && bitmap.height > 0;
-      bitmap.close();
-      return ok;
-    } catch (err) {
-      return false;
-    }
-  });
 }
 
 function cacheEntryFor(id) {
@@ -841,15 +829,17 @@ function cacheEntryFor(id) {
   return entry;
 }
 
-/** { kind, decodes } of a stored file (kind: see fileKind; decodes: a safe image kind whose bytes decode). */
+/**
+ * { kind, decodes } of a stored file, from its first 32 bytes only (kind: see fileKind). `decodes` means "not known to fail": true for a
+ * sniffed safe image kind (an <img> decodes its own file, and setStoredImage sets it to false when it can't), false for every other kind.
+ */
 function fileInfo(id, blob) {
   const entry = cacheEntryFor(id);
   if (entry.info) return entry.info;
   const p = (async () => {
     const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
     const kind = fileKind(blob.type, head);
-    const decodes = isSafeImageKind(kind) ? await imageDecodes(new Blob([blob], { type: kind })) : false;
-    return { kind, decodes };
+    return { kind, decodes: isSafeImageKind(kind) };
   })();
   entry.info = p;
   p.catch(() => { if (entry.info === p) entry.info = null; });
@@ -924,7 +914,23 @@ function typedObjectURL(blob, type, urls) {
 }
 
 /**
- * The `src` of an icon for a stored file, as `{ src, info }`: a typed object URL for a sniffed safe image kind (the `urlFor(type)` callback
+ * Give an <img> the typed blob: URL of a stored image, and swap in `fallback` if the browser can't decode it (v1.1.4, item 25: nothing
+ * checks the decode first). The `error` listener is added before `src` is set. It acts only for the current draw (`isCurrent()`: the list's
+ * generation, or the dialog's preview generation with the dialog open) and only while the `<img>` still has this URL; it sets
+ * `info.decodes = false` on the cached info object (never a new cache entry), so every later draw of the page shows the placeholder with no
+ * blob: URL, and it never revokes a URL: render() and the dialog do that, and the pill or a duplicate may share this one.
+ */
+function setStoredImage(img, url, info, fallback, isCurrent) {
+  img.addEventListener('error', () => {
+    if (img.getAttribute('src') !== url || !isCurrent()) return;
+    info.decodes = false;
+    img.src = fallback; // in the error's own task: a corrupt file shows the browser's broken-image picture for at most a frame
+  });
+  img.src = url;
+}
+
+/**
+ * The `src` of an icon for a stored file, as `{ src, info }`: a typed object URL for a sniffed safe image kind that isn't known to fail (the `urlFor(type)` callback
  * makes it: the list's own map or the dialog's set; `info` is then the cached object that fileInfo resolved to, for setStoredImage), a
  * PNG for an SVG or an unbacked image/*, and the placeholder for the rest and for every failure (`info` is null for those two).
  * `isCurrent()` is asked after each await and before anything is created: when it says no (the list was drawn again, the dialog

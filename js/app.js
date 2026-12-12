@@ -85,7 +85,8 @@ function renderItem(task, isCompleted=false) {
       if (!blob) return;
       const result = await iconSourceFor(task.iconId, blob, isCurrent, type => listObjectURL(task.iconId, blob, type));
       if (result === null) return;
-      iconEl.src = result.src;
+      if (result.info) setStoredImage(iconEl, result.src, result.info, PLACEHOLDER_ICON, isCurrent); // a typed URL: its error shows the placeholder
+      else iconEl.src = result.src;
       iconEl.alt = rec.name || '';
     }).catch(err => {
       iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
@@ -148,7 +149,7 @@ function renderItem(task, isCompleted=false) {
     attDiv.appendChild(pill);
 
     // The href is an object URL of a typed copy (item 10): a safe kind opens in a tab, every other kind is octet-stream and downloads. A
-    // safe image that decodes is also the thumbnail, from the same URL. A missing record, or one with no Blob, leaves the pill as it is.
+    // safe image kind that isn't known to fail is also the thumbnail, from the same URL (its error shows the placeholder, item 25). A missing record, or one with no Blob, leaves the pill as it is.
     if (typeof a.id === 'string' && a.id) drawnFileIds.add(a.id); // this draw reads the file: its URL survives the sweep
     getFileRecord(a.id).then(async rec => {
       if (!isCurrent()) return;
@@ -158,7 +159,7 @@ function renderItem(task, isCompleted=false) {
       if (!isCurrent()) return;
       const url = listObjectURL(a.id, blob, pillBlobType(info.kind));
       pill.href = url;
-      if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
+      if (isSafeImageKind(info.kind) && info.decodes) setStoredImage(img, url, info, FILE_PLACEHOLDER_SVG, isCurrent);
     }).catch(err => {
       pill.title = fileName + ' (unavailable)';
       console.warn('attachment load failed:', err);
@@ -415,7 +416,8 @@ async function renderAttachmentPreview(task) {
         result = { src: PLACEHOLDER_ICON, info: null };
       }
       if (result === null) return;
-      iconCard.img.src = result.src;
+      if (result.info) setStoredImage(iconCard.img, result.src, result.info, PLACEHOLDER_ICON, isCurrent);
+      else iconCard.img.src = result.src;
     }
   }
 
@@ -425,11 +427,11 @@ async function renderAttachmentPreview(task) {
     if (unavailable) cap.textContent = name + ' (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
-      // a safe image that decodes is shown from a typed copy; every other file keeps the file placeholder
+      // a safe image kind that isn't known to fail is shown from a typed copy (its error shows the placeholder); every other file keeps the file placeholder
       try {
         const info = await fileInfo(a.id, blob);
         if (!isCurrent()) return;
-        if (isSafeImageKind(info.kind) && info.decodes) img.src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
+        if (isSafeImageKind(info.kind) && info.decodes) setStoredImage(img, typedObjectURL(blob, info.kind, _dialogObjectURLs), info, FILE_PLACEHOLDER_SVG, isCurrent);
       } catch (err) {
         console.warn('attachment preview failed', err);
       }

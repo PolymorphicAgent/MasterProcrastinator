@@ -303,7 +303,7 @@ test('B21: a pill\'s href is a copy of the file typed by its bytes and its kind:
     expect(record.type, `${kind.name} (stored as ${kind.type})`).toBe(kind.copy);
     expect(await pills.nth(i).getAttribute('download')).toBe(kind.name); // a plain click still downloads under the file's name
   }
-  // the thumbnail is the file itself only for a safe image that decodes (the PNG, and the PNG labelled as HTML); the rest get the file placeholder
+  // the thumbnail is the file itself only for a sniffed safe image kind (the PNG, and the PNG labelled as HTML); the rest get the file placeholder
   const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
   const srcs = await pills.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
   for (const [i, kind] of KINDS.entries()) {
@@ -459,48 +459,55 @@ test('B21: the hostile fixtures: no <img> of an open dialog has a blob: URL', SM
 
 // ---------------------------------------------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------------------------------------
-// An image/* file that isn't a sniffed safe image (a BMP: no magic on the list) is rasterized from its decoded bitmap, and a safe
-// image whose bytes don't decode (a PNG's magic and then garbage) is not shown from its own bytes at all.
+// An image/* file that isn't a sniffed safe image (a BMP: no magic on the list) is rasterized from its decoded bitmap. A safe image whose
+// bytes don't decode (a PNG's magic and then garbage) is shown from its own bytes, and its <img>'s error swaps in the placeholder: since
+// v1.1.4 (item 25) that case is in untrusted-broken-image.spec.js, which turns tracing off (the trace recorder reports the failed blob:
+// image as a connect-src violation, and no allowance may silence it).
 
-/** A 4 x 2, 24-bit BMP: a header, then two rows of four pixels (blue, green, red, white; then the same upside down). */
-function bmp4x2() {
-  const rows = [[0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0xff, 0xff, 0xff], [0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0, 0xff, 0xff, 0xff]]; // BGR
+/** A w x h, 24-bit BMP: a header, then rows of w pixels padded to four bytes (blue, green, red, white, repeated; the same on every row). */
+function bmp(w, h) {
+  const rowSize = (w * 3 + 3) & ~3;
   const header = Buffer.alloc(54);
   header.write('BM', 0, 'latin1');
-  header.writeUInt32LE(54 + 24, 2);
+  header.writeUInt32LE(54 + rowSize * h, 2);
   header.writeUInt32LE(54, 10);
   header.writeUInt32LE(40, 14);
-  header.writeInt32LE(4, 18);
-  header.writeInt32LE(2, 22);
+  header.writeInt32LE(w, 18);
+  header.writeInt32LE(h, 22);
   header.writeUInt16LE(1, 26);
   header.writeUInt16LE(24, 28);
-  header.writeUInt32LE(24, 34);
-  return Buffer.concat([header, Buffer.from(rows.flat())]);
+  header.writeUInt32LE(rowSize * h, 34);
+  const colors = [[0xff, 0, 0], [0, 0xff, 0], [0, 0, 0xff], [0xff, 0xff, 0xff]]; // BGR
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(rowSize);
+    for (let x = 0; x < w; x++) Buffer.from(colors[(x + y) % 4]).copy(row, x * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([header, ...rows]);
 }
-const BROKEN_PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3, 4, 5, 6, 7, 8]; // the PNG magic, then no image
 
 const IMAGE_FILES = [
-  { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp', base64: bmp4x2().toString('base64') },
-  { id: 'f_ibrk', name: 'broken.png', type: 'image/png', bytes: BROKEN_PNG },
+  { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp', base64: bmp(4, 2).toString('base64') },
+  { id: 'f_ibmp2', name: 'six-by-three.bmp', type: 'image/bmp', base64: bmp(6, 3).toString('base64') }, // another size: a per-file count tells the two apart
 ];
 const imageTasks = [
   { ...kindsTask, id: 't_ibmp', title: 'BMP icon and file', iconId: 'f_ibmp', attachments: [{ id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
-  { ...kindsTask, id: 't_ibrk', title: 'Broken PNG icon and file', iconId: 'f_ibrk', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }] },
 ];
 
-test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG that does not decode gets the placeholder: no blob: URL on any <img>, in the list and in the dialog', SMOKE, async ({ page }, testInfo) => {
+test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap: no blob: URL on any <img>, in the list and in the dialog', SMOKE, async ({ page }, testInfo) => {
   test.slow();
   await seed(page, { local: { ...KNOWN }, files: [] });
   await page.goto(CLASSIC_URL);
   await waitForApp(page);
   if (!(await canStoreBlob(page))) {
     expect(testInfo.project.name, 'only WebKit on Windows is known to be unable to store a Blob in IndexedDB').toBe('webkit');
-    testInfo.annotations.push({ type: 'untestable', description: 'WebKit: IndexedDB cannot store a Blob here (engine), so the rasterized BMP icon and the broken PNG cannot be shown from the store' });
+    testInfo.annotations.push({ type: 'untestable', description: 'WebKit: IndexedDB cannot store a Blob here (engine), so the rasterized BMP icon cannot be shown from the store' });
     return;
   }
   await seed(page, { local: { ...KNOWN, 'hw.tasks': imageTasks }, files: IMAGE_FILES });
   await gotoClassic(page);
-  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(1);
   const card = (title) => page.locator('#todoList .todo-item', { hasText: title });
   const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
 
@@ -508,14 +515,9 @@ test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG 
   const bmpIcon = card('BMP icon and file').locator('img.icon');
   await expect.poll(() => bmpIcon.getAttribute('src')).toMatch(/^data:image\/png/);
   await expect.poll(() => bmpIcon.evaluate((el) => [el.complete && el.naturalWidth, el.naturalHeight])).toEqual([200, 100]); // 4 x 2 scaled to 200 on its longer side
-  const brokenIcon = card('Broken PNG icon and file').locator('img.icon');
-  await expect(brokenIcon).toHaveAttribute('src', 'img/placeholder.png');
-  // the pills: the BMP's copy is a download, the broken PNG's bytes are a PNG by their magic (so a tab opens it as an image document), and
-  // neither shows itself as its thumbnail: one is not a safe image, the other does not decode
+  // the pill: the BMP's copy is a download, and it doesn't show itself as its thumbnail (it is not a safe image)
   await expect(card('BMP icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
-  await expect(card('Broken PNG icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
   await expect(card('BMP icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
-  await expect(card('Broken PNG icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
   expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
 
   // the dialog
@@ -526,23 +528,20 @@ test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG 
   expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
   await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
-  await card('Broken PNG icon and file').locator('.edit-btn').first().click();
-  await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
-  await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', 'img/placeholder.png');
-  await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
-  expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
-  await page.locator('#cancelItemBtn').click();
 });
 
-// Decoding: one decode per file however often the list is drawn (the cache is keyed by file id and holds promises), one decode or raster at
-// a time, and every ImageBitmap closed after use. An init script wraps createImageBitmap and ImageBitmap.close.
-test('B21: each file is decoded once however often the list is drawn, one at a time, and every bitmap is closed', async ({ page }) => {
+// Decoding: one raster per file however often the list is drawn (the cache is keyed by file id and holds promises), one raster at a time, and
+// every ImageBitmap closed after use. Since v1.1.4 (item 25) a PNG makes no createImageBitmap call at all: fileInfo reads the head only and
+// the <img> decodes its own file, so the only calls left are the rasters of an image/* that isn't a sniffed safe image (the BMPs).
+// An init script wraps createImageBitmap and ImageBitmap.close.
+test('B21: each file is rasterized once however often the list is drawn, one at a time, and every bitmap is closed; a PNG makes no call', async ({ page }) => {
   await seed(page, {
     local: {
       ...KNOWN,
       'hw.tasks': [
         { ...kindsTask, id: 't_d1', title: 'First', iconId: 'f_kpng', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
-        { ...kindsTask, id: 't_d2', title: 'Second', iconId: 'f_ibmp', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+        { ...kindsTask, id: 't_d2', title: 'Second', iconId: 'f_ibmp', attachments: [{ id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+        { ...kindsTask, id: 't_d3', title: 'Third', iconId: 'f_ibmp2', attachments: [] },
       ],
     },
     files: [KINDS[0], ...IMAGE_FILES],
@@ -563,24 +562,25 @@ test('B21: each file is decoded once however often the list is drawn, one at a t
     ImageBitmap.prototype.close = function () { stats.closed += 1; return close.call(this); };
   });
   await gotoClassic(page);
-  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
   const first = page.locator('#todoList .todo-item', { hasText: 'First' });
-  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/); // the PNG decodes
+  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/); // the PNG, shown from its own bytes
   await expect(first.locator('a.attachment-pill').nth(1)).toHaveAttribute('href', /^blob:/);
   // the cards share ids, and the list is drawn more than once before the reads resolve: a second and a third draw of the whole list
   await page.evaluate(() => { render(); render(); });
   await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/);
   await expect(page.locator('#todoList .todo-item', { hasText: 'Second' }).locator('img.icon')).toHaveAttribute('src', /^data:image\/png/); // the BMP's raster
+  await expect(page.locator('#todoList .todo-item', { hasText: 'Third' }).locator('img.icon')).toHaveAttribute('src', /^data:image\/png/); // the other BMP's
   // every read of the three draws has been delivered, then the decode chain is drained (nothing is waiting in it any more)
   await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
   await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
   const bitmaps = () => page.evaluate(() => ({ ...window.__bitmaps }));
   const stats = await bitmaps();
-  // three files need a bitmap: the PNG and the broken PNG (the decode check) and the BMP (the raster); each is made once
-  expect(stats.calls).toBe(3);
-  expect(stats.resolved).toBe(2); // the broken PNG's decode fails: no bitmap
+  // two files need a bitmap: the two BMPs (the raster); each is made once, and the PNG makes no call
+  expect(stats.calls).toBe(2);
+  expect(stats.resolved).toBe(2);
   expect(stats.closed).toBe(2); // every bitmap that was made is closed
-  expect(stats.maxInFlight).toBe(1); // one decode at a time
+  expect(stats.maxInFlight).toBe(1); // one raster at a time
   expect(stats.inFlight).toBe(0);
 });
 
