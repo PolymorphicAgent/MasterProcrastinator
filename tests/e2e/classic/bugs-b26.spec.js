@@ -18,14 +18,7 @@ import { seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
 import { knownUser } from '../../helpers/classic-version.js';
 
-guard({
-  allow: [
-    {
-      match: 'activeThemeId is not defined',
-      reason: 'B25, fixed in the same version (v1.1.4); remove this allowance with B25\'s test.fail()',
-    },
-  ],
-});
+guard();
 
 const RETURNING_USER = knownUser();
 
@@ -103,7 +96,7 @@ test.fail('B26: at 390 px classic fits the screen, and real taps reach the heade
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.locator('#importBtn').tap(TAP)]);
   expect(chooser).toBeTruthy();
 
-  // A tap on 🌗 reaches the button (its handler throws until B25 is fixed, which is allowed above).
+  // A tap on 🌗 reaches the button.
   await page.evaluate(() => {
     window.__themeToggleClicks = 0;
     document.getElementById('themeToggle').addEventListener('click', () => { window.__themeToggleClicks++; });

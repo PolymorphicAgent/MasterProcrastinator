@@ -993,6 +993,7 @@ window.addEventListener("keypress", (e) => {
 els.themeToggle.addEventListener('click', () => {
   // Get all themes and find current index
   const allThemes = getAllThemes();
+  const activeThemeId = state.themeSystem.activeThemeId;
   const currentIndex = allThemes.findIndex(t => t.id === activeThemeId);
   
   // Find the next theme (cycle through)
