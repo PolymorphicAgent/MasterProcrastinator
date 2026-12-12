@@ -49,7 +49,6 @@ let state = {
     previewMode: false,             // true when user is editing and previewing live
     preEditThemeSnapshot: null      // to restore if user cancels
   },
-  autosaveAttachments: Boolean(localStorage.getItem('hw.autosaveAttachments') !== '0'),
   particles: true,
   particlesCount: parseInt(localStorage.getItem("hw.particlesCount")) || 3500,
   // v1.1.2 (js/store.js): `loaded` is true once the task list has been read and the load has finished (until then no

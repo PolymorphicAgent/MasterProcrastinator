@@ -170,10 +170,6 @@ async function loadLocal() {
   // B27: the sort menu shows the stored sort (it used to stay on "Manual" while the saved sort was applied)
   if ([...els.sortSelect.options].some(o => o.value === state.sort)) els.sortSelect.value = state.sort;
 
-  const as = localStorage.getItem('hw.autosaveAttachments');
-  state.autosaveAttachments = as !== '0';
-  document.getElementById("autosaveAttachmentsToggle").checked = state.autosaveAttachments;
-
   const ps = localStorage.getItem('hw.particles');
   state.particles = ps !== '0';
   document.getElementById("particlesToggle").checked = state.particles;

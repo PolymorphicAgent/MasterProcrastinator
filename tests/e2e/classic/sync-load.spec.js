@@ -191,9 +191,8 @@ test.describe('IndexedDB never settles', () => {
     // the widgets were synced right after the read, before the open
     expect(await page.evaluate(() => [
       document.getElementById('particlesToggle').checked,
-      document.getElementById('autosaveAttachmentsToggle').checked,
       document.getElementById('particleCount').value,
-    ])).toEqual([false, false, '1234']);
+    ])).toEqual([false, '1234']);
     // the commit's gate refuses (the dispatched click path of the mobile project reaches it too)
     await page.evaluate(() => document.querySelector('#todoList .todo-item .check').click());
     await page.evaluate(() => openEditor());

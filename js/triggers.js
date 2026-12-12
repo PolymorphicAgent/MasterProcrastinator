@@ -203,10 +203,6 @@ els.importFile.addEventListener('change', async (e) => {
 });
 
 // Checkbox triggers
-document.getElementById("autosaveAttachmentsToggle").onchange = e => {
-  state.autosaveAttachments = e.target.checked;
-  writeSetting('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
-};
 document.getElementById("particlesToggle").onchange = e => {
   // the write comes first (v1.1.4, item 10): when it fails the checkbox goes back and nothing else changes
   if (!writeSetting('hw.particles', e.target.checked ? '1' : '0')) { e.target.checked = state.particles; return; }

@@ -1,5 +1,6 @@
 // v1.1.2, brief item 11: the other classic keys are written only when they change, each by its own handler and by nothing else:
-// `hw.sort` by the sort menu, `hw.particles` and `hw.autosaveAttachments` by their toggles (which no longer write hw.tasks),
+// `hw.sort` by the sort menu, `hw.particles` by its toggle (which no longer writes hw.tasks), `hw.autosaveAttachments` by nothing (v1.1.4, B7:
+// the checkbox is gone, and the stored key is left alone),
 // `hw.particlesCount` by the amount field and Reset, the active theme as in item 7 (rest-themes.spec.js). A load writes none of
 // them, whatever they hold or lack: the widgets show the stored values before IndexedDB opens, so they never write a default.
 // B27 (the sort menu after a reload) is checked in tasks-order.spec.js and rest-drag.spec.js.
@@ -57,7 +58,6 @@ test('a load with every setting stored writes nothing, and the widgets show what
   expect(writes).toEqual([]);
   await expect(page.locator('#sortSelect')).toHaveValue('dueDesc');
   await expect(page.locator('#particlesToggle')).not.toBeChecked();
-  await expect(page.locator('#autosaveAttachmentsToggle')).not.toBeChecked();
   await expect(page.locator('#particleCount')).toHaveValue('250');
 });
 
@@ -90,15 +90,20 @@ test('the particles toggle writes hw.particles and no hw.tasks, in either direct
   expect(await storedRaw(page, 'hw.particles')).toBe('1');
 });
 
-test('the autosave toggle writes hw.autosaveAttachments and no hw.tasks', async ({ page, context }) => {
-  const writes = await boot(page, context);
+test('the checkbox and its state are gone, and nothing writes or removes hw.autosaveAttachments: a stored value stays through a load and every settings action (B7)', async ({ page, context }) => {
+  const writes = await boot(page, context, { 'hw.autosaveAttachments': '0' });
+  expect(await page.locator('#autosaveAttachmentsToggle').count()).toBe(0); // the checkbox is gone
+  expect(await page.evaluate(() => 'autosaveAttachments' in state)).toBe(false);
   await openSettings(page);
-  await labelOf(page, 'autosaveAttachmentsToggle').click();
-  expect(writes).toEqual(['setItem hw.autosaveAttachments']);
+  await page.selectOption('#sortSelect', 'dueAsc');
+  await labelOf(page, 'particlesToggle').click();
+  await labelOf(page, 'particlesToggle').click();
+  await page.locator('#particleCount').fill('120');
+  await page.locator('#particleCount').blur();
+  await page.locator('#particle-reset').click();
+  await page.locator('#closeSettingsBtn').click();
+  expect(writes.filter((w) => /autosave/.test(w))).toEqual([]);
   expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('0');
-  await labelOf(page, 'autosaveAttachmentsToggle').click();
-  expect(writes).toEqual(['setItem hw.autosaveAttachments', 'setItem hw.autosaveAttachments']);
-  expect(await storedRaw(page, 'hw.autosaveAttachments')).toBe('1');
 });
 
 test('the particle amount writes hw.particlesCount when typed and on Reset, and nothing else', async ({ page, context }) => {
@@ -121,7 +126,6 @@ test('none of these writes touches the task list or its seal', async ({ page, co
   await page.selectOption('#sortSelect', 'dueAsc');
   await openSettings(page);
   await labelOf(page, 'particlesToggle').click();
-  await labelOf(page, 'autosaveAttachmentsToggle').click();
   expect(writes.filter((w) => /hw\.tasks/.test(w))).toEqual([]);
   expect(await storedRaw(page)).toBe(before);
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(seal);
