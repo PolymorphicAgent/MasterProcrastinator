@@ -75,6 +75,10 @@ export default defineConfig({
   globalSetup: './tests/global-setup.js',
   use: {
     baseURL: BASE_URL,
+    // The browser's language is pinned (v1.1.6), so a machine set to another one (the owner's Windows and WSL sessions, a
+    // colleague's) formats dates and numbers as the tests expect. The time zone is not pinned: a test that depends on it
+    // fixes its own clock. tests/e2e/classic/smoke-locale.spec.js checks that the pin reaches every engine.
+    locale: 'en-US',
     serviceWorkers: 'block', // the sw project and the files under tests/e2e/sw/ (v1.1.5) are the only places that allow them
     trace: 'retain-on-failure',
   },
