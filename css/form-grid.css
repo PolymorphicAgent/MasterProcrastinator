@@ -15,6 +15,15 @@
   border-radius: 12px;
 }
 
+/* v1.1.4 (O4): the description's scrollbar is thin and in the theme's colours, as .presets-grid has it (themeSystem.css) */
+#descInput {
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--surface-2);
+}
+#descInput::-webkit-scrollbar { width: 6px; }
+#descInput::-webkit-scrollbar-track { background: var(--surface-2); border-radius: 3px; }
+#descInput::-webkit-scrollbar-thumb { background: var(--primary); border-radius: 3px; }
+
 .form-grid .section {
   background: var(--surface-2);
   box-shadow: var(--card-shadow);
