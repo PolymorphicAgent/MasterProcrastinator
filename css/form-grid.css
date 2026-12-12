@@ -61,6 +61,12 @@
     white-space:nowrap;
 }
 
+/* The particle settings' two columns (v1.1.4: the former inline style of the section, moved here so the narrow layout can change it) */
+.form-grid .particle-grid {
+  display: grid; gap: 14px; padding: 16px;
+  grid-template-columns: repeat(2, 1fr);
+}
+
 /* editor grid */
 .form-grid .editor-grid {
   display: grid; gap: 14px; padding: 16px;
@@ -92,3 +98,18 @@
     margin: 1rem 0 1.75rem 0;
 }
 
+
+/* v1.1.4 (B26): on a phone the dialogs' forms are one column and their inputs shrink to it instead of widening the dialog. */
+@media (max-width: 600px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .span-2 { grid-column: 1 / -1; }
+  .form-grid .particle-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid .field { min-width: 0; }
+  .form-grid input, .form-grid textarea, .form-grid select { min-width: 0; max-width: 100%; }
+  .form-grid label { min-width: 0; }
+  .form-grid .label-text { white-space: normal; }
+  /* the About dialog's content is an inline-block that would be as wide as its longest line */
+  #readmeModal .form-grid.modal-content { max-width: 100%; }
+  #readmeContent { max-width: 100%; overflow-wrap: anywhere; }
+}
