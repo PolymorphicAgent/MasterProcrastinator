@@ -861,16 +861,33 @@ async function exportRecord(id) {
   return fileBlobOf(rec) ? rec : null;
 }
 
+/**
+ * The data URL of a stored file's blob, or null when its bytes can't be read (B35): a rejection of the encode whose name is neither
+ * TimeoutError nor AbortError, which is the reader's own `error` (NotReadableError, NotFoundError and the like). The file is then left out
+ * with v2's marker and the export goes on. A deadline that passed (TimeoutError) or an abort still means that file storage is down:
+ * it throws ExportFilesDown and Export asks its files question.
+ */
 async function exportDataURL(blob) {
   try {
     return await blobToDataURL(blob);
   } catch (err) {
-    throw exportFilesDownError(err);
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw exportFilesDownError(err);
+    return null;
   }
 }
 
-/** The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files. */
-async function buildExportTasks(tasks, down) {
+/** An icon that the export leaves out: v2's marker (§4.13), and no reference or inline field of it. */
+function omitIcon(tcopy) {
+  for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
+  tcopy.iconOmitted = true;
+}
+
+/**
+ * The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files.
+ * `run` is the carrier of one run (v1.1.4): `run.unreadable` collects the names of the files whose bytes couldn't be read and that were
+ * left out with a marker (B35); without it nothing is collected.
+ */
+async function buildExportTasks(tasks, down, run) {
   const out = [];
   for (const t of tasks) {
     const tcopy = { ...t };
@@ -878,14 +895,19 @@ async function buildExportTasks(tasks, down) {
     // icon: the inline fields (iconDataURL, iconName, iconType) pass through as they are
     if (typeof t.iconId === 'string' && t.iconId) {
       if (down) {
-        for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
-        tcopy.iconOmitted = true;
+        omitIcon(tcopy);
       } else {
         const rec = await exportRecord(t.iconId);
         if (rec) {
-          tcopy.iconDataURL = await exportDataURL(rec.blob);
-          tcopy.iconName = rec.name;
-          tcopy.iconType = rec.type;
+          const url = await exportDataURL(rec.blob);
+          if (url === null) {
+            omitIcon(tcopy);
+            if (run) run.unreadable.push(textOr(rec.name, textOr(t.iconName, 'file')));
+          } else {
+            tcopy.iconDataURL = url;
+            tcopy.iconName = rec.name;
+            tcopy.iconType = rec.type;
+          }
         }
       }
     }
@@ -898,11 +920,13 @@ async function buildExportTasks(tasks, down) {
       if (down) { outAtt.push({ name: a.name, type: a.type, omitted: true }); continue; }
       const rec = await exportRecord(a.id);
       if (rec) {
-        outAtt.push({
-          name: rec.name,
-          type: rec.type,
-          dataURL: await exportDataURL(rec.blob)
-        });
+        const url = await exportDataURL(rec.blob);
+        if (url === null) {
+          outAtt.push({ name: a.name, type: a.type, omitted: true }); // B35: the bytes can't be read: this file only, as the files question writes it
+          if (run) run.unreadable.push(textOr(rec.name, textOr(a.name, 'file')));
+        } else {
+          outAtt.push({ name: rec.name, type: rec.type, dataURL: url });
+        }
       }
     }
     tcopy.attachments = outAtt;
@@ -933,20 +957,24 @@ async function exportTasksFile() {
   }
   if (down && !storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
   let exportTasks;
+  let run = { unreadable: [] }; // fresh for each build attempt (the retry's has no reads)
   try {
-    exportTasks = await buildExportTasks(tasks, down);
+    exportTasks = await buildExportTasks(tasks, down, run);
   } catch (err) {
     if (down || !err || err.name !== 'ExportFilesDown') throw err;
-    // a record read failed: Export stops reading records and asks the same question once
+    // a record read failed or passed its deadline, or an encode did: Export stops reading records and asks the same question once
     console.warn('export: file storage could not be read', err.cause);
     if (!storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
-    exportTasks = await buildExportTasks(tasks, true);
+    run = { unreadable: [] };
+    exportTasks = await buildExportTasks(tasks, true, run);
   }
   const blob = new Blob([JSON.stringify({ version:1, exportedAt: new Date().toISOString(), tasks: exportTasks }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = 'todo-list.json'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url), 3000);
+  // B35: after the download, one alert names the files that were left out because their bytes couldn't be read (before the flag clears)
+  if (run.unreadable.length) storeDialog('alert', "These files couldn't be read, so the export leaves them out: " + run.unreadable.join(', ') + '.');
 }
 
 // O3/B16 (v1.1.4): Export is single-flight. The flag is set before the first await and cleared in the same `finally` that puts the button's

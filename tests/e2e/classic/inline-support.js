@@ -184,6 +184,7 @@ export const WORDS = {
   overwrite: 'Importing will OVERWRITE your current tasks. This is not reversible. Continue?',
   importInline: "Some of your tasks still hold files that couldn't be moved into storage. Importing replaces them and deletes those files for good. Export first to keep a copy. Import anyway?",
   importMarker: "This file was exported without some icons and attachments. Importing it replaces your tasks, and the icons and attachments it left out won't come back. Import anyway?",
+  leftOut: (names) => `These files couldn't be read, so the export leaves them out: ${names}.`,
   exportWithout: "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?",
   storageFull: "Couldn't save: browser storage is full. Export your tasks now.",
   clearKept: (n) => (n === 1
