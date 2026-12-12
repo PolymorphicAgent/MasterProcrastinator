@@ -788,6 +788,9 @@ never deletes events.
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
   for more than a day while another tab deletes that task, saving brings the task back without its files.
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
+- **A record is written once.** A file record is written under a fresh id and never again under an id that has
+  held a record: a changed file is a new record with a new id. Classic keeps one object URL per file id while a card
+  shows it (v1.1.4), so a record rewritten in place would show its old bytes until a reload. (Frozen, both apps.)
 - **Old orphans** (files nothing references, left by v1.0) are removed only by the manual, two-phase cleanup (v1.7.3, D4).
 
 ### 4.9 Backups (v2)
@@ -950,7 +953,8 @@ decision and a classic compatibility patch.
   import keeps unknown item fields, so classic 1.1 deletes them explicitly (v1.1.3). v2's export computes them fresh.
   Classic 1.1 writes the same markers while file storage is down, after the user agrees to export without the
   stored files (v1.1.3, the owner's Q1, D27), and from v1.1.4 for a stored file whose bytes can't be read, which it
-  names after the download (B35).
+  names after the download (B35). From v1.1.4 classic writes the file from parts, one `Blob` per stored file's data
+  URL, and the bytes are those of one `JSON.stringify(..., null, 2)` of the same tasks.
 - **The export's `version` never changes how item fields are read.** A version-1 file from classic 1.1 can carry every
   v2 item field (`kind`, `dueTime`, `updatedAt`, …), and import reads them exactly as in a v2 file.
 - Classic can import a v2 export, because it reads only `data.tasks` and ignores unknown keys.
@@ -1533,15 +1537,23 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
   - **B36 (new, found in v1.1.3's Finalize):** a decode or raster that passes its 10 s deadline goes on, and its
     file's cache entry is dropped at once, so a later draw starts a second decode of the same file while the first
     still runs. The entry is dropped only once that work has settled; the deadline still frees the queue for the
-    next file. E2E on a fake clock with one decode held.
-  - **The blob audit's three improvements (the owner approved them on 2026-12-11, after the brief commit):** one
-    object URL per stored file across draws, kept while a card shows it, so that a draw doesn't read and decode every
-    shown image again; no separate decode before an image is shown, the `<img>`'s own error showing the placeholder
-    instead (one transient full decode less per image and page; this changes v1.1.3's B21 rule above, since an
-    `<img>` may now get the `blob:` URL of a file with a safe image's magic that doesn't decode, and it ends on the
-    placeholder); and an export built from parts, writing the same bytes as today (a lower memory peak, and no single
-    string holding the whole file). The brief plans them as items with their tests before the build starts; one that
-    proves too big moves to the next classic version.
+    next file. Once `fileInfo` no longer decodes (the improvements below), this concerns the rasters of an SVG or an
+    `other-image` only. E2E on a fake clock with one BMP raster held.
+  - **The blob audit's three improvements (the owner approved them on 2026-12-11, after the brief commit; items 24
+    to 26 of the brief):**
+    - **One object URL per stored file across draws:** a map from a file id and the copy's type to its URL; a card
+      reuses its file's URL, and at the end of each draw only the URLs of ids that no drawn card uses are revoked, so
+      the live URLs are the shown ones after a delete, Clear completed, an adopted list or a filter. A card still reads
+      its record on every draw (a record gone since stays dangling), and B30's generation checks stay. The dialog's
+      URLs stay its own.
+    - **No separate decode before an image is shown:** `fileInfo` reads the head only, a sniffed safe image gets its
+      typed URL in its `<img>` at once, and the `<img>`'s `error` (counted only for the current draw and URL) shows the
+      placeholder and marks the file as not decoding for the page, revoking nothing. This changes v1.1.3's B21 rule
+      above: an `<img>` may now get the `blob:` URL of a file with a safe image's magic that doesn't decode, and it
+      ends on the placeholder. A spec with tracing off holds the one such test file.
+    - **An export built from parts:** the file's `Blob` is made from the text and one `Blob` per stored file's data
+      URL, byte for byte what one `JSON.stringify` of the same tasks writes (sentinels with a count-checked nonce);
+      one file's data URL at a time in the page, and no single string holding the whole file.
   - **B9, classic part:** removing an attachment in Edit is staged until Save and discarded on Cancel. Removing an icon
     stays new-app only (D2).
   - **O2/B15:** `n` is ignored while typing in any field, with modifiers, on key repeat, during IME composition, and while any dialog is open.
