@@ -1,0 +1,232 @@
+# Deploying Master Procrastinator on the homelab
+
+This folder puts `server/mp-server.mjs` (v1.1.5) in a container on the homelab, behind the Cloudflare tunnel, serving
+`todo.polimorph.dev`. The image holds Node and the allowlisted site files and nothing else (`deploy/Dockerfile`), runs as
+user 1000:1000 with a read-only root and no capabilities, and mounts one writable folder, the data folder, which nothing
+uses before v1.8 but which is mounted from the start.
+
+Every command below is run **from the repository root** (the checkout), as `docker compose -f deploy/docker-compose.mp.yml
+...`: the compose file reads `deploy/.env` and resolves its relative paths from `deploy/`. Every `-v` host path below is
+absolute or starts with `"$PWD"`, on purpose: a relative one would be resolved from `deploy/` and Docker would create an
+empty folder there instead of failing.
+
+The site is a static site with no build step: a deploy is a `git checkout` of one commit and a rebuild of the image.
+
+## Requirements
+
+- A Linux host with Docker Engine, the Compose plugin and git, and access to Docker Hub for the base image
+  (`node:24.22.3-trixie-slim`, pulled at the first build). No Node, npm or Playwright is needed on the host: the checks
+  below run in a Node container from the checkout.
+- The Cloudflare tunnel (cloudflared) already running on the host, and the address it reaches the site on. The compose
+  file publishes the port **only** on that address (`172.18.0.1:8385` is the example in the file: edit it to yours). Never
+  `0.0.0.0`. The server has no write timeout (v1.1.5), so the port must be reachable only by the tunnel's clients.
+- A Cloudflare zone with `todo.polimorph.dev` on the tunnel. The zone also serves other sites, so every Cloudflare
+  setting below is scoped to this hostname.
+- Root rights (sudo) for creating the data folder and giving it to 1000:1000, the container's user.
+
+## Setup
+
+1. **Clone on the Linux host.** Never a copied Windows tree: CRLF files fail `check-host`'s byte comparison ("line endings
+   only"). Then check out the commit the parent names (the tag `v1.1` exists only after the owner has signed off CP-1):
+
+   ```sh
+   git clone <the repository> mp && cd mp
+   git checkout <the commit the parent names>
+   ```
+
+2. **Settings.** Copy the example and leave it as it is unless you changed the data folder:
+
+   ```sh
+   cp deploy/.env.example deploy/.env
+   ```
+
+3. **The tunnel address.** In `deploy/docker-compose.mp.yml`, set the host address of the `ports:` line to the address
+   cloudflared reaches (keep `:8385:8080`, or change the host port and the tunnel together).
+
+4. **The data folder.** It is outside the checkout, and the compose file's bind mount fails `up` if it doesn't exist
+   (`create_host_path: false`), instead of Docker creating it empty and owned by root:
+
+   ```sh
+   sudo mkdir -p /srv/mp/data && sudo chown 1000:1000 /srv/mp/data
+   ```
+
+   `/srv/mp/data` is `MP_DATA_DIR` in `deploy/.env.example`. A different folder means changing both that line and these
+   two commands. Without `MP_DATA_DIR` the compose file falls back to `deploy/data/`, which is inside the checkout, where
+   `git clean -x` and a fresh clone delete it: don't rely on that.
+
+5. **Optional: pin the base image's digest.** The Dockerfile pins the base by its exact tag. The tag's multi-architecture
+   index digest couldn't be fetched when the file was written; at the first build, `docker buildx imagetools inspect
+   node:24.22.3-trixie-slim` prints it, and your choice is to append `@sha256:...` to the `FROM` line (the checks accept
+   either form; commit the change).
+
+6. **Build and start:**
+
+   ```sh
+   docker compose -f deploy/docker-compose.mp.yml up -d --build
+   docker compose -f deploy/docker-compose.mp.yml ps
+   ```
+
+   `ps` shows `mp` as `healthy` after a few seconds (the compose file's healthcheck asks `/api/health`). The image is only
+   ever built from this checkout (`pull_policy: build`); there is nothing to pull but the base image.
+
+## The pre-checks (before the cutover)
+
+Run both from the repository root on the homelab host: `tools/` is not in the image. Each prints one line per check
+(`ok`, `FAIL` or `warn`, the check's id and a detail) and a summary, and exits 0 only if nothing failed.
+
+1. **The server, from the outside** (`check-host`, origin mode). It runs in the Dockerfile's base image with the checkout
+   mounted read-only, on the host's network so it reaches the published address:
+
+   ```sh
+   docker run --rm --network host -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://172.18.0.1:8385 --repo /repo
+   ```
+
+   It compares every served file byte for byte with the checkout, and checks the Content-Types, the cache headers, the
+   security headers, the CSP, HSTS, that private paths answer 404, `/sw.js` and `/api/health`. It fails on purpose while
+   `CSP_MODE=report-only` is set. Use your own address in place of `172.18.0.1:8385`.
+
+2. **The container, from the inside** (`check-container`): the user isn't root, the data folder is writable and a new file
+   there gets mode 0600, the path resolver refuses a symlink, the capabilities are gone and the app folder is read-only.
+
+   ```sh
+   docker compose -f deploy/docker-compose.mp.yml run --rm -v "$PWD/tools/check-container.mjs:/t/check-container.mjs:ro" mp node /t/check-container.mjs
+   ```
+
+   This builds the image first (`pull_policy: build`), so it checks this checkout's image. Because the check itself is
+   the container's command here, it accepts itself as PID 1 and says so; the next command checks the running one.
+
+3. **PID 1 of the running container:**
+
+   ```sh
+   docker compose -f deploy/docker-compose.mp.yml exec -T mp cat /proc/1/cmdline | tr '\0' ' '
+   ```
+
+   It must print `/sbin/docker-init -- node server/mp-server.mjs`: Docker's init (`init: true`) is PID 1, node is its
+   only child, and no shell is in between, so a SIGTERM reaches the server.
+
+Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR` pointing at a folder that doesn't exist,
+`up -d` must fail on the bind mount and create nothing.
+
+## The Cloudflare check on a temporary hostname
+
+Before the cutover, check what Cloudflare does to the site on a hostname nobody uses:
+
+1. Add a temporary, unlisted hostname on the same tunnel (for example `mp-check.polimorph.dev`), covered by the same
+   Configuration Rule as `todo.polimorph.dev`. It is never shared: it is a different origin, with empty storage.
+2. Run `check-host` in public mode against it, from the checkout (the temporary hostname's name, `https` and no path):
+
+   ```sh
+   docker run --rm -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --public https://mp-check.polimorph.dev --repo /repo
+   ```
+
+   `--public` does everything origin mode does through Cloudflare, plus the `http` to `https` 301 on the same host, HSTS as
+   delivered, and `Cache-Control` as delivered on `/`, `/index.html` and one script and one stylesheet taken from the
+   served HTML. It fails if Cloudflare changed any HTML (an injected script or style, Cloudflare Fonts, Rocket Loader),
+   added a `max-age`, or put a challenge page in front of the check. `cf-cache-status` is printed, never failed.
+3. Fix what it names (the next section), then delete the temporary hostname.
+
+## The cutover
+
+The new host is verified (both pre-checks and the temporary-hostname check pass) and the Oracle host is still serving
+classic 1.0.
+
+1. Export a backup from the live site: one click gives one file.
+2. Point the existing `todo.polimorph.dev` route at the homelab: same hostname, same https origin, never a new hostname and
+   never a redirect. The Oracle host keeps serving until the new one is verified.
+3. **Right away**, purge Cloudflare's cache for the zone (**Purge Everything**), so the edge never serves a 1.0 script it
+   cached from the old host.
+4. Add the Cache Rule that sets Browser TTL to "Respect origin" for `todo.polimorph.dev` only (below). It is created now
+   and not before: the old host's files would otherwise fall back to heuristic caching.
+5. If the drain before CP-1 used a Cloudflare rule rather than the Oracle server's own headers, remove that rule now, so
+   the new server's own `Cache-Control` applies.
+6. Verify the live hostname:
+
+   ```sh
+   docker run --rm -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --public https://todo.polimorph.dev --repo /repo
+   ```
+
+7. Reload or close every open tab of the site on every device: an old tab keeps running the old code. Then check your real
+   data, export it once, and look at the console (the owner's CP-1 list). Use the site for a few days before retiring the
+   Oracle host.
+
+## Cloudflare settings for this hostname
+
+The zone also serves Folio and the main site, so none of this is zone-wide: use a Configuration Rule and Cache Rules scoped
+to `todo.polimorph.dev`. `check-host --public` is what verifies the result; it names the feature that rewrote the HTML or
+added the header.
+
+- **On:** Always Use HTTPS. (`check-host` also checks the 301 itself.)
+- **Off for this hostname:** Rocket Loader, Email Address Obfuscation, automatic Web Analytics injection, Zaraz,
+  **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
+  monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
+  would send reports off the site, and `check-host`'s CSP check fails on it), and any other HTML rewriting.
+- **Cloudflare's own HSTS setting stays off:** the zone serves other sites too, and `check-host` expects the server's
+  `Strict-Transport-Security` header unchanged.
+- **Cache Rules, scoped to the hostname, two of them:**
+  - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*`;
+  - one that sets Browser TTL to **"Respect origin"**, created at the cutover, when the new server sends its own
+    `Cache-Control` on every response.
+- The zone-wide Browser Cache TTL stays as it is: it also covers Folio.
+
+## Rollback
+
+A release that fails to boot is rolled back, not fixed forward. There are two rollbacks.
+
+**To the previous checkpoint's commit, on the homelab** (the usual one): `git checkout <that commit>` and redeploy as in
+the next section. It serves the same origin, and every release reads and writes the data of the next one without loss.
+Open tabs move to it on their next load. A target with no service worker retires installed ones through the server's
+built-in `/sw.js`.
+
+**Back to the Oracle host (classic 1.0)**, by switching the `todo.polimorph.dev` route back. Close every other tab of the
+site first. Classic 1.0 keeps every field, key and record that 1.1 wrote, but it brings back B8 (a deleted task's file is
+deleted at once, ignoring `mp.pendingDeletes` and `mp.protectedFiles`), B19 (a stale tab overwrites another tab's changes),
+B20 (a failed save is silent), B22, B23 and B24 (dragging with the title filter on deletes the hidden tasks, a slow
+IndexedDB lets the empty list be saved over the stored one, and a legacy inline file that fails to move is dropped), and
+three shapes it mishandles: its first load writes `[]` over a `hw.tasks` that 1.1 found unreadable (**if 1.1 shows the
+unreadable notice, use Export raw data before switching**), a `null` attachment stops it from starting, and an item whose
+`iconId` still carries an old `iconDataURL` gets that old icon back. The Oracle host sends no CSP, so B6 (a description's
+HTML runs) and B21 (an imported HTML or SVG file runs script on the site) come back too.
+
+**Purge Everything in Cloudflare is required on a rollback, before any tab is reloaded**, not merely recommended: classic
+1.0's page loads `js/` and `css/` by the same unversioned URLs that `check-host --public` fetched from the homelab through
+the edge, so the edge may hold 1.1's copies, and a 1.0 page running a 1.1 script on real data is the result.
+
+Coming back from the fallback, to the homelab:
+the first 1.1 load after the fallback shows the seal-broken notice and deletes no file for 24 h; that is expected.
+
+## Redeploying
+
+`up -d` removes the old container with its log, so the shutdown line could no longer be read. Stop first and read it:
+
+```sh
+docker compose -f deploy/docker-compose.mp.yml stop mp
+docker compose -f deploy/docker-compose.mp.yml logs --tail=5 mp
+```
+
+The log must show `mp-server: stopped`. `mp-server: stopped (deadline)` means the shutdown flush did not finish within its
+8 s; no line at all means it did not run. Then update and start:
+
+```sh
+git fetch --tags && git checkout <the commit the parent names>
+docker compose -f deploy/docker-compose.mp.yml up -d --build
+```
+
+and run the first pre-check again. The 10 s `stop_grace_period` leaves the server 2 s more than its own deadline.
+
+## Troubleshooting
+
+| What you see | Why | What to do |
+|---|---|---|
+| An empty reply or a reset from the published port | The server listens on 127.0.0.1 inside the container: `HOST` isn't `0.0.0.0` | `HOST` is a literal in the compose file; never `${HOST}`, which an empty value turns into the loopback address |
+| A 404 for a path that exists in the repository | The path isn't in the allowlist (`SITE` in `server/lib/allowlist.mjs`) | A served path is added to the three files in one commit: the allowlist, `deploy/Dockerfile` and `.dockerignore` |
+| `check-host`'s `csp` fails, saying `CSP_MODE` is set to report-only | The emergency switch was left on in `deploy/.env` | Comment it out and `up -d` again |
+| `up` fails on the bind mount ("bind source path does not exist") | The data folder doesn't exist | Create it as in Setup, with its owner |
+| The container restarts, or `ps` says `unhealthy` | The server refused to start or stopped answering | `docker compose -f deploy/docker-compose.mp.yml logs mp` shows its start-up error (an invalid `CSP_MODE`, a port in use) |
+| `check-host`'s `bytes` fails with "line endings only" | The checkout holds CRLF files (a copied Windows tree) | Clone again on the Linux host |
+| `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
+| `cache-control` or `cache-as-delivered` names an added `max-age` | A Cache Rule or Browser TTL is adding one | Set Browser TTL to "Respect origin" for this hostname, and remove the drain's rule |
+| "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
+| A 502 from Cloudflare | The tunnel's target isn't the address in the `ports:` line | Make the tunnel and the compose file name the same address and port |
+| `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
+| `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /srv/mp/data` |
+| `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |
