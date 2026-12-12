@@ -1,0 +1,71 @@
+# Master Procrastinator on the homelab (roadmap §7 v1.1.6, brief item 3), in the layout of the owner's other service.
+# Relative paths start from this file's folder, deploy/. Run it from the repository root, always with -f:
+#   docker compose -f deploy/docker-compose.mp.yml up -d --build
+# Compose reads deploy/.env, next to this file, for the two variables below (deploy/.env.example shows them).
+# The project name is fixed, because with -f the project would otherwise be named after the deploy/ folder and could
+# share its default network with another stack in a folder of that name.
+name: mp
+
+services:
+  mp:
+    # The image is only ever built from this checkout: the context is the repository root, whose .dockerignore lets in
+    # server/ and the allowlisted site paths and nothing else. pull_policy: build matters because both build: and
+    # image: are set: without it Compose may first try to pull mp:local from a registry (`docker compose pull`, `up` on
+    # a host that doesn't have the image, a homelab updater) and run whatever a registry serves under that name.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: mp:local
+    pull_policy: build
+    container_name: mp
+    # Docker's init is PID 1 (`/sbin/docker-init -- node server/mp-server.mjs`): it reaps and forwards signals, node is
+    # its only child, and the Dockerfile's `ENTRYPOINT []` keeps a shell out. There is no command: or entrypoint: here.
+    init: true
+    user: "1000:1000"
+    restart: unless-stopped
+    # HOST and PORT are literals, never ${HOST}: the server reads an empty value as unset, so an interpolated empty
+    # HOST would bind 127.0.0.1 inside the container and the published port would answer nothing. CSP_MODE is the one
+    # interpolated server setting: empty or unset is the enforced policy, `report-only` is the emergency switch (and
+    # tools/check-host.mjs fails while it is set). DATA_DIR is read from v1.8 on; the folder is mounted from the start.
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
+      CSP_MODE: ${CSP_MODE:-}
+    # The app files are root-owned and read-only; /tmp is the only scratch space; no capability is kept, and no process
+    # can gain a privilege.
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    # The data folder is the only writable mount, as a long-form bind with create_host_path: false, so a missing
+    # folder makes `up` fail instead of Docker creating it empty and root-owned (which from v1.8 would start the server
+    # on no data). MP_DATA_DIR comes from deploy/.env and is /srv/mp/data (outside the checkout). Only an unset variable
+    # falls back to ./data, which is deploy/data/ inside the git checkout, where `git clean -x` or a fresh clone deletes it.
+    volumes:
+      - type: bind
+        source: ${MP_DATA_DIR:-./data}
+        target: /data
+        bind: { create_host_path: false }
+    # Published only on the address cloudflared reaches (172.18.0.1 is an example: the owner sets the host address of
+    # the tunnel). Never 0.0.0.0 and never ::. The server has no write timeout (v1.1.5), so only the tunnel's clients
+    # should reach this port.
+    ports:
+      - "172.18.0.1:8385:8080"
+    # v1.1.5's shutdown has an 8 s deadline; the container gets 10 s to finish it.
+    stop_grace_period: 10s
+    # Exec form: no shell. Healthy means /api/health answers {"ok":true,...} on the container's own port.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then((r) => r.json()).then((j) => process.exit(j.ok === true ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

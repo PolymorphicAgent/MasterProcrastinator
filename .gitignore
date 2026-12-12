@@ -35,3 +35,6 @@ sloccount-command.txt
 
 # Test fixtures are committed, even when their names look like personal exports (todo-list*.json)
 !tests/fixtures/**
+
+# The compose file's data folder when MP_DATA_DIR is unset (deploy/data/): data, never committed
+deploy/data/
