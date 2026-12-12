@@ -1,7 +1,25 @@
 // Button triggers
 document.getElementById("settingsBtn").onclick = () => {
+  showClassicChoice(); // reads mp.classic (never writes), so another tab's choice shows without a reload
   document.getElementById("settingsModal").showModal();
 };
+
+// A12 (v1.1.4): "When the new version replaces this one". mp.classic is '1' for "Stay on 1.1" and absent for "Move me to the new
+// version" (roadmap §4.12, frozen). Opening Settings checks "Stay on 1.1" only for exactly '1', so any other stored value shows the
+// default and stays as it is until the user chooses. A choice is written through the settings write; on a failed write the radios go
+// back to what is stored. No other value is ever written, and nothing else writes the key.
+function showClassicChoice() {
+  let stored = null;
+  try { stored = localStorage.getItem('mp.classic'); } catch (e) { /* storage that can't be read shows the default */ }
+  document.getElementById('classicStay').checked = stored === '1';
+  document.getElementById('classicMove').checked = stored !== '1';
+}
+document.getElementById('classicStay').addEventListener('change', (e) => {
+  if (e.target.checked && !writeSetting('mp.classic', '1')) showClassicChoice();
+});
+document.getElementById('classicMove').addEventListener('change', (e) => {
+  if (e.target.checked && !writeSetting('mp.classic', null)) showClassicChoice();
+});
 
 document.getElementById("closeSettingsBtn").onclick = () => {
   document.getElementById("settingsModal").close();

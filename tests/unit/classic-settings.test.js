@@ -1,0 +1,68 @@
+// The frozen-format test of classic's settings writers (roadmap §4.12; v1.1.4, items 10 and 12 to 13). Classic writes the shared
+// settings keys only through the settings write (`writeSetting` in js/utils.js) and only from the handlers the brief names; each
+// key gets only the values its frozen format allows. The scan reads the code of js/ with its comments blanked (tests/helpers/js-code.js).
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { stripComments } from '../helpers/js-code.js';
+import { classicPath } from '../helpers/paths.js';
+
+const dir = path.dirname(classicPath('js', 'store.js'));
+const sources = Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => [f, stripComments(fs.readFileSync(path.join(dir, f), 'utf8'))]));
+
+/** Every use of the key as a string literal in `code`: [{ file, kind: 'write' | 'read' | 'other', value, text }]. */
+export function usesOf(key, code, file = 'x.js') {
+  const out = [];
+  const re = new RegExp(`(['"])${key.replace(/\./g, '\\.')}\\1`, 'g');
+  for (let m; (m = re.exec(code));) {
+    const before = code.slice(Math.max(0, m.index - 40), m.index);
+    const after = code.slice(m.index + m[0].length);
+    if (/writeSetting\s*\(\s*$/.test(before)) {
+      const value = /^\s*,\s*([^;\n]*?)\)\s*[;)\n,]/.exec(after)?.[1] ?? '?';
+      out.push({ file, kind: 'write', value: value.trim(), text: m[0] });
+    } else if (/getItem\s*\(\s*$/.test(before)) out.push({ file, kind: 'read', text: m[0] });
+    else out.push({ file, kind: 'other', text: before.trim().slice(-30) + m[0] });
+  }
+  return out;
+}
+
+const all = (key) => Object.entries(sources).flatMap(([file, code]) => usesOf(key, code, file));
+
+describe('mp.classic (A12): the version choice', () => {
+  test('it is written only through the settings write, from js/triggers.js, and only as \'1\' or a removal', () => {
+    const uses = all('mp.classic');
+    assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], 'no write that bypasses writeSetting, no other use');
+    const writes = uses.filter((u) => u.kind === 'write');
+    assert.deepEqual(writes.map((u) => u.file), ['triggers.js', 'triggers.js']);
+    assert.deepEqual(writes.map((u) => u.value).sort(), ["'1'", 'null']);
+    assert.ok(uses.some((u) => u.kind === 'read' && u.file === 'triggers.js'), 'Settings reads it when it opens');
+  });
+
+  test('the scanner can fail: a direct setItem, a wrong value and a write from another file are found', () => {
+    assert.equal(usesOf('mp.classic', "localStorage.setItem('mp.classic', '1');").filter((u) => u.kind === 'other').length, 1);
+    assert.equal(usesOf('mp.classic', "localStorage.removeItem(\"mp.classic\");").filter((u) => u.kind === 'other').length, 1);
+    assert.deepEqual(usesOf('mp.classic', "writeSetting('mp.classic', 'true');", 'a.js').map((u) => u.value), ["'true'"]);
+    assert.deepEqual(usesOf('mp.classic', "writeSetting('mp.classic', null);").map((u) => u.value), ['null']);
+    assert.deepEqual(usesOf('mp.classic', "const v = localStorage.getItem('mp.classic');").map((u) => u.kind), ['read']);
+    assert.equal(usesOf('mp.classic', stripComments("// writeSetting('mp.classic', '1')\n/* getItem('mp.classic') */")).length, 0);
+  });
+});
+
+describe('the settings write', () => {
+  test('writeSetting is the only function of js/ that sets or removes a settings key, and it catches', () => {
+    const code = sources['utils.js'];
+    const body = /function writeSetting\([^)]*\)\s*\{([\s\S]*?)\n\}/.exec(code)?.[1] ?? '';
+    assert.match(body, /try\s*\{[\s\S]*localStorage\.removeItem\(key\)[\s\S]*localStorage\.setItem\(key, String\(value\)\)[\s\S]*\}\s*catch/);
+    assert.match(body, /return true/);
+    assert.match(body, /return false/);
+    assert.doesNotMatch(body, /console\./, 'a failed write logs nothing');
+    // no other file writes a key that starts with hw.sort, hw.particles or mp. directly
+    for (const [file, text] of Object.entries(sources)) {
+      for (const m of text.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*(['"])(hw\.sort|hw\.particles\w*|mp\.\w+)\1/g)) {
+        assert.fail(`${file} writes ${m[2]} directly`);
+      }
+    }
+  });
+});
