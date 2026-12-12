@@ -186,3 +186,31 @@ describe("classic's forms (v1.1.4, B1)", () => {
     assert.deepEqual(findNestedForms('<form id="a"></form><form id="b"></form>'), []);
   });
 });
+
+/** The `<button>` tags of the part of `source` between `<dialog id="<id>">` and its `</dialog>` that have no `type="button"` (B11). */
+export function untypedButtonsIn(source, id) {
+  const start = source.search(new RegExp(`<dialog\\b[^>]*\\bid\\s*=\\s*"${id}"`));
+  if (start < 0) return [`no <dialog id="${id}">`];
+  const end = source.indexOf('</dialog>', start);
+  return tags(source.slice(start, end)).filter((t) => t.name === 'button' && t.attrs.type !== 'button').map((t) => t.attrs.id ?? '(no id)');
+}
+
+describe("classic's Settings buttons (v1.1.4, B11)", () => {
+  test('every <button> in the settings dialog has type="button"', () => {
+    assert.deepEqual(untypedButtonsIn(html, 'settingsModal'), []);
+    assert.ok(tags(html.slice(html.indexOf('id="settingsModal"'), html.indexOf('id="itemDialog"'))).filter((t) => t.name === 'button').length >= 8, 'the scan sees the settings buttons');
+  });
+
+  test('the scanner can fail: a button with no type, or with another type, is found', () => {
+    assert.deepEqual(untypedButtonsIn('<dialog id="settingsModal"><button id="a">x</button><button type="button" id="b"></button><button type="submit" id="c"></button></dialog>', 'settingsModal'), ['a', 'c']);
+    assert.deepEqual(untypedButtonsIn('<dialog id="other"></dialog>', 'settingsModal'), ['no <dialog id="settingsModal">']);
+  });
+
+  test('js/themeSystem.js gives every button it creates type = \'button\' (the custom tile\'s cross is inside the settings form)', () => {
+    const code = fs.readFileSync(classicPath('js/themeSystem.js'), 'utf8');
+    const created = [...code.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*document\.createElement\(\s*['"]button['"]\s*\)/g)].map((m) => m[1]);
+    assert.ok(created.length >= 1, 'it creates the tile\'s cross');
+    assert.equal((code.match(/createElement\(\s*['"]button['"]/g) ?? []).length, created.length, 'every createElement(\'button\') is assigned to a name');
+    for (const name of created) assert.match(code, new RegExp(`\\b${name}\\.type\\s*=\\s*['"]button['"]`), `${name}.type = 'button'`);
+  });
+});

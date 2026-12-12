@@ -8,8 +8,8 @@
 //    it must work with Force Dark on and with WebGL off. The About fetch and dialog don't depend on WebGL. The other tests
 //    add nothing for those projects.
 //
-// Settings -> About is a <button> without type inside the settings <form method="dialog">, so it also closes the settings
-// dialog (B11, bugs1). The test for it therefore only asserts that the About dialog opens.
+// Settings -> About opens over Settings, which stays open under it (v1.1.4, B11: the button has type="button"); it used to submit the
+// settings form and close Settings.
 
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
@@ -120,6 +120,8 @@ test('Settings -> About opens the About dialog with the same content', async ({ 
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
   await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+  // Changes on purpose in v1.1.4 (B11): Settings is still open under About.
+  await expect(page.locator('#settingsModal')).toBeVisible();
 });
 
 // Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
@@ -160,6 +162,7 @@ test('the title is red after an error and as before after a later successful ope
   await waitForLoaded(page);
   const title = page.locator('#readmeDialogTitle');
   const style = () => title.evaluate((t) => ({ color: t.style.color, display: t.style.display, align: t.style.alignItems }));
+  // Changes on purpose in v1.1.4 (B11): About opens over Settings, which stays open when About closes, so Settings is closed too.
   const open = async () => {
     await page.locator('#settingsBtn').click();
     await page.locator('#settingsInfo').click();
@@ -168,6 +171,8 @@ test('the title is red after an error and as before after a later successful ope
   const close = async () => {
     await page.locator('#closeReadmeBtn').click();
     await expect(dialog(page)).toBeHidden();
+    await page.locator('#closeSettingsBtn').click();
+    await expect(page.locator('#settingsModal')).toBeHidden();
   };
   expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' });
 

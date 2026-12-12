@@ -7,6 +7,10 @@ document.getElementById("closeSettingsBtn").onclick = () => {
   document.getElementById("settingsModal").close();
 };
 
+// B11 (v1.1.4): no Enter submits Settings, whatever the field (a text, number, radio or checkbox input, a colour input). Every button in it
+// has type="button", and this listener covers the implicit submission that is left (a form with no submit button and a single field).
+document.getElementById("settingsItemForm").addEventListener('submit', (e) => e.preventDefault());
+
 // The bottom Close sits inside the settings form (v1.1.4, B1: the theme editor is a div now, so the form no longer ends early) and has
 // type="button": it closes Settings as the header's cross does.
 document.getElementById("closeSettingsBottomBtn").onclick = () => {

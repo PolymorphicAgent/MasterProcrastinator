@@ -92,8 +92,8 @@ async function openSettings(page) {
 
 const tile = (page, id) => page.locator(`xpath=//*[contains(concat(' ', @class, ' '), ' theme-tile ')][@data-theme-id=${xpathString(id)}]`);
 /**
- * Click a tile's delete button. The button is a <button> without type inside the settings <form method="dialog">, so the
- * click also submits that form and closes the settings dialog (the pitfall CLAUDE.md lists, the same family as B11).
+ * Click a tile's delete button. Until v1.1.4 (B11) the button had no type inside the settings <form method="dialog">, so the
+ * click also submitted that form and closed the settings dialog; it has type="button" now and Settings stays open.
  * Whether the dialog stays open is not this spec's business: it only reopens it when it needs it.
  */
 async function clickDelete(page, id) {

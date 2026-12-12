@@ -566,6 +566,7 @@ function createThemeTile(theme) {
     // Delete button for custom themes
     if (!theme.isPreset) {
         const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button'; // B11: inside the settings form a button with no type is a submit button, and the first one is Enter's default
         deleteBtn.className = 'theme-tile-delete';
         deleteBtn.innerHTML = '✕';
         deleteBtn.title = 'Delete this custom theme';
