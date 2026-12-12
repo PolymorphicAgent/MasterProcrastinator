@@ -2,10 +2,10 @@
 // doctor, the stamp and the host checks), so a syntax slip would otherwise surface in the middle of a Finalize.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TOOLS = path.join(ROOT, 'tools');
@@ -29,3 +29,37 @@ test('tools/look.mjs parses its arguments', async () => {
   assert.throws(() => parseArgs(['--base', 'a', '--head', 'b', '--scenario', 'nope']), /unknown scenario/);
   assert.throws(() => parseArgs(['--base', 'a', '--head', 'b', '--bogus']), /unknown argument/);
 });
+
+// v1.1.6 (brief item 9): every tool answers --help with exit 0 and a first line that starts "usage:", on every OS (the check-container
+// tool answers it before its Linux-only platform check), and importing a tool prints nothing, spawns nothing and ends by itself.
+const run = (args, { timeout = 30_000 } = {}) =>
+  new Promise((resolve) => {
+    execFile(process.execPath, args, { timeout, windowsHide: true }, (err, stdout, stderr) => {
+      resolve({ code: err ? (err.killed ? 'timeout' : err.code) : 0, stdout, stderr });
+    });
+  });
+
+for (const f of files) {
+  test(`tools/${f} --help exits 0 and its first line starts "usage:"`, async () => {
+    const r = await run([path.join(TOOLS, f), '--help']);
+    assert.equal(r.code, 0, `exit ${r.code}\n${r.stderr}`);
+    assert.match(r.stdout.split('\n')[0], /^usage: /);
+  });
+
+  test(`importing tools/${f} prints nothing, spawns nothing and exits by itself`, async () => {
+    // The child patches child_process so that any spawn is an error, then imports the tool: a tool whose main runs on import
+    // prints (or throws on its first spawn), and one that starts a server or a timer never ends within the limit.
+    const url = pathToFileURL(path.join(TOOLS, f)).href;
+    const harness = [
+      "import cp from 'node:child_process';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "for (const k of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) cp[k] = () => { throw new Error('spawned: ' + k); };",
+      'syncBuiltinESMExports();',
+      `await import(${JSON.stringify(url)});`,
+    ].join('\n');
+    const r = await run(['--input-type=module', '-e', harness], { timeout: 15_000 });
+    assert.equal(r.code, 0, `exit ${r.code}\n${r.stderr}`);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, '');
+  });
+}
