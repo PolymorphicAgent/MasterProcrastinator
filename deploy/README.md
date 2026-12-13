@@ -168,7 +168,11 @@ added the header.
     scope it), so it also redirects the zone's other sites, which is normally harmless; or
   - a **Single Redirect** rule built from the "Redirect from HTTP to HTTPS" template, scoped to this hostname (and the
     temporary one), status 301, query string kept.
-- **Off for this hostname:** Rocket Loader, Email Address Obfuscation, automatic Web Analytics injection, Zaraz,
+- **Cloudflare Web Analytics** stays on (the owner's choice, 2026-12-13: switching it off for one hostname is a paid
+  feature). Its automatic setup injects a `beacon.min.js` script into every page; classic's CSP blocks it, so it loads
+  nothing and sends nothing, and the console shows one CSP error. `check-host --public` takes exactly that tag out before
+  comparing and prints `bytes` as a `warn` line, not a failure.
+- **Off for this hostname:** Rocket Loader, Email Address Obfuscation, Zaraz,
   **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
   monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
   would send reports off the site, and `check-host`'s CSP check fails on it), and any other HTML rewriting.
@@ -236,7 +240,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `up` fails on the bind mount ("bind source path does not exist") | The data folder doesn't exist | Create it as in Setup, with its owner |
 | The container restarts, or `ps` says `unhealthy` | The server refused to start or stopped answering | `docker compose -f deploy/docker-compose.mp.yml logs mp` shows its start-up error (an invalid `CSP_MODE`, a port in use) |
 | `check-host`'s `bytes` fails with "line endings only" | The checkout holds CRLF files (a copied Windows tree) | Clone again on the Linux host |
-| `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML; the detail shows the added tag's opening (a `beacon.min.js` script is Web Analytics) | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
+| `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML; the detail shows the added tag's opening (Web Analytics' own `beacon.min.js` tag is accepted and only warns, so this is something else) | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
 | `cache-control` or `cache-as-delivered` names an added `max-age` | A Cache Rule or Browser TTL is adding one | Set Browser TTL to "Respect origin" for this hostname, and remove the drain's rule |
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
