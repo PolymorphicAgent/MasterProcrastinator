@@ -140,6 +140,9 @@ test('the file\'s Blob is made from parts: one Blob per stored file, none of the
   await spyBlobs(page);
   const files = ['f_m1', 'f_m2', 'f_m3'].map((id, n) => ({ id, name: `${id}.bin`, type: 'application/octet-stream', bytes: new Uint8Array(MiB).fill(n + 1) }));
   await bootWith(page, [task('t_m', 'Three files', { attachments: files.map((f) => att(f.id, f.name, f.type)) })], { files });
+  // the draw's pills read their files and make their own typed Blob copies after the first render: the spy records from the Export click on,
+  // so it starts when the three pills have their URLs (IN-2: it used to start at once, and a slow read put three extra 'blob' events first)
+  await expect(page.locator('.attachment-pill[href^="blob:"]')).toHaveCount(3);
   await startRecording(page);
   const text = await exportText(page);
   const events = await eventsOf(page);
@@ -214,6 +217,9 @@ test('the files question\'s retry gets its own hold: the first file is read and 
     };
   });
   const seen = dialogsOf(page, true);
+  // the draw's reads are done when the icon and both pills have their URLs (the draw read x2 before the planted failure above)
+  await expect(page.locator('.todo-item .icon[src^="blob:"]')).toHaveCount(1);
+  await expect(page.locator('.attachment-pill[href^="blob:"]')).toHaveCount(2);
   await startRecording(page);
   const text = await exportText(page);
   expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', WORDS.exportWithout]]);
