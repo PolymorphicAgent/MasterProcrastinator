@@ -33,6 +33,18 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   and 1.1 changes none, and Cloudflare's cache is purged at the cutover. **The 7 days count from this check, so CP-1's cutover comes no earlier than
   2026-12-12 19:53 UTC.**
 
+### The parent's checks before the CP-1 message (roadmap §8)
+
+- **2026-12-13 12:40 UTC, the fresh-clone drill** on `main` at 6bc70c5 (v1.1.6's merge):
+  `git -c core.autocrlf=true clone --no-local` of the main checkout, 378 tracked files, no CRLF file in the work tree;
+  `npm ci --offline` (0 vulnerabilities); `npm run doctor`: 22 checks, 0 failed, 0 warnings; `MP_WORKERS=14 npm test`
+  exited 0: unit 1059, server 421, e2e 2628 passed and 102 skipped (11.3 min), timing pass 6 passed and 2 skipped.
+  `git grep -n -i -E "C:[\\/]Users|App[D]ata"` found one hit, `docs/progress/v1.1.0.md:168` (Playwright's browser folder
+  under the Windows local app-data folder), a history line, allowed. The four docs a new session reads (CLAUDE.md, decisions.md, state.md, new-machine.md) were
+  read by v1.1.6's fresh-clone reviewer on the branch and by the parent in Finalize; nothing missing. The clone was deleted.
+- **2026-12-13, the stale CRLF files:** none. `git ls-files --eol | grep w/crlf` prints nothing in the main checkout and
+  in every worktree (this machine's checkout was cloned after `.gitattributes`).
+
 ### The machine move (roadmap §8, CP-1 step 11)
 
 - **2026-12-08:** the owner plans to move development to a more powerful machine, in a new session, after CP-1, and
