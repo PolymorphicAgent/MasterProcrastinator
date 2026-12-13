@@ -42,6 +42,12 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   `git grep -n -i -E "C:[\\/]Users|App[D]ata"` found one hit, `docs/progress/v1.1.0.md:168` (Playwright's browser folder
   under the Windows local app-data folder), a history line, allowed. The four docs a new session reads (CLAUDE.md, decisions.md, state.md, new-machine.md) were
   read by v1.1.6's fresh-clone reviewer on the branch and by the parent in Finalize; nothing missing. The clone was deleted.
+- **2026-12-13 12:45 UTC, the Windows-side `npm test`** of the CP-1 candidate, in a Windows clone made from the Windows
+  side (case-insensitive folders), Node 24.21.0 for Windows, PowerShell, `MP_WORKERS=8` (doctor's suggestion; 33 GiB free
+  with WSL running). The first run, on 37d64e2, failed one unit test (`deploy-readme.test.js`: `--repo /repo` resolves to
+  `C:\repo` on Windows), fixed on `fix/v1.1.6-windows-repo-path`. The run on 8c1457c exited 0: unit 1051 passed and 2
+  skipped, server 409 passed and 2 skipped (the POSIX-only cases), e2e 2628 passed and 102 skipped (16.3 min), timing pass
+  6 passed and 2 skipped. **The CP-1 candidate is 8c1457c.**
 - **2026-12-13, the stale CRLF files:** none. `git ls-files --eol | grep w/crlf` prints nothing in the main checkout and
   in every worktree (this machine's checkout was cloned after `.gitattributes`).
 
