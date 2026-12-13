@@ -458,7 +458,12 @@ export async function main(argv, deps = {}) {
   const out = deps.out ?? ((line) => process.stdout.write(`${line}\n`));
   const err = deps.err ?? ((line) => process.stderr.write(`${line}\n`));
   try {
-    if (argv.includes('--help') || argv.includes('-h')) {
+    // -h and --help are doctor's own only before the `--` that starts a --watch command: after it they belong to the
+    // watched command, which must run (FX-4).
+    const watchAt = argv.indexOf('--watch');
+    const commandAt = watchAt === -1 ? -1 : argv.indexOf('--', watchAt + 1);
+    const own = commandAt === -1 ? argv : argv.slice(0, commandAt);
+    if (own.includes('--help') || own.includes('-h')) {
       out(USAGE);
       out('  the report: OS, Node, git, Playwright and its browsers, CPUs, RAM, disk, the repo path, and the suggested MP_WORKERS');
       out('  --watch -- <command>: run it, tee its output, sample the free RAM every 5 s, count the load-class failure strings');

@@ -404,6 +404,24 @@ describe('--watch with a real child', () => {
     assert.equal(three, 3, 'the doctor exits with the command\'s status');
   });
 
+  test('-h and --help after "--watch --" belong to the command, which runs; before it they are the doctor\'s own (FX-4)', async () => {
+    for (const flag of ['-h', '--help']) {
+      const stdout = sink();
+      const lines = [];
+      const code = await main(['--watch', '--', process.execPath, '-e', 'console.log("child ran " + process.argv.slice(1).join(" ")); process.exit(5)', '--', flag], { out: (l) => lines.push(l), watch: { freemem: () => 3 * GIB, stdout, stderr: sink() } });
+      assert.equal(code, 5, `${flag}: the exit is the command's`);
+      assert.match(stdout.chunks.join(''), new RegExp(`child ran ${flag}`), `${flag}: the child saw it`);
+      assert.ok(!lines.some((l) => /^usage:/.test(l)), `${flag}: no usage text`);
+      assert.match(lines.join('\n'), /exit status 5/);
+    }
+    // Doctor's own flag still answers, before --watch or in place of the command.
+    for (const argv of [['-h'], ['--help', '--watch', '--', 'x'], ['--watch', '--help'], ['--json', '-h']]) {
+      const lines = [];
+      assert.equal(await main(argv, { out: (l) => lines.push(l) }), 0, argv.join(' '));
+      assert.match(lines[0], /^usage:/, argv.join(' '));
+    }
+  });
+
   test('a command that cannot start is reported and exits 127', async () => {
     const lines = [];
     const code = await runWatch(['definitely-not-a-command-mp'], { out: (l) => lines.push(l), stdout: sink(), stderr: sink(), freemem: () => 3 * GIB });
