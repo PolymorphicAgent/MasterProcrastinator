@@ -343,7 +343,8 @@ async function dialogFileRecord(id) {
 // The cards themselves are built at once, before the first read (v1.1.3, R11): one per shown attachment and one for an icon, each
 // with its final caption, FILE_PLACEHOLDER_SVG as its picture and the cross of an attachment with an id, so the dialog opens at the
 // height it keeps (the previews used to add a row of cards after it was shown, and it grew and re-centred). A read only fills a
-// card in: the picture of a file that decodes, "(unavailable)" in its caption. A record that is missing leaves its card as built.
+// card in: the picture of a file with a safe image kind (its <img>'s error swaps the placeholder in if it can't decode it), "(unavailable)"
+// in its caption. A record that is missing leaves its card as built.
 let previewGen = 0;
 
 /** One preview card, added to the dialog: the placeholder picture and `caption`. */
