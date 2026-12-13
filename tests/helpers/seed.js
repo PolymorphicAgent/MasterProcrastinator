@@ -22,6 +22,7 @@ const DB_VERSION = 1;
 const STORE = 'files';
 const READ_ATTEMPTS = 3; // readFiles: attempts on a NotReadableError
 const READ_RETRY_MS = 100; // readFiles: pause between attempts
+const PROBE_MS = 10000; // readFiles: how long the probe in a new page may take
 
 /** Turn a file spec into { id, name, type, base64 }. */
 function encodeFile(f) {
@@ -104,11 +105,16 @@ export async function readLocal(page, keys) {
  *
  * Reading a blob can fail once with a `NotReadableError` (seen when two suites ran at once: most likely a short lock on
  * the fresh blob file; classic is not involved). On that error the whole store is read again in a new transaction, at most
- * READ_ATTEMPTS times, READ_RETRY_MS apart. If every attempt fails it throws, and the message says so. Any other error is
- * thrown at once.
+ * READ_ATTEMPTS times, READ_RETRY_MS apart. Any other error is thrown at once. If every attempt fails it throws, and the
+ * message says so ("failed with NotReadableError in all 3 attempts"), names the record whose read failed, and adds two probes
+ * (v1.1.4, item 23), so that the evidence can tell a broken blob from a page that can no longer read any blob: whether a fresh
+ * Blob reads in the same page right then (`blob.text()`: never `arrayBuffer`, which the failure may be on, and no `getAll`),
+ * and whether the same record reads in a new page of the same context (the blank page of the app's origin that `seed` visits,
+ * closed again). Each probe reports its own error by name and never throws past the message.
  */
 export async function readFiles(page) {
-  return page.evaluate(async ({ name, version, store, attempts, delayMs }) => {
+  const outcome = await page.evaluate(async ({ name, version, store, attempts, delayMs }) => {
+    let reading = null; // the id of the record whose blob is being read
     const readStore = async () => {
       const db = await new Promise((resolve, reject) => {
         const req = indexedDB.open(name, version);
@@ -120,6 +126,7 @@ export async function readFiles(page) {
       });
       let records;
       try {
+        reading = null;
         records = await new Promise((resolve, reject) => {
           const r = db.transaction(store).objectStore(store).getAll();
           r.onsuccess = () => resolve(r.result);
@@ -130,6 +137,7 @@ export async function readFiles(page) {
       }
       const out = [];
       for (const rec of records) {
+        reading = rec.id;
         const buf = rec.blob ? new Uint8Array(await rec.blob.arrayBuffer()) : new Uint8Array();
         let bin = '';
         for (const b of buf) bin += String.fromCharCode(b);
@@ -139,14 +147,84 @@ export async function readFiles(page) {
     };
     for (let attempt = 1; ; attempt++) {
       try {
-        return await readStore();
+        return { files: await readStore() };
       } catch (e) {
         if (!e || e.name !== 'NotReadableError') throw e;
         if (attempt >= attempts) {
-          throw new Error(`readFiles: reading the files store failed with NotReadableError in all ${attempts} attempts (last: ${e.message})`);
+          // the probe of a fresh Blob, now, in this page
+          let fresh;
+          try {
+            const text = await new Blob(['probe']).text();
+            fresh = text === 'probe' ? 'reads' : `read the wrong text (${JSON.stringify(text)})`;
+          } catch (err) {
+            fresh = `fails with ${err && err.name}: ${err && err.message}`;
+          }
+          return { gaveUp: { last: e.message, id: reading, fresh } };
         }
         await new Promise((r) => setTimeout(r, delayMs));
       }
     }
   }, { name: DB_NAME, version: DB_VERSION, store: STORE, attempts: READ_ATTEMPTS, delayMs: READ_RETRY_MS });
+  if (outcome.files) return outcome.files;
+  const { last, id, fresh } = outcome.gaveUp;
+  const record = id === null ? 'none (the failure was not in a blob read)' : JSON.stringify(id);
+  const elsewhere = id === null ? 'not tried' : await probeRecordInNewPage(page, id);
+  throw new Error(
+    `readFiles: reading the files store failed with NotReadableError in all ${READ_ATTEMPTS} attempts (last: ${last}). ` +
+      `The record whose read failed: ${record}. ` +
+      `Probes: a fresh Blob read with blob.text() in the same page ${fresh}; ` +
+      `the same record read in a new page of the same context ${elsewhere}.`,
+  );
+}
+
+/** Reads the record with this id in a new page of the page's context (closed afterwards): 'reads (N bytes)' or 'fails with Name: message'. Never throws. */
+async function probeRecordInNewPage(page, id) {
+  const deadline = (promise, ms) => {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`no answer in ${ms} ms`), { name: 'TimeoutError' })), ms); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  };
+  let other = null;
+  try {
+    other = await page.context().newPage();
+    const pattern = `**${SEED_URL}`;
+    await other.route(pattern, (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><title>probe</title>' }),
+    );
+    await other.goto(SEED_URL, { timeout: PROBE_MS });
+    return await deadline(
+      other.evaluate(async ({ name, version, store, id }) => {
+        try {
+          const db = await new Promise((resolve, reject) => {
+            const req = indexedDB.open(name, version);
+            req.onupgradeneeded = () => {
+              if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: 'id' });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+          let rec;
+          try {
+            rec = await new Promise((resolve, reject) => {
+              const r = db.transaction(store).objectStore(store).get(id);
+              r.onsuccess = () => resolve(r.result);
+              r.onerror = () => reject(r.error);
+            });
+          } finally {
+            db.close();
+          }
+          if (!rec) return 'finds no such record';
+          if (!rec.blob) return 'finds a record with no blob';
+          return `reads (${(await rec.blob.arrayBuffer()).byteLength} bytes)`;
+        } catch (err) {
+          return `fails with ${err && err.name}: ${err && err.message}`;
+        }
+      }, { name: DB_NAME, version: DB_VERSION, store: STORE, id }),
+      PROBE_MS,
+    );
+  } catch (err) {
+    return `fails with ${err && err.name}: ${String((err && err.message) || err).split('\n')[0]}`;
+  } finally {
+    if (other) await other.close().catch(() => {});
+  }
 }

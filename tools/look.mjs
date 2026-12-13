@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The look check: the same scenes of two trees of this repository, screenshotted and compared pixel for pixel.
 //
-//   node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N] [--noise N]
+//   node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--viewports 1440,1024,390,320] [--tolerance N] [--noise N]
 //
 // WHEN THE PARENT RUNS IT. In Finalize (roadmap section 2.4, step 5.2) of every version that can change what the page looks
 // like or how it is laid out (roadmap DoD 5): --base is main's checkout (or the worktree that has main checked out) and
@@ -13,12 +13,14 @@
 // WHAT IT DOES. Each tree is served by its own server/mp-server.mjs --dev --port 0 (the port is read from the server's
 // start line, and the X-MP-Root header must name that tree, so a request can never reach the other checkout). Playwright
 // is imported from the head tree's node_modules. Pages are seeded from tests/fixtures/look-tasks.json (of the head
-// tree), with the particles off, and shot at 1440, 1024 and 390 px wide in Midnight and Soft Light. The typing title is
+// tree), with the particles off, and shot at 1440, 1024 and 390 px wide (the default of --viewports; 320 is also known, so
+// `--viewports 1440,1024,390,320` adds the narrowest phone; the order given is the order shot, and an unknown name, a
+// duplicate or an empty list is a usage error) in Midnight and Soft Light. The typing title is
 // masked (it animates). The two images of a scene are compared pixel for pixel in a page canvas (no npm dependency); the
 // diff image shows differing pixels in red. Scenes: the task list (full page), Settings, the New task dialog and About
 // (the last three at 1440 and 1024 only).
 //   --scenario notices  adds the head's notice states (a broken seal, an unreadable hw.tasks, file storage unavailable, and
-//                       the last two together) in both themes at 1440 and 390: screenshots and notices.json, no diff
+//                       the last two together) in both themes at every --viewports width but 1024: screenshots and notices.json, no diff
 //                       (the base has no notice). It needs a head with js/store.js (v1.1.2 or later).
 // OUTPUT. <out> (default <head>/test-results-look/, which is git-ignored) gets the PNGs, summary.json, and each server's log.
 // Never put it under <head>/test-results/: the next `npm test` in that worktree empties that folder at start, and the diff
@@ -43,10 +45,10 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-const USAGE = 'usage: node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--tolerance N] [--noise N]';
+const USAGE = 'usage: node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--viewports 1440,1024,390,320] [--tolerance N] [--noise N]';
 
 export function parseArgs(argv) {
-  const opts = { base: null, head: null, out: null, scenario: 'compare', tolerance: 0, noise: 64, help: false };
+  const opts = { base: null, head: null, out: null, scenario: 'compare', viewports: DEFAULT_VIEWPORTS, tolerance: 0, noise: 64, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -60,6 +62,7 @@ export function parseArgs(argv) {
     else if (flag === '--head') opts.head = value();
     else if (flag === '--out') opts.out = value();
     else if (flag === '--scenario') opts.scenario = value();
+    else if (flag === '--viewports') opts.viewports = value();
     else if (flag === '--tolerance') opts.tolerance = Number(value());
     else if (flag === '--noise') opts.noise = Number(value());
     else if (flag === '--help' || flag === '-h') opts.help = true;
@@ -73,6 +76,11 @@ export function parseArgs(argv) {
   for (const s of scenarios) if (!['compare', 'notices'].includes(s)) throw new Error(`unknown scenario ${JSON.stringify(s)}`);
   if (!scenarios.length) throw new Error('--scenario is empty');
   opts.scenarios = scenarios;
+  const names = opts.viewports.split(',').map((s) => s.trim());
+  if (names.length === 1 && names[0] === '') throw new Error('--viewports is empty');
+  for (const n of names) if (!VIEWPORTS.some((v) => v.name === n)) throw new Error(`unknown viewport ${JSON.stringify(n)} (known: ${VIEWPORTS.map((v) => v.name).join(', ')})`);
+  if (new Set(names).size !== names.length) throw new Error('--viewports names a width twice');
+  opts.viewportList = names.map((n) => VIEWPORTS.find((v) => v.name === n));
   return opts;
 }
 
@@ -180,7 +188,9 @@ const VIEWPORTS = [
   { name: '1440', opts: { viewport: { width: 1440, height: 900 } }, dialogs: true },
   { name: '1024', opts: { viewport: { width: 1024, height: 768 } }, dialogs: true },
   { name: '390', opts: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, dialogs: false },
+  { name: '320', opts: { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true }, dialogs: false },
 ];
+const DEFAULT_VIEWPORTS = '1440,1024,390';
 const THEMES = ['midnight', 'soft-light'];
 
 async function seedPage(page, origin, tasks, theme, extra = {}) {
@@ -190,7 +200,9 @@ async function seedPage(page, origin, tasks, theme, extra = {}) {
     localStorage.clear();
     localStorage.setItem('hw.tasks', JSON.stringify(tasks));
     localStorage.setItem('noFirstVisit', '1');
-    localStorage.setItem('lastLoadedVersion', '1.0');
+    // A returning user who has seen every version's notes: the JSON of a VERSION newer than any tree's, so no tree opens its
+    // version notes over the scenes (B4's check, v1.1.4, reads the bare string '1.0' as older; main's read it as current).
+    localStorage.setItem('lastLoadedVersion', JSON.stringify({ major: 999, minor: 0, ver: 999 }));
     localStorage.setItem('hw.particles', '0');
     localStorage.setItem('hw.mp_active_theme_v1', theme);
     for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v);
@@ -276,9 +288,9 @@ const NOTICES = [
   { name: 'unreadable-nofiles', seed: { 'hw.tasks': '[{"id":"t_x","tit' }, init: failOpen },
 ];
 
-async function noticeScenario(browser, server, tasks, outDir) {
+async function noticeScenario(browser, server, tasks, outDir, viewports) {
   const rows = [];
-  for (const vp of VIEWPORTS.filter((v) => v.name !== '1024')) {
+  for (const vp of viewports.filter((v) => v.name !== '1024')) {
     for (const theme of THEMES) {
       for (const n of NOTICES) {
         const ctx = await browser.newContext({ ...vp.opts });
@@ -330,7 +342,7 @@ async function main() {
 
   let browser;
   let exit = 0;
-  const summary = { base, head, baseTree: treeInfo(base), headTree: treeInfo(head), mainTip: gitOut(head, ['rev-parse', 'main']), baseIsMain: null, out: outDir, scenarios: opts.scenarios, tolerance: opts.tolerance, noise: opts.noise, withinNoise: [], compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
+  const summary = { base, head, baseTree: treeInfo(base), headTree: treeInfo(head), mainTip: gitOut(head, ['rev-parse', 'main']), baseIsMain: null, out: outDir, scenarios: opts.scenarios, viewports: opts.viewportList.map((v) => v.name), tolerance: opts.tolerance, noise: opts.noise, withinNoise: [], compare: [], newErrors: [], notices: null, differences: 0, stoppedServers: [] };
   try {
     const sBase = await startServer(base, 'base', outDir);
     const sHead = await startServer(head, 'head', outDir);
@@ -343,7 +355,7 @@ async function main() {
     // The same software-WebGL flag as playwright.config.js, so the pages see the WebGL the tests see.
     browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
     if (opts.scenarios.includes('compare')) {
-      for (const vp of VIEWPORTS) {
+      for (const vp of opts.viewportList) {
         for (const theme of THEMES) {
           const A = await shoot(browser, sBase, vp, theme, tasks, outDir, 'base');
           const B = await shoot(browser, sHead, vp, theme, tasks, outDir, 'head');
@@ -366,7 +378,7 @@ async function main() {
       }
     }
     if (opts.scenarios.includes('notices')) {
-      summary.notices = await noticeScenario(browser, sHead, tasks, outDir);
+      summary.notices = await noticeScenario(browser, sHead, tasks, outDir, opts.viewportList);
       for (const r of summary.notices) console.log(JSON.stringify({ viewport: r.viewport, theme: r.theme, state: r.state, hidden: r.info?.hidden, rows: r.info?.rows?.map((x) => `${x.id}: ${x.text.slice(0, 70)}`), errors: r.errors.length }));
     }
     if (summary.differences || summary.newErrors.length) exit = 1;

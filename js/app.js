@@ -6,12 +6,15 @@ const SORTS_ACTIVE = ['dueAsc', 'dueDesc', 'title'];
 // left the document (render() is the only code that removes cards), so it draws nothing and makes no object URL (B30).
 let renderGen = 0;
 
+// The ids of the stored files that the cards of the current draw read (v1.1.4, item 24): renderItem adds an id when its card starts the
+// read of that file, never when the read resolves. At its end render() revokes the list URLs of every other id (revokeUnusedListURLs).
+let drawnFileIds = new Set();
+
 // The picture of a file that has no picture of its own: a card's pill before and instead of a thumbnail, and the dialog's preview cards
 const FILE_PLACEHOLDER_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none"><rect width="24" height="24" rx="4" fill="#6d28d9"/><path d="M7 8h10v8H7z" fill="white"/></svg>`);
 
 function render() {
   renderGen++;
-  revokeAllObjectURLs(); // clean up any old object URLs
 
   const filter = els.searchInput.value.trim().toLowerCase();
   const sort = state.sort;
@@ -29,15 +32,22 @@ function render() {
 
   els.todoList.innerHTML = '';
   els.completedList.innerHTML = '';
+  drawnFileIds = new Set();
 
-  active.filter(match).forEach(t => els.todoList.appendChild(renderItem(t)));
-  done.filter(match).forEach(t => els.completedList.appendChild(renderItem(t, true)));
+  // The old cards are gone from here on, so whatever happens below the list URLs of the files that no drawn card reads are revoked
+  // at the end (a throw before this line, in the sorts or the filter, leaves the old cards and their URLs as they are and sweeps nothing).
+  try {
+    active.filter(match).forEach(t => els.todoList.appendChild(renderItem(t)));
+    done.filter(match).forEach(t => els.completedList.appendChild(renderItem(t, true)));
 
-  // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
-  // visibility changes, unload or the 20-minute tick)
-  updateProgress();
-  updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
-  //TODO: toggle particles based on state.particles
+    // render() only reads: hw.tasks is written by the commit in js/store.js and by nothing else (not by render, focus,
+    // visibility changes, unload or the 20-minute tick)
+    updateProgress();
+    updateInlineNotice(); // the inline notice follows the list (an adoption, a delete or a load that moved the items changes it)
+    //TODO: toggle particles based on state.particles
+  } finally {
+    revokeUnusedListURLs(drawnFileIds);
+  }
 }
 
 function renderItem(task, isCompleted=false) {
@@ -68,13 +78,15 @@ function renderItem(task, isCompleted=false) {
     // src stays '' while the record is read and its kind decided; a missing record, or one with no Blob, keeps it (a dangling reference)
     iconEl.style.display = 'block';
     iconEl.src = '';
+    if (typeof task.iconId === 'string') drawnFileIds.add(task.iconId); // this draw reads the file: its URL survives the sweep
     getFileRecord(task.iconId).then(async rec => {
       if (!isCurrent()) return;
       const blob = fileBlobOf(rec);
       if (!blob) return;
-      const src = await iconSourceFor(task.iconId, blob, isCurrent, _objectURLs);
-      if (src === null) return;
-      iconEl.src = src;
+      const result = await iconSourceFor(task.iconId, blob, isCurrent, type => listObjectURL(task.iconId, blob, type));
+      if (result === null) return;
+      if (result.info) setStoredImage(iconEl, result.src, result.info, PLACEHOLDER_ICON, isCurrent); // a typed URL: its error shows the placeholder
+      else iconEl.src = result.src;
       iconEl.alt = rec.name || '';
     }).catch(err => {
       iconEl.title = 'Unavailable'; // file storage is unavailable (or the file can't be read): the notice says why
@@ -137,16 +149,17 @@ function renderItem(task, isCompleted=false) {
     attDiv.appendChild(pill);
 
     // The href is an object URL of a typed copy (item 10): a safe kind opens in a tab, every other kind is octet-stream and downloads. A
-    // safe image that decodes is also the thumbnail, from the same URL. A missing record, or one with no Blob, leaves the pill as it is.
+    // safe image kind that isn't known to fail is also the thumbnail, from the same URL (its error shows the placeholder, item 25). A missing record, or one with no Blob, leaves the pill as it is.
+    if (typeof a.id === 'string' && a.id) drawnFileIds.add(a.id); // this draw reads the file: its URL survives the sweep
     getFileRecord(a.id).then(async rec => {
       if (!isCurrent()) return;
       const blob = fileBlobOf(rec);
       if (!blob) return;
       const info = await fileInfo(a.id, blob);
       if (!isCurrent()) return;
-      const url = typedObjectURL(blob, pillBlobType(info.kind), _objectURLs);
+      const url = listObjectURL(a.id, blob, pillBlobType(info.kind));
       pill.href = url;
-      if (isSafeImageKind(info.kind) && info.decodes) img.src = url;
+      if (isSafeImageKind(info.kind) && info.decodes) setStoredImage(img, url, info, FILE_PLACEHOLDER_SVG, isCurrent);
     }).catch(err => {
       pill.title = fileName + ' (unavailable)';
       console.warn('attachment load failed:', err);
@@ -166,7 +179,7 @@ function renderItem(task, isCompleted=false) {
     // a dispatched dragstart (the mobile project's test path) must not start a drag that is off either
     if (!dragAllowed(isCompleted)) { e.preventDefault(); return; }
     li.classList.add('dragging');
-    e.dataTransfer.setData('text/plain', task.id);
+    e.dataTransfer.setData('text/plain', typeof task.id === 'string' ? task.id : ''); // an id that isn't a string throws in Firefox (B34); the drop finds the task by the card's object, not by this value
     e.dataTransfer.effectAllowed = 'move';
   });
   li.addEventListener('dragend', () => {
@@ -234,11 +247,16 @@ function formValues() {
 // its attachment ids. Save patches only the fields whose value differs from it.
 let dialogSnapshot = null;
 
+// B9 (v1.1.4): the attachments that the dialog's cross removed and Save has not stored yet (file ids, memory only). openEditor and the dialog's
+// close event clear it, so Cancel, the dialog's close button and Esc discard it; Save copies it before its first await.
+let stagedRemovals = new Set();
+
 const attachmentIdsOf = (task) => (Array.isArray(task?.attachments) ? task.attachments : []).filter(a => isObj(a) && a.id).map(a => a.id);
 
 /** Unsaved input in the item dialog: a value Save would compute differs from the snapshot, or a file was chosen. */
 function dialogHasUnsavedInput() {
   if (!dialogSnapshot) return false;
+  if (stagedRemovals.size) return true; // a staged removal is unsaved input, as typed text is
   if (els.iconInput.files?.length || els.filesInput.files?.length) return true;
   const now = formValues();
   return Object.keys(now).some(k => now[k] !== dialogSnapshot.values[k]);
@@ -293,6 +311,7 @@ putBackDialog.addEventListener('close', () => {
 // The dialog has closed (Save, Cancel, the cross, Esc): drop its snapshot and previews, then do what waited for it.
 els.itemDialog.addEventListener('close', () => {
   dialogSnapshot = null;
+  stagedRemovals = new Set(); // Cancel, the cross and Esc discard a staged removal (B9); Save has its own copy
   setSaving(false); // Cancel, the cross, Esc and a finished Save all end here
   previewGen++; // a preview that resolves now belongs to a dialog that has closed
   revokeDialogObjectURLs();
@@ -324,7 +343,8 @@ async function dialogFileRecord(id) {
 // The cards themselves are built at once, before the first read (v1.1.3, R11): one per shown attachment and one for an icon, each
 // with its final caption, FILE_PLACEHOLDER_SVG as its picture and the cross of an attachment with an id, so the dialog opens at the
 // height it keeps (the previews used to add a row of cards after it was shown, and it grew and re-centred). A read only fills a
-// card in: the picture of a file that decodes, "(unavailable)" in its caption. A record that is missing leaves its card as built.
+// card in: the picture of a file with a safe image kind (its <img>'s error swaps the placeholder in if it can't decode it), "(unavailable)"
+// in its caption. A record that is missing leaves its card as built.
 let previewGen = 0;
 
 /** One preview card, added to the dialog: the placeholder picture and `caption`. */
@@ -351,19 +371,11 @@ function previewRemoveButton(a) {
     e.stopPropagation();
     if (alertIfFilesUnavailable()) return; // a file action, as on the card's pill: it says why instead of removing while storage is down
     if (!storeDialog('confirm', 'Remove this attachment?')) return;
-    // The removal is committed right after the answer (staged removal is B9), and the commit waits out the settle after the
-    // dialog, so a write that another tab made meanwhile is read. The typed fields and the unsaved state stay as they are: the
-    // dialog isn't opened again, only its preview is rebuilt, and the removed id leaves the dialog's copy of the task
-    // and the snapshot so that a later Save can't bring it back.
-    removeAttachment(editingTask, a.id, true, (result) => {
-      if (result.status !== 'written') return;
-      if (editingTask) {
-        if (Array.isArray(editingTask.attachments)) editingTask.attachments = editingTask.attachments.filter(x => !(isObj(x) && x.id === a.id));
-        if (result.ctx.assignedId) editingTask.id = result.ctx.assignedId;
-      }
-      if (dialogSnapshot) dialogSnapshot.attachmentIds = dialogSnapshot.attachmentIds.filter(id => id !== a.id);
-      renderAttachmentPreview(editingTask);
-    });
+    // B9 (v1.1.4): the removal is staged until Save and discarded by Cancel, the dialog's close button and Esc. Nothing is written
+    // here: the preview is drawn again without the card, and Save removes the attachment from the fresh item. The typed fields
+    // and the unsaved state stay as they are: the dialog isn't opened again.
+    stagedRemovals.add(a.id);
+    renderAttachmentPreview(editingTask).catch(err => console.warn('previews failed', err));
   };
   return removeBtn;
 }
@@ -383,6 +395,7 @@ async function renderAttachmentPreview(task) {
   const attachmentCards = [];
   for (const a of (Array.isArray(task?.attachments) ? task.attachments : [])) {
     if (!isObj(a)) continue;
+    if (typeof a.id === 'string' && stagedRemovals.has(a.id)) continue; // staged for removal (B9): no card, so the pins count what Save will keep
     const name = ensurePathLength(textOr(a.name, 'file'), 24);
     const shown = addPreviewCard(name);
     if (typeof a.id === 'string' && a.id) shown.card.append(previewRemoveButton(a)); // no ✕ without an id, as on the card's pill (R10)
@@ -396,15 +409,16 @@ async function renderAttachmentPreview(task) {
     if (unavailable) iconCard.cap.textContent = 'Current icon (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
-      let src;
+      let result;
       try {
-        src = await iconSourceFor(task.iconId, blob, isCurrent, _dialogObjectURLs);
+        result = await iconSourceFor(task.iconId, blob, isCurrent, type => typedObjectURL(blob, type, _dialogObjectURLs));
       } catch (err) {
         console.warn('icon preview failed', err);
-        src = PLACEHOLDER_ICON;
+        result = { src: PLACEHOLDER_ICON, info: null };
       }
-      if (src === null) return;
-      iconCard.img.src = src;
+      if (result === null) return;
+      if (result.info) setStoredImage(iconCard.img, result.src, result.info, PLACEHOLDER_ICON, isCurrent);
+      else iconCard.img.src = result.src;
     }
   }
 
@@ -414,11 +428,11 @@ async function renderAttachmentPreview(task) {
     if (unavailable) cap.textContent = name + ' (unavailable)';
     const blob = fileBlobOf(rec);
     if (blob) {
-      // a safe image that decodes is shown from a typed copy; every other file keeps the file placeholder
+      // a safe image kind that isn't known to fail is shown from a typed copy (its error shows the placeholder); every other file keeps the file placeholder
       try {
         const info = await fileInfo(a.id, blob);
         if (!isCurrent()) return;
-        if (isSafeImageKind(info.kind) && info.decodes) img.src = typedObjectURL(blob, info.kind, _dialogObjectURLs);
+        if (isSafeImageKind(info.kind) && info.decodes) setStoredImage(img, typedObjectURL(blob, info.kind, _dialogObjectURLs), info, FILE_PLACEHOLDER_SVG, isCurrent);
       } catch (err) {
         console.warn('attachment preview failed', err);
       }
@@ -446,6 +460,7 @@ async function openEditor(ref=null) {
   els.colorInput.value = textOr(task?.color, '#6d28d9');
   els.iconInput.value = '';
   els.filesInput.value = '';
+  stagedRemovals = new Set();
   // the snapshot, before the first await: what the controls hold after the assignments above
   dialogSnapshot = { values: formValues(), iconId: task?.iconId || null, attachmentIds: attachmentIdsOf(task) };
 
@@ -486,6 +501,7 @@ els.itemForm.addEventListener('submit', async (e) => {
   // captured before any await: Cancel and a second click can change them
   const task = editingTask;
   const snap = dialogSnapshot;
+  const staged = new Set(stagedRemovals); // B9: Save's own copy, before the first await: a Cancel during the file puts clears the dialog's set, not this one
   const iconFile = els.iconInput.files && els.iconInput.files[0] ? els.iconInput.files[0] : null;
   const chosen = els.filesInput.files ? [...els.filesInput.files] : [];
 
@@ -523,13 +539,21 @@ els.itemForm.addEventListener('submit', async (e) => {
   // once iconId is set), so no later load's move can put the old inline icon back over the chosen one (R8)
   const inlineIconKeys = newIconId ? ['iconDataURL', 'iconName', 'iconType'] : undefined;
 
-  // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments plus the new ones
-  const changedFields = (cur) => {
+  // The fields the user changed (the icon only when a file was chosen), and the fresh task's attachments without the staged removals
+  // (only entries with an id, B9) plus the new ones. `removed` collects the ids that the filter took out: an id another tab already
+  // removed is not there, so it stamps nothing, writes nothing and queues nothing. `attachments` is in the patch only when the filter
+  // removed something or a file was chosen; the new files are appended to the fresh task's attachments, which include any that another
+  // tab added.
+  const changedFields = (cur, removed) => {
     const patch = {};
     for (const k of ['title', 'due', 'description', 'color']) if (values[k] !== snap.values[k]) patch[k] = values[k];
     if (newIconId) patch.iconId = newIconId;
-    // appended to the fresh task's attachments, which include any that another tab added
-    if (newAtt.length) patch.attachments = [...(Array.isArray(cur.attachments) ? cur.attachments : []), ...newAtt];
+    const curAtt = Array.isArray(cur.attachments) ? cur.attachments : [];
+    const kept = staged.size ? curAtt.filter(a => !(isObj(a) && typeof a.id === 'string' && staged.has(a.id))) : curAtt;
+    if (kept.length !== curAtt.length) {
+      for (const a of curAtt) if (isObj(a) && typeof a.id === 'string' && staged.has(a.id) && !removed.includes(a.id)) removed.push(a.id);
+    }
+    if (newAtt.length || kept.length !== curAtt.length) patch.attachments = [...kept, ...newAtt];
     return patch;
   };
 
@@ -559,8 +583,9 @@ els.itemForm.addEventListener('submit', async (e) => {
         // fields and appended files applied, a fresh id, createdAt = updatedAt = now, completed as it was and completedAt
         // now if completed, else null. File references in the copy are kept, even if their records are gone.
         const now = Date.now();
+        // (the staged removals are not in the copy; the old task's files are queued by the tab that deleted it, so nothing is freed)
         list.unshift(patchTaskItem(task, {
-          ...changedFields(task),
+          ...changedFields(task, []),
           id: uid(), createdAt: now, updatedAt: now, completedAt: task.completed ? now : null,
         }, { remove: inlineIconKeys }));
         return list;
@@ -570,9 +595,11 @@ els.itemForm.addEventListener('submit', async (e) => {
       const cur = list[i];
       // B24 (item 7): the fresh item holds inline data (this tab's copy was stale): nothing is written, the commit says why
       if (holdsInlineData(cur)) { ctx.inline = true; return null; }
-      const patch = changedFields(cur);
+      const removed = [];
+      const patch = changedFields(cur, removed);
       if (!Object.keys(patch).length) return null; // a Save that changes nothing writes nothing
-      if (newIconId) ctx.freed = [cur.iconId]; // the fresh item's old icon stops being used (queued in done, §4.8)
+      // the files that stop being used (queued in done, §4.8): the fresh item's old icon, and the attachments the filter removed
+      if (newIconId || removed.length) ctx.freed = [...(newIconId ? [cur.iconId] : []), ...removed];
       list[i] = patchTaskItem(cur, patch, { stamp: true, remove: inlineIconKeys }); // an edit that changes something is a content change (item 8)
       return list;
     },
@@ -628,13 +655,14 @@ els.itemForm.addEventListener('submit', async (e) => {
   commitSave(false);
 });
 
-// Remove one attachment from a task (the card's pill and the dialog's preview): a by-id patch on the fresh task. Its file is
-// queued in mp.pendingDeletes once the list is stored (v1.1.3, §4.8), unless a task of the stored list still references it.
-function removeAttachment(taskRef, fileId, fromDialog, onDone) {
+// Remove one attachment from a task (the card's pill): a by-id patch on the fresh task. Its file is queued in mp.pendingDeletes once the
+// list is stored (v1.1.3, §4.8), unless a task of the stored list still references it. The Edit dialog's cross doesn't come here any more:
+// it stages the removal until Save (B9, v1.1.4).
+function removeAttachment(taskRef, fileId) {
   if (typeof fileId !== 'string' || !fileId) return; // an attachment with no id (unmoved inline data) is never matched by "no id" (R10)
   const target = resolveTask(taskRef);
   if (!target) return;
-  return (fromDialog ? dialogCommit : tasksCommit)({
+  return tasksCommit({
     name: 'removeAttachment',
     apply(list, ctx) {
       const i = findTaskIndex(list, target);
@@ -644,15 +672,12 @@ function removeAttachment(taskRef, fileId, fromDialog, onDone) {
       if (!Array.isArray(cur.attachments)) return null;
       const next = cur.attachments.filter(a => !(isObj(a) && a.id === fileId));
       if (next.length === cur.attachments.length) return null;
-      const hadId = typeof cur.id === 'string';
       list[i] = patchTaskItem(cur, { attachments: next }, { stamp: true }); // an attachment removal is a content change (item 8)
-      if (!hadId) ctx.assignedId = list[i].id;
       return list;
     },
     done(result) {
       if (result.status === 'written') queueFreedFiles([fileId], result.list);
       if (result.ctx.inline) { storeDialog('alert', inlineReadOnlyMessage()); render(); }
-      if (onDone) onDone(result);
     },
   });
 }
@@ -723,7 +748,7 @@ function duplicateTask(ref) {
       // completedAt: null. Every other field is copied as it is (classic doesn't interpret v2's fields).
       const now = Date.now();
       copy.id = uid();
-      copy.title = copy.title + ' (copy)';
+      copy.title = typeof copy.title === 'string' ? copy.title + ' (copy)' : '(copy)'; // a title that can't become a string would throw here (B34)
       copy.completed = false;
       copy.createdAt = now;
       copy.updatedAt = now;
@@ -767,8 +792,12 @@ els.searchInput.addEventListener('input', () => {
 els.sortSelect.addEventListener('change', (e) => {
   cancelDrag();
   const changed = e.target.value !== state.sort; // a key is written only when it changes (item 11)
+  if (changed && !writeSetting('hw.sort', e.target.value)) {
+    // the write failed (v1.1.4, item 10): the menu shows the sort it showed before, and the state and the list stay as they were
+    e.target.value = [...e.target.options].some((o) => o.value === state.sort) ? state.sort : 'manual';
+    return;
+  }
   state.sort = e.target.value;
-  if (changed) writeSetting('hw.sort', state.sort);
   render();
 });
 
@@ -833,8 +862,11 @@ function exportFilesDownError(cause) {
   return e;
 }
 
-/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. */
+/** A stored file record with a blob for the export, or null when there is none; a failed read throws ExportFilesDown. Only a file id is read
+ *  (B34): any other id, an object above all (the record read throws on it, and that was taken for file storage being down), is left out as a
+ *  missing record is, with no question. */
 async function exportRecord(id) {
+  if (!isFileId(id)) return null;
   let rec;
   try {
     rec = await getFileRecord(id);
@@ -844,16 +876,36 @@ async function exportRecord(id) {
   return fileBlobOf(rec) ? rec : null;
 }
 
+/**
+ * The data URL of a stored file's blob, or null when its bytes can't be read (B35): a rejection of the encode whose name is neither
+ * TimeoutError nor AbortError, which is the reader's own `error` (NotReadableError, NotFoundError and the like). The file is then left out
+ * with v2's marker and the export goes on. A deadline that passed (TimeoutError) or an abort still means that file storage is down:
+ * it throws ExportFilesDown and Export asks its files question.
+ */
 async function exportDataURL(blob) {
   try {
     return await blobToDataURL(blob);
   } catch (err) {
-    throw exportFilesDownError(err);
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw exportFilesDownError(err);
+    return null;
   }
 }
 
-/** The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files. */
-async function buildExportTasks(tasks, down) {
+/** An icon that the export leaves out: v2's marker (§4.13), and no reference or inline field of it. */
+function omitIcon(tcopy) {
+  for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
+  tcopy.iconOmitted = true;
+}
+
+/**
+ * The tasks as the export file holds them. `down`: write the markers for every stored reference instead of reading the files.
+ * `run` is the carrier of one run (v1.1.4): `run.unreadable` collects the names of the files whose bytes couldn't be read and that were
+ * left out with a marker (B35); without it nothing is collected. `run.hold` (item 26, I3) is the export's hold (newExportHold in
+ * js/store.js): each stored file's data URL is handed to it right after its encode and the copy holds its sentinel, so the export's text
+ * is cut at the sentinels and every data URL is its own Blob. With no `run.hold` the copies hold the data URL strings, as before: the
+ * oracle of the tests is buildExportTasks(state.tasks, false).
+ */
+async function buildExportTasks(tasks, down, run) {
   const out = [];
   for (const t of tasks) {
     const tcopy = { ...t };
@@ -861,14 +913,19 @@ async function buildExportTasks(tasks, down) {
     // icon: the inline fields (iconDataURL, iconName, iconType) pass through as they are
     if (typeof t.iconId === 'string' && t.iconId) {
       if (down) {
-        for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k]; // an item with an iconId holds no inline icon (R8)
-        tcopy.iconOmitted = true;
+        omitIcon(tcopy);
       } else {
         const rec = await exportRecord(t.iconId);
         if (rec) {
-          tcopy.iconDataURL = await exportDataURL(rec.blob);
-          tcopy.iconName = rec.name;
-          tcopy.iconType = rec.type;
+          const url = await exportDataURL(rec.blob);
+          if (url === null) {
+            omitIcon(tcopy);
+            if (run) run.unreadable.push(textOr(rec.name, textOr(t.iconName, 'file')));
+          } else {
+            tcopy.iconDataURL = run && run.hold ? run.hold.hold(url) : url;
+            tcopy.iconName = rec.name;
+            tcopy.iconType = rec.type;
+          }
         }
       }
     }
@@ -881,11 +938,13 @@ async function buildExportTasks(tasks, down) {
       if (down) { outAtt.push({ name: a.name, type: a.type, omitted: true }); continue; }
       const rec = await exportRecord(a.id);
       if (rec) {
-        outAtt.push({
-          name: rec.name,
-          type: rec.type,
-          dataURL: await exportDataURL(rec.blob)
-        });
+        const url = await exportDataURL(rec.blob);
+        if (url === null) {
+          outAtt.push({ name: a.name, type: a.type, omitted: true }); // B35: the bytes can't be read: this file only, as the files question writes it
+          if (run) run.unreadable.push(textOr(rec.name, textOr(a.name, 'file')));
+        } else {
+          outAtt.push({ name: rec.name, type: rec.type, dataURL: run && run.hold ? run.hold.hold(url) : url });
+        }
       }
     }
     tcopy.attachments = outAtt;
@@ -916,53 +975,83 @@ async function exportTasksFile() {
   }
   if (down && !storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
   let exportTasks;
+  let run = { unreadable: [], hold: newExportHold() }; // fresh for each build attempt (the retry's has no reads), so a retry holds no part of the first
   try {
-    exportTasks = await buildExportTasks(tasks, down);
+    exportTasks = await buildExportTasks(tasks, down, run);
   } catch (err) {
     if (down || !err || err.name !== 'ExportFilesDown') throw err;
-    // a record read failed: Export stops reading records and asks the same question once
+    // a record read failed or passed its deadline, or an encode did: Export stops reading records and asks the same question once
     console.warn('export: file storage could not be read', err.cause);
     if (!storeDialog('confirm', EXPORT_WITHOUT_FILES_QUESTION)) return;
-    exportTasks = await buildExportTasks(tasks, true);
+    run = { unreadable: [], hold: newExportHold() };
+    exportTasks = await buildExportTasks(tasks, true, run);
   }
-  const blob = new Blob([JSON.stringify({ version:1, exportedAt: new Date().toISOString(), tasks: exportTasks }, null, 2)], { type: 'application/json' });
+  // the file's Blob is made from parts (item 26): the text between the stored files' data URLs, and one Blob per data URL, in order; the bytes
+  // are those of one JSON.stringify(..., null, 2) of the same tree
+  const blob = new Blob(run.hold.parts({ version: 1, exportedAt: new Date().toISOString(), tasks: exportTasks }), { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = 'todo-list.json'; a.click();
   setTimeout(()=>URL.revokeObjectURL(url), 3000);
+  // B35: after the download, one alert names the files that were left out because their bytes couldn't be read (before the flag clears)
+  if (run.unreadable.length) storeDialog('alert', "These files couldn't be read, so the export leaves them out: " + run.unreadable.join(', ') + '.');
 }
+
+// O3/B16 (v1.1.4): Export is single-flight. The flag is set before the first await and cleared in the same `finally` that puts the button's
+// text back, so every exit ends the run: Cancel at the files question, the unreadable alert, a failure, an expired encode and the
+// download. A call while a run goes returns at once, from the header's button and from the notice's. The notice's button is not
+// relabelled (its row is setNotice's, which rewrites a row only when its text or label changes).
+let exporting = false;
 
 /** Export (the header's button and the inline notice's button): never rejects. */
 async function runExport() {
+  if (exporting) return;
+  exporting = true;
+  const label = els.exportBtn.textContent;
+  els.exportBtn.disabled = true;
+  els.exportBtn.textContent = 'Exporting…';
   try {
     await exportTasksFile();
   } catch (err) {
     console.warn('export failed', err);
     storeDialog('alert', 'Export failed: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    exporting = false;
+    els.exportBtn.disabled = false;
+    els.exportBtn.textContent = label;
   }
 }
 
 els.exportBtn.addEventListener('click', () => { runExport(); });
 
 // ---------- Keyboard shortcuts ----------
+// O2/B15 (v1.1.4): `n` opens New Task only for a plain `n`: no Ctrl, Meta or Alt, no key repeat, no IME composition (keyCode 229 too), an
+// event nobody handled before, no open dialog at all (Settings, About, the item dialog and the Put back question, which is a modal of
+// its own: a New Task dialog opened on top of it would leave it unanswerable behind), and the target and the focused element are not a
+// field (input, textarea, select, contenteditable). Shift gives 'N', which opens nothing.
+const isTypingTarget = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
 window.addEventListener('keydown', (e) => {
-  // (the Put back question is a modal of its own: a New Task dialog opened on top of it would leave it unanswerable behind)
-  if (e.key === 'n' && !els.itemDialog.open && !putBackDialog.open && els.searchInput !== document.activeElement) { e.preventDefault(); openEditor(); }
+  if (e.key !== 'n') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.repeat || e.isComposing || e.keyCode === 229) return;
+  if (e.defaultPrevented) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+  e.preventDefault();
+  openEditor();
 });
 
-// fixes hitting reset on enter
+// Enter in the amount or the Max field leaves the field, so its `change` stores the value (it never reset anything)
 window.addEventListener("keypress", (e) => {
-  if (e.key === "Enter" && (document.activeElement === document.getElementById('particleCount'))) {
-    // Cancel the default action
+  const field = document.activeElement;
+  if (e.key === "Enter" && (field === document.getElementById('particleCount') || field === document.getElementById('particleMax'))) {
     e.preventDefault();
-    
-    //unfocus the element
-    document.getElementById('particleCount').blur();
-
-    //force-update particles
-    document.getElementById('particleCount').value = document.getElementById('particleCount').value;
+    field.blur();
   }
-  else if(e.key === "Enter" && els.itemDialog.open && els.descInput != document.activeElement){
+  // B10 part 2 and B32 (v1.1.4): Enter saves only from the title or the due date, with the item dialog open and the Put back question
+  // not. Everywhere else Enter does what the browser does: Cancel cancels, the cross closes, an attachment's cross asks, the
+  // description adds a line, the Put back question's buttons answer it.
+  else if (e.key === "Enter" && els.itemDialog.open && !putBackDialog.open && (e.target === els.titleInput || e.target === els.dueInput)) {
     e.preventDefault();
     //save
     els.saveItemBtn.click();
@@ -993,6 +1082,7 @@ window.addEventListener("keypress", (e) => {
 els.themeToggle.addEventListener('click', () => {
   // Get all themes and find current index
   const allThemes = getAllThemes();
+  const activeThemeId = state.themeSystem.activeThemeId;
   const currentIndex = allThemes.findIndex(t => t.id === activeThemeId);
   
   // Find the next theme (cycle through)

@@ -5,9 +5,11 @@ const VERSION = {
     ver: 1.0
 };
 
-// The object URLs of the list's icons and attachment pills (render() revokes these) and, apart from them, the item dialog's
-// previews (revoked when the preview is rebuilt and when the dialog closes), so a list render never blanks an open dialog.
-const _objectURLs = new Set();
+// The object URLs of the list's icons and attachment pills: a Map from a stored file's id to a Map from the type of the typed copy to
+// its URL (v1.1.4, item 24: Maps, so an id like __proto__ stays data). A URL is made once per file and type and kept across draws;
+// render() revokes at its end the URLs of the files that no drawn card reads (revokeUnusedListURLs). Apart from them, the item
+// dialog's previews (revoked when the preview is rebuilt and when the dialog closes), so a list render never blanks an open dialog.
+const _listURLs = new Map();
 const _dialogObjectURLs = new Set();
 
 const uid = () => 't_' + Math.random().toString(36).slice(2,10);
@@ -49,9 +51,11 @@ let state = {
     previewMode: false,             // true when user is editing and previewing live
     preEditThemeSnapshot: null      // to restore if user cancels
   },
-  autosaveAttachments: Boolean(localStorage.getItem('hw.autosaveAttachments') !== '0'),
   particles: true,
-  particlesCount: parseInt(localStorage.getItem("hw.particlesCount")) || 3500,
+  // the particle settings start at the defaults and read no storage (this file runs before js/store.js): loadLocal sets them from
+  // particleSettingsOf, before the first scene is made (v1.1.4, B14)
+  particlesCount: 5000,
+  particlesMax: 10000,
   // v1.1.2 (js/store.js): `loaded` is true once the task list has been read and the load has finished (until then no
   // mutation is committed); `unreadable` is true while hw.tasks can't be read (nothing is written then, and mutations
   // are refused).

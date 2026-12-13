@@ -6,11 +6,10 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { sealedLocal } from '../../helpers/seal.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { tap } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 export { sealOf, sealedLocal } from '../../helpers/seal.js';
-export { tap, waitForLoaded };
+export { waitForLoaded };
 
 export const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 // classic 1.0's own VERSION (see tests/e2e/infra/ref-live1.spec.js: a literal on purpose)
@@ -71,6 +70,39 @@ export const untilTasksInclude = (page, text) => page.waitForFunction((t) => (lo
 /** Keep a page's classic from hearing `storage` events: its in-memory list stays stale while its localStorage updates. */
 export const holdStale = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
 
+/**
+ * Keep a tab from hearing `storage` events once `window.__holdStorage` is true (call `holdLater` before the first navigation and `hold`
+ * when the events should stop): its question stays open while the stored list changes, and its in-memory state is stale on purpose.
+ */
+export const holdLater = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => { if (window.__holdStorage) e.stopImmediatePropagation(); }, true));
+export const hold = (page) => page.evaluate(() => { window.__holdStorage = true; });
+
+/**
+ * The recorder (v1.1.4, B29): a `storage` listener on `window` that comes before the page's own (an init script). While `window.__recording`
+ * is true it stops each trusted event (`stopImmediatePropagation`: at the target `stopPropagation` would not stop the page's listener)
+ * and records its key, oldValue and newValue; an untrusted event passes (the replay's own). Call `recordLater` before the first
+ * navigation, `startRecording` when the events should stop reaching the page, and `replayRecorded` to hand them all over at once, in
+ * order, in one synchronous `evaluate`: each as `new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage })`.
+ * It resolves to the number of events replayed. This is what a tab that was busy, frozen or behind a browser dialog receives in a batch.
+ */
+export const recordLater = (page) => page.addInitScript(() => {
+  window.__recorded = [];
+  window.addEventListener('storage', (e) => {
+    if (!window.__recording || !e.isTrusted) return;
+    window.__recorded.push({ key: e.key, oldValue: e.oldValue, newValue: e.newValue });
+    e.stopImmediatePropagation();
+  });
+});
+export const startRecording = (page) => page.evaluate(() => { window.__recorded = []; window.__recording = true; });
+export const recordedKeys = (page) => page.evaluate(() => window.__recorded.map((e) => e.key));
+export const replayRecorded = (page) => page.evaluate(() => {
+  window.__recording = false;
+  const events = window.__recorded;
+  window.__recorded = [];
+  for (const e of events) window.dispatchEvent(new StorageEvent('storage', { key: e.key, oldValue: e.oldValue, newValue: e.newValue, storageArea: localStorage }));
+  return events.length;
+});
+
 /** Record every dialog of a page and answer it: `answer` is true, false, or a function of the message. Returns the list of { type, message }. */
 export function answer(page, answerWith = true) {
   const seen = [];
@@ -109,7 +141,7 @@ export async function expectQuestion(page) {
 
 /** Click "Put back" (true) or "Keep the other tab's list" (false), and wait for the question to close. */
 export async function answerQuestion(page, putBack = true) {
-  await tap(page.locator(putBack ? '#putBackPutBtn' : '#putBackKeepBtn'));
+  await page.locator(putBack ? '#putBackPutBtn' : '#putBackKeepBtn').click();
   await expect(putBackDialog(page)).toBeHidden();
 }
 
@@ -155,10 +187,10 @@ export async function bootA(page, list, options) {
 
 /** Rename a task through the edit dialog of `page`, and wait until it is stored. */
 export async function renameIn(page, title, newTitle) {
-  await tap(cardOf(page, title).locator('.edit-btn'));
+  await cardOf(page, title).locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.locator('#titleInput').fill(newTitle);
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(page)).toContain(newTitle);
 }

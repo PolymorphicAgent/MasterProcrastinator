@@ -104,10 +104,11 @@ test('a cancelled Put back keeps what 1.0 wrote and reseals it; the next delete 
   expect(await questionsAsked(page)).toBe(1);
   expect(dialogs).toEqual([]);
 
-  // a reload: the stored list is sealed, so there is no marker and no prompt
+  // a reload: the stored list is sealed, so there is no prompt and no notice. Changes on purpose in v1.1.4 (B33): the marker is there,
+  // written by Keep (which resealed 1.0's list), and the reload leaves it as it is
   await page.reload();
   await waitForLoaded(page);
-  expect(await storedRaw(page, 'hw.tasksSealBroken')).toBeUndefined();
+  expect(Number(await storedRaw(page, 'hw.tasksSealBroken'))).toBeGreaterThan(0);
   expect(await storedTitles(page)).toEqual(['Alpha', 'Gamma']);
   await expect(page.locator('#notice')).toBeHidden();
   expect(dialogs).toEqual([]);

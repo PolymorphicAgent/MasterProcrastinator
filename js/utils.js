@@ -1,8 +1,33 @@
-// Revokes the list's object URLs (icons, attachment pills). The item dialog's previews are not among them (item 3: a render
-// triggered by another tab's write must not blank an open dialog).
-function revokeAllObjectURLs() {
-  for (const u of _objectURLs) URL.revokeObjectURL(u);
-  _objectURLs.clear();
+// The list's object URLs (icons, attachment pills) live in `_listURLs` (js/globals.js): one URL per stored file and type, made by the
+// first card that needs it and kept across draws. The item dialog's previews are not among them (item 3: a render triggered by
+// another tab's write must not blank an open dialog); they have their own set, below.
+
+/**
+ * The list's URL for a typed copy of a stored file's blob: the one already made for this id and type, or a new one that is kept (v1.1.4,
+ * item 24). A card's icon, its pill and its thumbnail, and the cards of a duplicate, share one URL for a safe image. Only a continuation
+ * that has passed its card's `isCurrent()` check calls this (B30), so an older draw neither makes nor takes a URL.
+ */
+function listObjectURL(id, blob, type) {
+  let byType = _listURLs.get(id);
+  if (!byType) {
+    byType = new Map();
+    _listURLs.set(id, byType);
+  }
+  let url = byType.get(type);
+  if (!url) {
+    url = URL.createObjectURL(new Blob([blob], { type }));
+    byType.set(type, url);
+  }
+  return url;
+}
+
+/** Revokes every list URL of a file whose id isn't in `keepIds` (the ids that the draw just made reads for) and forgets it. */
+function revokeUnusedListURLs(keepIds) {
+  for (const [id, byType] of _listURLs) {
+    if (keepIds.has(id)) continue;
+    for (const url of byType.values()) URL.revokeObjectURL(url);
+    _listURLs.delete(id);
+  }
 }
 
 function revokeDialogObjectURLs() {
@@ -141,12 +166,20 @@ storeUI.onWriteFailed = () => storeDialog('alert', STORAGE_FULL_ALERT);
 // tick. This file reads the list at load and moves legacy inline files into IndexedDB; the other keys are written by the
 // handlers that change them.
 
-/** Write one settings key (hw.sort, hw.particles, hw.autosaveAttachments). */
+/**
+ * The settings write (v1.1.4, item 10): the one way a settings key is written (hw.sort, hw.particles, hw.particlesCount,
+ * hw.particlesMax, mp.classic). `value === null` removes the key, any other value is written as a string. Both are inside try/catch:
+ * a full storage (or one that refuses writes) shows the save-failure message and logs nothing, and the function returns false. A
+ * handler writes first and changes its state only on true; on false its control goes back to the value it showed before.
+ */
 function writeSetting(key, value) {
   try {
-    localStorage.setItem(key, value);
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(value));
+    return true;
   } catch (err) {
-    console.error('saving ' + key + ' failed', err);
+    storeDialog('alert', STORAGE_FULL_ALERT);
+    return false;
   }
 }
 
@@ -162,15 +195,18 @@ async function loadLocal() {
   // B27: the sort menu shows the stored sort (it used to stay on "Manual" while the saved sort was applied)
   if ([...els.sortSelect.options].some(o => o.value === state.sort)) els.sortSelect.value = state.sort;
 
-  const as = localStorage.getItem('hw.autosaveAttachments');
-  state.autosaveAttachments = as !== '0';
-  document.getElementById("autosaveAttachmentsToggle").checked = state.autosaveAttachments;
-
   const ps = localStorage.getItem('hw.particles');
   state.particles = ps !== '0';
   document.getElementById("particlesToggle").checked = state.particles;
 
-  document.getElementById("particleCount").value = parseInt(localStorage.getItem("hw.particlesCount")) || 3500;
+  // B14: the count and Max as the stored strings give them (js/store.js), before the first scene is made; nothing is written
+  const amounts = particleSettingsOf(localStorage.getItem('hw.particlesCount'), localStorage.getItem('hw.particlesMax'));
+  state.particlesCount = amounts.count;
+  state.particlesMax = amounts.max;
+  const countField = document.getElementById('particleCount');
+  countField.max = amounts.max;
+  countField.value = amounts.count;
+  document.getElementById('particleMax').value = amounts.max;
   // hide/show particle count input
   let clst = document.getElementById("particleOpts").classList;
   if(state.particles){
@@ -379,6 +415,7 @@ function processDueDeletes() {
 function dueDeletesMayRead(read, expectedSeal) {
   if (read.kind === 'unreadable') return false;
   if (storeDeciding || storeQuestionOpen || storeAsked) return false;
+  if (storeMarkerHold()) return false; // this page's own marker write failed (B33): it waits 24 h on performance.now()
   const marker = storeMarker();
   if (marker !== null && marker !== '') {
     const at = Number(marker);
@@ -451,22 +488,34 @@ function onPageLoad(){
     // If this is the user's first visit, show the readme dialog
     if(!localStorage.noFirstVisit){
         showReadme();
-        localStorage.noFirstVisit=true;
-        localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        // a failed write (a full or blocked storage) is silent; the About page then shows again at the next load
+        try {
+            localStorage.noFirstVisit=true;
+            localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        } catch (err) { /* nothing to tell the user: the next load tries again */ }
         return;
     }
 
     console.log("lastLoadedVersion: "+ localStorage.lastLoadedVersion);
     console.log("currentVersion: "+ JSON.stringify(VERSION));
-    
-    // Check if the current version is newer than the previous version
-    if(VERSION.ver > JSON.parse(localStorage.lastLoadedVersion).ver){
+
+    // Check if the current version is newer than the previous version (B4, v1.1.4). A stored value that is absent, isn't JSON, or
+    // isn't an object with a finite number `ver` counts as older: the notes show once and the version is recorded. The same or a
+    // newer stored version shows nothing and writes nothing.
+    let previous = -Infinity;
+    try {
+        const stored = JSON.parse(localStorage.lastLoadedVersion);
+        if (stored !== null && typeof stored === 'object' && Number.isFinite(stored.ver)) previous = stored.ver;
+    } catch (err) { /* absent or not JSON: older */ }
+    if(VERSION.ver > previous){
 
         // Show the version readme
         showVersionReadme();
 
-        // Save the current version
-        localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        // Save the current version; a failed write is silent and the notes show again at the next load
+        try {
+            localStorage.lastLoadedVersion = JSON.stringify(VERSION);
+        } catch (err) { /* the next load tries again */ }
     }
 }
 
@@ -484,7 +533,7 @@ async function periodicTasks() {
 
     // TODO: Check for new version
     //  try {
-    //     const resp = await fetch('/latest.json');
+    //     const resp = await fetch('latest.json');
     //     if (!resp.ok) throw new Error('latest.json not found');
     //     const text = await resp.text();
     //     var latest = JSON.parse(text).latestVersion;
@@ -569,7 +618,7 @@ async function showVersionReadme() {
   content.textContent = 'Loading...';
 
   try {
-    const path = '/version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md';
+    const path = 'version-readmes/'+VERSION.major+'.'+VERSION.minor+'.md'; // relative, as ABOUT.md is (B17: a site under a path still finds it)
     const resp = await fetch(path);
     if (!resp.ok) throw new Error('Version README not found at '+path);
     const text = await resp.text();
@@ -744,8 +793,9 @@ function fileBlobOf(rec) {
 
 // ---------- Showing untrusted files (v1.1.3, item 10, B21) ----------
 // A stored file's kind comes from its bytes and its Blob's own type (fileKind, js/untrusted.js), never from the labels the file
-// came with. An <img> is given a blob: URL only for a sniffed safe image that decodes, as a copy typed with the sniffed type; an
-// SVG, or an image/* that isn't backed by its bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
+// came with. An <img> is given a blob: URL only for a sniffed safe image kind, as a copy typed with the sniffed type, and its own
+// `error` (setStoredImage) swaps in the placeholder when the browser can't decode it; an SVG, or an image/* that isn't backed by its
+// bytes, is drawn into a canvas and shown as a PNG; anything else gets a placeholder.
 // A pill's href is a typed copy of the file (a safe type opens in a tab, everything else is application/octet-stream and downloads).
 
 const PLACEHOLDER_ICON = 'img/placeholder.png';
@@ -753,34 +803,34 @@ const RASTER_SIZE = 200; // the longer side of a rasterized icon: twice the dial
 const DECODE_DEADLINE_MS = 10000; // one decode or raster that doesn't settle must not hold up the others
 
 // id -> { info: Promise<{kind, decodes}> | null, png: Promise<string | null> | null }. One promise per file id from the first request,
-// so concurrent renders share the work. A failure of the bytes (a decode, a raster, a taint, a zero size) is part of the result and
-// stays cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. Ids are
-// never reused. It never holds an object URL (render() revokes them) or the Blob.
+// so concurrent renders share the work. A failure of the bytes (a raster, a taint, a zero size) is part of the result and stays
+// cached; any other failure (a file that can't be read, the deadline) drops the entry so the next request tries again. `info` resolves to
+// one object per file, which setStoredImage changes when an <img> can't decode the file (`decodes: false`). Ids are never reused. It
+// never holds an object URL (the list's are in `_listURLs`, the dialog's in its own set) or the Blob.
 const fileInfoCache = new Map();
 
-/** Decodes and rasters run one at a time. */
+/**
+ * Rasters run one at a time. Returns `{ result, finished }`: `result` settles with the task, or rejects with a TimeoutError at the
+ * deadline, and the queue goes on to the next task then (one raster that doesn't settle must not hold up the others); `finished` resolves
+ * (never rejects) when the task itself has settled, which is later than `result` after a deadline: the createImageBitmap or the off-screen
+ * Image behind it goes on (v1.1.4, B36: fileRaster keeps its rejection until then, so no second raster of that file starts meanwhile).
+ */
 let decodeChain = Promise.resolve();
 function decodeSerially(task) {
-  const run = decodeChain.then(() => new Promise((resolve, reject) => {
+  let finish;
+  const finished = new Promise((resolve) => { finish = resolve; });
+  const result = decodeChain.then(() => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(namedError('TimeoutError', 'Decoding a file timed out')), DECODE_DEADLINE_MS);
-    task().then(resolve, reject).finally(() => clearTimeout(timer));
-  }));
-  decodeChain = run.catch(() => {});
-  return run;
-}
-
-/** Does the browser decode these bytes as an image? (createImageBitmap on the typed copy; the bitmap is closed at once.) */
-function imageDecodes(copy) {
-  return decodeSerially(async () => {
+    let running;
     try {
-      const bitmap = await createImageBitmap(copy);
-      const ok = bitmap.width > 0 && bitmap.height > 0;
-      bitmap.close();
-      return ok;
+      running = Promise.resolve(task());
     } catch (err) {
-      return false;
+      running = Promise.reject(err);
     }
-  });
+    running.then(resolve, reject).finally(() => { clearTimeout(timer); finish(); });
+  }));
+  decodeChain = result.catch(() => {});
+  return { result, finished };
 }
 
 function cacheEntryFor(id) {
@@ -792,28 +842,34 @@ function cacheEntryFor(id) {
   return entry;
 }
 
-/** { kind, decodes } of a stored file (kind: see fileKind; decodes: a safe image kind whose bytes decode). */
+/**
+ * { kind, decodes } of a stored file, from its first 32 bytes only (kind: see fileKind). `decodes` means "not known to fail": true for a
+ * sniffed safe image kind (an <img> decodes its own file, and setStoredImage sets it to false when it can't), false for every other kind.
+ */
 function fileInfo(id, blob) {
   const entry = cacheEntryFor(id);
   if (entry.info) return entry.info;
   const p = (async () => {
     const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
     const kind = fileKind(blob.type, head);
-    const decodes = isSafeImageKind(kind) ? await imageDecodes(new Blob([blob], { type: kind })) : false;
-    return { kind, decodes };
+    return { kind, decodes: isSafeImageKind(kind) };
   })();
   entry.info = p;
   p.catch(() => { if (entry.info === p) entry.info = null; });
   return p;
 }
 
-/** The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. */
+/**
+ * The icon-sized PNG (a data URL) of a file of kind 'svg' or 'other-image', or null when it can't be drawn. After a deadline (a
+ * TimeoutError) the entry keeps that rejection until the raster it started has settled, and is dropped then, so a draw in between gets
+ * the rejection and starts no second raster of the same file (B36); any other rejection drops the entry the same way.
+ */
 function fileRaster(id, blob, kind) {
   const entry = cacheEntryFor(id);
   if (entry.png) return entry.png;
-  const p = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
+  const { result: p, finished } = decodeSerially(() => (kind === 'svg' ? rasterizeSVG(blob) : rasterizeBitmap(blob)));
   entry.png = p;
-  p.catch(() => { if (entry.png === p) entry.png = null; });
+  p.catch(() => finished.then(() => { if (entry.png === p) entry.png = null; }));
   return p;
 }
 
@@ -867,7 +923,7 @@ async function rasterizeBitmap(blob) {
   }
 }
 
-/** An object URL of a copy of the blob with this type, kept in `urls` (the list's or the dialog's set), which revokes it. */
+/** An object URL of a copy of the blob with this type, kept in `urls` (the item dialog's set, which revokes it; the list uses listObjectURL). */
 function typedObjectURL(blob, type, urls) {
   const url = URL.createObjectURL(new Blob([blob], { type }));
   urls.add(url);
@@ -875,20 +931,38 @@ function typedObjectURL(blob, type, urls) {
 }
 
 /**
- * The `src` of an icon for a stored file: a typed object URL for a safe image that decodes, a PNG for an SVG or an unbacked image/*,
- * and the placeholder for the rest and for every failure. `isCurrent()` is asked after each await and before anything is created:
- * when it says no (the list was drawn again, the dialog closed) the answer is null and nothing was made.
+ * Give an <img> the typed blob: URL of a stored image, and swap in `fallback` if the browser can't decode it (v1.1.4, item 25: nothing
+ * checks the decode first). The `error` listener is added before `src` is set. It acts only for the current draw (`isCurrent()`: the list's
+ * generation, or the dialog's preview generation with the dialog open) and only while the `<img>` still has this URL; it sets
+ * `info.decodes = false` on the cached info object (never a new cache entry), so every later draw of the page shows the placeholder with no
+ * blob: URL, and it never revokes a URL: render() and the dialog do that, and the pill or a duplicate may share this one.
  */
-async function iconSourceFor(id, blob, isCurrent, urls) {
+function setStoredImage(img, url, info, fallback, isCurrent) {
+  img.addEventListener('error', () => {
+    if (img.getAttribute('src') !== url || !isCurrent()) return;
+    info.decodes = false;
+    img.src = fallback; // in the error's own task: a corrupt file shows the browser's broken-image picture for at most a frame
+  });
+  img.src = url;
+}
+
+/**
+ * The `src` of an icon for a stored file, as `{ src, info }`: a typed object URL for a sniffed safe image kind that isn't known to fail (the `urlFor(type)` callback
+ * makes it: the list's own map or the dialog's set; `info` is then the cached object that fileInfo resolved to, for setStoredImage), a
+ * PNG for an SVG or an unbacked image/*, and the placeholder for the rest and for every failure (`info` is null for those two).
+ * `isCurrent()` is asked after each await and before anything is created: when it says no (the list was drawn again, the dialog
+ * closed) the answer is null and nothing was made.
+ */
+async function iconSourceFor(id, blob, isCurrent, urlFor) {
   const info = await fileInfo(id, blob);
   if (!isCurrent()) return null;
-  if (isSafeImageKind(info.kind) && info.decodes) return typedObjectURL(blob, info.kind, urls);
+  if (isSafeImageKind(info.kind) && info.decodes) return { src: urlFor(info.kind), info };
   if (info.kind === 'svg' || info.kind === 'other-image') {
     const png = await fileRaster(id, blob, info.kind);
     if (!isCurrent()) return null;
-    return png || PLACEHOLDER_ICON;
+    return { src: png || PLACEHOLDER_ICON, info: null };
   }
-  return PLACEHOLDER_ICON;
+  return { src: PLACEHOLDER_ICON, info: null };
 }
 
 /**
@@ -930,12 +1004,31 @@ async function deleteFileById(id, { abortOnDeadline = false } = {}) {
   });
 }
 
-/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js */
+/* Converts a Blob to a dataURL (for export); dataURLToBlob, its counterpart, is in js/store.js.
+ * It always ends (v1.1.4, O3): the reader's `error` rejects with the reader's own error (a NotReadableError, NotFoundError and the
+ * like), its `abort` with an AbortError, and a deadline of 5 s plus 1 s for each started 10 MB of the blob (a file put's deadline,
+ * filePutDeadlineMs) aborts the reader and rejects with a TimeoutError. The handlers stay property handlers (`onload`, `onerror`,
+ * `onabort`): the specs' fakes of FileReader call them. */
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
-    fr.onload = () => resolve(fr.result);
-    fr.onerror = reject;
+    let settled = false;
+    let timer = null;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      fn(value);
+    };
+    fr.onload = () => settle(resolve, fr.result);
+    fr.onerror = () => settle(reject, fr.error || namedError('NotReadableError', 'The file could not be read'));
+    fr.onabort = () => settle(reject, namedError('AbortError', 'The file read was aborted'));
+    timer = setTimeout(() => {
+      timer = null;
+      if (settled) return;
+      settle(reject, namedError('TimeoutError', 'Reading a file timed out'));
+      try { fr.abort(); } catch (err) { /* it may have finished meanwhile */ }
+    }, filePutDeadlineMs(blob && blob.size));
     fr.readAsDataURL(blob);
   });
 }

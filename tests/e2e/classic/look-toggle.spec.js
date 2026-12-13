@@ -3,8 +3,8 @@
 // Its click handler (js/app.js) reads a bare identifier `activeThemeId` that is not defined anywhere (the theme system
 // keeps it at state.themeSystem.activeThemeId), so every click throws a ReferenceError before anything changes. That is
 // B25, fixed in v1.1.4: the handler reads state.themeSystem.activeThemeId and switches to the first preset of the other
-// brightness, so from Midnight a click gives Soft Light and a second click gives Midnight again. The test.fail() below is
-// B25's test and passes unchanged once the fix lands (v1.1.4 also removes the guard allowance below, in the same commit).
+// brightness (as isLightColor judges the current theme's --bg), so from Midnight a click gives Soft Light and a second
+// click gives Midnight again. Before the fix every click threw a ReferenceError ("activeThemeId is not defined").
 //
 // B12 ("🌗 discards the theme": 🌗 should flip back to the theme that was picked, not to the first of its brightness) is
 // fixed in the new app only (v1.3.3, D2), so its test belongs there, not here.
@@ -19,21 +19,9 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
-guard({
-  allow: (info) => [
-    ...(/^B25:/.test(info.title)
-      ? [
-          {
-            match: 'activeThemeId is not defined',
-            reason: 'B25: the 🌗 handler reads an undeclared global, so every click throws; allowed so the test fails on its assertion. v1.1.4 removes it with the test.fail()',
-          },
-        ]
-      : []),
-  ],
-});
+guard();
 
 const RETURNING_USER = knownUser();
 
@@ -60,19 +48,61 @@ test('the 🌗 button is in the header, with its title', async ({ page }) => {
   expect(await look(page)).toEqual({ dataTheme: 'dark', bg: '#0b1220', stored: null, active: 'midnight' });
 });
 
-test('B25: from Midnight, 🌗 switches to Soft Light and back to Midnight, with no page error', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
-  test.fail(); // classic: the handler throws "activeThemeId is not defined", so nothing changes
+const TOGGLE_OPTIONS = { tag: ['@forcedark', '@nowebgl'] };
+
+/** Click 🌗 once and wait for the theme to change; returns the look after it. */
+async function toggle(page, from) {
+  await page.locator('#themeToggle').click();
+  await expect.poll(async () => (await look(page)).active, { timeout: 3000 }).not.toBe(from);
+  return look(page);
+}
+
+test('B25: from Midnight, 🌗 switches to Soft Light and back to Midnight, with no page error', TOGGLE_OPTIONS, async ({ page }) => {
   await boot(page);
   const errors = []; // registered after the start-up
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
 
-  await press(page, '#themeToggle');
-  await expect.poll(async () => (await look(page)).active, { timeout: 3000 }).toBe('soft-light');
-  expect(await look(page)).toMatchObject({ dataTheme: 'light', bg: '#f6f7fb', stored: 'soft-light' });
+  expect(await toggle(page, 'midnight')).toMatchObject({ dataTheme: 'light', bg: '#f6f7fb', stored: 'soft-light', active: 'soft-light' });
+  expect(await toggle(page, 'soft-light')).toMatchObject({ dataTheme: 'dark', bg: '#0b1220', stored: 'midnight', active: 'midnight' });
 
-  await press(page, '#themeToggle');
-  await expect.poll(async () => (await look(page)).active).toBe('midnight');
-  expect(await look(page)).toMatchObject({ dataTheme: 'dark', bg: '#0b1220' });
+  expect(errors).toEqual([]);
+});
 
+test('B25: from the light preset Arctic Frost, 🌗 gives Midnight, with no page error', TOGGLE_OPTIONS, async ({ page }) => {
+  await boot(page, { 'hw.mp_active_theme_v1': 'arctic-frost' });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
+  expect(await look(page)).toMatchObject({ active: 'arctic-frost', dataTheme: 'light' });
+
+  expect(await toggle(page, 'arctic-frost')).toMatchObject({ dataTheme: 'dark', bg: '#0b1220', stored: 'midnight', active: 'midnight' });
+  expect(errors).toEqual([]);
+});
+
+const customTheme = (id, bg, text) => ({
+  id,
+  name: id,
+  description: 'Custom theme',
+  isPreset: false,
+  vars: {
+    '--bg': bg, '--text': text, '--surface': bg, '--surface-2': bg, '--link': '#3366cc', '--muted': '#888888',
+    '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#6ee7b7', '--ring': '#6d28d9', '--border': '#888888',
+  },
+  particles: { h: 200, s: 0.6, l: 0.5, opacity: 0.4 },
+});
+
+test('B25: from a custom dark theme 🌗 gives Soft Light, and from a custom light one (--bg #f0f0f0) it gives Midnight', TOGGLE_OPTIONS, async ({ page }) => {
+  const dark = customTheme('custom_1700000000000_dark', '#101820', '#eeeeee');
+  const light = customTheme('custom_1700000000001_light', '#f0f0f0', '#111111');
+  await boot(page, { 'hw.mp_custom_themes_v1': [dark, light], 'hw.mp_active_theme_v1': dark.id });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
+  expect(await look(page)).toMatchObject({ active: dark.id, bg: '#101820' });
+
+  expect(await toggle(page, dark.id)).toMatchObject({ dataTheme: 'light', bg: '#f6f7fb', stored: 'soft-light', active: 'soft-light' });
+
+  // Pick the custom light theme through the page's own function (the tiles are in Settings), then toggle.
+  await page.evaluate((id) => selectTheme(id), light.id);
+  expect(await look(page)).toMatchObject({ active: light.id, bg: '#f0f0f0', stored: light.id });
+  expect(await toggle(page, light.id)).toMatchObject({ dataTheme: 'dark', bg: '#0b1220', stored: 'midnight', active: 'midnight' });
   expect(errors).toEqual([]);
 });

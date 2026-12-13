@@ -15,10 +15,7 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealedLocal, sealOf } from '../../helpers/seal.js';
-import {
-  LOADED, PNG_1X1, answerQuestion, cardOf, expectQuestion, plainOriginPage, raw, seedSealed, spiedWrites, spyWrites, storedRaw, task, tap,
-  waitForLoaded, watchDialogs, writeKey,
-} from './store-support.js';
+import { LOADED, PNG_1X1, answerQuestion, cardOf, expectQuestion, plainOriginPage, raw, seedSealed, spiedWrites, spyWrites, storedRaw, task, waitForLoaded, watchDialogs, writeKey } from './store-support.js';
 
 // The one console message of the "the render throws once" test is expected there, and silenced only there, and only that text.
 guard({
@@ -133,7 +130,7 @@ test.describe('an error in the load (R5)', () => {
       await expect(todoTitles(page)).toHaveText(['Odd', 'Fine']);
       await expect(cardOf(page, 'Odd').locator(field === 'due' ? '.due' : '.desc')).toHaveText('');
       expect(await storedRaw(page)).toBe(raw(list)); // nothing is written back
-      await tap(cardOf(page, 'Fine').locator('.check'));
+      await cardOf(page, 'Fine').locator('.check').click();
       await expect(page.locator('#completedList .todo-item')).toHaveCount(1);
       const saved = JSON.parse(await storedRaw(page));
       expect(saved.map((t) => t.completed)).toEqual([false, true]);
@@ -158,7 +155,7 @@ test.describe('an error in the load (R5)', () => {
     await expect(page.locator('body')).not.toHaveClass(/loading/);
     await page.fill('#searchInput', 'fin'); // a render again: it works
     await expect(todoTitles(page)).toHaveText(['Fine']);
-    await tap(cardOf(page, 'Fine').locator('.check'));
+    await cardOf(page, 'Fine').locator('.check').click();
     await expect(page.locator('#completedList .todo-item')).toHaveCount(1);
     expect(JSON.parse(await storedRaw(page))[1].completed).toBe(true);
   });

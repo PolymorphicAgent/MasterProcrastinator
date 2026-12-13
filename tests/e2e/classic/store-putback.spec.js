@@ -19,10 +19,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import {
-  answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic, plainOriginPage,
-  putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, tap, task, watchDialogs, writeKey,
-} from './store-support.js';
+import { answerQuestion, bootA, cardOf, countQuestions, expectQuestion, heardKey, hold, holdLater, listenStorage, memoryTitles, openClassic, plainOriginPage, putBackDialog, questionsAsked, raw, renameIn, spiedWrites, spyWrites, storedRaw, storedTitles, task, watchDialogs, writeKey } from './store-support.js';
 import { fileIds } from './queue-support.js';
 import { WORDS, bootWith, dialogsOf, heldCount, releaseHeld, setFake } from './inline-support.js';
 
@@ -32,10 +29,6 @@ const THREE = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb3'
 const OLD = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'Only the old tab has this')];
 const OLD_AGAIN = () => [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta'), task('t_pb9', 'The old tab wrote again')];
 const todoTitles = (page) => page.locator('#todoList .todo-item .title');
-
-/** The tab ignores storage events once `window.__holdStorage` is true, so its question stays open while the stored list changes. */
-const holdLater = (page) => page.addInitScript(() => window.addEventListener('storage', (e) => { if (window.__holdStorage) e.stopImmediatePropagation(); }, true));
-const hold = (page) => page.evaluate(() => { window.__holdStorage = true; });
 
 /** A 1.1 tab's write: the seal first, then the list (from a page with no app). Returns the list's string. */
 async function write11(other, list) {
@@ -85,7 +78,7 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     expect(dialogs).toEqual([]);
   });
 
-  test('a key the user is already typing when it opens answers nothing: the first focus is the title, not a button', async ({ page, context }) => {
+  test('a key the user is already typing when it opens answers nothing: the first focus is the title, not a button', { tag: '@smoke' }, async ({ page, context }) => {
     await bootA(page, THREE());
     await page.locator('#searchInput').focus();
     const dialogs = watchDialogs(page);
@@ -115,6 +108,31 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     await expect(page.locator('#itemDialog')).toBeVisible();
   });
 
+  // v1.1.4 (B32, item 15): the window keypress handler used to turn every Enter into a click on Save, behind the question
+  test('B32: Enter on "Keep the other tab\'s list" answers the question, and the unchanged item dialog behind it stays as it was', { tag: '@smoke' }, async ({ page, context }) => {
+    await bootA(page, THREE());
+    const dialogs = watchDialogs(page);
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#titleInput')).toHaveValue('Alpha'); // nothing typed: the dialog has no unsaved input, so the question may open
+    const oldTab = await plainOriginPage(context);
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await expectQuestion(page);
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await spyWrites(page);
+    await page.locator('#putBackKeepBtn').focus();
+    await expect(page.locator('#putBackKeepBtn')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(putBackDialog(page)).toBeHidden();
+    // Keep answered: the marker, then the seal (no hw.tasks write), and Save behind the question was not clicked
+    expect(await spiedWrites(page)).toEqual(['hw.tasksSealBroken', 'hw.tasksSeal']);
+    await expect(page.locator('#itemDialog')).toBeVisible();
+    await expect(page.locator('#titleInput')).toHaveValue('Alpha');
+    await expect(page.locator('#saveItemBtn')).toBeEnabled();
+    expect(await storedRaw(page)).toBe(raw(OLD()));
+    expect(dialogs).toEqual([]);
+  });
+
   test('"Put back" writes the last sealed list, seal first, byte for byte; the notice tells the user to close the other tab', async ({ page, context }) => {
     const { dialogs, sealed } = await questionOpen(page, context);
     await spyWrites(page);
@@ -127,12 +145,14 @@ test.describe('the question is a dialog of the page, and nothing is written unti
     expect(dialogs).toEqual([]);
   });
 
-  test('"Keep the other tab\'s list" writes only the seal of the stored list (no hw.tasks write), and the tab shows that list', async ({ page, context }) => {
+  // Changes on purpose in v1.1.4 (B33): Keep on a list whose seal doesn't match writes the marker first, then the seal (no hw.tasks write)
+  test('"Keep the other tab\'s list" writes the marker and then the seal of the stored list (no hw.tasks write), and the tab shows that list', async ({ page, context }) => {
     const { dialogs } = await questionOpen(page, context);
     await spyWrites(page);
     await answerQuestion(page, false);
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Only the old tab has this']);
-    expect(await spiedWrites(page)).toEqual(['hw.tasksSeal']);
+    expect(await spiedWrites(page)).toEqual(['hw.tasksSealBroken', 'hw.tasksSeal']);
+    expect(Number(await storedRaw(page, 'hw.tasksSealBroken'))).toBeGreaterThan(0);
     expect(await storedRaw(page)).toBe(raw(OLD()));
     expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(OLD())));
     expect(dialogs).toEqual([]);
@@ -149,12 +169,14 @@ test.describe('a list that another 1.1 tab wrote while the question was open', (
       expect(await storedRaw(page)).toBe(written);
       await spyWrites(page);
       await answerQuestion(page, putBack);
+      // Changes on purpose in v1.1.4 (B29): the fresh read matches nothing this tab received (its events are held), so the answer is held
+      // 250 ms and decided on the re-check's read; the question closed with no answer of its own, so the seal-broken notice shows
+      await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma', 'From tab B']);
       expect(await spiedWrites(page)).toEqual([]);
       expect(await storedRaw(page)).toBe(written);
       expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(written));
-      await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma', 'From tab B']);
       expect(await questionsAsked(page)).toBe(1);
-      await expect(page.locator('#notice')).toBeHidden();
+      await expect(page.locator('#notice')).toContainText("Another tab running an older version changed your tasks. Close the site's other tabs, then reload.");
       expect(dialogs).toEqual([]);
     });
   }
@@ -238,7 +260,7 @@ test.describe('a question that waited for the item dialog (R3)', () => {
     const sealed = await storedRaw(page);
     await countQuestions(page);
     const dialogs = watchDialogs(page);
-    await tap(cardOf(page, 'Beta').locator('.edit-btn'));
+    await cardOf(page, 'Beta').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Beta typed'); // unsaved input holds the question back
     const oldTab = await plainOriginPage(context);
@@ -251,7 +273,7 @@ test.describe('a question that waited for the item dialog (R3)', () => {
       expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(again ? OLD_AGAIN() : OLD())));
     }
     expect(await questionsAsked(page)).toBe(0);
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     return { dialogs, sealed };
   }
@@ -343,7 +365,7 @@ test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
     const b = await openClassic(context);
     await countQuestions(page);
     await countQuestions(b);
-    await tap(cardOf(page, 'Gamma').locator('.edit-btn'));
+    await cardOf(page, 'Gamma').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Gamma typed'); // unsaved input holds A's question back
     const oldTab = await plainOriginPage(context);
@@ -354,7 +376,7 @@ test.describe('a third tab loads between the two answers (R2, loop 2)', () => {
 
     await answerQuestion(b, true);
     await renameIn(b, 'Alpha', 'Alpha from B');
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect.poll(() => memoryTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);
     await page.waitForTimeout(500);
@@ -373,11 +395,11 @@ test.describe('a Save that waits behind the question when Put back write fails (
     // the fakes hold the end of the file put, so the old tab's write lands while Save waits for its file
     await bootWith(page, [task('t_pb1', 'Alpha')], { config: { holdComplete: true } });
     const seen = dialogsOf(page, true);
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Saved with a file');
     await page.setInputFiles('#filesInput', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => heldCount(page)).toBe(1); // the put is made; Save waits for its end
     const oldTab = await plainOriginPage(context);
     const oldRaw = raw([task('t_pb1', 'Alpha'), task('t_pb9', 'Only the old tab has this')]);

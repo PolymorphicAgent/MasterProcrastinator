@@ -12,9 +12,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
-import {
-  TODO, addTask, answerDialogs, boot, card, expectLists, expectStamp, fillDialog, openEdit, storedTasks, task, tap, setChecked, within,
-} from './tasks-support.js';
+import { TODO, addTask, answerDialogs, boot, card, expectLists, expectStamp, fillDialog, openEdit, storedTasks, task, setChecked, within } from './tasks-support.js';
 
 guard();
 
@@ -32,7 +30,7 @@ test.describe('start', () => {
 test.describe('add', () => {
   test('New Task opens an empty dialog titled "New Task" with the default color', async ({ page }) => {
     await boot(page);
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#dialogTitle')).toHaveText('New Task');
     await expect(page.locator('#titleInput')).toHaveValue('');
@@ -83,7 +81,7 @@ test.describe('add', () => {
   test('the dialog is reset each time it opens', async ({ page }) => {
     await boot(page);
     await addTask(page, { title: 'One', due: '2099-01-01', description: 'd', color: '#00ff00' });
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#titleInput')).toHaveValue('');
     await expect(page.locator('#dueInput')).toHaveValue('');
     await expect(page.locator('#descInput')).toHaveValue('');
@@ -92,13 +90,13 @@ test.describe('add', () => {
 
   test('an empty title is stopped by the form; a title of spaces is silently refused and the dialog stays open', async ({ page }) => {
     await boot(page);
-    await tap(page.locator('#newItemBtn'));
-    await tap(page.locator('#saveItemBtn')); // required: the browser blocks the submit
+    await page.locator('#newItemBtn').click();
+    await page.locator('#saveItemBtn').click(); // required: the browser blocks the submit
     await expect(page.locator('#itemDialog')).toBeVisible();
     expect(await page.locator('#titleInput').evaluate((el) => el.validity.valueMissing)).toBe(true);
 
     await page.fill('#titleInput', '    ');
-    await tap(page.locator('#saveItemBtn')); // passes `required`; the submit handler trims it to '' and returns
+    await page.locator('#saveItemBtn').click(); // passes `required`; the submit handler trims it to '' and returns
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expectLists(page, [], []);
     expect(await storedTasks(page)).toBeNull(); // nothing was ever written: the key is absent, not '[]'
@@ -107,9 +105,9 @@ test.describe('add', () => {
   test('Cancel and the close button discard the dialog', async ({ page }) => {
     await boot(page);
     for (const closer of ['#cancelItemBtn', '#closeDialogBtn']) {
-      await tap(page.locator('#newItemBtn'));
+      await page.locator('#newItemBtn').click();
       await page.fill('#titleInput', 'Never saved');
-      await tap(page.locator(closer));
+      await page.locator(closer).click();
       await expect(page.locator('#itemDialog')).toBeHidden();
       await expectLists(page, [], []);
     }
@@ -178,7 +176,7 @@ test.describe('edit', () => {
     await openEdit(page, 'Beta');
     await fillDialog(page, { title: ' Beta edited ', due: '2098-05-06', description: 'changed', color: '#00ff00' });
     const win = await within(page, async () => {
-      await tap(page.locator('#saveItemBtn'));
+      await page.locator('#saveItemBtn').click();
       await expect(page.locator('#itemDialog')).toBeHidden();
     });
 
@@ -198,7 +196,7 @@ test.describe('edit', () => {
     await boot(page, { tasks: three() });
     await openEdit(page, 'Gamma');
     await fillDialog(page, { title: 'Gamma 2' });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expectLists(page, ['Alpha', 'Beta'], ['Gamma 2']);
     expect((await storedTasks(page))[2]).toMatchObject({ title: 'Gamma 2', completed: true, createdAt: 3000 });
   });
@@ -208,7 +206,7 @@ test.describe('edit', () => {
     for (const closer of ['#cancelItemBtn', '#closeDialogBtn']) {
       await openEdit(page, 'Alpha');
       await fillDialog(page, { title: 'Changed but cancelled' });
-      await tap(page.locator(closer));
+      await page.locator(closer).click();
       await expect(page.locator('#itemDialog')).toBeHidden();
       await expectLists(page, ['Alpha', 'Beta'], ['Gamma']);
     }
@@ -218,7 +216,7 @@ test.describe('edit', () => {
   test('New Task after opening and cancelling an edit creates a new task', async ({ page }) => {
     await boot(page, { tasks: three() });
     await openEdit(page, 'Alpha');
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await addTask(page, { title: 'Brand new' });
     await expectLists(page, ['Brand new', 'Alpha', 'Beta'], ['Gamma']);
   });
@@ -235,14 +233,14 @@ test.describe('edit', () => {
     await expect(page.locator('#descInput')).toHaveValue('');
     await expect(page.locator('#colorInput')).toHaveValue('#6d28d9');
     const seeded = (await readLocal(page, ['hw.tasks']))['hw.tasks'];
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect((await storedTasks(page))[0]).toEqual({ id: 't_minimal1', title: 'Only id and title' }); // as stored: no field appeared
     expect((await readLocal(page, ['hw.tasks']))['hw.tasks']).toBe(seeded); // the very same string: nothing was written
 
     await openEdit(page, 'Only id and title');
     await page.fill('#titleInput', 'Renamed');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const renamed = (await storedTasks(page))[0];
     expect(renamed).toMatchObject({ id: 't_minimal1', title: 'Renamed' });
@@ -252,12 +250,12 @@ test.describe('edit', () => {
   test('a task without a title shows "(Untitled)" and cannot be saved until it gets one', async ({ page }) => {
     await boot(page, { tasks: [{ id: 't_notitle1', due: '2099-01-01', description: 'no title at all', completed: false }] });
     await expect(page.locator(`${TODO} .title`)).toHaveText('(Untitled)');
-    await tap(page.locator(`${TODO} .edit-btn`));
+    await page.locator(`${TODO} .edit-btn`).click();
     await expect(page.locator('#titleInput')).toHaveValue('');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await fillDialog(page, { title: 'Now titled' });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expectLists(page, ['Now titled'], []);
   });
 });
@@ -271,7 +269,7 @@ test.describe('duplicate', () => {
         task('t_dup00003', 'Last'),
       ],
     });
-    await tap(card(page, 'Original').locator('.duplicate-btn'));
+    await card(page, 'Original').locator('.duplicate-btn').click();
     await expectLists(page, ['First', 'Original', 'Original (copy)', 'Last'], []);
     const stored = await storedTasks(page);
     const [orig, copy] = [stored[1], stored[2]];
@@ -291,7 +289,7 @@ test.describe('duplicate', () => {
 
   test('duplicating a completed task puts an active copy in Active', async ({ page }) => {
     await boot(page, { tasks: [task('t_dup00001', 'Active'), task('t_dup00002', 'Done one', { completed: true }), task('t_dup00003', 'Done two', { completed: true })] });
-    await tap(card(page, 'Done one').locator('.duplicate-btn'));
+    await card(page, 'Done one').locator('.duplicate-btn').click();
     await expectLists(page, ['Active', 'Done one (copy)'], ['Done one', 'Done two']);
     const stored = await storedTasks(page);
     expect(stored.map((t) => [t.title, t.completed])).toEqual([['Active', false], ['Done one', true], ['Done one (copy)', false], ['Done two', true]]);
@@ -299,13 +297,13 @@ test.describe('duplicate', () => {
 
   test('a copy of a copy accumulates the suffix, and the copy is independent of the original', async ({ page }) => {
     await boot(page, { tasks: [task('t_dup00001', 'Base', { description: 'one' })] });
-    await tap(card(page, 'Base').locator('.duplicate-btn'));
-    await tap(card(page, 'Base (copy)').locator('.duplicate-btn'));
+    await card(page, 'Base').locator('.duplicate-btn').click();
+    await card(page, 'Base (copy)').locator('.duplicate-btn').click();
     await expectLists(page, ['Base', 'Base (copy)', 'Base (copy) (copy)'], []);
 
     await openEdit(page, 'Base (copy)');
     await fillDialog(page, { description: 'two' });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     const stored = await storedTasks(page);
     expect(stored.map((t) => t.description)).toEqual(['one', 'two', 'one']);
   });
@@ -317,7 +315,7 @@ test.describe('delete', () => {
   test('asks "Delete this task?"; Cancel keeps it', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     const seen = answerDialogs(page, false);
-    await tap(card(page, 'Remove me').locator('.delete-btn'));
+    await card(page, 'Remove me').locator('.delete-btn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'confirm', message: 'Delete this task?' });
     await expectLists(page, ['Keep', 'Remove me'], ['Done']);
@@ -329,7 +327,7 @@ test.describe('delete', () => {
     answerDialogs(page, true);
     // the browser normalizes the style value to four decimals
     expect(await page.evaluate(() => document.getElementById('progressBar').style.width)).toBe('33.3333%');
-    await tap(card(page, 'Remove me').locator('.delete-btn'));
+    await card(page, 'Remove me').locator('.delete-btn').click();
     await expectLists(page, ['Keep'], ['Done']);
     expect((await storedTasks(page)).map((t) => t.id)).toEqual(['t_del00001', 't_del00003']);
     expect(await page.evaluate(() => document.getElementById('progressBar').style.width)).toBe('50%');
@@ -338,10 +336,10 @@ test.describe('delete', () => {
   test('a completed task can be deleted too; deleting the last task leaves empty lists', async ({ page }) => {
     await boot(page, { tasks: tasks() });
     answerDialogs(page, true);
-    await tap(card(page, 'Done').locator('.delete-btn'));
+    await card(page, 'Done').locator('.delete-btn').click();
     await expectLists(page, ['Keep', 'Remove me'], []);
-    await tap(card(page, 'Keep').locator('.delete-btn'));
-    await tap(card(page, 'Remove me').locator('.delete-btn'));
+    await card(page, 'Keep').locator('.delete-btn').click();
+    await card(page, 'Remove me').locator('.delete-btn').click();
     await expectLists(page, [], []);
     expect(await storedTasks(page)).toEqual([]);
     expect(await page.evaluate(() => document.getElementById('progressBar').style.width)).toBe('0%');

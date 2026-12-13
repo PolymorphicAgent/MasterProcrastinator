@@ -15,9 +15,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal } from '../../helpers/seed.js';
-import {
-  addTask, blobTypes, boot, bootInline, bytesOfDataURL, card, dialogs, exportJson, fixture, importPayload, memoryTasks, openEdit, press, storedFiles, storedTasks,
-} from './files-support.js';
+import { addTask, blobTypes, boot, bootInline, bytesOfDataURL, card, dialogs, exportJson, fixture, importPayload, memoryTasks, openEdit, storedFiles, storedTasks } from './files-support.js';
 
 guard(); // v1.1.3 (B21): no unsafe file is drawn from a blob: URL any more, so the hostile tests need no allowance
 
@@ -313,7 +311,7 @@ test.describe('hostile input', () => {
       // Since v1.1.1 the CSP blocks inline handlers, so this flag stays unset whatever the editor does with the files; here it is the
       // only evidence (the guard fails the test on the violation if a handler was ever attempted), not proof that nothing would run.
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
-      await press(page, '#cancelItemBtn');
+      await page.locator('#cancelItemBtn').click();
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     }
     expect(await storedTasks(page)).toEqual(tasksBefore);
@@ -363,14 +361,14 @@ test.describe('hostile input', () => {
     expect(stored[2].attachments).toEqual([]);
 
     // The cards work: duplicate, edit-save and delete (an id of "__proto__" included) don't pollute anything either.
-    await press(page, card(page, 'Item with __proto__').locator('.duplicate-btn'));
+    await card(page, 'Item with __proto__').locator('.duplicate-btn').click();
     await expect(card(page, 'Item with __proto__ (copy)')).toBeVisible();
     await openEdit(page, 'constructor and prototype keys');
     await page.fill('#titleInput', 'constructor and prototype keys, edited');
-    await press(page, '#saveItemBtn');
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     await expect(card(page, 'constructor and prototype keys, edited')).toBeVisible();
-    await press(page, card(page, 'An id that is __proto__').locator('.delete-btn'));
+    await card(page, 'An id that is __proto__').locator('.delete-btn').click();
     await expect(card(page, 'An id that is __proto__')).toHaveCount(0);
     expect((await storedTasks(page)).map((t) => t.title)).toEqual(['Item with __proto__', 'Item with __proto__ (copy)', 'constructor and prototype keys, edited']);
     expect(await page.evaluate(() => [({}).polluted, Object.prototype.polluted, ({}).tasks, ({}).completed])).toEqual([undefined, undefined, undefined, undefined]);

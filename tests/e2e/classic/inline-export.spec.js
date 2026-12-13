@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
-import { cardOf, tap, task } from './store-support.js';
+import { cardOf, task } from './store-support.js';
 import { exportJson, storedFiles, bytesOfDataURL } from './files-support.js';
 import { fileIds } from './queue-support.js';
 import { PNG_DATA, WORDS, bootWith, dialogsOf, fakeLog, legacy, rawTasks, setFake } from './inline-support.js';
@@ -31,7 +31,7 @@ const list = () => [inlineItem(), storedItem(), task('t_e3', 'Plain')];
 
 /** Click an Export control and read the download (the file's text, parsed). */
 async function download(page, control) {
-  const [d] = await Promise.all([page.waitForEvent('download'), tap(control)]);
+  const [d] = await Promise.all([page.waitForEvent('download'), control.click()]);
   const chunks = [];
   for await (const c of await d.createReadStream()) chunks.push(c);
   const text = Buffer.concat(chunks).toString('utf8');
@@ -61,7 +61,7 @@ test.describe('Export while file storage is down (the open failing)', () => {
     const seen = dialogsOf(page, false);
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'confirm', message: WORDS.exportWithout });
     await page.waitForTimeout(500);
@@ -142,7 +142,7 @@ test.describe('Export when a record read fails with file storage up', () => {
       seen.length = 0;
       const n = await fakeLog(page, 'neverTx');
       const downloaded = page.waitForEvent('download');
-      await tap(control);
+      await control.click();
       await expect.poll(() => fakeLog(page, 'neverTx')).toBeGreaterThan(n); // the icon's read started
       expect(seen).toEqual([]); // nothing is asked while the read is pending
       await page.clock.fastForward(5100); // its deadline
@@ -155,32 +155,40 @@ test.describe('Export when a record read fails with file storage up', () => {
     }
   });
 
-  test('a record whose blob can\'t be read into a data URL (the FileReader fails): the same question, and OK writes the marker file', async ({ page }) => {
+  // Changes on purpose in v1.1.4 (B35): a reader that fails with its own error no longer means that file storage is down. The files whose
+  // bytes can't be read are left out with the marker, Export asks nothing, and one alert after the download names them.
+  // (An encode that passes its deadline or is aborted still gets the question: bugs-o3 and export-unreadable.spec.js.)
+  test('a record whose blob can\'t be read into a data URL (the FileReader fails): those files are left out with the marker, nothing is asked, and one alert after the download names them', async ({ page }) => {
     await bootWith(page, [storedItem(), task('t_e3', 'Plain')], { files: FILES });
     await page.evaluate(() => {
       FileReader.prototype.readAsDataURL = function () { setTimeout(() => this.onerror && this.onerror(new Event('error')), 0); };
     });
     const seen = dialogsOf(page, true);
     const { json } = await download(page, page.locator('#exportBtn'));
-    expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', WORDS.exportWithout]]);
+    await expect.poll(() => seen.length).toBe(1);
+    expect(seen.map((d) => [d.type, d.message])).toEqual([['alert', WORDS.leftOut('stored.png, stored.txt')]]);
     expect(json.tasks[0].iconOmitted).toBe(true);
+    for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) expect(json.tasks[0]).not.toHaveProperty(k);
     expect(json.tasks[0].attachments).toEqual([{ name: 'stored.txt', type: 'text/plain', omitted: true }]);
   });
 
-  test('Cancel on that question exports nothing and writes nothing', async ({ page }) => {
+  test('that export changes nothing in storage and the button is back', async ({ page }) => {
     await bootWith(page, [storedItem()], { files: FILES });
     await page.evaluate(() => {
       FileReader.prototype.readAsDataURL = function () { setTimeout(() => this.onerror && this.onerror(new Event('error')), 0); };
     });
     const before = await rawTasks(page);
-    const seen = dialogsOf(page, false);
+    const seen = dialogsOf(page, true);
     const downloads = [];
     page.on('download', (d) => downloads.push(d.suggestedFilename()));
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => seen.length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(downloads).toEqual([]);
+    expect(seen[0].type).toBe('alert');
+    await expect.poll(() => downloads).toEqual(['todo-list.json']); // (the alert comes after the download starts; its event may reach the test later)
     expect(await rawTasks(page)).toBe(before);
+    expect((await fileIds(page)).sort()).toEqual(['f_exatt001', 'f_exicon01']);
+    await expect(page.locator('#exportBtn')).toBeEnabled();
+    await expect(page.locator('#exportBtn')).toHaveText('⭳ Export');
   });
 });
 

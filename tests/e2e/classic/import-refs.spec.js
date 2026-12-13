@@ -18,7 +18,7 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
 import { importPayload, storedFiles } from './files-support.js';
-import { answerQuestion, expectQuestion, plainOriginPage, raw, storedTasks, task, tap, waitForLoaded, writeKey, cardOf } from './store-support.js';
+import { answerQuestion, expectQuestion, plainOriginPage, raw, storedTasks, task, waitForLoaded, writeKey, cardOf } from './store-support.js';
 import { fileIds, pastTheDay, queuedIds, queueRaw } from './queue-support.js';
 import { PNG_DATA, TXT, WORDS, bootWith, dialogsOf, fakeLog, heldCount, legacy, legacyOne, rawTasks, releaseHeld, setFake } from './inline-support.js';
 
@@ -150,9 +150,9 @@ test.describe('what the import stores of a reference and of new entries (R2)', (
     await waitForLoaded(page);
     await expect(page.locator('#notice [data-notice="inline"]')).toHaveCount(0); // not inline data: no notice, nothing read-only
     for (const title of ['Number', 'True']) {
-      await tap(cardOf(page, title).locator('.edit-btn'));
+      await cardOf(page, title).locator('.edit-btn').click();
       await expect(page.locator('#itemDialog')).toBeVisible();
-      await tap(page.locator('#cancelItemBtn'));
+      await page.locator('#cancelItemBtn').click();
       await expect(page.locator('#itemDialog')).toBeHidden();
     }
     expect(alertsOf(seen)).toEqual([]);

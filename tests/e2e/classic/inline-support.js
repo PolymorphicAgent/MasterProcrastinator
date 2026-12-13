@@ -25,7 +25,7 @@
 // `switchOff(page)` turns every fake of that tab off for the rest of the session: it survives a reload (it is a sessionStorage key), so a test can
 // "free the disk" and reload. A fake that is switched on again by `fakes()` on the next document stays off until the tab is closed.
 
-import { seedSealed, storedRaw, tap, task } from './store-support.js';
+import { seedSealed, storedRaw, task } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { waitForLoaded } from './ready.js';
 
@@ -184,6 +184,7 @@ export const WORDS = {
   overwrite: 'Importing will OVERWRITE your current tasks. This is not reversible. Continue?',
   importInline: "Some of your tasks still hold files that couldn't be moved into storage. Importing replaces them and deletes those files for good. Export first to keep a copy. Import anyway?",
   importMarker: "This file was exported without some icons and attachments. Importing it replaces your tasks, and the icons and attachments it left out won't come back. Import anyway?",
+  leftOut: (names) => `These files couldn't be read, so the export leaves them out: ${names}.`,
   exportWithout: "File storage isn't available, so the icons and attachments kept there can't be included. Export your tasks without them?",
   storageFull: "Couldn't save: browser storage is full. Export your tasks now.",
   clearKept: (n) => (n === 1
@@ -194,4 +195,3 @@ export const WORDS = {
   UNREADABLE: "their data couldn't be read",
 };
 
-export { tap };

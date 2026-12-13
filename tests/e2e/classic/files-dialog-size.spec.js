@@ -11,7 +11,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { KNOWN, png, press, task } from './files-support.js';
+import { KNOWN, png, task } from './files-support.js';
 import { getCounts, holdGets, releaseGets, watchFiles } from './files-view-support.js';
 import { gotoClassic } from './ready.js';
 
@@ -50,7 +50,7 @@ test('the dialog of a task with an icon and three attachments opens at the size 
     };
     sample();
   });
-  await press(page, page.locator('#todoList .todo-item').locator('.edit-btn').first());
+  await page.locator('#todoList .todo-item').locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect.poll(async () => (await getCounts(page)).held).toBeGreaterThanOrEqual(1); // the first read is held: nothing has been filled in
 
@@ -85,16 +85,16 @@ test('a card whose record is missing keeps its place, with the placeholder and i
   await gotoClassic(page);
   await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
   const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
-  await press(page, page.locator('#todoList .todo-item', { hasText: 'Dangling' }).locator('.edit-btn').first());
+  await page.locator('#todoList .todo-item', { hasText: 'Dangling' }).locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText(['Current icon', 'ghost.txt']);
   await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.requested >= 4; }).toBe(true); // the dialog's two reads have come back with no record
   expect(await sources(page)).toEqual([placeholder, placeholder]);
   await expect(page.locator('#attachmentPreview .remove-attachment-btn')).toHaveCount(1);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 
-  await press(page, page.locator('#todoList .todo-item', { hasText: 'No files' }).locator('.edit-btn').first());
+  await page.locator('#todoList .todo-item', { hasText: 'No files' }).locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(0);
 });

@@ -17,9 +17,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
-import {
-  answerDialogs, boot, dragCard, bootFixture, card, expectLists, expectStamp, fixture, fillDialog, openEdit, storedTasks, waitForApp, tap, setChecked, within,
-} from './tasks-support.js';
+import { answerDialogs, boot, dragCard, bootFixture, card, expectLists, expectStamp, fixture, fillDialog, openEdit, storedTasks, waitForApp, setChecked, within } from './tasks-support.js';
 
 guard();
 
@@ -48,7 +46,7 @@ test.describe('fields classic does not know, as stored', () => {
     await openEdit(page, 'Unknown fields kept');
     await fillDialog(page, { title: 'Edited', description: 'edited' });
     const win = await within(page, async () => {
-      await tap(page.locator('#saveItemBtn'));
+      await page.locator('#saveItemBtn').click();
       await expect(page.locator('#itemDialog')).toBeHidden();
     });
     const stored = await storedTasks(page);
@@ -64,7 +62,7 @@ test.describe('fields classic does not know, as stored', () => {
   test('duplicate copies unknown fields (deeply), and complete and drag keep them', async ({ page }) => {
     const fx = await bootFixture(page, 'v1-classic-unknown-fields.json');
     const t1 = fx.local['hw.tasks'][0];
-    await tap(card(page, 'Unknown fields kept').locator('.duplicate-btn'));
+    await card(page, 'Unknown fields kept').locator('.duplicate-btn').click();
     await expectLists(page, ['Unknown fields kept', 'Unknown fields kept (copy)'], ['Attachment without a type']);
     const [orig, copy] = await storedTasks(page);
     // Changes on purpose in v1.1.2 (B13, item 8): the copy has its own createdAt and updatedAt (equal) and completedAt: null
