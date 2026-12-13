@@ -1,0 +1,260 @@
+{
+  "description": "What classic 1.1 leaves in storage, written as classic 1.0 would write it (JSON.stringify of its own list: attachments are {id, name, type} and no task has iconDataURL, so 1.0 rewrites the same string and the seal still matches). Every 1.1 field and key: updatedAt, completedAt (a number and null), unknown fields, mp.* keys, two custom themes with unknown fields. Times are relative to t0, the instant the spec starts its clock at. Pending entries: D (f_cmpdead0) due and referenced by nothing; P (f_cmpprot0) due but in mp.protectedFiles; R (f_cmprefd0) due but referenced by hw.tasks; S (f_cmpsoon0) due at t0 + 10 min; F (f_cmpfar00) due at t0 + 48 h. hw.tasks is an array here and is stringified by seed() with JSON.stringify, which is 1.0's own output; the spec checks that hw.tasksSeal is its seal.",
+  "t0": 1797152400000,
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_cmp00001",
+        "title": "Alpha: an icon and two files",
+        "due": "2026-12-20",
+        "description": "Written by 1.1: shares its icon and a file with Beta.",
+        "color": "#6d28d9",
+        "iconId": "f_cmpicon1",
+        "attachments": [
+          {
+            "id": "f_cmpatt01",
+            "name": "shared-note.txt",
+            "type": "text/plain"
+          },
+          {
+            "id": "f_cmpatt02",
+            "name": "solo-note.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450000000,
+        "updatedAt": 1757450000123,
+        "completedAt": null,
+        "kind": "task"
+      },
+      {
+        "id": "t_cmp00002",
+        "title": "Beta: the same icon and file",
+        "due": "",
+        "description": "Shares f_cmpicon1 and f_cmpatt01 with Alpha.",
+        "color": "#10b981",
+        "iconId": "f_cmpicon1",
+        "attachments": [
+          {
+            "id": "f_cmpatt01",
+            "name": "shared-note.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450001000,
+        "updatedAt": 1757450002000,
+        "completedAt": null,
+        "future": "a field from a later version"
+      },
+      {
+        "id": "t_cmp00003",
+        "title": "Gamma: completed",
+        "due": "2026-12-01",
+        "description": "",
+        "color": "#f59e0b",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1757450002000,
+        "updatedAt": 1757450090000,
+        "completedAt": 1757450090000,
+        "meta": {
+          "labels": [
+            "a",
+            "b"
+          ],
+          "nested": {
+            "depth": {
+              "n": 1
+            },
+            "flag": null
+          }
+        }
+      },
+      {
+        "id": "t_cmp00004",
+        "title": "Delta: one file of its own",
+        "due": "2027-01-05",
+        "description": "Its file is in the pending queue and still referenced.",
+        "color": "#3b82f6",
+        "iconId": null,
+        "attachments": [
+          {
+            "id": "f_cmprefd0",
+            "name": "referenced.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1757450003000,
+        "updatedAt": 1757450003000,
+        "completedAt": null
+      },
+      {
+        "id": "t_cmp00005",
+        "title": "Epsilon: plain",
+        "due": "",
+        "description": "Nothing attached.",
+        "color": "#ef4444",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1757450004000,
+        "updatedAt": 1757450004000,
+        "completedAt": null,
+        "kind": "note",
+        "score": 0.5
+      }
+    ],
+    "hw.tasksSeal": "1711:74f538ce",
+    "hw.tasksSealBroken": "1796893200000",
+    "hw.sort": "dueAsc",
+    "hw.particles": "1",
+    "hw.particlesCount": "2000",
+    "hw.particlesMax": "8000",
+    "hw.autosaveAttachments": "0",
+    "mp.classic": "1",
+    "mp.pendingDeletes": [
+      {
+        "id": "f_cmpdead0",
+        "notBefore": 1797134400000
+      },
+      {
+        "id": "f_cmpprot0",
+        "notBefore": 1797138000000
+      },
+      {
+        "id": "f_cmprefd0",
+        "notBefore": 1797141600000
+      },
+      {
+        "id": "f_cmpsoon0",
+        "notBefore": 1797153000000
+      },
+      {
+        "id": "f_cmpfar00",
+        "notBefore": 1797325200000
+      }
+    ],
+    "mp.protectedFiles": [
+      "f_cmpprot0"
+    ],
+    "hw.mp_custom_themes_v1": [
+      {
+        "id": "custom_1757450000000_cmp001",
+        "name": "Compat Ocean",
+        "description": "Custom theme",
+        "isPreset": false,
+        "vars": {
+          "--bg": "#0a1a2a",
+          "--text": "#e0f0ff",
+          "--surface": "#12283d",
+          "--surface-2": "#1a3a57",
+          "--link": "#7cc4ff",
+          "--muted": "#8fa8bf",
+          "--primary": "#1e88e5",
+          "--primary-500": "#42a5f5",
+          "--accent": "#26c6da",
+          "--ring": "#1e88e5",
+          "--border": "#2c4a66"
+        },
+        "particles": {
+          "h": 200,
+          "s": 0.8,
+          "l": 0.4,
+          "opacity": 0.3
+        },
+        "v2": {
+          "note": "a field from a later version",
+          "list": [
+            1,
+            2,
+            {
+              "deep": null
+            }
+          ]
+        }
+      },
+      {
+        "id": "custom_1757450000001_cmp002",
+        "name": "Compat Ember",
+        "description": "Custom theme",
+        "vars": {
+          "--bg": "#1f0f0a",
+          "--text": "#fbeee6",
+          "--surface": "#2e1a12",
+          "--primary": "#e64a19",
+          "--accent": "#ffb74d"
+        },
+        "particles": {
+          "h": 20,
+          "s": 0.9,
+          "l": 0.3,
+          "opacity": 0.25
+        },
+        "v2": {
+          "note": "second theme"
+        }
+      }
+    ],
+    "hw.mp_active_theme_v1": "custom_1757450000000_cmp001"
+  },
+  "files": [
+    {
+      "id": "f_cmpicon1",
+      "name": "icon.png",
+      "type": "image/png",
+      "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "f_cmpatt01",
+      "name": "shared-note.txt",
+      "type": "text/plain",
+      "text": "a file shared by Alpha and Beta"
+    },
+    {
+      "id": "f_cmpatt02",
+      "name": "solo-note.txt",
+      "type": "text/plain",
+      "text": "a file of Alpha only"
+    },
+    {
+      "id": "f_cmprefd0",
+      "name": "referenced.txt",
+      "type": "text/plain",
+      "text": "queued for deletion and still referenced by Delta"
+    },
+    {
+      "id": "f_cmpdead0",
+      "name": "dead.txt",
+      "type": "text/plain",
+      "text": "D: due and referenced by nothing"
+    },
+    {
+      "id": "f_cmpprot0",
+      "name": "protected.txt",
+      "type": "text/plain",
+      "text": "P: due but protected"
+    },
+    {
+      "id": "f_cmpsoon0",
+      "name": "soon.txt",
+      "type": "text/plain",
+      "text": "S: due ten minutes after t0"
+    },
+    {
+      "id": "f_cmpfar00",
+      "name": "far.txt",
+      "type": "text/plain",
+      "text": "F: due 48 hours after t0"
+    }
+  ]
+}

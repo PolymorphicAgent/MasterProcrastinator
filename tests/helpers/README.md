@@ -322,6 +322,18 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
 - **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
   `state.loaded`). Its render, `visibilitychange`, unload and 20-minute tick write its in-memory list, unsealed.
+- **Classic 1.0 over 1.1-written data** (`compat-live1.spec.js`, v1.1.6, with `tests/fixtures/v1-classic-11-written.json`): the
+  fixture is what 1.1 leaves in storage written as 1.0's own `JSON.stringify` (so 1.0's rewrite is the same string and the seal still
+  matches), with `t0` (the instant the context clock starts at: `context.clock.install({ time: t0 })` before any page) and five
+  pending deletions D, P, R, S, F relative to it. `openLive1(context, { spy, before, boot })` takes three options: `spy: true` adds
+  `STORAGE_SPY` as an init script before the first navigation, so `spyLog(page)` lists every `setItem` and `removeItem` of the page
+  as `{ op, key, value }` **from its first script on** (`spyWrites` is installed after the load and misses 1.0's load-time save);
+  `before(page)` runs before the navigation (`page.on('request')`, `page.on('pageerror')`); `boot: false` skips the wait for the
+  boot signs, for a 1.0 that does not start. The spec's own helpers compare **all** of storage (`stateOf`: every key and every
+  IndexedDB record, bytes included) with the seed except what a writer may change (`expectStorage`, `changedKeys`), and
+  assert the spy's write of each key the writer owns. A page that is being closed cannot report its spy (see the next bullet), so
+  `beforeunload` is proved twice: by the dispatched event under the spy, and by a sentinel in `hw.tasks` that the real close
+  writes back. A 1.0 behaviour is changed for a mutation run by a `page.route` over `/live1.0/js/<file>` in a scratch copy.
 - **A `Storage` spy** reports through `context.exposeBinding` (see `store-no-writes.spec.js`). The binding calls of a page that is being
   *closed* do not reach the test (a write in `beforeunload` under `page.close()` is not reported): a close is judged by comparing all of
   storage afterwards, and a navigation away (`about:blank`) shows the writes of the unload handlers.

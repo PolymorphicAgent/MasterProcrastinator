@@ -164,13 +164,42 @@ export async function openClassic(context, { stale = false } = {}) {
 }
 
 /**
+ * The Storage spy as an init script (v1.1.6): `window.__writes` lists every `setItem`, `removeItem` and `clear` of `localStorage` as
+ * `{ op, key, value }` (`key` is null for `clear`, `value` is the string stored, or null), from the page's first script on, so it
+ * sees a load-time save that the later `spyWrites` (installed by an `evaluate`) misses. A property assignment such as
+ * `localStorage.lastLoadedVersion = ...` goes around `setItem` and is not seen: compare the whole storage as well. Add it with
+ * `page.addInitScript` before the first navigation; read it with `spyLog`.
+ */
+export const STORAGE_SPY = () => {
+  window.__writes = [];
+  const proto = Storage.prototype;
+  for (const name of ['setItem', 'removeItem', 'clear']) {
+    const original = proto[name];
+    proto[name] = function (...args) {
+      if (this === window.localStorage) {
+        window.__writes.push({ op: name, key: name === 'clear' ? null : String(args[0]), value: name === 'setItem' ? String(args[1]) : null });
+      }
+      return original.apply(this, args);
+    };
+  }
+};
+/** What the init-script spy (STORAGE_SPY) has recorded in `page` so far: [{ op, key, value }]. */
+export const spyLog = (page) => page.evaluate(() => window.__writes);
+
+/**
  * Open classic 1.0 (/__dev/ref/live1.0/) in a new page and wait for its own boot signs (it has no state.loaded): loadLocal has
  * run (it ends with a save and the render sets the progress bar) and the particle scene exists.
+ *
+ * Options (v1.1.6, the compat spec): `spy: true` adds STORAGE_SPY before the first navigation; `before(page)` runs before it too (for
+ * listeners that must see the load: `page.on('request')`, `page.on('pageerror')`); `boot: false` returns right after the navigation
+ * without waiting for the boot signs, for the tests of a 1.0 that does not boot (the crash pins).
  */
-export async function openLive1(context) {
+export async function openLive1(context, { spy = false, before = null, boot = true } = {}) {
   const page = await context.newPage();
+  if (spy) await page.addInitScript(STORAGE_SPY);
+  if (before) await before(page);
   await page.goto('/__dev/ref/live1.0/');
-  await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '' && typeof particles !== 'undefined' && !!particles);
+  if (boot) await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '' && typeof particles !== 'undefined' && !!particles);
   return page;
 }
 
