@@ -1532,3 +1532,79 @@ describe('v1.1.4 review loop 1: the third case in a batch whose first event is a
     assert.deepEqual(s.titles(), ['one from B', 'two']);
   });
 });
+
+describe('v1.1.4 review loop 1: rules of item 1 that no test pinned (DS-2)', () => {
+  const raw = (list) => JSON.stringify(list);
+  const pair = (list) => [[SEAL, sealOf(raw(list))], ['hw.tasks', raw(list)]];
+  const loadOf = (list, at = '1700000000000') => [[MARKER, at], [SEAL, sealOf(raw(list))]];
+  const silently = (s, writes) => { for (const [k, v] of writes) s.storage.map.set(k, v); };
+  const marker = (s) => s.run('storeSeen.marker');
+  const isForeign = (s, list) => s.run(`storeSeen.foreign.has(${JSON.stringify(sealOf(raw(list)))})`);
+  const X = [t('t_old', 'X from the old tab')];
+  const Z = [t('t_old', 'Z from the old tab')];
+
+  test('(a) storeRespond takes the marker for a sealed read: after the third case a later gap with no load resolves by g1, and nothing is written', () => {
+    const s = tab({ local: { ...sealedLocal(L1), [MARKER]: '99' } });
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' }); // the old tab's X: a decision starts
+    s.other(loadOf(X, '100'), { deliver: 'each' }); // a heard load reseals it within the 250 ms
+    s.advance(250);
+    assert.equal(s.questionOpen(), true); // the third case: asked although the stored seal matches
+    assert.equal(marker(s), '100', 'asking about a sealed list is a consistent look');
+    s.log.length = 0;
+    // a 1.1 tab changes the list (a reorder and a new task: no stamp) and the tab misses it, no load in between
+    const R = [t('t_2', 'two'), t('t_1', 'one'), t('t_b', 'b')];
+    silently(s, pair(R));
+    s.run('storeResync()');
+    s.advance(250);
+    assert.equal(s.questionOpen(), false, 'g1: the marker has not moved since the question was asked');
+    assert.deepEqual(s.titles(), ['two', 'one', 'b']);
+    assert.deepEqual(s.log, []);
+  });
+
+  test('(b) a look while the question waits: a heard load that reseals a string already seen as foreign (not the question\'s, not the last one) takes the marker', () => {
+    const s = tab({ local: { ...sealedLocal(L1), [MARKER]: '99' } });
+    s.run('storeLoadBegin()');
+    s.sandbox.blocked = true;
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questions.length, 0); // waiting behind the item dialog
+    // the old tab's Z lands with no event; a look sees it under the old seal and files its seal under foreign (it is not the last string heard)
+    silently(s, [['hw.tasks', raw(Z)]]);
+    s.run('storeSync()');
+    assert.equal(isForeign(s, Z), true);
+    assert.equal(marker(s), '99');
+    // a load is heard and reseals Z: the look takes the marker because Z's seal is a foreign one this tab knows
+    silently(s, [[MARKER, '100']]);
+    s.other([[SEAL, sealOf(raw(Z))]], { deliver: 'each' });
+    assert.equal(marker(s), '100');
+  });
+
+  test('(c) a read of the last string received as a 1.1 write, under another seal, is not foreign (events noted before the load had finished)', () => {
+    const E = [t('t_1', 'one from B'), t('t_2', 'two')];
+    const s = tab({ state: { loaded: false } });
+    s.run('storeLoadBegin()');
+    s.other(pair(E), { deliver: 'each' }); // the events are noted ('11') and nothing else happens before state.loaded
+    s.other([[SEAL, sealOf(raw([t('t_3', 'three')]))]], { deliver: 'each' }); // B's next write has begun: its seal is stored over E
+    assert.equal(s.run('storeSeen.last.verdict'), '11');
+    s.run('state.loaded = true');
+    s.run('storeResync()'); // reads E under a seal that isn't its own
+    assert.equal(isForeign(s, E), false, 'the string a 1.1 tab wrote is never filed as the old tab\'s');
+  });
+
+  test('(d) after Keep of the old tab\'s X, a look at X (sealed by Keep) starts no decision and asks nothing again', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questionOpen(), true);
+    s.answer(false); // Keep: X is this tab's list now, sealed, while the last string heard is still X with the verdict 'foreign'
+    s.advance(250);
+    assert.equal(s.questions.length, 1);
+    s.run('storeSync()');
+    s.advance(300);
+    assert.equal(s.run('storeDeciding'), false);
+    assert.equal(s.questions.length, 1);
+    assert.deepEqual(s.titles(), ['X from the old tab']);
+  });
+});
