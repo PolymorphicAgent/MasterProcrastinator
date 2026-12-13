@@ -55,7 +55,7 @@ services:
         target: /data
         bind: { create_host_path: false }
     # The port is published on the host's loopback only: cloudflared runs on the host network (`network_mode: host`), so it
-    # cannot resolve container names and reaches the server at http://localhost:8385. Never 0.0.0.0 or ::, which would open
+    # cannot resolve container names and reaches the server at http://127.0.0.1:8385. Never 0.0.0.0 or ::, which would open
     # the server to the LAN and the internet: it has no write timeout (v1.1.5), so only the tunnel's clients may reach it.
     ports:
       - "127.0.0.1:8385:8080"

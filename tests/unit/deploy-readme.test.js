@@ -154,7 +154,7 @@ describe('the README\'s phrases', () => {
     assert.ok(flat.includes('--network host') && flat.includes('--origin http://127.0.0.1:8385'), 'the origin pre-check runs on the host network against the loopback port');
     assert.ok(!flat.includes('--network tunnel') && !flat.includes('http://mp:8080') && !/0\.0\.0\.0:\d/.test(flat), 'no tunnel network, no container name, no port on every interface');
     assert.match(flat, /It must print `node server\/mp-server\.mjs`/);
-    assert.match(flat, /service of the tunnel's public hostname .* to `http:\/\/localhost:8385`/);
+    assert.match(flat, /service of the tunnel's public hostname .* to `http:\/\/127.0.0.1:8385`/);
     assert.match(flat, /Single Redirect/);
     assert.match(flat, /15552000/);
     assert.ok(!flat.includes("Cloudflare's own HSTS setting stays off"));

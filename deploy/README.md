@@ -19,7 +19,7 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
   below run in a Node container from the checkout.
 - The Cloudflare tunnel (cloudflared) already running on the host, as a container on the host network
   (`network_mode: host`), so it cannot resolve container names. The compose file publishes the port on the host's
-  loopback only (`127.0.0.1:8385`), and cloudflared reaches it at `http://localhost:8385`. The server has no write
+  loopback only (`127.0.0.1:8385`), and cloudflared reaches it at `http://127.0.0.1:8385`. The server has no write
   timeout (v1.1.5), so the port is never published on `0.0.0.0` or `::`: the LAN and the internet can't reach it.
 - A Cloudflare zone with `todo.polimorph.dev` on the tunnel. The zone also serves other sites, so every Cloudflare
   setting below is scoped to this hostname.
@@ -42,7 +42,7 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    ```
 
 3. **The tunnel's service URL.** The compose file needs no edit. In the Cloudflare Zero Trust dashboard, set the service of
-   the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://localhost:8385` (the
+   the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://127.0.0.1:8385` (the
    port the compose file publishes on the host's loopback, for the container's `8080`).
 
 4. **The data folder.** It is outside the checkout, and the compose file's bind mount fails `up` if it doesn't exist
@@ -118,7 +118,7 @@ Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR
 Before the cutover, check what Cloudflare does to the site on a hostname nobody uses:
 
 1. Add a temporary, unlisted hostname on the same tunnel (for example `mp-check.polimorph.dev`; service
-   `http://localhost:8385`). It needs the same rules as `todo.polimorph.dev`: the HTTP-to-HTTPS redirect, the two Cache Rules and
+   `http://127.0.0.1:8385`). It needs the same rules as `todo.polimorph.dev`: the HTTP-to-HTTPS redirect, the two Cache Rules and
    the Configuration Rule settings below (add the hostname to each rule's scope). It is never shared: it is a different
    origin, with empty storage.
 2. Run `check-host` in public mode against it, from the checkout (the temporary hostname's name, `https` and no path):
@@ -241,7 +241,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
 | `exec /usr/local/bin/node: operation not permitted` (or the same for Docker's init) in the logs, the container restarting | `no-new-privileges` (a `security_opt`) or `init` was added back: this host's Docker can't start a container's first process under `no-new-privileges` | Remove them; the compose file explains why neither is needed (`deploy-compose.test.js` guards this) |
-| A 502 from Cloudflare | The tunnel's service isn't `http://localhost:8385`, or the port isn't published (cloudflared runs on the host network and can't resolve `mp`) | Set the public hostname's service to `http://localhost:8385`; `docker port mp` must show `8080/tcp -> 127.0.0.1:8385` |
+| A 502 from Cloudflare | The tunnel's service isn't `http://127.0.0.1:8385`, or the port isn't published (cloudflared runs on the host network and can't resolve `mp`) | Set the public hostname's service to `http://127.0.0.1:8385`; `docker port mp` must show `8080/tcp -> 127.0.0.1:8385` |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |
