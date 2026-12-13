@@ -35,10 +35,14 @@ function advanceCollect(s, ms) {
   }
 }
 /** Another 1.1 tab writes a list: its seal first, then the list. */
-const tabWrites = (s, list) => {
+const tabWrites = (s, list, { silent = false } = {}) => {
   const raw = JSON.stringify(list);
-  s.storage.map.set(SEAL, sealOf(raw));
-  s.storage.map.set('hw.tasks', raw);
+  if (silent) {
+    s.storage.map.set(SEAL, sealOf(raw));
+    s.storage.map.set('hw.tasks', raw);
+  } else {
+    s.other([[SEAL, sealOf(raw)], ['hw.tasks', raw]]); // v1.1.4: the two events reach the tab
+  }
 };
 /** An older tab replaces the list and leaves the seal as it was. */
 const oldTabWrites = (s, list) => s.storage.map.set('hw.tasks', JSON.stringify(list));
@@ -86,10 +90,10 @@ describe('the draw of an adoption', () => {
   test('storeSync adopts the stored list, and the error of the draw comes out of a timer, not out of storeSync', () => {
     const s = tab();
     s.run('storeLoadBegin()');
-    tabWrites(s, [...L1, t('t_3', 'from B')]);
-    s.run('storeSync()'); // does not throw
+    tabWrites(s, [...L1, t('t_3', 'from B')]); // the pair's events reach the tab; storeSync does not throw
     assert.deepEqual(s.titles(), ['one', 'two', 'from B']);
-    assert.deepEqual(advanceCollect(s, 0), ['the draw threw']);
+    // both events of the pair are handed over after both writes: each one's storeSync adopts the stored list and draws it
+    assert.deepEqual(advanceCollect(s, 0), ['the draw threw', 'the draw threw']);
   });
 
   test('the end of a decision: an adoption whose draw throws still ends the decision and drains the queue', () => {
@@ -111,8 +115,7 @@ describe('the draw before the Put back question and the Keep answer', () => {
   test('the question still opens when the draw before it throws', () => {
     const s = tab();
     s.run('storeLoadBegin()');
-    oldTabWrites(s, [t('t_old', 'old')]);
-    s.run('storeSync()');
+    s.other([['hw.tasks', JSON.stringify([t('t_old', 'old')])]]); // the old tab's write and its event
     const errors = advanceCollect(s, 250);
     assert.equal(s.questionOpen(), true);
     assert.equal(s.questions.length, 1);
@@ -142,7 +145,6 @@ describe('the flush of a draw that a drag deferred', () => {
     s.run('storeLoadBegin()');
     s.sandbox.dragging = true;
     tabWrites(s, [...L1, t('t_3', 'from B')]);
-    s.run('storeSync()');
     assert.equal(draws(s), 0); // deferred
     s.sandbox.dragging = false;
     s.run('storeFlush()'); // does not throw

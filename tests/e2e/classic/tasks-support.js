@@ -7,7 +7,6 @@ import { expect, test } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser, withCurrentVersion } from '../../helpers/classic-version.js';
-import { tap } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 /** A user who has been here before at classic's version: no About dialog, no version notes. */
@@ -25,8 +24,6 @@ export function fixture(name) {
 export function task(id, title, extra = {}) {
   return { id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra };
 }
-
-export { tap }; // B26's workaround on the mobile project lives in mobile-click.js
 
 /**
  * Run an action and return the page's clock before and after it: a stamp (updatedAt, completedAt, createdAt) that the
@@ -48,7 +45,7 @@ export function expectStamp(value, win) {
 
 /** Tick or untick a checkbox (a click event on mobile, see tap). */
 export async function setChecked(locator, checked) {
-  if ((await locator.isChecked()) !== checked) await tap(locator);
+  if ((await locator.isChecked()) !== checked) await locator.click();
   await expect(locator).toBeChecked({ checked });
 }
 
@@ -102,16 +99,16 @@ export async function fillDialog(page, { title, due, description, color } = {}) 
 
 /** New Task, fill, Save (a click on Save, never Enter: B10). */
 export async function addTask(page, fields) {
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await fillDialog(page, fields);
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
 }
 
 /** Open the edit dialog of the card with this title. */
 export async function openEdit(page, title) {
-  await tap(card(page, title).locator('.edit-btn'));
+  await card(page, title).locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await expect(page.locator('#dialogTitle')).toHaveText('Edit Task');
 }
@@ -136,13 +133,12 @@ export function answerDialogs(page, accept = true) {
  * Drag the handle of one card onto a list (a selector such as '#completedList': dropped below its last card) or onto
  * another card (dropped above or below its middle). Desktop and tablet use a real mouse drag.
  *
- * Mobile: classic's page is wider than the screen and its two lists are stacked, so the cards move under the pointer as
- * soon as the dragged card leaves its place, and Playwright's real drag refuses the drop ("intercepts pointer events").
- * There the same dragstart, dragover and drop events that a browser sends are dispatched on the elements, with the
- * clientY that a drop at that place would have (classic's handlers read only clientY and the DOM).
- * This branch stands in for a real drag for the same reason as mobile-click.js (B26: classic is about 880 px wide at
- * 390 px). After the B26 fix, v1.1.4 tries Playwright's own dragTo in the mobile project and removes the branch if it
- * works there; otherwise it keeps the branch and states the reason.
+ * Mobile: the same dragstart, dragover and drop events that a browser sends are dispatched on the elements, with the
+ * clientY that a drop at that place would have (classic's handlers read only clientY and the DOM). v1.1.4 tried
+ * Playwright's own dragTo in the mobile project after B26 was fixed (classic now fits the 390 px screen and no click is
+ * refused): it finds the handle and the target and then does nothing, with no error. Chromium's mobile emulation
+ * (`isMobile` with touch) doesn't turn mouse movements into an HTML5 drag, which is the emulation's limit and not our
+ * page's, so the branch stays, for that reason and not the old one (the page wider than the screen).
  */
 export async function dragCard(page, fromTitle, target, { where = 'above' } = {}) {
   const handle = card(page, fromTitle).locator('.drag-handle');

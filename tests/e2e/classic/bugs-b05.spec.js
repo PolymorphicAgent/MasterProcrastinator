@@ -14,7 +14,6 @@ import { sealOf } from '../../helpers/seal.js';
 import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
-import { press } from './mobile-click.js';
 
 // The probe-succeeds-and-the-renderer-fails test is the one place where three.js logs its own error for a failed context;
 // that allowance is for that test alone. Everywhere else classic's console stays clean, three.js's own WebGL log included.
@@ -60,6 +59,8 @@ for (const particles of ['1', '0']) {
       'hw.autosaveAttachments': '0',
       'hw.particles': particles,
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000', // v1.1.4: two more settings keys that a load never writes
+      'mp.classic': '1',
     };
     await seed(page, { local: stored });
     await gotoClassic(page);
@@ -77,6 +78,8 @@ for (const particles of ['1', '0']) {
       'hw.autosaveAttachments': '0',
       'hw.particles': particles,
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000',
+      'mp.classic': '1',
     });
   });
 }
@@ -125,6 +128,8 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
       'hw.autosaveAttachments': '0',
       'hw.particles': '1',
       'hw.particlesCount': '1234',
+      'hw.particlesMax': '5000',
+      'mp.classic': '1',
     },
   });
   await gotoClassic(page);
@@ -146,6 +151,8 @@ test(RENDERER_FAILS, { tag: '@nowebgl' }, async ({ page }) => {
     'hw.autosaveAttachments': '0',
     'hw.particles': '1',
     'hw.particlesCount': '1234',
+    'hw.particlesMax': '5000',
+    'mp.classic': '1',
   });
 });
 
@@ -166,16 +173,16 @@ test('B5: without WebGL the particle controls are settings: shown, stored, and t
   const none = { renderer: true, particles: false, animating: false, sceneChildren: 0, context: false };
   expect(await noBackground()).toEqual(none);
 
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
   const toggle = page.locator('label.styled-checkbox', { has: page.locator('#particlesToggle') });
   const local = (key) => page.evaluate((k) => localStorage.getItem(k), key);
 
-  await press(page, toggle); // off: stored, and the amount field is hidden as it is with WebGL
+  await toggle.click(); // off: stored, and the amount field is hidden as it is with WebGL
   await expect(page.locator('#particlesToggle')).not.toBeChecked();
   expect(await local('hw.particles')).toBe('0');
   await expect(page.locator('#particleOpts')).toHaveClass(/\bhidden\b/);
-  await press(page, toggle); // on again
+  await toggle.click(); // on again
   await expect(page.locator('#particlesToggle')).toBeChecked();
   expect(await local('hw.particles')).toBe('1');
   await expect(page.locator('#particleOpts')).not.toHaveClass(/\bhidden\b/);
@@ -184,9 +191,10 @@ test('B5: without WebGL the particle controls are settings: shown, stored, and t
   await page.locator('#particleCount').dispatchEvent('change');
   expect(await local('hw.particlesCount')).toBe('200');
   expect(await page.evaluate(() => state.particlesCount)).toBe(200);
-  await press(page, '#particle-reset');
-  expect(await local('hw.particlesCount')).toBe('3500');
-  await expect(page.locator('#particleCount')).toHaveValue('3500');
+  await page.locator('#particle-reset').click();
+  // Changes on purpose in v1.1.4 (B14): Reset gives 5,000 (it gave 3,500)
+  expect(await local('hw.particlesCount')).toBe('5000');
+  await expect(page.locator('#particleCount')).toHaveValue('5000');
 
   await page.mouse.click(300, 300); // a click ripple has nothing to animate
   await page.setViewportSize({ width: 1000, height: 700 }); // resize

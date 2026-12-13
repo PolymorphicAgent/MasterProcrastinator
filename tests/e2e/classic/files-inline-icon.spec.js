@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
-import { PNG_1X1, cardOf, seedSealed, storedRaw, storedTasks, tap, task, waitForLoaded } from './store-support.js';
+import { PNG_1X1, cardOf, seedSealed, storedRaw, storedTasks, task, waitForLoaded } from './store-support.js';
 import { png, storedFiles } from './files-support.js';
 import { queuedIds } from './queue-support.js';
 
@@ -50,7 +50,7 @@ test('FIL-3: an inline icon whose first put failed: the item is read-only (openE
   expect(await storedFiles(page)).toEqual([]);
 
   // editing it is refused: the alert, and no dialog
-  await tap(cardOf(page, 'Inline icon').locator('.edit-btn'));
+  await cardOf(page, 'Inline icon').locator('.edit-btn').click();
   await expect.poll(() => alerts.length).toBe(1);
   expect(alerts[0].type).toBe('alert');
   expect(alerts[0].message).toBe("This task still holds files that couldn't be moved into storage (browser storage is full), so it can't be changed until a reload moves them. You can still export it, or delete it.");
@@ -73,10 +73,10 @@ test('R8: a new icon chosen on an item with both an iconId and a leftover iconDa
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
 
-  await tap(cardOf(page, 'Both, to edit').locator('.edit-btn'));
+  await cardOf(page, 'Both, to edit').locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toBeVisible(); // it holds no inline icon, so it isn't read-only
   await page.setInputFiles('#iconInput', { name: 'new.png', mimeType: 'image/png', buffer: png(2, 2, [200, 30, 30]) });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   await expect.poll(async () => (await storedTasks(page))[0].iconId).toMatch(/^f_[a-z0-9]+$/);
   let [t] = await storedTasks(page);

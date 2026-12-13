@@ -15,9 +15,7 @@ import { sealOf } from '../../helpers/seal.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { answerDialogs } from './tasks-support.js';
 import { afterFirstDelete, DAY, fileIds, PROTECTED_KEY, pastTheDay, processNow, queueOf, queueRaw, queuedIds, QUEUE_KEY, recordDeletes, writeQueue } from './queue-support.js';
-import {
-  PNG_1X1, answerQuestion, cardOf, expectQuestion, openClassic, openLive1, plainOriginPage, seedSealed, storedRaw, storedTasks, tap, task, waitForLoaded, writeKey,
-} from './store-support.js';
+import { PNG_1X1, answerQuestion, cardOf, expectQuestion, openClassic, openLive1, plainOriginPage, seedSealed, storedRaw, storedTasks, task, waitForLoaded, writeKey } from './store-support.js';
 
 guard(); // every page is in the test's context
 
@@ -36,7 +34,7 @@ test.describe('a freed file survives 24 hours and is deleted after', () => {
     await page.clock.install(); // time still flows; the test jumps ahead
     await boot(page, [task('t_qp1', 'Has a file', { attachments: [att('f_qp1a')] })], { files: [rec('f_qp1a')] });
     answerDialogs(page, true);
-    await tap(page.locator('.todo-item .delete-btn'));
+    await page.locator('.todo-item .delete-btn').click();
     await expect.poll(() => queuedIds(page)).toEqual(['f_qp1a']);
     const [entry] = await queueOf(page);
     expect(entry.notBefore - (await page.evaluate(() => Date.now()))).toBeGreaterThan(DAY - 60_000);
@@ -58,7 +56,7 @@ test.describe('a freed file survives 24 hours and is deleted after', () => {
     page.on('console', (m) => { if (m.type() === 'warning') warnings.push(m.text()); });
     await boot(page, [task('t_qp2', 'Has a file', { attachments: [att('f_qp2a')] })], { files: [rec('f_qp2a')], local: { [QUEUE_KEY]: '{not json' } });
     const dialogs = answerDialogs(page, true);
-    await tap(page.locator('.todo-item .delete-btn'));
+    await page.locator('.todo-item .delete-btn').click();
     await expect.poll(() => storedTasks(page)).toEqual([]); // the delete completed
     expect(await queuedIds(page)).toEqual(['f_qp2a']); // and the queue is a valid array of only the new entry
     expect(dialogs.map((d) => d.message)).toEqual(['Delete this task?']); // no alert: it never blocks an action
@@ -74,22 +72,22 @@ test.describe('the later-entry rule (§4.8, frozen): a due entry deletes nothing
     await boot(page, [task('t_le1', 'Keeps a file', { attachments: [att('f_le1')] })], { files: [rec('f_le1')] });
     const b = await openClassic(context);
     // B opens the edit dialog and types: it holds its copy of the task and adopts nothing
-    await tap(cardOf(b, 'Keeps a file').locator('.edit-btn'));
+    await cardOf(b, 'Keeps a file').locator('.edit-btn').click();
     await expect(b.locator('#itemDialog')).toBeVisible();
     await b.fill('#titleInput', 'Revived');
     // A deletes the task: the file is queued
     answerDialogs(page, true);
-    await tap(cardOf(page, 'Keeps a file').locator('.delete-btn'));
+    await cardOf(page, 'Keeps a file').locator('.delete-btn').click();
     await expect.poll(() => queuedIds(page)).toEqual(['f_le1']);
     const [first] = await queueOf(page);
     // B saves it as a new task (the task is gone elsewhere): the new task references the file again
     answerDialogs(b, true);
-    await tap(b.locator('#saveItemBtn'));
+    await b.locator('#saveItemBtn').click();
     await expect(b.locator('#itemDialog')).toBeHidden();
     await expect.poll(async () => (await storedTasks(b)).map((t) => t.title)).toEqual(['Revived']);
 
     await context.clock.fastForward('20:00:00');
-    await tap(cardOf(b, 'Revived').locator('.delete-btn')); // deleted again: a second entry, 20 hours later
+    await cardOf(b, 'Revived').locator('.delete-btn').click(); // deleted again: a second entry, 20 hours later
     await expect.poll(() => queuedIds(b)).toEqual(['f_le1', 'f_le1']);
     const [, second] = await queueOf(b);
     expect(second.notBefore).toBeGreaterThan(first.notBefore + 19 * 60 * 60 * 1000);
@@ -239,6 +237,13 @@ test.describe('the processor\'s rules', () => {
     expect(await fileIds(page)).toEqual(['f_pb1']); // the question is open: the list can't be trusted yet
     expect(await queuedIds(page)).toEqual(['f_pb1']);
     await answerQuestion(page, false); // keep the other tab's list
+    // Changes on purpose in v1.1.4 (B33): Keep reseals the old tab's list, so it writes the marker first, and v1.1.3's R6 then holds the
+    // run for 24 hours (a 1.1 tab may still put back a list that references the file); it used to delete at once. The marker made 25
+    // hours old lets the next run delete.
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_pb1']);
+    expect(await queuedIds(page)).toEqual(['f_pb1']);
+    await writeKey(page, 'hw.tasksSealBroken', String(Date.now() - 25 * 3600_000));
     await expect.poll(async () => { await processNow(page); return fileIds(page); }).toEqual([]);
     expect(await queueOf(page)).toEqual([]);
   });
@@ -334,6 +339,32 @@ test.describe('the processor\'s rules', () => {
     });
   }
 
+  // v1.1.4, B33: a load whose marker write throws (storage full, so the marker can't be stored) still reseals, and holds this page's own
+  // processor for 24 hours (storeMarkerHold, which dueDeletesMayRead asks): another tab can't see a marker that was never written
+  test('a load that finds a broken seal while the marker can\'t be written reseals and holds this page\'s processor: a due entry stays', async ({ page }) => {
+    const list = [task('t_b33', 'Alpha')];
+    const oldTabsList = [task('t_b33', 'Alpha'), task('t_b33b', 'Only the old tab has this')]; // references no file
+    await seedSealed(page, oldTabsList, { files: [rec('f_b33')], local: { 'hw.tasksSeal': sealOf(JSON.stringify(list)) } }); // a seal that doesn't match
+    await page.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'hw.tasksSealBroken') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    });
+    await page.goto(CLASSIC_URL);
+    await waitForLoaded(page);
+    expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(await storedRaw(page))); // the load resealed
+    expect(await storedRaw(page, 'hw.tasksSealBroken')).toBeUndefined(); // and the marker could not be written
+    const calls = await recordDeletes(page);
+    const queue = JSON.stringify([pastEntry('f_b33')]);
+    await writeQueue(page, queue);
+    await processNow(page);
+    expect(await fileIds(page)).toEqual(['f_b33']);
+    expect(await calls()).toEqual([]);
+    expect(await queueRaw(page)).toBe(queue);
+  });
+
   // v1.1.3, R17 (QUE-1): the run reads hw.tasks and the queue again between two entries. Another tab's write lands after the first
   // delete has resolved (afterFirstDelete); the file ids have no second underscore (f_mida), so they are file ids.
   test('between two entries the run sees a commit of another tab: a file that the stored list now references is not deleted', async ({ page }) => {
@@ -415,10 +446,12 @@ test.describe('what Put back queues', () => {
   async function oldTabAddsAFile(page, context) {
     await boot(page, [task('t_pb1', 'Alpha'), task('t_pb2', 'Beta')]);
     const old = await openLive1(context);
-    await tap(cardOf(old, 'Alpha').locator('.edit-btn'));
+    await cardOf(old, 'Alpha').locator('.edit-btn').click();
     await expect(old.locator('#itemDialog')).toBeVisible();
     await old.setInputFiles('#filesInput', { name: 'old.txt', mimeType: 'text/plain', buffer: Buffer.from('from the old tab') });
-    await tap(old.locator('#saveItemBtn'));
+    // Classic 1.0 is the old build, which has no phone layout (B26 is fixed in 1.1 only): on the mobile project its dialog covers its own
+    // Save button and a real click is refused. Nothing of ours can make that page right, so this one click on the 1.0 tab is made in the page.
+    await old.evaluate(() => document.getElementById('saveItemBtn').click());
     await expectQuestion(page);
     const overwritten = JSON.parse(await storedRaw(page));
     const id = overwritten.find((t) => t.title === 'Alpha').attachments[0].id;
@@ -463,7 +496,7 @@ test.describe('a failed append', () => {
     page.on('console', (m) => { if (m.type() === 'warning') warnings.push(m.text()); });
     await boot(page, [task('t_fa1', 'Has a file', { attachments: [att('f_fa1a')] }), task('t_fa2', 'Other')], { files: [rec('f_fa1a')] });
     const dialogs = answerDialogs(page, true);
-    await tap(cardOf(page, 'Has a file').locator('.delete-btn'));
+    await cardOf(page, 'Has a file').locator('.delete-btn').click();
     await expect.poll(async () => (await storedTasks(page)).map((t) => t.title)).toEqual(['Other']); // the delete is done
     await expect(page.locator('.todo-item')).toHaveCount(1);
     expect(await queueRaw(page)).toBeNull();
@@ -484,7 +517,7 @@ test.describe('only a written commit queues', () => {
         return setItem.call(this, key, value);
       };
     });
-    await tap(page.locator('.todo-item .delete-btn'));
+    await page.locator('.todo-item .delete-btn').click();
     await expect.poll(() => dialogs.map((d) => d.message)).toEqual(['Delete this task?', "Couldn't save: browser storage is full. Export your tasks now."]);
     expect(await queueRaw(page)).toBeNull(); // the write failed: the file is still referenced by the list that is stored
     expect(await fileIds(page)).toEqual(['f_fw1a']);
@@ -505,11 +538,11 @@ test.describe('a Save whose own hw.tasks write fails (R18, R19)', () => {
     await boot(page, [task('t_s1', 'Alpha')]);
     const dialogs = answerDialogs(page, true);
     await failTasksWrites(page);
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Saved');
     await page.setInputFiles('#filesInput', { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('new file') });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => dialogs.map((d) => d.message)).toEqual([STORAGE_FULL]); // one alert
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect(cardOf(page, 'Saved')).toBeVisible(); // the change stays on screen
@@ -528,10 +561,10 @@ test.describe('a Save whose own hw.tasks write fails (R18, R19)', () => {
     const dialogs = answerDialogs(page, true);
     const before = await storedRaw(page);
     await failTasksWrites(page);
-    await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.setInputFiles('#iconInput', { name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1, 'base64') });
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect.poll(() => dialogs.map((d) => d.message)).toEqual([STORAGE_FULL]);
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect(await storedRaw(page)).toBe(before); // the stored list is unchanged
@@ -645,7 +678,7 @@ test.describe('the deadlines of a file put (Save)', () => {
   const NOTE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('a chosen file') };
 
   async function openNewTaskDialog(page) {
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'With a file');
     await page.setInputFiles('#filesInput', NOTE);
@@ -656,7 +689,7 @@ test.describe('the deadlines of a file put (Save)', () => {
     await boot(page, []);
     const calls = await recordDeletes(page);
     await openNewTaskDialog(page);
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     const [stored] = await storedTasks(page);
     const id = stored.attachments[0].id;
@@ -687,7 +720,7 @@ test.describe('the deadlines of a file put (Save)', () => {
     });
     const dialogs = answerDialogs(page, true);
     await openNewTaskDialog(page);
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await page.clock.runFor(5100);
     await expect.poll(() => dialogs.map((d) => d.message)).toEqual(["Couldn't store the chosen file, so nothing was saved. Your tasks are safe."]);
     expect(await storedRaw(page)).toBe(before); // nothing saved

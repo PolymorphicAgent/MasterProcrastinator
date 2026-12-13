@@ -9,10 +9,10 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { sealOf } from '../../helpers/seal.js';
-import { KNOWN, bytesOfDataURL, exportJson, png, press, waitForApp } from './files-support.js';
+import { KNOWN, bytesOfDataURL, exportJson, png, waitForApp } from './files-support.js';
 import { seed } from '../../helpers/seed.js';
 import { createdURLs, getCounts, putRawFile, rawFiles, watchFiles } from './files-view-support.js';
-import { bootA, plainOriginPage, raw, seedSealed, storedRaw, tap, task, waitForLoaded, cardOf } from './store-support.js';
+import { bootA, plainOriginPage, raw, seedSealed, storedRaw, task, waitForLoaded, cardOf } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 
 guard();
@@ -87,7 +87,7 @@ test.describe('an attachment with no id', () => {
     const text = await adoptInline(page, context);
     const seen = [];
     page.on('dialog', async (d) => { seen.push({ type: d.type(), message: d.message() }); await d.accept(); });
-    await tap(cardOf(page, 'Two inline').locator('.edit-btn'));
+    await cardOf(page, 'Two inline').locator('.edit-btn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'alert', message: "This task still holds files that couldn't be moved into storage (file storage isn't available), so it can't be changed until a reload moves them. You can still export it, or delete it." });
     await expect(page.locator('#itemDialog')).toBeHidden();
@@ -154,7 +154,7 @@ test.describe('a file record with no Blob is a dangling reference', () => {
     const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
     const cards = page.locator('#attachmentPreview .preview-card');
     for (const title of ['Pills', 'Icons']) {
-      await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
+      await page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first().click();
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
       if (title === 'Pills') {
         await expect(cards.locator('div')).toHaveText(['Current icon', 'noblob.txt', 'strblob.txt', 'control.png']);
@@ -166,7 +166,7 @@ test.describe('a file record with no Blob is a dangling reference', () => {
       }
       const sources = await cards.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
       expect(sources.slice(0, title === 'Pills' ? 3 : 1), title).toEqual(title === 'Pills' ? [placeholder, placeholder, placeholder] : [placeholder]);
-      await press(page, '#cancelItemBtn');
+      await page.locator('#cancelItemBtn').click();
       await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
     }
     const made = (await createdURLs(page)).slice(before);

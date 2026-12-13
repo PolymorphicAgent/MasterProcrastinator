@@ -239,7 +239,7 @@ function fileKind(blobType, head) {
   return 'unsafe';
 }
 
-/** Is this kind an image that an <img> may be given the file's own bytes for (once it decodes)? */
+/** Is this kind an image that an <img> may be given the file's own bytes for (sniffed from the bytes; the browser's decode of them is the <img>'s own business)? */
 function isSafeImageKind(kind) {
   return SAFE_IMAGE_TYPES.includes(kind);
 }

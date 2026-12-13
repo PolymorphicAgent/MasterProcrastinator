@@ -12,7 +12,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { sealedLocal } from '../../helpers/seal.js';
 import { waitForLoaded } from './ready.js';
-import { answerDialogs, card, expectLists, fillDialog, storedTasks, tap } from './tasks-support.js';
+import { answerDialogs, card, expectLists, fillDialog, storedTasks } from './tasks-support.js';
 import { exportJson, storedFiles } from './files-support.js';
 import { PNG_1X1, storedRaw } from './store-support.js';
 
@@ -49,13 +49,13 @@ test('B20: when storage is full the user is told that the change was not saved, 
   expect(dialogs.length).toBe(0); // nothing was wrong while storage worked
 
   await fillStorage(page);
-  await tap(card(page, 'Save me').locator('.check')); // a normal change
+  await card(page, 'Save me').locator('.check').click(); // a normal change
   await expectLists(page, ['Other'], ['Save me']); // the page itself carries on
   await expect.poll(() => dialogs.length).toBe(1);
   expect(dialogs[0]).toEqual({ type: 'alert', message: "Couldn't save: browser storage is full. Export your tasks now." });
 
   // one more action, one more alert (once for the action, not once per write)
-  await tap(card(page, 'Other').locator('.check'));
+  await card(page, 'Other').locator('.check').click();
   // (the second mutation re-read storage, which never got the first change, so the screen shows storage plus this change)
   await expectLists(page, ['Save me'], ['Other']);
   await expect.poll(() => dialogs.length).toBe(2);
@@ -69,7 +69,7 @@ test('B20: a failed list write puts the old seal back, so a reload finds the old
   const dialogs = answerDialogs(page, true);
 
   await fillStorage(page, ['hw.tasks']); // the seal write goes through, the list write throws
-  await tap(card(page, 'Save me').locator('.check'));
+  await card(page, 'Save me').locator('.check').click();
   await expect.poll(() => dialogs.map((d) => d.message).filter((m) => FULL.test(m)).length).toBe(1);
   expect(await storedRaw(page)).toBe(listBefore);
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealBefore); // the old seal is back
@@ -88,9 +88,9 @@ test('B20: the change stays on screen and in the export; the next mutation re-re
   const dialogs = answerDialogs(page, true);
 
   await fillStorage(page);
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await fillDialog(page, { title: 'Made while full' });
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden(); // a failed save closes the dialog; the task is on screen
   await expect.poll(() => dialogs.filter((d) => FULL.test(d.message)).length).toBe(1);
   await expectLists(page, ['Made while full', 'First', 'Second'], []);
@@ -100,7 +100,7 @@ test('B20: the change stays on screen and in the export; the next mutation re-re
 
   // storage has room again: the next mutation re-reads storage and writes only its own change
   await emptyStorage(page);
-  await tap(card(page, 'Second').locator('.check'));
+  await card(page, 'Second').locator('.check').click();
   await expect.poll(async () => (await storedTasks(page)).find((t) => t.id === 't_b20two')?.completed).toBe(true);
   expect((await storedTasks(page)).map((t) => t.title)).toEqual(['First', 'Second']);
   await expectLists(page, ['First'], ['Second']); // memory is the written list
@@ -116,7 +116,7 @@ test('B20: a delete whose write failed deletes no file record', async ({ page })
   const dialogs = answerDialogs(page, true);
 
   await fillStorage(page);
-  await tap(card(page, 'Has files').locator('.delete-btn'));
+  await card(page, 'Has files').locator('.delete-btn').click();
   await expect.poll(() => dialogs.some((d) => FULL.test(d.message))).toBe(true);
   await page.waitForTimeout(300); // a deletion would have been started by now
   expect((await storedFiles(page)).map((f) => f.id)).toEqual(['f_b20att', 'f_b20icon']);

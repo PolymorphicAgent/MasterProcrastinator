@@ -8,7 +8,9 @@
 //                     until `releaseGets(page)`; the request itself completes at once, only the handler is called late. It wraps
 //                     IDBObjectStore.prototype.get and catches the handler that getFileRecord sets on the returned request, since
 //                     getFileRecord sets `onsuccess` after get() returns.
-//   liveURLs(page)   the object URLs created and not yet revoked
+//   liveURLs(page)   the object URLs created and not yet revoked. Since v1.1.4 the list keeps one URL per stored file and type across draws (render() revokes
+//                    at its end only the URLs of files that no drawn card reads), so after a draw that completed the live URLs are the shown ones, and a
+//                    second draw of the same cards creates and revokes nothing
 //   shownURLs(page)  every blob: URL that the document shows (an <img> src or an <a> href), without repeats
 //   putRawFile(page, record)  writes a record exactly as given (no blob, or a string blob: what no version of classic writes), after seed()
 //   rawFiles(page)   every record as { id, name, type, blob } with blob 'none', typeof, or 'Blob:<size>:<type>', to compare the store before and after
@@ -63,7 +65,7 @@ export const releaseGets = (page) => page.evaluate(() => window.__releaseGets())
 export const getCounts = (page) => page.evaluate(() => ({ requested: window.__gets.requested, delivered: window.__gets.delivered, held: window.__gets.held.length }));
 export const createdURLs = (page) => page.evaluate(() => window.__urls.created.map((c) => ({ ...c })));
 
-/** The object URLs created and not revoked yet, in creation order. */
+/** The object URLs created and not revoked yet, in creation order (the list's, kept across draws, and the item dialog's previews). */
 export const liveURLs = (page) => page.evaluate(() => window.__urls.created.map((c) => c.url).filter((u) => !window.__urls.revoked.includes(u)));
 
 /** Every blob: URL the document shows, as an <img> src or an <a> href (the dialog's included), without repeats. */

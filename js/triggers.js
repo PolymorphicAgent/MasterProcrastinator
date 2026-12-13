@@ -1,9 +1,37 @@
 // Button triggers
 document.getElementById("settingsBtn").onclick = () => {
+  showClassicChoice(); // reads mp.classic (never writes), so another tab's choice shows without a reload
   document.getElementById("settingsModal").showModal();
 };
 
+// A12 (v1.1.4): "When the new version replaces this one". mp.classic is '1' for "Stay on 1.1" and absent for "Move me to the new
+// version" (roadmap §4.12, frozen). Opening Settings checks "Stay on 1.1" only for exactly '1', so any other stored value shows the
+// default and stays as it is until the user chooses. A choice is written through the settings write; on a failed write the radios go
+// back to what is stored. No other value is ever written, and nothing else writes the key.
+function showClassicChoice() {
+  let stored = null;
+  try { stored = localStorage.getItem('mp.classic'); } catch (e) { /* storage that can't be read shows the default */ }
+  document.getElementById('classicStay').checked = stored === '1';
+  document.getElementById('classicMove').checked = stored !== '1';
+}
+document.getElementById('classicStay').addEventListener('change', (e) => {
+  if (e.target.checked && !writeSetting('mp.classic', '1')) showClassicChoice();
+});
+document.getElementById('classicMove').addEventListener('change', (e) => {
+  if (e.target.checked && !writeSetting('mp.classic', null)) showClassicChoice();
+});
+
 document.getElementById("closeSettingsBtn").onclick = () => {
+  document.getElementById("settingsModal").close();
+};
+
+// B11 (v1.1.4): no Enter submits Settings, whatever the field (a text, number, radio or checkbox input, a colour input). Every button in it
+// has type="button", and this listener covers the implicit submission that is left (a form with no submit button and a single field).
+document.getElementById("settingsItemForm").addEventListener('submit', (e) => e.preventDefault());
+
+// The bottom Close sits inside the settings form (v1.1.4, B1: the theme editor is a div now, so the form no longer ends early) and has
+// type="button": it closes Settings as the header's cross does.
+document.getElementById("closeSettingsBottomBtn").onclick = () => {
   document.getElementById("settingsModal").close();
 };
 
@@ -193,11 +221,9 @@ els.importFile.addEventListener('change', async (e) => {
 });
 
 // Checkbox triggers
-document.getElementById("autosaveAttachmentsToggle").onchange = e => {
-  state.autosaveAttachments = e.target.checked;
-  writeSetting('hw.autosaveAttachments', state.autosaveAttachments ? '1' : '0');
-};
 document.getElementById("particlesToggle").onchange = e => {
+  // the write comes first (v1.1.4, item 10): when it fails the checkbox goes back and nothing else changes
+  if (!writeSetting('hw.particles', e.target.checked ? '1' : '0')) { e.target.checked = state.particles; return; }
   state.particles = e.target.checked;
   // hide/show particle count input
   let clst = document.getElementById("particleOpts").classList;
@@ -215,7 +241,6 @@ document.getElementById("particlesToggle").onchange = e => {
   }
 
   toggleParticles(state.particles);
-  writeSetting('hw.particles', state.particles ? '1' : '0');
 };
 
 // Nothing is saved when the page closes or the tab is hidden (v1.1.2): hw.tasks is written only by a mutation, through the
@@ -234,13 +259,17 @@ window.addEventListener("pageshow", (e) => {
 });
 
 // Another tab wrote (a storage event). Classic acts only on the keys it owns:
-//   hw.tasks, hw.tasksSeal  the seal check, then adopt the stored list (storeSync in js/store.js), which holds adoption back
-//                           while the item dialog has unsaved input or a card is being dragged;
+//   hw.tasks, hw.tasksSeal  record the event (storeNoteEvent), then the seal check and adoption of the stored list (storeSync in
+//                           js/store.js), which holds adoption back while the item dialog has unsaved input or a card is being dragged;
+//                           a hw.tasksSealBroken event is passed on to nothing: the tab takes the marker at the load and in a consistent look;
 //   the two theme keys      refresh the custom themes and the tiles, apply the stored active theme (never writes);
 //   key === null            another tab cleared all of storage: both of the above.
 // Every other key is ignored (the settings keys are applied on the next load, as before).
 window.addEventListener('storage', (e) => {
   if (e.storageArea && e.storageArea !== localStorage) return;
-  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') storeSync();
+  if (e.key === null || e.key === 'hw.tasks' || e.key === 'hw.tasksSeal') {
+    storeNoteEvent(e); // record what the event says first (B29): before storeSync's early returns and before the load has finished
+    storeSync();
+  }
   if (e.key === null || e.key === THEME_STORAGE_KEY || e.key === ACTIVE_THEME_KEY) refreshThemesFromStorage();
 });

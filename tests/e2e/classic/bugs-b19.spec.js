@@ -17,7 +17,6 @@ import { guard } from '../../helpers/guard.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { tap } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 import { noWebGL } from './store-support.js';
 
@@ -59,10 +58,10 @@ const untilStored = (b, text) => b.waitForFunction((t) => (localStorage.getItem(
 
 /** In tab A: rename "Task alpha" through the edit dialog, and wait until it is stored and B's localStorage holds it too. */
 async function editAlphaInA(a, b) {
-  await tap(a.locator('#todoList .todo-item', { hasText: 'Task alpha' }).locator('.edit-btn'));
+  await a.locator('#todoList .todo-item', { hasText: 'Task alpha' }).locator('.edit-btn').click();
   await expect(a.locator('#itemDialog')).toBeVisible();
   await a.locator('#titleInput').fill(EDITED);
-  await tap(a.locator('#saveItemBtn')); // a click event on the mobile project (B26), see mobile-click.js
+  await a.locator('#saveItemBtn').click();
   await expect(a.locator('#itemDialog')).toBeHidden();
   await expect.poll(() => storedTitles(a)).toContain(EDITED);
   await untilStored(b, EDITED);
@@ -75,7 +74,7 @@ test.describe("a stale tab does not write its old list over the other tab's edit
     const { a, b } = await twoTabs({ page, context });
     await editAlphaInA(a, b);
 
-    await tap(b.locator('#todoList .todo-item', { hasText: 'Task beta' }).locator('.check'));
+    await b.locator('#todoList .todo-item', { hasText: 'Task beta' }).locator('.check').click();
     await expect(b.locator('#completedList .todo-item')).toHaveCount(1);
 
     // Both changes belong in the stored list: B's own, and A's edit that B never saw.
@@ -149,7 +148,7 @@ test('B19 (files): deleting a task in a stale tab does not delete a file that a 
   const { a, b } = await twoTabs({ page, context }, fixture.withFile);
 
   // Tab A duplicates the task: two stored tasks now share f_b19file1.
-  await tap(a.locator('#todoList .todo-item').locator('.duplicate-btn'));
+  await a.locator('#todoList .todo-item').locator('.duplicate-btn').click();
   await expect(a.locator('#todoList .todo-item')).toHaveCount(2);
   await expect.poll(async () => (await storedTasks(a)).length).toBe(2);
   // B is held stale: it still shows one card, while its localStorage holds A's two tasks.
@@ -159,7 +158,7 @@ test('B19 (files): deleting a task in a stale tab does not delete a file that a 
   // Tab B deletes the one task it knows. Before, that looked like freeing the file, so classic deleted the file at once.
   // Now the delete is a patch on the fresh list, and B's list becomes the written list: A's duplicate shows up in B.
   b.once('dialog', (d) => d.accept());
-  await tap(b.locator('#todoList .todo-item').locator('.delete-btn'));
+  await b.locator('#todoList .todo-item').locator('.delete-btn').click();
   await expect(b.locator('#todoList .todo-item')).toHaveCount(1); // the duplicate from A, adopted from the written list
   await expect(b.locator('#todoList .todo-item .title')).toHaveText('Task with a file (copy)');
 

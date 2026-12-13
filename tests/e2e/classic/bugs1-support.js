@@ -9,8 +9,6 @@ export const fixture = (name) => withCurrentVersion(JSON.parse(fs.readFileSync(n
 /** The raw bytes of a fixture (for setInputFiles). */
 export const fixtureBuffer = (name) => fs.readFileSync(new URL(`../../fixtures/${name}`, import.meta.url));
 
-export { tap } from './mobile-click.js'; // B26's workaround on the mobile project lives in one place
-
 /** Let pending work, and any error it throws, arrive. */
 export const settle = (page, ms = 300) => page.evaluate((t) => new Promise((r) => setTimeout(r, t)), ms);
 

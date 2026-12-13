@@ -11,9 +11,9 @@
 // what a document is loaded as (`document.contentType`) and whether a download came instead.
 //
 // A popup is read from positive evidence only:
-//  - the URL is read and opened in one task of the page. classic's render() revokes every object URL and builds new pills whose href
-//    is filled in later (on a tab switch, after a drag or a save), so a read and a click in separate steps can hit a revoked URL or
-//    an href that is still empty;
+//  - the URL is read and opened in one task of the page. classic's render() builds new pills whose href is filled in later (on a tab
+//    switch, after a drag or a save) and, from v1.1.4, revokes the URL of a file that no drawn card reads any more, so a read and a click
+//    in separate steps can hit a revoked URL or an href that is still empty;
 //  - a popup on the site's origin (blob: or http) is a document: it is read inside the popup;
 //  - a download means nothing ran; a popup on the browser's error page (a URL revoked in the meantime) is opened again, at most
 //    three times, then the test throws. An attempt that gives neither a document nor a download in time is opened again the same way
@@ -31,7 +31,6 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { KNOWN, png, waitForApp } from './files-support.js';
-import { press } from './mobile-click.js';
 import { gotoClassic } from './ready.js';
 import { canStoreBlob, createdURLs, getCounts, holdGets, liveURLs, releaseGets, watchFiles } from './files-view-support.js';
 
@@ -142,7 +141,7 @@ async function reducedWithoutBlobs(page, testInfo) {
 /**
  * Open the URL of an element in a new tab, from inside the page, in one task. classic's getFileRecord(fileId) is a read queued after
  * the one render() made for the same file, so once it returns the element has its URL if it ever will. The attribute is read and the
- * link clicked with nothing in between, so no render() can revoke the URL first. An empty attribute repeats the read (a render() in
+ * link clicked with nothing in between, so no render() can revoke the URL first (one that drops the card does). An empty attribute repeats the read (a render() in
  * between made a new element, whose own read was queued before the next one) until it is set or 5 s pass. `index` picks among the
  * elements of the row that match `selector`. Returns the URL, or null for no URL (or one that can't open as a page of the site, such
  * as data:).
@@ -304,7 +303,7 @@ test('B21: a pill\'s href is a copy of the file typed by its bytes and its kind:
     expect(record.type, `${kind.name} (stored as ${kind.type})`).toBe(kind.copy);
     expect(await pills.nth(i).getAttribute('download')).toBe(kind.name); // a plain click still downloads under the file's name
   }
-  // the thumbnail is the file itself only for a safe image that decodes (the PNG, and the PNG labelled as HTML); the rest get the file placeholder
+  // the thumbnail is the file itself only for a sniffed safe image kind (the PNG, and the PNG labelled as HTML); the rest get the file placeholder
   const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
   const srcs = await pills.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src')));
   for (const [i, kind] of KINDS.entries()) {
@@ -319,7 +318,7 @@ test('B21: a plain click on the HTML pill downloads it under its name, and nothi
   await boot(page);
   const pill = page.locator('#todoList .todo-item', { hasText: 'Has an HTML attachment' }).locator('a.attachment-pill');
   await expect(pill).toHaveAttribute('href', /^blob:/);
-  const [download] = await Promise.all([page.waitForEvent('download'), press(page, pill)]);
+  const [download] = await Promise.all([page.waitForEvent('download'), pill.click()]);
   expect(download.suggestedFilename()).toBe('page.html');
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
@@ -448,60 +447,67 @@ test('B21: the hostile fixtures: no <img> of an open dialog has a blob: URL', SM
   if (await reducedWithoutBlobs(page, testInfo)) return;
   await bootHostile(page);
   for (const title of ['SVG attachment and SVG icon', 'HTML attachment', 'HTML as the icon', 'Hostile names and types']) {
-    await press(page, page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first());
+    await page.locator('#todoList .todo-item', { hasText: title }).locator('.edit-btn').first().click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
     await expect(page.locator('#attachmentPreview .preview-card').first()).toBeVisible();
     await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount({ 'SVG attachment and SVG icon': 2, 'HTML attachment': 1, 'HTML as the icon': 1, 'Hostile names and types': 4 }[title]);
     expect(await page.locator('#attachmentPreview img[src^="blob:"]').count(), title).toBe(0);
-    await press(page, '#cancelItemBtn');
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
   }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------------------------------------
-// An image/* file that isn't a sniffed safe image (a BMP: no magic on the list) is rasterized from its decoded bitmap, and a safe
-// image whose bytes don't decode (a PNG's magic and then garbage) is not shown from its own bytes at all.
+// An image/* file that isn't a sniffed safe image (a BMP: no magic on the list) is rasterized from its decoded bitmap. A safe image whose
+// bytes don't decode (a PNG's magic and then garbage) is shown from its own bytes, and its <img>'s error swaps in the placeholder: since
+// v1.1.4 (item 25) that case is in untrusted-broken-image.spec.js, which turns tracing off (the trace recorder reports the failed blob:
+// image as a connect-src violation, and no allowance may silence it).
 
-/** A 4 x 2, 24-bit BMP: a header, then two rows of four pixels (blue, green, red, white; then the same upside down). */
-function bmp4x2() {
-  const rows = [[0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0xff, 0xff, 0xff], [0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0, 0xff, 0xff, 0xff]]; // BGR
+/** A w x h, 24-bit BMP: a header, then rows of w pixels padded to four bytes (blue, green, red, white, repeated; the same on every row). */
+function bmp(w, h) {
+  const rowSize = (w * 3 + 3) & ~3;
   const header = Buffer.alloc(54);
   header.write('BM', 0, 'latin1');
-  header.writeUInt32LE(54 + 24, 2);
+  header.writeUInt32LE(54 + rowSize * h, 2);
   header.writeUInt32LE(54, 10);
   header.writeUInt32LE(40, 14);
-  header.writeInt32LE(4, 18);
-  header.writeInt32LE(2, 22);
+  header.writeInt32LE(w, 18);
+  header.writeInt32LE(h, 22);
   header.writeUInt16LE(1, 26);
   header.writeUInt16LE(24, 28);
-  header.writeUInt32LE(24, 34);
-  return Buffer.concat([header, Buffer.from(rows.flat())]);
+  header.writeUInt32LE(rowSize * h, 34);
+  const colors = [[0xff, 0, 0], [0, 0xff, 0], [0, 0, 0xff], [0xff, 0xff, 0xff]]; // BGR
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(rowSize);
+    for (let x = 0; x < w; x++) Buffer.from(colors[(x + y) % 4]).copy(row, x * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([header, ...rows]);
 }
-const BROKEN_PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3, 4, 5, 6, 7, 8]; // the PNG magic, then no image
 
 const IMAGE_FILES = [
-  { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp', base64: bmp4x2().toString('base64') },
-  { id: 'f_ibrk', name: 'broken.png', type: 'image/png', bytes: BROKEN_PNG },
+  { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp', base64: bmp(4, 2).toString('base64') },
+  { id: 'f_ibmp2', name: 'six-by-three.bmp', type: 'image/bmp', base64: bmp(6, 3).toString('base64') }, // another size: a per-file count tells the two apart
 ];
 const imageTasks = [
   { ...kindsTask, id: 't_ibmp', title: 'BMP icon and file', iconId: 'f_ibmp', attachments: [{ id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
-  { ...kindsTask, id: 't_ibrk', title: 'Broken PNG icon and file', iconId: 'f_ibrk', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }] },
 ];
 
-test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG that does not decode gets the placeholder: no blob: URL on any <img>, in the list and in the dialog', SMOKE, async ({ page }, testInfo) => {
+test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap: no blob: URL on any <img>, in the list and in the dialog', SMOKE, async ({ page }, testInfo) => {
   test.slow();
   await seed(page, { local: { ...KNOWN }, files: [] });
   await page.goto(CLASSIC_URL);
   await waitForApp(page);
   if (!(await canStoreBlob(page))) {
     expect(testInfo.project.name, 'only WebKit on Windows is known to be unable to store a Blob in IndexedDB').toBe('webkit');
-    testInfo.annotations.push({ type: 'untestable', description: 'WebKit: IndexedDB cannot store a Blob here (engine), so the rasterized BMP icon and the broken PNG cannot be shown from the store' });
+    testInfo.annotations.push({ type: 'untestable', description: 'WebKit: IndexedDB cannot store a Blob here (engine), so the rasterized BMP icon cannot be shown from the store' });
     return;
   }
   await seed(page, { local: { ...KNOWN, 'hw.tasks': imageTasks }, files: IMAGE_FILES });
   await gotoClassic(page);
-  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(1);
   const card = (title) => page.locator('#todoList .todo-item', { hasText: title });
   const placeholder = await page.evaluate(() => FILE_PLACEHOLDER_SVG);
 
@@ -509,41 +515,33 @@ test('B21: a BMP icon is rasterized to a PNG from its decoded bitmap, and a PNG 
   const bmpIcon = card('BMP icon and file').locator('img.icon');
   await expect.poll(() => bmpIcon.getAttribute('src')).toMatch(/^data:image\/png/);
   await expect.poll(() => bmpIcon.evaluate((el) => [el.complete && el.naturalWidth, el.naturalHeight])).toEqual([200, 100]); // 4 x 2 scaled to 200 on its longer side
-  const brokenIcon = card('Broken PNG icon and file').locator('img.icon');
-  await expect(brokenIcon).toHaveAttribute('src', 'img/placeholder.png');
-  // the pills: the BMP's copy is a download, the broken PNG's bytes are a PNG by their magic (so a tab opens it as an image document), and
-  // neither shows itself as its thumbnail: one is not a safe image, the other does not decode
+  // the pill: the BMP's copy is a download, and it doesn't show itself as its thumbnail (it is not a safe image)
   await expect(card('BMP icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
-  await expect(card('Broken PNG icon and file').locator('a.attachment-pill')).toHaveAttribute('href', /^blob:/);
   await expect(card('BMP icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
-  await expect(card('Broken PNG icon and file').locator('a.attachment-pill img')).toHaveAttribute('src', placeholder);
   expect(await page.locator('#todoList img[src^="blob:"]').count()).toBe(0);
 
   // the dialog
-  await press(page, card('BMP icon and file').locator('.edit-btn').first());
+  await card('BMP icon and file').locator('.edit-btn').first().click();
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
   await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', /^data:image\/png/);
   await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
   expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
-  await press(page, card('Broken PNG icon and file').locator('.edit-btn').first());
-  await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(2);
-  await expect(page.locator('#attachmentPreview .preview-card').first().locator('img')).toHaveAttribute('src', 'img/placeholder.png');
-  await expect(page.locator('#attachmentPreview .preview-card').nth(1).locator('img')).toHaveAttribute('src', placeholder);
-  expect(await page.locator('#attachmentPreview img[src^="blob:"]').count()).toBe(0);
-  await press(page, '#cancelItemBtn');
 });
 
-// Decoding: one decode per file however often the list is drawn (the cache is keyed by file id and holds promises), one decode or raster at
-// a time, and every ImageBitmap closed after use. An init script wraps createImageBitmap and ImageBitmap.close.
-test('B21: each file is decoded once however often the list is drawn, one at a time, and every bitmap is closed', async ({ page }) => {
+// Decoding: one raster per file however often the list is drawn (the cache is keyed by file id and holds promises), one raster at a time, and
+// every ImageBitmap closed after use. Since v1.1.4 (item 25) a PNG makes no createImageBitmap call at all: fileInfo reads the head only and
+// the <img> decodes its own file, so the only calls left are the rasters of an image/* that isn't a sniffed safe image (the BMPs).
+// An init script wraps createImageBitmap and ImageBitmap.close.
+test('B21: each file is rasterized once however often the list is drawn, one at a time, and every bitmap is closed; a PNG makes no call', async ({ page }) => {
   await seed(page, {
     local: {
       ...KNOWN,
       'hw.tasks': [
         { ...kindsTask, id: 't_d1', title: 'First', iconId: 'f_kpng', attachments: [{ id: 'f_kpng', name: 'blue.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
-        { ...kindsTask, id: 't_d2', title: 'Second', iconId: 'f_ibmp', attachments: [{ id: 'f_ibrk', name: 'broken.png', type: 'image/png' }, { id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+        { ...kindsTask, id: 't_d2', title: 'Second', iconId: 'f_ibmp', attachments: [{ id: 'f_ibmp', name: 'four-by-two.bmp', type: 'image/bmp' }] },
+        { ...kindsTask, id: 't_d3', title: 'Third', iconId: 'f_ibmp2', attachments: [] },
       ],
     },
     files: [KINDS[0], ...IMAGE_FILES],
@@ -564,25 +562,116 @@ test('B21: each file is decoded once however often the list is drawn, one at a t
     ImageBitmap.prototype.close = function () { stats.closed += 1; return close.call(this); };
   });
   await gotoClassic(page);
-  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
   const first = page.locator('#todoList .todo-item', { hasText: 'First' });
-  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/); // the PNG decodes
+  await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/); // the PNG, shown from its own bytes
   await expect(first.locator('a.attachment-pill').nth(1)).toHaveAttribute('href', /^blob:/);
   // the cards share ids, and the list is drawn more than once before the reads resolve: a second and a third draw of the whole list
   await page.evaluate(() => { render(); render(); });
   await expect(first.locator('img.icon')).toHaveAttribute('src', /^blob:/);
   await expect(page.locator('#todoList .todo-item', { hasText: 'Second' }).locator('img.icon')).toHaveAttribute('src', /^data:image\/png/); // the BMP's raster
+  await expect(page.locator('#todoList .todo-item', { hasText: 'Third' }).locator('img.icon')).toHaveAttribute('src', /^data:image\/png/); // the other BMP's
   // every read of the three draws has been delivered, then the decode chain is drained (nothing is waiting in it any more)
   await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
   await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
   const bitmaps = () => page.evaluate(() => ({ ...window.__bitmaps }));
   const stats = await bitmaps();
-  // three files need a bitmap: the PNG and the broken PNG (the decode check) and the BMP (the raster); each is made once
-  expect(stats.calls).toBe(3);
-  expect(stats.resolved).toBe(2); // the broken PNG's decode fails: no bitmap
+  // two files need a bitmap: the two BMPs (the raster); each is made once, and the PNG makes no call
+  expect(stats.calls).toBe(2);
+  expect(stats.resolved).toBe(2);
   expect(stats.closed).toBe(2); // every bitmap that was made is closed
-  expect(stats.maxInFlight).toBe(1); // one decode at a time
+  expect(stats.maxInFlight).toBe(1); // one raster at a time
   expect(stats.inFlight).toBe(0);
+});
+
+// B36 (found in v1.1.3's Finalize, fixed in v1.1.4, item 22): a raster that passed its deadline went on, and the next draw started another
+// raster of the same file while the first still ran. Now the file's entry keeps the deadline's rejection until the raster it started has
+// settled; the deadline still frees the queue for the next file. The clock is Playwright's (page.clock: installed, time moves only when the
+// test moves it), and an init script wraps createImageBitmap: it counts the calls and the calls in flight per file (by the blob's size: the two
+// BMPs differ in size) and holds the first call that is made until the test releases it.
+test('B21: B36: a raster that passed its deadline is not started again before it has settled, and the queue goes on at the deadline', async ({ page }) => {
+  const SIZE = { f_ibmp: bmp(4, 2).length, f_ibmp2: bmp(6, 3).length };
+  expect(SIZE.f_ibmp).not.toBe(SIZE.f_ibmp2);
+  await seed(page, {
+    local: {
+      ...KNOWN,
+      'hw.tasks': [
+        { ...kindsTask, id: 't_h1', title: 'First BMP', iconId: 'f_ibmp', attachments: [] },
+        { ...kindsTask, id: 't_h2', title: 'Second BMP', iconId: 'f_ibmp2', attachments: [] },
+      ],
+    },
+    files: IMAGE_FILES,
+  });
+  await watchFiles(page); // for the reads of a draw: when they are all delivered, a raster that the draw would start has been started
+  await page.addInitScript(() => {
+    const stats = (window.__held = { calls: {}, inFlight: {}, maxInFlight: {}, totalInFlight: 0, maxTotalInFlight: 0, heldSize: null, release: null });
+    const create = window.createImageBitmap;
+    window.createImageBitmap = function (...args) {
+      const size = args[0] && args[0].size;
+      stats.calls[size] = (stats.calls[size] || 0) + 1;
+      stats.inFlight[size] = (stats.inFlight[size] || 0) + 1;
+      stats.maxInFlight[size] = Math.max(stats.maxInFlight[size] || 0, stats.inFlight[size]);
+      stats.totalInFlight += 1;
+      stats.maxTotalInFlight = Math.max(stats.maxTotalInFlight, stats.totalInFlight);
+      const done = () => { stats.inFlight[size] -= 1; stats.totalInFlight -= 1; };
+      let p;
+      if (stats.heldSize === null) { // the first call of the page is held until the test releases it
+        stats.heldSize = size;
+        p = new Promise((resolve) => { stats.release = () => resolve(); }).then(() => create.apply(this, args));
+      } else {
+        p = create.apply(this, args);
+      }
+      p.then(done, done);
+      return p;
+    };
+  });
+  await page.clock.install(); // time moves only when the test moves it: the deadline is then the test's to pass
+  await gotoClassic(page);
+  await expect(page.locator('#todoList .todo-item')).toHaveCount(2);
+  const stats = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__held)));
+  await expect.poll(async () => (await stats()).heldSize).not.toBeNull(); // the first raster is under way, and held
+  const heldSize = (await stats()).heldSize;
+  const heldId = Object.keys(SIZE).find((id) => SIZE[id] === heldSize);
+  const otherId = Object.keys(SIZE).find((id) => id !== heldId);
+  const iconOf = (id) => page.locator('#todoList .todo-item', { hasText: id === 'f_ibmp' ? 'First BMP' : 'Second BMP' }).locator('img.icon');
+  expect((await stats()).calls).toEqual({ [heldSize]: 1 }); // one raster at a time: the other file waits behind it
+
+  // the deadline: the held file shows what it shows at the deadline, and the queue goes on to the other file
+  await page.clock.fastForward(10_100);
+  await expect(iconOf(otherId)).toHaveAttribute('src', /^data:image\/png/);
+  await expect(iconOf(heldId)).toHaveAttribute('title', 'Unavailable');
+  await expect(iconOf(heldId)).toHaveAttribute('src', '');
+  let now = await stats();
+  expect(now.calls[SIZE[otherId]]).toBe(1);
+  expect(now.maxTotalInFlight).toBe(2); // the held raster still runs while the next file's is made: the queue moved on, as decided
+
+  // two more draws and another deadline: the held file starts no second raster
+  const readsDone = () => expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested && c.held === 0; }).toBe(true);
+  await readsDone();
+  const requested = (await getCounts(page)).requested;
+  await page.evaluate(() => { render(); render(); });
+  await expect.poll(async () => (await getCounts(page)).requested).toBe(requested + 4); // two draws, two icons
+  await readsDone();
+  await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); }); // and the continuations of those reads have run
+  await page.clock.fastForward(10_100);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  now = await stats();
+  expect(now.calls[heldSize]).toBe(1); // no second raster while the first is held
+  expect(now.maxInFlight[heldSize]).toBe(1);
+  expect(now.calls[SIZE[otherId]]).toBe(1); // and the other one's raster is cached
+  await expect(iconOf(otherId)).toHaveAttribute('src', /^data:image\/png/);
+  await expect(iconOf(heldId)).toHaveAttribute('title', 'Unavailable');
+
+  // the test releases the held call: its raster settles, the entry is dropped, and the next draw rasterizes the file once more
+  await page.evaluate(() => window.__held.release());
+  await expect.poll(() => page.evaluate((id) => fileInfoCache.get(id).png === null, heldId)).toBe(true); // (a boolean: the promise itself is the rejection)
+  await page.evaluate(() => render());
+  await expect(iconOf(heldId)).toHaveAttribute('src', /^data:image\/png/);
+  await page.evaluate(async () => { let chain; do { chain = decodeChain; await chain; } while (chain !== decodeChain); });
+  now = await stats();
+  expect(now.calls[heldSize]).toBe(2);
+  expect(now.maxInFlight[heldSize]).toBe(1); // never two rasters of one file at once
+  expect(now.calls[SIZE[otherId]]).toBe(1);
 });
 
 test('B21: the dialog opens first, and its previews fill in as they are ready: a read held across two dialogs draws only for the second', async ({ page }) => {
@@ -599,17 +688,17 @@ test('B21: the dialog opens first, and its previews fill in as they are ready: a
   const urlsBefore = (await createdURLs(page)).length;
 
   await holdGets(page);
-  await press(page, card('Task A').locator('.edit-btn').first());
+  await card('Task A').locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true); // the dialog opened before its previews: its read is held
   await expect.poll(async () => (await getCounts(page)).held).toBe(1);
   // Changes on purpose in v1.1.3 (R11): the cards are built before the dialog is shown, so the held read leaves a card with its caption and the placeholder (it was 0 cards)
   await expect(page.locator('#attachmentPreview .preview-card')).toHaveCount(1);
   await expect(page.locator('#attachmentPreview .preview-card div')).toHaveText('blue.png');
   await expect(page.locator('#attachmentPreview .preview-card img')).toHaveAttribute('src', await page.evaluate(() => FILE_PLACEHOLDER_SVG));
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
 
-  await press(page, card('Task B').locator('.edit-btn').first());
+  await card('Task B').locator('.edit-btn').first().click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect.poll(async () => (await getCounts(page)).held).toBe(2);
   await releaseGets(page); // A's read is delivered first, then B's
@@ -621,7 +710,7 @@ test('B21: the dialog opens first, and its previews fill in as they are ready: a
   const created = await createdURLs(page);
   const mine = created.slice(urlsBefore).map((c) => c.url);
   expect(mine).toHaveLength(1);
-  await press(page, '#cancelItemBtn');
+  await page.locator('#cancelItemBtn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', false);
   expect((await liveURLs(page)).filter((u) => mine.includes(u))).toEqual([]); // closing the dialog revoked it
 });

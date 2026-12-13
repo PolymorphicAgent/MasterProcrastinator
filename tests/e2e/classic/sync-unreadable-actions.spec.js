@@ -12,7 +12,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { exportJson } from './files-support.js';
 import { settle } from './bugs1-support.js'; // time for something that must NOT happen (a download, a second alert) to show up
-import { LOADED, answer, plainOriginPage, seedSealed, storedRaw, tap, task, waitForLoaded, writeKey } from './store-support.js';
+import { LOADED, answer, plainOriginPage, seedSealed, storedRaw, task, waitForLoaded, writeKey } from './store-support.js';
 
 guard();
 
@@ -30,7 +30,7 @@ test.describe('Export (R11)', () => {
     await waitForLoaded(page);
     expect(await page.evaluate(() => state.unreadable)).toBe(true);
 
-    await tap(page.locator('#exportBtn'));
+    await page.locator('#exportBtn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'alert', message: EXPORT_ALERT });
     await settle(page, 400);
@@ -61,7 +61,7 @@ test('Save in an open item dialog when the tab becomes unreadable: one alert, th
   await seedSealed(page, L2());
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
   await page.fill('#titleInput', 'Typed while it broke');
   const seen = answer(page, true);
@@ -70,7 +70,7 @@ test('Save in an open item dialog when the tab becomes unreadable: one alert, th
   await writeKey(other, 'hw.tasks', '[oops'); // an old tab's write that is not even a list
   await page.waitForFunction(() => state.unreadable === true);
 
-  await tap(page.locator('#saveItemBtn'));
+  await page.locator('#saveItemBtn').click();
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0]).toEqual({ type: 'alert', message: SAVE_ALERT });
   await settle(page, 400);
