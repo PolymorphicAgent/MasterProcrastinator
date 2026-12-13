@@ -193,10 +193,13 @@ something binds `0.0.0.0` and must be reported.
 - **Fonts:** Segoe UI is absent off Windows. Width-sensitive checks (`bugs-b03`, `bugs-b26`) may differ; a difference is the
   first-run branch's to explain, not to hide.
 - **The look check** (`tools/look.mjs`) was calibrated on Windows (its noise floor of 64 pixels). Before the first Finalize
-  here, run `node tools/look.mjs --base . --head .` from the main checkout once: it must report 0 differences, and any
-  "withinNoise" entries must stay at or under `--noise`. Record the largest count in `state.md`. If it reports a
-  difference, do not raise `--noise` or edit the tool on the spot: open the `-diff.png` images, say what differs, and fix
-  the tool on a `chore/*` branch, reviewed like any change, before a Finalize relies on it.
+  here, run `node tools/look.mjs --base . --head .` from the main checkout once: it must report 0 differences. The noise
+  floor is not zero on a same-tree run: it prints "0 differences (N more within the noise floor of 64 pixels)", and on the
+  WSL machine N was 1 or 2, the largest entry 49 pixels (the Settings scene at 1440 px, the dialog's lower shadow edge). A
+  "withinNoise" entry is expected, not a fault, as long as it stays at or under `--noise`. Record the largest count in
+  `state.md`, as a measured number, never as 0. If it reports a difference, do not raise `--noise` or edit the tool on the
+  spot: open the `-diff.png` images, say what differs, and fix the tool on a `chore/*` branch, reviewed like any change,
+  before a Finalize relies on it.
 - **Shells:** in WSL the login shell (bash) is the shell `npm test` must pass in. On the Windows side of the same machine it
   must also pass (below).
 - **A Linux container check** (`tools/check-container.mjs`) runs inside the container on the homelab host (`deploy/README.md`),

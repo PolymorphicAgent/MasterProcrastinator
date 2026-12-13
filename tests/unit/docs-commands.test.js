@@ -24,6 +24,14 @@ describe('docs/agents/new-machine.md', () => {
     assert.doesNotMatch(text, /^Markers:/m, 'the legend is gone too');
   });
 
+  test('the look check bullet says the same-tree noise is not zero, with a measured number (FX-9)', () => {
+    const bullet = /- \*\*The look check\*\*[\s\S]*?(?=\n- \*\*)/.exec(text)?.[0].replace(/\s+/g, ' ') ?? '';
+    assert.ok(bullet.length > 200, 'the look check bullet is there');
+    assert.match(bullet, /noise floor is not zero on a same-tree run/);
+    assert.match(bullet, /\b49 pixels\b/);
+    assert.match(bullet, /never as 0/);
+  });
+
   test('every `npm run <name>` it gives is a package.json script, and it names at least the ones it must', () => {
     const names = npmRunNames(text);
     assert.ok(names.includes('doctor'), `read ${names.length} names; doctor is among them`);
