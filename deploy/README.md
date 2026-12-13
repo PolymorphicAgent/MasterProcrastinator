@@ -108,8 +108,8 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
    docker compose -f deploy/docker-compose.mp.yml exec -T mp cat /proc/1/cmdline | tr '\0' ' '
    ```
 
-   It must print `node server/mp-server.mjs`: node is PID 1 directly (the compose file has no `init`: Docker's init
-   failed to start under `no-new-privileges`), and no shell is in between, so a SIGTERM reaches the server, which shuts
+   It must print `node server/mp-server.mjs`: node is PID 1 directly (the compose file has no `init`), and no shell is
+   in between, so a SIGTERM reaches the server, which shuts
    down in order by itself.
 
 Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR` pointing at a folder that doesn't exist,
@@ -242,6 +242,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `cache-control` or `cache-as-delivered` names an added `max-age` | A Cache Rule or Browser TTL is adding one | Set Browser TTL to "Respect origin" for this hostname, and remove the drain's rule |
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
+| `exec /usr/local/bin/node: operation not permitted` (or the same for Docker's init) in the logs, the container restarting | `no-new-privileges` (a `security_opt`) or `init` was added back: this host's Docker can't start a container's first process under `no-new-privileges` | Remove them; the compose file explains why neither is needed (`deploy-compose.test.js` guards this) |
 | A 502 from Cloudflare | The tunnel's service isn't `http://mp:8080`, or cloudflared and `mp` aren't both on the `tunnel` network | Set the public hostname's service to `http://mp:8080`; `docker network inspect tunnel` must list both containers |
 | `up` fails with "network tunnel declared as external, but could not be found" | The external network doesn't exist on this host | `docker network create tunnel` (or use the name cloudflared's network really has, in the compose file and here) |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |

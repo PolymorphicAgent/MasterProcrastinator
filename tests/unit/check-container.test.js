@@ -156,8 +156,12 @@ describe('pid1', () => {
 });
 
 describe('caps', () => {
-  test('all five fields zero with NoNewPrivs 1 passes', () => {
+  test('all five fields zero passes, with NoNewPrivs 1, 0 or missing (reported, not required)', () => {
     assert.equal(judgeCaps(STATUS()).ok, true);
+    const off = judgeCaps(STATUS({ NoNewPrivs: '0' }));
+    assert.equal(off.ok, true);
+    assert.match(off.detail, /NoNewPrivs 0, not required/);
+    assert.equal(judgeCaps(STATUS({ NoNewPrivs: null })).ok, true);
   });
   test('CapEff 0 with the default bounding set 00000000a80425fb fails, naming CapBnd and its value', () => {
     const r = judgeCaps(STATUS({ CapBnd: '00000000a80425fb' }));
@@ -165,15 +169,13 @@ describe('caps', () => {
     assert.match(r.detail, /CapBnd=00000000a80425fb/);
     assert.ok(!/CapEff=/.test(r.detail), 'CapEff is 0, so it is not named');
   });
-  test('each non-zero field is named, NoNewPrivs 0 fails, and a status with no CapBnd line fails', () => {
+  test('each non-zero field is named, and a status with no CapBnd line fails', () => {
     for (const f of ['CapInh', 'CapPrm', 'CapEff', 'CapAmb']) {
       assert.match(judgeCaps(STATUS({ [f]: '0000000000000001' })).detail, new RegExp(`${f}=0000000000000001`), f);
     }
-    assert.match(judgeCaps(STATUS({ NoNewPrivs: '0' })).detail, /NoNewPrivs=0/);
     const noBnd = judgeCaps(STATUS({ CapBnd: null }));
     assert.equal(noBnd.ok, false);
     assert.match(noBnd.detail, /CapBnd missing/);
-    assert.equal(judgeCaps(STATUS({ NoNewPrivs: null })).ok, false);
     assert.equal(judgeCaps('').ok, false);
     assert.equal(judgeCaps(null).ok, false);
   });

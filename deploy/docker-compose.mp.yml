@@ -19,8 +19,7 @@ services:
     pull_policy: build
     container_name: mp
     # No `init: true`: node is PID 1 directly (`node server/mp-server.mjs`; the Dockerfile's `ENTRYPOINT []` keeps a shell
-    # out, and there is no command: or entrypoint: here). Docker's init failed to exec under no-new-privileges
-    # (`exec /sbin/docker-init: operation not permitted`). It is not needed: the production server spawns no child process
+    # out, and there is no command: or entrypoint: here). It is not needed: the production server spawns no child process
     # (only the dev-only /__dev/ref/ route runs git), so nothing is left to reap, and server/lib/lifecycle.mjs handles
     # SIGTERM and SIGINT itself, so `docker stop` still ends in the ordered shutdown.
     user: "1000:1000"
@@ -41,8 +40,11 @@ services:
       - /tmp:size=16m
     cap_drop:
       - ALL
-    security_opt:
-      - "no-new-privileges:true"
+    # No `security_opt: no-new-privileges`: on the homelab's Docker it makes the container's first exec fail
+    # (`exec /sbin/docker-init: operation not permitted` with init, `exec /usr/local/bin/node: operation not permitted`
+    # without; 2026-12-13, Folio saw the same). Nothing here needs it: the process runs as uid 1000 with an empty bounding
+    # set (cap_drop: [ALL], so no file capability can grant anything), and the image has no setuid or setgid file (the
+    # Dockerfile clears them and fails the build if one is left).
     # The data folder is the only writable mount, as a long-form bind with create_host_path: false, so a missing
     # folder makes `up` fail instead of Docker creating it empty and root-owned (which from v1.8 would start the server
     # on no data). MP_DATA_DIR comes from deploy/.env and is /mnt/sata512/mp/data (outside the checkout). Only an unset variable

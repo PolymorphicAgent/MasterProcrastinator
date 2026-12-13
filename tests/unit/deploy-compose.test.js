@@ -18,7 +18,7 @@ import { REPO_ROOT } from '../helpers/paths.js';
 // Item 3's set, in the owner's key order.
 const SERVICE_KEYS = [
   'build', 'image', 'pull_policy', 'container_name', 'user', 'restart', 'environment', 'read_only', 'tmpfs', 'cap_drop',
-  'security_opt', 'volumes', 'networks', 'stop_grace_period', 'healthcheck', 'logging',
+  'volumes', 'networks', 'stop_grace_period', 'healthcheck', 'logging',
 ];
 
 const service = () => {
@@ -97,9 +97,9 @@ describe('the top level and the service', () => {
     assert.equal(s.container_name, 'mp');
   });
 
-  test('node is PID 1 directly: no init (it failed under no-new-privileges, 2026-12-13), no command, no entrypoint', () => {
+  test('node is PID 1 directly: no init, no command, no entrypoint', () => {
     const s = service();
-    assert.ok(!('init' in s), 'init: true made `exec /sbin/docker-init` fail under no-new-privileges');
+    assert.ok(!('init' in s), 'node is PID 1 and handles its own signals; the server spawns no child');
     assert.ok(!('command' in s) && !('entrypoint' in s));
   });
 
@@ -122,10 +122,10 @@ describe('the container is unprivileged and read-only', () => {
     for (const p of paths) assert.ok(p !== '/app' && !p.startsWith('/app/'), `a tmpfs under /app: ${p}`);
   });
 
-  test('cap_drop is exactly [ALL] and security_opt is exactly ["no-new-privileges:true"]', () => {
+  test('cap_drop is exactly [ALL], and there is no security_opt (no-new-privileges stops the homelab\'s Docker from exec-ing, 2026-12-13)', () => {
     const s = service();
     assert.deepEqual(s.cap_drop, ['ALL']);
-    assert.deepEqual(s.security_opt, ['no-new-privileges:true']);
+    assert.ok(!('security_opt' in s), 'security_opt is back: on the homelab no-new-privileges makes `exec /usr/local/bin/node` fail');
   });
 
   test('no Docker socket and no host path of the docker daemon anywhere in the file', () => {
