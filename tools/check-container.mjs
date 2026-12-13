@@ -16,7 +16,7 @@
 //              is removed in a `finally`. The dot name is one v1.8 must ignore when it reads the folder.
 //   resolver   in a temporary root: a plain file resolves (the positive control) while a directory symlink and a file symlink
 //              that leave the root, and a sw.js symlink to js/app.js, are refused by the server's own resolveFile
-//   pid1       /proc/1/cmdline: Docker's init (docker-init, tini) running `node ... mp-server.mjs`, or node running it directly
+//   pid1       /proc/1/cmdline: node running `mp-server.mjs` directly (the compose file's setup), or Docker's init (docker-init, tini) running it
 //   caps       CapInh, CapPrm, CapEff, CapBnd and CapAmb are all zero and NoNewPrivs is 1. CapBnd is what proves cap_drop: [ALL]: a
 //              non-root process has CapEff 0 whatever cap_drop says
 //   read-only  creating <app>/.mp-ro-probe-<pid>-<8 hex> fails with EROFS (or /proc/self/mountinfo shows the mount as ro). EACCES
@@ -214,7 +214,7 @@ export function judgePid1(raw, selfPath = SELF) {
   }
   if (path.basename(script) !== 'mp-server.mjs') return fail('pid1', `PID 1 runs node ${path.basename(script)}, not mp-server.mjs`);
   if (viaInit) return pass('pid1', `PID 1 is ${viaInit} running node mp-server.mjs`);
-  return pass('pid1', 'PID 1 is node running mp-server.mjs directly (no init: the owner\'s convention is init: true in the compose file)', { note: true });
+  return pass('pid1', 'PID 1 is node running mp-server.mjs directly (the compose file has no init: the server spawns no child and handles SIGTERM itself)');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

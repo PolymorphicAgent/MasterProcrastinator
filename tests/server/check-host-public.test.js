@@ -126,9 +126,20 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
     assert.match(detail(results, 'cache-as-delivered'), /\/js\/globals\.js\?v=edge&was=[^:]*: delivered Cache-Control is no-cache, max-age=14400/);
   });
 
-  test('HSTS changed at the edge: only hsts (security-headers leaves HSTS out)', async () => {
-    const results = await runWith((res) => withHeader(res, 'strict-transport-security', 'max-age=15552000; includeSubDomains; preload'));
-    assert.deepEqual(failing(results), ['hsts']);
+  test('HSTS at the edge: Cloudflare\'s 15552000 (with extras) passes and says so; 15551999 and a missing header fail only hsts', async () => {
+    const ok = await runWith((res) => withHeader(res, 'strict-transport-security', 'max-age=15552000; includeSubDomains; preload'));
+    assert.deepEqual(failing(ok), []);
+    assert.match(detail(ok, 'hsts'), /the edge's own/);
+    const server = await runWith((res) => res);
+    assert.match(detail(server, 'hsts'), /the server's own max-age=31536000/);
+    const low = await runWith((res) => withHeader(res, 'strict-transport-security', 'max-age=15551999'));
+    assert.deepEqual(failing(low), ['hsts']);
+    const none = await runWith((res) => {
+      const headers = { ...res.headers };
+      delete headers['strict-transport-security'];
+      return { ...res, headers };
+    });
+    assert.deepEqual(failing(none), ['hsts']);
   });
 
   test('the http side: a 302, a 301 to another host and a 200 each fail only https-redirect', async () => {

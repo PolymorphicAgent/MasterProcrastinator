@@ -17,9 +17,11 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
 - A Linux host with Docker Engine, the Compose plugin and git, and access to Docker Hub for the base image
   (`node:24.22.3-trixie-slim`, pulled at the first build). No Node, npm or Playwright is needed on the host: the checks
   below run in a Node container from the checkout.
-- The Cloudflare tunnel (cloudflared) already running on the host, and the address it reaches the site on. The compose
-  file publishes the port **only** on that address (`172.18.0.1:8385` is the example in the file: edit it to yours). Never
-  `0.0.0.0`. The server has no write timeout (v1.1.5), so the port must be reachable only by the tunnel's clients.
+- The Cloudflare tunnel (cloudflared) already running on the host as a container on an existing external Docker network
+  named `tunnel` (`docker network ls` shows it; `docker network create tunnel` makes it if it doesn't exist yet). The
+  compose file publishes **no port**: the `mp` service joins `tunnel`, and cloudflared reaches it there at `http://mp:8080`.
+  The server has no write timeout (v1.1.5), so only the tunnel's clients should reach it, and nothing on the host's own
+  interfaces can.
 - A Cloudflare zone with `todo.polimorph.dev` on the tunnel. The zone also serves other sites, so every Cloudflare
   setting below is scoped to this hostname.
 - Root rights (sudo) for creating the data folder and giving it to 1000:1000, the container's user.
@@ -40,8 +42,10 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    cp deploy/.env.example deploy/.env
    ```
 
-3. **The tunnel address.** In `deploy/docker-compose.mp.yml`, set the host address of the `ports:` line to the address
-   cloudflared reaches (keep `:8385:8080`, or change the host port and the tunnel together).
+3. **The tunnel's service URL.** The compose file needs no edit. In the Cloudflare Zero Trust dashboard, set the service of
+   the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://mp:8080` (`mp` is the
+   service and container name, `8080` the container's own port). The `tunnel` network must exist before `up`, or `up` fails
+   on the missing network.
 
 4. **The data folder.** It is outside the checkout, and the compose file's bind mount fails `up` if it doesn't exist
    (`create_host_path: false`), instead of Docker creating it empty and owned by root:
@@ -78,15 +82,15 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
 (`ok`, `FAIL` or `warn`, the check's id and a detail) and a summary, and exits 0 only if nothing failed.
 
 1. **The server, from the outside** (`check-host`, origin mode). It runs in the Dockerfile's base image with the checkout
-   mounted read-only, on the host's network so it reaches the published address:
+   mounted read-only, on the `tunnel` network, where it reaches the service by its name (there is no published port):
 
    ```sh
-   docker run --rm --network host -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://172.18.0.1:8385 --repo /repo
+   docker run --rm --network tunnel -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://mp:8080 --repo /repo
    ```
 
    It compares every served file byte for byte with the checkout, and checks the Content-Types, the cache headers, the
    security headers, the CSP, HSTS, that private paths answer 404, `/sw.js` and `/api/health`. It fails on purpose while
-   `CSP_MODE=report-only` is set. Use your own address in place of `172.18.0.1:8385`.
+   `CSP_MODE=report-only` is set.
 
 2. **The container, from the inside** (`check-container`): the user isn't root, the data folder is writable and a new file
    there gets mode 0600, the path resolver refuses a symlink, the capabilities are gone and the app folder is read-only.
@@ -104,8 +108,9 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
    docker compose -f deploy/docker-compose.mp.yml exec -T mp cat /proc/1/cmdline | tr '\0' ' '
    ```
 
-   It must print `/sbin/docker-init -- node server/mp-server.mjs`: Docker's init (`init: true`) is PID 1, node is its
-   only child, and no shell is in between, so a SIGTERM reaches the server.
+   It must print `node server/mp-server.mjs`: node is PID 1 directly (the compose file has no `init`: Docker's init
+   failed to start under `no-new-privileges`), and no shell is in between, so a SIGTERM reaches the server, which shuts
+   down in order by itself.
 
 Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR` pointing at a folder that doesn't exist,
 `up -d` must fail on the bind mount and create nothing.
@@ -114,8 +119,10 @@ Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR
 
 Before the cutover, check what Cloudflare does to the site on a hostname nobody uses:
 
-1. Add a temporary, unlisted hostname on the same tunnel (for example `mp-check.polimorph.dev`), covered by the same
-   Configuration Rule as `todo.polimorph.dev`. It is never shared: it is a different origin, with empty storage.
+1. Add a temporary, unlisted hostname on the same tunnel (for example `mp-check.polimorph.dev`; service
+   `http://mp:8080`). It needs the same rules as `todo.polimorph.dev`: the HTTP-to-HTTPS redirect, the two Cache Rules and
+   the Configuration Rule settings below (add the hostname to each rule's scope). It is never shared: it is a different
+   origin, with empty storage.
 2. Run `check-host` in public mode against it, from the checkout (the temporary hostname's name, `https` and no path):
 
    ```sh
@@ -158,13 +165,18 @@ The zone also serves Folio and the main site, so none of this is zone-wide: use 
 to `todo.polimorph.dev`. `check-host --public` is what verifies the result; it names the feature that rewrote the HTML or
 added the header.
 
-- **On:** Always Use HTTPS. (`check-host` also checks the 301 itself.)
+- **HTTP to HTTPS, one of two ways** (`check-host`'s `https-redirect` check verifies the 301 itself):
+  - **Always Use HTTPS**, zone-wide: SSL/TLS, Edge Certificates. It is not a per-hostname setting (a Configuration Rule can't
+    scope it), so it also redirects the zone's other sites, which is normally harmless; or
+  - a **Single Redirect** rule built from the "Redirect from HTTP to HTTPS" template, scoped to this hostname (and the
+    temporary one), status 301, query string kept.
 - **Off for this hostname:** Rocket Loader, Email Address Obfuscation, automatic Web Analytics injection, Zaraz,
   **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
   monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
   would send reports off the site, and `check-host`'s CSP check fails on it), and any other HTML rewriting.
-- **Cloudflare's own HSTS setting stays off:** the zone serves other sites too, and `check-host` expects the server's
-  `Strict-Transport-Security` header unchanged.
+- **HSTS: Cloudflare's zone-wide HSTS is accepted.** With it on (max-age 15552000, 6 months), the edge replaces the server's
+  `max-age=31536000` header. `check-host --public` passes the delivered header when it is the server's own value or has a
+  max-age of at least 15552000 (`includeSubDomains` and `preload` allowed) and says which; origin mode stays exact.
 - **Cache Rules, scoped to the hostname, two of them:**
   - one that **bypasses the edge cache** for HTML, `sw.js`, `version.json` and `/api/*`;
   - one that sets Browser TTL to **"Respect origin"**, created at the cutover, when the new server sends its own
@@ -220,17 +232,18 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 
 | What you see | Why | What to do |
 |---|---|---|
-| An empty reply or a reset from the published port | The server listens on 127.0.0.1 inside the container: `HOST` isn't `0.0.0.0` | `HOST` is a literal in the compose file; never `${HOST}`, which an empty value turns into the loopback address |
+| An empty reply or a reset from `http://mp:8080` | The server listens on 127.0.0.1 inside the container: `HOST` isn't `0.0.0.0` | `HOST` is a literal in the compose file; never `${HOST}`, which an empty value turns into the loopback address |
 | A 404 for a path that exists in the repository | The path isn't in the allowlist (`SITE` in `server/lib/allowlist.mjs`) | A served path is added to the three files in one commit: the allowlist, `deploy/Dockerfile` and `.dockerignore` |
 | `check-host`'s `csp` fails, saying `CSP_MODE` is set to report-only | The emergency switch was left on in `deploy/.env` | Comment it out and `up -d` again |
 | `up` fails on the bind mount ("bind source path does not exist") | The data folder doesn't exist | Create it as in Setup, with its owner |
 | The container restarts, or `ps` says `unhealthy` | The server refused to start or stopped answering | `docker compose -f deploy/docker-compose.mp.yml logs mp` shows its start-up error (an invalid `CSP_MODE`, a port in use) |
 | `check-host`'s `bytes` fails with "line endings only" | The checkout holds CRLF files (a copied Windows tree) | Clone again on the Linux host |
-| `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
+| `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML; the detail shows the added tag's opening (a `beacon.min.js` script is Web Analytics) | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
 | `cache-control` or `cache-as-delivered` names an added `max-age` | A Cache Rule or Browser TTL is adding one | Set Browser TTL to "Respect origin" for this hostname, and remove the drain's rule |
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
-| A 502 from Cloudflare | The tunnel's target isn't the address in the `ports:` line | Make the tunnel and the compose file name the same address and port |
+| A 502 from Cloudflare | The tunnel's service isn't `http://mp:8080`, or cloudflared and `mp` aren't both on the `tunnel` network | Set the public hostname's service to `http://mp:8080`; `docker network inspect tunnel` must list both containers |
+| `up` fails with "network tunnel declared as external, but could not be found" | The external network doesn't exist on this host | `docker network create tunnel` (or use the name cloudflared's network really has, in the compose file and here) |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |

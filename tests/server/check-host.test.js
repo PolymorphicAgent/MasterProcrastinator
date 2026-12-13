@@ -135,7 +135,7 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     const { script } = makeCopy({}, (dest) => editFile(dest, 'index.html', replaceText('</body>', '<script>x()</script></body>')));
     const r = await check({ dev: false, script });
     assert.deepEqual(failing(r), ['bytes']);
-    assert.match(detail(r, 'bytes'), /injected markup \(<script added\)/);
+    assert.match(detail(r, 'bytes'), /injected markup \(<script added: <script>\)/);
   });
 
   test('index.html with CRLF line endings: only bytes, as "line endings only"', async () => {

@@ -237,6 +237,29 @@ const countOf = (buf, needle) => {
   return n;
 };
 
+/**
+ * The opening of the first tag that `marker` starts in the bytes the edge added, as `: <tag ...>`, cut to 120 characters with
+ * control characters removed; '' when none is found. The added bytes are what lies between the common prefix and the common
+ * suffix of the served bytes and the file (the search starts at the last `<` at or before the prefix's end, so a tag whose
+ * first bytes equal the file's still counts). Nothing but that one tag's opening is ever returned.
+ */
+function addedTag(served, file, marker) {
+  let prefix = 0;
+  const n = Math.min(served.length, file.length);
+  while (prefix < n && served[prefix] === file[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < n - prefix && served[served.length - 1 - suffix] === file[file.length - 1 - suffix]) suffix += 1;
+  const from = Math.max(0, served.lastIndexOf('<', prefix));
+  const to = served.length - suffix;
+  for (let at = served.indexOf(marker, from); at !== -1 && at < to; at = served.indexOf(marker, at + marker.length)) {
+    const rest = served.subarray(at, at + 400).toString('latin1');
+    const end = rest.indexOf('>');
+    const tag = (end === -1 ? rest : rest.slice(0, end + 1)).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+    return `: ${tag.length > 120 ? `${tag.slice(0, 120)} ...` : tag}`;
+  }
+  return '';
+}
+
 /** Why the served bytes differ from the file's, in one phrase. Both are Buffers; `isHtml` says whether to look for injected markup. */
 export function diagnoseBytes(served, file, { isHtml = false } = {}) {
   const lf = (b) => Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
@@ -245,7 +268,7 @@ export function diagnoseBytes(served, file, { isHtml = false } = {}) {
   }
   if (isHtml) {
     for (const marker of ['<script', '<style', 'cdn-cgi']) {
-      if (countOf(served, marker) > countOf(file, marker)) return `injected markup (${marker} added)`;
+      if (countOf(served, marker) > countOf(file, marker)) return `injected markup (${marker} added${addedTag(served, file, marker)})`;
     }
   }
   let i = 0;
@@ -435,16 +458,35 @@ async function checkSecurityHeaders(ctx) {
   return verdict('security-headers', [...new Set(problems)], total, `the security headers are exactly the server's on a 200, a 404 and /sw.js, and X-MP-Root and Clear-Site-Data are absent from all ${every.length} responses fetched`);
 }
 
+/** Cloudflare's zone-wide HSTS (max-age 15552000, 6 months) replaces the server's header at the edge; the owner accepted it (2026-12-13). */
+export const HSTS_SERVER = 'max-age=31536000';
+export const HSTS_EDGE_MIN = 15552000;
+
+/** Is a delivered Strict-Transport-Security value acceptable? Returns 'server', 'edge' or null. `strict` (origin mode) accepts only the server's own. */
+export function judgeHsts(value, { strict = false } = {}) {
+  if (value === HSTS_SERVER) return 'server';
+  if (strict || typeof value !== 'string') return null;
+  const m = /(?:^|;)\s*max-age=(\d+)\s*(?:;|$)/i.exec(value);
+  return m && Number(m[1]) >= HSTS_EDGE_MIN ? 'edge' : null;
+}
+
 async function checkHsts(ctx) {
   const problems = [];
+  const strict = ctx.mode === 'origin';
+  const kinds = new Set();
   for (const [p, r] of await securityResponses(ctx)) {
     if (!r.ok) problems.push(FAILED(p, r));
     else {
       const got = hv(r.res, 'strict-transport-security');
-      if (got !== 'max-age=31536000') problems.push(`${p}: Strict-Transport-Security is ${got === undefined ? 'missing' : show(got)}, expected max-age=31536000`);
+      const kind = judgeHsts(got, { strict });
+      if (kind) kinds.add(kind);
+      else problems.push(`${p}: Strict-Transport-Security is ${got === undefined ? 'missing' : show(got)}, expected ${strict ? HSTS_SERVER : `${HSTS_SERVER} or a max-age of at least ${HSTS_EDGE_MIN}`}`);
     }
   }
-  return verdict('hsts', problems, 3, 'Strict-Transport-Security is max-age=31536000');
+  const detail = kinds.has('edge')
+    ? `Strict-Transport-Security is the edge's own (max-age of at least ${HSTS_EDGE_MIN}; Cloudflare's zone-wide HSTS, accepted)`
+    : `Strict-Transport-Security is the server's own ${HSTS_SERVER}`;
+  return verdict('hsts', problems, 3, detail);
 }
 
 async function checkCsp({ files, f, mods }) {
