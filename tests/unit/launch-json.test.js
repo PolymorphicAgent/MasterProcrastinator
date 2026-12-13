@@ -34,6 +34,16 @@ test('the e2e webServer pins CSP_MODE to enforce (a value in the shell must not 
   assert.match(config.slice(start, end), /\benv:\s*\{\s*CSP_MODE:\s*'enforce'\s*\}/, 'webServer.env does not set CSP_MODE to enforce');
 });
 
+test("the e2e config pins the browser's locale to en-US in the top-level `use`, and pins no time zone (v1.1.6)", () => {
+  const config = fs.readFileSync(new URL('../../playwright.config.js', import.meta.url), 'utf8');
+  const start = config.indexOf('\n  use: {');
+  const end = config.indexOf('webServer: {', start);
+  assert.ok(start !== -1 && end > start, 'no top-level use block before webServer in playwright.config.js');
+  const use = config.slice(start, end);
+  assert.match(use, /^\s*locale:\s*'en-US',/m, "the top-level use does not set locale: 'en-US'");
+  assert.doesNotMatch(config.replace(/\/\/.*$/gm, ''), /timezoneId/, 'no project pins a time zone: a test that needs one fixes its own clock');
+});
+
 test('the `site` command starts, prints this checkout as its root, and serves the page, whatever HOST is set to here', async () => {
   const ambientHost = process.env.HOST;
   process.env.HOST = '0.0.0.0';

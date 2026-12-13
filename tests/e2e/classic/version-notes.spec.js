@@ -2,8 +2,8 @@
 // isn't JSON, or isn't an object with a finite number `ver` counts as older, so the notes open once and the version is recorded; a
 // stored version that is the same or newer shows nothing and writes nothing. The notes are fetched by a relative path,
 // `version-readmes/<major>.<minor>.md`, and the dialog's title is that path. A failed write of `noFirstVisit` or `lastLoadedVersion` is
-// silent, and the notes then show again at the next load. The notes are stubbed (version-notes-support.js): VERSION is 1.0 and no
-// 1.0.md exists until v1.1.6.
+// silent, and the notes then show again at the next load. Since v1.1.6 the notes are the real file (VERSION 1.1,
+// version-readmes/1.1.md): version-notes-support.js watches the request and lets it through.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -11,7 +11,7 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { waitForLoaded } from './ready.js';
-import { notesPath, stubVersionNotes } from './version-notes-support.js';
+import { notesHeading, notesPath, watchVersionNotes } from './version-notes-support.js';
 
 guard();
 
@@ -41,7 +41,7 @@ const refuseKeys = (page, keys) => page.addInitScript((refused) => {
 async function load(page, local) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
-  const requests = await stubVersionNotes(page);
+  const requests = await watchVersionNotes(page);
   await seed(page, { local });
   await page.goto(CLASSIC_URL);
   await waitForLoaded(page);
@@ -66,7 +66,7 @@ for (const [name, stored] of [
 
     await expect(dialog(page)).toBeVisible();
     await expect(page.locator('#readmeDialogTitle')).toHaveText(notesPath());
-    await expect(page.locator('#readmeContent h1')).toHaveText('Stub notes');
+    await expect(page.locator('#readmeContent h1')).toHaveText(notesHeading());
     expect(requests).toHaveLength(1);
     expect(new URL(requests[0]).pathname).toBe(`/${notesPath()}`);
     expect((await readLocal(page, ['lastLoadedVersion'])).lastLoadedVersion).toBe(VERSION_JSON());
@@ -114,7 +114,7 @@ test('an older stored version shows the notes once and records the current one, 
 test('a failed write of lastLoadedVersion is silent: no page error, and the notes show again at the next load', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(`${e.name}: ${e.message}`));
-  const requests = await stubVersionNotes(page);
+  const requests = await watchVersionNotes(page);
   await seed(page, { local: { noFirstVisit: 'true' } });
   await refuseKeys(page, ['lastLoadedVersion']);
   await page.goto(CLASSIC_URL);

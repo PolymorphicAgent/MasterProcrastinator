@@ -15,6 +15,7 @@ import { after, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
 import { MEMORY_FILE_LIMIT } from '../../server/lib/static.mjs';
 import { REPO_ROOT, rawRequest, request, startServer } from '../helpers/mpserver.js';
+import { canonicalPath } from '../helpers/paths.js';
 import { CLASSIC_URL, classicUrl } from '../helpers/urls.js';
 
 /**
@@ -61,7 +62,7 @@ describe('mp-server --dev on this checkout', () => {
   after(() => srv.stop());
 
   test('prints its absolute root (this checkout) and the chosen port', () => {
-    assert.equal(path.resolve(srv.root), REPO_ROOT);
+    assert.equal(canonicalPath(srv.root), canonicalPath(REPO_ROOT));
     assert.ok(path.isAbsolute(srv.root));
     assert.ok(srv.port > 0 && srv.port !== 8080 && srv.port !== 8090 && srv.port !== 8191);
     assert.match(srv.output(), new RegExp(`^port: ${srv.port}$`, 'm'));
@@ -232,8 +233,34 @@ describe('mp-server --dev on this checkout', () => {
     for (const p of ['/index.html', '/nope', '/.git/config', '/..%2f']) {
       const r = await request(srv, p);
       assert.ok(r.headers['x-mp-root'], p);
-      assert.equal(path.resolve(decodeURIComponent(r.headers['x-mp-root'])), REPO_ROOT);
+      assert.equal(canonicalPath(decodeURIComponent(r.headers['x-mp-root'])), canonicalPath(REPO_ROOT));
     }
+  });
+});
+
+describe('mp-server --dev on a root reached through a symlink or junction (v1.1.6)', () => {
+  // The server prints and sends the root as it was given (path.resolve, no realpath), so a checkout reached through a link
+  // is named by the link while the test knows the real folder: the roots compare by canonicalPath.
+  let site;
+  let link;
+  let srv;
+  before(async () => {
+    site = makeSite();
+    link = path.join(site.base, 'link-to-site');
+    fs.symlinkSync(site.root, link, process.platform === 'win32' ? 'junction' : 'dir');
+    srv = await startServer({ dev: true, root: link });
+  });
+  after(async () => {
+    await srv.stop();
+    fs.rmSync(site.base, { recursive: true, force: true });
+  });
+
+  test('the printed root and X-MP-Root name the link, and compare equal to the real folder by canonicalPath', async () => {
+    assert.notEqual(path.resolve(srv.root), path.resolve(site.root), 'the server printed the root as it was given');
+    assert.equal(canonicalPath(srv.root), canonicalPath(site.root));
+    const r = await request(srv, '/');
+    assert.match(r.text, /<title>site<\/title>/);
+    assert.equal(canonicalPath(decodeURIComponent(r.headers['x-mp-root'])), canonicalPath(site.root));
   });
 });
 
@@ -250,7 +277,7 @@ describe('mp-server on a --root folder', () => {
   });
 
   test('--root serves that folder and prints it', async () => {
-    assert.equal(path.resolve(srv.root), path.resolve(site.root));
+    assert.equal(canonicalPath(srv.root), canonicalPath(site.root));
     const r = await request(srv, '/');
     assert.match(r.text, /<title>site<\/title>/);
     // docs/ exists in the folder but is not on the allowlist: a 404 case, with its slash, without it and by file.

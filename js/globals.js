@@ -1,8 +1,8 @@
 // Main Globals
 const VERSION = {
     major: 1,
-    minor: 0,
-    ver: 1.0
+    minor: 1,
+    ver: 1.1
 };
 
 // The object URLs of the list's icons and attachment pills: a Map from a stored file's id to a Map from the type of the typed copy to

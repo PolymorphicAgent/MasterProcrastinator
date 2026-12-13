@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, test } from 'node:test';
 import { hostHeaderAllowed, isLoopbackAddress, isLoopbackHost } from '../../server/lib/devguard.mjs';
-import { REF_MAP, createRefStore, isRefName, parseTar } from '../../server/lib/gitref.mjs';
+import { REF_MAP, createRefStore, gitFailureLabel, gitFailureLine, isRefName, parseTar } from '../../server/lib/gitref.mjs';
 import {
   CLASSIC_CSP, CSP_ENABLED, NEWAPP_CSP, cspFor, cspKindFor, securityHeaders,
 } from '../../server/lib/headers.mjs';
@@ -388,8 +388,79 @@ describe('gitref', () => {
     await Promise.all([store.get('cp2b'), store.get('cp2b'), store.get('cp2b')]);
     assert.equal(calls.length, 1);
     // a failure of resolve is a miss too
-    const failing = createRefStore('/nowhere', { resolve: async () => Promise.reject(new Error('git is gone')) });
+    const lines = [];
+    const failing = createRefStore('/nowhere', { resolve: async () => Promise.reject(new Error('git is gone')), log: (l) => lines.push(l) });
     assert.equal(await failing.get('cp1'), null);
+    assert.deepEqual(lines, [gitFailureLine('Error')], 'and it is reported (the log is injected here so the run prints nothing)');
+  });
+
+  describe('a git failure is reported once per label per store, in v1.1.5\'s logging policy (v1.1.6)', () => {
+    const failing = (err) => async () => {
+      throw err;
+    };
+    const exit = (n) => Object.assign(new Error('Command failed: git -c core.autocrlf=false rev-parse a-private-folder-zq fatal: detected dubious ownership'), { code: n });
+
+    test('the line is fixed text and a label: exit <n> for git\'s status, else the error code or name', () => {
+      assert.equal(gitFailureLabel(exit(128)), 'exit 128');
+      assert.equal(gitFailureLabel(Object.assign(new Error('x'), { code: 'ENOENT' })), 'ENOENT');
+      assert.equal(gitFailureLabel(new TypeError('x')), 'TypeError');
+      assert.equal(gitFailureLabel(Object.assign(new Error('x'), { code: 'a/path/of/a/user', name: 'has spaces' })), 'unknown');
+      assert.equal(gitFailureLabel(null), 'unknown');
+      assert.equal(
+        gitFailureLine('exit 128'),
+        'mp-server: /__dev/ref/ git failed (exit 128); check that git is on PATH and the folder is a repository you own',
+      );
+    });
+
+    test('a plain miss (resolve gives null: git\'s exit code 1, a tag that does not exist yet) prints nothing', async () => {
+      const lines = [];
+      const store = createRefStore('/nowhere', { resolve: async () => null, log: (l) => lines.push(l) });
+      for (let i = 0; i < 3; i++) assert.equal(await store.get('cp1'), null);
+      assert.equal(await store.get('nope'), null);
+      assert.deepEqual(lines, []);
+    });
+
+    test('exit 128 and ENOENT: one line each, with no path, no message and nothing of git\'s stderr; a repeat prints nothing', async () => {
+      const lines = [];
+      const enoent = Object.assign(new Error('spawn git ENOENT a-private-folder-zq'), { code: 'ENOENT' });
+      let next = exit(128);
+      const store = createRefStore('a-private-folder-zq', { resolve: async () => failing(next)(), log: (l) => lines.push(l) });
+      assert.equal(await store.get('live1.0'), null);
+      assert.equal(await store.get('live1.0'), null);
+      await Promise.all([store.get('cp1'), store.get('cp2b'), store.get('live1.0')]);
+      assert.deepEqual(lines, [gitFailureLine('exit 128')], 'five failures, one line');
+      next = enoent;
+      assert.equal(await store.get('live1.0'), null);
+      assert.equal(await store.get('cp1'), null);
+      assert.deepEqual(lines, [gitFailureLine('exit 128'), gitFailureLine('ENOENT')]);
+      for (const l of lines) assert.doesNotMatch(l, /a-private-folder-zq|dubious|Command failed|spawn/);
+    });
+
+    test('two stores each print their own line (the set belongs to the store, not the module)', async () => {
+      const lines = [];
+      const make = () => createRefStore('/nowhere', { resolve: failing(exit(128)), log: (l) => lines.push(l) });
+      const a = make();
+      const b = make();
+      await a.get('live1.0');
+      await b.get('live1.0');
+      await a.get('live1.0');
+      assert.deepEqual(lines, [gitFailureLine('exit 128'), gitFailureLine('exit 128')]);
+    });
+
+    test('a failing archive is a miss and reported too; a logger that throws changes nothing', async () => {
+      const lines = [];
+      const store = createRefStore('/nowhere', {
+        resolve: async () => 'b'.repeat(40),
+        archive: async () => {
+          throw Object.assign(new Error('x'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+        },
+        log: (l) => lines.push(l),
+      });
+      assert.equal(await store.get('live1.0'), null);
+      assert.deepEqual(lines, [gitFailureLine('ERR_CHILD_PROCESS_STDIO_MAXBUFFER')]);
+      const loud = createRefStore('/nowhere', { resolve: failing(exit(128)), log: () => { throw new Error('stderr closed'); } });
+      assert.equal(await loud.get('live1.0'), null);
+    });
   });
 
   test('parseTar reads ustar entries and pax long names', () => {

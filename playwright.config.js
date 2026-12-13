@@ -36,7 +36,7 @@ const TIMING_PASS = process.env.MP_E2E_PASS === 'timing';
 
 // Workers: MP_WORKERS if set (a positive integer, else the config throws), otherwise half the logical CPUs, at least 1;
 // the timing pass is always 1. The rules are in tests/helpers/workers.js. Never pass --workers: set MP_WORKERS. A new
-// machine sizes MP_WORKERS first (it tests the free RAM and CPUs, see docs/agents/new-machine.md, added by chore/handover); concurrent suites
+// machine sizes MP_WORKERS first (it tests the free RAM and CPUs: docs/agents/new-machine.md, section 4, and `npm run doctor`); concurrent suites
 // share the machine, so the sum of their MP_WORKERS stays within its budget. tests/run-e2e.mjs prints the count.
 const { workers: WORKERS } = workersFor();
 
@@ -75,6 +75,10 @@ export default defineConfig({
   globalSetup: './tests/global-setup.js',
   use: {
     baseURL: BASE_URL,
+    // The browser's language is pinned (v1.1.6), so a machine set to another one (the owner's Windows and WSL sessions, a
+    // colleague's) formats dates and numbers as the tests expect. The time zone is not pinned: a test that depends on it
+    // fixes its own clock. tests/e2e/classic/smoke-locale.spec.js checks that the pin reaches every engine.
+    locale: 'en-US',
     serviceWorkers: 'block', // the sw project and the files under tests/e2e/sw/ (v1.1.5) are the only places that allow them
     trace: 'retain-on-failure',
   },

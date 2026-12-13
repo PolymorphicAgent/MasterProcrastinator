@@ -203,8 +203,11 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 
 - Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) the version notes open once and the
   version is recorded (B4 is fixed since v1.1.4: classic used to throw at start-up). That is the legacy-user case from CLAUDE.md (a fixture of its own).
-  `version-notes-support.js` (`tests/e2e/classic/`) routes the notes of classic's current `VERSION` (`version-readmes/<major>.<minor>.md`, which the repository
-  has no file for until v1.1.6) to a stub body, so the load's 404 doesn't fail the guard; `notesPath()` is the title the dialog shows.
+  `version-notes-support.js` (`tests/e2e/classic/`) no longer stubs the notes (v1.1.6 ships `version-readmes/1.1.md`): `watchVersionNotes(page)` records
+  every request for the current `VERSION`'s notes (`version-readmes/<major>.<minor>.md`) and lets it through, so a test sees the real file; `notesPath()`
+  is the title the dialog shows and `notesHeading()` its first heading. A test of the notes' error path routes its own failure (`look-about.spec.js`).
+  `release-notes.spec.js` is the release's spec: the notes once for a stored 1.0, for no `lastLoadedVersion` and never at a first visit, and the first
+  1.1 load over storage that classic 1.0 wrote (a `Storage` spy from the first script on: only `hw.tasksSeal` and `lastLoadedVersion` are written, a reload writes nothing).
   `tests/helpers/js-code.js` (`stripComments`) reads classic's source for the unit tests of what `js/` writes (`classic-settings.test.js`,
   `classic-paths.test.js`): comments blanked, strings kept.
 - `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
@@ -322,6 +325,18 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
   `store-support.js` is a stylesheet loaded as a document, so `writeKey(page, key, value)` is a plain `localStorage.setItem` there.
 - **Classic 1.0 as the old writer**: `openLive1(context)` opens `/__dev/ref/live1.0/` and waits for its own boot signs (it has no
   `state.loaded`). Its render, `visibilitychange`, unload and 20-minute tick write its in-memory list, unsealed.
+- **Classic 1.0 over 1.1-written data** (`compat-live1.spec.js`, v1.1.6, with `tests/fixtures/v1-classic-11-written.json`): the
+  fixture is what 1.1 leaves in storage written as 1.0's own `JSON.stringify` (so 1.0's rewrite is the same string and the seal still
+  matches), with `t0` (the instant the context clock starts at: `context.clock.install({ time: t0 })` before any page) and five
+  pending deletions D, P, R, S, F relative to it. `openLive1(context, { spy, before, boot })` takes three options: `spy: true` adds
+  `STORAGE_SPY` as an init script before the first navigation, so `spyLog(page)` lists every `setItem` and `removeItem` of the page
+  as `{ op, key, value }` **from its first script on** (`spyWrites` is installed after the load and misses 1.0's load-time save);
+  `before(page)` runs before the navigation (`page.on('request')`, `page.on('pageerror')`); `boot: false` skips the wait for the
+  boot signs, for a 1.0 that does not start. The spec's own helpers compare **all** of storage (`stateOf`: every key and every
+  IndexedDB record, bytes included) with the seed except what a writer may change (`expectStorage`, `changedKeys`), and
+  assert the spy's write of each key the writer owns. A page that is being closed cannot report its spy (see the next bullet), so
+  `beforeunload` is proved twice: by the dispatched event under the spy, and by a sentinel in `hw.tasks` that the real close
+  writes back. A 1.0 behaviour is changed for a mutation run by a `page.route` over `/live1.0/js/<file>` in a scratch copy.
 - **A `Storage` spy** reports through `context.exposeBinding` (see `store-no-writes.spec.js`). The binding calls of a page that is being
   *closed* do not reach the test (a write in `beforeunload` under `page.close()` is not reported): a close is judged by comparing all of
   storage afterwards, and a navigation away (`about:blank`) shows the writes of the unload handlers.
@@ -495,6 +510,64 @@ firefox and webkit). Every test there is `@timing` and each file calls `test.use
 - A time check in these specs hangs on an event the test took itself (`updateAt`, taken just before `update()`, and `WAIT_MS` read
   from the worker's source), never on when a message arrived: load delays a message, and the spec fails under load otherwise.
 - Run one: `MP_E2E_PASS=timing npx playwright test tests/e2e/sw --project=sw --output=<dir>` (PowerShell: `$env:MP_E2E_PASS='timing'`).
+
+## Deploy files, tools and the repository's own checks (v1.1.6)
+
+Nothing here needs Docker, a browser or the network. Run them with `npm run test:unit` and `npm run test:server`.
+
+- **`deploy-parse.js`** reads the three deploy files for `tests/unit/deploy-agreement.test.js`, `deploy-compose.test.js`,
+  `deploy-readme.test.js` and `tests/server/deploy-image.test.js`: `readDockerfile()` (instructions in order, upper-cased, with
+  continuations joined and comments dropped; `parseCopy`, `jsonForm`, `parseEnv`, `parseArg` read one instruction's
+  arguments), `readDockerignore()` with `contextFiles(rules, files)` (an emulated build context: the last matching rule wins),
+  and `readCompose()` over `parseYaml`, which reads only the YAML the compose file uses. **Every parser throws
+  `DeployParseError` on what it doesn't know** (an unknown instruction, a here-document, an anchor, a duplicate key, a bracket
+  pattern in the `.dockerignore`), so a file the test can't read fails and never passes. Every test that uses it also asserts
+  that it read a `FROM`, a `COPY` and a `CMD`: a parser that reads nothing must fail. Paths come from `SITE` and `DEV_ONLY` in
+  `server/lib/allowlist.mjs` (`listSiteFiles`), never from a literal in a test. A failure of the set comparison says which
+  three files to edit (`allowlist.mjs`, `deploy/Dockerfile`, `.dockerignore`).
+- **The image tree** (`deploy-image.test.js`, POSIX only): the test carries out the Dockerfile's own `COPY` list into a
+  temporary folder, filtered through the `.dockerignore`, makes it read-only, and starts the parsed `CMD` from it with
+  `process.execPath`, `HOST=127.0.0.1` and `PORT=0`. A `COPY` of a folder the `.dockerignore` keeps out passes there, as it
+  would in Docker; `deploy-agreement` catches that one.
+- **The fake Cloudflare** (`tests/server/check-host-public.test.js`): `check-host --public` runs through a transport that maps
+  `https://fake.test` to an in-test proxy in front of a production server (`startServer({ dev: false })`) and
+  `http://fake.test` to a server that answers a redirect. The proxy buffers each answer and lets the test's `mode.edge`
+  change it (a header added, the body rewritten, a challenge page), so every edge behaviour of the README is a few lines, and no
+  request leaves the machine. Each case asserts the **exact set of failing check ids** (`failing(results)`), and that every other
+  id passes. `tests/server/check-host.test.js` does the same against real servers (a `--dev` one, a production one, and
+  `copyServer(dest, { extra })` copies with one file changed); a case never asserts on prose, only on ids and, for a
+  diagnosis, on one phrase.
+- **`canonicalPath(p)`** (`paths.js`): the one form in which two paths to the same folder compare equal (`realpathSync.native`,
+  then `path.resolve`, lower-cased on win32). Compare `canonicalPath(a) === canonicalPath(b)`, never the raw strings;
+  `global-setup.js` and the root comparisons of `tests/server/static.test.js` use it. A test that makes a symlink (a junction on
+  win32) of its own is `tests/unit/canonical-path.test.js`.
+- **`repo-lint.js`** is behind `line-endings.test.js` and `case-references.test.js`: `git(args)` runs git through `execFile` with
+  `LC_ALL=C` and throws `GitUnavailable`, whose message names the cause (git missing, not a repository, dubious ownership) and
+  never repeats git's own text. These tests **fail when git can't run**, never skip. The readers (`parseEolList`,
+  `htmlReferences`, `cssUrls`, `jsPathLiterals`) and the verdicts (`eolViolations`, `caseProblems`) are pure and are tested on
+  planted input; compare with `git ls-files`, never with `fs.existsSync` (a case-insensitive disk would pass a wrong case).
+- **`machine-patterns.js`** is behind `machine-paths.test.js`: `findings(text)` returns a home folder, a Windows user path,
+  an application-data spelling or an e-mail address. Every pattern is built from pieces, so the file holds none of what it looks
+  for. A test or a document that needs such a string builds it from pieces too; the **allow-list is exact** (file, string,
+  reason) and an entry that matches nothing fails. A URL's user-and-password part and an address at a reserved example host
+  (`example.com`, `*.example`, `*.test`) are not addresses. **The progress files describe the allowed strings and never spell
+  them.**
+- **`docs-commands.js`** is behind `docs-commands.test.js`: a document's `npm run <name>` must be a `package.json` script, the
+  `tools/`, `tests/`, `docs/`, `deploy/` and `server/` paths it names must exist, and a version marker ("from v1.1.x", "until it
+  exists") is a failure. v1.1.6's README Development section is checked by the same helper's readers (`sectionOf(markdown, heading)`, which
+  lives in `docs-commands.test.js`): the section's `npm run` names and paths, its link to new-machine.md and the layout table's rows must exist.
+- **`version-notes.test.js`** (`tests/unit/`): the notes of `VERSION` (`version-readmes/<major>.<minor>.md`) exist, ask first to reload, and hold the
+  version choice's legend, two labels and hint as `index.html` has them (`versionChoiceOf` reads them from the page). Its readers and verdict are pure and
+  tested on planted text, and `version-readmes/2.0.md` stays.
+- **The tools' own tests** import the tool and call its exported functions with a fake `deps` or `transport`
+  (`runChecks({ mode, base, repo, transport })`, `main(argv, deps)`), and `tests/unit/tools-syntax.test.js` runs every
+  `tools/*.mjs` with `--help` (exit 0, first line `usage:`) and imports it in a child whose `child_process` throws on a
+  spawn: importing prints nothing, spawns nothing and exits. A tool's `main` is guarded with
+  `import.meta.url === pathToFileURL(process.argv[1]).href`. Windows-looking paths and user-and-password URLs in a test are
+  built from pieces, for the machine-paths scan.
+- **The locale.** `playwright.config.js` sets `locale: 'en-US'` in its top-level `use` (and no `timezoneId`), pinned in
+  `tests/unit/launch-json.test.js` and checked by `smoke-locale.spec.js` in every engine, so a test that reads a formatted date
+  or number gets the same text on every machine.
 
 ## A fresh clone, and a machine change
 

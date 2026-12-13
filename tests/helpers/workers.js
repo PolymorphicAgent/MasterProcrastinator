@@ -4,7 +4,7 @@
 // MP_WORKERS sets the count of the normal pass. Unset or empty: half the logical CPUs, at least 1 (the laptop this
 // was developed on has 16 CPUs and 8 workers took its free RAM below 1 GB, so the default is a cap, not a goal).
 // The timing pass (MP_E2E_PASS=timing) is always 1, whatever MP_WORKERS says: its tests wait in real time.
-// A new machine sizes MP_WORKERS first: docs/agents/new-machine.md (added by chore/handover).
+// A new machine sizes MP_WORKERS first: docs/agents/new-machine.md, section 4 (`npm run doctor` suggests the number).
 // Shell syntax: Git Bash `MP_WORKERS=4 npm test`; PowerShell `$env:MP_WORKERS=4` (lasts for the session, `Remove-Item Env:MP_WORKERS`
 // ends it); cmd.exe `set "MP_WORKERS=4" && npm test` (the quotes keep a trailing space out of the value, which is refused).
 

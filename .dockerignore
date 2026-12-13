@@ -1,0 +1,12 @@
+*
+# The image's build context (roadmap §7 v1.1.6, brief item 2): everything is left out, then the server and the paths of
+# SITE in server/lib/allowlist.mjs are let back in, and nothing after them. The Dockerfile's COPY list is the same set;
+# a version that adds a served path changes this file, the Dockerfile and the allowlist in one commit.
+!server
+!index.html
+!ABOUT.md
+!js
+!css
+!img
+!vendor
+!version-readmes

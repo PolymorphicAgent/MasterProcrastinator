@@ -2,22 +2,11 @@
 // if it doesn't (another checkout's server, or something else entirely, listening on MP_PORT).
 // The webServer is started before this runs, so the check is against the server the tests are about to use.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalPath } from './helpers/paths.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-function canonical(p) {
-  let real = p;
-  try {
-    real = fs.realpathSync.native(p);
-  } catch {
-    // keep the path as given
-  }
-  real = path.resolve(real);
-  return process.platform === 'win32' ? real.toLowerCase() : real;
-}
 
 /**
  * Fetch `baseURL` and compare its X-MP-Root header with `expectedRoot`. Throws an Error with a clear message when the
@@ -43,7 +32,7 @@ export async function verifyServerRoot(baseURL, expectedRoot = REPO_ROOT) {
   } catch {
     served = header;
   }
-  if (canonical(served) !== canonical(expectedRoot)) {
+  if (canonicalPath(served) !== canonicalPath(expectedRoot)) {
     throw new Error(
       `Global setup: the server at ${baseURL} serves another tree.\n  it serves: ${served}\n  expected:  ${expectedRoot}\n` +
         'The tests would run against the wrong code. Stop that server, or set MP_PORT to a free port.',

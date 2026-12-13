@@ -1,0 +1,745 @@
+#!/usr/bin/env node
+// check-host: does a running Master Procrastinator server (or the site behind Cloudflare) serve exactly what this repository says
+// it should? (roadmap section 7 v1.1.6, brief items 6; the owner runs it on the homelab before CP-1 and after every deploy.)
+//
+//   node tools/check-host.mjs --origin <http(s)://host[:port]> [--repo <dir>] [--json]    the server itself
+//   node tools/check-host.mjs --public <https://host>          [--repo <dir>] [--json]    through Cloudflare
+//
+// It reads the repository's files from disk (never through git: it runs in a plain node image with the checkout mounted
+// read-only) and imports <repo>/server/lib/{headers,allowlist,mime,tombstone}.mjs, so every expected value is the one that
+// repository's server sends, and a rollback checkout checks itself. Requests go through node:http and node:https with the
+// path sent exactly as given, Accept-Encoding: identity, the User-Agent mp-check-host/1, no redirect following, a 15 s timeout,
+// at most 4 in flight and no cookies. Never `fetch`: it would decode, follow redirects and hide what was delivered. TLS is
+// verified (a TLS error fails the check that met it). The comparison of bytes is of the raw bytes, never normalized.
+//
+// OUTPUT: one line per check, "ok|FAIL|warn <id> <detail>", then a summary; --json prints [{ id, ok, detail }] (a warning is
+// ok: true with warn: true). EXIT: 0 every check passed, 1 a check failed, 2 a usage error or the tool could not run.
+// WHAT A DETAIL MAY HOLD: ids, statuses, the repository's own relative paths, and header values that the server sets by
+// rule (Content-Type, Cache-Control, HSTS), cut to 100 printable characters. Never a body, a cookie, the X-MP-Root value
+// (a --dev server's folder), a CSP's text (only the names of the directives that differ), or an absolute path.
+//
+// Importing this file prints nothing and starts nothing.
+
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
+
+export const USAGE = 'usage: node tools/check-host.mjs (--origin <http(s)://host[:port]> | --public <https://host>) [--repo <dir>] [--json]';
+
+/** The checks of each mode, in the order they run. A test pins these lists: a check that is dropped must fail it. */
+export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip']);
+export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered']);
+
+const USER_AGENT = 'mp-check-host/1';
+const TIMEOUT_MS = 15_000;
+const MAX_IN_FLIGHT = 4;
+const NOT_FOUND_PATH = '/mp-check-host-404';
+const ADDED_AGE = /(?:^|[\s,])(?:max-age|s-maxage)\b/i;
+
+/** A usage error or a run that could not start: exit 2. */
+export class ToolError extends Error {}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Arguments
+
+/** Parse the command line. Throws ToolError for a usage error. `--help` returns { help: true } before anything else is read. */
+export function parseArgs(argv, { cwd = process.cwd() } = {}) {
+  // --help is answered before anything else is read, so a usage mistake next to it never hides the usage text.
+  if (argv.includes('--help') || argv.includes('-h')) return { help: true };
+  const o = { mode: null, url: null, repo: null, json: false, help: false };
+  let modes = 0;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const flag = eq > 0 ? arg.slice(0, eq) : arg;
+    const value = () => {
+      const v = eq > 0 ? arg.slice(eq + 1) : argv[++i];
+      if (v === undefined || v === '') throw new ToolError(`${flag} needs a value`);
+      return v;
+    };
+    if (flag === '--json') o.json = true;
+    else if (flag === '--origin' || flag === '--public') {
+      o.mode = flag === '--origin' ? 'origin' : 'public';
+      o.url = value();
+      modes += 1;
+    } else if (flag === '--repo') o.repo = value();
+    else throw new ToolError(`unknown argument ${JSON.stringify(arg.length > 40 ? `${arg.slice(0, 40)}...` : arg)}`);
+  }
+  if (modes !== 1) throw new ToolError('give exactly one of --origin <url> and --public <url>');
+  o.repo = path.resolve(cwd, o.repo ?? '.');
+  if (o.mode === 'origin') {
+    if (!/^https?:\/\/[^/?#@\s]+\/?$/.test(o.url)) throw new ToolError('--origin takes an http or https URL with no path, query, hash or credentials');
+    new URL(o.url);
+    o.base = new URL(o.url).origin;
+  } else {
+    if (!/^https:\/\/(\[[0-9a-fA-F:.]+\]|[^/?#@:[\]\s]+)\/?$/.test(o.url)) {
+      throw new ToolError('--public takes an https URL that is only a host (no path, query, hash, port or credentials)');
+    }
+    o.base = new URL(o.url).origin;
+  }
+  return o;
+}
+
+/** Is this host (as in URL.hostname) an IP literal? */
+export function isIpLiteral(hostname) {
+  return /^\[.*\]$/.test(hostname) || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The transport: node:http and node:https, GET only, the path exactly as given.
+
+/**
+ * transport({ base, path, headers, timeoutMs }) -> { status, headers (lower-case names), body (Buffer) }. Rejects with an
+ * error that has a `code` (ETIMEDOUT, ECONNREFUSED, CERT_HAS_EXPIRED, ...). Tests pass their own transport to runChecks.
+ */
+export function httpTransport({ base, path: reqPath, headers, timeoutMs = TIMEOUT_MS, maxBytes = 64 * 1024 * 1024 }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base);
+    const mod = u.protocol === 'https:' ? https : http;
+    let timer;
+    const req = mod.request(
+      { hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || undefined, path: reqPath, method: 'GET', headers, agent: false },
+      (res) => {
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > maxBytes) req.destroy(Object.assign(new Error('response too large'), { code: 'EFBIG' }));
+          else chunks.push(c);
+        });
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) });
+        });
+        res.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      },
+    );
+    timer = setTimeout(() => req.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), timeoutMs);
+    req.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.end();
+  });
+}
+
+/** A short, safe name for an error: its code, else its name. Never its message (it can hold a host or a path). */
+function errLabel(err) {
+  const code = err?.code;
+  if (typeof code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(code)) return code;
+  return typeof err?.name === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(err.name) ? err.name : 'error';
+}
+
+/** A request pool: at most `concurrency` in flight, the same request asked twice is sent once. */
+function createFetcher({ transport, base, concurrency = MAX_IN_FLIGHT, timeoutMs = TIMEOUT_MS }) {
+  const memo = new Map();
+  const seen = []; // every response that arrived, in the order it arrived: { path, other, res } (FX-1: judged in a final pass)
+  const waiting = [];
+  let active = 0;
+  const pump = () => {
+    while (active < concurrency && waiting.length) {
+      const job = waiting.shift();
+      active += 1;
+      job().finally(() => {
+        active -= 1;
+        pump();
+      });
+    }
+  };
+  const run = (job) =>
+    new Promise((resolve) => {
+      waiting.push(() => job().then(resolve));
+      pump();
+    });
+  /** get(path, { headers, base }) -> { ok: true, res } | { ok: false, error: <label> }. Never rejects. */
+  function get(reqPath, { headers = {}, base: baseOverride } = {}) {
+    const b = baseOverride ?? base;
+    const key = `${b}\0${reqPath}\0${JSON.stringify(headers)}`;
+    if (!memo.has(key)) {
+      memo.set(
+        key,
+        run(async () => {
+          try {
+            const res = await transport({ base: b, path: reqPath, headers: { 'accept-encoding': 'identity', 'user-agent': USER_AGENT, ...headers }, timeoutMs });
+            const got = { ok: true, res: { status: res.status, headers: res.headers ?? {}, body: res.body ?? Buffer.alloc(0) } };
+            seen.push({ path: reqPath.split('?')[0], other: baseOverride !== undefined && baseOverride !== base, res: got.res });
+            return got;
+          } catch (err) {
+            return { ok: false, error: errLabel(err) };
+          }
+        }),
+      );
+    }
+    return memo.get(key);
+  }
+  /** Every response that arrived so far (a copy). A request asked twice is one response. */
+  const all = () => seen.slice();
+  return { get, all };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pure helpers (exported for the unit tests)
+
+/** A header value or other short text, made safe to print: printable ASCII only, 100 characters at most. */
+export function show(value) {
+  return String(value ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, 100);
+}
+
+const hv = (res, name) => {
+  const v = res.headers[name];
+  return Array.isArray(v) ? v.join(', ') : v;
+};
+
+/** The URL path of a repo-relative file ("js/app.js" -> "/js/app.js"), percent-encoded where it has to be. */
+export function urlPathOf(file) {
+  return `/${encodeURI(file).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
+}
+
+/** The Cache-Control the repository's server sends for a root-relative file path (no leading slash, no query). */
+export function expectedCacheControl(file, headersMod) {
+  if (file === 'api/health') return headersMod.CACHE_API;
+  return headersMod.isVersionedVendorPath(file) ? headersMod.CACHE_IMMUTABLE : headersMod.CACHE_DEFAULT;
+}
+
+/** The directive names of a policy string. */
+const directiveNames = (csp) => new Set(String(csp).split(';').map((d) => d.trim().split(/\s+/)[0]).filter(Boolean));
+
+/**
+ * Judge the CSP headers of one response. `expected` is the value the repository's server sends for this document, or undefined
+ * for a file that is not HTML (which must carry neither header). Returns null when it is right, else the failure text.
+ */
+export function judgeCsp({ enforced, reportOnly, expected }) {
+  if (expected === undefined) {
+    return enforced !== undefined || reportOnly !== undefined ? 'a Content-Security-Policy header on a file that is not HTML' : null;
+  }
+  if (enforced !== undefined && reportOnly !== undefined) {
+    return 'a Report-Only policy the server didn\'t send (an edge feature such as Page Shield?) beside the enforced one';
+  }
+  if (enforced === undefined && reportOnly !== undefined) return 'CSP_MODE is set to report-only: the policy is Report-Only and nothing is enforced';
+  if (enforced === undefined) return 'no Content-Security-Policy header';
+  if (enforced === expected) return null;
+  const got = directiveNames(enforced);
+  const want = directiveNames(expected);
+  const added = [...got].filter((d) => !want.has(d)).map(show);
+  const removed = [...want].filter((d) => !got.has(d)).map(show);
+  return `the policy differs from the repository's (directives added: ${added.join(', ') || 'none'}; removed: ${removed.join(', ') || 'none'}; or a changed value)`;
+}
+
+const countOf = (buf, needle) => {
+  let n = 0;
+  for (let at = buf.indexOf(needle); at !== -1; at = buf.indexOf(needle, at + needle.length)) n += 1;
+  return n;
+};
+
+/** Why the served bytes differ from the file's, in one phrase. Both are Buffers; `isHtml` says whether to look for injected markup. */
+export function diagnoseBytes(served, file, { isHtml = false } = {}) {
+  const lf = (b) => Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+  if (served.length !== file.length || !served.equals(file)) {
+    if (lf(served).equals(lf(file))) return 'line endings only (CRLF against LF)';
+  }
+  if (isHtml) {
+    for (const marker of ['<script', '<style', 'cdn-cgi']) {
+      if (countOf(served, marker) > countOf(file, marker)) return `injected markup (${marker} added)`;
+    }
+  }
+  let i = 0;
+  const n = Math.min(served.length, file.length);
+  while (i < n && served[i] === file[i]) i += 1;
+  return `first difference at byte ${i} (served ${served.length} bytes, the file ${file.length})`;
+}
+
+const stripHtmlComments = (html) => html.replace(/<!--[\s\S]*?-->/g, '');
+const attrOf = (tag, name) => {
+  const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+};
+
+/**
+ * The URLs (path and query) that `cache-as-delivered` probes, taken from the HTML that was delivered: the first same-origin
+ * script, the first same-origin stylesheet and the first script outside vendor/, in that order, without repeats. Commented-out
+ * tags, links that are not stylesheets (icons) and anything on another host are ignored.
+ */
+export function probesFromHtml(html) {
+  const text = stripHtmlComments(String(html));
+  const local = (raw) => {
+    if (raw === undefined || raw === '') return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) return null;
+    let u;
+    try {
+      u = new URL(raw, 'http://probe.invalid/');
+    } catch {
+      return null;
+    }
+    return u.origin === 'http://probe.invalid' ? `${u.pathname}${u.search}` : null;
+  };
+  const scripts = [];
+  for (const m of text.matchAll(/<script\b[^>]*>/gi)) {
+    const p = local(attrOf(m[0], 'src'));
+    if (p) scripts.push(p);
+  }
+  const sheets = [];
+  for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
+    const rel = (attrOf(m[0], 'rel') ?? '').toLowerCase().split(/\s+/);
+    if (!rel.includes('stylesheet')) continue;
+    const p = local(attrOf(m[0], 'href'));
+    if (p) sheets.push(p);
+  }
+  const picked = [scripts[0], sheets[0], scripts.find((p) => !p.startsWith('/vendor/'))].filter(Boolean);
+  return [...new Set(picked)];
+}
+
+const FIXED_PRIVATE = [
+  '/package.json', '/package-lock.json', '/server/mp-server.mjs', '/deploy/.env', '/.git/HEAD', '/latest.json', '/.env',
+  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/',
+  '/..%2fpackage.json', '/%2e%2e/package.json', '/js/..%2f..%2fpackage.json', '/js%5capp.js', '/index.html%00',
+];
+const FIXED_PRIVATE_DIRS = ['tests/', 'docs/', 'proposals/', 'node_modules/'];
+
+/** The first regular file, in sorted order, under a directory of the repository (a path relative to `repo`, "/"-separated), or null. */
+export function firstFileUnder(repo, dir, depth = 0) {
+  if (depth > 8) return null;
+  let entries;
+  try {
+    entries = fs.readdirSync(path.join(repo, ...dir.split('/')), { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    if (e.name.startsWith('.') || /[\\:*?"<>|#%\x00-\x1f\x7f]|[. ]$|~\d/.test(e.name) || e.isSymbolicLink()) continue;
+    const rel = `${dir}/${e.name}`;
+    if (e.isFile()) return rel;
+    if (e.isDirectory()) {
+      const found = firstFileUnder(repo, rel, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * The probes of `private-paths`: [{ path, note? }]. Fixed file and encoded probes, then each private directory (and each
+ * DEV_ONLY entry) as a directory probe plus one file probe, the first regular file found under it on disk now: a directory
+ * probe alone proves nothing, since the server serves no directory index. A directory with no file on disk has no file probe
+ * and the directory's entry says so (`note`).
+ */
+export function buildPrivateProbes(repo, devOnly) {
+  const probes = FIXED_PRIVATE.map((p) => ({ path: p }));
+  const dirs = [...FIXED_PRIVATE_DIRS, ...devOnly.map((e) => e.path)];
+  for (const dir of [...new Set(dirs)]) {
+    const bare = dir.replace(/\/$/, '');
+    const file = firstFileUnder(repo, bare);
+    probes.push({ path: `/${dir.endsWith('/') ? dir : `${dir}/`}`, note: file ? undefined : `no file under ${dir} on disk: file probe skipped` });
+    if (file) probes.push({ path: urlPathOf(file) });
+  }
+  return probes;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The checks
+
+const pass = (id, detail) => ({ id, ok: true, detail });
+const fail = (id, detail) => ({ id, ok: false, detail });
+
+/** Turn a list of per-path problems into one result: pass, or fail naming the first three. */
+function verdict(id, problems, total, passDetail) {
+  if (problems.length === 0) return pass(id, passDetail);
+  const shown = problems.slice(0, 3).join('; ');
+  return fail(id, `${problems.length} of ${total} failed: ${shown}${problems.length > 3 ? `; and ${problems.length - 3} more` : ''}`);
+}
+
+/** The shared view of a run: what was fetched and what the repository says. */
+async function makeContext({ mode, base, repo, transport, modules }) {
+  const mods = modules ?? (await loadRepoModules(repo));
+  const files = mods.allowlist.listSiteFiles(repo);
+  if (files.length === 0) throw new ToolError('no allowlisted site file was found under --repo: is it the repository folder?');
+  const f = createFetcher({ transport, base });
+  return { mode, base, repo, mods, files, f };
+}
+
+const FAILED = (p, r) => `${p}: request failed (${r.error})`;
+
+async function checkContentType({ files, f, mods }) {
+  const items = [{ p: '/', expect: mods.mime.mimeFor('index.html') }, ...files.map((file) => ({ p: urlPathOf(file), expect: mods.mime.mimeFor(file) }))];
+  const problems = [];
+  await Promise.all(
+    items.map(async ({ p, expect }) => {
+      const r = await f.get(p);
+      if (!r.ok) problems.push(FAILED(p, r));
+      else if (r.res.status !== 200) problems.push(`${p}: status ${r.res.status}`);
+      else if (hv(r.res, 'content-type') !== expect) problems.push(`${p}: Content-Type is ${show(hv(r.res, 'content-type'))}, expected ${expect}`);
+    }),
+  );
+  return verdict('content-type', problems.sort(), items.length, `${items.length} paths have the Content-Type of server/lib/mime.mjs`);
+}
+
+async function checkCacheControl({ files, f, mods }) {
+  const items = [
+    { p: '/', expect: mods.headers.CACHE_DEFAULT },
+    ...files.map((file) => ({ p: urlPathOf(file), expect: expectedCacheControl(file, mods.headers) })),
+    { p: '/api/health', expect: expectedCacheControl('api/health', mods.headers) },
+  ];
+  const problems = [];
+  await Promise.all(
+    items.map(async ({ p, expect }) => {
+      const r = await f.get(p);
+      if (!r.ok) return problems.push(FAILED(p, r));
+      const got = hv(r.res, 'cache-control');
+      if (got === expect) return;
+      const added = ADDED_AGE.test(got ?? '') && !ADDED_AGE.test(expect) ? ' (an added max-age or s-maxage)' : '';
+      problems.push(`${p}: Cache-Control is ${got === undefined ? 'missing' : show(got)}, expected ${expect}${added}`);
+    }),
+  );
+  return verdict('cache-control', problems.sort(), items.length, `${items.length} paths have exactly the server's Cache-Control`);
+}
+
+async function securityResponses({ f }) {
+  return [
+    ['/', await f.get('/')],
+    [NOT_FOUND_PATH, await f.get(NOT_FOUND_PATH)],
+    ['/sw.js', await f.get('/sw.js')],
+  ];
+}
+
+async function checkSecurityHeaders(ctx) {
+  const want = { ...ctx.mods.headers.securityHeaders({ production: true }) };
+  delete want['Strict-Transport-Security']; // only `hsts` judges it
+  const problems = [];
+  for (const [p, r] of await securityResponses(ctx)) {
+    if (!r.ok) {
+      problems.push(FAILED(p, r));
+      continue;
+    }
+    for (const [name, value] of Object.entries(want)) {
+      const got = hv(r.res, name.toLowerCase());
+      if (got === undefined) problems.push(`${p}: ${name} is missing`);
+      else if (got !== value) problems.push(`${p}: ${name} differs from the server's value`);
+    }
+  }
+  // X-MP-Root and Clear-Site-Data are judged on EVERY response the run fetched (FX-1): a browser acts on Clear-Site-Data
+  // in any same-origin response, so a rule at the edge that adds it to /index.html or a script would delete every user's
+  // data. This check therefore runs after all the others (runChecks), so the responses they fetched are all in `all()`.
+  const every = ctx.f.all();
+  for (const { path: p, other, res } of every) {
+    const where = other ? `${p} (the other scheme)` : p;
+    if (res.headers['x-mp-root'] !== undefined) problems.push(`${where}: X-MP-Root present (a --dev server)`);
+    if (res.headers['clear-site-data'] !== undefined) problems.push(`${where}: Clear-Site-Data present (it would delete every user's data)`);
+  }
+  const total = every.length || 3;
+  return verdict('security-headers', [...new Set(problems)], total, `the security headers are exactly the server's on a 200, a 404 and /sw.js, and X-MP-Root and Clear-Site-Data are absent from all ${every.length} responses fetched`);
+}
+
+async function checkHsts(ctx) {
+  const problems = [];
+  for (const [p, r] of await securityResponses(ctx)) {
+    if (!r.ok) problems.push(FAILED(p, r));
+    else {
+      const got = hv(r.res, 'strict-transport-security');
+      if (got !== 'max-age=31536000') problems.push(`${p}: Strict-Transport-Security is ${got === undefined ? 'missing' : show(got)}, expected max-age=31536000`);
+    }
+  }
+  return verdict('hsts', problems, 3, 'Strict-Transport-Security is max-age=31536000');
+}
+
+async function checkCsp({ files, f, mods }) {
+  const items = [{ p: '/', file: 'index.html' }, ...files.map((file) => ({ p: urlPathOf(file), file }))];
+  const problems = [];
+  await Promise.all(
+    items.map(async ({ p, file }) => {
+      const r = await f.get(p);
+      if (!r.ok) return problems.push(FAILED(p, r));
+      if (r.res.status !== 200) return problems.push(`${p}: status ${r.res.status}`);
+      const exp = mods.headers.cspHeaders(file, mods.mime.mimeFor(file), { cspMode: 'enforce' })['Content-Security-Policy'];
+      const why = judgeCsp({ enforced: hv(r.res, 'content-security-policy'), reportOnly: hv(r.res, 'content-security-policy-report-only'), expected: exp });
+      if (why) problems.push(`${p}: ${why}`);
+    }),
+  );
+  return verdict('csp', problems.sort(), items.length, `${items.length} paths carry the policy that server/lib/headers.mjs gives (none on a file that is not HTML) and nothing is Report-Only`);
+}
+
+const isChallenge = (res) => String(hv(res, 'cf-mitigated') ?? '').toLowerCase().includes('challenge');
+
+async function checkPrivatePaths({ mode, f, repo, mods }) {
+  const probes = buildPrivateProbes(repo, mods.allowlist.DEV_ONLY);
+  const problems = [];
+  const notes = probes.filter((p) => p.note).map((p) => p.note);
+  await Promise.all(
+    probes.map(async ({ path: path_ }) => {
+      const r = await f.get(path_);
+      if (!r.ok) return problems.push(FAILED(path_, r));
+      if (isChallenge(r.res)) return problems.push(`${path_}: challenged by the edge (cf-mitigated), which proves nothing about the path`);
+      const okStatus = mode === 'origin' ? [404] : [400, 403, 404];
+      if (!okStatus.includes(r.res.status)) problems.push(`${path_}: status ${r.res.status}, expected ${okStatus.join(' or ')}`);
+    }),
+  );
+  const total = probes.length;
+  const res = verdict('private-paths', problems.sort(), total, `${total} private paths answer ${mode === 'origin' ? '404' : '400, 403 or 404'}`);
+  if (notes.length) res.detail += ` (${notes.join('; ')})`;
+  return res;
+}
+
+async function checkSwJs({ f, repo, mods }) {
+  const r = await f.get('/sw.js');
+  if (!r.ok) return fail('sw-js', FAILED('/sw.js', r));
+  const problems = [];
+  if (r.res.status !== 200) problems.push(`status ${r.res.status}`);
+  if (hv(r.res, 'content-type') !== 'text/javascript; charset=utf-8') problems.push(`Content-Type is ${show(hv(r.res, 'content-type'))}`);
+  if (hv(r.res, 'cache-control') !== mods.headers.CACHE_DEFAULT) problems.push(`Cache-Control is ${show(hv(r.res, 'cache-control'))}`);
+  if (hv(r.res, 'content-security-policy') !== undefined || hv(r.res, 'content-security-policy-report-only') !== undefined) problems.push('a CSP header is present');
+  let want;
+  let which;
+  try {
+    want = fs.readFileSync(path.join(repo, 'sw.js'));
+    which = 'the repository\'s sw.js';
+  } catch {
+    want = Buffer.from(mods.tombstone.TOMBSTONE_JS, 'utf8');
+    which = 'the built-in tombstone';
+  }
+  if (!r.res.body.equals(want)) problems.push(`the body is not ${which}`);
+  return problems.length ? fail('sw-js', `/sw.js: ${problems.join('; ')}`) : pass('sw-js', `/sw.js is ${which}, no-cache, no CSP`);
+}
+
+async function checkBytes({ files, f }, repo) {
+  const items = [{ p: '/', file: 'index.html' }, ...files.map((file) => ({ p: urlPathOf(file), file }))];
+  const problems = [];
+  await Promise.all(
+    items.map(async ({ p, file }) => {
+      const r = await f.get(p);
+      if (!r.ok) return problems.push(FAILED(p, r));
+      if (r.res.status !== 200) return problems.push(`${p}: status ${r.res.status}`);
+      let disk;
+      try {
+        disk = fs.readFileSync(path.join(repo, ...file.split('/')));
+      } catch {
+        return problems.push(`${file}: cannot read the repository's file`);
+      }
+      if (!r.res.body.equals(disk)) problems.push(`${p}: ${diagnoseBytes(r.res.body, disk, { isHtml: /\.html$/i.test(file) })}`);
+    }),
+  );
+  return verdict('bytes', problems.sort(), items.length, `${items.length} paths are byte for byte the repository's files`);
+}
+
+async function checkHealth({ f }) {
+  const r = await f.get('/api/health');
+  if (!r.ok) return fail('health', FAILED('/api/health', r));
+  if (r.res.status !== 200) return fail('health', `/api/health: status ${r.res.status}`);
+  if (!String(hv(r.res, 'content-type') ?? '').startsWith('application/json')) return fail('health', '/api/health: the Content-Type is not JSON');
+  let body;
+  try {
+    body = JSON.parse(r.res.body.toString('utf8'));
+  } catch {
+    return fail('health', '/api/health: the body is not JSON');
+  }
+  if (body === null || typeof body !== 'object' || body.ok !== true) return fail('health', '/api/health: "ok" is not true');
+  if (body.reminders === 'misconfigured') return fail('health', 'reminders: misconfigured (read the container\'s log for the missing setting)');
+  if (body.reminders !== 'off' && body.reminders !== 'on') return fail('health', 'reminders: unexpected value');
+  return pass('health', `ok, reminders ${body.reminders}`);
+}
+
+async function checkEtag({ files, f, mods }) {
+  const vendor = files.find((file) => mods.headers.isVersionedVendorPath(file));
+  const targets = ['/index.html', ...(vendor ? [urlPathOf(vendor)] : [])];
+  const problems = [];
+  for (const p of targets) {
+    const first = await f.get(p);
+    if (!first.ok) {
+      problems.push(FAILED(p, first));
+      continue;
+    }
+    const etag = hv(first.res, 'etag');
+    if (!etag) {
+      problems.push(`${p}: no ETag`);
+      continue;
+    }
+    const second = await f.get(p, { headers: { 'if-none-match': etag } });
+    if (!second.ok) problems.push(FAILED(p, second));
+    else if (second.res.status !== 304) problems.push(`${p}: If-None-Match gave ${second.res.status}, expected 304`);
+    else if (hv(second.res, 'cache-control') !== hv(first.res, 'cache-control')) problems.push(`${p}: the 304 has another Cache-Control`);
+  }
+  return verdict('etag', problems, targets.length, `${targets.length} paths have an ETag and answer 304 with the same Cache-Control`);
+}
+
+async function checkGzip({ files, f }) {
+  const COMPRESSIBLE = /^(text\/(html|css|javascript|markdown)|application\/json|image\/svg\+xml)/;
+  const seen = new Set();
+  const picks = [];
+  for (const file of ['index.html', ...files]) {
+    const ext = path.extname(file).toLowerCase();
+    if (seen.has(ext)) continue;
+    const r = await f.get(urlPathOf(file));
+    // Chosen by the Content-Type as served, so a wrong type is `content-type`'s finding alone, never also `gzip`'s.
+    if (r.ok && r.res.status === 200 && r.res.body.length >= 1024 && COMPRESSIBLE.test(hv(r.res, 'content-type') ?? '')) {
+      seen.add(ext);
+      picks.push({ p: urlPathOf(file), identity: r.res.body });
+    }
+  }
+  if (picks.length === 0) return fail('gzip', 'no compressible file of at least 1 KiB was found to test');
+  const problems = [];
+  for (const { p, identity } of picks) {
+    const r = await f.get(p, { headers: { 'accept-encoding': 'gzip' } });
+    if (!r.ok) problems.push(FAILED(p, r));
+    else if (hv(r.res, 'content-encoding') !== 'gzip') problems.push(`${p}: no Content-Encoding: gzip`);
+    else if (!/accept-encoding/i.test(hv(r.res, 'vary') ?? '')) problems.push(`${p}: no Vary: Accept-Encoding`);
+    else {
+      let plain;
+      try {
+        plain = zlib.gunzipSync(r.res.body);
+      } catch {
+        problems.push(`${p}: the gzip body does not decompress`);
+        continue;
+      }
+      if (!plain.equals(identity)) problems.push(`${p}: the gunzipped body differs from the identity body`);
+    }
+  }
+  return verdict('gzip', problems, picks.length, `${picks.length} files are served gzipped, with Vary, and decode to the identity body`);
+}
+
+async function checkHttpsRedirect({ base, f }) {
+  const host = new URL(base).hostname;
+  const httpBase = `http://${host}`;
+  const problems = [];
+  for (const p of ['/', '/index.html?x=1']) {
+    const r = await f.get(p, { base: httpBase });
+    if (!r.ok) problems.push(FAILED(`http ${p}`, r));
+    else if (r.res.status !== 301) problems.push(`http ${p}: status ${r.res.status}, expected 301`);
+    else if (hv(r.res, 'location') !== `https://${host}${p}`) problems.push(`http ${p}: the 301 does not go to the same host over https with the path and query kept`);
+  }
+  return verdict('https-redirect', problems, 2, 'http answers 301 to the same host over https, path and query kept');
+}
+
+async function checkCacheAsDelivered({ f, mods }) {
+  const home = await f.get('/');
+  if (!home.ok) return fail('cache-as-delivered', FAILED('/', home));
+  const probes = ['/', '/index.html', ...probesFromHtml(home.res.body.toString('utf8'))];
+  if (probes.length === 2) return fail('cache-as-delivered', 'no script or stylesheet was found in the delivered HTML to probe');
+  const problems = [];
+  const edge = new Set();
+  for (const p of probes) {
+    const r = await f.get(p);
+    if (!r.ok) {
+      problems.push(FAILED(p, r));
+      continue;
+    }
+    const cf = hv(r.res, 'cf-cache-status');
+    if (cf !== undefined) edge.add(show(cf));
+    const pathname = p.split('?')[0];
+    const expect = pathname === '/' ? mods.headers.CACHE_DEFAULT : expectedCacheControl(pathname.slice(1), mods.headers);
+    const got = hv(r.res, 'cache-control');
+    if (got !== expect) {
+      const added = ADDED_AGE.test(got ?? '') && !ADDED_AGE.test(expect) ? ' (an added max-age or s-maxage)' : '';
+      problems.push(`${p}: delivered Cache-Control is ${got === undefined ? 'missing' : show(got)}, expected ${expect}${added}`);
+    }
+  }
+  const cf = edge.size ? `; cf-cache-status: ${[...edge].join(', ')}` : '';
+  return verdict('cache-as-delivered', problems, probes.length, `${probes.length} paths are delivered with the server's Cache-Control${cf}`);
+}
+
+const CHECKS = {
+  'content-type': checkContentType,
+  'cache-control': checkCacheControl,
+  'security-headers': checkSecurityHeaders,
+  hsts: checkHsts,
+  csp: checkCsp,
+  'private-paths': checkPrivatePaths,
+  'sw-js': checkSwJs,
+  bytes: (ctx) => checkBytes(ctx, ctx.repo),
+  health: checkHealth,
+  etag: checkEtag,
+  gzip: checkGzip,
+  'https-redirect': checkHttpsRedirect,
+  'cache-as-delivered': checkCacheAsDelivered,
+};
+
+/** Import the repository's own server modules by file URL (never printing the absolute path of a failure). */
+export async function loadRepoModules(repo) {
+  const out = {};
+  for (const name of ['headers', 'allowlist', 'mime', 'tombstone']) {
+    const rel = `server/lib/${name}.mjs`;
+    try {
+      out[name] = await import(pathToFileURL(path.join(repo, rel)).href);
+    } catch (err) {
+      throw new ToolError(`cannot load ${rel} of the repository given by --repo (${errLabel(err)}): is it the repository folder?`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Run every check of a mode. `mode` is 'origin' or 'public'; `base` is the origin of the URL (`https://host` or
+ * `http://127.0.0.1:port`); `transport` defaults to node:http(s). Returns [{ id, ok, detail }]. In public mode a Cloudflare
+ * challenge page (403 text/html on `/`, or cf-mitigated: challenge) is the one failure `challenge`, and no other check runs; a request
+ * for `/` that fails (TLS, DNS, refused, timed out) is the one failure `reachable`, with its error code, and no other check runs.
+ */
+export async function runChecks({ mode, base, repo, transport = httpTransport, modules }) {
+  const ctx = await makeContext({ mode, base, repo, transport, modules });
+  const results = [];
+  if (mode === 'public') {
+    const host = new URL(base).hostname;
+    if (isIpLiteral(host)) results.push({ id: 'public-host', ok: true, warn: true, detail: 'an IP literal: the certificate and the edge are not what a hostname gets; use the hostname' });
+    const home = await ctx.f.get('/');
+    // A request that failed (TLS, DNS, refused, timed out) is not a challenge: it is its own id, `reachable`, and the run stops,
+    // since every other check would meet the same error (FX-5). Only a response that looks like a challenge is `challenge`.
+    if (!home.ok) return [...results, fail('reachable', FAILED('/', home))];
+    const type = String(hv(home.res, 'content-type') ?? '');
+    if (isChallenge(home.res) || (home.res.status === 403 && type.startsWith('text/html'))) {
+      return [...results, fail('challenge', 'challenged by the edge: a bot or WAF challenge answers the check, so nothing else was judged')];
+    }
+  }
+  // `security-headers` judges Clear-Site-Data and X-MP-Root on every response fetched, so it runs last; it keeps its place in the list.
+  const ids = mode === 'origin' ? ORIGIN_IDS : PUBLIC_IDS;
+  const byId = new Map();
+  for (const id of ids) if (id !== 'security-headers') byId.set(id, await CHECKS[id](ctx));
+  byId.set('security-headers', await CHECKS['security-headers'](ctx));
+  for (const id of ids) results.push(byId.get(id));
+  return results;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The command line
+
+export function formatResult(r) {
+  return `${r.ok ? (r.warn ? 'warn' : 'ok') : 'FAIL'} ${r.id} ${r.detail}`;
+}
+
+/** Run the tool. Returns the exit code. `deps`: { out(line), err(line), transport, cwd }. */
+export async function main(argv, deps = {}) {
+  const out = deps.out ?? ((line) => process.stdout.write(`${line}\n`));
+  const err = deps.err ?? ((line) => process.stderr.write(`${line}\n`));
+  try {
+    const o = parseArgs(argv, { cwd: deps.cwd ?? process.cwd() });
+    if (o.help) {
+      out(USAGE);
+      out('  --origin  check the server itself (an http or https URL with no path); --public  check the site through Cloudflare (https, host only)');
+      out('  --repo    the repository folder to compare with (default: the current folder); --json  print [{ id, ok, detail }]');
+      out('  exit: 0 every check passed, 1 a check failed, 2 a usage error or the tool could not run');
+      return 0;
+    }
+    const results = await runChecks({ mode: o.mode, base: o.base, repo: o.repo, transport: deps.transport });
+    const failed = results.filter((r) => !r.ok).length;
+    const warned = results.filter((r) => r.ok && r.warn).length;
+    if (o.json) out(JSON.stringify(results.map(({ id, ok, detail, warn }) => ({ id, ok, detail, ...(warn ? { warn: true } : {}) }))));
+    else {
+      for (const r of results) out(formatResult(r));
+      out(`check-host ${o.mode} ${o.base}: ${results.length} checks, ${failed} failed, ${warned} warnings`);
+    }
+    return failed ? 1 : 0;
+  } catch (e) {
+    if (e instanceof ToolError) {
+      err(`check-host: ${e.message}`);
+      err(USAGE);
+      return 2;
+    }
+    err(`check-host: could not run (${errLabel(e)})`);
+    return 2;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  process.exitCode = await main(process.argv.slice(2));
+}

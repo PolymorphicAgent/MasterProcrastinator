@@ -5,9 +5,6 @@ workflow scripts, no npm cache, no Playwright browsers, no worktrees. Everything
 page says how to get it running. It is written for **Windows 11 with WSL 2** (the owner's new machine, an RTX 3060 Ti
 included), with a short native-Windows variant at the end.
 
-Markers: **(from v1.1.5)** and **(from v1.1.6)** name things that exist only once those versions have merged; until
-then the manual commands next to them are the way. v1.1.6's review removes every marker here (it is an acceptance item).
-
 ## 0. The first message (the owner pastes this into the new session)
 
 Start the session on **Opus, effort high**, in the WSL environment (section 2). Choose the permission mode yourself: a
@@ -53,7 +50,7 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
    (a system-wide `/usr/bin/node`, visible to `sudo` and to non-interactive shells; preferred). With nvm instead, its lines sit in `~/.bashrc` after Ubuntu's "not running
    interactively" guard, so a session's tool shell may find no `node` or the distro's old one: also run `nvm alias default 24`
    and, if the session still does not see it, make the lines load from `~/.profile`. `node -v` prints `v24.x`.
-   (From v1.1.5, `.nvmrc` says `24`, so `nvm install` and `nvm use` read it.)
+   `.nvmrc` says `24`, so `nvm install` and `nvm use` read it.
 3. **Clone inside the distro, never under `/mnt/c`** (that is a network file system: slow, and file watching breaks), at a
    short path such as `~/src/master-procrastinator`. It must be a **full clone**: no `--depth`, no `--single-branch`,
    because `/__dev/ref/` copies of older commits (`live1.0`, and `cp1` after CP-1) need the history and the tags.
@@ -93,19 +90,19 @@ sized the workers. The new session cannot do them: some need `sudo` (agents neve
 
    Subagents never download anything; the parent runs these commands itself after the owner says yes.
 3. Run them. Then ask the owner to run section 2's step 6, and wait for the answer before any test.
-4. **The environment check.** `npm run doctor` **(from v1.1.6)**: it prints the OS, Node, git state (shallow or not, the
-   pinned `live1.0` commit and tags), the `@playwright/test` version, the browser executables, CPUs, RAM, disk and the path
-   length, and suggests `MP_WORKERS`. Until it exists, check by hand: `node -v`; `git rev-parse --is-shallow-repository`
-   (must print `false`) and `git cat-file -t 8a5ced6cd1fb22e17640323fd145ccae3582c13b` (must print `commit`); `git tag -l`
-   (`v1.0`, and `v1.1` after CP-1); `npx playwright --version`; and the resource check in section 4.
+4. **The environment check.** `npm run doctor`: read-only, no network. It prints the OS and shell, Node (against
+   `engines` in `package.json`), git state (shallow or not, the pinned `live1.0` commit and the tags), the
+   `@playwright/test` version (against the pin) and whether each browser executable exists, CPUs, RAM, disk and the path
+   length, and the suggested `MP_WORKERS` (section 4), with a fix command under each failure. It exits 1 if a check
+   failed. To look at one thing by hand: `node -v`; `git rev-parse --is-shallow-repository` (must print `false`) and
+   `git cat-file -t 8a5ced6cd1fb22e17640323fd145ccae3582c13b` (must print `commit`); `git tag -l` (`v1.0`, and `v1.1` after
+   CP-1); `./node_modules/.bin/playwright --version`.
 5. **Size the workers** (section 4).
-6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set (until v1.1.5 merges, under `taskset`: section 4), before
-   any new work. Compare the counts with `docs/progress/state.md`'s machine profiles (the old machine's last rows; the
+6. **The baseline.** `npm test` on `main`, with `MP_WORKERS` set (section 4), before any new work. Compare the counts with `docs/progress/state.md`'s machine profiles (the old machine's last rows; the
    move of 2026-12-11 came before CP-1): each suite's total (passed plus skipped plus failed) must match. Expected
    here: every test that the old machine's last rows list as skipped for being POSIX-only
-   passes here, so those suites have that many more passes and that many fewer skips (4 in the server suite as of v1.1.5:
-   2 POSIX signals, 2 file symlinks; v1.1.6 may add more, and the final `state.md` lists them). Every other count is the
-   same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
+   passes here, so those suites have that many more passes and that many fewer skips (4 in the server suite when this was
+   written: 2 POSIX signals, 2 file symlinks; `state.md` lists the current ones). Every other count is the same. A WebKit check whose `untestable` annotation disappears is a reduced check becoming full (section 7).
    A failure that exists only here is **never skipped to get green**: it gets a `chore/first-run-wsl` branch, a fix reviewed
    like any change, and the owner is told in one line. Record the new machine's profile (CPUs, RAM, workers, counts, wall
    time) in `state.md`'s empty row on a `chore/*` branch.
@@ -119,31 +116,30 @@ The owner's instruction (2026-12-08): "I plan on moving development to a more po
 the first checkpoint. So- please leave the number of workers configurable, and write down that a new chat should test
 available resources and size workers accordingly."
 
-**Workers are sized per machine.** A new chat on a new machine first tests the available resources (`npm run doctor`
-**(from v1.1.6)**, or until it exists: logical CPUs, free and total RAM, free disk), sets `MP_WORKERS` **(from v1.1.5)**,
-runs one full `npm test`, and records the profile and the counts in `docs/progress/state.md`.
+**Workers are sized per machine.** A new chat on a new machine first tests the available resources (`npm run doctor`:
+logical CPUs, free and total RAM, free disk), sets `MP_WORKERS`, runs one full `npm test`, and records the profile and the
+counts in `docs/progress/state.md`.
 
 - **Measure inside WSL**, because the VM's limits are what the tests get, not the host's: `nproc`, `free -m`, and `df -h .`
   on the repo's file system.
-- **Starting point:** `min(floor(cpus / 2), floor((free RAM in GB - 2) / 2.5))`, at least 1. The 2.5 GB is v1.1.3's suite
-  (1915 e2e tests) on Windows: at 8 workers a full run took free RAM from 19.5 GB to under 0.1 GB at its peaks, about
-  2.4 GB per worker. "Free RAM" means available
-  memory: the `available` column of `free -m` divided by 1024 (not the `free` column, which leaves out the page cache).
+- **Starting point:** `max(1, min(floor(cpus / 2), floor((free GB - 2) / 2.5)))`: this is the number `npm run doctor`
+  prints as the formula, and it suggests `min(formula, 8)` as `MP_WORKERS`. The 2.5 GB is v1.1.3's suite (1915 e2e tests)
+  on Windows: at 8 workers a full run took free RAM from 19.5 GB to under 0.1 GB at its peaks, about 2.4 GB per worker.
+  "Free RAM" means available memory, in GiB: the `available` column of `free -m` divided by 1024 (not the `free` column,
+  which leaves out the page cache); doctor reads it from `os.freemem()`, which is the same figure on Linux.
 - **Above 8 is unproven.** Raise it only after two clean full runs with at least 2 GB free at the lowest point and no
   load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts; `docs/agents/rules.md`).
-  To see the lowest free memory, sample it during the run, for example `while true; do free -m | awk 'NR==2{print $7}'; sleep 5; done`
-  as a separate background task of the session's tool, stopped by its task id afterwards (`npm run doctor -- --watch -- npm test`
-  does it from v1.1.6).
+  To see the lowest free memory, run the suite under `npm run doctor -- --watch -- npm test`: it samples the free RAM every
+  5 seconds, and when the command ends it prints the minimum, the wall time and how many load-class strings the output held
+  (and "min free < 2 GB: fewer workers" below 2 GB). Its exit status is the command's.
 - **Never copy another machine's number.** This repository was developed on 16 logical CPUs and 31.5 GB at 8 workers. In
   v1.1.2 that was about 1.2 GB per worker (free RAM from 10.6 GB to under 1 GB); in v1.1.3 about 2.4 GB, with the commit
   charge near its limit, and each of the three PowerShell full runs of its Finalize had one load failure at such a peak.
   At 6 workers (its process limited to 12 CPUs), v1.1.3's PowerShell run 4 passed with free RAM never below
   14.8 GB and at most 43 browser processes, in 11.9 min against 13.3 to 15.9 min at 8.
-- **Never pass `--workers`.** The count comes from `MP_WORKERS` only; the `@timing` pass stays at one worker whatever it says.
-  Until v1.1.5 merges, `MP_WORKERS` does nothing: the config takes half of `os.availableParallelism()`, which follows the
-  process's CPU affinity, so `taskset -c 0-<2N-1> npm test` runs N workers (v1.1.3's Finalize ran 6 on Windows from a
-  PowerShell process limited to 12 CPUs). Until then the parent puts that prefix on every full run, its own and its
-  subagents'.
+- **Never pass `--workers`.** The count comes from `MP_WORKERS` only (a positive integer: anything else stops the run before
+  a test starts); the `@timing` pass stays at one worker whatever it says. Without `MP_WORKERS` the config takes half of the
+  logical CPUs.
 - **Concurrent suites share the budget:** the parent runs at most 2 full e2e suites at once across worktrees, and the sum
   of their `MP_WORKERS` stays within the number sized above. One worktree never runs two at once. Raising the cap of 2 on
   this bigger machine is the parent's reviewed change, recorded in `state.md`, not a default.
@@ -192,18 +188,22 @@ something binds `0.0.0.0` and must be reported.
   where Playwright's WebKit cannot store a Blob. It may pass on Linux, so the reduced WebKit checks can become full ones. Good news, but check it
   and update the "Untestable here" lists that name it.
 - **Junctions versus symlinks:** the server tests make a directory junction on Windows and a symlink on POSIX.
-- **File modes** (0600): checked from v1.1.6 (`check-host`) and v1.8 (the key files), on POSIX only, and meaningful in the WSL
-  file system, not under `/mnt/c`.
+- **File modes** (0600): checked by `tools/check-container.mjs` (its probe file in the data folder, inside the container) and
+  by v1.8 (the key files), on POSIX only, and meaningful in the WSL file system, not under `/mnt/c`.
 - **Fonts:** Segoe UI is absent off Windows. Width-sensitive checks (`bugs-b03`, `bugs-b26`) may differ; a difference is the
   first-run branch's to explain, not to hide.
 - **The look check** (`tools/look.mjs`) was calibrated on Windows (its noise floor of 64 pixels). Before the first Finalize
-  here, run `node tools/look.mjs --base . --head .` from the main checkout once: it must report 0 differences, and any
-  "withinNoise" entries must stay at or under `--noise`. Record the largest count in `state.md`. If it reports a
-  difference, do not raise `--noise` or edit the tool on the spot: open the `-diff.png` images, say what differs, and fix
-  the tool on a `chore/*` branch, reviewed like any change, before a Finalize relies on it.
+  here, run `node tools/look.mjs --base . --head .` from the main checkout once: it must report 0 differences. The noise
+  floor is not zero on a same-tree run: it prints "0 differences (N more within the noise floor of 64 pixels)", and on the
+  WSL machine N was 1 or 2, the largest entry 49 pixels (the Settings scene at 1440 px, the dialog's lower shadow edge). A
+  "withinNoise" entry is expected, not a fault, as long as it stays at or under `--noise`. Record the largest count in
+  `state.md`, as a measured number, never as 0. If it reports a difference, do not raise `--noise` or edit the tool on the
+  spot: open the `-diff.png` images, say what differs, and fix the tool on a `chore/*` branch, reviewed like any change,
+  before a Finalize relies on it.
 - **Shells:** in WSL the login shell (bash) is the shell `npm test` must pass in. On the Windows side of the same machine it
   must also pass (below).
-- **A Linux container check** (`tools/check-container.mjs`, from v1.1.6) runs on the homelab host, not here.
+- **A Linux container check** (`tools/check-container.mjs`) runs inside the container on the homelab host (`deploy/README.md`),
+  not here: nothing in this repository's tests builds or runs an image.
 
 ## 8. The Windows side of the same machine
 

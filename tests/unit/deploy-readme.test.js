@@ -1,0 +1,174 @@
+// deploy/README.md against the repository (v1.1.6 brief item 9, "Tests > Deploy"). Written after the tools, because the README's
+// /repo/tools/... and /t/... paths exist only then and its commands are parsed by the tools' own parseArgs.
+//
+//   - every repo path in a code block exists (a /repo/<path>, a mount's /t/<name> mapped back to its source, a "$PWD"/<path>, and
+//     the deploy/ and tools/ paths of the commands), and every -v host path is absolute or starts with "$PWD" (a relative one
+//     would be resolved from deploy/ and Docker would create an empty folder there);
+//   - every check-host and check-container command parses with the tool's exported parseArgs;
+//   - the phrases the owner relies on are there, and the rollback section holds its own.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { parseArgs as parseCheckContainer } from '../../tools/check-container.mjs';
+import { parseArgs as parseCheckHost } from '../../tools/check-host.mjs';
+import { REPO_ROOT } from '../helpers/paths.js';
+
+const README = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'README.md'), 'utf8');
+
+/** The text of every ``` fence, with a backslash-newline continuation joined. */
+function codeBlocks(md) {
+  return [...md.matchAll(/^[ \t]*```[a-z]*\n([\s\S]*?)^[ \t]*```$/gm)].map((m) => m[1].replace(/\\\n\s*/g, ' '));
+}
+
+/** Split a command line the way a shell would for these simple commands: whitespace outside quotes, quotes removed. */
+function tokenize(line) {
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  let started = false;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started || cur) tokens.push(cur);
+      cur = '';
+      started = false;
+    } else cur += ch;
+  }
+  if (started || cur) tokens.push(cur);
+  return tokens;
+}
+
+const commands = codeBlocks(README).flatMap((b) => b.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
+const tokensOf = commands.map((c) => ({ line: c, tokens: tokenize(c) }));
+
+/** The section of the README under a "## <title>" heading, up to the next "## " heading ('' when there is none). */
+function section(title) {
+  const m = new RegExp(`^## ${title}\\s*$`, 'm').exec(README);
+  if (!m) return '';
+  const rest = README.slice(m.index + m[0].length);
+  const next = rest.search(/^## /m);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+const exists = (rel) => fs.existsSync(path.join(REPO_ROOT, ...rel.split('/')));
+
+describe('the README\'s commands', () => {
+  test('it has code blocks with commands in them (a parser that reads nothing must fail)', () => {
+    assert.ok(commands.length >= 10, `${commands.length} commands`);
+    assert.ok(tokensOf.some((t) => t.tokens.includes('docker')));
+  });
+
+  test('every -v host path is absolute or starts with "$PWD"', () => {
+    const seen = [];
+    for (const { line, tokens } of tokensOf) {
+      tokens.forEach((t, i) => {
+        if (t !== '-v' && t !== '--volume') return;
+        const host = tokens[i + 1].split(':')[0];
+        seen.push(host);
+        assert.ok(host.startsWith('/') || host === '$PWD' || host.startsWith('$PWD/'), `a relative -v host path in: ${line}`);
+      });
+    }
+    assert.ok(seen.length >= 3, 'the README mounts the checkout at least three times');
+    assert.ok(seen.some((h) => h === '$PWD/tools/check-container.mjs'), 'the check-container mount is by "$PWD"');
+  });
+
+  test('every repo path in a code block exists: /repo/..., a /t/... mount mapped back to its source, "$PWD"/... and the deploy/ and tools/ paths', () => {
+    const checked = new Set();
+    for (const { line, tokens } of tokensOf) {
+      const mounts = new Map(); // container path -> repo-relative source
+      tokens.forEach((t, i) => {
+        if (t !== '-v') return;
+        const [host, target] = tokens[i + 1].split(':');
+        if (host.startsWith('$PWD/')) mounts.set(target, host.slice('$PWD/'.length));
+      });
+      for (const [target, source] of mounts) {
+        assert.ok(exists(source), `the mount source ${source} exists (${line})`);
+        checked.add(source);
+        assert.ok(target.startsWith('/t/'), `a mounted file lands under /t/ (${target})`);
+      }
+      for (const t of tokens) {
+        const container = /^\/(repo|t)\/(.+)$/.exec(t);
+        if (container && container[1] === 'repo') {
+          assert.ok(exists(container[2]), `/repo/${container[2]} exists in the repository (${line})`);
+          checked.add(container[2]);
+        } else if (container) {
+          assert.ok(mounts.has(t), `${t} is a mount target of its own command (${line})`);
+        }
+      }
+      // paths named relative to the repo root: -f deploy/docker-compose.mp.yml, cp deploy/.env.example ...
+      const cp = tokens[0] === 'cp' ? tokens.slice(1, -1) : null;
+      for (const t of cp ?? tokens) {
+        if (/^(deploy|tools|server)\/[\w./-]+$/.test(t) && !(t.startsWith('-') || mounts.has(t))) {
+          assert.ok(exists(t), `${t} exists (${line})`);
+          checked.add(t);
+        }
+      }
+    }
+    for (const must of ['tools/check-host.mjs', 'tools/check-container.mjs', 'deploy/docker-compose.mp.yml', 'deploy/.env.example']) {
+      assert.ok(checked.has(must), `the README's commands name ${must}`);
+    }
+  });
+
+  test('every check-host command parses with check-host\'s own parseArgs, and every check-container command with its', () => {
+    let hosts = 0;
+    let containers = 0;
+    for (const { line, tokens } of tokensOf) {
+      const h = tokens.findIndex((t) => t.endsWith('check-host.mjs'));
+      if (h !== -1) {
+        const o = parseCheckHost(tokens.slice(h + 1), { cwd: '/work' });
+        assert.ok(o.mode === 'origin' || o.mode === 'public', line);
+        assert.equal(o.repo, '/repo', `the container's checkout is /repo: ${line}`);
+        hosts += 1;
+      }
+      const c = tokens.findIndex((t) => t.endsWith('check-container.mjs') && !t.includes(':'));
+      if (c !== -1) {
+        const o = parseCheckContainer(tokens.slice(c + 1), { env: {} });
+        assert.equal(o.help, false, line);
+        containers += 1;
+      }
+    }
+    assert.ok(hosts >= 3, `${hosts} check-host commands (the pre-check, the temporary hostname and the live hostname)`);
+    assert.ok(containers >= 1, `${containers} check-container commands`);
+  });
+});
+
+describe('the README\'s phrases', () => {
+  test('the phrases the owner relies on are there', () => {
+    for (const phrase of ['mp-server: stopped', '--public', 'Always Use HTTPS', 'Rocket Loader', 'Cloudflare Fonts', 'Page Shield', 'exec -T mp', '/mnt/sata512/mp/data', 'git clean -x']) {
+      assert.ok(README.includes(phrase), `the README says ${phrase}`);
+    }
+  });
+
+  test('there is a rollback heading, and the rollback section holds the purge, Export raw data, B6, B8, B19-B24 and the seal-broken sentence', () => {
+    const rollback = section('Rollback');
+    assert.ok(rollback.length > 500, 'a Rollback section with content');
+    for (const phrase of ['Purge Everything', 'Export raw data']) assert.ok(rollback.includes(phrase), `the rollback section says ${phrase}`);
+    for (const b of ['B6', 'B8', 'B19', 'B20', 'B21', 'B22', 'B23', 'B24']) assert.match(rollback, new RegExp(`\\b${b}\\b`), `the rollback section names ${b}`);
+    assert.match(rollback.replace(/\s+/g, ' '), /the first 1\.1 load after the fallback shows the seal-broken notice and deletes no file for 24 h/);
+    assert.match(rollback.replace(/\s+/g, ' '), /required on a rollback, before any tab is reloaded/);
+  });
+
+  test('the healthy-after claim names both engine cases and the compose file\'s own interval and start period (FX-6)', () => {
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'docker-compose.mp.yml'), 'utf8');
+    const interval = /^\s+interval:\s*(\d+)s\s*$/m.exec(compose)?.[1];
+    const startPeriod = /^\s+start_period:\s*(\d+)s\s*$/m.exec(compose)?.[1];
+    assert.ok(interval && startPeriod, 'the compose healthcheck has an interval and a start_period in seconds');
+    const setup = section('Setup').replace(/\s+/g, ' ');
+    assert.ok(!/after a few seconds/.test(setup), 'the old claim is gone');
+    assert.match(setup, new RegExp(`every ${interval} seconds, with a ${startPeriod}-second start period`));
+    assert.match(setup, /Docker Engine 25 or later/);
+    assert.match(setup, /start_interval/);
+    assert.match(setup, new RegExp(`older engine[^.]*one interval after start[^.]*after about ${interval} seconds`));
+  });
+
+  test('Purge Everything is also at the cutover, as a separate step', () => {
+    assert.ok(section('The cutover').includes('Purge Everything'));
+  });
+});

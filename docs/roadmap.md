@@ -340,9 +340,15 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
    - A cutover changes only where the `todo.polimorph.dev` route points.
    - The old host stays ready until the new one is verified, so a rollback is switching the route back.
    - There is never a redirect to another hostname (§1.6).
-   - Falling back to Oracle means classic 1.0 (`8a5ced6`). It keeps every 1.1 field (tested in v1.1.6 against that
-     commit) but brings B19, B22, B23 and B24 back, so close the site's other tabs first. The Oracle host keeps the cache
-     headers from the drain (§8, before CP-1) for as long as it can serve the site.
+   - Falling back to Oracle means classic 1.0 (`8a5ced6`). It keeps every field of 1.1-written data (tested in v1.1.6
+     against that commit) but brings back B8 (a deleted task's files are deleted at once, ignoring `mp.pendingDeletes`
+     and `mp.protectedFiles`), B19, B20, B22, B23 and B24, and three shapes it mishandles: its first load writes `[]`
+     over an `hw.tasks` that 1.1 found unreadable (export the raw data from 1.1 first), a `null` attachment stops it
+     from starting, and an item whose `iconId` still carries an old `iconDataURL` gets the old icon back. With no CSP on
+     that host, B6 and B21 return too. So close the site's other tabs first, and purge Cloudflare's cache before any tab
+     is reloaded. The Oracle host keeps the cache headers from the drain (§8, before CP-1) for as long as it can serve
+     the site. Coming back, the first 1.1 load shows the seal-broken notice and deletes no file for 24 hours; that is
+     expected.
 
 ## 3. Target architecture (v2)
 
@@ -1175,13 +1181,16 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
   and size workers accordingly." **Workers are sized per machine.** A new chat on a new machine first tests the available
   resources (`npm run doctor` (from v1.1.6), or until it exists: logical CPUs, free and total RAM, free disk), sets
   `MP_WORKERS`, runs one full `npm test`, and records the profile and the counts in `docs/progress/state.md`.
-  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 1.5))`, at least 1. "Free RAM" means available
-    memory: in Linux the `available` column of `free -m` divided by 1024 (not the `free` column, which leaves out the page
-    cache), in Windows `FreePhysicalMemory`.
+  - Starting point: `min(floor(cpus / 2), floor((free RAM in GB - 2) / 2.5))`, at least 1. The 2.5 GB is v1.1.3's suite
+    on Windows: at 8 workers a full run took free RAM from 19.5 GB to under 0.1 GB at its peaks, about 2.4 GB per worker
+    (`docs/agents/new-machine.md`). "Free RAM" means available memory, in GiB: in Linux the `available` column of
+    `free -m` divided by 1024 (not the `free` column, which leaves out the page cache; Node's `os.freemem()` is the same
+    figure in bytes, divided by 1024 ** 3), in Windows `FreePhysicalMemory`. `npm run doctor` prints the result and
+    suggests `MP_WORKERS` as the smaller of it and 8.
   - Above 8 is unproven: raise it only after two clean full runs with at least 2 GB free at the lowest point and no
     load-class failure (`ERR_BLOB_OUT_OF_MEMORY`, a trace-file `UNKNOWN` error, 60 s timeouts).
   - Never copy another machine's number: this repo was developed on 16 CPUs and 31.5 GB at 8 workers, about 1.2 GB per
-    worker, which took free RAM from 10.6 GB to under 1 GB.
+    worker (v1.1.2's figure; v1.1.3's was about 2.4 GB), which took free RAM from 10.6 GB to under 1 GB.
   - Never pass `--workers`. Set the variable per command (`MP_WORKERS=4 npm test`; PowerShell: `$env:MP_WORKERS=4; npm test`).
   - Concurrent suites share the budget: the parent runs at most 2 full e2e suites at once across worktrees, the sum of
     their `MP_WORKERS` stays within it, and one worktree never runs two full suites at once. Raising the cap of 2 on a bigger
@@ -1733,12 +1742,13 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       `/deploy/.env%3F` are 404; the MIME type comes from the path without the query;
     - the optional-module hook, `/api/health`'s `reminders` field and graceful shutdown;
     - production mode refuses the dev-only features.
-- [ ] **v1.1.6 — Deploy files and release 1.1** ★ 🚩 CP-1 · tag `v1.1`
+- [x] **v1.1.6 — Deploy files and release 1.1** ★ 🚩 CP-1 · tag `v1.1`
   - **`deploy/Dockerfile`:**
     - on the official Node 24 image (slim), running as an unprivileged user;
     - it copies only `server/` and the allowlisted site paths, never `COPY . .`;
-    - `CMD ["node", "server/mp-server.mjs"]` in exec form (no npm, no shell), as Folio does, so SIGTERM reaches node
-      and the shutdown flush runs;
+    - `CMD ["node", "server/mp-server.mjs"]` in exec form (no npm, no shell) with `ENTRYPOINT []`, so the base image's
+      entrypoint script is cleared, Docker's init (`init: true`) is the only process between the container and node, and
+      SIGTERM reaches node and the shutdown flush runs;
     - a `.dockerignore` at the repo root denies everything and lists the same paths;
     - a unit test checks that the Dockerfile, `.dockerignore` and the allowlist agree, and that `CMD` is in exec form.
   - **`deploy/docker-compose.mp.yml`:**
@@ -1753,8 +1763,13 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - setup and updating, including creating the data folder with Folio's step
       (`sudo mkdir -p …/mp/data && sudo chown 1000:1000 …`), since the compose file mounts it from the start;
     - **the pre-check on the homelab host**, run from the repo checkout (`tools/` isn't in the image):
-      - `docker run --rm --network host -v "$PWD":/repo:ro node:24-slim node /repo/tools/check-host.mjs --origin http://172.18.0.1:8385 --repo /repo`;
-      - `docker compose run --rm -v ./tools/check-container.mjs:/t/check-container.mjs:ro mp node /t/check-container.mjs`;
+      - `docker run --rm --network host -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://172.18.0.1:8385 --repo /repo`
+        (the Dockerfile's base image);
+      - `docker compose -f deploy/docker-compose.mp.yml run --rm -v "$PWD/tools/check-container.mjs:/t/check-container.mjs:ro" mp node /t/check-container.mjs`
+        (an absolute host path: with `-f deploy/...` the project folder is `deploy/`, where a relative `./tools/...` may
+        resolve to a folder that doesn't exist, which Docker would create empty);
+      - `docker compose -f deploy/docker-compose.mp.yml exec -T mp cat /proc/1/cmdline | tr '\0' ' '`, which must print
+        `/sbin/docker-init -- node server/mp-server.mjs`: the PID 1 check of the running container;
     - **the Cloudflare check before the cutover:** add a temporary, unlisted hostname on the same tunnel, covered by
       the same Configuration Rule (e.g. `mp-check.polimorph.dev`), run `check-host --public` against it, then delete the
       hostname. It is never shared: it is a different origin, with empty storage;
@@ -1777,9 +1792,14 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
           sends its own `Cache-Control` on every response. Not before: the old host's files would then fall back to
           heuristic caching.
         - `check-host --public` verifies the delivered `Cache-Control` either way;
-    - **rollback** (§2.9), including the note that falling back to Oracle (classic 1.0) brings B19, B22, B23 and B24 back;
-    - **redeploying:** `docker compose up -d` stops the old container with SIGTERM, and its log should show the server's
-      shutdown line. Without it, the shutdown flush didn't run.
+    - **rollback** (§2.9), including the note that falling back to Oracle (classic 1.0) brings B8, B19, B20, B22, B23
+      and B24 back with the three shapes §2.9 names (the unreadable list overwritten with `[]` among them), and, with no
+      CSP, B6 and B21; that the cache purge is required on a rollback, before any tab is reloaded (1.0 loads `js/` and
+      `css/` by the same unversioned URLs the homelab served through the edge); and that the first 1.1 load after coming
+      back shows the seal-broken notice and holds file deletions for 24 hours;
+    - **redeploying:** `docker compose -f deploy/docker-compose.mp.yml stop mp`, then `... logs --tail=5 mp`, which must
+      show `mp-server: stopped` (`(deadline)` means the flush didn't finish; without the line, it didn't run), then
+      `... up -d --build`. `up -d` alone removes the old container with its log, so the line could no longer be read.
   - **`tools/check-host.mjs`** has two modes:
     - **`--origin <url>`**, for the server itself:
       - Content-Types and Cache-Control;
@@ -1802,11 +1822,15 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - that the data folder is writable and a new file there gets mode 0600;
     - that the server's path resolver (imported from `/app/server/lib/paths.mjs`) refuses a symlink in a temporary root
       under `/tmp`, since the site root is read-only;
-    - that PID 1 is node running `mp-server.mjs` (`/proc/1/cmdline`), so signals reach the server.
+    - that PID 1 is Docker's init (the compose file's `init: true`, the owner's convention) whose command is
+      `node server/mp-server.mjs` (`/proc/1/cmdline`), so signals reach the server through it. Run through
+      `docker compose run`, the check itself is PID 1's command, so the README checks the running container's PID 1 with
+      `exec` (below);
   - A unit test checks that every path the README's commands use exists in the repo.
   - **E2E:** classic 1.0 (`/__dev/ref/live1.0/`, fully booted, §6) over 1.1-written fixtures keeps every field and
-    record while it edits a task, saves a theme, saves the particle count, saves on `visibilitychange` and runs its
-    periodic save. This is what an Oracle fallback would serve (§2.9).
+    record while it edits a task, adds and deletes a theme (through its theme import and a tile's ✕: its editor's Save
+    writes nothing, B1), saves the particle count, saves on `visibilitychange` and runs its periodic save (the
+    20-minute render, which saves). This is what an Oracle fallback would serve (§2.9).
   - **Release:**
     - `VERSION` 1.1;
     - `version-readmes/1.1.md`, which asks users to reload or close every open tab of the site and introduces the
@@ -1843,9 +1867,13 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       - `locale: 'en-US'` in the Playwright `use` block (no `timezoneId`: date tests compute in the browser's local time);
       - `server/lib/gitref.mjs` logs one stderr line when git fails for a reason other than a missing ref (dubious ownership,
         no git on `PATH`), so `/__dev/ref/` never 404s silently;
-      - the v1.1.6 and v1.3.1 briefs note that byte-for-byte tools hash text normalized to LF, or read it through git;
-      - `tools/look.mjs` gains a 320 px viewport (`--viewports`, default 1440, 1024 and 390), which this version's own look
-        check needs ("at 390 and 320 px" below).
+      - byte-for-byte tools: `check-host` (v1.1.6) compares the raw bytes served with the raw bytes on disk, never
+        normalized, so a CRLF deploy is a finding, which its "line endings only" diagnosis names; v1.3.1's stamp hashes
+        text normalized to LF for `build` and raw bytes for the precache (§2.7), and its brief takes this note from here;
+      - `tools/look.mjs` gains a 320 px viewport (`--viewports`, default 1440, 1024 and 390; only names the tool knows,
+        order kept, a duplicate or an empty list is a usage error; `--scenario notices` takes the flag's widths but
+        1024). v1.1.4's Finalize adds it, since v1.1.4's own look check needs 320 px first; v1.1.6 checks the shape once
+        its stack has v1.1.4 and adds the `parseArgs` tests.
     - **README's Development section** is rewritten: `npm run serve` (and `PORT=8081 npm run serve` when 8080 is busy), the
       test commands, and a link to `docs/agents/new-machine.md`. It replaces the line that says `py -m http.server`.
     - **A review dimension, "fresh clone"** (a reviewer runs the drill of §8's CP-1 preamble on the branch: a `--no-local`

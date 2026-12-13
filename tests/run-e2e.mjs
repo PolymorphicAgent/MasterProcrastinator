@@ -2,7 +2,7 @@
 // always one worker: the sw project's tombstone tests, and the firefox and webkit cases of the same files).
 // Workers of the normal pass: MP_WORKERS (a positive integer; `MP_WORKERS=4 npm test`, or `$env:MP_WORKERS=4; npm test` in
 // PowerShell), else half the logical CPUs, at least 1 (tests/helpers/workers.js). Each pass prints its count first.
-// A new machine sizes MP_WORKERS first (docs/agents/new-machine.md, added by chore/handover). cmd.exe: `set "MP_WORKERS=4" && npm test` (quotes, no trailing space).
+// A new machine sizes MP_WORKERS first (docs/agents/new-machine.md, section 4; `npm run doctor` suggests the number). cmd.exe: `set "MP_WORKERS=4" && npm test` (quotes, no trailing space).
 // `--workers` and `-j` are refused in the extra arguments
 // (exit 2), because they would reach the timing pass too: MP_WORKERS is the one way.
 // Extra arguments go to both passes;

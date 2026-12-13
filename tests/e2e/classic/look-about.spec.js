@@ -15,7 +15,9 @@ import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
+import { classicVersion } from '../../helpers/classic-version.js';
 import { classicPath } from '../../helpers/paths.js';
+import { notesPath } from './version-notes-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { waitForLoaded } from './ready.js';
 
@@ -27,7 +29,8 @@ guard({
   ],
 });
 
-const CURRENT_VERSION = { major: 1, minor: 0, ver: 1 };
+// Changes on purpose in v1.1.6: the literal 1.0 follows VERSION (classicVersion()), so a release needs no edit here.
+const CURRENT_VERSION = classicVersion();
 const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: CURRENT_VERSION };
 
 // The file the dialog renders is classic's own ABOUT.md, so its heading comes from disk rather than from a copy here.
@@ -62,7 +65,7 @@ test('first visit (noFirstVisit absent) opens the About dialog, renders ABOUT.md
   const local = await readLocal(page);
   expect(local.noFirstVisit).toBe('true');
   expect(JSON.parse(local.lastLoadedVersion)).toEqual(CURRENT_VERSION);
-  expect(local.lastLoadedVersion).toBe('{"major":1,"minor":0,"ver":1}');
+  expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION));
 });
 
 test('the visit is recorded as soon as About is requested, before ABOUT.md has loaded', async ({ page }) => {
@@ -108,7 +111,7 @@ test('a returning user on the current version gets no dialog and no fetch of ABO
   expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
   expect(requests.filter((p) => p === '/ABOUT.md' || p.startsWith('/version-readmes/'))).toEqual([]);
   const local = await readLocal(page);
-  expect(local.lastLoadedVersion).toBe('{"major":1,"minor":0,"ver":1}'); // untouched
+  expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION)); // untouched
 });
 
 test('Settings -> About opens the About dialog with the same content', async ({ page }) => {
@@ -124,7 +127,8 @@ test('Settings -> About opens the About dialog with the same content', async ({ 
   await expect(page.locator('#settingsModal')).toBeVisible();
 });
 
-// Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/1.0.md` and the title is that path.
+// Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/<major>.<minor>.md` and the title is that path.
+// Changes on purpose in v1.1.6: that file name is the one of VERSION (1.1.md after the bump); notesPath() reads it, so no later bump touches the two pins.
 // Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
 test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
   await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
@@ -200,7 +204,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await page.evaluate(() => showVersionReadme());
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
-  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: Version README not found at version-readmes/1.0.md');
+  await expect(page.locator('#readmeContent')).toHaveText(`Error loading Version README: Version README not found at ${notesPath()}`);
   expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
   await page.locator('#closeReadmeBtn').click();
@@ -209,7 +213,7 @@ test('when the version notes cannot be loaded the error is the same red text, an
   await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
   // a later successful open shows the title as it is, no longer red
   await page.evaluate(() => showVersionReadme());
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('version-readmes/1.0.md');
+  await expect(page.locator('#readmeDialogTitle')).toHaveText(notesPath());
   await expect(page.locator('#readmeContent h1')).toHaveText('notes');
   expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
   await page.locator('#closeReadmeBtn').click();

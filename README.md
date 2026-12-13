@@ -17,25 +17,45 @@ It's plain HTML, CSS and JavaScript, with no framework and no build step. The ba
 
 The in-app About page (shown on a first visit and from Settings) is [`ABOUT.md`](ABOUT.md).
 
-## Running it locally
+## Development
 
-Clone the repository and serve its root with any static server. Opening `index.html` straight from disk won't work, because the About and version notes are fetched over HTTP.
+Needs Node 24 (`.nvmrc`; `package.json`'s `engines` says `>=24`). The app itself has no build step and no runtime dependencies. The one dev dependency, Playwright, is only for the tests.
 
 ```sh
-py -m http.server 8080      # or: python3 -m http.server 8080
+npm ci
+npm run serve
 ```
 
-Then open <http://localhost:8080>. In VS Code, the Live Server extension works too.
+Then open <http://localhost:8080>. A server is needed because the About and version notes are fetched over HTTP, so opening `index.html` straight from disk won't work. `npm run serve` starts `server/mp-server.mjs` in dev mode (loopback only). To use another port:
+
+```sh
+PORT=8081 npm run serve              # bash, zsh
+$env:PORT=8081; npm run serve        # PowerShell
+```
+
+Tests, from the repository root:
+
+```sh
+npm run test:unit                    # no browser or server
+npm run test:server                  # real server processes on free ports
+MP_WORKERS=4 npm test                # unit, server and e2e; PowerShell: $env:MP_WORKERS=4; npm test
+```
+
+`MP_WORKERS` is the number of Playwright workers; never pass `--workers`. `npm run doctor` checks the machine (Node, git, the Playwright browsers, free RAM and the path length) and suggests a worker count. [`docs/agents/new-machine.md`](docs/agents/new-machine.md) is the setup for a fresh clone, step by step, and [`deploy/README.md`](deploy/README.md) is how the production image is built and checked.
 
 ## Project layout
 
 | Path | What it is |
 |---|---|
 | `index.html` | All markup: header, lists, dialogs, task card template |
-| `js/` | `globals` → `utils` → `slider` → `particles` → `themeSystem` → `shadowPicker` → `triggers` → `app`, loaded in that order as plain scripts |
+| `js/` | `globals` → `store` → `untrusted` → `utils` → `slider` → `particles` → `themeSystem` → `shadowPicker` → `triggers` → `app`, loaded in that order as plain scripts. `store.js` is the storage layer (the one writer of the task list); `untrusted.js` renders descriptions and tells files apart by their bytes |
 | `css/` | One stylesheet per concern |
 | `vendor/` | The bundled libraries and fonts, with a manifest of their sources and checksums |
 | `version-readmes/` | "What's new" notes shown once after an update |
+| `server/` | `mp-server.mjs`, the dependency-free static server for development and production, and its libraries |
+| `tests/` | Unit, server and Playwright tests, their helpers and fixtures |
+| `tools/` | Dev tools: `doctor`, `check-host`, `check-container` and `look` (the look check of a UI change) |
+| `deploy/` | The Dockerfile, the compose file and the deploy guide for the production image |
 | `proposals/` | Design mockups for 2.0 (not part of the app) |
 | `docs/` | Planning: decisions, and the roadmap once the UI is approved |
 

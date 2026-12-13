@@ -1,0 +1,345 @@
+// tools/check-container.mjs: each judge with fakes, then a real run on Linux against a temporary copy of the image tree (never
+// the repository) and a temporary data folder (v1.1.6 brief item 7, "Tests > Tools"). The tool is Linux-only at run time, but its
+// judges are pure, so they run on every OS; only the real run is skipped elsewhere, with its reason.
+
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import {
+  CHECK_IDS, checkResolver, judgeCaps, judgePid1, judgeUser, main, mountIsReadOnly, parseArgs, probeData, probeReadOnly,
+} from '../../tools/check-container.mjs';
+import { REPO_ROOT, copyServer } from '../helpers/mpserver.js';
+
+const errno = (code) => Object.assign(new Error(`${code}: planted`), { code });
+const ZERO = '0000000000000000';
+const STATUS = (over = {}) =>
+  Object.entries({ CapInh: ZERO, CapPrm: ZERO, CapEff: ZERO, CapBnd: ZERO, CapAmb: ZERO, NoNewPrivs: '1', ...over })
+    .filter(([, v]) => v !== null)
+    .map(([k, v]) => `${k}:\t${v}`)
+    .join('\n');
+
+/** A fake node:fs for the probes: records what was called, and throws what the test says. */
+function fakeFs({ open = () => 7, mode = 0o600, unlinkThrows = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    openSync: (file, flag, m) => (calls.push(['open', path.basename(file), flag, m]), open(file)),
+    writeSync: () => calls.push(['write']),
+    fstatSync: () => ({ mode: 0o100000 | mode }),
+    closeSync: () => calls.push(['close']),
+    unlinkSync: (file) => {
+      calls.push(['unlink', path.basename(file)]);
+      if (unlinkThrows) throw errno('ENOENT');
+    },
+    realpathSync: (p) => p,
+  };
+}
+
+describe('parseArgs', () => {
+  test('defaults, flags in both forms, DATA_DIR, and a usage error', () => {
+    assert.deepEqual(parseArgs([], { env: {} }), { app: '/app', data: '/data', json: false, help: false });
+    assert.equal(parseArgs([], { env: { DATA_DIR: '/srv/x' } }).data, '/srv/x');
+    const o = parseArgs(['--app', '/a', '--data=/d', '--json'], { env: { DATA_DIR: '/srv/x' } });
+    assert.deepEqual([o.app, o.data, o.json], ['/a', '/d', true]);
+    assert.throws(() => parseArgs(['--bogus'], { env: {} }), /unknown argument/);
+    assert.throws(() => parseArgs(['--app'], { env: {} }), /needs a value/);
+  });
+});
+
+describe('user', () => {
+  test('uid 0 fails, gid 0 fails, a group 0 fails (groups [1000, 0]); 1000:1000 passes and prints uid and gid', () => {
+    assert.equal(judgeUser({ uid: 0, gid: 1000, groups: [1000] }).ok, false);
+    assert.equal(judgeUser({ uid: 1000, gid: 0, groups: [1000] }).ok, false);
+    const g = judgeUser({ uid: 1000, gid: 1000, groups: [1000, 0] });
+    assert.equal(g.ok, false);
+    assert.match(g.detail, /a supplementary group is 0/);
+    const ok = judgeUser({ uid: 1000, gid: 1000, groups: [1000] });
+    assert.equal(ok.ok, true);
+    assert.match(ok.detail, /uid 1000, gid 1000/);
+    assert.equal(judgeUser({ uid: 1000, gid: 1000, groups: [] }).ok, true);
+  });
+});
+
+describe('data', () => {
+  test('a new file is written with 0600, stat-ed and removed; the probe name is .mp-check-<pid>-<8 hex> opened with wx and 0600', () => {
+    const f = fakeFs();
+    const r = probeData({ dataDir: '/data', fsx: f, pid: 42, hex: 'a1b2c3d4' });
+    assert.equal(r.ok, true);
+    assert.deepEqual(f.calls[0], ['open', '.mp-check-42-a1b2c3d4', 'wx', 0o600]);
+    assert.deepEqual(f.calls.map((c) => c[0]), ['open', 'write', 'close', 'unlink']);
+  });
+  test('mode 0644 fails ("doesn\'t keep Unix modes") and the file is still removed', () => {
+    const f = fakeFs({ mode: 0o644 });
+    const r = probeData({ dataDir: '/data', fsx: f, pid: 1, hex: 'aaaaaaaa' });
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /mode 644, expected 600.*doesn't keep Unix modes/);
+    assert.ok(f.calls.some((c) => c[0] === 'unlink'));
+  });
+  test('EACCES gives the chown hint, EROFS says the volume isn\'t mounted writable, ENOENT and others are named; nothing is removed', () => {
+    const run = (code) => {
+      const f = fakeFs({ open: () => { throw errno(code); } });
+      return [probeData({ dataDir: '/data', fsx: f, pid: 1, hex: 'aaaaaaaa' }), f];
+    };
+    const [eacces, f1] = run('EACCES');
+    assert.equal(eacces.ok, false);
+    assert.match(eacces.detail, /sudo chown 1000:1000/);
+    assert.ok(!f1.calls.some((c) => c[0] === 'unlink'), 'no file was created, so none is removed');
+    assert.match(run('EROFS')[0].detail, /isn't mounted writable|read-only file system/);
+    assert.match(run('ENOENT')[0].detail, /does not exist/);
+    assert.match(run('EIO')[0].detail, /\(EIO\)/);
+  });
+  test('a planted EEXIST names the leftover probe and leaves the leftover alone (it is not ours)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-data-'));
+    try {
+      const left = path.join(dir, '.mp-check-123-deadbeef');
+      fs.writeFileSync(left, 'from a killed run');
+      const r = probeData({ dataDir: dir, pid: 123, hex: 'deadbeef' });
+      assert.equal(r.ok, false);
+      assert.match(r.detail, /leftover probe file \.mp-check-123-deadbeef/);
+      assert.equal(fs.readFileSync(left, 'utf8'), 'from a killed run');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  test('on a real folder: it passes where the file system keeps modes, and leaves nothing behind', { skip: process.platform === 'win32' && 'POSIX file modes' }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-data-'));
+    try {
+      const r = probeData({ dataDir: dir, pid: process.pid, hex: 'cafef00d' });
+      assert.equal(r.ok, true, r.detail);
+      assert.deepEqual(fs.readdirSync(dir), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('pid1', () => {
+  const j = (...parts) => judgePid1(`${parts.join('\0')}\0`, '/t/check-container.mjs');
+  test('node running mp-server.mjs passes (with a note: no init); Docker\'s init running it passes', () => {
+    const direct = j('node', 'server/mp-server.mjs');
+    assert.equal(direct.ok, true);
+    assert.match(direct.detail, /init: true/);
+    const viaInit = j('/sbin/docker-init', '--', 'node', 'server/mp-server.mjs');
+    assert.equal(viaInit.ok, true);
+    assert.match(viaInit.detail, /docker-init running node mp-server\.mjs/);
+    assert.equal(j('/usr/local/bin/node', '/app/server/mp-server.mjs').ok, true);
+    assert.equal(j('tini', '--', 'node', 'server/mp-server.mjs').ok, true);
+  });
+  test('sh -c, npm start, an init running a shell, a bare init and anything else fail', () => {
+    assert.equal(j('sh', '-c', 'node server/mp-server.mjs').ok, false);
+    assert.equal(j('npm', 'start').ok, false);
+    assert.equal(j('/sbin/docker-init', '--', 'sh', '-c', 'node server/mp-server.mjs').ok, false);
+    assert.equal(j('/sbin/docker-init', '--').ok, false);
+    assert.equal(j('node', 'other.mjs').ok, false);
+    assert.equal(j('node').ok, false);
+    assert.equal(j('/bin/bash').ok, false);
+    assert.equal(judgePid1('', '/x').ok, false);
+    assert.equal(judgePid1(null, '/x').ok, false);
+  });
+  test('--dev fails: a production container never runs it', () => {
+    assert.equal(j('node', 'server/mp-server.mjs', '--dev').ok, false);
+    assert.equal(j('/sbin/docker-init', '--', 'node', '--dev', 'server/mp-server.mjs').ok, false);
+  });
+  test('this tool\'s own path passes with its note, directly or under the init', () => {
+    const own = j('/sbin/docker-init', '--', 'node', '/t/check-container.mjs');
+    assert.equal(own.ok, true);
+    assert.match(own.detail, /README's exec command/);
+    assert.equal(own.note, true);
+    assert.equal(j('node', '/t/check-container.mjs').ok, true);
+    assert.equal(j('node', '/t/other.mjs').ok, false, 'another script of the same folder is not this tool');
+  });
+});
+
+describe('caps', () => {
+  test('all five fields zero with NoNewPrivs 1 passes', () => {
+    assert.equal(judgeCaps(STATUS()).ok, true);
+  });
+  test('CapEff 0 with the default bounding set 00000000a80425fb fails, naming CapBnd and its value', () => {
+    const r = judgeCaps(STATUS({ CapBnd: '00000000a80425fb' }));
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /CapBnd=00000000a80425fb/);
+    assert.ok(!/CapEff=/.test(r.detail), 'CapEff is 0, so it is not named');
+  });
+  test('each non-zero field is named, NoNewPrivs 0 fails, and a status with no CapBnd line fails', () => {
+    for (const f of ['CapInh', 'CapPrm', 'CapEff', 'CapAmb']) {
+      assert.match(judgeCaps(STATUS({ [f]: '0000000000000001' })).detail, new RegExp(`${f}=0000000000000001`), f);
+    }
+    assert.match(judgeCaps(STATUS({ NoNewPrivs: '0' })).detail, /NoNewPrivs=0/);
+    const noBnd = judgeCaps(STATUS({ CapBnd: null }));
+    assert.equal(noBnd.ok, false);
+    assert.match(noBnd.detail, /CapBnd missing/);
+    assert.equal(judgeCaps(STATUS({ NoNewPrivs: null })).ok, false);
+    assert.equal(judgeCaps('').ok, false);
+    assert.equal(judgeCaps(null).ok, false);
+  });
+});
+
+describe('read-only', () => {
+  const probe = (fsx, extra = {}) => probeReadOnly({ app: '/app', fsx, pid: 9, hex: 'bbbbbbbb', ...extra });
+  test('EROFS passes', () => {
+    assert.equal(probe(fakeFs({ open: () => { throw errno('EROFS'); } })).ok, true);
+  });
+  test('EACCES fails with the "is read_only: true missing?" message', () => {
+    const r = probe(fakeFs({ open: () => { throw errno('EACCES'); } }));
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /read_only: true missing/);
+    assert.match(r.detail, /root-owned/);
+  });
+  test('a mountinfo that shows the mount as ro passes whatever error came, and one that shows rw does not', () => {
+    const info = (opts) => `36 1 0:21 / /app ${opts} master:1 - overlay overlay rw\n20 1 0:5 / / rw - ext4 /dev/sda rw`;
+    const eacces = () => { throw errno('EACCES'); };
+    assert.equal(probe(fakeFs({ open: eacces }), { readMountInfo: () => info('ro,nosuid') }).ok, true);
+    assert.equal(probe(fakeFs({ open: eacces }), { readMountInfo: () => info('rw,nosuid') }).ok, false);
+    assert.equal(mountIsReadOnly(info('ro'), '/app/server'), true);
+    assert.equal(mountIsReadOnly(info('ro'), '/application'), false, 'a path that only starts with the mount point\'s letters is not inside it');
+    assert.equal(mountIsReadOnly('20 1 0:5 / /with\\040space ro - ext4 x rw', '/with space/x'), true);
+    assert.equal(mountIsReadOnly(null, '/app'), null);
+    assert.equal(mountIsReadOnly('garbage', '/app'), null);
+  });
+  test('a create that succeeds fails the check and the probe is removed', () => {
+    const f = fakeFs();
+    const r = probe(f);
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /writable/);
+    assert.deepEqual(f.calls.filter((c) => c[0] === 'unlink').map((c) => c[1]), ['.mp-ro-probe-9-bbbbbbbb']);
+  });
+  test('on a real writable folder: it fails and leaves no .mp-ro-probe file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-ro-'));
+    try {
+      const r = probeReadOnly({ app: dir, pid: process.pid, hex: '0badf00d' });
+      assert.equal(r.ok, false);
+      assert.deepEqual(fs.readdirSync(dir), []);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('main: --help before the platform check', () => {
+  test('--help exits 0 with "usage:" on win32, darwin and linux', async () => {
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      const lines = [];
+      assert.equal(await main(['--help'], { platform, out: (l) => lines.push(l) }), 0, platform);
+      assert.match(lines[0], /^usage: /);
+    }
+  });
+  test('any other run off Linux says "run this inside the container" and exits 2', async () => {
+    for (const argv of [[], ['--json'], ['--app', '/x']]) {
+      const lines = [];
+      assert.equal(await main(argv, { platform: 'win32', err: (l) => lines.push(l), out: (l) => lines.push(l) }), 2);
+      assert.match(lines.join('\n'), /run this inside the container/);
+    }
+  });
+  test('a usage error on Linux exits 2', async () => {
+    assert.equal(await main(['--bogus'], { platform: 'linux', err: () => {} }), 2);
+  });
+});
+
+describe('a real run on Linux, on a temporary copy of the image tree and a temporary data folder', { skip: process.platform !== 'linux' && 'Linux only (users, /proc)' }, () => {
+  let base;
+  let app;
+  let data;
+  before(() => {
+    base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cc-real-')));
+    app = path.join(base, 'app');
+    data = path.join(base, 'data');
+    copyServer(app);
+    fs.mkdirSync(data);
+  });
+  after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const gitStatus = () => {
+    try {
+      return execFileSync('git', ['-C', REPO_ROOT, 'status', '--porcelain'], { encoding: 'utf8' });
+    } catch {
+      return null; // not a git checkout: nothing to compare
+    }
+  };
+  const runTool = (args, env = {}) =>
+    new Promise((resolve) => {
+      execFile(process.execPath, [path.join(REPO_ROOT, 'tools', 'check-container.mjs'), ...args], { env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+        resolve({ code: err ? err.code : 0, stdout, stderr });
+      });
+    });
+  const resultsOf = (stdout) => Object.fromEntries(JSON.parse(stdout).map((r) => [r.id, r]));
+
+  test('user, data and resolver are ok; read-only fails (the copy is writable); pid1 and caps are reported; nothing is left behind', async () => {
+    const before = gitStatus();
+    const { code, stdout, stderr } = await runTool(['--app', app, '--data', data, '--json']);
+    const r = resultsOf(stdout);
+    assert.deepEqual(Object.keys(r), [...CHECK_IDS]);
+    assert.equal(stderr, '');
+    if (process.getuid() === 0) assert.equal(r.user.ok, false, 'root fails the user check (the test skips asserting it ok: the runner is root)');
+    else assert.equal(r.user.ok, true, r.user.detail);
+    assert.equal(r.data.ok, true, r.data.detail);
+    assert.equal(r.resolver.ok, true, r.resolver.detail);
+    assert.equal(r['read-only'].ok, false);
+    assert.match(r['read-only'].detail, /writable/);
+    for (const id of ['pid1', 'caps']) assert.equal(typeof r[id].ok, 'boolean', `${id} is reported (its value depends on the host)`);
+    assert.equal(code, 1);
+    assert.deepEqual(fs.readdirSync(data), [], 'no probe file left in the data folder');
+    assert.deepEqual(fs.readdirSync(app).filter((n) => n.startsWith('.mp-ro-probe-')), [], 'no read-only probe left in the app folder');
+    assert.equal(gitStatus(), before, 'git status is unchanged');
+  });
+
+  test('the text form: one line per check and a summary; DATA_DIR is the default data folder', async () => {
+    const { stdout } = await runTool(['--app', app], { DATA_DIR: data });
+    const lines = stdout.trim().split('\n');
+    assert.equal(lines.length, CHECK_IDS.length + 1);
+    CHECK_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^(ok|FAIL|warn) ${id} `)));
+    assert.match(lines.at(-1), /^check-container: 6 checks, \d failed, \d notes$/);
+    assert.match(lines[1], /^ok data /);
+  });
+
+  test('the resolver\'s positive control is asserted: a plain file resolves while every link is refused', async () => {
+    const paths = await import(new URL(`file://${path.join(app, 'server', 'lib', 'paths.mjs')}`).href);
+    const seen = [];
+    const importModule = async () => ({
+      ...paths,
+      resolveFile: async (root, segments, opts) => {
+        const r = await paths.resolveFile(root, segments, opts);
+        seen.push([segments.join('/'), r.ok]);
+        return r;
+      },
+    });
+    const r = await checkResolver({ app, tmpdir: os.tmpdir(), importModule });
+    assert.equal(r.ok, true, r.detail);
+    assert.deepEqual(seen.filter(([, ok]) => ok).map(([s]) => s), ['index.html', 'js/app.js'], 'only the plain files resolve');
+    assert.deepEqual(seen.filter(([, ok]) => !ok).map(([s]) => s), ['dirlink/secret.txt', 'dirlink', 'filelink.txt', 'sw.js']);
+  });
+
+  test('a resolver that follows links fails the check: the real one swapped for a function that serves anything that exists', async () => {
+    const importModule = async () => ({
+      realpathOrNull: async (p) => fs.realpathSync(p),
+      resolveFile: async (root, segments) => {
+        const file = path.join(root, ...segments);
+        return fs.existsSync(file) ? { ok: true, file } : { ok: false };
+      },
+    });
+    const r = await checkResolver({ app, tmpdir: os.tmpdir(), importModule });
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /follows/);
+  });
+
+  test('a second resolver run with tmpdir a symlink to a temporary folder passes (the root goes through realpathOrNull)', async () => {
+    const real = path.join(base, 'real-tmp');
+    const link = path.join(base, 'link-tmp');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link);
+    const r = await checkResolver({ app, tmpdir: link });
+    assert.equal(r.ok, true, r.detail);
+    assert.deepEqual(fs.readdirSync(real), [], 'the temporary root is removed');
+  });
+
+  test('--app that is not an image tree: the resolver check names the module and nothing else is lost', async () => {
+    const { stdout } = await runTool(['--app', path.join(base, 'nothing'), '--data', data, '--json']);
+    const r = resultsOf(stdout);
+    assert.equal(r.resolver.ok, false);
+    assert.match(r.resolver.detail, /cannot load server\/lib\/paths\.mjs/);
+    assert.ok(!r.resolver.detail.includes(base), 'no path in the detail');
+    assert.equal(r.data.ok, true);
+  });
+});
