@@ -191,3 +191,34 @@ test('a refused write puts the radios back to what is stored, and the message sh
   expect(await choice(page)).toEqual(STAY);
   expect(dialogs.map((d) => d.message)).toEqual([FULL, FULL]);
 });
+
+// LY-3 (v1.1.4 review): the Amount and Max boxes of one card have the same width (a number input's intrinsic width follows its max's digits),
+// and the question's legend is the fieldset's first line inside its border, not on it (a wrapped legend at 360 and 320 px straddled the border).
+for (const width of [1440, 390, 360, 320]) {
+  test(`at ${width} px the Amount and Max inputs are equally wide and the question sits inside the choice's border`, async ({ page, context }, testInfo) => {
+    test.skip({ desktop: width !== 1440, mobile: width === 1440, tablet: true }[testInfo.project.name] ?? true, `${width} px is measured in another project`);
+    await page.setViewportSize({ width, height: 844 });
+    await boot(page, context, { 'hw.particles': '1' });
+    await openSettings(page);
+    await expect(page.locator('#particleOpts')).toBeVisible();
+    const m = await page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const fs = box(document.querySelector('.choice-field'));
+      const legend = box(document.querySelector('.choice-field legend'));
+      const dialog = document.getElementById('settingsModal');
+      return {
+        amount: box(document.getElementById('particleCount')).width,
+        max: box(document.getElementById('particleMax')).width,
+        legendTopInside: legend.top - fs.top,
+        legendRightInside: fs.right - legend.right,
+        legendLeftInside: legend.left - fs.left,
+        dialogScroll: dialog.scrollWidth - dialog.clientWidth,
+      };
+    });
+    expect(Math.abs(m.amount - m.max), `Amount ${m.amount} and Max ${m.max}`).toBeLessThan(0.5);
+    expect(m.legendTopInside, 'the legend starts on the border').toBeGreaterThan(4);
+    expect(m.legendLeftInside).toBeGreaterThan(0);
+    expect(m.legendRightInside).toBeGreaterThanOrEqual(0);
+    expect(m.dialogScroll, 'Settings scrolls sideways').toBeLessThanOrEqual(0);
+  });
+}

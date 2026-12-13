@@ -89,9 +89,13 @@
   padding: 0.6rem;
 }
 
+/* v1.1.4: the particle amount and Max are two boxes of one card: the same width, whatever their max digits make of the intrinsic one */
+.form-grid #particleOpts input[type="number"] { box-sizing: border-box; width: 8rem; max-width: 100%; }
+
 /* v1.1.4 (A12): the version choice. A fieldset with its own layout (.form-grid label is a grid): theme variables only. */
 .form-grid .choice-field { margin: 0; min-width: 0; align-items: flex-start; }
-.form-grid .choice-field legend { padding: 0 0.4rem; color: var(--text); }
+/* the question is the card's first line, inside its border: a floated legend is no longer drawn on the border, where a wrapped line would straddle it */
+.form-grid .choice-field legend { float: left; width: 100%; padding: 0; color: var(--text); }
 .form-grid .choice-field label { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
 .form-grid .choice-field input[type="radio"] { accent-color: var(--primary); margin: 0; }
 .form-grid .choice-field .hint { margin: 0; font-size: 0.9rem; color: var(--muted); }
