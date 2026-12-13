@@ -34,3 +34,51 @@ test('B3: a long URL in a description does not widen the page', async ({ page })
   expect(long.scrollWidth).toBeLessThanOrEqual(base.scrollWidth);
   expect(long.cardRight).toBeLessThanOrEqual(base.cardRight);
 });
+
+// LY-1 (v1.1.4 review): the tests above only watch the page's and the card's right edges, which `min-width: 0` and the list panel's clip
+// satisfy by themselves (a long link is then cut off at the panel's edge). The rule of B3 is that a long word WRAPS: no title, description
+// or attachment name has text wider than its own box, and a link lies inside the card's text column. Measured at one width per
+// project, and at 360 and 320 px on the mobile project.
+const WIDTHS = { desktop: [1440], tablet: [1024], mobile: [390, 360, 320] };
+const LONG_NAME = `${'a'.repeat(80)}.txt`; // no break opportunity; the pill shows 35 characters of it (ensurePathLength), still wider than a 320 px card
+
+for (const width of [1440, 1024, 390, 360, 320]) {
+  test(`B3: at ${width} px long words wrap: no title, description or attachment name is wider than its box, and a link stays in the text column`, async ({ page }, testInfo) => {
+    test.skip(!(WIDTHS[testInfo.project.name] ?? []).includes(width), `${width} px is measured in another project`);
+    const longUrls = fixture('v1-classic-long-urls.json').local;
+    const b03 = fixture('v1-bug-b03-long-url.json').local;
+    const local = {
+      ...longUrls,
+      'hw.tasks': [
+        ...longUrls['hw.tasks'],
+        ...b03['hw.tasks'],
+        { id: 't_longname', title: 'Long attachment name', due: '', description: '', color: '#6d28d9', iconId: null, completed: false, createdAt: 1,
+          attachments: [{ id: 'f_longname', name: LONG_NAME, type: 'text/plain' }] },
+      ],
+    };
+    await page.setViewportSize({ width, height: 844 });
+    await seed(page, { local });
+    await gotoClassic(page);
+    await expect(page.locator('.todo-item')).toHaveCount(6);
+    await page.evaluate(() => document.fonts.ready);
+    const wide = await page.evaluate(() => {
+      const bad = [];
+      for (const el of document.querySelectorAll('.todo-item .title, .todo-item .desc, .todo-item .attachment-pill span')) {
+        if (el.scrollWidth > el.clientWidth + 1) bad.push(`${el.className || el.tagName} ${el.scrollWidth} > ${el.clientWidth}: ${el.textContent.slice(0, 30)}`);
+      }
+      const outside = [];
+      for (const item of document.querySelectorAll('.todo-item')) {
+        const column = item.querySelector('.content').getBoundingClientRect();
+        for (const el of item.querySelectorAll('.desc a, .attachment-pill')) {
+          const r = el.getBoundingClientRect();
+          if (r.right > column.right + 1 || r.left < column.left - 1) outside.push(`${el.className || el.tagName} ${Math.round(r.left)}..${Math.round(r.right)} outside ${Math.round(column.left)}..${Math.round(column.right)}`);
+        }
+      }
+      return { bad, outside, links: document.querySelectorAll('.todo-item .desc a').length, pills: document.querySelectorAll('.todo-item .attachment-pill').length };
+    });
+    expect(wide.links, 'the fixtures have links').toBeGreaterThan(0);
+    expect(wide.pills).toBe(1);
+    expect(wide.bad, 'text wider than its box (clipped)').toEqual([]);
+    expect(wide.outside, 'a link or a pill outside the card\'s text column').toEqual([]);
+  });
+}
