@@ -148,13 +148,13 @@ describe('the README\'s phrases', () => {
     }
   });
 
-  test('the tunnel network, the PID 1 text and the Cloudflare rules (2026-12-13)', () => {
+  test('the loopback port, the PID 1 text and the Cloudflare rules (2026-12-13)', () => {
     const flat = README.replace(/\s+/g, ' ');
-    assert.ok(!/172\.18\.|8385|docker-init|init: true/.test(flat.replace(/the compose file has no `init`: Docker's init failed/, '')), 'no old address, port or init');
-    assert.ok(flat.includes('--network tunnel') && flat.includes('--origin http://mp:8080'), 'the origin pre-check runs on the tunnel network');
-    assert.ok(!flat.includes('--network host'));
+    assert.ok(!/172\.18\.|docker-init|init: true/.test(flat.replace(/the compose file has no `init`: Docker's init failed/, '')), 'no old address, port or init');
+    assert.ok(flat.includes('--network host') && flat.includes('--origin http://127.0.0.1:8385'), 'the origin pre-check runs on the host network against the loopback port');
+    assert.ok(!flat.includes('--network tunnel') && !flat.includes('http://mp:8080') && !/0\.0\.0\.0:\d/.test(flat), 'no tunnel network, no container name, no port on every interface');
     assert.match(flat, /It must print `node server\/mp-server\.mjs`/);
-    assert.match(flat, /service of the tunnel's public hostname .* to `http:\/\/mp:8080`/);
+    assert.match(flat, /service of the tunnel's public hostname .* to `http:\/\/localhost:8385`/);
     assert.match(flat, /Single Redirect/);
     assert.match(flat, /15552000/);
     assert.ok(!flat.includes("Cloudflare's own HSTS setting stays off"));

@@ -17,11 +17,10 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
 - A Linux host with Docker Engine, the Compose plugin and git, and access to Docker Hub for the base image
   (`node:24.22.3-trixie-slim`, pulled at the first build). No Node, npm or Playwright is needed on the host: the checks
   below run in a Node container from the checkout.
-- The Cloudflare tunnel (cloudflared) already running on the host as a container on an existing external Docker network
-  named `tunnel` (`docker network ls` shows it; `docker network create tunnel` makes it if it doesn't exist yet). The
-  compose file publishes **no port**: the `mp` service joins `tunnel`, and cloudflared reaches it there at `http://mp:8080`.
-  The server has no write timeout (v1.1.5), so only the tunnel's clients should reach it, and nothing on the host's own
-  interfaces can.
+- The Cloudflare tunnel (cloudflared) already running on the host, as a container on the host network
+  (`network_mode: host`), so it cannot resolve container names. The compose file publishes the port on the host's
+  loopback only (`127.0.0.1:8385`), and cloudflared reaches it at `http://localhost:8385`. The server has no write
+  timeout (v1.1.5), so the port is never published on `0.0.0.0` or `::`: the LAN and the internet can't reach it.
 - A Cloudflare zone with `todo.polimorph.dev` on the tunnel. The zone also serves other sites, so every Cloudflare
   setting below is scoped to this hostname.
 - Root rights (sudo) for creating the data folder and giving it to 1000:1000, the container's user.
@@ -43,9 +42,8 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    ```
 
 3. **The tunnel's service URL.** The compose file needs no edit. In the Cloudflare Zero Trust dashboard, set the service of
-   the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://mp:8080` (`mp` is the
-   service and container name, `8080` the container's own port). The `tunnel` network must exist before `up`, or `up` fails
-   on the missing network.
+   the tunnel's public hostname (`todo.polimorph.dev`, and the temporary hostname below) to `http://localhost:8385` (the
+   port the compose file publishes on the host's loopback, for the container's `8080`).
 
 4. **The data folder.** It is outside the checkout, and the compose file's bind mount fails `up` if it doesn't exist
    (`create_host_path: false`), instead of Docker creating it empty and owned by root:
@@ -82,10 +80,10 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
 (`ok`, `FAIL` or `warn`, the check's id and a detail) and a summary, and exits 0 only if nothing failed.
 
 1. **The server, from the outside** (`check-host`, origin mode). It runs in the Dockerfile's base image with the checkout
-   mounted read-only, on the `tunnel` network, where it reaches the service by its name (there is no published port):
+   mounted read-only, on the host network, where it reaches the published loopback port:
 
    ```sh
-   docker run --rm --network tunnel -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://mp:8080 --repo /repo
+   docker run --rm --network host -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --origin http://127.0.0.1:8385 --repo /repo
    ```
 
    It compares every served file byte for byte with the checkout, and checks the Content-Types, the cache headers, the
@@ -120,7 +118,7 @@ Also check that `up` refuses to start without the data folder: with `MP_DATA_DIR
 Before the cutover, check what Cloudflare does to the site on a hostname nobody uses:
 
 1. Add a temporary, unlisted hostname on the same tunnel (for example `mp-check.polimorph.dev`; service
-   `http://mp:8080`). It needs the same rules as `todo.polimorph.dev`: the HTTP-to-HTTPS redirect, the two Cache Rules and
+   `http://localhost:8385`). It needs the same rules as `todo.polimorph.dev`: the HTTP-to-HTTPS redirect, the two Cache Rules and
    the Configuration Rule settings below (add the hostname to each rule's scope). It is never shared: it is a different
    origin, with empty storage.
 2. Run `check-host` in public mode against it, from the checkout (the temporary hostname's name, `https` and no path):
@@ -232,7 +230,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 
 | What you see | Why | What to do |
 |---|---|---|
-| An empty reply or a reset from `http://mp:8080` | The server listens on 127.0.0.1 inside the container: `HOST` isn't `0.0.0.0` | `HOST` is a literal in the compose file; never `${HOST}`, which an empty value turns into the loopback address |
+| An empty reply or a reset from `http://127.0.0.1:8385` | The server listens on 127.0.0.1 inside the container: `HOST` isn't `0.0.0.0` | `HOST` is a literal in the compose file; never `${HOST}`, which an empty value turns into the loopback address |
 | A 404 for a path that exists in the repository | The path isn't in the allowlist (`SITE` in `server/lib/allowlist.mjs`) | A served path is added to the three files in one commit: the allowlist, `deploy/Dockerfile` and `.dockerignore` |
 | `check-host`'s `csp` fails, saying `CSP_MODE` is set to report-only | The emergency switch was left on in `deploy/.env` | Comment it out and `up -d` again |
 | `up` fails on the bind mount ("bind source path does not exist") | The data folder doesn't exist | Create it as in Setup, with its owner |
@@ -243,8 +241,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
 | `exec /usr/local/bin/node: operation not permitted` (or the same for Docker's init) in the logs, the container restarting | `no-new-privileges` (a `security_opt`) or `init` was added back: this host's Docker can't start a container's first process under `no-new-privileges` | Remove them; the compose file explains why neither is needed (`deploy-compose.test.js` guards this) |
-| A 502 from Cloudflare | The tunnel's service isn't `http://mp:8080`, or cloudflared and `mp` aren't both on the `tunnel` network | Set the public hostname's service to `http://mp:8080`; `docker network inspect tunnel` must list both containers |
-| `up` fails with "network tunnel declared as external, but could not be found" | The external network doesn't exist on this host | `docker network create tunnel` (or use the name cloudflared's network really has, in the compose file and here) |
+| A 502 from Cloudflare | The tunnel's service isn't `http://localhost:8385`, or the port isn't published (cloudflared runs on the host network and can't resolve `mp`) | Set the public hostname's service to `http://localhost:8385`; `docker port mp` must show `8080/tcp -> 127.0.0.1:8385` |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |
