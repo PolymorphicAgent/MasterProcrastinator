@@ -11,25 +11,24 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-13, about 03:30 UTC** (v1.1.4's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-13, about 06:45 UTC** (v1.1.5's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
 
-- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.4 are merged. v1.1.5 is built and reviewed, has
-  merged `main` once on this machine (before v1.1.4) and waits for its Finalize. v1.1.6 (★, CP-1) is stacked on
-  v1.1.5: its brief is committed, its parts 1 to 3 (deploy files, the check tools and `npm run doctor`, portability)
-  are built and passed one full `npm test`; its part 4 (the release) waits until the stack has v1.1.4.
+- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.5 are merged (v1.1.5, the production static server, is
+  finalized: its merge follows its last Finalize commit). v1.1.6 (★, CP-1) is stacked on v1.1.5: its brief is committed, its
+  parts 1 to 3 (deploy files, the check tools and `npm run doctor`, portability) are built and passed one full `npm test`;
+  its part 4 (the release) waits until the stack has v1.1.4 and the new v1.1.5.
 - Development moved to this machine on 2026-12-12 (`docs/agents/new-machine.md`); its setup and two clean baselines on
   `main` are done (Machine profiles). The old machine commits nothing more.
 - The owner answered v1.1.6's deploy questions on 2026-12-12 (`docs/decisions.md`, Open owner items): the deploy files
   follow the owner's getmusic Dockerfile and compose file, the data folder is the homelab's `/mnt/sata512/mp/data`,
   the tunnel address stays `172.18.0.1:8385`, and no Docker runs on the dev machine.
-- **Next step for a parent:** v1.1.5's Finalize (merge `main` again, which now has v1.1.4; apply its Docs for
-  Finalize; `npm test`; Summary; tick §7; merge). Then v1.1.6 merges the new v1.1.5, builds part 4 (item 17's classic
-  1.0 test needs v1.1.4's code, and item 18 checks look.mjs's `--viewports`, which v1.1.4 added), reviews (★: Opus
-  reviewers, the fresh-clone dimension), finalizes, and the CP-1 message goes to the owner with a Windows-side
-  `npm test`.
+- **Next step for a parent:** merge v1.1.5's merge from `main` into `v1.1.6-deploy-release`, then build part 4 (item 17's
+  classic 1.0 test needs v1.1.4's code, and item 18 checks look.mjs's `--viewports`, which v1.1.4 added), review (★: Opus
+  reviewers, the fresh-clone dimension), finalize, and send the CP-1 message to the owner with a Windows-side `npm test`.
+  The server's counts to expect after the merge: unit 805 and server 380 on `main` alone; v1.1.6 adds its own.
 
 ## Open branches
 
@@ -37,8 +36,7 @@ Tips are the commits at the time of writing; trust `git log`, and check each tip
 
 | Branch | Base | Tip | Status | Next step | Docs for Finalize pending in its progress file |
 |---|---|---|---|---|---|
-| `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95; `main` merged in at e94f1bd) | cbcb563 | waiting to merge; `npm test` on its merge of `main` passed at 14 workers (unit 701, server 380, e2e 1933 passed, 12 skipped) | its Finalize: merge `main` (v1.1.4) in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`; its targets may have been reworded by v1.1.3's and v1.1.4's merges: apply them in meaning |
-| `v1.1.6-deploy-release` (★, CP-1: deploy, tools, portability, the release) | `v1.1.5-prod-server` at cbcb563 | 2a7c247 | parts 1 to 3 built (`wf_6192c988-8ba`) and passed `MP_WORKERS=6 npm test` (unit 929, server 421, e2e 1938 passed, 12 skipped); the owner's deploy answers applied (5d7ce74) | merge v1.1.5 after its Finalize; part 4 (items 13 to 18); the review (Opus lenses, the fresh-clone drill); Finalize; CP-1 | its own "Docs for Finalize" section |
+| `v1.1.6-deploy-release` (★, CP-1: deploy, tools, portability, the release) | `v1.1.5-prod-server` at cbcb563 | 2a7c247 | parts 1 to 3 built (`wf_6192c988-8ba`) and passed `MP_WORKERS=6 npm test` (unit 929, server 421, e2e 1938 passed, 12 skipped); the owner's deploy answers applied (5d7ce74) | merge v1.1.5's merge from `main` (it brings v1.1.4 and v1.1.5's Finalize); part 4 (items 13 to 18); the review (Opus lenses, the fresh-clone drill); Finalize; CP-1 | its own "Docs for Finalize" section |
 
 Worktrees live under `.claude/worktrees/<dir>` (the branch name with `/` replaced by `-`); recreate one on a new machine as
 `docs/agents/new-machine.md`, section 5, says.
@@ -53,12 +51,12 @@ Merged branches are kept; they are not listed here.
 | v1.1.2 classic multi-tab and data safety | 5f7d165 | `js/store.js`, the seal, the settle, the Put back question; B29 deferred to v1.1.4 |
 | v1.1.3 classic files and untrusted content | the merge after 58f6d4c | late file deletion (`mp.pendingDeletes`, the processor's 24 h hold), the inline move and its notice entry, import references, `js/untrusted.js`; B33 and B34 planned in v1.1.4 |
 | v1.1.4 classic crash, render and input fixes | the merge after c0f2062 | B29's Put back rule (events classified, the third case, Keep's marker), the phone layout (B26), the settings fixes (B1, B11, A12's version choice, B14's Max), export from parts (I3), one object URL per file (I1); `tools/look.mjs --viewports` with 320 px |
+| v1.1.5 production static server | the merge after 98264dd | the allowlist, ETag/304/gzip and the cache rules, `CSP_MODE`, the reminders hook and `/api/health`, shutdown and logging, the `/sw.js` tombstone and `/__dev/fault`, the `sw` project, `MP_WORKERS`; no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.1.5 (merges `main` first; its Finalize applies the Docs for Finalize).
-2. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
-   portability items and the fresh-clone review dimension (roadmap §7).
+1. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
+   portability items and the fresh-clone review dimension (roadmap §7). It merges v1.1.5's merge from `main` first.
 
 v1.2.x stacks may be built meanwhile (§2.6), and merge only after CP-1 sign-off.
 
@@ -82,6 +80,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine (WSL 2, Ubuntu), bash | 28 logical (i7-14700K) | about 62 GB | 8 (`taskset -c 0-15`), the two baselines | `main` 5e83056 | 493 | 70 | 1903 passed, 12 skipped | 10.7 and 10.5 min |
 | New machine, v1.1.5 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.5 e94f1bd | 701 | 380 (none skipped on Linux) | 1933 passed, 12 skipped | 8.9 min |
 | New machine, v1.1.4's Finalize | 28 logical | about 62 GB | 14 (`taskset -c 0-27`) | v1.1.4 c0f2062 | 597 | 70 | 2524 passed, 102 skipped | 11.8 min |
+| New machine, v1.1.5's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.5 5c7bce2 | 805 | 380 (none skipped on Linux) | 2554 passed, 102 skipped; timing pass 6 passed, 2 skipped | 14.1 min (e2e normal pass 12.6) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -103,7 +102,7 @@ at once are too many for this machine:** when two rechecks of v1.1.3's fix run e
 Playwright workers exited with Windows error 0xC0000142 and pages crashed ("Target crashed", 152 failures). Run full
 suites there one at a time; CLAUDE.md's "at most 2 e2e suites at once" assumes fewer workers each.
 
-**The new machine (WSL 2):** 14 workers is its number (min(floor(28 / 2), floor((free GB - 2) / 2.5)) = 14; two clean
+**The new machine (WSL 2):** 14 workers is its number (min(floor(28 / 2), floor((free GB - 2) / 2.5)) = 14; three clean
 runs at 14 on 2026-12-12 and 2026-12-13, free RAM never under 48 GB, at most 182 browser processes, no load-class
 failure). Two suites at once fit when their workers add up to 14 (v1.1.4's build at 8 with v1.1.6's at 6). The look
 tool's noise floor here is 0: `main` against itself differs in no pixel of any scene (2026-12-12).
