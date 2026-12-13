@@ -158,8 +158,8 @@ describe("every local script and stylesheet URL in classic's index.html carries 
     assert.equal(findVersionQueryProblems('<link rel="stylesheet" href="css/a.css?x=1"/>', v).length, 1);
     assert.equal(findVersionQueryProblems('<link rel="stylesheet" href="css/a.css?v=1.1&x=1"/>', v).length, 1);
     assert.deepEqual(findVersionQueryProblems('<script src="js/a.js?v=1.1"></script><link rel="icon" href="img/favicon.ico"/>', v), []);
-    // The same page against a bumped VERSION fails, which is what v1.1.6 must update.
-    assert.ok(findVersionQueryProblems(html, { major: 1, minor: 1, ver: 1.1 }).length >= 20);
+    // The same page against a bumped VERSION fails, which a release must update (changes on purpose in v1.1.6: it passes at 1.1, so the bump is 1.2).
+    assert.ok(findVersionQueryProblems(html, { major: 1, minor: 2, ver: 1.2 }).length >= 20);
   });
 });
 

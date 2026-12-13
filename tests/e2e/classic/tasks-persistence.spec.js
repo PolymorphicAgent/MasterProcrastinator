@@ -14,7 +14,7 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { countFileDeletions } from './file-deletes.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { notesPath, stubVersionNotes } from './version-notes-support.js';
+import { notesPath, watchVersionNotes } from './version-notes-support.js';
 import { sealOf } from '../../helpers/seal.js';
 import { pastTheDay, queueOf, queuedIds } from './queue-support.js';
 import { DONE, KNOWN, TODO, addTask, answerDialogs, boot, bootFixture, card, expectLists, expectStamp, fixture, openEdit, storedTasks, task, waitForApp, setChecked, within } from './tasks-support.js';
@@ -133,12 +133,12 @@ test.describe('legacy item shapes', () => {
 });
 
 // Changes on purpose in v1.1.4 (B4): the missing lastLoadedVersion no longer throws and these users see the notes once (the dialog that
-// the test used to find closed, and the B4 allowance, are gone). The notes are stubbed (version-notes-support.js).
+// the test used to find closed, and the B4 allowance, are gone). The notes are the real file since v1.1.6 (version-notes-support.js watches the request).
 test.describe('users from before lastLoadedVersion existed', () => {
   guard();
 
   test('their tasks load, the notes open once, and the app works', async ({ page }) => {
-    const requests = await stubVersionNotes(page);
+    const requests = await watchVersionNotes(page);
     const fx = fixture('v1-classic-legacy-no-version.json');
     await seed(page, { local: fx.local });
     await page.goto(CLASSIC_URL);
@@ -198,7 +198,9 @@ test.describe('the empty first visit', () => {
 // empty list.
 test.describe('a corrupt hw.tasks', () => {
   guard();
-  const { base, cases } = fixture('v1-classic-corrupt-tasks.json');
+  // The fixture's `base` is a known user at VERSION 1.0; since the bump (v1.1.6) it is the current one, or the notes dialog would cover the page.
+  const { base: fixtureBase, cases } = fixture('v1-classic-corrupt-tasks.json');
+  const base = { ...fixtureBase, lastLoadedVersion: classicVersion() };
   const unreadable = cases.filter((c) => c.raw !== '');
 
   for (const c of unreadable) {

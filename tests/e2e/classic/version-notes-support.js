@@ -1,21 +1,24 @@
-// The version notes in tests (v1.1.4, B4 and B17). Not a spec.
-// `VERSION` is 1.0 until v1.1.6, and version-readmes/ holds no 1.0.md, so a test that reaches the notes routes
-// **/version-readmes/<major>.<minor>.md of classic's VERSION (classicVersion()) to a short stub body, which a 404's console error
-// would otherwise fail through the guard. The route answers every request for that path and records its URL.
+// The version notes in tests (v1.1.4, B4 and B17; v1.1.6 ships the real file). Not a spec.
+// Classic's VERSION is 1.1 and `version-readmes/1.1.md` exists, so a test that reaches the notes fetches the real file. It
+// watches the request instead of answering it: `watchVersionNotes` records every request for `version-readmes/<major>.<minor>.md`
+// of classic's VERSION (classicVersion()) and lets it through. A test of the notes' error path routes its own failure
+// (look-about.spec.js does); none of the tests here does.
 
 import { classicVersion } from '../../helpers/classic-version.js';
 
-/** The notes' file name for the current VERSION, e.g. `1.0.md`. */
+/** The notes' file name for the current VERSION, e.g. `1.1.md`. */
 export const notesFile = () => { const v = classicVersion(); return `${v.major}.${v.minor}.md`; };
 /** The notes' title as the dialog shows it: the path as fetched (relative to the site root). */
 export const notesPath = () => `version-readmes/${notesFile()}`;
+/** The first heading of the shipped notes, as the dialog renders it (`# Version 1.1`). */
+export const notesHeading = () => { const v = classicVersion(); return `Version ${v.major}.${v.minor}`; };
 
-/** Route the current version's notes to a stub body. Returns the list of URLs requested. */
-export async function stubVersionNotes(page, body = '# Stub notes\n\nA short stub for the tests.') {
+/** Record the requests for the current version's notes and let them through. Returns the list of URLs requested. */
+export async function watchVersionNotes(page) {
   const requests = [];
   await page.route(`**/version-readmes/${notesFile()}`, (route) => {
     requests.push(route.request().url());
-    return route.fulfill({ status: 200, contentType: 'text/markdown', body });
+    return route.continue();
   });
   return requests;
 }

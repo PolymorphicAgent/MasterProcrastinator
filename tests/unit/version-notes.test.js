@@ -1,0 +1,140 @@
+// The notes of the version that is shipped (v1.1.6, item 14). Every existing user sees `version-readmes/<major>.<minor>.md` of
+// classic's VERSION once, after the update (a stored 1.0 is older, and a user with no `lastLoadedVersion` gets them too), so a
+// missing or broken file would show the whole user base an error. This test checks, on the real files, that the file exists, that
+// it asks to reload first, that it holds the words of the version choice exactly as index.html has them, and that it is plain
+// Markdown with no HTML and no link to another origin. The readers run on planted text too, so a check that reads nothing fails.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { describe, test } from 'node:test';
+import { classicVersion } from '../helpers/classic-version.js';
+import { classicPath, REPO_ROOT } from '../helpers/paths.js';
+import path from 'node:path';
+
+/** The decoded text of an HTML fragment: the few entities the page's settings fieldset uses. */
+const text = (html) => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+
+/**
+ * The version choice as index.html has it: { legend, labels: [text of each radio's label], hint }, read from the `<fieldset>`
+ * that holds `name="classicChoice"` (a fieldset with no such radio is no answer: the function throws).
+ */
+export function versionChoiceOf(html) {
+  for (const m of html.matchAll(/<fieldset\b[^>]*>([\s\S]*?)<\/fieldset>/gi)) {
+    const body = m[1];
+    if (!/name="classicChoice"/.test(body)) continue;
+    const legend = /<legend\b[^>]*>([\s\S]*?)<\/legend>/i.exec(body);
+    const labels = [...body.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/gi)].map((l) => text(l[1]));
+    const hint = /<p\b[^>]*class="[^"]*\bhint\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(body);
+    if (!legend || labels.length !== 2 || !hint) throw new Error('the classicChoice fieldset has no legend, two labels and a hint');
+    return { legend: text(legend[1]), labels, hint: text(hint[1]) };
+  }
+  throw new Error('no fieldset holds the classicChoice radios');
+}
+
+/** The first line of the notes after the heading: the sentence that asks to reload (bold, and it says "reload"). */
+export function firstLineOf(notes) {
+  const lines = notes.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+  assert.match(lines[0] ?? '', /^# /, 'the first line is the heading');
+  return lines[1] ?? '';
+}
+
+/** Problems of a notes text against the version choice: [] when it is as the brief says. */
+export function notesProblems(notes, choice, heading) {
+  const problems = [];
+  if (notes.split('\n')[0] !== heading) problems.push(`the first line is not "${heading}"`);
+  const first = firstLineOf(notes);
+  if (!/^\*\*[^*]*\breload\b[^*]*\*\*/i.test(first)) problems.push('the line after the heading is not a bold sentence that says to reload');
+  if (!/\bother open tab/i.test(first)) problems.push('the reload line does not name every other open tab');
+  const plain = notes.replace(/\*\*/g, '');
+  for (const label of choice.labels) if (!plain.includes(label)) problems.push(`the label "${label}" is missing`);
+  if (!plain.includes(choice.legend.replace(/:$/, ''))) problems.push('the legend is missing');
+  if (!plain.includes(choice.hint)) problems.push('the hint is missing');
+  if (/<\/?[a-zA-Z][^>]*>/.test(notes.replace(/`[^`]*`/g, ''))) problems.push('the notes hold HTML');
+  if (/[a-z][a-z0-9+.-]*:\/\//i.test(notes) || /\]\(\s*(?:\/\/|[a-z][a-z0-9+.-]*:)/i.test(notes)) problems.push('the notes link to another origin');
+  if (!/^## /m.test(notes)) problems.push('no "## " section');
+  return problems;
+}
+
+const v = classicVersion();
+const file = `version-readmes/${v.major}.${v.minor}.md`;
+
+describe(`the notes of VERSION ${v.major}.${v.minor}`, () => {
+  const exists = fs.existsSync(path.join(REPO_ROOT, file));
+
+  test(`${file} exists and is not empty`, () => {
+    assert.ok(exists, `${file} is missing: every user would see an error instead of the notes`);
+    assert.ok(fs.statSync(path.join(REPO_ROOT, file)).size > 500);
+  });
+
+  test('it asks first to reload, holds the version choice in the words of index.html, and is plain Markdown', () => {
+    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    const choice = versionChoiceOf(fs.readFileSync(classicPath('index.html'), 'utf8'));
+    assert.equal(choice.labels.length, 2);
+    assert.ok(choice.labels.every((l) => l.length > 5), `read the labels: ${choice.labels.join(' | ')}`);
+    assert.deepEqual(notesProblems(notes, choice, `# Version ${v.major}.${v.minor}`), []);
+  });
+
+  test('the notes name the groups of what changed: safety, files and links, phones and layout, settings', () => {
+    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    for (const heading of [/^### Safety$/m, /^### Files and links$/m, /^### Phones and layout$/m, /^### Settings$/m]) assert.match(notes, heading);
+    for (const word of [/24 hours/, /Export raw data/, /\bMax\b/, /theme editor/i]) assert.match(notes, word);
+  });
+
+  test('the 2.0 notes stay (v2.0.0 rewrites them)', () => {
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'version-readmes/2.0.md')));
+  });
+});
+
+describe('the readers and the verdict, on planted text', () => {
+  const page = `<fieldset class="span-2 field choice-field">
+      <legend>When the new version replaces this one:</legend>
+      <label><input type="radio" name="classicChoice" id="classicMove" checked> <span>Move me to the new version</span></label>
+      <label><input type="radio" name="classicChoice" id="classicStay"> <span>Stay on 1.1</span></label>
+      <p class="hint">The new version isn&#39;t out yet. This choice applies to this browser only.</p>
+    </fieldset><fieldset><legend>Other</legend></fieldset>`;
+  const choice = versionChoiceOf(page);
+  const good = `# Version 9.9
+
+**Please reload this page, and reload or close every other open tab of this site.** More.
+
+## Choosing
+
+When the new version replaces this one:
+
+- **Move me to the new version**
+- **Stay on 1.1**
+
+The new version isn't out yet. This choice applies to this browser only.
+
+## What changed
+- one
+`;
+
+  test('versionChoiceOf reads the legend, the two labels and the hint, and refuses a page without them', () => {
+    assert.deepEqual(choice, { legend: 'When the new version replaces this one:', labels: ['Move me to the new version', 'Stay on 1.1'], hint: "The new version isn't out yet. This choice applies to this browser only." });
+    assert.throws(() => versionChoiceOf('<fieldset><legend>x</legend></fieldset>'), /no fieldset holds/);
+    assert.throws(() => versionChoiceOf('<fieldset><input name="classicChoice"></fieldset>'), /no legend/);
+  });
+
+  test('a good text has no problem', () => {
+    assert.deepEqual(notesProblems(good, choice, '# Version 9.9'), []);
+  });
+
+  test('each of the things the brief names, taken away or changed, is a problem', () => {
+    const problem = (notes) => notesProblems(notes, choice, '# Version 9.9');
+    assert.ok(problem(good.replace('**Please reload this page, and reload or close every other open tab of this site.** More.', 'Nothing about tabs.')).length >= 1, 'the reload line gone');
+    assert.ok(problem(good.replace('**Please reload this page, and reload or close every other open tab of this site.**', 'Please reload this page, and reload or close every other open tab of this site.')).length >= 1, 'not bold');
+    assert.ok(problem(good.replace('Stay on 1.1', 'Stay on 1.0')).some((p) => /Stay on 1\.1/.test(p)), 'a label changed');
+    assert.ok(problem(good.replace('When the new version replaces this one:', 'When something else happens:')).some((p) => /legend/.test(p)), 'the legend changed');
+    assert.ok(problem(good.replace("isn't out yet", 'is out')).some((p) => /hint/.test(p)), 'the hint changed');
+    assert.ok(problem(good + '\n<b>html</b>\n').some((p) => /HTML/.test(p)));
+    assert.ok(problem(good + '\nSee https://example.test/x\n').some((p) => /another origin/.test(p)));
+    assert.ok(problem(good + '\n[x](//example.test/y)\n').some((p) => /another origin/.test(p)));
+    assert.ok(problem(good.replace('# Version 9.9', '# Version 9.8')).some((p) => /first line/.test(p)));
+  });
+
+  test("the reload line must come first: a reload sentence further down doesn't count", () => {
+    const moved = good.replace(/\*\*Please reload[^\n]*\n\n/, '').replace('## What changed', '**Please reload and close every other open tab.**\n\n## What changed');
+    assert.ok(notesProblems(moved, choice, '# Version 9.9').length >= 1);
+  });
+});
