@@ -21,6 +21,8 @@ node server/mp-server.mjs --dev --port 8080     # or: npm run serve (--dev, port
 
 Then open <http://localhost:8080>. A server is required, not `file://`: `showReadme()` fetches `ABOUT.md`
 and the version notes with absolute paths. `.claude/launch.json` defines this as the `site` preview. It needs Node 24 (`.nvmrc`).
+Another port: `PORT=8081 npm run serve` (PowerShell: `$env:PORT=8081; npm run serve`). `README.md`'s Development section is the short
+form of this and of Testing below (`npm ci`, `npm run serve`, the test commands with `MP_WORKERS`, `npm run doctor`).
 
 - `mp-server` is Node with no dependencies. It serves **the folder that contains its own `server/` directory** (or
   `--root <dir>`) and prints its absolute root and port at start, so **to check a worktree, run that worktree's own
@@ -269,7 +271,7 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   from npm, check its sha512 against the registry's `dist.integrity` before unpacking, add the files and the manifest rows
   under `vendor/` (the unit tests check the manifest), and point `index.html` at them.
 - Every local `<script src>` and stylesheet `<link href>` in `index.html` ends in `?v=<major>.<minor>` of `VERSION` (today
-  `?v=1.0`), the vendored files included, so a changed file is fetched anew (roadmap §4.4). When `VERSION`'s major or minor
+  `?v=1.1`), the vendored files included, so a changed file is fetched anew (roadmap §4.4). When `VERSION`'s major or minor
   changes, change every one of them: `tests/unit/index-html.test.js` fails otherwise. The favicon and images are not versioned.
 - The app makes **no network requests at all**: no CDN, no fonts host, nothing to another origin. The CSP and the console
   guard both fail on one. Any feature that sends data (feedback, ntfy) must be opt-in and say so in the UI and the README.
@@ -390,4 +392,14 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   `sync-notices`, `sync-load-errors` (R4, R5) and `sync-notice-rows` (R6); `store-putback` is the Put back question (R2, R3) and `store-putback-events` the sequences of B29 (a recorder and a replay of the events, `store-support.js`), `store-keep-hold` B33's hold, answered by clicking its dialog (`expectQuestion` and `answerQuestion` in `store-support.js`; `watchDialogs` records the browser dialogs a test must not see); the pages of the store, sync and rest specs have no WebGL (`noWebGL` in `store-support.js`: software WebGL on every page
   makes two-page tests time out when the workers share the machine; see the helpers README); `tests/unit/notice-css.test.js` keeps hard-coded colors out of the notice's and the Put back dialog's CSS, and `tests/unit/store-putback.test.js` pins the answer rules (the vm helper's `s.questions`, `s.answer(true|false)`). The rest specs: `rest-stamps`,
   `rest-drag`, `rest-themes` (two tabs with one held stale) and `rest-settings-writes` (a `Storage` spy over the settings keys).
+- **The release 1.1 (v1.1.6).** `VERSION` is 1.1 and `version-readmes/1.1.md` is shown once to every browser whose stored
+  `lastLoadedVersion` is older or missing; `tests/unit/version-notes.test.js` checks that the file of `VERSION` exists, asks first to reload and
+  holds the version choice's legend, labels and hint read from `index.html`, so a missing file never shows the whole user base an error. A
+  spec reaches the real notes: `watchVersionNotes` (`tests/e2e/classic/version-notes-support.js`) records the request and lets it through, and
+  only a test of the error path routes its own failure. `release-notes.spec.js` is the notes once (a stored 1.0, no `lastLoadedVersion`, a
+  first visit) and **the first 1.1 load over storage that classic 1.0 itself wrote**, which writes only `hw.tasksSeal` and `lastLoadedVersion`.
+  `compat-live1.spec.js` (desktop, tablet and mobile, Chromium only) is classic 1.0 over a 1.1-written fixture (`tests/fixtures/v1-classic-11-written.json`):
+  one test per 1.0 writer compares all of storage with the seed, the round trip with 1.1 runs in two sequences, and what 1.0 changes is pinned
+  (the Oracle fallback's data risks; `deploy/README.md`'s rollback section names them). It opens 1.0 through `openLive1(context, { spy, before, boot })`.
+  `README.md`'s Development section is checked by `tests/unit/docs-commands.test.js`.
 - The test helpers' own guide, with examples: `tests/helpers/README.md`.

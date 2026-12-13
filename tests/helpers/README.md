@@ -203,8 +203,11 @@ await page.goto(CLASSIC_URL);                        // classic boots on the see
 
 - Without `noFirstVisit` the first-visit About dialog opens; without `lastLoadedVersion` (but with `noFirstVisit`) the version notes open once and the
   version is recorded (B4 is fixed since v1.1.4: classic used to throw at start-up). That is the legacy-user case from CLAUDE.md (a fixture of its own).
-  `version-notes-support.js` (`tests/e2e/classic/`) routes the notes of classic's current `VERSION` (`version-readmes/<major>.<minor>.md`, which the repository
-  has no file for until v1.1.6) to a stub body, so the load's 404 doesn't fail the guard; `notesPath()` is the title the dialog shows.
+  `version-notes-support.js` (`tests/e2e/classic/`) no longer stubs the notes (v1.1.6 ships `version-readmes/1.1.md`): `watchVersionNotes(page)` records
+  every request for the current `VERSION`'s notes (`version-readmes/<major>.<minor>.md`) and lets it through, so a test sees the real file; `notesPath()`
+  is the title the dialog shows and `notesHeading()` its first heading. A test of the notes' error path routes its own failure (`look-about.spec.js`).
+  `release-notes.spec.js` is the release's spec: the notes once for a stored 1.0, for no `lastLoadedVersion` and never at a first visit, and the first
+  1.1 load over storage that classic 1.0 wrote (a `Storage` spy from the first script on: only `hw.tasksSeal` and `lastLoadedVersion` are written, a reload writes nothing).
   `tests/helpers/js-code.js` (`stripComments`) reads classic's source for the unit tests of what `js/` writes (`classic-settings.test.js`,
   `classic-paths.test.js`): comments blanked, strings kept.
 - `seed` writes to `localStorage` and to IndexedDB `masterProcrastinator` v1, store `files` (`{ id, blob, name, type }`,
@@ -551,7 +554,11 @@ Nothing here needs Docker, a browser or the network. Run them with `npm run test
   them.**
 - **`docs-commands.js`** is behind `docs-commands.test.js`: a document's `npm run <name>` must be a `package.json` script, the
   `tools/`, `tests/`, `docs/`, `deploy/` and `server/` paths it names must exist, and a version marker ("from v1.1.x", "until it
-  exists") is a failure. v1.1.6's README Development section is checked by the same helper.
+  exists") is a failure. v1.1.6's README Development section is checked by the same helper's readers (`sectionOf(markdown, heading)`, which
+  lives in `docs-commands.test.js`): the section's `npm run` names and paths, its link to new-machine.md and the layout table's rows must exist.
+- **`version-notes.test.js`** (`tests/unit/`): the notes of `VERSION` (`version-readmes/<major>.<minor>.md`) exist, ask first to reload, and hold the
+  version choice's legend, two labels and hint as `index.html` has them (`versionChoiceOf` reads them from the page). Its readers and verdict are pure and
+  tested on planted text, and `version-readmes/2.0.md` stays.
 - **The tools' own tests** import the tool and call its exported functions with a fake `deps` or `transport`
   (`runChecks({ mode, base, repo, transport })`, `main(argv, deps)`), and `tests/unit/tools-syntax.test.js` runs every
   `tools/*.mjs` with `--help` (exit 0, first line `usage:`) and imports it in a child whose `child_process` throws on a
