@@ -241,6 +241,31 @@ describe('each check on canned responses', () => {
     }
   });
 
+  test('Clear-Site-Data and X-MP-Root on ANY response fetched fail security-headers, and the detail names the path (FX-1)', async () => {
+    // The three paths above are not the only ones a browser would act on: a rule at the edge on /index.html or on the scripts
+    // would delete every user's data. Each path below is one the run fetches for another check, never one of the three.
+    const wheres = ['/index.html', '/js/app.js', '/css/styles.css', '/api/health', '/vendor/MANIFEST.json'].filter((p) => p === '/api/health' || FILES.some((f) => urlPathOf(f) === p));
+    assert.ok(wheres.length >= 4, 'the paths to plant exist');
+    for (const mode of ['origin', 'public']) {
+      for (const where of wheres) {
+        for (const [header, text] of [['clear-site-data', 'Clear-Site-Data present'], ['x-mp-root', 'X-MP-Root present']]) {
+          const r = await run(world({ change: (req, res) => (req.path === where ? setHeader(res, header, header === 'x-mp-root' ? '/a/folder' : '"*"') : res) }), mode);
+          assert.deepEqual(failing(r), ['security-headers'], `${mode} ${where} ${header}`);
+          const detail = byId(r, 'security-headers').detail;
+          assert.ok(detail.includes(`${where}: ${text}`), `${mode} ${where}: the detail names the path (${detail})`);
+          assert.ok(!detail.includes('/a/folder'), 'the X-MP-Root value is never printed');
+        }
+      }
+    }
+    // The other scheme's response counts too (the https-redirect probes), and a clean run says how many responses it judged.
+    const http = await run(world({ change: (req, res) => (req.base.startsWith('http://') ? setHeader(res, 'clear-site-data', '"storage"') : res) }), 'public');
+    assert.deepEqual(failing(http), ['security-headers']);
+    assert.match(byId(http, 'security-headers').detail, /Clear-Site-Data present/);
+    const clean = await run(world());
+    assert.match(byId(clean, 'security-headers').detail, /absent from all \d+ responses fetched/);
+    assert.deepEqual(clean.map((x) => x.id), [...ORIGIN_IDS], 'security-headers keeps its place in the list');
+  });
+
   test('a changed or missing security header fails security-headers, and HSTS is judged by hsts alone', async () => {
     const changed = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'x-content-type-options', 'sniff') : res) }));
     assert.deepEqual(failing(changed), ['security-headers']);
@@ -303,6 +328,20 @@ describe('each check on canned responses', () => {
     assert.match(r[0].detail, /challenged by the edge/);
     const header = await run(world({ change: (req, res) => setHeader(res, 'cf-mitigated', 'challenge') }), 'public');
     assert.deepEqual(header.map((x) => x.id), ['challenge']);
+  });
+
+  test('a TLS error on / in public mode is `reachable` with its code, never `challenge` (FX-5)', async () => {
+    for (const code of ['CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ENOTFOUND', 'ECONNREFUSED']) {
+      const inner = world();
+      const transport = async (req) => {
+        if (req.path === '/') throw Object.assign(new Error('certificate for /secret/path'), { code });
+        return inner(req);
+      };
+      const r = await run(transport, 'public');
+      assert.deepEqual(r.map((x) => [x.id, x.ok]), [['reachable', false]], code);
+      assert.equal(r[0].detail, `/: request failed (${code})`);
+      assert.ok(!JSON.stringify(r).includes('secret'), 'the error message is never printed');
+    }
   });
 
   test('a TLS error fails the check that met it, and only that one', async () => {

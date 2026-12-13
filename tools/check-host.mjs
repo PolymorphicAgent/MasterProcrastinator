@@ -139,6 +139,7 @@ function errLabel(err) {
 /** A request pool: at most `concurrency` in flight, the same request asked twice is sent once. */
 function createFetcher({ transport, base, concurrency = MAX_IN_FLIGHT, timeoutMs = TIMEOUT_MS }) {
   const memo = new Map();
+  const seen = []; // every response that arrived, in the order it arrived: { path, other, res } (FX-1: judged in a final pass)
   const waiting = [];
   let active = 0;
   const pump = () => {
@@ -166,7 +167,9 @@ function createFetcher({ transport, base, concurrency = MAX_IN_FLIGHT, timeoutMs
         run(async () => {
           try {
             const res = await transport({ base: b, path: reqPath, headers: { 'accept-encoding': 'identity', 'user-agent': USER_AGENT, ...headers }, timeoutMs });
-            return { ok: true, res: { status: res.status, headers: res.headers ?? {}, body: res.body ?? Buffer.alloc(0) } };
+            const got = { ok: true, res: { status: res.status, headers: res.headers ?? {}, body: res.body ?? Buffer.alloc(0) } };
+            seen.push({ path: reqPath.split('?')[0], other: baseOverride !== undefined && baseOverride !== base, res: got.res });
+            return got;
           } catch (err) {
             return { ok: false, error: errLabel(err) };
           }
@@ -175,7 +178,9 @@ function createFetcher({ transport, base, concurrency = MAX_IN_FLIGHT, timeoutMs
     }
     return memo.get(key);
   }
-  return { get };
+  /** Every response that arrived so far (a copy). A request asked twice is one response. */
+  const all = () => seen.slice();
+  return { get, all };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -416,10 +421,18 @@ async function checkSecurityHeaders(ctx) {
       if (got === undefined) problems.push(`${p}: ${name} is missing`);
       else if (got !== value) problems.push(`${p}: ${name} differs from the server's value`);
     }
-    if (r.res.headers['x-mp-root'] !== undefined) problems.push(`${p}: X-MP-Root present (a --dev server)`);
-    if (r.res.headers['clear-site-data'] !== undefined) problems.push(`${p}: Clear-Site-Data present (it would delete every user's data)`);
   }
-  return verdict('security-headers', problems, 3, 'the security headers are exactly the server\'s on a 200, a 404 and /sw.js, and X-MP-Root and Clear-Site-Data are absent');
+  // X-MP-Root and Clear-Site-Data are judged on EVERY response the run fetched (FX-1): a browser acts on Clear-Site-Data
+  // in any same-origin response, so a rule at the edge that adds it to /index.html or a script would delete every user's
+  // data. This check therefore runs after all the others (runChecks), so the responses they fetched are all in `all()`.
+  const every = ctx.f.all();
+  for (const { path: p, other, res } of every) {
+    const where = other ? `${p} (the other scheme)` : p;
+    if (res.headers['x-mp-root'] !== undefined) problems.push(`${where}: X-MP-Root present (a --dev server)`);
+    if (res.headers['clear-site-data'] !== undefined) problems.push(`${where}: Clear-Site-Data present (it would delete every user's data)`);
+  }
+  const total = every.length || 3;
+  return verdict('security-headers', [...new Set(problems)], total, `the security headers are exactly the server's on a 200, a 404 and /sw.js, and X-MP-Root and Clear-Site-Data are absent from all ${every.length} responses fetched`);
 }
 
 async function checkHsts(ctx) {
@@ -660,7 +673,8 @@ export async function loadRepoModules(repo) {
 /**
  * Run every check of a mode. `mode` is 'origin' or 'public'; `base` is the origin of the URL (`https://host` or
  * `http://127.0.0.1:port`); `transport` defaults to node:http(s). Returns [{ id, ok, detail }]. In public mode a Cloudflare
- * challenge page (403 text/html on `/`, or cf-mitigated: challenge) is the one failure `challenge`, and no other check runs.
+ * challenge page (403 text/html on `/`, or cf-mitigated: challenge) is the one failure `challenge`, and no other check runs; a request
+ * for `/` that fails (TLS, DNS, refused, timed out) is the one failure `reachable`, with its error code, and no other check runs.
  */
 export async function runChecks({ mode, base, repo, transport = httpTransport, modules }) {
   const ctx = await makeContext({ mode, base, repo, transport, modules });
@@ -669,13 +683,20 @@ export async function runChecks({ mode, base, repo, transport = httpTransport, m
     const host = new URL(base).hostname;
     if (isIpLiteral(host)) results.push({ id: 'public-host', ok: true, warn: true, detail: 'an IP literal: the certificate and the edge are not what a hostname gets; use the hostname' });
     const home = await ctx.f.get('/');
-    if (!home.ok) return [...results, fail('challenge', FAILED('/', home))];
+    // A request that failed (TLS, DNS, refused, timed out) is not a challenge: it is its own id, `reachable`, and the run stops,
+    // since every other check would meet the same error (FX-5). Only a response that looks like a challenge is `challenge`.
+    if (!home.ok) return [...results, fail('reachable', FAILED('/', home))];
     const type = String(hv(home.res, 'content-type') ?? '');
     if (isChallenge(home.res) || (home.res.status === 403 && type.startsWith('text/html'))) {
       return [...results, fail('challenge', 'challenged by the edge: a bot or WAF challenge answers the check, so nothing else was judged')];
     }
   }
-  for (const id of mode === 'origin' ? ORIGIN_IDS : PUBLIC_IDS) results.push(await CHECKS[id](ctx));
+  // `security-headers` judges Clear-Site-Data and X-MP-Root on every response fetched, so it runs last; it keeps its place in the list.
+  const ids = mode === 'origin' ? ORIGIN_IDS : PUBLIC_IDS;
+  const byId = new Map();
+  for (const id of ids) if (id !== 'security-headers') byId.set(id, await CHECKS[id](ctx));
+  byId.set('security-headers', await CHECKS['security-headers'](ctx));
+  for (const id of ids) results.push(byId.get(id));
   return results;
 }
 

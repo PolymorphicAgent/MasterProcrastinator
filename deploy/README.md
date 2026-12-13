@@ -226,6 +226,7 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `check-host --public` fails `bytes` with "injected markup" | Cloudflare rewrote the HTML | Turn off the feature in the settings above (Rocket Loader, Cloudflare Fonts, Page Shield, ...) |
 | `cache-control` or `cache-as-delivered` names an added `max-age` | A Cache Rule or Browser TTL is adding one | Set Browser TTL to "Respect origin" for this hostname, and remove the drain's rule |
 | "challenged by the edge" | A bot or WAF challenge is answering the check | Let the check's requests (User-Agent `mp-check-host/1`) through for the temporary hostname |
+| `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
 | A 502 from Cloudflare | The tunnel's target isn't the address in the `ports:` line | Make the tunnel and the compose file name the same address and port |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
