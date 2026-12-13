@@ -66,8 +66,11 @@ The site is a static site with no build step: a deploy is a `git checkout` of on
    docker compose -f deploy/docker-compose.mp.yml ps
    ```
 
-   `ps` shows `mp` as `healthy` after a few seconds (the compose file's healthcheck asks `/api/health`). The image is only
-   ever built from this checkout (`pull_policy: build`); there is nothing to pull but the base image.
+   `ps` shows `mp` as `(health: starting)` first, then `healthy` (the compose file's healthcheck asks `/api/health` every
+   30 seconds, with a 10-second start period). On Docker Engine 25 or later the first probe runs about 5 seconds after
+   start (`start_interval`'s default), so `healthy` shows after about 5 seconds; on an older engine the first probe runs
+   one interval after start, so `healthy` shows after about 30 seconds. Both are normal; only `unhealthy` is a fault.
+   The image is only ever built from this checkout (`pull_policy: build`); there is nothing to pull but the base image.
 
 ## The pre-checks (before the cutover)
 

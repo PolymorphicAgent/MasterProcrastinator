@@ -155,6 +155,19 @@ describe('the README\'s phrases', () => {
     assert.match(rollback.replace(/\s+/g, ' '), /required on a rollback, before any tab is reloaded/);
   });
 
+  test('the healthy-after claim names both engine cases and the compose file\'s own interval and start period (FX-6)', () => {
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'docker-compose.mp.yml'), 'utf8');
+    const interval = /^\s+interval:\s*(\d+)s\s*$/m.exec(compose)?.[1];
+    const startPeriod = /^\s+start_period:\s*(\d+)s\s*$/m.exec(compose)?.[1];
+    assert.ok(interval && startPeriod, 'the compose healthcheck has an interval and a start_period in seconds');
+    const setup = section('Setup').replace(/\s+/g, ' ');
+    assert.ok(!/after a few seconds/.test(setup), 'the old claim is gone');
+    assert.match(setup, new RegExp(`every ${interval} seconds, with a ${startPeriod}-second start period`));
+    assert.match(setup, /Docker Engine 25 or later/);
+    assert.match(setup, /start_interval/);
+    assert.match(setup, new RegExp(`older engine[^.]*one interval after start[^.]*after about ${interval} seconds`));
+  });
+
   test('Purge Everything is also at the cutover, as a separate step', () => {
     assert.ok(section('The cutover').includes('Purge Everything'));
   });
