@@ -11,36 +11,26 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-13, about 06:45 UTC** (v1.1.5's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-13, about 12:20 UTC** (v1.1.6's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
 
-- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.5 are merged (v1.1.5, the production static server, is
-  finalized: its merge follows its last Finalize commit). v1.1.6 (★, CP-1) is stacked on v1.1.5: its brief is committed, its
-  parts 1 to 3 (deploy files, the check tools and `npm run doctor`, portability) are built and passed one full `npm test`;
-  its part 4 (the release) waits until the stack has v1.1.4 and the new v1.1.5.
-- Development moved to this machine on 2026-12-12 (`docs/agents/new-machine.md`); its setup and two clean baselines on
-  `main` are done (Machine profiles). The old machine commits nothing more.
-- The owner answered v1.1.6's deploy questions on 2026-12-12 (`docs/decisions.md`, Open owner items): the deploy files
-  follow the owner's getmusic Dockerfile and compose file, the data folder is the homelab's `/mnt/sata512/mp/data`,
-  the tunnel address stays `172.18.0.1:8385`, and no Docker runs on the dev machine.
-- **Next step for a parent:** merge v1.1.5's merge from `main` into `v1.1.6-deploy-release`, then build part 4 (item 17's
-  classic 1.0 test needs v1.1.4's code, and item 18 checks look.mjs's `--viewports`, which v1.1.4 added), review (★: Opus
-  reviewers, the fresh-clone dimension), finalize, and send the CP-1 message to the owner with a Windows-side `npm test`.
-  The server's counts to expect after the merge: unit 805 and server 380 on `main` alone; v1.1.6 adds its own.
+- **v1.1.0 to v1.1.6 are merged. CP-1 is next** (roadmap §8): the homelab deploy and classic 1.1. The drain's 7 days ended
+  2026-12-12 19:53 UTC, so the cutover may happen at any time the owner chooses.
+- **Waiting on the owner:** the Windows-side `npm test` of the merge commit (Git Bash and PowerShell), then CP-1's steps 1
+  to 9 with `deploy/README.md`, and the sign-off. After it: the README's Privacy sentence in a sign-off commit, the annotated
+  tag `v1.1` on the signed-off merge commit (the owner pushes), the checkpoint log's CP-1 row.
+- **After CP-1:** remind the owner to retire the Oracle host once 1.1 has been in use for a few days (step 10). v1.2.x may
+  be built meanwhile (§2.6) and merges only after the sign-off. Development already runs on the new machine (the move of
+  2026-12-11), so CP-1 step 11 is done apart from the owner's push of `main` and the tags.
+- **Next step for a parent:** if the owner has signed off, the sign-off commit and the tag; otherwise plan v1.2.0 from roadmap
+  §7 (brief, review of the brief, build on a branch that merges only after CP-1).
 
 ## Open branches
 
-Tips are the commits at the time of writing; trust `git log`, and check each tip against this table (roadmap §2.5).
-
-| Branch | Base | Tip | Status | Next step | Docs for Finalize pending in its progress file |
-|---|---|---|---|---|---|
-| `v1.1.6-deploy-release` (★, CP-1: deploy, tools, portability, the release) | `v1.1.5-prod-server` at cbcb563 | 2a7c247 | parts 1 to 3 built (`wf_6192c988-8ba`) and passed `MP_WORKERS=6 npm test` (unit 929, server 421, e2e 1938 passed, 12 skipped); the owner's deploy answers applied (5d7ce74) | merge v1.1.5's merge from `main` (it brings v1.1.4 and v1.1.5's Finalize); part 4 (items 13 to 18); the review (Opus lenses, the fresh-clone drill); Finalize; CP-1 | its own "Docs for Finalize" section |
-
-Worktrees live under `.claude/worktrees/<dir>` (the branch name with `/` replaced by `-`); recreate one on a new machine as
-`docs/agents/new-machine.md`, section 5, says.
-Merged branches are kept; they are not listed here.
+None. Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
+`/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
 
 ## Merged so far
 
@@ -51,18 +41,17 @@ Merged branches are kept; they are not listed here.
 | v1.1.2 classic multi-tab and data safety | 5f7d165 | `js/store.js`, the seal, the settle, the Put back question; B29 deferred to v1.1.4 |
 | v1.1.3 classic files and untrusted content | the merge after 58f6d4c | late file deletion (`mp.pendingDeletes`, the processor's 24 h hold), the inline move and its notice entry, import references, `js/untrusted.js`; B33 and B34 planned in v1.1.4 |
 | v1.1.4 classic crash, render and input fixes | the merge after c0f2062 | B29's Put back rule (events classified, the third case, Keep's marker), the phone layout (B26), the settings fixes (B1, B11, A12's version choice, B14's Max), export from parts (I3), one object URL per file (I1); `tools/look.mjs --viewports` with 320 px |
-| v1.1.5 production static server | the merge after 98264dd | the allowlist, ETag/304/gzip and the cache rules, `CSP_MODE`, the reminders hook and `/api/health`, shutdown and logging, the `/sw.js` tombstone and `/__dev/fault`, the `sw` project, `MP_WORKERS`; no classic file changed |
+| v1.1.5 production static server | 78cff10 | the allowlist, ETag/304/gzip and the cache rules, `CSP_MODE`, the reminders hook and `/api/health`, shutdown and logging, the `/sw.js` tombstone and `/__dev/fault`, the `sw` project, `MP_WORKERS`; no classic file changed |
+| v1.1.6 deploy files and release 1.1 (★, CP-1) | the merge after d5baaa8 | `deploy/` (Dockerfile, compose, README), `tools/check-host.mjs`, `check-container.mjs`, `npm run doctor`, the repository checks, `VERSION` 1.1 and its notes, `compat-live1.spec.js` (classic 1.0 over 1.1 data) |
 
 ## Merge order (roadmap §7)
 
-1. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
-   portability items and the fresh-clone review dimension (roadmap §7). It merges v1.1.5's merge from `main` first.
-
-v1.2.x stacks may be built meanwhile (§2.6), and merge only after CP-1 sign-off.
+1. CP-1's sign-off, then the tag `v1.1` on v1.1.6's merge commit.
+2. v1.2.0 onward in §7's order; v1.2.x branches merge only after the sign-off.
 
 ## Time gates
 
-- **The drain** (`checkpoints.md`): CP-1's cutover comes **no earlier than 2026-12-12 19:53 UTC**.
+- **The drain** (`checkpoints.md`): CP-1's cutover could come from 2026-12-12 19:53 UTC; that time has passed.
 - **The Oracle host** is retired only after CP-1 has been in use for a few days (roadmap §8, CP-1 step 10). It stays
   pending until then; remind the owner.
 - CP-2b needs the CP-1 deploy to have been live for 14 days (roadmap §8).
@@ -81,6 +70,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.1.5 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.5 e94f1bd | 701 | 380 (none skipped on Linux) | 1933 passed, 12 skipped | 8.9 min |
 | New machine, v1.1.4's Finalize | 28 logical | about 62 GB | 14 (`taskset -c 0-27`) | v1.1.4 c0f2062 | 597 | 70 | 2524 passed, 102 skipped | 11.8 min |
 | New machine, v1.1.5's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.5 5c7bce2 | 805 | 380 (none skipped on Linux) | 2554 passed, 102 skipped; timing pass 6 passed, 2 skipped | 14.1 min (e2e normal pass 12.6) |
+| New machine, v1.1.6's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.6 d3b0ddc | 1059 | 421 (none skipped on Linux) | 2626 passed, 102 skipped, 2 failed (one load-related, one older test race fixed in d5baaa8); timing pass 6 passed, 2 skipped | 11.6 min |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -105,7 +95,8 @@ suites there one at a time; CLAUDE.md's "at most 2 e2e suites at once" assumes f
 **The new machine (WSL 2):** 14 workers is its number (min(floor(28 / 2), floor((free GB - 2) / 2.5)) = 14; three clean
 runs at 14 on 2026-12-12 and 2026-12-13, free RAM never under 48 GB, at most 182 browser processes, no load-class
 failure). Two suites at once fit when their workers add up to 14 (v1.1.4's build at 8 with v1.1.6's at 6). The look
-tool's noise floor here is 0: `main` against itself differs in no pixel of any scene (2026-12-12).
+tool's same-tree noise here is not zero: `main` against itself has differed by up to 49 pixels in one scene (Settings at
+1440, Soft Light, the dialog's lower shadow edge), inside the default noise floor of 64 (v1.1.6's review, F-2).
 
 ## Known load flakes and their verdicts
 
@@ -158,6 +149,11 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.1.4 (build and fix loop 1), on the new machine at 8 workers:** WebKit `store-putback-events` C4 and C9, each a
   60 s `page.goto` timeout while two worktrees ran suites, each 3 of 3 alone. Finalize's run at 14 workers, alone, was
   clean.
+- **v1.1.6 (build, integrate and Finalize), at 14 workers:** WebKit `store-putback-events` C9 (a 60 s `page.goto`),
+  `[desktop] bugs-b09:108` (the item dialog still open after 10 s), `[mobile] inline-readonly:45` (a completion not stored in
+  10 s) and `[webkit] bugs-b21:427` (no download in time), each passing alone (3 of 3, 10 of 10 repeated). Not load:
+  `[desktop] untrusted-broken-image:146` failed 5 of 200 alone on `main` too, a test race in the spec (two valid orders of
+  a shared info object), fixed in d5baaa8.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

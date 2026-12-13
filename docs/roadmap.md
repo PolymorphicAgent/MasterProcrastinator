@@ -1742,7 +1742,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
       `/deploy/.env%3F` are 404; the MIME type comes from the path without the query;
     - the optional-module hook, `/api/health`'s `reminders` field and graceful shutdown;
     - production mode refuses the dev-only features.
-- [ ] **v1.1.6 — Deploy files and release 1.1** ★ 🚩 CP-1 · tag `v1.1`
+- [x] **v1.1.6 — Deploy files and release 1.1** ★ 🚩 CP-1 · tag `v1.1`
   - **`deploy/Dockerfile`:**
     - on the official Node 24 image (slim), running as an unprivileged user;
     - it copies only `server/` and the allowlisted site paths, never `COPY . .`;
