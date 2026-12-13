@@ -161,7 +161,12 @@ test('item 25: the dialog\'s own failure, in a page where the list never read th
   const cards = page.locator('#attachmentPreview .preview-card img');
   await expect(cards).toHaveCount(2);
   await expect.poll(async () => { const h = await history(cards.nth(0)); return h && h.length === 3 && isBlob(h[1]) && h[2] === 'img/placeholder.png'; }).toBe(true);
-  await expect.poll(async () => { const h = await history(cards.nth(1)); return h && h.length === 3 && isBlob(h[1]) && h[2] === placeholder; }).toBe(true);
+  // The thumbnail shares the icon's cached info object (fileInfoCache, one entry per file id). If the icon's decode error lands before
+  // the attachment loop's own record read and fileInfo have finished (under load), `decodes` is already false there, and the card keeps
+  // its built placeholder with no blob: step (setStoredImage is never called for it). Both orders are right; the user sees the
+  // placeholder either way. About 2.5% of repeats took the second order at 6 workers (v1.1.6 Finalize).
+  await expect(cards.nth(1)).toHaveAttribute('src', placeholder);
+  await expect.poll(async () => { const h = await history(cards.nth(1)); return h === null || (h.length === 3 && isBlob(h[1]) && h[2] === placeholder); }).toBe(true);
   expect(await decodesOf(page, 'f_ibrk')).toBe(false);
   expect(await page.evaluate(() => window.__bitmapCalls)).toBe(0);
 
