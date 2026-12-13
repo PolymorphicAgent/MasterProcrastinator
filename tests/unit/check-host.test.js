@@ -10,7 +10,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import zlib from 'node:zlib';
 import {
-  ORIGIN_IDS, PUBLIC_IDS, ToolError, buildPrivateProbes, diagnoseBytes, expectedCacheControl, judgeCsp, loadRepoModules, main,
+  ORIGIN_IDS, PUBLIC_IDS, ToolError, buildPrivateProbes, diagnoseBytes, expectedCacheControl, judgeCsp, judgeHsts, loadRepoModules, main,
   parseArgs, probesFromHtml, runChecks, show, urlPathOf,
 } from '../../tools/check-host.mjs';
 import { REPO_ROOT } from '../helpers/paths.js';
@@ -144,7 +144,7 @@ describe('the cache expectation, the bytes diagnosis and the probe builder', () 
   test('diagnoseBytes: line endings, injected markup, the first differing byte', () => {
     const file = Buffer.from('<html>\n<body>hi</body>\n</html>\n');
     assert.match(diagnoseBytes(Buffer.from(file.toString().replace(/\n/g, '\r\n')), file, { isHtml: true }), /^line endings only/);
-    assert.match(diagnoseBytes(Buffer.from(file.toString().replace('<body>', '<body><script>x()</script>')), file, { isHtml: true }), /injected markup \(<script added\)/);
+    assert.match(diagnoseBytes(Buffer.from(file.toString().replace('<body>', '<body><script>x()</script>')), file, { isHtml: true }), /^injected markup \(<script added: <script>\)$/);
     assert.match(diagnoseBytes(Buffer.from(file.toString().replace('<html>', '<html><style>a{}</style>')), file, { isHtml: true }), /<style added/);
     assert.match(diagnoseBytes(Buffer.from(`${file}<!-- cdn-cgi -->`), file, { isHtml: true }), /cdn-cgi added/);
     assert.match(diagnoseBytes(Buffer.from(`${file} `), file, { isHtml: true }), /first difference at byte 31 \(served 32 bytes, the file 31\)/);
@@ -153,6 +153,33 @@ describe('the cache expectation, the bytes diagnosis and the probe builder', () 
     // an already-present marker is not an injection
     const withScript = Buffer.from('<script>1</script>x');
     assert.match(diagnoseBytes(Buffer.from('<script>1</script>y'), withScript, { isHtml: true }), /^first difference at byte 18/);
+  });
+  test('diagnoseBytes names the added tag: a planted beacon script and a planted inline script, cut to 120 characters, no control characters', () => {
+    const file = Buffer.from('<html>\n<script src="js/a.js"></script>\n<body>hi</body>\n</html>\n');
+    const beacon = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\'{"token": "x"}\'></script>';
+    const served = Buffer.from(file.toString().replace('</body>', `${beacon}</body>`));
+    const d = diagnoseBytes(served, file, { isHtml: true });
+    assert.ok(d.startsWith('injected markup (<script added: <script defer src="https://static.cloudflareinsights.com/beacon.min.js"'), d);
+    assert.ok(!d.includes('</body>') && !d.includes('hi'), `nothing past the tag: ${d}`);
+    const inline = diagnoseBytes(Buffer.from(file.toString().replace('<body>', '<body><script>window.\u0007x = 1;</script>')), file, { isHtml: true });
+    assert.equal(inline, 'injected markup (<script added: <script>)', 'the file\'s own <script src> is skipped, the added one is named');
+    const long = diagnoseBytes(Buffer.from(file.toString().replace('<body>', `<body><script data-x="${'a'.repeat(300)}">`)), file, { isHtml: true });
+    assert.ok(long.length < 200 && /\.\.\.\)$/.test(long), long);
+    const ctl = diagnoseBytes(Buffer.from(file.toString().replace('<body>', '<body><script\u0001\nx="1">')), file, { isHtml: true });
+    assert.equal(ctl, 'injected markup (<script added: <scriptx="1">)');
+  });
+  test('judgeHsts: the server\'s value, an edge max-age of at least 15552000 with extras, never 15551999, never in origin mode', () => {
+    assert.equal(judgeHsts('max-age=31536000'), 'server');
+    assert.equal(judgeHsts('max-age=15552000'), 'edge');
+    assert.equal(judgeHsts('max-age=15552000; includeSubDomains; preload'), 'edge');
+    assert.equal(judgeHsts('max-age=63072000; includeSubDomains'), 'edge');
+    assert.equal(judgeHsts('max-age=15551999'), null);
+    assert.equal(judgeHsts('includeSubDomains; max-age=15551999'), null);
+    assert.equal(judgeHsts('xmax-age=99999999'), null);
+    assert.equal(judgeHsts(undefined), null);
+    assert.equal(judgeHsts(''), null);
+    assert.equal(judgeHsts('max-age=31536000', { strict: true }), 'server');
+    assert.equal(judgeHsts('max-age=15552000', { strict: true }), null);
   });
   test('buildPrivateProbes: a file probe for each DEV_ONLY entry that has a file, and a written skip for one that has none', () => {
     const probes = buildPrivateProbes(REPO_ROOT, mods.allowlist.DEV_ONLY);
@@ -275,6 +302,9 @@ describe('each check on canned responses', () => {
     assert.deepEqual(failing(hsts), ['hsts']);
     const noHsts = await run(world({ change: (req, res) => dropHeader(res, 'strict-transport-security') }));
     assert.deepEqual(failing(noHsts), ['hsts']);
+    // origin mode stays exact: the edge's 6-month value is accepted only by --public
+    const edge = await run(world({ change: (req, res) => setHeader(res, 'strict-transport-security', 'max-age=15552000; includeSubDomains') }));
+    assert.deepEqual(failing(edge), ['hsts']);
   });
 
   test('a dev response: X-MP-Root fails security-headers, and its value (a planted path) is in neither the text nor the --json output', async () => {
