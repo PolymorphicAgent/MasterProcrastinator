@@ -984,10 +984,15 @@ function storeAct(putBack, now, verdict) {
       // `dropped`: this commit never ran and wrote nothing, and Put back has shown the storage-full alert (R3). A done that took
       // this for its own failed write would keep records that nothing references.
       for (const spec of dropped) storeFinish(spec, { status: 'failed', ctx: {}, dropped: true });
-    } else if (now.kind === 'list') {
-      // The stored list is the one on screen now, and its seal matches. The list it overwrote (the fresh read) stopped using its
-      // files unless the list put back still references them: they are queued, never deleted here (§4.8, B8).
-      queueFreedFiles(fileRefsOf(now.list), parseStoredList(storeLastSealed.raw).list || []);
+    } else {
+      // Put back's own sealed write settles the stored state: any later sealed string this tab doesn't know was written by a 1.1 tab
+      // (the marker unchanged) or by a load's reseal (the marker moved), so the tab's marker is the stored one (DS-1)
+      storeTakeMarker();
+      if (now.kind === 'list') {
+        // The stored list is the one on screen now, and its seal matches. The list it overwrote (the fresh read) stopped using its
+        // files unless the list put back still references them: they are queued, never deleted here (§4.8, B8).
+        queueFreedFiles(fileRefsOf(now.list), parseStoredList(storeLastSealed.raw).list || []);
+      }
     }
   } else {
     // Keep: what is stored stays; only its seal is written, when it doesn't match, and the list is adopted. Keep writes the marker
@@ -996,6 +1001,8 @@ function storeAct(putBack, now, verdict) {
       storeWriteMarker();
       storeWriteSealOnly(now.raw);
       storeTakeMarker(); // this tab's own marker write sends it no event
+    } else if (now.kind === 'list') {
+      storeTakeMarker(); // an adoption by an answer is a consistent look, after g3 as after any other step (DS-1)
     }
     storeLastSealed = { raw: now.kind === 'list' ? now.raw : '[]' };
     state.tasks = taskEntries(now.list);

@@ -1405,3 +1405,69 @@ describe('B33: the marker helper and the hold', () => {
     assert.equal(s.run('storeMarkerHold()'), false);
   });
 });
+
+describe('v1.1.4 review loop 1: an answer settles the stored state (DS-1)', () => {
+  const raw = (list) => JSON.stringify(list);
+  const silently = (s, writes) => { for (const [k, v] of writes) s.storage.map.set(k, v); };
+  const X = [t('t_old', 'X from the old tab')];
+  const X2 = [t('t_old', 'X2 from the old tab')];
+  const X3 = [t('t_old', 'X3 from the old tab')];
+
+  // The question is open (the old tab wrote X, marker 99), then a gap: a load (marker 100) and another tab's delete leave a sealed D that
+  // no event announced, the re-check calls it g3 and the question stays open. An answer follows; then the old tab writes again (heard)
+  // and, in a second gap with no load, a 1.1 tab writes R, a reorder with a new task that stamps nothing. The marker is still the one
+  // the answer saw, so g1 resolves R: the tab adopts it and writes nothing. Before the fix the answer left `storeSeen.marker` at 99, g1
+  // failed, the question asked and Put back overwrote R with the older list.
+  for (const [name, putBack] of [['Keep', false], ['Put back', true]]) {
+    test(`${name} after g3 takes the marker: the old tab's next write and a gap with no load resolve by g1, and the 1.1 change survives`, () => {
+      const s = loadStore({ local: { ...sealedLocal(L1), [MARKER]: '99' }, state: { tasks: L1.map((x) => ({ ...x })) } });
+      s.run('storeLoadBegin()');
+      s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+      s.advance(250);
+      assert.equal(s.questionOpen(), true);
+      const D = [t('t_2', 'two')];
+      silently(s, [[MARKER, '100'], [SEAL, sealOf(raw(D))], ['hw.tasks', raw(D)]]);
+      s.run('storeResync()');
+      s.advance(250);
+      assert.equal(s.questionOpen(), true, 'g3: the question stays open');
+      s.answer(putBack);
+      s.advance(250);
+      assert.equal(s.questionOpen(), false);
+      assert.equal(s.run('storeSeen.marker'), '100', 'the answer is a consistent look: the marker is the stored one');
+      s.other([['hw.tasks', raw(X2)]], { deliver: 'each' });
+      s.advance(250);
+      assert.equal(s.questionOpen(), true);
+      const R = [t('t_2', 'two'), t('t_b', 'b')];
+      silently(s, [[SEAL, sealOf(raw(R))], ['hw.tasks', raw(R)]]);
+      s.run('storeResync()');
+      s.advance(250);
+      assert.equal(s.questionOpen(), false, 'g1: the marker has not moved since the answer');
+      assert.equal(s.stored(), raw(R), 'the 1.1 tab\'s list is not overwritten');
+      assert.deepEqual(s.titles(), ['two', 'b']);
+    });
+  }
+
+  test('the held answer (g3 at the re-check) takes the marker as well: Keep, held, then the same later gap', () => {
+    const s = loadStore({ local: { ...sealedLocal(L1), [MARKER]: '99' }, state: { tasks: L1.map((x) => ({ ...x })) } });
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    // the click's fresh read is a sealed string nobody announced: the answer is held, and g3 decides it
+    const D = [t('t_2', 'two')];
+    silently(s, [[MARKER, '100'], [SEAL, sealOf(raw(D))], ['hw.tasks', raw(D)]]);
+    s.answer(false);
+    assert.equal(s.run('storeDeciding'), true);
+    s.advance(250);
+    assert.equal(s.run('storeDeciding'), false);
+    assert.equal(s.run('storeSeen.marker'), '100');
+    s.other([['hw.tasks', raw(X3)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questionOpen(), true);
+    const R = [t('t_2', 'two'), t('t_b', 'b')];
+    silently(s, [[SEAL, sealOf(raw(R))], ['hw.tasks', raw(R)]]);
+    s.run('storeResync()');
+    s.advance(250);
+    assert.equal(s.questionOpen(), false);
+    assert.equal(s.stored(), raw(R));
+  });
+});
