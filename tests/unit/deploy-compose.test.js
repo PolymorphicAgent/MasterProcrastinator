@@ -1,6 +1,6 @@
 // deploy/docker-compose.mp.yml and deploy/.env.example (v1.1.6, brief items 3 and 4). The compose file has exactly the keys
-// the brief lists, so an added `privileged`, `network_mode`, `group_add`, `cap_add`, `command` ... fails by name; no port is
-// published (the service is only on the external network `tunnel`, 2026-12-13); the container is unprivileged and read-only with the data folder as
+// the brief lists, so an added `privileged`, `network_mode`, `group_add`, `cap_add`, `command` ... fails by name; the port is
+// published on loopback only (cloudflared runs on the host network, 2026-12-13); the container is unprivileged and read-only with the data folder as
 // its only writable mount; HOST and PORT are literals. No Docker here: tests/helpers/deploy-parse.js reads the file and
 // refuses any YAML construct it does not know.
 
@@ -18,7 +18,7 @@ import { REPO_ROOT } from '../helpers/paths.js';
 // Item 3's set, in the owner's key order.
 const SERVICE_KEYS = [
   'build', 'image', 'pull_policy', 'container_name', 'user', 'restart', 'environment', 'read_only', 'tmpfs', 'cap_drop',
-  'volumes', 'networks', 'stop_grace_period', 'healthcheck', 'logging',
+  'volumes', 'ports', 'stop_grace_period', 'healthcheck', 'logging',
 ];
 
 const service = () => {
@@ -58,9 +58,9 @@ describe('the top level and the service', () => {
     assert.ok(Object.keys(doc.services).length >= 1);
   });
 
-  test('the top level is exactly name, services and networks, and the name is mp', () => {
+  test('the top level is exactly name and services, and the name is mp', () => {
     const { doc } = readCompose();
-    assert.deepEqual(Object.keys(doc).sort(), ['name', 'networks', 'services']);
+    assert.deepEqual(Object.keys(doc).sort(), ['name', 'services']);
     assert.equal(doc.name, 'mp');
   });
 
@@ -153,25 +153,24 @@ describe('the container is unprivileged and read-only', () => {
   });
 });
 
-describe('the network: no published port, only the external tunnel network', () => {
-  test('there is no ports key (and no expose or network_mode) at all', () => {
+describe('the published port: loopback only', () => {
+  test('one short-syntax string, 127.0.0.1:8385 (or a bracketed ::1) to the Dockerfile\'s PORT, never every interface', () => {
     const s = service();
-    for (const k of ['ports', 'expose', 'network_mode']) assert.ok(!(k in s), `${k} is set: the server must be reachable only on the tunnel network`);
+    assert.ok(Array.isArray(s.ports) && s.ports.length === 1, 'exactly one published port');
+    assert.equal(typeof s.ports[0], 'string', 'short syntax (a string)');
+    const m = /^(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:.]+\]):(\d{1,5}):(\d{1,5})$/.exec(s.ports[0]);
+    assert.ok(m, `the port ${s.ports[0]} has no host address literal (host-address:host-port:container-port)`);
+    const [, host, hostPort, containerPort] = m;
+    assert.ok(host === '127.0.0.1' || host === '[::1]', `the port is published beyond loopback: ${host}`);
+    assert.equal(s.ports[0], '127.0.0.1:8385:' + dockerfilePort(), 'the owner chose 127.0.0.1:8385 for the host side');
+    assert.equal(hostPort, '8385');
+    assert.equal(containerPort, dockerfilePort(), "the container side is the Dockerfile's PORT");
   });
 
-  test('the service is on exactly the network tunnel', () => {
-    assert.deepEqual(service().networks, ['tunnel']);
-  });
-
-  test('the top-level networks entry is exactly tunnel, and it is external', () => {
-    const { doc } = readCompose();
-    assert.deepEqual(Object.keys(doc.networks), ['tunnel']);
-    assert.deepEqual(doc.networks.tunnel, { external: true });
-  });
-
-  test('the tunnel reaches the container by its name and the Dockerfile\'s PORT: container_name is mp', () => {
-    assert.equal(service().container_name, 'mp');
-    assert.match(dockerfilePort(), /^\d+$/);
+  test('no networks, expose or network_mode anywhere (the default network; cloudflared reaches the loopback port)', () => {
+    const s = service();
+    for (const k of ['networks', 'expose', 'network_mode']) assert.ok(!(k in s), `${k} is set on the service`);
+    assert.ok(!('networks' in readCompose().doc), 'a top-level networks entry');
   });
 });
 

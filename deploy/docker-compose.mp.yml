@@ -54,11 +54,11 @@ services:
         source: ${MP_DATA_DIR:-./data}
         target: /data
         bind: { create_host_path: false }
-    # No published port: the service joins the external Docker network `tunnel`, where cloudflared runs, and the tunnel's
-    # public hostname points at http://mp:8080 (the service and container name, and the container's own port). Nothing on
-    # the host's interfaces reaches the server. The network must exist already (`docker network create tunnel`).
-    networks:
-      - tunnel
+    # The port is published on the host's loopback only: cloudflared runs on the host network (`network_mode: host`), so it
+    # cannot resolve container names and reaches the server at http://127.0.0.1:8385. Never 0.0.0.0 or ::, which would open
+    # the server to the LAN and the internet: it has no write timeout (v1.1.5), so only the tunnel's clients may reach it.
+    ports:
+      - "127.0.0.1:8385:8080"
     # v1.1.5's shutdown has an 8 s deadline; the container gets 10 s to finish it.
     stop_grace_period: 10s
     # Exec form: no shell. Healthy means /api/health answers {"ok":true,...} on the container's own port.
@@ -73,7 +73,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-networks:
-  tunnel:
-    external: true
