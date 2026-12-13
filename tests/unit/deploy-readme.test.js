@@ -124,7 +124,9 @@ describe('the README\'s commands', () => {
       if (h !== -1) {
         const o = parseCheckHost(tokens.slice(h + 1), { cwd: '/work' });
         assert.ok(o.mode === 'origin' || o.mode === 'public', line);
-        assert.equal(o.repo, '/repo', `the container's checkout is /repo: ${line}`);
+        // parseArgs resolves --repo against cwd with the platform's path module, so on Windows /repo becomes C:\repo (a
+        // drive-relative root); the command itself runs in a Linux container, so compare with what resolve gives here.
+        assert.equal(o.repo, path.resolve('/work', '/repo'), `the container's checkout is /repo: ${line}`);
         hosts += 1;
       }
       const c = tokens.findIndex((t) => t.endsWith('check-container.mjs') && !t.includes(':'));
