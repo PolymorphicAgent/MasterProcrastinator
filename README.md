@@ -79,7 +79,7 @@ Version 2.0.0 is a full overhaul that keeps the original look and feel. The plan
 
 ## Privacy
 
-Out of the box the app sends nothing anywhere. Version 1.1 bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The live site gets 1.1 when it is deployed there; until then it still serves 1.0, which loads those libraries from jsDelivr and the fonts from Google Fonts. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
+Out of the box the app sends nothing anywhere. Version 1.1 bundles its libraries (three.js and `marked`) and its fonts in [`vendor/`](vendor/), so it makes no request to any other site. The live site serves 1.1 since 2026-12-13. The site's host, Cloudflare, adds its Web Analytics script to the pages; the app's Content Security Policy blocks it, so it never loads and nothing is sent. Reminders and feedback in 2.0 are opt-in, and the app says what they send before anything goes out.
 
 ## Bugs and ideas
 

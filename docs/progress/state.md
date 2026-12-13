@@ -11,21 +11,19 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-13, about 12:20 UTC** (v1.1.6's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-13, evening UTC** (CP-1's sign-off, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
 
-- **v1.1.0 to v1.1.6 are merged. CP-1 is next** (roadmap §8): the homelab deploy and classic 1.1. The drain's 7 days ended
-  2026-12-12 19:53 UTC, so the cutover may happen at any time the owner chooses.
-- **Waiting on the owner:** the Windows-side `npm test` of the merge commit (Git Bash and PowerShell), then CP-1's steps 1
-  to 9 with `deploy/README.md`, and the sign-off. After it: the README's Privacy sentence in a sign-off commit, the annotated
-  tag `v1.1` on the signed-off merge commit (the owner pushes), the checkpoint log's CP-1 row.
-- **After CP-1:** remind the owner to retire the Oracle host once 1.1 has been in use for a few days (step 10). v1.2.x may
-  be built meanwhile (§2.6) and merges only after the sign-off. Development already runs on the new machine (the move of
-  2026-12-11), so CP-1 step 11 is done apart from the owner's push of `main` and the tags.
-- **Next step for a parent:** if the owner has signed off, the sign-off commit and the tag; otherwise plan v1.2.0 from roadmap
-  §7 (brief, review of the brief, build on a branch that merges only after CP-1).
+- **CP-1 is signed off (2026-12-13).** The homelab serves classic 1.1 at `todo.polimorph.dev` (`deploy/README.md`; cloudflared
+  on the host network reaches `127.0.0.1:8385`), and the annotated tag `v1.1` is on the sign-off merge. The owner pushes
+  `main` and `v1.1`.
+- **Pending with the owner:** retire the Oracle host once 1.1 has been in use for a few days (CP-1 step 10; until then it
+  is the rollback target, §2.9).
+- **Next step for a parent:** plan v1.2.0 from roadmap §7 (brief, review of the brief, build).
+- Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
+  and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
@@ -46,8 +44,7 @@ None. Merged branches are kept and not listed here. Worktrees live under `.claud
 
 ## Merge order (roadmap §7)
 
-1. CP-1's sign-off, then the tag `v1.1` on v1.1.6's merge commit.
-2. v1.2.0 onward in §7's order; v1.2.x branches merge only after the sign-off.
+1. v1.2.0 onward in §7's order.
 
 ## Time gates
 

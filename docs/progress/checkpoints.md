@@ -8,6 +8,7 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 
 | CP | Commit deployed | Deployed on | Signed off on | Fix versions | Notes |
 |---|---|---|---|---|---|
+| CP-1 | `main` at 93d7f28 (site files as v1.1.6's merge 6bc70c5; the deploy fixes of 2026-12-13 on top), on the homelab with `deploy/README.md`; tag `v1.1` on the sign-off merge | 2026-12-13 | 2026-12-13 | `fix/v1.1.6-windows-repo-path`, `fix/cp1-deploy` (-2, -3), `fix/cp1-beacon` (-2) | Rollback: the Oracle host (classic 1.0), §2.9. Owner checks: tasks kept across the cutover, one console error (the Web Analytics beacon the CSP blocks, accepted), phone fine. `check-host --public` on todo.polimorph.dev: only the beacon's line break failed `bytes`, fixed in check-host (e7d75a3). Oracle retirement pending. |
 
 ## Before CP-1
 
