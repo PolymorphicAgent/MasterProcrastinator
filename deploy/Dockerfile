@@ -31,7 +31,7 @@ COPY version-readmes /app/version-readmes
 # The second RUN makes /app readable by everyone and writable by no one but root (a checkout made under a strict umask
 # would give uid 1000 unreadable files, and a loose one group or other write bits), then clears every setuid and setgid
 # bit in the image and fails the build if one is left, so nothing in the image can raise a process's privileges: the job
-# no-new-privileges does where Docker allows it.
+# no-new-privileges would do (the homelab's Docker can't start a container under it: see the compose file).
 RUN chmod -R u=rwX,go=rX /app \
     && find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
     && ! find / -xdev -type f -perm /6000 | grep .

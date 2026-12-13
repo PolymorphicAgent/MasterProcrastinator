@@ -17,7 +17,8 @@
 //   resolver   in a temporary root: a plain file resolves (the positive control) while a directory symlink and a file symlink
 //              that leave the root, and a sw.js symlink to js/app.js, are refused by the server's own resolveFile
 //   pid1       /proc/1/cmdline: node running `mp-server.mjs` directly (the compose file's setup), or Docker's init (docker-init, tini) running it
-//   caps       CapInh, CapPrm, CapEff, CapBnd and CapAmb are all zero and NoNewPrivs is 1. CapBnd is what proves cap_drop: [ALL]: a
+//   caps       CapInh, CapPrm, CapEff, CapBnd and CapAmb are all zero (NoNewPrivs is reported, not required: the homelab's
+//              Docker can't exec under no-new-privileges, and with an empty bounding set and no setuid file it adds nothing). CapBnd is what proves cap_drop: [ALL]: a
 //              non-root process has CapEff 0 whatever cap_drop says
 //   read-only  creating <app>/.mp-ro-probe-<pid>-<8 hex> fails with EROFS (or /proc/self/mountinfo shows the mount as ro). EACCES
 //              fails: /app is root-owned, so uid 1000 gets EACCES with or without read_only, and only EROFS proves the mount
@@ -232,10 +233,8 @@ export function judgeCaps(status) {
     else if (!/^0+$/.test(m[1])) bad.push(`${name}=${m[1].toLowerCase()}`);
   }
   const nnp = /^NoNewPrivs:\s*(\d+)\s*$/m.exec(text);
-  if (!nnp) bad.push('NoNewPrivs missing');
-  else if (nnp[1] !== '1') bad.push(`NoNewPrivs=${nnp[1]}`);
-  if (bad.length) return fail('caps', `${bad.join(', ')}; the compose file has cap_drop: [ALL] and no-new-privileges (a full CapBnd means cap_drop is missing)`);
-  return pass('caps', 'CapInh, CapPrm, CapEff, CapBnd and CapAmb are 0 and NoNewPrivs is 1');
+  if (bad.length) return fail('caps', `${bad.join(', ')}; the compose file has cap_drop: [ALL] (a full CapBnd means cap_drop is missing)`);
+  return pass('caps', `CapInh, CapPrm, CapEff, CapBnd and CapAmb are 0 (NoNewPrivs ${nnp ? nnp[1] : 'not shown'}, not required)`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
