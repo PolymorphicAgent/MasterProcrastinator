@@ -45,6 +45,58 @@ describe('docs/agents/new-machine.md', () => {
   });
 });
 
+/** The text of the `## <heading>` section of a Markdown document, up to the next `## ` heading ('' when there is none). */
+export function sectionOf(markdown, heading) {
+  const lines = markdown.split('\n');
+  const start = lines.findIndex((l) => l === `## ${heading}`);
+  if (start < 0) return '';
+  const end = lines.findIndex((l, i) => i > start && /^## /.test(l));
+  return lines.slice(start, end < 0 ? undefined : end).join('\n');
+}
+
+describe("README.md's Development section (v1.1.6, item 16)", () => {
+  const section = sectionOf(read('README.md'), 'Development');
+
+  test('the section is there, and the old Python server line is gone from the whole README', () => {
+    assert.ok(section.length > 200, 'a "## Development" section');
+    assert.doesNotMatch(read('README.md'), /http\.server/);
+    assert.doesNotMatch(read('README.md'), /^## Running it locally/m);
+  });
+
+  test('it gives the commands of the brief, and every `npm run <name>` in it is a package.json script', () => {
+    const names = npmRunNames(section);
+    for (const must of ['serve', 'doctor', 'test:unit', 'test:server']) assert.ok(names.includes(must), `npm run ${must} is in the section`);
+    for (const name of names) assert.ok(Object.hasOwn(pkg.scripts, name), `npm run ${name}: not a package.json script`);
+    assert.match(section, /\bnpm ci\b/);
+    assert.match(section, /PORT=8081 npm run serve/);
+    assert.match(section, /\$env:PORT=8081; npm run serve/, 'the PowerShell form');
+    assert.match(section, /MP_WORKERS=\d+ npm test/);
+    assert.match(section, /\.nvmrc/);
+  });
+
+  test('every repository path it names exists, and it links docs/agents/new-machine.md', () => {
+    const paths = repoPathsIn(section);
+    assert.ok(paths.includes('docs/agents/new-machine.md'), `read ${paths.length} paths: ${paths.join(', ')}`);
+    assert.deepEqual(paths.filter((p) => !exists(p)), []);
+    assert.deepEqual(commandProblems(section, { scripts: pkg.scripts, exists }), []);
+  });
+
+  test("the layout table names the folders and files the brief lists, and each one exists", () => {
+    const readme = read('README.md');
+    const layout = sectionOf(readme, 'Project layout');
+    for (const row of ['store', 'untrusted', 'server/', 'tests/', 'tools/', 'deploy/']) assert.ok(layout.includes(row), `the layout table has ${row}`);
+    for (const dir of ['server', 'tests', 'tools', 'deploy', 'js', 'css', 'vendor', 'version-readmes', 'proposals', 'docs']) assert.ok(exists(dir), dir);
+    assert.ok(exists('js/store.js') && exists('js/untrusted.js'));
+  });
+
+  test('sectionOf reads one section and stops at the next heading', () => {
+    const md = '# T\n\n## A\none\n\n## B\ntwo\n\n## C\nthree';
+    assert.equal(sectionOf(md, 'B'), '## B\ntwo\n');
+    assert.equal(sectionOf(md, 'C'), '## C\nthree');
+    assert.equal(sectionOf(md, 'D'), '');
+  });
+});
+
 describe('the reader and the verdict, on planted text', () => {
   const scripts = { doctor: 'x', 'test:unit': 'x', test: 'x' };
   const here = new Set(['tools/doctor.mjs', 'docs/agents/new-machine.md', 'deploy/']);
