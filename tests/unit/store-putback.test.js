@@ -1661,3 +1661,46 @@ describe('v1.1.4 review loop 1: rules of item 1 that no test pinned (DS-2)', () 
     assert.deepEqual(s.titles(), ['X from the old tab']);
   });
 });
+
+describe('v1.1.4 parent fix after loop 2: a stale foreign string starts no decision after a pageshow (PB-1b-2)', () => {
+  // A decision that ended (resolved in a gap, or this tab's own Put back write failed) leaves the old tab's X as storeSeen.last.
+  // After a bfcache gap that hid B's sealed edit P, pageshow's storeResync must adopt P at once: a 250 ms decision started from the
+  // stale X would receive B's later Put back of P (a list event alone: P's seal is already stored) as foreign, ask, and Put back
+  // would write over P. The Opus recheck of loop 2 found it (its enumeration: no sequence that the code before PB-1 handled is lost).
+  const raw = (l) => JSON.stringify(l);
+  const X = [t('t_old', 'X from the old tab')];
+  const X2 = [t('t_old2', 'X2 from the old tab')];
+  const silently = (s, writes) => { for (const [k, v] of writes) s.storage.map.set(k, v); };
+
+  const endings = {
+    'resolved in a gap by step 4 (B put L1 back, unheard)': (s) => { silently(s, [[SEAL, sealOf(raw(L1))], ['hw.tasks', raw(L1)]]); s.run('storeResync()'); s.advance(250); },
+    'resolved in a gap by g1 (B wrote Y, unheard)': (s) => { const Y = [...L1, t('t_y', 'y')]; silently(s, [[SEAL, sealOf(raw(Y))], ['hw.tasks', raw(Y)]]); s.run('storeResync()'); s.advance(250); s.advance(250); },
+    "this tab's Put back write failed": (s) => { s.storage.failSetItem((k) => k === 'hw.tasks'); s.answer(true); s.advance(300); s.storage.failSetItem(() => false); },
+  };
+
+  for (const [name, end] of Object.entries(endings)) {
+    for (const deliver of ['each', 'hold']) {
+      test(`${name}; bfcache hides B's P, pageshow, then within 250 ms the old tab writes and B puts P back (${deliver})`, () => {
+        const s = loadStore({ local: { ...sealedLocal(L1), [MARKER]: '99' }, state: { tasks: L1.map((x) => ({ ...x })) } });
+        s.run('storeLoadBegin()');
+        s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+        s.advance(250);
+        assert.equal(s.questionOpen(), true);
+        end(s);
+        assert.equal(s.questionOpen(), false);
+        assert.equal(s.run('storeSeen.last.verdict'), 'foreign', 'the stale last');
+        const base = JSON.parse(s.stored());
+        const P = [...base, t('t_p', 'p from B', { updatedAt: Date.now() + 1e7 })];
+        silently(s, [[SEAL, sealOf(raw(P))], ['hw.tasks', raw(P)]]); // B's edit, while this tab is in the bfcache
+        s.run('storeResync()'); // pageshow (persisted)
+        s.other([['hw.tasks', raw(X2)]], { deliver }); // the old tab writes
+        s.other([[SEAL, sealOf(raw(P))], ['hw.tasks', raw(P)]], { deliver }); // B's Put back of P: the seal is unchanged, a list event alone
+        s.release();
+        s.advance(300);
+        const asked = s.questionOpen();
+        if (asked) { s.answer(true); s.advance(600); }
+        assert.equal(s.stored(), raw(P), `P is still stored (question asked: ${asked})`);
+      });
+    }
+  }
+});

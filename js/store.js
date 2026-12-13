@@ -613,6 +613,8 @@ function storeDrain() {
 }
 
 function storeFinishDecision() {
+  // The newest string heard when a decision ends starts no later decision (storeAheadOfForeign; PB-1b-2).
+  storeSeen.settled = storeSeen.last;
   storeDisarm();
   storeDeciding = false;
   storeWaitingBlocked = false;
@@ -761,11 +763,14 @@ function storeThirdCase(read) {
  * read is ahead of the events (two old-tab writes and a load's reseal in one batch: the first event's read already sees the last string).
  * Only storeSync uses it, and only to START a decision, never to ask: the 250 ms read classifies after every event has been noted, and
  * asks only about a string it has received as foreign (storeThirdCase), so a stale `last` (a foreign string whose decision has ended, which
- * stays in storeSeen.last) can never make a question about a 1.1 tab's string (PB-1b).
+ * stays in storeSeen.last) can never make a question about a 1.1 tab's string (PB-1b). Nor does that stale `last` start a decision:
+ * one would hold back the adoption of the sealed read for 250 ms, and a 1.1 tab's Put back of that string within them (a list event alone,
+ * its seal already stored) would be received as foreign and asked about (PB-1b-2). So `last` counts only if no decision has ended since
+ * it was heard (storeSeen.settled, set by storeFinishDecision).
  */
 function storeAheadOfForeign(read) {
   const last = storeSeen.last;
-  return read.kind === 'list' && storeLastSealed !== null && !storeKnownRaw(read.raw) && !!(last && last.verdict === 'foreign' && !storeKnownRaw(last.raw));
+  return read.kind === 'list' && storeLastSealed !== null && !storeKnownRaw(read.raw) && !!(last && last !== storeSeen.settled && last.verdict === 'foreign' && !storeKnownRaw(last.raw));
 }
 
 /**
