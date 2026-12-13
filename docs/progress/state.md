@@ -11,22 +11,28 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-11, about 20:17 UTC** (v1.1.3's Finalize), on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
+**As of 2026-12-12, about 00:35 UTC** (the move to the new machine: the `docs/machine-move` merge, then the owner's
+approval of the blob audit's three improvements), on the original machine (Windows 11, 16 logical CPUs, 31.5 GB RAM).
+It is that machine's last `state.md`.
 
 ## Now
 
-- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.3 are merged. v1.1.4 is next: its brief is written, and
-  its branch is cut from `main` right after v1.1.3's merge. v1.1.5 is built and reviewed and waits for its turn.
-- **The machine move comes now, before CP-1** (the owner, 2026-12-11; `docs/decisions.md`, "Moving development to another
-  machine"): right after this merge, v1.1.4's branch is cut with its brief commit and the move's `state.md` is written on
-  a `docs/machine-move` branch; then the owner pushes, and the work goes on in a new session on the new machine
-  (`docs/agents/new-machine.md`).
-- If `git branch` shows no `v1.1.4-classic-fixes` on this machine, it hasn't been cut yet: its brief and the scripts of
-  its first commit are in `refs/wip/v1.1.4-planning-paused` (never pushed; `wip/PAUSED.md` says what each file is; its
-  scripts carry path placeholders).
+- The overhaul runs through roadmap §7 in order. v1.1.0 to v1.1.3 are merged. v1.1.4's branch is cut from v1.1.3's
+  merge with its brief commit (its tip is `9c5a9a2`); its build hasn't started. v1.1.5 is built and reviewed and
+  waits for its turn.
+- **Development moves to the new machine now, before CP-1** (the owner, 2026-12-11; `docs/decisions.md`, "Moving
+  development to another machine"). After the owner's push nothing is committed on the old machine
+  (`docs/agents/new-machine.md`, section 1); its checkout stays as a fallback until the new machine's baseline passes.
+- The `refs/wip/*` backups stay on the old machine and are never pushed. Everything v1.1.4 needs is on its branch: the
+  brief, and the parent's draft of its build workflow (`docs/progress/v1.1.4/build-workflow-draft.js`, written for
+  Windows; its header says what to adapt).
 - `chore/handover` is merged (the merge after 5f7d165): the repo carries everything a fresh clone needs for the move
   (`docs/agents/new-machine.md`).
-- **Next step for a parent:** follow the merge order below; the open branch table says what each branch waits for.
+- **Next step for a parent, on the new machine:** `docs/agents/new-machine.md`, section 3 (the downloads, asked once;
+  the owner's setup; the worker count, which until v1.1.5 merges is set with `taskset`, section 4; the baseline
+  `npm test` on `main`). Then v1.1.4: first plan the blob audit's three improvements, which the owner approved on
+  2026-12-11, into its brief as items 24 to 26 (its paragraph "Approved after the brief commit" has the audit's notes)
+  and check the added text; then its build, from the draft workflow adapted to the machine, and the merge order below.
 
 ## Open branches
 
@@ -34,7 +40,7 @@ Tips are the commits at the time of writing; trust `git log`, and check each tip
 
 | Branch | Base | Tip | Status | Next step | Docs for Finalize pending in its progress file |
 |---|---|---|---|---|---|
-| `v1.1.4-classic-fixes` (classic crash, render and input fixes; not ★, with an Opus reviewer on data safety) | `main` (the merge of v1.1.3) | not cut at the time of writing | brief written and re-checked against v1.1.3's merged code (`wf_fa899f65-d77`): 23 items (B29's third case, B25, B3 and O13, O4, B28, B26, B1, B31, B11, the settings write, B7, A12, B14, B4 and B17, B10 and B32, O2 and B15, B9, O3 and B16, B33, B34, B35, B36, the `readFiles` message) | cut it from `main`; its first commit (the brief, plus the roadmap and `docs/decisions.md` edits of the four scripts in the wip ref, among them the D28 and D29 rows); its build, a Sonnet workflow in parts (putback, layout, settings, input and data, decode and helper, integrate) | its own "Docs for Finalize" section |
+| `v1.1.4-classic-fixes` (classic crash, render and input fixes; not ★, with an Opus reviewer on data safety) | `main` (the merge of v1.1.3) | `9c5a9a2` | brief committed: 23 items (B29's third case, B25, B3 and O13, O4, B28, B26, B1, B31, B11, the settings write, B7, A12, B14, B4 and B17, B10 and B32, O2 and B15, B9, O3 and B16, B33, B34, B35, B36, the `readFiles` message), re-checked against v1.1.3's merged code (`wf_fa899f65-d77`), with the roadmap and `docs/decisions.md` edits of its first commit (among them D28 and D29); then the owner approved the blob audit's three improvements (2026-12-11), noted in the brief for planning as items 24 to 26; the build hasn't started | plan the three approved improvements into the brief as items 24 to 26 and check the added text (the brief's paragraph "Approved after the brief commit" has the audit's notes); then its build, a Sonnet workflow in parts (putback, layout, settings, input and data, decode and helper, integrate): adapt `docs/progress/v1.1.4/build-workflow-draft.js` to the machine (its header says how), then run it | its own "Docs for Finalize" section |
 | `v1.1.5-prod-server` (★, production static server) | `main` (cut at 8f9df95) | e1e2fd0 | waiting to merge (the addendum f98e040..e1e2fd0 added `MP_WORKERS`, the `run-e2e.mjs` argument check and printout, and `engines` plus `.nvmrc`; reviewed, and its last nits fixed by the parent in e1e2fd0) | its Finalize after v1.1.4 merges: merge `main` in, apply its "Docs for Finalize" to `CLAUDE.md` and `tests/helpers/README.md`, P4's roadmap edits for §7 v1.8.0, `npm test`, Summary, tick §7, merge | the whole "Docs for Finalize" section of `docs/progress/v1.1.5.md`, now including the `MP_WORKERS` lines; its replacement targets may have been reworded by the merges of v1.1.3 and v1.1.4: apply them in meaning |
 
 Worktrees live under `.claude/worktrees/<dir>` (the branch name with `/` replaced by `-`); recreate one on a new machine as
@@ -52,9 +58,9 @@ Merged branches are kept; they are not listed here.
 
 ## Merge order (roadmap §7)
 
-1. v1.1.4 (brief written; its 23 items include B29's third case, B33 and B34 from v1.1.3's fix loops, and B35, B36 and
-   the `readFiles` message from its Finalize; the theme-value checks and the blob audit's three improvements are not in
-   it, see Open owner items).
+1. v1.1.4 (brief committed; its 23 items include B29's third case, B33 and B34 from v1.1.3's fix loops, and B35, B36 and
+   the `readFiles` message from its Finalize; the blob audit's three improvements, approved by the owner on 2026-12-11,
+   are planned in before its build; the theme-value checks are not in it, see Open owner items).
 2. v1.1.5 (merges `main` first; its Finalize applies the Docs for Finalize).
 3. v1.1.6 = CP-1, with the tag `v1.1` on the signed-off merge commit; its entry also carries the doctor tool, the
    portability items and the fresh-clone review dimension (roadmap §7).
