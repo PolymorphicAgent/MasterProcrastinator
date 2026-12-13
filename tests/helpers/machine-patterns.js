@@ -11,8 +11,12 @@ const U = 'Us' + 'ers';
 const HOME = 'ho' + 'me';
 const APP = 'App' + 'Data';
 
-/** `/<home>/<name>/` or `/<U>/<name>/`: a name that is no placeholder (`<you>`, `$USER`, `{name}`, `%x%`) and no empty segment. */
-const HOME_FOLDER = new RegExp(`/(?:${HOME}|${U})/(?![<$%{.])[A-Za-z0-9_][A-Za-z0-9._-]*/`, 'g');
+/**
+ * `/<home>/<name>` or `/<U>/<name>`, with or without a slash after the name (FX-7): a name that is no placeholder (`<you>`,
+ * `$USER`, `{name}`, `%x%`) and no empty segment, and that ends where a name ends (end of text, a slash, a space, a quote,
+ * a backtick, punctuation), so `cd /<home>/alice`, `HOME=/<home>/alice` and `"/<home>/alice"` are all found.
+ */
+const HOME_FOLDER = new RegExp(`/(?:${HOME}|${U})/(?![<$%{.])[A-Za-z0-9_][A-Za-z0-9._-]*(?![A-Za-z0-9._-])`, 'g');
 
 /** A drive letter, a colon, one or two backslashes or a slash, and the users folder. */
 const WINDOWS_USER = new RegExp(`(?<![A-Za-z0-9])[A-Za-z]:(?:\\\\{1,2}|/)${U}(?![A-Za-z0-9])`, 'gi');
@@ -58,6 +62,9 @@ export function findings(text) {
   };
   add('home', HOME_FOLDER);
   add('windows-user', WINDOWS_USER);
+  // `c:/<U>/name` is one Windows user path: its tail also fits HOME_FOLDER now that no trailing slash is needed (FX-7).
+  const winSpans = [...text.matchAll(WINDOWS_USER)].map((m) => [m.index, m.index + m[0].length]);
+  for (let i = out.length - 1; i >= 0; i--) if (out[i].kind === 'home' && winSpans.some(([a, b]) => out[i].index >= a && out[i].index < b)) out.splice(i, 1);
   add('app-data', APP_DATA);
   for (const m of text.matchAll(EMAIL)) {
     const host = m[0].slice(m[0].lastIndexOf('@') + 1);

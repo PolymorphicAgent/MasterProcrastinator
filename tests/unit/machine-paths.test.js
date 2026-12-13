@@ -82,6 +82,17 @@ describe('the patterns, on planted strings', () => {
     assert.deepEqual(kinds(`/mnt/c/${U}/carol/Downloads`), ['home']);
   });
 
+  test('a home folder with no slash after the name: bare, in a command, an assignment, quotes or at the end of a sentence (FX-7)', () => {
+    for (const bare of [`cd /${HOME}/alice`, `HOME=/${HOME}/alice\n`, `"/${HOME}/alice"`, `'/${U}/bob'`, `\`/${HOME}/alice\``, `~ is /${HOME}/alice.`, `(/${HOME}/alice)`, `/${U}/carol`, `path=/${HOME}/dev-user_1\nnext`]) {
+      assert.deepEqual(kinds(bare), ['home'], JSON.stringify(bare));
+    }
+    assert.deepEqual(findings(`cd /${HOME}/alice`).map((f) => f.text), [`/${HOME}/alice`]);
+    assert.deepEqual(kinds(`/${HOME}/alice/x and /${HOME}/bob`), ['home', 'home'], 'with and without the slash');
+    for (const ok of [`/${HOME}/<you>`, `/${U}/<name>`, `/${HOME}/$USER`, `/${HOME}/%USER%`, `/${HOME}/{name}`, `/${HOME}/.hidden`, `/${HOME}/`, `/${HOME}`, `/${HOME}\n`, `a /${HOME} folder`, `/${U}/ and`]) {
+      assert.deepEqual(kinds(ok), [], JSON.stringify(ok));
+    }
+  });
+
   test('a placeholder name is no name', () => {
     for (const ok of [`/${HOME}/<you>/src`, `/${U}/<name>/x`, `/${HOME}/<x>/`, `/${HOME}/$USER/x`, `/${HOME}/{name}/x`, `/${HOME}/ and more`, `a /${HOME}/ folder`]) {
       assert.deepEqual(kinds(ok), [], ok);
