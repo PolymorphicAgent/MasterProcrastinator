@@ -262,21 +262,32 @@ test('item 24: a record deleted after the first draw draws as dangling at the ne
 test('item 24: a draw that throws midway leaves every shown URL live and loadable, and the next draw has live equal to shown', async ({ page }) => {
   await open(page, { tasks: [TASKS[0], { ...TASKS[1], description: 'boom' }, TASKS[2]] });
   const before = await snapshot(page);
-  await page.evaluate(() => {
+  expect(before.icons[2]).toMatch(/^blob:/); // Three's own file has a URL before the draw that never reaches Three's card
+  expect(await liveURLs(page)).toContain(before.icons[2]);
+  // the wrapper removes itself only when it throws (DC-1: it used to go on the first call, One's card, and render() never threw)
+  const threw = await page.evaluate(() => {
     const real = window.renderDescription;
     window.renderDescription = function (text) {
-      window.renderDescription = real; // once
-      if (text === 'boom') throw new Error('planted draw error');
+      if (text === 'boom') {
+        window.renderDescription = real;
+        throw new Error('planted draw error');
+      }
       return real.call(this, text);
     };
-    try { render(); } catch (err) { /* the planted error, out of render() */ }
+    let thrown = false;
+    try { render(); } catch (err) { thrown = err.message === 'planted draw error'; }
     window.renderDescription = real;
+    return thrown;
   });
+  expect(threw).toBe(true); // the planted error came out of render()
   await settled(page);
   const urls = await shownURLs(page);
   expect(urls.length).toBeGreaterThan(0); // One's card was drawn before the throw
   const live = await liveURLs(page);
   for (const u of urls) expect(live).toContain(u);
+  // the try/finally in render(): the sweep ran against the ids recorded so far, so the file that only the unreached card reads is revoked
+  expect(live).not.toContain(before.icons[2]);
+  expect(await page.evaluate((u) => window.__urls.revoked.includes(u), before.icons[2])).toBe(true);
   expect(await page.evaluate(async (u) => { const img = new Image(); img.src = u; await img.decode(); return img.naturalWidth; }, before.icons[0])).toBe(8);
   await page.evaluate(() => render()); // no throw this time
   await expect(page.locator('#todoList .todo-item')).toHaveCount(3);
