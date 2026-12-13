@@ -121,3 +121,37 @@ test('B15 (O2): Shift+N opens nothing', async ({ page }) => {
   await page.waitForTimeout(200);
   await expect(page.locator('#itemDialog')).not.toBeVisible();
 });
+
+// IN-1 (v1.1.4 review): the field branches that sit on the bare page, outside every dialog (the Settings and sort tests above are
+// stopped by `dialog[open]` or by a select): the filter box is an input, and a contenteditable element (or a child of one) is a field.
+test('B15 (O2): typing "n" in the filter box on the bare page types it and opens nothing', async ({ page }) => {
+  await boot(page);
+  await page.locator('#searchInput').focus();
+  await page.keyboard.press('n');
+  await expect(page.locator('#searchInput')).toHaveValue('n');
+  await page.waitForTimeout(200);
+  await expect(page.locator('#itemDialog')).not.toBeVisible();
+});
+
+test('B15 (O2): n typed in a contenteditable element, or on a child of one, opens nothing', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const host = document.createElement('div');
+    host.id = 'plantedEditable';
+    host.setAttribute('contenteditable', 'true');
+    host.innerHTML = '<span id="plantedChild">text</span>';
+    document.body.appendChild(host);
+  });
+  // a real key with the element focused (the focused-element branch), and a dispatched one on the child with the body focused (the target
+  // branch, through closest())
+  await page.locator('#plantedEditable').focus();
+  await page.keyboard.press('n');
+  await page.waitForTimeout(200);
+  await expect(page.locator('#itemDialog')).not.toBeVisible();
+  await page.evaluate(() => {
+    document.activeElement.blur();
+    document.getElementById('plantedChild').dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(200);
+  await expect(page.locator('#itemDialog')).not.toBeVisible();
+});
