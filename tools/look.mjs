@@ -200,7 +200,9 @@ async function seedPage(page, origin, tasks, theme, extra = {}) {
     localStorage.clear();
     localStorage.setItem('hw.tasks', JSON.stringify(tasks));
     localStorage.setItem('noFirstVisit', '1');
-    localStorage.setItem('lastLoadedVersion', '1.0');
+    // A returning user who has seen every version's notes: the JSON of a VERSION newer than any tree's, so no tree opens its
+    // version notes over the scenes (B4's check, v1.1.4, reads the bare string '1.0' as older; main's read it as current).
+    localStorage.setItem('lastLoadedVersion', JSON.stringify({ major: 999, minor: 0, ver: 999 }));
     localStorage.setItem('hw.particles', '0');
     localStorage.setItem('hw.mp_active_theme_v1', theme);
     for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v);
