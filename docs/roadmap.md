@@ -1641,7 +1641,7 @@ be built ∥ with v1.1.5–v1.1.6 and during CP-1 (separate files), and merges a
     - A timeboxed attempt to reproduce the double click on large fixtures is recorded in the progress file.
     - The real-data check goes to CP-1.
   - E2E for every item.
-- [ ] **v1.1.5 — Production static server** ★ (∥ v1.1.2–v1.1.4). Until it merges it owns `server/`, `tests/server/`,
+- [x] **v1.1.5 — Production static server** ★ (∥ v1.1.2–v1.1.4). Until it merges it owns `server/`, `tests/server/`,
   `playwright.config.js`, `tests/harness/sw-*`, `tests/e2e/sw/` and `tests/helpers/guard.js`. v1.1.2–v1.1.4 record any
   change they need there in their progress files (§2.6); their guard allowances live in their own specs (§6).
   - **An explicit allowlist** (`server/lib/allowlist.mjs`). It applies in every mode; `--dev` only adds the dev-only features (§6).
@@ -2656,8 +2656,10 @@ the main line.
 **Integration surface.**
 - `routes/reminders.mjs` exports `mountReminders(env)`. It validates the whole reminder configuration and returns
   `{handler, close, state}`, where `state` is `'off'` (no `MP_KEYS`), `'on'` or `'misconfigured'`. As v1.1.5 fixes
-  the contract: the server awaits it at start, before listening, for at most 5 s (later counts as `'misconfigured'`,
-  and a late result is closed); it reads `state` on every request; and the reminder routes reach `handler` only
+  the contract: the server imports the module and awaits `mountReminders` at start, before listening, inside one 5 s
+  deadline that starts before the import (later counts as `'misconfigured'`; an import that settles late is never
+  mounted, and a mount, or a result of the wrong shape (no `handler` and `close` functions), that settles late is
+  closed); it reads `state` on every request; and the reminder routes reach `handler` only
   while `state` is `'on'` (404 otherwise).
 - `keys.mjs` exports `runNewKey(label, {env, stdout, stderr, args})`, which returns the exit code; `mp-server.mjs
   --new-key <label>` calls it (v1.1.5 fixes the call).
