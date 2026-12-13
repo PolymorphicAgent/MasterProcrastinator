@@ -80,6 +80,19 @@ describe(`the notes of VERSION ${v.major}.${v.minor}`, () => {
     for (const word of [/24 hours/, /Export raw data/, /\bMax\b/, /theme editor/i]) assert.match(notes, word);
   });
 
+  test('what the notes and About promise is what classic does (FX-2, FX-3, FX-8)', () => {
+    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    const about = fs.readFileSync(path.join(REPO_ROOT, 'ABOUT.md'), 'utf8');
+    // Classic 1.1 has no undo: the 24 h hold is for another open tab and the next version, so the notes never promise one.
+    assert.doesNotMatch(notes, /\bundo/i, 'classic has no undo');
+    assert.match(notes, /24 hours/);
+    // The Put back question puts this tab's own list back (index.html's dialog), never "the old tab's list".
+    assert.doesNotMatch(about, /old tab'?s list/i);
+    assert.match(about, /put your own list back/i);
+    // Reset sets the smaller of 5,000 and Max (js/particles.js), so About says so.
+    assert.match(about, /reset\*\* for the default of 5,000 \(or for Max, if Max is lower\)/);
+  });
+
   test('the 2.0 notes stay (v2.0.0 rewrites them)', () => {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'version-readmes/2.0.md')));
   });
