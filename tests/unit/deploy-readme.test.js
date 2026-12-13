@@ -148,6 +148,20 @@ describe('the README\'s phrases', () => {
     }
   });
 
+  test('the tunnel network, the PID 1 text and the Cloudflare rules (2026-12-13)', () => {
+    const flat = README.replace(/\s+/g, ' ');
+    assert.ok(!/172\.18\.|8385|docker-init|init: true/.test(flat.replace(/the compose file has no `init`: Docker's init failed/, '')), 'no old address, port or init');
+    assert.ok(flat.includes('--network tunnel') && flat.includes('--origin http://mp:8080'), 'the origin pre-check runs on the tunnel network');
+    assert.ok(!flat.includes('--network host'));
+    assert.match(flat, /It must print `node server\/mp-server\.mjs`/);
+    assert.match(flat, /service of the tunnel's public hostname .* to `http:\/\/mp:8080`/);
+    assert.match(flat, /Single Redirect/);
+    assert.match(flat, /15552000/);
+    assert.ok(!flat.includes("Cloudflare's own HSTS setting stays off"));
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'docker-compose.mp.yml'), 'utf8');
+    assert.ok(/container_name: mp\b/.test(compose), 'the README\'s mp is the container name');
+  });
+
   test('there is a rollback heading, and the rollback section holds the purge, Export raw data, B6, B8, B19-B24 and the seal-broken sentence', () => {
     const rollback = section('Rollback');
     assert.ok(rollback.length > 500, 'a Rollback section with content');

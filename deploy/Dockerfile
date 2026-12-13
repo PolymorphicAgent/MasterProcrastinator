@@ -37,8 +37,8 @@ RUN chmod -R u=rwX,go=rX /app \
     && ! find / -xdev -type f -perm /6000 | grep .
 
 # The server listens on every interface inside the container (HOST); which address outside can reach it is the compose
-# file's published port. PORT is the container's side of that mapping. USER is numeric, after the last RUN, so a
-# numeric uid is all the container runtime has to know and nothing after it runs as root.
+# file's network (no published port, only the tunnel network). PORT is the port the tunnel reaches. USER is numeric,
+# after the last RUN, so a numeric uid is all the container runtime has to know and nothing after it runs as root.
 WORKDIR /app
 ENV HOST=0.0.0.0 PORT=8080
 USER 1000:1000
