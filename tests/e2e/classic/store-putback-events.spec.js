@@ -328,6 +328,29 @@ test.describe('B29: the events decide, not the moment a tab looks', () => {
     expect(await questionsAsked(page)).toBe(1);
   });
 
+  // PB-1 (v1.1.4 review): the same batch with TWO old-tab writes before the reseal: the first event's read already sees the last string,
+  // sealed by the load, so the third case has to look at what was heard (a foreign string not yet taken in), not only at the read's own seal.
+  test('the third case after a browser dialog with two old-tab writes: A\'s confirm is open while the old tab writes twice and C loads: after OK A asks', SMOKE, async ({ page, context }) => {
+    await bootA(page, THREE());
+    await countQuestions(page);
+    const oldTab = await plainOriginPage(context);
+    const confirmShown = nextDialog(page);
+    const deleted = page.evaluate(() => deleteTask(state.tasks.find((x) => x.title === 'Gamma').id, true));
+    const dialog = await confirmShown;
+    expect(dialog.message()).toBe('Delete this task?');
+    await writeKey(oldTab, 'hw.tasks', raw(OLD()));
+    await writeKey(oldTab, 'hw.tasks', raw(OLD_AGAIN()));
+    const c = await openClassic(context); // its load reseals the old tab's newer string
+    await expect.poll(() => storedRaw(c, 'hw.tasksSealBroken')).toBeTruthy();
+    await dialog.accept();
+    await deleted;
+    await expectQuestion(page);
+    expect(await storedTitles(page)).toEqual(['Alpha', 'Beta', 'The old tab wrote again']); // the delete has not run
+    await answerQuestion(page, true);
+    await expect.poll(() => storedTitles(page)).toEqual(['Alpha', 'Beta']);
+    expect(await questionsAsked(page)).toBe(1);
+  });
+
   test('C4 with a real browser dialog: A\'s alert is open while C loads and B answers and edits: A\'s question closes, A writes nothing', SMOKE, async ({ page, context, browserName }) => {
     test.skip(browserName === 'firefox', 'Firefox delivers the storage events during the dialog, so there is no batch to make: the test passes on the unchanged rule there and proves nothing (listed under "Untestable here")');
     await bootA(page, THREE());

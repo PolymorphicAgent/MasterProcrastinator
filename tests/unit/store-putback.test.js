@@ -1471,3 +1471,64 @@ describe('v1.1.4 review loop 1: an answer settles the stored state (DS-1)', () =
     assert.equal(s.stored(), raw(R));
   });
 });
+
+describe('v1.1.4 review loop 1: the third case in a batch whose first event is already behind the stored list (PB-1)', () => {
+  const raw = (list) => JSON.stringify(list);
+  const X1 = [t('t_old', 'X1 from the old tab')];
+  const X3 = [t('t_old', 'X3 from the old tab')];
+  const E1 = [t('t_1', 'one from B'), t('t_2', 'two')];
+  const pair = (list) => [[SEAL, sealOf(raw(list))], ['hw.tasks', raw(list)]];
+  const loadOf = (list) => [[MARKER, '1700000000000'], [SEAL, sealOf(raw(list))]];
+
+  test('two old-tab writes and a third tab\'s reseal of the second, handed over in one batch: the tab asks, and Put back writes its list', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X1)]], { deliver: 'hold' });
+    s.other([['hw.tasks', raw(X3)]], { deliver: 'hold' });
+    s.other(loadOf(X3), { deliver: 'hold' });
+    s.release();
+    s.advance(300);
+    assert.equal(s.questionOpen(), true, 'the first event\'s read already saw X3 sealed: that is the old tab\'s string, not a 1.1 write');
+    assert.deepEqual(s.titles(), ['one', 'two']);
+    s.log.length = 0;
+    s.answer(true);
+    s.advance(250);
+    assert.equal(s.stored(), raw(L1));
+  });
+
+  test('a 1.1 pair that follows an old-tab write in the same batch is still adopted with no question', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X1)]], { deliver: 'hold' });
+    s.other(pair(E1), { deliver: 'hold' });
+    s.release();
+    s.advance(300);
+    assert.equal(s.questions.length, 0);
+    assert.equal(s.questionOpen(), false);
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+    assert.equal(s.run('storeDeciding'), false);
+  });
+
+  test('two 1.1 pairs in one batch are adopted with no question', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.other(pair(E1), { deliver: 'hold' });
+    s.other(pair([t('t_1', 'one from B, again'), t('t_2', 'two')]), { deliver: 'hold' });
+    s.release();
+    s.advance(300);
+    assert.equal(s.questions.length, 0);
+    assert.deepEqual(s.titles(), ['one from B, again', 'two']);
+  });
+
+  test('B\'s pair, then the old tab\'s write and a load\'s reseal of it, all in one batch: the tab asks', () => {
+    const s = tab();
+    s.run('storeLoadBegin()');
+    s.other(pair(E1), { deliver: 'hold' });
+    s.other([['hw.tasks', raw(X1)]], { deliver: 'hold' });
+    s.other(loadOf(X1), { deliver: 'hold' });
+    s.release();
+    s.advance(300);
+    assert.equal(s.questionOpen(), true, 'the old tab\'s X1 is the stored list, resealed: it is not B\'s edit');
+    assert.deepEqual(s.titles(), ['one from B', 'two']);
+  });
+});

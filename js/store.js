@@ -746,13 +746,28 @@ function storeLookWhileWaiting(read) {
 /**
  * The third case of B29: a read whose seal matches but whose string is the old tab's (a third tab's load resealed it before the question
  * existed, or before this tab had read at all). It is a list that isn't this tab's own, and either is the last string received with the
- * verdict 'foreign', or isn't the last string and has its seal among the foreign ones. A string received as '11' is adopted.
+ * verdict 'foreign', or isn't the last string and has its seal among the foreign ones, or isn't the last string while the last string is a
+ * foreign one that this tab hasn't taken in (the read is ahead of the events). A string received as '11' is adopted.
  */
 function storeThirdCase(read) {
   if (read.kind !== 'list' || storeLastSealed === null || storeKnownRaw(read.raw)) return false;
   const last = storeSeen.last;
   if (last && last.raw === read.raw) return last.verdict === 'foreign';
-  return storeSeen.foreign.has(sealOf(read.raw));
+  if (storeSeen.foreign.has(sealOf(read.raw))) return true;
+  // The read is ahead of the events: the newest string this tab heard is the old tab's, and it hasn't been answered or adopted (it is not
+  // this tab's list), yet a different string is sealed now. That is a reseal that landed before the rest of a batch of events was
+  // noted (two old-tab writes and a load's reseal in one batch: the first event's read already sees the last string). Start the
+  // decision: the 250 ms read classifies after every event has been noted, and a '11' for the string adopts it (PB-1).
+  return !!(last && last.verdict === 'foreign' && !storeKnownRaw(last.raw));
+}
+
+/**
+ * A read whose seal matches while the newest event this tab heard is a seal event for another string: the read is ahead of the events
+ * (a batch handed over late: the first event's read already sees the last write). storeSync starts a decision for it, so that the 250 ms
+ * read classifies it after every event has been noted: a string that arrived as a '11' is adopted, the old tab's resealed string asks (PB-1).
+ */
+function storeAheadOfEvents(read) {
+  return read.kind === 'list' && storeLastSealed !== null && !storeKnownRaw(read.raw) && storeSeen.prevSeal !== null && storeSeen.prevSeal !== sealOf(read.raw);
 }
 
 /** Has the question's decision seen this fresh read's string before: the question's, this tab's list (or an answered one), or the last one received? */
@@ -1107,7 +1122,7 @@ function storeSync() {
   const seal = sealStatus(read);
   if (seal === 'ok' || seal === 'none') {
     // a read that matches but is the old tab's string (a load resealed it) is a decision, not an adoption: the question may be due
-    if (seal === 'ok' && storeThirdCase(read)) storeStartDecision();
+    if (seal === 'ok' && (storeThirdCase(read) || storeAheadOfEvents(read))) storeStartDecision();
     else storeAdopt(read);
   } else if (seal === 'missing' && storeLastSealed && storeLastSealed.raw === read.raw) {
     storeAdopt(read);
