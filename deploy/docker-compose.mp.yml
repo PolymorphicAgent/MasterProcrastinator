@@ -39,8 +39,8 @@ services:
       - /tmp:size=16m
     cap_drop:
       - ALL
-    security_opt:
-      - "no-new-privileges:true"
+    # security_opt:
+    #   - "no-new-privileges:true"
     # The data folder is the only writable mount, as a long-form bind with create_host_path: false, so a missing
     # folder makes `up` fail instead of Docker creating it empty and root-owned (which from v1.8 would start the server
     # on no data). MP_DATA_DIR comes from deploy/.env and is /mnt/sata512/mp/data (outside the checkout). Only an unset variable
