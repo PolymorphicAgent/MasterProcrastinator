@@ -63,3 +63,45 @@ for (const f of files) {
     assert.equal(r.stderr, '');
   });
 }
+
+// v1.1.6 (brief item 18): look.mjs's --viewports, in the shape of brief item 9 (v1.1.4 built it): the default is 1440, 1024 and 390,
+// 320 is a known name that is not in the default, the order given is the order kept, and an unknown name, a duplicate and an empty
+// list are usage errors, which the tool answers with exit 2 before it starts any server (so the exit cases run it for real).
+const LOOK = path.join(TOOLS, 'look.mjs');
+const lookArgs = (...more) => ['--base', 'a', '--head', 'b', ...more];
+
+test('look.mjs --viewports: the default is 1440, 1024 and 390 (320 is known, not default)', async () => {
+  const { parseArgs } = await import(pathToFileURL(LOOK).href);
+  assert.deepEqual(parseArgs(lookArgs()).viewportList.map((v) => v.name), ['1440', '1024', '390']);
+  assert.deepEqual(parseArgs(lookArgs('--viewports', '1440,1024,390,320')).viewportList.map((v) => v.name), ['1440', '1024', '390', '320']);
+});
+
+test('look.mjs --viewports=320 shots the one width, with the phone options', async () => {
+  const { parseArgs } = await import(pathToFileURL(LOOK).href);
+  const o = parseArgs(lookArgs('--viewports=320'));
+  assert.deepEqual(o.viewportList.map((v) => v.name), ['320']);
+  assert.deepEqual(o.viewportList[0].opts.viewport, { width: 320, height: 568 });
+  assert.equal(o.viewportList[0].opts.isMobile, true);
+});
+
+test('look.mjs --viewports keeps the order given, and trims the names', async () => {
+  const { parseArgs } = await import(pathToFileURL(LOOK).href);
+  assert.deepEqual(parseArgs(lookArgs('--viewports', '320,1440')).viewportList.map((v) => v.name), ['320', '1440']);
+  assert.deepEqual(parseArgs(lookArgs('--viewports=390, 1024')).viewportList.map((v) => v.name), ['390', '1024']);
+});
+
+const BAD_VIEWPORTS = [
+  ['an unknown name', ['--viewports', '1440,768'], /unknown viewport "768"/],
+  ['a duplicate', ['--viewports', '390,1440,390'], /names a width twice/],
+  ['an empty list', ['--viewports='], /--viewports is empty/],
+];
+for (const [what, args, message] of BAD_VIEWPORTS) {
+  test(`look.mjs --viewports with ${what} is a usage error (parseArgs throws, the tool exits 2 and prints the usage)`, async () => {
+    const { parseArgs } = await import(pathToFileURL(LOOK).href);
+    assert.throws(() => parseArgs(lookArgs(...args)), message);
+    const r = await run([LOOK, ...lookArgs(...args)]);
+    assert.equal(r.code, 2, `exit ${r.code}\n${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, message);
+    assert.match(r.stderr, /usage: node tools\/look\.mjs/);
+  });
+}
