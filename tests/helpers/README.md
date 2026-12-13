@@ -9,7 +9,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm test` | unit, server, then e2e |
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
-| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through: `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
+| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -17,8 +17,8 @@ How to write a spec against classic without reading the helpers' code. The rules
   reuses a running server. Never bind 8080, 8090 or 8191 from a test. Specs use relative URLs (`baseURL` is set), never a
   port.
 - **Several runs at once** (several worktrees, or several spec authors): give each its own `--output=<dir>`. The reporter
-  is `list`, so no HTML report gets overwritten.
-- **Load.** At most half the CPU cores are used as workers. Don't add `--workers`.
+  is `list`, so no HTML report gets overwritten. Concurrent runs also share the machine's workers (see Load).
+- **Load.** The worker count is `MP_WORKERS` (a positive integer, else the config throws); unset, half the logical CPUs, at least 1. The timing pass is always one worker. Don't add `--workers` or `-j` (`run-e2e.mjs` refuses them, exit 2): set `MP_WORKERS=4` (Git Bash), `$env:MP_WORKERS=4` (PowerShell; it lasts for the session, `Remove-Item Env:MP_WORKERS` ends it) or `set "MP_WORKERS=4"` (cmd.exe; with the quotes, so no trailing space is stored). A new machine sizes it first (`docs/agents/new-machine.md`). Concurrent runs share the machine: the sum of their `MP_WORKERS` stays within its budget. `tests/helpers/workers.js` (`workersFor({ env, cpus })`, `checkE2eArgs(args)`) does it, tested by `tests/unit/workers.test.js`.
 - A global setup checks the `X-MP-Root` header of the server against this worktree and stops the run with a clear message
   when another tree answers.
 
@@ -26,13 +26,16 @@ How to write a spec against classic without reading the helpers' code. The rules
 
 | Project | Browser setup | Runs |
 |---|---|---|
-| `desktop` | 1440x900 | every spec |
-| `tablet` | 1024x768 | every spec |
-| `mobile` | 390x844, touch, mobile emulation | every spec |
+| `desktop` | 1440x900 | every spec outside `tests/e2e/sw/` |
+| `tablet` | 1024x768 | every spec outside `tests/e2e/sw/` |
+| `mobile` | 390x844, touch, mobile emulation | every spec outside `tests/e2e/sw/` |
 | `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
 | `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
+| `sw` | Desktop Chrome 1440x900 with `serviceWorkers: 'allow'` (v1.1.5) | only `tests/e2e/sw/`, every test tagged `@timing` |
 | `firefox` | Desktop Firefox, 1440x900 (v1.1.1) | tests tagged `@smoke` |
 | `webkit` | Desktop Safari (WebKit), 1440x900 (v1.1.1) | tests tagged `@smoke` |
+
+`firefox` and `webkit` also run the `@smoke` cases of `tests/e2e/sw/` (the tombstone's main case). Every other project ignores `tests/e2e/sw/` except `sw`, and `sw` runs nothing else. Service workers are blocked in every project but `sw` and in files under `tests/e2e/sw/` that call `test.use({ serviceWorkers: 'allow' })`.
 
 Tags are **additive**: a test tagged `@nowebgl` runs in desktop, tablet and mobile as well as in nowebgl. A test that
 makes sense in one project only skips itself elsewhere:
@@ -68,7 +71,7 @@ Run one engine with `npx playwright test --project=firefox --output=<dir>`.
 Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
 `@forcedark` at the end of the title); the project filters match against the full title.
 
-**Timing-sensitive tests** (the touch and sw projects, the no-movement test; none yet) get the tag `@timing`. The normal
+**Timing-sensitive tests** (the `sw` project's tests, the touch project, the no-movement test) get the tag `@timing`. The normal
 pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in a second pass. `@timing` combines with the
 other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
 
@@ -170,6 +173,12 @@ guard({ allow: (testInfo) => (testInfo.project.name === 'nowebgl' ? [{ match: 's
 - A second browser context (a second tab pair, multi-tab tests) is not covered by `guard()`. Use
   `createGuard({ allow, origin: baseURL }).attach(context)` and call `.assertClean()` yourself at the end. (Another page in the
   test's own context is covered, WebSockets included.)
+- **A test's own fixture server (v1.1.5).** `allowOriginForTest(testInfo, origin)` lets requests to one more origin through (the
+  `swServer` fixture's server, which is not the project's `baseURL`). It is an origin, not a text allowance: it returns a
+  function that ends the registration, it is read at request time, and it ends with the test. `originsForTest(testInfo)` lists
+  the origins registered. `createGuard({ allowedOrigins })` takes a function that returns them, `handle.reportConsole(type, text)`
+  feeds the guard a message from a page Playwright does not drive, and `VIOLATION_REPORTER_SOURCE` is the init script that
+  reports a `securitypolicyviolation` in such a page (`rawchrome.js` uses all three). Nothing else is allowed this way.
 - Every spec must call `guard()` at its top level or in every top-level `test.describe`, and a spec that opens its own context
   (`newContext`, `browser.newPage`, `launch`, `launchPersistentContext`) must call `createGuard(`:
   `tests/unit/specs-guard.test.js` fails otherwise. `tests/e2e/infra/guard.spec.js` tests the guard itself and attaches its own.
@@ -460,6 +469,33 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
   `reducedWithoutBlobs` (annotation `untestable`), which checks `fileKind` on blobs made in the page and an octet-stream object URL opened through a link.
 
+## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
+
+The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in
+firefox and webkit). Every test there is `@timing` and each file calls `test.use({ serviceWorkers: 'allow' })`.
+
+- `import { test, expect } from '../../helpers/swserver.js'` gives the `swServer` fixture: its own `mp-server --dev` for the
+  test, with `url`, `port`, `root`, `fault(mode, on)` (10 s timeout), `restart({ dev, root, script })`, `stop()` (15 s),
+  `alive()`, `output()` and `stderr()`. It overrides `baseURL`, retries on `EADDRINUSE`, checks the printed root, has a backstop
+  that kills the child, and never touches `serviceWorkers`. `createSwServer()` is exported for the node tests. A page of the
+  fixture outside `tests/e2e/sw/` stays uncontrolled (`tests/e2e/infra/sw-fixture.spec.js`).
+- `rawchrome.js` drives pages over a plain DevTools connection, because Playwright's focus emulation keeps its pages `visible`
+  and makes CDP freezing a no-op (the frozen and hidden cases need a real one): `launchRawChrome()`, `newContext()`,
+  `newPage(url, { guard })` and a page's `evaluate`, `freeze`, `resume`, `reload` and `navigate`. Its pages are fed to a
+  `createGuard` instance by hand. `within(ms, label, promise)` rejects with a message that names the stalled step (it wraps
+  `browser.close`, 20 s, and the helpers' fetches and socket opens, so a stalled start fails fast), and the context's
+  `watchWorkers(guard)` (call it before the page that registers a worker) attaches the context's service workers and feeds
+  their console errors, exceptions and requests to the guard. Chromium only.
+- The harness page `tests/harness/sw-page.html` and `sw-page.js` (served by `--dev`): `window.__sw` has `id`, `loadId`,
+  `supported`, `controlledAtLoad`, `controlled()`, `retires`, `events`, `answered`, and the async `register(url)`, `update()`,
+  `makeCaches(names)`, `cacheNames()`, `registrations()` and `probe(url)`; `?answer=1` answers every retire message, `?dialog=1`
+  opens a `<dialog>`. `recordOf(loadId)` returns the `{ retires, events }` of the current or an earlier load of the tab (each load
+  keeps its record in `sessionStorage` under `mp.sw.records`, the last 10), so a read that a stall delayed past a navigation still
+  finds what the page saw.
+- A time check in these specs hangs on an event the test took itself (`updateAt`, taken just before `update()`, and `WAIT_MS` read
+  from the worker's source), never on when a message arrived: load delays a message, and the spec fails under load otherwise.
+- Run one: `MP_E2E_PASS=timing npx playwright test tests/e2e/sw --project=sw --output=<dir>` (PowerShell: `$env:MP_E2E_PASS='timing'`).
+
 ## A fresh clone, and a machine change
 
 See `docs/agents/new-machine.md` (setup, downloads asked once and run by the parent, worker sizing) and `docs/progress/state.md`. The owner pushes; agents never do.
@@ -503,10 +539,21 @@ bytes over a plain socket, for request shapes node's http client refuses to buil
 raw 0xFF byte, a second Host header): `payload` is a latin1 string or a Buffer, and it resolves `{ raw, status, closed }`
 (`status` is null when nothing came back, `closed` is false when the test gave up after `timeout` ms, 3000 by default).
 `runServer({ args, env })` runs it to completion, for start-up failures, and resolves `{ code, stdout, stderr }`. Always
-`await server.stop()` in an `after` hook.
+`await server.stop()` in an `after` hook. Both take `script` (another `mp-server.mjs`), `runServer` takes `timeout`, and a started
+server also has `stderr()` and `until(pattern)`. `startServer` resolves at the `root:` and `port:` lines, so wait for a later line
+(`until`) before comparing the whole output, and it fails on the child's `close`, not `exit`, so the stderr that explains a
+failure (`EADDRINUSE`) is in its message. **Every wait for a child server is 30 s** (`startServer`, `runServer`'s default
+`timeout`, `until`'s default): a loaded machine stalled single starts for about 10 s. `request` takes `body` (it sets
+`Content-Length`) and sends no `Accept-Encoding`, so a test that wants gzip passes `headers: { 'Accept-Encoding': 'gzip' }`.
+`copyServer(dest, { extra })` makes a production-shaped folder (`server/` without `routes/` and `lib/keys.mjs`, plus
+`listSiteFiles`) and returns the script path; tests that read or copy the site's files iterate `SITE` or `listSiteFiles`.
+A test that needs thousands of requests may use its own keep-alive agent, as `tests/server/allowlist.test.js` does, because
+`request()` opens one connection per call. A streamed-file open failure is best simulated by giving `createReadStream` an `fs`
+option whose `open` reports the error (it emits `'error'` with no `'open'`, as the OS does); destroying a stream after
+construction emits `'open'` first and does not model it.
 
 A test that spawns `mp-server` itself builds the child's environment with `childEnv(extra)`: the parent's environment plus
-`extra` (an `undefined` value removes a variable), with `HOST` and `PORT` of the parent left out unless `extra` sets them.
+`extra` (an `undefined` value removes a variable), with `HOST`, `PORT` and `CSP_MODE` of the parent left out unless `extra` sets them.
 `SERVER_SCRIPT` (the path of `server/mp-server.mjs`) and `REPO_ROOT` are exported for the same purpose.
 
 ## Reference copies (`/__dev/ref/<name>/`, dev server only)
