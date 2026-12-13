@@ -551,16 +551,23 @@ async function checkSwJs({ f, repo, mods }) {
 // paid feature. The owner accepted it on 2026-12-13 (docs/decisions.md): classic's CSP (script-src 'self') blocks the
 // script, so it never loads and sends nothing; the cost is one CSP error in the console. In public mode the bytes check
 // takes that one tag out of a served HTML document before comparing, and reports a warning, never a pass, when it did.
-const CF_BEACON = /<script\b[^>]*\ssrc=(["'])https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"']*\1[^>]*>\s*<\/script>/g;
+// The edge adds a line break with the tag (seen on the live hostname at the cutover: one byte more than the file once the
+// tag alone was taken out), so each of three spellings is tried: the tag alone, the tag with the line break after it, and
+// the line break before it with the tag. One of them must give the file byte for byte; nothing else is ever forgiven.
+const BEACON_TAG = String.raw`<script\b[^>]*\ssrc=(["'])https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"']*\1[^>]*>\s*<\/script>`;
+const CF_BEACON_FORMS = [BEACON_TAG, `${BEACON_TAG}\\r?\\n`, `\\r?\\n${BEACON_TAG}`].map((src) => new RegExp(src, 'g'));
 
-/** The served HTML with every Cloudflare Web Analytics beacon tag removed, and how many it removed. */
+/** The served HTML with every Cloudflare Web Analytics beacon tag removed (in each of the three spellings), and how many it removed. */
 export function stripCfBeacon(buf) {
-  let n = 0;
-  const text = buf.toString('latin1').replace(CF_BEACON, () => {
-    n += 1;
-    return '';
+  const text = buf.toString('latin1');
+  return CF_BEACON_FORMS.map((re) => {
+    let n = 0;
+    const out = text.replace(re, () => {
+      n += 1;
+      return '';
+    });
+    return { body: Buffer.from(out, 'latin1'), count: n };
   });
-  return { body: Buffer.from(text, 'latin1'), count: n };
 }
 
 async function checkBytes({ files, f, mode }, repo) {
@@ -581,10 +588,12 @@ async function checkBytes({ files, f, mode }, repo) {
       const isHtml = /\.html$/i.test(file);
       let body = r.res.body;
       if (mode === 'public' && isHtml && !body.equals(disk)) {
-        const stripped = stripCfBeacon(body);
-        if (stripped.count > 0) {
+        const forms = stripCfBeacon(body);
+        const match = forms.find((x) => x.count > 0 && x.body.equals(disk));
+        const first = forms.find((x) => x.count > 0);
+        if (match || first) {
           beaconed.push(p);
-          body = stripped.body;
+          body = (match ?? first).body;
         }
       }
       if (!body.equals(disk)) problems.push(`${p}: ${diagnoseBytes(body, disk, { isHtml })}`);

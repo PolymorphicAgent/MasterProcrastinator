@@ -313,6 +313,14 @@ describe('each check on canned responses', () => {
     for (const other of ['<script src="https://example.test/beacon.min.js"></script>', '<script>x()</script>', BEACON.replace('static.cloudflareinsights.com', 'static.cloudflareinsights.com.evil.test')]) {
       assert.deepEqual(failing(await run(world({ change: inject(other) }), 'public')), ['bytes'], other);
     }
+    // the edge's line break with the tag (the live hostname at the cutover: one byte more than the file without it), on either side
+    for (const spelled of [`${BEACON}\n`, `\n${BEACON}`, `${BEACON}\r\n`]) {
+      const r = await run(world({ change: inject(spelled) }), 'public');
+      assert.deepEqual(failing(r), [], JSON.stringify(spelled.slice(-14)));
+      assert.equal(byId(r, 'bytes').warn, true);
+    }
+    // but never two line breaks, nor a line break that isn't next to the tag
+    assert.deepEqual(failing(await run(world({ change: inject(`\n${BEACON}\n`) }), 'public')), ['bytes']);
     const both = await run(world({ change: inject(`${BEACON}<script>x()</script>`) }), 'public');
     assert.deepEqual(failing(both), ['bytes'], 'the beacon is taken out, the other script still fails');
     assert.equal(byId(await run(world(), 'public'), 'bytes').warn, undefined, 'no beacon, no warning');
