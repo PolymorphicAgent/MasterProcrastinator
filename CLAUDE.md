@@ -147,7 +147,9 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   matches that the tab decides on), never from a mismatched seal. **The third case:** a sealed string that is the old tab's (a load resealed it
   before the question existed) asks instead of being adopted (`storeThirdCase`, also through `storeSync`). A read that is ahead of the events (a batch handed over late)
   only starts a decision (`storeAheadOfEvents`, `storeAheadOfForeign`, in `storeSync`); the decision asks only about a string it has received as
-  foreign, never because the newest string heard was foreign once (a decision's end leaves that string in `storeSeen.last`, PB-1b). Every wait of a decision is armed through
+  foreign, never because the newest string heard was foreign once (a decision's end leaves that string in `storeSeen.last`, PB-1b), and a `last` that an ended decision settled
+  (`storeSeen.settled`) starts no decision either, so a pageshow adopts a missed 1.1 write at once (PB-1b-2). An answer after g3
+  takes the marker too: Keep beside its adoption, Put back after its own successful write (DS-1). Every wait of a decision is armed through
   `storeArm` with a generation counter, so a stale callback does nothing, and every step runs in `storeGuarded`, so an error ends the decision
   and is thrown again from a timer. A list the question shows and Put back writes is never older than a `'11'` string received during the
   decision (`answered`). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (a normal task, no
