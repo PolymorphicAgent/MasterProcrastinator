@@ -293,6 +293,31 @@ describe('each check on canned responses', () => {
     assert.deepEqual(clean.map((x) => x.id), [...ORIGIN_IDS], 'security-headers keeps its place in the list');
   });
 
+  test('Cloudflare Web Analytics\' beacon in the HTML: a warning in public mode, a failure in origin mode; any other script still fails (2026-12-13)', async () => {
+    // The tag as the homelab's edge injected it before </body> (the token and hash are made up here).
+    const BEACON = '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vcd15cbe7772f49c399c6a5babf22c1241717689176015" integrity="sha512-abc" data-cf-beacon=\'{"version":"2024.11.0","token":"0123abcd","r":1}\' crossorigin="anonymous"></script>';
+    const inject = (tag) => (req, res) => {
+      const p = req.path.split('?')[0];
+      if ((p === '/' || p === '/index.html') && res.status === 200 && !res.headers['content-encoding']) {
+        return { ...res, body: Buffer.from(res.body.toString('latin1').replace('</body>', `${tag}</body>`), 'latin1') };
+      }
+      return res;
+    };
+    const pub = await run(world({ change: inject(BEACON) }), 'public');
+    assert.deepEqual(failing(pub), []);
+    const b = byId(pub, 'bytes');
+    assert.equal(b.warn, true, 'a warning, never a plain pass');
+    assert.match(b.detail, /Cloudflare Web Analytics' beacon is taken out of \/ and \/index\.html/);
+    const origin = await run(world({ change: inject(BEACON) }), 'origin');
+    assert.ok(failing(origin).includes('bytes'), 'the origin never injects it, so there it is a failure (gzip fails too: the canned injection skips the gzipped body)');
+    for (const other of ['<script src="https://example.test/beacon.min.js"></script>', '<script>x()</script>', BEACON.replace('static.cloudflareinsights.com', 'static.cloudflareinsights.com.evil.test')]) {
+      assert.deepEqual(failing(await run(world({ change: inject(other) }), 'public')), ['bytes'], other);
+    }
+    const both = await run(world({ change: inject(`${BEACON}<script>x()</script>`) }), 'public');
+    assert.deepEqual(failing(both), ['bytes'], 'the beacon is taken out, the other script still fails');
+    assert.equal(byId(await run(world(), 'public'), 'bytes').warn, undefined, 'no beacon, no warning');
+  });
+
   test('a changed or missing security header fails security-headers, and HSTS is judged by hsts alone', async () => {
     const changed = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'x-content-type-options', 'sniff') : res) }));
     assert.deepEqual(failing(changed), ['security-headers']);

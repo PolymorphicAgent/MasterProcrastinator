@@ -547,9 +547,26 @@ async function checkSwJs({ f, repo, mods }) {
   return problems.length ? fail('sw-js', `/sw.js: ${problems.join('; ')}`) : pass('sw-js', `/sw.js is ${which}, no-cache, no CSP`);
 }
 
-async function checkBytes({ files, f }, repo) {
+// Cloudflare Web Analytics' automatic setup injects its beacon into every HTML page, and turning it off for one hostname is a
+// paid feature. The owner accepted it on 2026-12-13 (docs/decisions.md): classic's CSP (script-src 'self') blocks the
+// script, so it never loads and sends nothing; the cost is one CSP error in the console. In public mode the bytes check
+// takes that one tag out of a served HTML document before comparing, and reports a warning, never a pass, when it did.
+const CF_BEACON = /<script\b[^>]*\ssrc=(["'])https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"']*\1[^>]*>\s*<\/script>/g;
+
+/** The served HTML with every Cloudflare Web Analytics beacon tag removed, and how many it removed. */
+export function stripCfBeacon(buf) {
+  let n = 0;
+  const text = buf.toString('latin1').replace(CF_BEACON, () => {
+    n += 1;
+    return '';
+  });
+  return { body: Buffer.from(text, 'latin1'), count: n };
+}
+
+async function checkBytes({ files, f, mode }, repo) {
   const items = [{ p: '/', file: 'index.html' }, ...files.map((file) => ({ p: urlPathOf(file), file }))];
   const problems = [];
+  const beaconed = [];
   await Promise.all(
     items.map(async ({ p, file }) => {
       const r = await f.get(p);
@@ -561,10 +578,21 @@ async function checkBytes({ files, f }, repo) {
       } catch {
         return problems.push(`${file}: cannot read the repository's file`);
       }
-      if (!r.res.body.equals(disk)) problems.push(`${p}: ${diagnoseBytes(r.res.body, disk, { isHtml: /\.html$/i.test(file) })}`);
+      const isHtml = /\.html$/i.test(file);
+      let body = r.res.body;
+      if (mode === 'public' && isHtml && !body.equals(disk)) {
+        const stripped = stripCfBeacon(body);
+        if (stripped.count > 0) {
+          beaconed.push(p);
+          body = stripped.body;
+        }
+      }
+      if (!body.equals(disk)) problems.push(`${p}: ${diagnoseBytes(body, disk, { isHtml })}`);
     }),
   );
-  return verdict('bytes', problems.sort(), items.length, `${items.length} paths are byte for byte the repository's files`);
+  const v = verdict('bytes', problems.sort(), items.length, `${items.length} paths are byte for byte the repository's files`);
+  if (!v.ok || beaconed.length === 0) return v;
+  return { id: 'bytes', ok: true, warn: true, detail: `${items.length} paths are byte for byte the repository's files once Cloudflare Web Analytics' beacon is taken out of ${beaconed.sort().join(' and ')} (accepted 2026-12-13: the CSP blocks it, one console error)` };
 }
 
 async function checkHealth({ f }) {
