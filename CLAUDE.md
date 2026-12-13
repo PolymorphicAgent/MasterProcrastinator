@@ -145,7 +145,9 @@ data skips that icon, and Save removes `iconDataURL`, `iconName` and `iconType` 
   later, classifies again with `gap` true: g1 resolves a sealed string when the marker is unchanged since the last consistent look, g2 when a
   stamp is newer than `asked.at`, and g3 asks). The marker is taken only at the load and in a consistent look (a read of a list whose seal
   matches that the tab decides on), never from a mismatched seal. **The third case:** a sealed string that is the old tab's (a load resealed it
-  before the question existed) asks instead of being adopted (`storeThirdCase`, also through `storeSync`). Every wait of a decision is armed through
+  before the question existed) asks instead of being adopted (`storeThirdCase`, also through `storeSync`). A read that is ahead of the events (a batch handed over late)
+  only starts a decision (`storeAheadOfEvents`, `storeAheadOfForeign`, in `storeSync`); the decision asks only about a string it has received as
+  foreign, never because the newest string heard was foreign once (a decision's end leaves that string in `storeSeen.last`, PB-1b). Every wait of a decision is armed through
   `storeArm` with a generation counter, so a stale callback does nothing, and every step runs in `storeGuarded`, so an error ends the decision
   and is thrown again from a timer. A list the question shows and Put back writes is never older than a `'11'` string received during the
   decision (`answered`). `storePutBackAnswer(putBack)` runs in the button's click handler and **acts on a fresh read** (a normal task, no

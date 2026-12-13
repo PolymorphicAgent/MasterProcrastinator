@@ -1533,6 +1533,59 @@ describe('v1.1.4 review loop 1: the third case in a batch whose first event is a
   });
 });
 
+describe('v1.1.4 fix loop 2: a foreign string whose decision has ended never makes a question about a later 1.1 write (PB-1b)', () => {
+  // storeSeen.last keeps the old tab's string X with the verdict 'foreign' after the decision about it has ended. The ahead-of-the-events
+  // rule of PB-1 may start a decision for a sealed string that isn't X, but only a string received as foreign may be asked about.
+  const raw = (list) => JSON.stringify(list);
+  const silently = (s, writes) => { for (const [k, v] of writes) s.storage.map.set(k, v); };
+  const X = [t('t_old', 'X from the old tab')];
+  const sealedPair = (list) => [[SEAL, sealOf(raw(list))], ['hw.tasks', raw(list)]];
+  const withOpenQuestion = () => {
+    const s = loadStore({ local: { ...sealedLocal(L1), [MARKER]: '99' }, state: { tasks: L1.map((x) => ({ ...x })) } });
+    s.run('storeLoadBegin()');
+    s.other([['hw.tasks', raw(X)]], { deliver: 'each' });
+    s.advance(250);
+    assert.equal(s.questionOpen(), true);
+    return s;
+  };
+  const laterWriteIsAdopted = (s, P) => {
+    silently(s, sealedPair(P)); // another 1.1 tab writes P; this tab hears nothing
+    s.run('storeResync()');
+    s.advance(300);
+    const asked = s.questionOpen();
+    if (asked) { s.answer(true); s.advance(500); }
+    assert.equal(asked, false, 'no question about a string a 1.1 tab wrote');
+    assert.equal(s.stored(), raw(P), 'the 1.1 tab\'s list is still the stored one');
+    assert.deepEqual(s.titles(), P.map((x) => x.title));
+  };
+
+  for (const [name, answer] of [
+    ['another 1.1 tab answered Put back (the question resolves by step 4)', [L1, 'putback']],
+    ['another 1.1 tab wrote a list this tab missed (the question resolves by g1)', [[t('t_1', 'one'), t('t_2', 'two'), t('t_y', 'y')], 'edit']],
+  ]) {
+    test(`after a question resolved in a gap: ${name}, a later unheard 1.1 write P is adopted and never put back over`, () => {
+      const s = withOpenQuestion();
+      silently(s, sealedPair(answer[0]));
+      s.run('storeResync()');
+      s.advance(250);
+      assert.equal(s.questionOpen(), false, 'resolved');
+      assert.equal(s.run('storeSeen.last.verdict'), 'foreign', 'the old tab\'s X is still the newest string heard');
+      laterWriteIsAdopted(s, [...answer[0], t('t_p', 'p from the 1.1 tab')]);
+    });
+  }
+
+  test('after this tab\'s own Put back write failed, a later unheard 1.1 write P is adopted and never put back over', () => {
+    const s = withOpenQuestion();
+    s.storage.failSetItem((key) => key === 'hw.tasks');
+    s.answer(true);
+    s.advance(300);
+    s.storage.failSetItem(() => false);
+    assert.equal(s.questionOpen(), false);
+    assert.equal(s.stored(), raw(X), 'the failed write changed nothing');
+    laterWriteIsAdopted(s, [t('t_1', 'one'), t('t_p', 'p from the 1.1 tab')]);
+  });
+});
+
 describe('v1.1.4 review loop 1: rules of item 1 that no test pinned (DS-2)', () => {
   const raw = (list) => JSON.stringify(list);
   const pair = (list) => [[SEAL, sealOf(raw(list))], ['hw.tasks', raw(list)]];

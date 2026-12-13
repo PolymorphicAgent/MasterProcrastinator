@@ -746,19 +746,26 @@ function storeLookWhileWaiting(read) {
 /**
  * The third case of B29: a read whose seal matches but whose string is the old tab's (a third tab's load resealed it before the question
  * existed, or before this tab had read at all). It is a list that isn't this tab's own, and either is the last string received with the
- * verdict 'foreign', or isn't the last string and has its seal among the foreign ones, or isn't the last string while the last string is a
- * foreign one that this tab hasn't taken in (the read is ahead of the events). A string received as '11' is adopted.
+ * verdict 'foreign', or isn't the last string and has its seal among the foreign ones. A string received as '11' is adopted. This is the
+ * test that lets a decision ask (storeDecide); it names a string only by what was received about that very string.
  */
 function storeThirdCase(read) {
   if (read.kind !== 'list' || storeLastSealed === null || storeKnownRaw(read.raw)) return false;
   const last = storeSeen.last;
   if (last && last.raw === read.raw) return last.verdict === 'foreign';
-  if (storeSeen.foreign.has(sealOf(read.raw))) return true;
-  // The read is ahead of the events: the newest string this tab heard is the old tab's, and it hasn't been answered or adopted (it is not
-  // this tab's list), yet a different string is sealed now. That is a reseal that landed before the rest of a batch of events was
-  // noted (two old-tab writes and a load's reseal in one batch: the first event's read already sees the last string). Start the
-  // decision: the 250 ms read classifies after every event has been noted, and a '11' for the string adopts it (PB-1).
-  return !!(last && last.verdict === 'foreign' && !storeKnownRaw(last.raw));
+  return storeSeen.foreign.has(sealOf(read.raw));
+}
+
+/**
+ * A read whose seal matches and isn't the string of the newest event, while that event was a foreign string this tab hasn't taken in: the
+ * read is ahead of the events (two old-tab writes and a load's reseal in one batch: the first event's read already sees the last string).
+ * Only storeSync uses it, and only to START a decision, never to ask: the 250 ms read classifies after every event has been noted, and
+ * asks only about a string it has received as foreign (storeThirdCase), so a stale `last` (a foreign string whose decision has ended, which
+ * stays in storeSeen.last) can never make a question about a 1.1 tab's string (PB-1b).
+ */
+function storeAheadOfForeign(read) {
+  const last = storeSeen.last;
+  return read.kind === 'list' && storeLastSealed !== null && !storeKnownRaw(read.raw) && !!(last && last.verdict === 'foreign' && !storeKnownRaw(last.raw));
 }
 
 /**
@@ -1122,7 +1129,7 @@ function storeSync() {
   const seal = sealStatus(read);
   if (seal === 'ok' || seal === 'none') {
     // a read that matches but is the old tab's string (a load resealed it) is a decision, not an adoption: the question may be due
-    if (seal === 'ok' && (storeThirdCase(read) || storeAheadOfEvents(read))) storeStartDecision();
+    if (seal === 'ok' && (storeThirdCase(read) || storeAheadOfEvents(read) || storeAheadOfForeign(read))) storeStartDecision();
     else storeAdopt(read);
   } else if (seal === 'missing' && storeLastSealed && storeLastSealed.raw === read.raw) {
     storeAdopt(read);
