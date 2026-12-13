@@ -8,16 +8,14 @@
 //  - not @forcedark: particles are WebGL pixels, and every assertion reads state (storage, scene graph, globals), which
 //    Force Dark does not change.
 //
-// Left out on purpose: negative and very large amounts. classic accepts them (the amount is unbounded) and a negative one
-// throws in init(). That is B14, whose test.fail() the bugs2 part owns, so this spec only uses amounts a user can sensibly
-// type (100, 250, 3500) and text.
+// Left out on purpose: negative and very large amounts, and Max (B14, fixed in v1.1.4: bugs-b14.spec.js and settings-particle-max.spec.js);
+// this spec uses amounts a user can sensibly type (100, 250, 5000) and text. The default and Reset were 3500 until v1.1.4 (B14).
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard(); // nothing to allow: with WebGL available classic's console stays clean
@@ -34,7 +32,7 @@ async function boot(page, local = {}) {
 }
 
 async function openSettings(page) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -59,21 +57,21 @@ function readParticles(page) {
 }
 
 // Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
-test('with nothing stored: particles on, 3500 of them, the amount is not stored until changed', async ({ page }) => {
+test('with nothing stored: particles on, 5000 of them, the amount is not stored until changed', async ({ page }) => {
   await boot(page);
   const p = await readParticles(page);
   expect(p).toMatchObject({
     hasParticles: true,
-    points: 3500,
+    points: 5000,
     sceneChildren: 1,
     animating: true,
     stateOn: true,
-    stateCount: 3500,
+    stateCount: 5000,
     toggleChecked: true,
-    countValue: '3500',
+    countValue: '5000',
     optsHidden: false,
   });
-  expect(p.originalPositions).toBe(3500 * 3);
+  expect(p.originalPositions).toBe(5000 * 3);
   const local = await readLocal(page);
   expect(local['hw.particles']).toBeUndefined(); // changes on purpose in v1.1.2: a setting is written when it changes (the load wrote '1')
   expect(local['hw.particlesCount']).toBeUndefined();
@@ -101,18 +99,18 @@ test('toggling off removes the particles, hides the amount field and stores 0; t
   await boot(page);
   await openSettings(page);
 
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   let p = await readParticles(page);
   expect(p).toMatchObject({ hasParticles: false, sceneChildren: 0, animating: false, stateOn: false, toggleChecked: false, optsHidden: true, fieldSpan2: true, spacerHidden: true, originalPositions: 0 });
   expect((await readLocal(page))['hw.particles']).toBe('0');
   await expect(page.locator('#particleOpts')).toBeHidden();
   expect((await readLocal(page))['hw.particlesCount']).toBeUndefined(); // the amount is not touched
 
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.waitForFunction(() => animationId !== null);
   p = await readParticles(page);
-  expect(p).toMatchObject({ hasParticles: true, points: 3500, sceneChildren: 1, animating: true, stateOn: true, toggleChecked: true, optsHidden: false, fieldSpan2: false, spacerHidden: false });
-  expect(p.originalPositions).toBe(3500 * 3);
+  expect(p).toMatchObject({ hasParticles: true, points: 5000, sceneChildren: 1, animating: true, stateOn: true, toggleChecked: true, optsHidden: false, fieldSpan2: false, spacerHidden: false });
+  expect(p.originalPositions).toBe(5000 * 3);
   expect((await readLocal(page))['hw.particles']).toBe('1');
   await expect(page.locator('#particleOpts')).toBeVisible();
 });
@@ -120,7 +118,7 @@ test('toggling off removes the particles, hides the amount field and stores 0; t
 test('particles switched off stay off after a reload', async ({ page }) => {
   await boot(page);
   await openSettings(page);
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.reload();
   await waitForLoaded(page);
   const p = await readParticles(page);
@@ -138,9 +136,9 @@ test('typing a new amount makes exactly that many particles, stores it, and keep
   let p = await readParticles(page);
   expect(p).toMatchObject({ hasParticles: true, points: 100, sceneChildren: 1, stateCount: 100, countValue: '100' });
   expect((await readLocal(page))['hw.particlesCount']).toBe('100');
-  // Odd: regenerateParticles() never resets originalPositions, so init() appends to it: the old 3500 points' home
+  // Odd: regenerateParticles() never resets originalPositions, so init() appends to it: the old 5000 points' home
   // positions stay first, and the elastic pull-back of the new points aims at those. Pinned as it is.
-  expect(p.originalPositions).toBe(3500 * 3 + 100 * 3);
+  expect(p.originalPositions).toBe(5000 * 3 + 100 * 3);
 
   await page.reload();
   await page.waitForFunction(() => typeof particles !== 'undefined' && !!particles);
@@ -150,15 +148,15 @@ test('typing a new amount makes exactly that many particles, stores it, and keep
 });
 
 // Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
-test('Reset puts the amount back to 3500 in the field, the state, storage and the scene', async ({ page }) => {
+test('Reset puts the amount back to 5000 in the field, the state, storage and the scene', async ({ page }) => {
   await boot(page, { 'hw.particlesCount': '250' });
   expect((await readParticles(page)).points).toBe(250);
   await openSettings(page);
-  await press(page, page.locator('#particle-reset'));
-  await page.waitForFunction(() => particles.geometry.attributes.position.count === 3500);
+  await page.locator('#particle-reset').click();
+  await page.waitForFunction(() => particles.geometry.attributes.position.count === 5000);
   const p = await readParticles(page);
-  expect(p).toMatchObject({ points: 3500, stateCount: 3500, countValue: '3500' });
-  expect((await readLocal(page))['hw.particlesCount']).toBe('3500');
+  expect(p).toMatchObject({ points: 5000, stateCount: 5000, countValue: '5000' });
+  expect((await readLocal(page))['hw.particlesCount']).toBe('5000');
 });
 
 test('a stored amount is used at start-up', async ({ page }) => {
@@ -168,11 +166,11 @@ test('a stored amount is used at start-up', async ({ page }) => {
 });
 
 // Changes on purpose in v1.1.4 (B14): the particle default and Reset become 5,000, and the count is an integer from 0 to Max.
-test('a stored amount that is text or empty falls back to 3500 (and is left in storage)', async ({ page }) => {
+test('a stored amount that is text or empty falls back to 5000 (and is left in storage, never written)', async ({ page }) => {
   for (const bad of ['abc', '']) {
     await boot(page, { 'hw.particlesCount': bad });
     const p = await readParticles(page);
-    expect(p, `stored ${JSON.stringify(bad)}`).toMatchObject({ points: 3500, stateCount: 3500, countValue: '3500' });
+    expect(p, `stored ${JSON.stringify(bad)}`).toMatchObject({ points: 5000, stateCount: 5000, countValue: '5000' });
     expect((await readLocal(page))['hw.particlesCount']).toBe(bad);
   }
 });
@@ -186,13 +184,14 @@ test('text in the amount field is ignored: nothing is stored and the particles a
     return particles.geometry.attributes.position.count;
   });
   // A number input can't be typed into with text (fill() refuses), so set the value as a script would. The browser's
-  // sanitisation turns 'abc' into an empty value, and parseInt('') is NaN.
+  // sanitisation turns 'abc' into an empty value, which is no whole number.
   await page.locator('#particleCount').evaluate((el) => {
     el.value = 'abc';
     el.dispatchEvent(new Event('change', { bubbles: true }));
   });
   const p = await readParticles(page);
-  expect(p).toMatchObject({ points: before, stateCount: 3500, countValue: '' });
+  // Changes on purpose in v1.1.4 (B14): the field shows the current count again (it showed the empty value)
+  expect(p).toMatchObject({ points: before, stateCount: 5000, countValue: '5000' });
   expect(await page.evaluate(() => geometry === window.__geometryBefore)).toBe(true);
   expect((await readLocal(page))['hw.particlesCount']).toBeUndefined();
 });
@@ -227,8 +226,8 @@ test('moving the mouse sets the parallax target (-1 to +1 across the window), wh
   await boot(page, { 'hw.particlesCount': '200' });
   const size = page.viewportSize();
   const read = () => page.evaluate(() => ({ x: mouseX, y: mouseY }));
-  // On the mobile project the layout viewport is wider than the screen (about 880 px against 390), so only the ordering
-  // of the targets is asserted, not their size: left < right and top < bottom.
+  // Only the ordering of the targets is asserted, not their size: left < right and top < bottom. (Before B26 the layout viewport of the
+  // mobile project was wider than the screen, about 880 px against 390, which made the sizes meaningless; it fits the screen now.)
   await page.mouse.move(1, 1);
   const topLeft = await read();
   await page.mouse.move(size.width - 1, size.height - 1);
@@ -260,9 +259,9 @@ test('a theme picked while the particles are off is not applied to them when the
   // none, so the preset's particle settings are dropped and the new material uses the built-in dark entry (opacity 0.22).
   await boot(page, { 'hw.particles': '0' });
   await openSettings(page);
-  await press(page, page.locator('.theme-tile[data-theme-id="cyberpunk"]'));
+  await page.locator('.theme-tile[data-theme-id="cyberpunk"]').click();
   expect(await page.evaluate(() => state.theme)).toBe('dark');
-  await press(page, toggleLabel(page));
+  await toggleLabel(page).click();
   await page.waitForFunction(() => typeof particles !== 'undefined' && !!particles && animationId !== null);
   expect(await page.evaluate(() => material.opacity)).toBe(0.22); // Cyberpunk's own particle opacity is 0.35
 });

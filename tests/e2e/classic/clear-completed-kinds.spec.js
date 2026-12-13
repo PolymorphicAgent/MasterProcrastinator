@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { fixture } from './files-support.js';
-import { cardOf, storedTasks, tap } from './store-support.js';
+import { cardOf, storedTasks } from './store-support.js';
 import { fileIds, pastTheDay, queuedIds } from './queue-support.js';
 import { bootWith, dialogsOf } from './inline-support.js';
 
@@ -18,7 +18,7 @@ test('Clear completed removes only completed items of kind absent or task; event
   const fx = fixture('v1-classic-events.json');
   await bootWith(page, fx.local['hw.tasks'], { files: fx.files, clock: true });
   const seen = dialogsOf(page, true);
-  await tap(page.locator('#clearCompletedBtn'));
+  await page.locator('#clearCompletedBtn').click();
   await expect.poll(async () => (await storedTasks(page)).length).toBe(5);
   expect(seen.map((d) => [d.type, d.message])).toEqual([['confirm', 'Clear all completed tasks?']]); // no alert: nothing was skipped for inline data
 
@@ -44,7 +44,7 @@ test('a list with only events and notes completed: Clear completed changes nothi
   await bootWith(page, keep, { files: fx.files });
   const raw = await page.evaluate(() => localStorage.getItem('hw.tasks'));
   const seen = dialogsOf(page, true);
-  await tap(page.locator('#clearCompletedBtn'));
+  await page.locator('#clearCompletedBtn').click();
   await expect.poll(() => seen.length).toBe(1);
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => localStorage.getItem('hw.tasks'))).toBe(raw);

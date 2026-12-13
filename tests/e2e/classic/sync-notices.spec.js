@@ -17,9 +17,7 @@ import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import {
-  LOADED, answer, cardOf, listenStorage, plainOriginPage, raw, seedSealed, storedRaw, tap, task, waitForLoaded, writeKey,
-} from './store-support.js';
+import { LOADED, answer, cardOf, listenStorage, plainOriginPage, raw, seedSealed, storedRaw, task, waitForLoaded, writeKey } from './store-support.js';
 
 guard();
 
@@ -68,13 +66,13 @@ test.describe('the unreadable notice', () => {
     await expect(notice(page)).toContainText(UNREADABLE_TEXT); // live too
     await expect(page.locator('.todo-item .title')).toHaveText(['Alpha', 'Beta']); // the last readable list stays on screen
 
-    await tap(page.locator('#newItemBtn'));
+    await page.locator('#newItemBtn').click();
     await page.keyboard.press('n');
-    await tap(cardOf(page, 'Alpha').locator('.check'));
-    await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
-    await tap(cardOf(page, 'Alpha').locator('.duplicate-btn'));
-    await tap(cardOf(page, 'Alpha').locator('.delete-btn'));
-    await tap(page.locator('#clearCompletedBtn'));
+    await cardOf(page, 'Alpha').locator('.check').click();
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
+    await cardOf(page, 'Alpha').locator('.duplicate-btn').click();
+    await cardOf(page, 'Alpha').locator('.delete-btn').click();
+    await page.locator('#clearCompletedBtn').click();
     await page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 1, tasks: [{ id: 't_imp', title: 'Imported' }] })) });
     const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
     await cardOf(page, 'Alpha').locator('.drag-handle').dispatchEvent('dragstart', { dataTransfer });
@@ -87,7 +85,7 @@ test.describe('the unreadable notice', () => {
     await expect(page.locator('.todo-item .title')).toHaveText(['Alpha', 'Beta']);
 
     // settings and themes still work
-    await tap(page.locator('#settingsBtn'));
+    await page.locator('#settingsBtn').click();
     await expect(page.locator('#settingsModal')).toBeVisible();
     await page.locator('#particlesToggle').evaluate((el) => el.click());
     await expect.poll(() => storedRaw(page, 'hw.particles')).toBe('0');
@@ -118,7 +116,7 @@ test.describe('Export raw data', () => {
     const secret = JSON.stringify({ token: 'tk_SECRET_TOKEN_123', deviceId: 'dev_1', topic: 'mp-secret-topic-xyz' });
     await bootCorrupt(page, { tasks: '[{"id":"t_x","tit', extra: { 'mp.reminders.device': secret, 'mp.reminders': '{"enabled":true}', 'hw.sort': 'title' } });
     const before = Date.now();
-    const out = await downloadOf(page, () => tap(notice(page).getByRole('button', { name: 'Export raw data' })));
+    const out = await downloadOf(page, () => notice(page).getByRole('button', { name: 'Export raw data' }).click());
     const file = JSON.parse(out.text);
     expect(Object.keys(file)).toEqual(['rawExport', 'exportedAt', 'keys']);
     expect(file.rawExport).toBe(1);
@@ -132,7 +130,7 @@ test.describe('Export raw data', () => {
 
   test('both unreadable keys are exported, each under its own name', async ({ page }) => {
     await bootCorrupt(page, { tasks: '{"not":"an array"}', extra: { 'hw.mp_custom_themes_v1': '[1, 2' } });
-    const out = await downloadOf(page, () => tap(notice(page).getByRole('button', { name: 'Export raw data' })));
+    const out = await downloadOf(page, () => notice(page).getByRole('button', { name: 'Export raw data' }).click());
     expect(JSON.parse(out.text).keys).toEqual({ 'hw.tasks': '{"not":"an array"}', 'hw.mp_custom_themes_v1': '[1, 2' });
   });
 

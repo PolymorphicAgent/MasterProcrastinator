@@ -10,7 +10,6 @@ import { guard } from '../../helpers/guard.js';
 import { CORPUS } from '../../helpers/desc-corpus.js';
 import { boot, task } from './files-support.js';
 import { descShapeProblems } from './desc-support.js';
-import { tap } from './mobile-click.js';
 
 guard();
 
@@ -64,9 +63,9 @@ test('typed markup that is no link and no Markdown shows as exactly that text, w
 test('the edit dialog shows the typed description, not the HTML, and a cancelled edit keeps it byte for byte', async ({ page }) => {
   const description = '<b onclick="x">bold?</b> [a](javascript:alert(1)) https://example.org/a.';
   await boot(page, { tasks: [task('t_e1', 'Edit me', { description })] });
-  await tap(page.locator('#todoList .todo-item').first().locator('.edit-btn'));
+  await page.locator('#todoList .todo-item').first().locator('.edit-btn').click();
   await expect(page.locator('#itemDialog')).toHaveJSProperty('open', true);
   await expect(page.locator('#descInput')).toHaveValue(description);
-  await tap(page.locator('#cancelItemBtn'));
+  await page.locator('#cancelItemBtn').click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('hw.tasks'))[0].description)).toBe(description);
 });

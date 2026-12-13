@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readFiles } from '../../helpers/seed.js';
-import { cardOf, noWebGL, seedSealed, storedTasks, task, tap } from './store-support.js';
+import { cardOf, noWebGL, seedSealed, storedTasks, task } from './store-support.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { memoryTasks, exportJson } from './files-support.js';
 import { PNG_DATA, TXT, WORDS, bootWith, dialogsOf, fakeLog, fakes, heldCount, legacy, legacyOne, rawTasks, releaseHeld, releaseOpen, setFake, switchOff } from './inline-support.js';
@@ -76,7 +76,7 @@ test.describe('a quota error on one put', () => {
     expect(await fakeLog(page, 'puts')).toHaveLength(1); // only the good item's file was put: nothing at all for the unreadable item
     await expect(noticeRow(page).locator('p')).toHaveText(WORDS.notice(WORDS.UNREADABLE));
     const seen = dialogsOf(page);
-    await tap(cardOf(page, 'Bad data').locator('.edit-btn'));
+    await cardOf(page, 'Bad data').locator('.edit-btn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0]).toEqual({ type: 'alert', message: WORDS.readOnly(WORDS.UNREADABLE) });
     await expect(page.locator('#itemDialog')).toBeHidden();
@@ -110,7 +110,7 @@ test.describe('puts that never settle (the move\'s deadline of 5 s, on a fake cl
     expect(await page.evaluate(() => [...state.inlineCauses])).toEqual(['unavailable']);
 
     // the inline items are read-only; the other task's completion saves
-    await tap(cardOf(page, 'Other').locator('.check'));
+    await cardOf(page, 'Other').locator('.check').click();
     await expect.poll(async () => (await storedTasks(page))[2].completed).toBe(true);
     const after = await storedTasks(page);
     expect(JSON.stringify(after[0])).toBe(JSON.stringify(list[0]));
@@ -192,7 +192,7 @@ test.describe('the move\'s commit', () => {
     await bootWith(page, list, { config: { lsFail: ['hw.tasks'] } });
     await expect(noticeRow(page)).toHaveCount(1);
     await setFake(page, { lsFail: null }); // storage has room again
-    await tap(cardOf(page, 'Other').locator('.check'));
+    await cardOf(page, 'Other').locator('.check').click();
     await expect.poll(async () => (await storedTasks(page))[2].completed).toBe(true);
     const after = await storedTasks(page);
     expect(JSON.stringify(after[0])).toBe(JSON.stringify(list[0])); // the inline items were written back exactly as they were
@@ -265,7 +265,7 @@ test.describe('what counts as inline data (R4, R5)', () => {
     expect(await fileTexts(page)).toEqual(['the stored bytes']);
     await expect(noticeRow(page)).toHaveCount(0);
     const seen = dialogsOf(page);
-    await tap(cardOf(page, 'Both').locator('.edit-btn'));
+    await cardOf(page, 'Both').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible(); // editable: no read-only alert
     expect(seen).toEqual([]);
   });
@@ -296,7 +296,7 @@ test.describe('what counts as inline data (R4, R5)', () => {
     expect(await fileTexts(page)).toEqual(['one']);
     await expect(noticeRow(page)).toHaveCount(1); // the second item is still inline, so the notice stays on every load
     const seen = dialogsOf(page);
-    await tap(cardOf(page, 'Second').locator('.edit-btn'));
+    await cardOf(page, 'Second').locator('.edit-btn').click();
     await expect.poll(() => seen.length).toBe(1);
     expect(seen[0].type).toBe('alert'); // read-only
     await expect(page.locator('#itemDialog')).toBeHidden();

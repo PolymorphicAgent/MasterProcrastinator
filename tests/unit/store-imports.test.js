@@ -156,8 +156,7 @@ describe('storeFinish guards `done` (item 4: no done may throw)', () => {
     const L1 = [t('t_1', 'one')];
     const s = loadStore({ local: sealedLocal(L1), state: { tasks: L1.map((x) => ({ ...x })) } });
     s.run('storeLoadBegin()');
-    s.storage.map.set('hw.tasks', JSON.stringify([t('t_1', 'old tab')])); // the old tab's write: the seal no longer matches
-    s.run('storeSync()');
+    s.other([['hw.tasks', JSON.stringify([t('t_1', 'old tab')])]]); // the old tab's write: the seal no longer matches
     s.advance(250);
     assert.equal(s.questionOpen(), true);
     s.run(`tasksCommit({ revertOnFail: true, apply(list) { return list.concat([{ id: 't_q', title: 'queued' }]); }, done(result) { globalThis.queued = result; throw new Error('done of a queued spec throws'); } })`);

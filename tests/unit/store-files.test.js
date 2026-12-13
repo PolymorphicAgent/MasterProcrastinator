@@ -438,8 +438,7 @@ describe('Put back queues what it overwrote (§4.8, B8)', () => {
   const oldTabWrites = (s, list) => s.storage.map.set('hw.tasks', JSON.stringify(list));
   function openQuestion(s, oldList) {
     s.run('storeLoadBegin()');
-    oldTabWrites(s, oldList);
-    s.run('storeSync()');
+    s.other([['hw.tasks', JSON.stringify(oldList)]]);
     s.advance(250);
     assert.equal(s.questionOpen(), true);
   }
@@ -475,9 +474,11 @@ describe('Put back queues what it overwrote (§4.8, B8)', () => {
     const s = tab();
     openQuestion(s, OLD);
     const raw = JSON.stringify([t('t_9', 'from a 1.1 tab')]);
-    s.storage.map.set('hw.tasksSeal', sealOf(raw));
+    s.storage.map.set('hw.tasksSeal', sealOf(raw)); // silent: no event reached the tab
     s.storage.map.set('hw.tasks', raw);
     s.answer(true);
+    s.advance(250); // the answer is held, and decided on the re-check's read (B29)
+    assert.equal(s.questionOpen(), false);
     assert.equal(s.stored(Q), null);
   });
 

@@ -11,11 +11,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
-import {
-  PNG_1X1, answerQuestion, bootA, cardOf, countQuestions, endDrag, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic,
-  openLive1, plainOriginPage, putBackDialog, questionsAsked, settledOnStored, renameIn, seedSealed, spiedWrites, spyWrites, startDrag,
-  storedRaw, storedTasks, storedTitles, tap, task, waitForLoaded, watchDialogs, writeKey,
-} from './store-support.js';
+import { PNG_1X1, answerQuestion, bootA, cardOf, countQuestions, endDrag, expectQuestion, heardKey, listenStorage, memoryTitles, openClassic, openLive1, plainOriginPage, putBackDialog, questionsAsked, settledOnStored, renameIn, seedSealed, spiedWrites, spyWrites, startDrag, storedRaw, storedTasks, storedTitles, task, waitForLoaded, watchDialogs, writeKey } from './store-support.js';
 
 guard(); // both pages are in the test's context
 
@@ -31,7 +27,7 @@ async function bRenames(page, b, from, to) {
 
 test.describe('the item dialog with unsaved input holds adoption back', () => {
   async function openWithTypedTitle(page) {
-    await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await page.fill('#titleInput', 'Alpha typed');
   }
@@ -45,7 +41,7 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma']);
     await expect(page.locator('#titleInput')).toHaveValue('Alpha typed'); // the dialog is untouched
 
-    await tap(page.locator('#cancelItemBtn'));
+    await page.locator('#cancelItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta from B', 'Gamma']); // applied when the dialog closed
     expect(await memoryTitles(page)).toEqual(['Alpha', 'Beta from B', 'Gamma']);
@@ -68,7 +64,7 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await openWithTypedTitle(page);
     await bRenames(page, b, 'Beta', 'Beta from B');
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta', 'Gamma']);
-    await tap(page.locator('#closeDialogBtn'));
+    await page.locator('#closeDialogBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta from B', 'Gamma']);
   });
@@ -78,7 +74,7 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     const b = await openClassic(context);
     await openWithTypedTitle(page);
     await bRenames(page, b, 'Beta', 'Beta from B');
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expect(todoTitles(page)).toHaveText(['Alpha typed', 'Beta from B', 'Gamma']);
     expect(await storedTitles(page)).toEqual(['Alpha typed', 'Beta from B', 'Gamma']);
@@ -106,7 +102,7 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await expect(putBackDialog(page)).toBeHidden();
     await expect(page.locator('#titleInput')).toHaveValue('Alpha typed'); // the dialog is untouched
 
-    await tap(page.locator('#cancelItemBtn')); // only now does A ask
+    await page.locator('#cancelItemBtn').click(); // only now does A ask
     await expect(page.locator('#itemDialog')).toBeHidden();
     await expectQuestion(page);
     await expect(todoTitles(page)).toHaveText(['Alpha', 'Beta from B', 'Gamma']); // the last sealed list, with B's edit, shown before the question
@@ -130,7 +126,7 @@ test.describe('the item dialog with unsaved input holds adoption back', () => {
     await heardKey(page, 'hw.tasks');
     await page.waitForTimeout(500); // longer than the 250 ms re-read
     await expect(putBackDialog(page)).toBeHidden();
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expectQuestion(page);
     await answerQuestion(page, true);
     await expect(page.locator('#itemDialog')).toBeHidden();
@@ -150,7 +146,7 @@ test.describe('with no unsaved input the list is adopted at once and the dialog 
     await page.goto(CLASSIC_URL);
     await waitForLoaded(page);
     const b = await openClassic(context);
-    await tap(cardOf(page, 'With image').locator('.edit-btn'));
+    await cardOf(page, 'With image').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     const preview = page.locator('#attachmentPreview img');
     await expect(preview).toHaveCount(1);
@@ -177,12 +173,12 @@ test.describe('with no unsaved input the list is adopted at once and the dialog 
     const list = [task('t_y2host', 'Hostile color', { color: hostile, description: 'a\r\nb', due: 'not a date' }), task('t_y2beta', 'Beta')];
     await bootA(page, list);
     const b = await openClassic(context);
-    await tap(cardOf(page, 'Hostile color').locator('.edit-btn'));
+    await cardOf(page, 'Hostile color').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await expect(page.locator('#colorInput')).toHaveValue('#000000'); // the input turned the invalid color into black
     await bRenames(page, b, 'Beta', 'Beta from B');
     await expect(todoTitles(page)).toHaveText(['Hostile color', 'Beta from B']); // adopted although the dialog is open
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect((await storedTasks(page))[0]).toEqual(list[0]); // nothing of the form was written into the task
   });
@@ -190,13 +186,13 @@ test.describe('with no unsaved input the list is adopted at once and the dialog 
   test('a task opened in tab A and changed in tab B: adopted at once, and a Save with no edits writes nothing', async ({ page, context }) => {
     await bootA(page, THREE());
     const b = await openClassic(context);
-    await tap(cardOf(page, 'Alpha').locator('.edit-btn'));
+    await cardOf(page, 'Alpha').locator('.edit-btn').click();
     await expect(page.locator('#itemDialog')).toBeVisible();
     await bRenames(page, b, 'Alpha', 'Alpha from B');
     await expect(todoTitles(page)).toHaveText(['Alpha from B', 'Beta', 'Gamma']);
     await expect(page.locator('#titleInput')).toHaveValue('Alpha'); // the dialog keeps the values it opened with
     const before = await storedRaw(page);
-    await tap(page.locator('#saveItemBtn'));
+    await page.locator('#saveItemBtn').click();
     await expect(page.locator('#itemDialog')).toBeHidden();
     expect(await storedRaw(page)).toBe(before); // nothing was changed by the user, so nothing is written (the other tab's title stays)
     expect(await storedTitles(page)).toEqual(['Alpha from B', 'Beta', 'Gamma']);

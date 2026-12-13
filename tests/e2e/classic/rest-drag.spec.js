@@ -6,13 +6,14 @@
 // write is sync-storage-events.spec.js.)
 //
 // Project choice: desktop, tablet and mobile run everything. The drags are dispatched events (a real drag only where it is the
-// point: the one test that moves a task with the mouse is skipped on mobile, where tasks-order's helper dispatches instead).
+// point: the one test that moves a task with the mouse is skipped on mobile, where Playwright's dragTo does nothing under the
+// touch emulation, and where tasks-order's helper dispatches instead).
 // Not @forcedark / @nowebgl: nothing here depends on painting or on WebGL.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
-import { boot, card, dragCard, expectLists, storedTasks, task, tap } from './tasks-support.js';
+import { boot, card, dragCard, expectLists, storedTasks, task } from './tasks-support.js';
 import { answerQuestion, bootA, expectQuestion, openLive1, putBackDialog, renameIn, startDrag, storedRaw, watchDialogs } from './store-support.js';
 
 guard();
@@ -214,7 +215,7 @@ test.describe('a drop moves exactly one task', () => {
   });
 
   test('a real mouse drag moves one task too (desktop and tablet)', async ({ page }) => {
-    test.skip(test.info().project.name === 'mobile', 'mobile dispatches the events (tasks-support dragCard); the dispatched path is covered above');
+    test.skip(test.info().project.name === 'mobile', "Chromium's mobile emulation doesn't turn mouse movements into an HTML5 drag (a dragTo does nothing there); the dispatched path is covered above");
     await boot(page, { tasks: list() });
     const before = await storedTasks(page);
     await dragCard(page, 'B', 'A', { where: 'above' });

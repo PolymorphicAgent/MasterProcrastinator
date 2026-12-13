@@ -7,10 +7,7 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { sealOf } from '../../helpers/seal.js';
-import {
-  LOADED, answer, answerQuestion, cardOf, expectQuestion, openLive1, plainOriginPage, raw, renameIn, seedSealed, storedRaw, task, tap,
-  untilKey, waitForLoaded, watchDialogs, writeKey,
-} from './store-support.js';
+import { LOADED, answer, answerQuestion, cardOf, expectQuestion, openLive1, plainOriginPage, raw, renameIn, seedSealed, storedRaw, task, untilKey, waitForLoaded, watchDialogs, writeKey } from './store-support.js';
 
 guard();
 
@@ -44,9 +41,9 @@ test('a corrupt list arriving live: no Put back, the tab enters the unreadable s
   await expect(page.locator('#todoList .todo-item .title')).toHaveText(['Alpha', 'Beta']); // the last readable list stays on screen
 
   // every mutation is refused: the checkbox puts itself back, New Task does not open, Delete changes nothing
-  await tap(cardOf(page, 'Alpha').locator('.check'));
+  await cardOf(page, 'Alpha').locator('.check').click();
   await expect(cardOf(page, 'Alpha').locator('.check')).not.toBeChecked();
-  await tap(page.locator('#newItemBtn'));
+  await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
   expect(await storedRaw(page)).toBe('[oops');
   expect(await storedRaw(page, 'hw.tasksSeal')).toBe(sealOf(raw(L1())));
@@ -69,7 +66,7 @@ for (const staleSeal of [false, true]) {
     expect(await storedRaw(page)).toBe(fixed);
     expect(await storedRaw(page, 'hw.tasksSealBroken')).toBeUndefined();
     // and the tab can mutate again
-    await tap(cardOf(page, 'Alpha').locator('.check'));
+    await cardOf(page, 'Alpha').locator('.check').click();
     await expect(page.locator('#completedList .todo-item')).toHaveCount(1);
   });
 }

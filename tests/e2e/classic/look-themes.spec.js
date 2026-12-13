@@ -16,7 +16,6 @@ import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
 import { CLASSIC_URL } from '../../helpers/urls.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { waitForLoaded } from './ready.js';
 
 guard();
@@ -46,7 +45,7 @@ async function boot(page, local = {}) {
 }
 
 async function openSettings(page) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
 }
 
@@ -115,7 +114,7 @@ for (const p of PRESETS) {
   test(`picking ${p.name} applies its variables, data-theme and particle colours and stores the id`, { tag: tags }, async ({ page }, testInfo) => {
     await boot(page);
     await openSettings(page);
-    await press(page, tile(page, p.id));
+    await tile(page, p.id).click();
 
     const t = await readTheme(page);
     expect(t.vars).toMatchObject({ '--bg': p.bg, '--text': p.text, '--primary': p.primary, '--accent': p.accent });
@@ -141,7 +140,7 @@ for (const p of PRESETS) {
 test('a picked preset survives a reload: variables, active tile and stored id', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
   await boot(page);
   await openSettings(page);
-  await press(page, tile(page, 'rose-garden'));
+  await tile(page, 'rose-garden').click();
   await page.reload();
   await waitForLoaded(page);
 
@@ -167,9 +166,9 @@ test('a picked preset survives a reload: variables, active tile and stored id', 
 test('switching presets applies the last one in full', async ({ page }) => {
   await boot(page);
   await openSettings(page);
-  await press(page, tile(page, 'cyberpunk'));
-  await press(page, tile(page, 'arctic-frost'));
-  await press(page, tile(page, 'solar-warm'));
+  await tile(page, 'cyberpunk').click();
+  await tile(page, 'arctic-frost').click();
+  await tile(page, 'solar-warm').click();
   const t = await readTheme(page);
   const p = byId('solar-warm');
   expect(t.vars).toMatchObject({ '--bg': p.bg, '--primary': p.primary, '--accent': p.accent, '--link': '#fbbf24', '--border': '#374151' });

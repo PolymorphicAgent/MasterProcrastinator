@@ -1,37 +1,29 @@
-// B14 (roadmap §10): the particle count is unbounded. Fixed in v1.1.4 (classic): the count is an integer from 0 to Max,
-// Max (`hw.particlesMax`) defaults to the larger of 10,000 and the stored count, lowering Max clamps the count.
-// Today classic stores whatever parseInt gives: -5 crashes the particle setup, and 20,000 is accepted as it is.
+// B14 (roadmap §10): the particle count was unbounded. Fixed in v1.1.4 (classic): the count is an integer from 0 to Max,
+// Max (`hw.particlesMax`) defaults to the larger of 10,000 and the stored count, lowering Max clamps the count (the rest of
+// B14's tests are in settings-particle-max.spec.js). Until then classic stored whatever parseInt gave: -5 crashed the particle
+// setup, and 20,000 was accepted as it was.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { gotoClassic } from './ready.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 
-// A negative count makes `new Float32Array(count * 3)` in particles.js throw a RangeError (in a change handler when
-// the field is edited, and in the start-up chain when it is loaded). That error is the bug's own symptom.
-guard({
-  allow: [{ match: /Invalid typed array length/, reason: 'B14: a negative particle count reaches new Float32Array(count * 3)' }],
-});
+guard(); // a negative count no longer reaches new Float32Array(count * 3): the page logs nothing
 
 const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
 async function openClassic(page, extraLocal = {}) {
   await seed(page, { local: { 'hw.tasks': [], noFirstVisit: 'true', lastLoadedVersion: LOADED, ...extraLocal } });
   await gotoClassic(page);
-  await expect(page.locator('#newItemBtn')).toBeVisible(); // visible at parse time, so this does not wait for loadLocal
-  // loadLocal() awaits openDB() and only then sets #particleCount (to the stored count or 3500). A programmatic set
-  // after the test typed into the field fires no change event: nothing is stored, the field shows 3500, and
-  // expectValidCount() passes with the bug present. openDB() returns one shared promise, and loadLocal's continuation
-  // was registered on it first, so once this resolves loadLocal has run its synchronous tail (these fixtures have no
-  // tasks, so it has no later await).
-  await page.evaluate(() => openDB());
+  // gotoClassic waited for state.loaded; loadLocal sets #particleCount and the state in its synchronous part (it set the field in its tail
+  // until v1.1.4, so a test that typed before that tail ran had its value replaced)
+  await expect(page.locator('#newItemBtn')).toBeVisible();
 }
 
 /** Type a count into Settings > Particle Amount and leave the field, which fires its `change` handler. */
 async function typeCount(page, text) {
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#settingsModal')).toBeVisible();
   const field = page.locator('#particleCount');
   await field.fill(text);
@@ -58,22 +50,22 @@ async function expectValidCount(page) {
   expect(shown).toBeLessThanOrEqual(10000);
 }
 
-test.fail('B14: a negative particle count is not stored', async ({ page }) => {
+test('B14: a negative particle count is not stored', async ({ page }) => {
   await openClassic(page);
   await typeCount(page, '-5');
   await expectValidCount(page); // today the handler stores -5 as it is
 });
 
-test.fail('B14: a count above the default maximum (10,000) is not stored', async ({ page }) => {
+test('B14: a count above the default maximum (10,000) is not stored', async ({ page }) => {
   await openClassic(page);
   await typeCount(page, '20000');
   await expectValidCount(page); // today the handler stores 20000 as it is
 });
 
-test.fail('B14: a negative count saved earlier loads as a valid one', async ({ page }) => {
+test('B14: a negative count saved earlier loads as a valid one', async ({ page }) => {
   // Data an old classic wrote: the field must not show a negative count after loading.
   await openClassic(page, { 'hw.particlesCount': '-5' });
-  await press(page, '#settingsBtn');
+  await page.locator('#settingsBtn').click();
   await expect(page.locator('#particleCount')).toBeVisible();
 
   const shown = Number(await page.locator('#particleCount').inputValue());

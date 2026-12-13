@@ -385,6 +385,8 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
   const stale = (extra = {}) => loadStore({ local: sealedLocal(L1), state: { tasks: L1.map((x) => ({ ...x })) }, putBackAnswers: true, ...extra });
   /** Another (older) tab replaces the list and leaves the seal as it was: a confirmed mismatch. */
   const oldTabWrites = (s, list) => s.storage.map.set('hw.tasks', JSON.stringify(list));
+  /** The same write with its `storage` event, which reaches the tab (v1.1.4), in place of a write and a bare storeSync(). */
+  const oldTabEvent = (s, list) => s.other([['hw.tasks', JSON.stringify(list)]]);
   const lastSealedRaw = (s) => s.run('storeLastSealed && storeLastSealed.raw');
 
   test('a mutation that meets a mismatch is queued, not applied, not busy-waited; the page shows the busy state', () => {
@@ -442,8 +444,7 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     const exact = JSON.stringify(L1);
     const s = stale();
     s.run('storeLoadBegin()');
-    oldTabWrites(s, [t('t_x', 'foreign')]);
-    s.run('storeSync()');
+    oldTabEvent(s, [t('t_x', 'foreign')]);
     s.log.length = 0;
     s.advance(250);
     assert.equal(s.questions.length, 1);
@@ -453,7 +454,7 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     assert.deepEqual(s.titles(), ['one', 'two']);
   });
 
-  test('Cancel re-reads hw.tasks, writes only its seal (no hw.tasks write), and adopts it; the waiting mutation runs on the adopted list; the next one is synchronous with no prompt', () => {
+  test('Cancel re-reads hw.tasks, writes only the marker and its seal (no hw.tasks write), and adopts it; the waiting mutation runs on the adopted list; the next one is synchronous with no prompt', () => {
     const s = loadStore({ local: sealedLocal(L1), state: { tasks: L1.map((x) => ({ ...x })) }, putBackAnswers: [false] });
     s.run('storeLoadBegin()');
     const foreign = [t('t_1', 'one'), t('t_9', 'nine')];
@@ -464,9 +465,10 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     assert.equal(s.questions.length, 1);
     // the question is a dialog of the page: the waiting mutation runs right after the answer, with no settle
     const writes = s.log.filter((e) => e.op === 'set');
-    // only the seal of the foreign list first (no hw.tasks write), then the waiting mutation's seal and list on top of it
-    assert.deepEqual(writes.map((e) => e.key), ['hw.tasksSeal', 'hw.tasksSeal', 'hw.tasks']);
-    assert.equal(writes[0].value, sealedLocal(foreign)['hw.tasksSeal']);
+    // Changes on purpose in v1.1.4 (B33): the marker, then only the seal of the foreign list (no hw.tasks write), then the waiting
+    // mutation's seal and list on top of it
+    assert.deepEqual(writes.map((e) => e.key), ['hw.tasksSealBroken', 'hw.tasksSeal', 'hw.tasksSeal', 'hw.tasks']);
+    assert.equal(writes[1].value, sealedLocal(foreign)['hw.tasksSeal']);
     assert.deepEqual(JSON.parse(s.stored()).map((x) => x.title), ['mine', 'nine']);
     assert.deepEqual(results(s), ['written']);
     // the seal matches: the next mutation decides at once, no second prompt
@@ -474,15 +476,15 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     assert.equal(s.questions.length, 1);
   });
 
-  test('Cancel with nothing waiting writes nothing but the seal, and adopts the stored list', () => {
+  test('Cancel with nothing waiting writes nothing but the marker and the seal, and adopts the stored list', () => {
     const s = loadStore({ local: sealedLocal(L1), state: { tasks: L1.map((x) => ({ ...x })) }, putBackAnswers: [false] });
     s.run('storeLoadBegin()');
     const foreign = JSON.stringify([t('t_z', 'zed')]);
-    s.storage.map.set('hw.tasks', foreign);
-    s.run('storeSync()');
+    s.other([['hw.tasks', foreign]]);
     s.log.length = 0;
     s.advance(250);
-    assert.deepEqual(s.log.map((e) => e.key), ['hw.tasksSeal']);
+    // Changes on purpose in v1.1.4 (B33): Keep on a mismatched seal writes the marker first
+    assert.deepEqual(s.log.map((e) => e.key), ['hw.tasksSealBroken', 'hw.tasksSeal']);
     assert.equal(s.stored(), foreign);
     assert.equal(s.stored('hw.tasksSeal'), sealedLocal(foreign)['hw.tasksSeal']);
     assert.deepEqual(s.titles(), ['zed']);
@@ -518,8 +520,7 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
   test('a confirmed mismatch asks only once the dialog has closed or the drag has ended, and shows the last sealed list first', () => {
     const s = stale();
     s.run('storeLoadBegin()');
-    oldTabWrites(s, [t('t_8', 'eight')]);
-    s.run('storeSync()');
+    oldTabEvent(s, [t('t_8', 'eight')]);
     s.sandbox.blocked = true; // a dialog with unsaved input
     s.advance(250);
     assert.equal(s.questions.length, 0); // waits
@@ -534,8 +535,7 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
   test('a confirmed mismatch during a drag asks only at dragend', () => {
     const s = stale();
     s.run('storeLoadBegin()');
-    oldTabWrites(s, [t('t_8', 'eight')]);
-    s.run('storeSync()');
+    oldTabEvent(s, [t('t_8', 'eight')]);
     s.sandbox.dragging = true;
     s.advance(250);
     assert.equal(s.questions.length, 0);
@@ -553,13 +553,11 @@ describe('a seal mismatch: queue, 250 ms re-read, response, adoption', () => {
     // another 1.1 tab edits t_1 (a sealed write): this tab records it but does not adopt it (a dialog holds it back)
     s.sandbox.blocked = true;
     const edited = JSON.stringify([t('t_1', 'one edited in B'), t('t_2', 'two')]);
-    Object.entries(sealedLocal(edited)).forEach(([k, v]) => s.storage.map.set(k, v));
-    s.run('storeSync()');
+    s.other([['hw.tasksSeal', sealedLocal(edited)['hw.tasksSeal']], ['hw.tasks', edited]]);
     assert.deepEqual(s.titles(), ['one', 'two']); // not adopted
     assert.equal(lastSealedRaw(s), edited);
     // then an old tab writes its stale list
-    oldTabWrites(s, [t('t_1', 'one'), t('t_2', 'two')]);
-    s.run('storeSync()');
+    oldTabEvent(s, [t('t_1', 'one'), t('t_2', 'two')]);
     s.advance(250);
     s.sandbox.blocked = false;
     s.run('storeFlush()');
@@ -648,12 +646,16 @@ describe('the load (storeLoadBegin)', () => {
 });
 
 describe('storage events (storeSync)', () => {
+  /** A 1.1 tab's write: its seal, then its list; the tab hears both events (v1.1.4: the events stand for the other tab). */
+  const pair = (s, list) => {
+    const text = typeof list === 'string' ? list : JSON.stringify(list);
+    s.other([['hw.tasksSeal', sealedLocal(text)['hw.tasksSeal']], ['hw.tasks', text]]);
+  };
   test('a matching seal adopts the stored list and renders', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
-    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
     s.events.length = 0;
-    s.run('storeSync()');
+    pair(s, [t('t_1', 'one'), t('t_2', 'from B')]);
     assert.deepEqual(s.titles(), ['one', 'from B']);
     assert.ok(s.events.includes('render'));
     assert.equal(s.questions.length, 0);
@@ -663,8 +665,7 @@ describe('storage events (storeSync)', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
     s.sandbox.blocked = true;
-    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
-    s.run('storeSync()');
+    pair(s, [t('t_1', 'one'), t('t_2', 'from B')]);
     assert.deepEqual(s.titles(), ['one']);
     s.sandbox.blocked = false;
     s.run('storeFlush()');
@@ -675,9 +676,8 @@ describe('storage events (storeSync)', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
     s.sandbox.dragging = true;
-    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
     s.events.length = 0;
-    s.run('storeSync()');
+    pair(s, [t('t_1', 'one'), t('t_2', 'from B')]);
     assert.deepEqual(s.titles(), ['one', 'from B']); // adopted in memory
     assert.ok(!s.events.includes('render')); // not drawn
     s.run('storeFlush()');
@@ -693,8 +693,7 @@ describe('storage events (storeSync)', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
     s.sandbox.dragging = true;
-    Object.entries(sealedLocal([t('t_1', 'one'), t('t_2', 'from B')])).forEach(([k, v]) => s.storage.map.set(k, v));
-    s.run('storeSync()');
+    pair(s, [t('t_1', 'one'), t('t_2', 'from B')]);
     s.run('tasksCommit({ apply(list) { list.push({ id: "t_3", title: "own" }); return list; } })'); // the drop's own commit renders
     s.sandbox.dragging = false;
     s.events.length = 0;
@@ -705,8 +704,7 @@ describe('storage events (storeSync)', () => {
   test('a corrupt list arriving live: no Put back, the unreadable state, the last readable list stays', () => {
     const s = loadStore({ local: sealedLocal([t('t_1', 'one')]), state: { tasks: [t('t_1', 'one')] } });
     s.run('storeLoadBegin()');
-    s.storage.map.set('hw.tasks', '[oops');
-    s.run('storeSync()');
+    s.other([['hw.tasks', '[oops']]);
     assert.equal(s.state.unreadable, true);
     assert.equal(s.questions.length, 0);
     assert.deepEqual(s.titles(), ['one']);
@@ -718,8 +716,7 @@ describe('storage events (storeSync)', () => {
     s.run('storeLoadBegin()');
     s.run('state.loaded = true');
     const fixed = JSON.stringify([t('t_f', 'fixed')]);
-    s.storage.map.set('hw.tasks', fixed); // no seal for it
-    s.run('storeSync()');
+    s.other([['hw.tasks', fixed]]); // no seal for it
     s.advance(250);
     assert.equal(s.questions.length, 0);
     assert.equal(s.state.unreadable, false);
@@ -732,11 +729,9 @@ describe('storage events (storeSync)', () => {
     const L = [t('t_1', 'one')];
     const s = loadStore({ local: sealedLocal(L), state: { tasks: L.map((x) => ({ ...x })) }, putBackAnswers: true });
     s.run('storeLoadBegin()');
-    s.storage.map.set('hw.tasks', 'garbage');
-    s.run('storeSync()');
+    s.other([['hw.tasks', 'garbage']]);
     assert.equal(s.state.unreadable, true);
-    s.storage.map.set('hw.tasks', JSON.stringify([t('t_old', 'written by 1.0')])); // stale seal
-    s.run('storeSync()');
+    s.other([['hw.tasks', JSON.stringify([t('t_old', 'written by 1.0')])]]); // stale seal
     s.advance(250);
     assert.equal(s.questions.length, 1);
     assert.equal(s.stored(), JSON.stringify(L));

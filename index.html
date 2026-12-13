@@ -27,13 +27,13 @@
   <header class="app-header">
     <div class="brand center-screen">
       <img src="img/1920.png" alt="" class="logo" />
-      <div class="typing-title glitch" style="margin: auto;" data-text="Master Procrastinator">Master Procrastinator</div>
+      <div class="typing-title glitch" data-text="Master Procrastinator">Master Procrastinator</div>
     </div>
     <div class="header-actions">
         <button id="newItemBtn" class="primary-btn">New Task</button>
         <button id="themeToggle" class="ghost-btn" style="padding: 5px 5px;" title="Toggle light/dark">🌗</button>
         <button id="settingsBtn" class="ghost-btn" style="padding: 5px 5px;" title="Open Settings">⚙️</button>
-      <div class="file-actions" style="margin-top: 10px;">
+      <div class="file-actions">
         <button id="exportBtn" class="secondary-btn">⭳ Export</button>
         <label class="file-label">
           <input type="file" id="importFile" accept=".json" />
@@ -89,14 +89,12 @@
         <div class="span-2 section-header">
             <h5>Functional</h5>
         </div>
-        <label class="span-2 field" >
-          <span class="label-text">Autosave attachments to IndexedDB (it is highly recommended to enable this)</span>
-          <p style="height: 0px; margin-top: 0;margin-bottom: 0.6rem;padding: 0px 0px;"></p>
-          <label class="styled-checkbox">
-                <input id="autosaveAttachmentsToggle" type="checkbox">
-                <span class="box" aria-hidden="true"></span>
-              </label>
-        </label>
+        <fieldset class="span-2 field choice-field">
+          <legend>When the new version replaces this one:</legend>
+          <label><input type="radio" name="classicChoice" id="classicMove" checked> <span>Move me to the new version</span></label>
+          <label><input type="radio" name="classicChoice" id="classicStay"> <span>Stay on 1.1</span></label>
+          <p class="hint">The new version isn't out yet. This choice applies to this browser only, and you can change it at any time.</p>
+        </fieldset>
         <div class="span-2 section-header">
             <p></p>
             <h5>Cosmetic</h5>
@@ -105,7 +103,7 @@
           <div class="section-header">
             <h3>Particle Settings</h3>
           </div>
-          <section style="display: grid;gap: 14px; padding: 16px;grid-template-columns: repeat(2,1fr);">
+          <section class="particle-grid">
             <div class="field" style="display: flex;flex-direction: column;align-items: center;" id="particleToggleField">
               <span class="label-text">Background Particles</span>
               <p id="particleSpacer" style="height: 0px; margin-top: 0;margin-bottom: 0.6rem;padding: 0px 0px;"></p>
@@ -116,8 +114,10 @@
             </div>
             <div class="field" id="particleOpts">
               <span class="label-text">Particle Amount</span>
-              <input type="number" id="particleCount" value="3500"></input>
-              <button id="particle-reset">reset</button>
+              <input type="number" id="particleCount" min="0" step="1" max="10000" value="5000">
+              <span class="label-text">Max</span>
+              <input type="number" id="particleMax" min="0" step="1" max="1000000" value="10000">
+              <button type="button" id="particle-reset">reset</button>
             </div>
           </section>
         </section>
@@ -141,7 +141,7 @@
             <small class="hint">Customize colors and save as a new theme. Changes preview live!</small>
           </div>
     
-          <form id="theme-editor" autocomplete="off">
+          <div id="theme-editor">
             <div class="editor-grid">
               <!-- CSS variables we allow the user to edit -->
               <label class="field" title="Background color of the entire app">
@@ -254,7 +254,7 @@
 
             </div>
             <div class="editor-controls">
-            <input id="theme-name" type="text" placeholder="Enter a name for your custom theme..."/>
+            <input id="theme-name" type="text" autocomplete="off" placeholder="Enter a name for your custom theme..."/>
             <div class="button-row">
                 <button id="save-theme" type="button" class="btn">Save as Custom Theme</button>
                 <button id="delete-theme" type="button" class="btn ghost">Reset to Current</button>
@@ -269,16 +269,16 @@
                 
               </div>
             </div>
-          </form>
+          </div>
         </section>
 
         <p style="height: 0px; margin-top: 0;"></p>
         <div class="span-2 settings-item" style="display: flex; align-items: center; flex-direction: column;">
-          <button id="settingsInfo">ℹ️ About&nbsp;</button>
+          <button type="button" id="settingsInfo">ℹ️ About&nbsp;</button>
         </div>
       </div>
       <menu class="dialog-actions">
-        <button class="primary-btn">Close</button>
+        <button type="button" class="primary-btn" id="closeSettingsBottomBtn">Close</button>
       </menu>
     </form>
   </dialog>
@@ -326,7 +326,7 @@
       <div id="attachmentPreview" class="attachment-preview"></div>
 
       <menu class="dialog-actions">
-        <button id="cancelItemBtn" value="cancel" class="secondary-btn">Cancel</button>
+        <button type="button" id="cancelItemBtn" value="cancel" class="secondary-btn">Cancel</button>
         <button id="saveItemBtn" value="default" class="primary-btn">Save</button>
       </menu>
     </form>

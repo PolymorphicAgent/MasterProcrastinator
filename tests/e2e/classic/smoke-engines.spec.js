@@ -16,7 +16,6 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { addTask, boot, card, png, waitForApp } from './files-support.js';
 import { seed } from '../../helpers/seed.js';
 import { knownUser } from '../../helpers/classic-version.js';
-import { press } from './mobile-click.js';
 import { canStoreBlob } from './files-view-support.js';
 
 guard();
@@ -39,17 +38,17 @@ test('classic loads under the CSP: the policy is on the document, the app is up,
   // the guard (every test here) fails the test on a violation, a console error, a page error or a foreign request
 });
 
-// Settings has a third "Close" button at the bottom, but the HTML parser drops the nested theme-editor <form> and its end tag
-// ends the settings form early (B1), so that button has no form (`button.form === null`) and does nothing, in every engine and
-// with or without the CSP. It is not tested here; v1.1.4's fix of B1 puts it back inside the form.
-test('Settings opens, and closes with Esc and with its X', SMOKE, async ({ page }) => {
+// Settings has a third "Close" button at the bottom. Until v1.1.4 the HTML parser dropped the nested theme-editor <form> and its end tag
+// ended the settings form early (B1), so that button had no form and did nothing; it closes Settings now (bugs-b01 clicks it too).
+test('Settings opens, and closes with Esc, with its X and with its bottom Close', SMOKE, async ({ page }) => {
   await boot(page);
   const dialog = page.locator('#settingsModal');
   for (const close of [
     () => page.keyboard.press('Escape'),
-    () => press(page, '#closeSettingsBtn'),
+    () => page.locator('#closeSettingsBtn').click(),
+    () => page.locator('#closeSettingsBottomBtn').click(),
   ]) {
-    await press(page, '#settingsBtn');
+    await page.locator('#settingsBtn').click();
     await expect(dialog).toHaveJSProperty('open', true);
     await close();
     await expect(dialog).toHaveJSProperty('open', false);
@@ -61,10 +60,10 @@ test('the item dialog opens, and closes with Esc, with its X and with Cancel', S
   const dialog = page.locator('#itemDialog');
   for (const close of [
     () => page.keyboard.press('Escape'),
-    () => press(page, '#closeDialogBtn'),
-    () => press(page, '#cancelItemBtn'), // closes through its click handler (preventDefault, then close()), not by submitting the form
+    () => page.locator('#closeDialogBtn').click(),
+    () => page.locator('#cancelItemBtn').click(), // closes through its click handler (preventDefault, then close()), not by submitting the form
   ]) {
-    await press(page, '#newItemBtn');
+    await page.locator('#newItemBtn').click();
     await expect(dialog).toHaveJSProperty('open', true);
     await expect(page.locator('#dialogTitle')).toHaveText('New Task');
     await close();
@@ -95,7 +94,7 @@ test('a form method="dialog" submit button closes its dialog with its value unde
   });
   const dialog = page.locator('#smokeFormDialog');
   await expect(dialog).toHaveJSProperty('open', true);
-  await press(page, '#smokeFormDialogBtn');
+  await page.locator('#smokeFormDialogBtn').click();
   await expect(dialog).toHaveJSProperty('open', false);
   await expect(dialog).toHaveJSProperty('returnValue', 'x');
 });

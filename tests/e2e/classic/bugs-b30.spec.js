@@ -1,5 +1,6 @@
 // B30 (found in v1.1.2's Finalize, fixed in v1.1.3): a file read that resolves after the list was drawn again made an object URL for a
-// card that was already gone, and kept it until the draw after that. Every load draws the list at least twice before any file read
+// card that was already gone, and kept it until the draw after that (from v1.1.4 the URL stays in the list's map until a draw that has no
+// card for its file: the last test). Every load draws the list at least twice before any file read
 // resolves (loadLocal's first draw and initApp's), so a load kept twice the object URLs it showed; a load that moves inline data also
 // draws at the move's commit. Now each render() takes a generation, and a continuation of an older generation draws nothing and makes
 // no URL.
@@ -134,4 +135,37 @@ test('B30: a draw that comes while a file\'s kind is being decided leaves the ol
   await expectLiveEqualsShown(page, 2);
   expect(await liveURLs(page)).toHaveLength(2);
   expect((await createdURLs(page)).length).toBe(2); // the draw that was current when the kinds resolved made none
+});
+
+// v1.1.4 (item 24): list URLs are kept across draws (one per file and type), so a stale continuation that skipped its isCurrent() check
+// would often only reuse a URL that a current card shows, and the older tests above can no longer tell: the check is only seen when the
+// continuation's file has no shown card, so the URL it makes is live and shown nowhere. This test builds that: the file of a card that
+// the filter hides again by the time the held reads are released.
+test('B30: a stale draw\'s read for a file that no card shows any more makes no URL when it is released (item 24)', async ({ page }) => {
+  await open(page, {
+    tasks: [task('t_alpha', 'Alpha', { iconId: 'f_b30a' }), task('t_beta', 'Beta', { iconId: 'f_b30b' })],
+    files: [{ id: 'f_b30a', name: 'a.png', type: 'image/png', base64: png64 }, { id: 'f_b30b', name: 'b.png', type: 'image/png', base64: png(8, 8, [255, 128, 0]).toString('base64') }],
+  });
+  await expect(icon(page).nth(1)).toHaveAttribute('src', /^blob:/);
+  await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested; }).toBe(true);
+  expect(await liveURLs(page)).toHaveLength(2);
+
+  await page.locator('#searchInput').fill('Alpha'); // Beta's card is gone, and with it Beta's URL
+  await expect(page.locator('.todo-item')).toHaveCount(1);
+  await expect.poll(async () => { const c = await getCounts(page); return c.delivered === c.requested; }).toBe(true);
+  expect(await liveURLs(page)).toHaveLength(1);
+  const before = (await getCounts(page)).requested;
+
+  await holdGets(page);
+  await page.locator('#searchInput').fill(''); // draw A: both cards, their reads held
+  await expect.poll(async () => (await getCounts(page)).requested).toBe(before + 2); // each card's read, held
+  await page.evaluate(() => { window.__gets.holding = false; }); // disarm
+  await page.locator('#searchInput').fill('Alpha'); // draw B: Beta's card is hidden again, Alpha's read is delivered at once
+  await expect(icon(page)).toHaveAttribute('src', /^blob:/);
+  await expect.poll(async () => (await getCounts(page)).held).toBeGreaterThanOrEqual(2);
+  await releaseGets(page); // draw A's two reads: its continuations are stale
+  await expect.poll(async () => (await getCounts(page)).held).toBe(0);
+  await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); });
+  await expectLiveEqualsShown(page, 1);
+  expect(await liveURLs(page)).toHaveLength(1); // Beta's file has no card: no URL for it
 });

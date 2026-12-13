@@ -39,22 +39,29 @@
   display: none;
 }
 
-.content { display: grid; gap: 8px; }
+.content { display: grid; gap: 8px; min-width: 0; } /* v1.1.4 (B3): the text column shrinks below its longest word */
 .content .row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  min-width: 0;
 }
-.title { margin: 0; font-size: 16px; }
+/* v1.1.4 (B3, O13): a long unbroken word (a URL, a 131-character title) wraps inside the card instead of widening the page */
+.title { margin: 0; font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
 .due { font-size: 13px; color: var(--muted); }
-.desc { margin: 0; color: var(--muted); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 15px;}
+.desc { margin: 0; color: var(--muted); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 15px; min-width: 0; overflow-wrap: anywhere; }
 
-.attachments { display: flex; flex-wrap: wrap; gap: 8px; }
+/* v1.1.4 (B28): a link in a description takes the theme's link colour; :visited too (an engine reports it as the unvisited colour) */
+.desc a, .desc a:visited { color: var(--link); }
+
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .attachment-pill {
+  max-width: 100%; min-width: 0; /* v1.1.4 (B3): a pill is never wider than the card's text column; its name wraps */
   display: inline-flex; align-items: center; gap: 8px;
   border: 1px dashed var(--border); border-radius: 12px; padding: 6px 8px;
   font-size: 12px; background: color-mix(in oklab, var(--surface) 85%, transparent);
   color: var(--link);
 }
-.attachment-pill img { width: 18px; height: 18px; object-fit: cover; border-radius: 4px; }
+.attachment-pill span { min-width: 0; overflow-wrap: anywhere; }
+.attachment-pill img { width: 18px; height: 18px; object-fit: cover; border-radius: 4px; flex: none; }
 
 .item-actions { display: flex; gap: 8px; }
 
