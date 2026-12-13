@@ -226,8 +226,8 @@ test('moving the mouse sets the parallax target (-1 to +1 across the window), wh
   await boot(page, { 'hw.particlesCount': '200' });
   const size = page.viewportSize();
   const read = () => page.evaluate(() => ({ x: mouseX, y: mouseY }));
-  // On the mobile project the layout viewport is wider than the screen (about 880 px against 390), so only the ordering
-  // of the targets is asserted, not their size: left < right and top < bottom.
+  // Only the ordering of the targets is asserted, not their size: left < right and top < bottom. (Before B26 the layout viewport of the
+  // mobile project was wider than the screen, about 880 px against 390, which made the sizes meaningless; it fits the screen now.)
   await page.mouse.move(1, 1);
   const topLeft = await read();
   await page.mouse.move(size.width - 1, size.height - 1);

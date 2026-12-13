@@ -2,9 +2,9 @@
 // (`overflow-wrap: anywhere`, `min-width: 0`); the absolute widths at 390, 360, 320, 768 and 979/981 px are
 // layout-widths.spec.js (B26).
 //
-// The measurement is relative: the same page with a short URL in the same description is the baseline. (On the mobile
-// project classic's layout is already about 879 px wide on the 390 px screen, so "fits the viewport" is not the test;
-// "is no wider than it is with a short URL" is.)
+// The measurement is relative: the same page with a short URL in the same description is the baseline, and the long URL must not make
+// the page wider than that. Since B26 the page also fits the screen at every width (it is exactly as wide as the viewport on the 390 px
+// mobile project), so the first test asserts that too (layout-widths.spec.js has the absolute widths).
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -28,9 +28,10 @@ async function measure(page, name) {
 
 test('B3: a long URL in a description does not widen the page', async ({ page }) => {
   const base = await measure(page, 'v1-bug-b03-short.json'); // "Read https://example.com/short"
-  expect(base.scrollWidth).toBeLessThan(1500); // sanity: the baseline is an ordinary page (879 px on mobile)
+  expect(base.scrollWidth).toBeLessThanOrEqual(base.viewport); // sanity: the baseline is an ordinary page that fits the screen (B26)
 
   const long = await measure(page, 'v1-bug-b03-long-url.json'); // one 600-character URL with no break opportunity
+  expect(long.scrollWidth).toBeLessThanOrEqual(long.viewport);
   expect(long.scrollWidth).toBeLessThanOrEqual(base.scrollWidth);
   expect(long.cardRight).toBeLessThanOrEqual(base.cardRight);
 });
