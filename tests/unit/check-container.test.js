@@ -118,10 +118,12 @@ describe('data', () => {
 
 describe('pid1', () => {
   const j = (...parts) => judgePid1(`${parts.join('\0')}\0`, '/t/check-container.mjs');
-  test('node running mp-server.mjs passes (with a note: no init); Docker\'s init running it passes', () => {
+  test('node running mp-server.mjs passes, and Docker\'s init running it passes too', () => {
     const direct = j('node', 'server/mp-server.mjs');
     assert.equal(direct.ok, true);
-    assert.match(direct.detail, /init: true/);
+    assert.match(direct.detail, /directly/);
+    assert.doesNotMatch(direct.detail, /init: true/);
+    assert.ok(!direct.note, 'no note: node as PID 1 is the expected state');
     const viaInit = j('/sbin/docker-init', '--', 'node', 'server/mp-server.mjs');
     assert.equal(viaInit.ok, true);
     assert.match(viaInit.detail, /docker-init running node mp-server\.mjs/);

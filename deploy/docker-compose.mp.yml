@@ -18,13 +18,15 @@ services:
     image: mp:local
     pull_policy: build
     container_name: mp
-    # Docker's init is PID 1 (`/sbin/docker-init -- node server/mp-server.mjs`): it reaps and forwards signals, node is
-    # its only child, and the Dockerfile's `ENTRYPOINT []` keeps a shell out. There is no command: or entrypoint: here.
-    init: true
+    # No `init: true`: node is PID 1 directly (`node server/mp-server.mjs`; the Dockerfile's `ENTRYPOINT []` keeps a shell
+    # out, and there is no command: or entrypoint: here). Docker's init failed to exec under no-new-privileges
+    # (`exec /sbin/docker-init: operation not permitted`). It is not needed: the production server spawns no child process
+    # (only the dev-only /__dev/ref/ route runs git), so nothing is left to reap, and server/lib/lifecycle.mjs handles
+    # SIGTERM and SIGINT itself, so `docker stop` still ends in the ordered shutdown.
     user: "1000:1000"
     restart: unless-stopped
     # HOST and PORT are literals, never ${HOST}: the server reads an empty value as unset, so an interpolated empty
-    # HOST would bind 127.0.0.1 inside the container and the published port would answer nothing. CSP_MODE is the one
+    # HOST would bind 127.0.0.1 inside the container and the tunnel would reach nothing. CSP_MODE is the one
     # interpolated server setting: empty or unset is the enforced policy, `report-only` is the emergency switch (and
     # tools/check-host.mjs fails while it is set). DATA_DIR is read from v1.8 on; the folder is mounted from the start.
     environment:
@@ -39,8 +41,8 @@ services:
       - /tmp:size=16m
     cap_drop:
       - ALL
-    # security_opt:
-    #   - "no-new-privileges:true"
+    security_opt:
+      - "no-new-privileges:true"
     # The data folder is the only writable mount, as a long-form bind with create_host_path: false, so a missing
     # folder makes `up` fail instead of Docker creating it empty and root-owned (which from v1.8 would start the server
     # on no data). MP_DATA_DIR comes from deploy/.env and is /mnt/sata512/mp/data (outside the checkout). Only an unset variable
@@ -50,11 +52,11 @@ services:
         source: ${MP_DATA_DIR:-./data}
         target: /data
         bind: { create_host_path: false }
-    # Published only on the address cloudflared reaches (172.18.0.1 is an example: the owner sets the host address of
-    # the tunnel). Never 0.0.0.0 and never ::. The server has no write timeout (v1.1.5), so only the tunnel's clients
-    # should reach this port.
-    ports:
-      - "0.0.0.0:8385:8080"
+    # No published port: the service joins the external Docker network `tunnel`, where cloudflared runs, and the tunnel's
+    # public hostname points at http://mp:8080 (the service and container name, and the container's own port). Nothing on
+    # the host's interfaces reaches the server. The network must exist already (`docker network create tunnel`).
+    networks:
+      - tunnel
     # v1.1.5's shutdown has an 8 s deadline; the container gets 10 s to finish it.
     stop_grace_period: 10s
     # Exec form: no shell. Healthy means /api/health answers {"ok":true,...} on the container's own port.
@@ -69,3 +71,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  tunnel:
+    external: true

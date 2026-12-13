@@ -44,8 +44,8 @@ ENV HOST=0.0.0.0 PORT=8080
 USER 1000:1000
 EXPOSE 8080
 
-# The base image's entrypoint script is cleared, so no shell stands between Docker's init (compose's `init: true`) and
-# the server: PID 1 is docker-init, whose command is `node server/mp-server.mjs`, and a SIGTERM reaches node, which
+# The base image's entrypoint script is cleared, so no shell stands between Docker and the server: PID 1 is node itself
+# (`node server/mp-server.mjs`; the compose file has no init), and a SIGTERM reaches node, which
 # then runs the shutdown flush (v1.1.5; roadmap §7 v1.1.6). CMD is an exec-form array and has no --dev: production mode.
 # There is no HEALTHCHECK here; the compose file has it.
 ENTRYPOINT []
