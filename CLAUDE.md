@@ -20,21 +20,72 @@ node server/mp-server.mjs --dev --port 8080     # or: npm run serve (--dev, port
 ```
 
 Then open <http://localhost:8080>. A server is required, not `file://`: `showReadme()` fetches `ABOUT.md`
-and the version notes with absolute paths. `.claude/launch.json` defines this as the `site` preview.
+and the version notes with absolute paths. `.claude/launch.json` defines this as the `site` preview. It needs Node 24 (`.nvmrc`).
 
 - `mp-server` is Node with no dependencies. It serves **the folder that contains its own `server/` directory** (or
   `--root <dir>`) and prints its absolute root and port at start, so **to check a worktree, run that worktree's own
-  `server/mp-server.mjs`**, never the main checkout's. `--port 0` picks a free port.
+  `server/mp-server.mjs`**, never the main checkout's. `--port 0` picks a free port. It is the production server too
+  (v1.1.5): without `--dev` it is in production mode, which v1.1.6 deploys at CP-1. Its command line is `lib/cli.mjs`'s
+  `parseArgs(argv, env)`: `HOST` (default 127.0.0.1) and `PORT` (default 8080) are the defaults of `--host` and `--port`,
+  and **unset means absent or empty**; `--new-key <label> [args...]` (first argument; needs `server/lib/keys.mjs`, which
+  arrives with reminders in v1.8) starts no server.
+- **Only an allowlist is served** (`server/lib/allowlist.mjs`: `SITE`, `DEV_ONLY`, `isAllowed`, `listSiteFiles`), in every
+  mode: `index.html`, `ABOUT.md`, `js/`, `css/`, `img/`, `vendor/`, `version-readmes/`. `--dev` adds `tests/harness/` and
+  `src/`. Everything else is a 404, and in production `/__dev/...` is just a missing path: `package.json`, `README.md`,
+  `CLAUDE.md`, `docs/`, `server/`, `tests/`, `proposals/`, `latest.json` and dotfiles, even through `npm run serve`. A refusal
+  never says why. A link inside an allowed folder is served only if its real path is allowed too. The status contract: 200
+  or 304; 301 for an allowed directory without its slash; 400 for a target that is not a path or does not decode; 404 for
+  everything else that decodes (dotfiles, traversal and escapes too; v1.1.0 answered 403); 405 (`Allow: GET, HEAD`) for any
+  other method; 503 for a file-system error that outlives one retry (one stderr line). **A spec or test that needs a path
+  outside the allowlist is a finding, never a new allowlist entry.**
 - `--dev` binds only to loopback (it refuses a non-loopback `HOST`), answers only requests whose `Host` header is
-  `localhost`, `127.0.0.1` or `[::1]` with its own port, and turns on the dev-only features: the `X-MP-Root` header,
-  `tests/harness/` and `/__dev/ref/<name>/` (`live1.0`, `cp1`, `cp2b`: a `git archive` copy of an older commit; its HTML
-  documents get the CDN-to-`vendor/` rewrite of `server/lib/refrewrite.mjs`, exact URLs only, so an old commit runs without
-  the network). Without `--dev` none of them exists. Nothing deploys this server before CP-1.
-- Every response carries the header set of `server/lib/headers.mjs`, **dev mode included**, so the tests run under the
-  production policy. Classic's documents get the classic CSP (`default-src 'self'; script-src 'self'; style-src 'self'
-  'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none';
-  frame-ancestors 'none'; form-action 'none'`): no inline script and no inline event handler, and nothing from another origin.
-  `next.html` gets the stricter new-app CSP, and the `/__dev/ref/` copies get none (they run as they did live).
+  `localhost`, `127.0.0.1` or `[::1]` with its own port (`server/lib/devguard.mjs`), and turns on the dev-only features:
+  the `X-MP-Root` header, `tests/harness/`, `src/`, `/__dev/fault` (a test's switch for a fault mode, below) and
+  `/__dev/ref/<name>/` (`live1.0`, `cp1`, `cp2b`: a `git archive` copy of an older commit; its HTML documents get the
+  CDN-to-`vendor/` rewrite of `server/lib/refrewrite.mjs`, exact URLs only, so an old commit runs without the network).
+  Without `--dev` none of them exists, and its start line `dev-only features on: ...` is not printed. An answer given before
+  the `Host` check has passed (step 0, the check's own 403, the `clientError` answers) never carries `X-MP-Root`, so a page
+  that reached the server under a foreign name learns nothing about the checkout.
+- **Request order** (`create-server.mjs`): step 0 and 1 are one function, `answeredEarly` (the `/api/` marking, then an
+  HTTP/1.1 request without `Host` gets 400, then in dev the `Host` check's 403), then the path (400 or 404 for a
+  refusal), `/__dev/fault` (dev), the module's `/api/reminders/...`, the method check (405), `/api/health`, `/__dev/ref/`
+  (dev), `/sw.js`, and the static files. A response is an `/api/` one when the first
+  non-empty segment of the raw target is exactly `api` (case-sensitive): it carries `Cache-Control: no-store`, whichever step
+  answers it, refusals included. Node's own answers before a request exists (`clientError`: 431, 413, 408, 400; a bare 417
+  for an `Expect` other than `100-continue`, through `checkExpectation`) are made by `client-errors.mjs` and `answeredEarly`,
+  with the base headers and `Connection: close`.
+- **Headers and cache.** Every response carries the header set of `server/lib/headers.mjs` (HSTS in production only),
+  **dev mode included**, so the tests run under the production policy. Classic's documents get the classic CSP
+  (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self';
+  connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`): no inline script
+  and no inline event handler, and nothing from another origin. `next.html` gets the stricter new-app CSP, and the
+  `/__dev/ref/` copies get none (they run as they did live). **`CSP_MODE`**: unset, empty or `enforce` sends
+  `Content-Security-Policy`; `report-only` sends the same per-kind policy as `Content-Security-Policy-Report-Only`, with no
+  `report-uri`; any other non-empty value makes the server exit 2. It applies in dev too, and `cli.mjs` reads it.
+  `Cache-Control` is `no-store` under `/api/`, `no-cache` elsewhere, and `public, max-age=31536000, immutable` only for a
+  200 or its 304 on a regular file under a versioned `vendor/` folder (`isVersionedVendorPath`: `vendor/<name>/<x.y.z>/...`,
+  or `vendor/fonts/<YYYY-MM-DD>/...`). Files carry a content-hash ETag (`static.mjs`), gzip when 1 KiB or more and accepted
+  (`Vary: Accept-Encoding`), and no `Last-Modified`; files up to 8 MiB are cached in memory (64 MiB in all), larger ones
+  stream.
+- **`/sw.js` is a route, not an allowlist entry.** The root's own `sw.js` when it is a regular file whose real path is
+  `<root>/sw.js`, else the built-in **tombstone** (`server/lib/tombstone.mjs`, `TOMBSTONE_JS`: a worker that retires every
+  installed service worker; `no-cache`, ETag of its bytes, no CSP; its bytes are frozen into every checkpoint). In dev the
+  worker of the first active fault mode (`server/lib/fault.mjs`, `FAULT_MODES`, one row `dummy-sw` until later versions add
+  theirs) comes first; `POST /__dev/fault` (dev only, header `X-MP-Dev: 1`, body `{"mode","on"}`: 204, 403, 400, 405 with
+  `Allow: POST`; no CORS headers; in memory, per process) switches it.
+- **The optional reminders module (v1.8's hook).** `server/routes/reminders.mjs`, when present, is imported and its
+  `mountReminders(env)` called before the server listens, both inside one 5 s deadline that starts before the import. A late
+  import is never mounted, a mount or a result of the wrong shape (no `handler` and `close` functions) that settles late is
+  closed. A missing file is no module; a module that fails to import or mount, returns the wrong shape or misses the
+  deadline is `misconfigured`, one generic line goes to stderr, and the site keeps serving. `GET` and `HEAD /api/health`
+  answer `{"ok":true,"reminders":"off|on|misconfigured"}` (`no-store`; that path only); v1.1.6's check-host and CP-1 rely on
+  it. The routes under `/api/reminders` reach the module's handler only while its `state` is `on` (404 otherwise).
+- **Shutdown, logging, timeouts.** SIGTERM and SIGINT stop the server in order (`lifecycle.mjs`: stop accepting, drain
+  open responses for 5 s, close every module) and print `mp-server: stopped`; at 8 s it prints `mp-server: stopped (deadline)` and exits 1.
+  The server prints no access log: only the start lines (`mp-server (dev|production mode)`, `root:`, `port:`, `url:`, and in
+  dev the features line), the shutdown line, start-up errors and `mp-server: <fixed message> (<code or name>)` error lines
+  (`log.mjs`: what an error line may hold). Request, headers and keep-alive timeouts are set (`timeouts.test.js`); there is
+  no write timeout.
 - Port 8080 is the owner's. Agents and tests use `--port 0` or `MP_PORT`, and never bind 8080, 8090 or 8191.
 
 ## Layout
@@ -53,9 +104,9 @@ and the version notes with absolute paths. `.claude/launch.json` defines this as
 | `js/slider.js`, `js/shadowPicker.js` | Widgets in the settings theme editor. |
 | `css/*.css` | One file per concern. `styles.css` holds the base variables and a legacy `[data-theme="light"]` block. |
 | `vendor/` | The libraries and fonts classic loads, copied from their npm tarballs and never edited: `three/0.149.0/build/{three.min.js,three.module.js}`, `marked/15.0.12/{marked.min.js,lib/marked.esm.js}`, `@fontsource/{inter,share-tech-mono}/5.3.0/` (the woff2 files), each with its license, and `fonts/2026-12-05/fonts.css` (the 22 `@font-face` rules of the Google Fonts CSS of that date, pointing at the local woff2 files). `vendor/MANIFEST.json` records every file's package, version, tarball URL, license and sha256; unit tests check that the manifest and the folder agree. `.gitattributes` marks `vendor/**` as `-text`, so the bytes stay as packed. |
-| `server/mp-server.mjs`, `server/lib/` | The dev-grade static server (safe paths, the `Host` check, the response headers including the CSP, dev-only features) and its libraries: `create-server.mjs`, `paths.mjs` (path resolution), `headers.mjs` (the header set and the two CSPs, `CSP_ENABLED = true`), `gitref.mjs` (`/__dev/ref/`), `refrewrite.mjs` (the CDN-to-`vendor/` rewrite of those copies), `addr.mjs`, `mime.mjs`. |
-| `tests/` | `unit/` and `server/` (`node --test`), `e2e/classic/`, `e2e/infra/` and `e2e/helpers/` (Playwright), `helpers/` (guard, seed, urls, paths, mpserver; see its README), `fixtures/` (`v1-*.json`, and `vendor-sources/`: the saved `npm view` metadata and Google Fonts CSS that `vendor/` was made from), `global-setup.js`, `run-e2e.mjs`. `e2e/helpers/` (v1.1.4) holds a spec of a test helper (`read-files.spec.js`), outside `e2e/infra/`, which v1.1.5 owned while v1.1.4 was built. |
-| `package.json`, `playwright.config.js` | Dev tooling only (not served): the scripts below, and the one devDependency, `@playwright/test` 1.64.1. `package-lock.json` is committed. |
+| `server/mp-server.mjs`, `server/lib/` | The static server, in production and dev mode (see Running it), and its libraries: `create-server.mjs` (the request order; exports `isApiTarget`), `allowlist.mjs` (what is served), `paths.mjs` (path resolution, the allowlist's second check on the real path, the not-found codes, `withFsRetry`), `static.mjs` (content-hash ETag and 304, gzip, the memory cache, the immutable rule; `serveBody` for bytes that are not a file), `headers.mjs` (the header set, the two CSPs, `CSP_ENABLED = true`, `CSP_MODE`, `CACHE_DEFAULT`, `CACHE_IMMUTABLE`, `CACHE_API`, `isVersionedVendorPath`, `parseCspMode`, `cspHeaders`), `cli.mjs` (the command line as a pure function), `client-errors.mjs` (what Node answers on its own), `devguard.mjs` (the dev guards: loopback checks and the `Host` check; it was `addr.mjs`), `log.mjs`, `modules.mjs` (the optional `server/routes/reminders.mjs` hook), `lifecycle.mjs` (shutdown), `tombstone.mjs` and `fault.mjs` (`/sw.js`'s worker and the dev fault table), `gitref.mjs` (`/__dev/ref/`), `refrewrite.mjs` (the CDN-to-`vendor/` rewrite of those copies), `mime.mjs` (the fixed MIME list). `server/routes/` and `server/lib/keys.mjs` are optional files that v1.8 adds: `copyServer` and the allowlist test leave them out. |
+| `tests/` | `unit/` and `server/` (`node --test`), `e2e/classic/`, `e2e/infra/`, `e2e/sw/` (the tombstone's specs) and `e2e/helpers/` (Playwright), `helpers/` (guard, seed, urls, paths, mpserver, workers, swserver, rawchrome; see its README), `harness/` (`sw-page.html` and `sw-page.js`), `fixtures/` (`v1-*.json`, and `vendor-sources/`: the saved `npm view` metadata and Google Fonts CSS that `vendor/` was made from), `global-setup.js`, `run-e2e.mjs`. `e2e/helpers/` (v1.1.4) holds a spec of a test helper (`read-files.spec.js`), outside `e2e/infra/`. |
+| `package.json`, `playwright.config.js` | Dev tooling only (not served): the scripts below, and the one devDependency, `@playwright/test` 1.64.1. `package-lock.json` is committed. `package.json` also declares `engines.node >=24` (npm only warns on another version, `EBADENGINE`; nothing sets `engine-strict`), and `.nvmrc` holds `24`. `tests/helpers/workers.js` (`workersFor`, `checkE2eArgs`) sizes the e2e workers (Testing, Ports). |
 | `ABOUT.md` | The in-app About page (first visit, Settings → About). `README.md` is for GitHub only. |
 | `docs/decisions.md` | The owner's decisions for 2.0. Read before planning. |
 | `docs/roadmap.md` | The plan to v2.0.0, one branch per sub-version. Agents follow its §2 (process) exactly; §4 is the storage contract between classic and the new app. |
@@ -241,21 +292,21 @@ Everything runs from the repository root with Node 24 and the pinned dev depende
 never `npm install` something new, never `npx playwright install` on a machine that is already set up: its Chromium, Firefox and WebKit are installed).
 A new machine's one-time setup (the online `npm ci`, the browsers, the worker count) is in `docs/agents/new-machine.md`, done by the parent after the owner
 approves the downloads; subagents never download. On Windows npm runs scripts in `cmd.exe`, so the globs in `package.json` are quoted.
-`npm test` must pass in each shell the owner uses on that OS: on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell
+`npm test` takes about 9 to 12 minutes on the 28-CPU WSL machine with `MP_WORKERS=14` (state.md has each machine's counts and wall time) and about 20 on the owner's laptop. It must pass in each shell the owner uses on that OS: on Windows, Git Bash and PowerShell; in WSL, Linux or macOS, the login shell
 (bash). While development runs in WSL, each checkpoint candidate also gets, before the checkpoint message, one `npm test` run on the Windows side of the same machine.
 
 | Command | What it runs |
 |---|---|
 | `npm test` | unit, then server, then e2e |
-| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`, and the hidden-character scan (`hidden-chars.test.js`: no U+E000, U+E001, U+2028 or U+2029 in a tracked `.md` or `.js` file outside `vendor/` and `tests/fixtures/`; build one with `String.fromCharCode`). No browser, no server. |
-| `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports (traversal, query rule, `Host` check, dev-only features, the CSP, the ref-copy rewrite, global setup). |
-| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker (empty so far). Extra arguments go through. |
+| `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: the guard, the server libs, the specs grep, `index.html` (no inline handler, local URLs only, `?v=`), the `vendor/` manifest and `fonts.css`, and the allowlist and the server's pure libs (`allowlist`, `paths.mjs`'s `checkSegment`, `withFsRetry` and `resolveFile`, `static-libs`, `cli`, `client-errors`, `fault-libs`), `tombstone` (the worker in a `vm` context; it pins `sha256(TOMBSTONE_JS)`, so a version that edits the tombstone on purpose updates that literal and says why in its progress file), `launch-json` (the e2e `webServer` pins `CSP_MODE` to `enforce`), `workers`, `control-bytes` (a scan of the files under `server/` and `tests/` except `tests/fixtures/`, plus `playwright.config.js`, that fails on a byte below 0x20 other than tab, LF and CR), and the hidden-character scan (`hidden-chars.test.js`: no U+E000, U+E001, U+2028 or U+2029 in a tracked `.md` or `.js` file outside `vendor/` and `tests/fixtures/`; build one with `String.fromCharCode`). No browser, no server. |
+| `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports, and the server in-process (the allowlist: private paths, links inside allowed folders, spellings, and the no-leak invariant; the status codes and the request order; the MIME map; file-system errors; `static` and `static-cache`: ETag, 304, gzip, the immutable rule, the abort cases; the query rule, the `Host` check, dev-only features and production refusing them, the CSP and `CSP_MODE`, the ref-copy rewrite, global setup; `/sw.js`, `fault` and `swserver`; `modules` and `start-lines`; `shutdown`, `timeouts` and `logging`; `client-errors`). Two shutdown cases (a real SIGTERM and SIGINT to a child) and two file-symlink cases run on POSIX only. Every wait for a child `mp-server` in `tests/` is at least 30 s, so a loaded machine does not fail a start. |
+| `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker (the `sw` project's tombstone specs, and the firefox and webkit cases of them). Extra arguments go through, except a worker count (`--workers`, `-j`, or `-j` in a bundle such as `-xj2`), which exits 2: the worker count is `MP_WORKERS`. |
 | `npx playwright test <files> --project=desktop --output=<dir>` | One spec in one project, without the timing pass. |
 | `npm run stamp`, `npm run check:stamp` | Print "not yet (v1.3.1)" and exit 0 until the stamp tool exists. |
 
-- **Projects.** `desktop` 1440, `tablet` 1024 and `mobile` 390x844 (touch) run every spec. `forcedark` (Chromium Force Dark) and
-  `nowebgl` (`--disable-3d-apis`) run only the tests tagged `@forcedark` or `@nowebgl`. `firefox` and `webkit` (both 1440x900)
-  run only the tests tagged `@smoke`: classic loads under the CSP, Settings and the item dialog open and close, a real
+- **Projects.** `desktop` 1440, `tablet` 1024 and `mobile` 390x844 (touch) run every spec outside `tests/e2e/sw/`. `forcedark` (Chromium Force Dark) and
+  `nowebgl` (`--disable-3d-apis`) run only the tests tagged `@forcedark` or `@nowebgl`. `sw` (Chromium with `serviceWorkers: 'allow'`, v1.1.5) runs only `tests/e2e/sw/`, every test there tagged `@timing`. `firefox` and `webkit` (both 1440x900)
+  run only the tests tagged `@smoke` (also the `@smoke` cases of `tests/e2e/sw/`, the tombstone's main case): classic loads under the CSP, Settings and the item dialog open and close, a real
   `<form method="dialog">` submit closes its dialog (so `form-action 'none'` is exercised), a task
   survives a reload, an image thumbnail shows (`blob:` under `img-src`), the vendored fonts load, and the blocked-network load
   and the guard's own planted-script tests pass in every engine. Tags are additive, so a `@smoke` test also runs in desktop,
@@ -281,15 +332,39 @@ approves the downloads; subagents never download. On Windows npm runs scripts in
   message), so its allowance matches both and names both kinds (`kind: ['console.error', 'csp violation']`). A bug's fix
   commit deletes the allowances that cite only that bug (`grep -rnw B21 tests/e2e`). A spec that plants an error on purpose (`import-refs`, a draw or a commit that
   throws once, R1) allows exactly that error (kind `page error`) with its reason.
-  Never edit `guard.js` to allow something; v1.1.5 owns that file.
+  Never edit `guard.js` to allow something. The one exception to "no origin but the page's own" is a test's own fixture
+  server: `allowOriginForTest(testInfo, origin)` (the `swServer` fixture uses it), an origin and not a text allowance, read
+  at request time and ended with the test. Pages that Playwright does not drive (`rawchrome.js`) are fed to a `createGuard`
+  instance by hand.
 - **Fixtures** (`tests/fixtures/v1-*.json`; `.gitignore` has `!tests/fixtures/**`) are data, never code, and can be hostile:
   classic data (legacy shapes, inline data, 300 tasks, shared files, corrupt `hw.tasks`), hostile input (HTML/SVG files,
   `__proto__`, themes), one export file per historical shape, and a near-quota `hw.tasks` (5.1 MB). Seed them with
   `seed(page, { local, files })` from `tests/helpers/seed.js`, then `page.goto(CLASSIC_URL)`.
 - **Ports.** Each run uses `MP_PORT` or a free port the config picks, with `reuseExistingServer: false`, and a global setup
   checks that the server answers with this worktree's `X-MP-Root`. Specs use relative URLs. Several runs at once need their
-  own `--output=<dir>`. Playwright uses at most half the cores: don't pass `--workers`. The parent runs at most 2 e2e suites
-  at once across worktrees. Worker sizing on another machine and a fresh clone's one-time setup: `docs/agents/new-machine.md`.
+  own `--output=<dir>`. The worker count is `MP_WORKERS` (a positive integer; default half the logical CPUs, at least 1; the
+  timing pass is always one worker). Never pass `--workers` or `-j`: `npm run test:e2e` refuses them (exit 2); set
+  `MP_WORKERS` (`MP_WORKERS=4 npm test` in Git Bash; in PowerShell `$env:MP_WORKERS=4; npm test`, which lasts for the
+  session until `Remove-Item Env:MP_WORKERS`; in cmd.exe `set "MP_WORKERS=4" && npm test`, with the quotes, so no trailing
+  space is stored and refused). Each pass prints `workers: N (...)`. A new chat on a new machine first tests the available
+  resources (CPUs, free and total RAM, free disk) and sizes `MP_WORKERS` accordingly (`docs/agents/new-machine.md`); never
+  copy another machine's number. The parent runs at most 2 e2e suites at once across worktrees, and the sum of their
+  `MP_WORKERS` stays within the machine's budget (the owner's 16-CPU laptop: 8 workers took the free RAM below 1 GB). The
+  e2e `webServer` sets `env: { CSP_MODE: 'enforce' }` (`launch-json.test.js` asserts it), so a `CSP_MODE` in the shell cannot
+  change the CSP of a whole run; `HOST` and `PORT` stay pinned by `--host` and `--port` in its command. A fresh clone's
+  one-time setup: `docs/agents/new-machine.md`.
+- **Service workers and the `sw` project (v1.1.5).** Service workers are allowed only in the `sw` project and in files under
+  `tests/e2e/sw/` (each calls `test.use({ serviceWorkers: 'allow' })`); every other spec keeps `'block'`, and a page of the
+  `swServer` fixture outside them stays uncontrolled. `npm run test:e2e` runs them in the second pass (one worker). A focused
+  run: `MP_E2E_PASS=timing npx playwright test tests/e2e/sw --project=sw --output=<dir>`. `swserver.js` gives each test its own
+  `mp-server --dev` and a `baseURL`. Pages driven by Playwright are always `visible` and ignore CDP freezing (focus
+  emulation), so the frozen and hidden cases use `rawchrome.js`, pages on a plain DevTools connection (Chromium only, as
+  `raw-guard.spec.js` and `tombstone-frozen.spec.js`; firefox and webkit skip them with their reason). Every time check in
+  those specs hangs on an event the test took itself (`updateAt`, `WAIT_MS` from the worker's source), never on when a
+  message arrived, or the spec fails under load.
+- **Tests that copy or read the site's files** iterate `SITE` or `listSiteFiles` (`allowlist.mjs`). Server tests that make
+  links put them inside an allowed folder (a root-level link is 404 at the first check). `copyServer` in
+  `tests/helpers/mpserver.js` makes a production-shaped folder without `server/routes/` and `server/lib/keys.mjs`.
 - **Entry URLs and paths.** `page.goto(CLASSIC_URL)` from `tests/helpers/urls.js` (add a query or hash with `withQuery` /
   `withHash`), never `page.goto('/')`; only `/__dev/` and `/tests/harness/` URLs may be written out. To read classic's files
   from disk use `classicPath()` from `tests/helpers/paths.js`, never `readFileSync('index.html')`.

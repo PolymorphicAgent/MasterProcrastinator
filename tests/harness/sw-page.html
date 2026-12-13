@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sw harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of the sw tests (tests/e2e/sw/). Served with the classic CSP, so the script is an external file. It sets
+     navigator.serviceWorker.onmessage while the script runs, before anything else, so no worker message is queued unseen. -->
+<script src="sw-page.js"></script>
+</head>
+<body>
+<h1>sw harness page</h1>
+<p id="status">loading</p>
+<dialog id="dlg">
+  <p>An open dialog</p>
+  <button type="button" id="dlgClose">Close</button>
+</dialog>
+</body>
+</html>

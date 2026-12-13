@@ -1,4 +1,5 @@
-// Address helpers for the --dev guards.
+// The --dev guards (loopback checks, the Host check). Renamed from addr.mjs in v1.1.5: v1.8 adds its own addr.mjs (client
+// address helpers), so this file holds only v1.1.0's dev guards.
 
 /** True for an address that only the local machine can reach: localhost, 127.0.0.0/8, ::1 (and ::ffff:127.x.x.x). */
 export function isLoopbackHost(host) {
