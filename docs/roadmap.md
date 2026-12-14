@@ -1897,7 +1897,7 @@ the dev-only features) until v1.3.1 adds it to the production allowlist. No v1.2
 file. Built ∥ with v1.1.5–v1.1.6 and during CP-1, as stacks (§2.6): v1.2.0 stands alone, and v1.2.1 → v1.2.5 is a
 chain. Merged after CP-1 sign-off, in order.
 
-- [ ] **v1.2.0 — Time and Markdown** (stands alone)
+- [x] **v1.2.0 — Time and Markdown** (stands alone)
   - `core/time.js`:
     - local-date math;
     - "due today / tomorrow / in N days / overdue N days" (F3's words: `due in N days`, `overdue 1 day`);
