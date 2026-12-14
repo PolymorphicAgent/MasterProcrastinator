@@ -192,6 +192,17 @@ describe('readVerdict', () => {
     }
   });
 
+  test('a raw that is not a string or null is a TypeError whose message holds neither the value nor its text (fix loop 1, FX1-5)', () => {
+    for (const raw of [12345, { secret: 'S3CRET' }, ['S3CRET'], true]) {
+      assert.throws(() => readVerdict('hw.tasks', raw), (e) => {
+        assert.equal(e.name, 'TypeError');
+        assert.match(e.message, /^readVerdict: /);
+        assert.doesNotMatch(e.message, /12345|S3CRET|\[object|true/);
+        return true;
+      });
+    }
+  });
+
   test('a list nested 100,000 deep is ok', () => {
     const depth = 100000;
     assert.equal(readVerdict('hw.tasks', '['.repeat(depth) + ']'.repeat(depth)).state, 'ok');
@@ -473,6 +484,18 @@ describe('the item view', () => {
     assert.deepEqual([...view({ attachments: [{ id: 'f_a', name: 'n', type: null }] }).unknown], ['attachments']);
     assert.deepEqual([...view({ attachments: [{ id: 'f_a', name: 'n', type: 't' }, 1] }).unknown], ['attachments']);
     assert.deepEqual([...view({ attachments: [{ dataURL: 'data:x', name: 3 }] }).unknown], ['attachments']);
+  });
+
+  test('a reference whose only fault is a non-file id is unknown (string name and type); a valid f_ id with string name and type is not (fix loop 1, FX1-5)', () => {
+    for (const id of ['x', 'f_', 'f_A', 'b_pre2_1', 'f_a_b', 'F_a']) {
+      const v = view({ attachments: [{ id, name: 'n', type: 't' }] });
+      assert.deepEqual([...v.unknown], ['attachments'], id);
+      assert.equal(v.attachments.length, 1, id);
+      assert.equal(v.attachments[0].fileId, false, id);
+    }
+    const ok = view({ attachments: [{ id: 'f_a1', name: 'n', type: 't' }] });
+    assert.deepEqual([...ok.unknown], []);
+    assert.equal(ok.attachments[0].fileId, true);
   });
 
   test('arrays are non-objects: an array attachment entry is not shown', () => {
