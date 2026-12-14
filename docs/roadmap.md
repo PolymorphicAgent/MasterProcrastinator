@@ -365,6 +365,7 @@ src/
           storage bus
   ui/     shell header progress toolbar list card pointer-drag md-dom select-mode menus toasts dialogs
           dialog-task settings/* dialog-feedback calendar/{month,week} rail keyboard preview-banner
+          raster (the icon rasterizer: an off-screen image and a canvas, injected into core/blobs.js, v1.2.2)
   theme/  presets engine editor shadow forcedark usercolor
   fx/     particles
   net/    updates reminders feedback
@@ -656,8 +657,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       counts the items changed or added since the shadow was taken (by `updatedAt`) and shows a non-blocking notice:
       "Your tasks were changed by an older tab on <marker date>. A copy from <shadow date> is in Settings › Data."
       Then it clears the marker, but only once the marker is more than 24 h old, so the processors' hold (§4.8) holds
-      in both apps; until then it handles the same marker only once (v1.2.2 decides where it keeps the time it
-      handled). With no `shadow`, it only clears the marker, by the same rule.
+      in both apps; until then it handles the same marker only once (it keeps the marker it handled in
+      `mp.sealBrokenHandled`, written in the same critical section as the `foreign` backup and removed with the marker;
+      v1.2.2's decision, built in v1.2.3). With no `shadow`, it only clears the marker, by the same rule.
   - **Prevention:**
     - **Tabs:** at least 14 days pass between the CP-1 deploy and the switch-over. CP-1 asks the owner to reload or
       close every open tab of the site, and the 1.1 notes ask every user to do the same.
@@ -709,6 +711,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 | `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false (v1.8.2). **Never exported or imported.** |
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
+| `mp.sealBrokenHandled` | The `hw.tasksSealBroken` value v2 has handled (§4.4), so a marker is turned into one `foreign` backup and one notice. Removed when v2 clears the marker. |
 | `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup. A build that finds a higher value opens read-only with "Reload to update". |
 
 **The `mp.settings` fields** (v1.2.1). The table names the fields, their valid values and their defaults; later versions
@@ -780,11 +783,12 @@ never deletes events.
   - **It shrinks only on a complete view:** `hw.tasks`, `mp.tiles` and `mp.settings` each parse to their expected
     type, IndexedDB is available, the `b_` listing succeeds and every record can be read. Otherwise the recompute only
     adds ids (a union with the stored value, plus a conservative `f_[a-z0-9]+` scan of any raw string that didn't
-    parse) and never removes one.
+    parse) and never removes one. An unreadable `mp.protectedFiles` protects every file (both processors stop on
+    it), so only a complete recompute replaces it.
   - **Protection comes before removal.** Within a critical section, the new value (the union of the old and new
     holders) is written before any reference leaves `hw.tasks`; if that write fails, the action is rolled back
-    (§4.11). A new backup's `fileIds` are added right after its record is written, in the same lock; if that fails,
-    the record is deleted and the backup counts as failed.
+    (§4.11). A new backup's `fileIds` are added before its record is written, in the same lock; if that fails,
+    nothing is written and the backup counts as failed (v1.2.2: so no tick can delete a file the new record holds).
 - **The set of holders is frozen from v1.2.2:** `hw.tasks`, the icon tiles, the default icon and the `b_` records
   (through their `fileIds`). A rolled-back build recomputes `mp.protectedFiles` from the holders it knows, so a holder
   added later would lose its protection. A new holder therefore needs a §9 decision and must be visible to the rollback
@@ -817,7 +821,9 @@ never deletes events.
     leaves it in place until it is 24 h old: the hold holds in both apps. A classic tab whose marker write fails
     (storage full) holds its own processor for 24 h.
 - **Roll-off and deletion.** When a backup rolls off its retention or the user deletes it, the ids that only it held
-  are queued in `mp.pendingDeletes`.
+  are queued in `mp.pendingDeletes` before its record is deleted (a failed append keeps the record). A record that can't
+  be read is deleted all the same (a timeout excepted); it queues the ids of `mp.protectedFiles` and of the queue that no
+  other holder holds (v1.2.2).
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
   for more than a day while another tab deletes that task, saving brings the task back without its files.
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
@@ -831,7 +837,7 @@ never deletes events.
 
 ### 4.9 Backups (v2)
 
-- **Where.** Backups live in IndexedDB `files` as `{id: 'b_<kind>_<timestamp>', blob, name, type: 'application/json', kind, createdAt, app, build, size, fileIds}`.
+- **Where.** Backups live in IndexedDB `files` as `{id: 'b_<kind>_<timestamp>', blob, name, type: 'application/json', kind, createdAt, app, build, size, fileIds}`. `<timestamp>` is `createdAt` in decimal milliseconds; a second backup of one kind in the same millisecond takes the next one. v2 adds `addedAt` (the put's time) to every record it writes.
   - `fileIds` is the sorted list of `f_` ids the backup's keys reference, computed once when it is written. For a key
     that doesn't parse (a `preimport` taken while `hw.tasks` was unreadable), it comes from a conservative scan of the
     raw string for `f_[a-z0-9]+`. It is part of the frozen holder set (§4.8).
@@ -887,7 +893,7 @@ never deletes events.
   | Themes (checkbox, off) | `hw.mp_custom_themes_v1`; `hw.mp_active_theme_v1` | Custom themes merged by id. The active theme is restored only if that theme exists. |
   | Tiles and defaults (checkbox, off) | `mp.tiles`; the default color and icon in `mp.settings` | Merged: tiles by value, defaults field by field. |
   | Settings (checkbox, off) | the other `mp.settings` fields | Validated by the `mp.settings` schema, field by field. |
-  | Never | `hw.tasksSeal`, `hw.tasksSealBroken`, `hw.schema`, the classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax`, `hw.autosaveAttachments`), `noFirstVisit`, `lastLoadedVersion`, `mp.welcomed`, `mp.lastSeenVersion`, `mp.lastBackupBuild`, `mp.lastBackupVersion`, `mp.lastRollOff`, `mp.classic`, `mp.reminders*`, `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | — |
+  | Never | `hw.tasksSeal`, `hw.tasksSealBroken`, `hw.schema`, the classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax`, `hw.autosaveAttachments`), `noFirstVisit`, `lastLoadedVersion`, `mp.welcomed`, `mp.lastSeenVersion`, `mp.lastBackupBuild`, `mp.lastBackupVersion`, `mp.lastRollOff`, `mp.classic`, `mp.reminders*`, `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates`, `mp.sealBrokenHandled` | — |
 
   - **Safety net:** a `prerestore` backup first; a confirmation with counts for each group; one Undo that covers every
     group written; and a list of the items whose files are missing.
@@ -908,9 +914,9 @@ never deletes events.
 
 Before the switch-over the new app runs at `/next.html` in preview mode, so nothing it does can touch real data.
 - **Its own database.** The preview keeps everything in `mpPreview`, a separate IndexedDB with stores `kv` (its copy of
-  the keys) and `files`. It writes **nothing** to `localStorage`.
+  the keys: `{ key, value }`, keyPath `key`) and `files` (keyPath `id`, as classic's). It writes **nothing** to `localStorage`.
   - At run time the copy lives in memory and is written back to `mpPreview` shortly after each change.
-  - Only one preview tab runs at a time (Web Lock `mp.preview`); a second one says so.
+  - Only one preview tab runs at a time (Web Lock `mp.preview`); its in-lock calls take a page-local queue, never `mp.tasks` (v1.2.2); a second one says so.
 - **The copy.** On first open, and on "Reset from real data", it copies the `hw.*` keys, `noFirstVisit` and
   `lastLoadedVersion`, and runs the same first-load steps (v1.2.4) on the copy.
 - **Files:** it reads real file records and writes or deletes only in `mpPreview`, which it checks first.
@@ -1973,7 +1979,7 @@ chain. Merged after CP-1 sign-off, in order.
     - every `f_` and `b_` put passes `fresh: true` (the clean-up delete of a timed-out put is for write-once records
       only; the `kv` store's puts are never fresh).
   - `core/blobs.js`: an object-URL cache with release (**B18**: no re-reading every file on each render). Display URLs
-    follow v1.1.3's safe lists, icon rasterizing included; downloads are always `application/octet-stream`.
+    follow v1.1.3's safe lists, icon rasterizing included; downloads are always `application/octet-stream` (the rasterizer's DOM steps are `ui/raster.js`, injected).
   - `core/refs.js`: references from `hw.tasks`, `mp.tiles`, the default icon and the backups' `fileIds`, the set of
     holders that is frozen from here (§4.8, §4.12). It recomputes `mp.protectedFiles` inside the lock from a fresh
     listing, never parses a backup blob, shrinks it only on a complete view, and writes it before any reference is
@@ -1984,8 +1990,8 @@ chain. Merged after CP-1 sign-off, in order.
   - **Deadlines inside the lock (§4.4):** every IndexedDB operation started under `mp.tasks` is aborted after about
     10 s; the step counts as failed and the lock is released.
   - `core/backups.js`: create, list, delete, and retention per kind (§4.9), including `prerelease` (the newest 3 plus
-    30 days) and `shadow`. Every record carries its `fileIds` (§4.9), added to `mp.protectedFiles` in the same lock; a
-    backup whose ids can't be added is deleted and counts as failed. Restore comes in v1.2.5.
+    30 days) and `shadow`. Every record carries its `fileIds` (§4.9), added to `mp.protectedFiles` before the record is
+    written, in the same lock; a backup whose ids can't be added is not written and counts as failed. Restore comes in v1.2.5.
   - Tests:
     - unit tests with fakes: classic's queue entries, a backup holding a file that a task dropped, concurrent
       recomputes, roll-off, deleting a backup queues only its own files, a `b_…` id in the queue is dropped;
