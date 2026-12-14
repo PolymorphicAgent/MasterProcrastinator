@@ -1,0 +1,198 @@
+{
+  "description": "v2 items after classic edits (v1.2.1 item 18). Seedable; classic loads it and writes nothing. What is stale, per item: t_ce_undated_event is an event whose date classic cleared (kind \"event\", due \"\", with dueTime, endTime, location and reminders). t_ce_done_by_10 was completed by classic 1.0 (completed true, no completedAt, updatedAt older than the completion). t_ce_undone_by_10 was un-completed by classic 1.0 (completed false, a leftover completedAt, updatedAt not refreshed). t_ce_title_by_10 had its title changed by classic 1.0 after its updatedAt (the stamp is stale). t_ce_undismissed_event is a dismissed event that classic 1.1 un-completed (completed false, completedAt null, a fresh updatedAt). t_ce_done_event_undated is a completed event with an empty due (completedAt set). t_ce_full_task and t_ce_full_event hold every v2 field, with attachments classic 1.1 rebuilt as {id, name, type}. No file records exist for the file ids. mp.settings and mp.tiles hold valid values; hw.schema is \"2\". Times are around 1797152400000.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_ce_undated_event",
+        "title": "Event whose date classic cleared",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "event",
+        "dueTime": "09:30",
+        "endTime": "10:30",
+        "location": "Room 101",
+        "reminders": [
+          60,
+          1440
+        ],
+        "updatedAt": 1796806800000,
+        "completedAt": null
+      },
+      {
+        "id": "t_ce_done_by_10",
+        "title": "Completed by classic 1.0",
+        "due": "2026-12-18",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "dueTime": "17:00",
+        "updatedAt": 1796893200000
+      },
+      {
+        "id": "t_ce_undone_by_10",
+        "title": "Un-completed by classic 1.0",
+        "due": "2026-12-19",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "completedAt": 1796979600000,
+        "updatedAt": 1796979600000
+      },
+      {
+        "id": "t_ce_title_by_10",
+        "title": "Retitled by classic 1.0",
+        "due": "2026-12-21",
+        "description": "The title was changed by 1.0 after updatedAt was set.",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "updatedAt": 1796893200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_ce_undismissed_event",
+        "title": "Event that classic 1.1 un-completed",
+        "due": "2026-12-22",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "event",
+        "dueTime": "14:00",
+        "endTime": "15:00",
+        "location": "Library",
+        "completedAt": null,
+        "updatedAt": 1797152340000
+      },
+      {
+        "id": "t_ce_done_event_undated",
+        "title": "Dismissed event with an empty date",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1796634000000,
+        "kind": "event",
+        "dueTime": "11:00",
+        "completedAt": 1797066000000,
+        "updatedAt": 1797066000000
+      },
+      {
+        "id": "t_ce_full_task",
+        "title": "Task with every v2 field",
+        "due": "2026-12-24",
+        "description": "",
+        "color": "#10b981",
+        "iconId": "f_ceicon01",
+        "attachments": [
+          {
+            "id": "f_cefile01",
+            "name": "notes.txt",
+            "type": "text/plain"
+          },
+          {
+            "id": "f_cefile02",
+            "name": "plan.pdf",
+            "type": "application/pdf"
+          }
+        ],
+        "completed": true,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "dueTime": "08:15",
+        "location": "",
+        "reminders": [
+          10,
+          60
+        ],
+        "importedFrom": "t_ce_orig_task",
+        "completedAt": 1797152280000,
+        "updatedAt": 1797152280000
+      },
+      {
+        "id": "t_ce_full_event",
+        "title": "Event with every v2 field",
+        "due": "2026-12-23",
+        "description": "",
+        "color": "#f59e0b",
+        "iconId": null,
+        "attachments": [
+          {
+            "id": "f_cefile03",
+            "name": "tickets.txt",
+            "type": "text/plain"
+          }
+        ],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "event",
+        "dueTime": "18:00",
+        "endTime": "19:30",
+        "location": "Main hall",
+        "reminders": [
+          30,
+          1440
+        ],
+        "importedFrom": "t_ce_orig_event",
+        "completedAt": null,
+        "updatedAt": 1797152100000
+      }
+    ],
+    "hw.tasksSeal": "2639:839d0eb6",
+    "hw.schema": "2",
+    "mp.settings": {
+      "view": "calendar",
+      "calendarMode": "week",
+      "showCreated": true,
+      "defaultColor": "#6d28d9",
+      "defaultIconId": "f_ceicon01",
+      "particles": {
+        "on": true,
+        "count": 3000,
+        "max": 9000
+      },
+      "lastLightTheme": "soft-light",
+      "lastDarkTheme": "midnight",
+      "sort": "dueAsc",
+      "filterType": "events",
+      "toolbarSearch": true,
+      "includeAttachments": false
+    },
+    "mp.tiles": {
+      "colors": [
+        "#6d28d9",
+        "#10b981",
+        "#f59e0b"
+      ],
+      "icons": [
+        "f_ceicon01"
+      ]
+    }
+  }
+}

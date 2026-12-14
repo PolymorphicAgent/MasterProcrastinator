@@ -1,0 +1,74 @@
+{
+  "description": "Future values in known fields (v1.2.1 item 18): two items with kind \"note\" (t_fv_note_open open, t_fv_note_done completed) and mp.settings with view \"agenda\", calendarMode \"year\", sort \"priority\", filterType \"notes\" and valid values in its other fields. Seedable; classic loads it and writes nothing.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_fv_note_open",
+        "title": "A note, open",
+        "due": "2026-12-27",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "note",
+        "updatedAt": 1797066000000,
+        "completedAt": null
+      },
+      {
+        "id": "t_fv_note_done",
+        "title": "A note, completed",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1796634000000,
+        "kind": "note",
+        "completedAt": 1796979600000,
+        "updatedAt": 1796979600000
+      },
+      {
+        "id": "t_fv_task",
+        "title": "A plain task beside them",
+        "due": "2026-12-28",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "updatedAt": 1797066000000,
+        "completedAt": null
+      }
+    ],
+    "hw.tasksSeal": "716:862beab6",
+    "mp.settings": {
+      "view": "agenda",
+      "calendarMode": "year",
+      "showCreated": true,
+      "defaultColor": "#10b981",
+      "defaultIconId": null,
+      "particles": {
+        "on": false,
+        "count": 1000,
+        "max": 5000
+      },
+      "lastLightTheme": "soft-light",
+      "lastDarkTheme": "midnight",
+      "sort": "priority",
+      "filterType": "notes",
+      "toolbarSearch": true,
+      "includeAttachments": true
+    }
+  }
+}

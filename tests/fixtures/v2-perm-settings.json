@@ -1,0 +1,664 @@
+{
+  "description": "v1.2.1 item 18 permutations (a Haiku chore): one case per value of the table in the progress file. key is mp.settings or mp.tiles; name is \"<field>:<n>\" (tiles:<n> for mp.tiles); value is the whole object, with that one field set for mp.settings and the listed object for mp.tiles. Not seedable: a settings file, read by the core-fixtures test.",
+  "cases": [
+    {
+      "key": "mp.settings",
+      "name": "view:1",
+      "value": {
+        "view": "list"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:2",
+      "value": {
+        "view": "calendar"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:3",
+      "value": {
+        "view": "agenda"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:4",
+      "value": {
+        "view": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:5",
+      "value": {
+        "view": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:6",
+      "value": {
+        "view": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:7",
+      "value": {
+        "view": true
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:8",
+      "value": {
+        "view": []
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "view:9",
+      "value": {
+        "view": {}
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "calendarMode:1",
+      "value": {
+        "calendarMode": "month"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "calendarMode:2",
+      "value": {
+        "calendarMode": "week"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "calendarMode:3",
+      "value": {
+        "calendarMode": "year"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "calendarMode:4",
+      "value": {
+        "calendarMode": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "calendarMode:5",
+      "value": {
+        "calendarMode": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:1",
+      "value": {
+        "showCreated": true
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:2",
+      "value": {
+        "showCreated": false
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:3",
+      "value": {
+        "showCreated": "true"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:4",
+      "value": {
+        "showCreated": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:5",
+      "value": {
+        "showCreated": 0
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "showCreated:6",
+      "value": {
+        "showCreated": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:1",
+      "value": {
+        "toolbarSearch": true
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:2",
+      "value": {
+        "toolbarSearch": false
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:3",
+      "value": {
+        "toolbarSearch": "true"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:4",
+      "value": {
+        "toolbarSearch": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:5",
+      "value": {
+        "toolbarSearch": 0
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "toolbarSearch:6",
+      "value": {
+        "toolbarSearch": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:1",
+      "value": {
+        "includeAttachments": true
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:2",
+      "value": {
+        "includeAttachments": false
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:3",
+      "value": {
+        "includeAttachments": "true"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:4",
+      "value": {
+        "includeAttachments": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:5",
+      "value": {
+        "includeAttachments": 0
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "includeAttachments:6",
+      "value": {
+        "includeAttachments": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:1",
+      "value": {
+        "defaultColor": "#6d28d9"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:2",
+      "value": {
+        "defaultColor": "#abc"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:3",
+      "value": {
+        "defaultColor": "red"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:4",
+      "value": {
+        "defaultColor": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:5",
+      "value": {
+        "defaultColor": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultColor:6",
+      "value": {
+        "defaultColor": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultIconId:1",
+      "value": {
+        "defaultIconId": "f_permicon1"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultIconId:2",
+      "value": {
+        "defaultIconId": "b_pre2_1"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultIconId:3",
+      "value": {
+        "defaultIconId": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultIconId:4",
+      "value": {
+        "defaultIconId": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "defaultIconId:5",
+      "value": {
+        "defaultIconId": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:1",
+      "value": {
+        "particles": {
+          "on": true,
+          "count": 3000,
+          "max": 9000
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:2",
+      "value": {
+        "particles": {
+          "on": "yes"
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:3",
+      "value": {
+        "particles": {
+          "count": -5
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:4",
+      "value": {
+        "particles": {
+          "count": 2000000
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:5",
+      "value": {
+        "particles": {
+          "count": 1.5
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:6",
+      "value": {
+        "particles": {
+          "max": 0
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:7",
+      "value": {
+        "particles": {
+          "max": 2000000,
+          "count": 1500000
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:8",
+      "value": {
+        "particles": {
+          "count": 20000
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:9",
+      "value": {
+        "particles": {
+          "count": 900,
+          "max": 400
+        }
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:10",
+      "value": {
+        "particles": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:11",
+      "value": {
+        "particles": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:12",
+      "value": {
+        "particles": []
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "particles:13",
+      "value": {
+        "particles": "x"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:1",
+      "value": {
+        "lastLightTheme": "softlight"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:2",
+      "value": {
+        "lastLightTheme": "custom_1_abc"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:3",
+      "value": {
+        "lastLightTheme": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:4",
+      "value": {
+        "lastLightTheme": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:5",
+      "value": {
+        "lastLightTheme": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastLightTheme:6",
+      "value": {
+        "lastLightTheme": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:1",
+      "value": {
+        "lastDarkTheme": "softlight"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:2",
+      "value": {
+        "lastDarkTheme": "custom_1_abc"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:3",
+      "value": {
+        "lastDarkTheme": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:4",
+      "value": {
+        "lastDarkTheme": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:5",
+      "value": {
+        "lastDarkTheme": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "lastDarkTheme:6",
+      "value": {
+        "lastDarkTheme": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:1",
+      "value": {
+        "sort": "manual"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:2",
+      "value": {
+        "sort": "dueAsc"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:3",
+      "value": {
+        "sort": "dueDesc"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:4",
+      "value": {
+        "sort": "title"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:5",
+      "value": {
+        "sort": "priority"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:6",
+      "value": {
+        "sort": ""
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:7",
+      "value": {
+        "sort": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "sort:8",
+      "value": {
+        "sort": 1
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:1",
+      "value": {
+        "filterType": "all"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:2",
+      "value": {
+        "filterType": "tasks"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:3",
+      "value": {
+        "filterType": "events"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:4",
+      "value": {
+        "filterType": "notes"
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:5",
+      "value": {
+        "filterType": null
+      }
+    },
+    {
+      "key": "mp.settings",
+      "name": "filterType:6",
+      "value": {
+        "filterType": 1
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:1",
+      "value": {
+        "colors": [
+          "#6d28d9",
+          "#ABC"
+        ],
+        "icons": [
+          "f_permicon1"
+        ]
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:2",
+      "value": {
+        "colors": "red"
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:3",
+      "value": {
+        "colors": [
+          "red",
+          "#6d28d9",
+          "#6d28d9"
+        ]
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:4",
+      "value": {
+        "icons": [
+          "b_pre2_1",
+          "f_ok1",
+          1
+        ]
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:5",
+      "value": {
+        "icons": null
+      }
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:6",
+      "value": {}
+    },
+    {
+      "key": "mp.tiles",
+      "name": "tiles:7",
+      "value": {
+        "colors": [],
+        "icons": [],
+        "future": 1
+      }
+    }
+  ]
+}

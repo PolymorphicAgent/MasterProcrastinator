@@ -1,0 +1,115 @@
+{
+  "description": "Custom themes with v2 fields (v1.2.1 item 18), in classic's theme shape. Seedable. Theme 1 is classic-only; theme 2 (the active one) has a top-level shadow and a v2 object; theme 3 has an unknown top-level field (futureTopLevel) and extra vars (--future-var, --another-future). mp.settings holds lastLightTheme and lastDarkTheme. hw.tasks is a short sealed list.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_th_1",
+        "title": "A task beside the themes",
+        "due": "2026-12-20",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1797066000000,
+        "updatedAt": 1797066000000,
+        "kind": "task"
+      }
+    ],
+    "hw.tasksSeal": "221:61e0d579",
+    "hw.mp_custom_themes_v1": [
+      {
+        "id": "custom_1797152400000_th1",
+        "name": "Classic only",
+        "description": "Custom theme",
+        "isPreset": false,
+        "vars": {
+          "--bg": "#0a1a2a",
+          "--text": "#e0f0ff",
+          "--surface": "#12283d",
+          "--surface-2": "#1a3a57",
+          "--link": "#7cc4ff",
+          "--muted": "#8fa8bf",
+          "--primary": "#1e88e5",
+          "--primary-500": "#42a5f5",
+          "--accent": "#26c6da",
+          "--ring": "#1e88e5",
+          "--border": "#2c4a66"
+        },
+        "particles": {
+          "h": 200,
+          "s": 0.8,
+          "l": 0.4,
+          "opacity": 0.3
+        }
+      },
+      {
+        "id": "custom_1797152400001_th2",
+        "name": "With v2 fields",
+        "description": "Custom theme",
+        "isPreset": false,
+        "vars": {
+          "--bg": "#1f0f0a",
+          "--text": "#fbeee6",
+          "--surface": "#2e1a12",
+          "--primary": "#e64a19",
+          "--accent": "#ffb74d"
+        },
+        "particles": {
+          "h": 20,
+          "s": 0.9,
+          "l": 0.3,
+          "opacity": 0.25
+        },
+        "shadow": "0 8px 24px rgba(0, 0, 0, 0.35)",
+        "v2": {
+          "appearance": "dark",
+          "radius": 14,
+          "list": [
+            1,
+            2,
+            {
+              "deep": null
+            }
+          ]
+        }
+      },
+      {
+        "id": "custom_1797152400002_th3",
+        "name": "Unknown field and extra vars",
+        "description": "Custom theme",
+        "isPreset": false,
+        "vars": {
+          "--bg": "#0f1f0a",
+          "--text": "#eefbe6",
+          "--surface": "#1a2e12",
+          "--primary": "#4caf50",
+          "--accent": "#cddc39",
+          "--future-var": "#123456",
+          "--another-future": "12px"
+        },
+        "particles": {
+          "h": 100,
+          "s": 0.7,
+          "l": 0.35,
+          "opacity": 0.2
+        },
+        "futureTopLevel": {
+          "note": "a field a later build adds",
+          "n": 3
+        }
+      }
+    ],
+    "hw.mp_active_theme_v1": "custom_1797152400001_th2",
+    "mp.settings": {
+      "lastLightTheme": "custom_1797152400000_th1",
+      "lastDarkTheme": "custom_1797152400001_th2"
+    }
+  }
+}
