@@ -501,6 +501,110 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 - `tests/harness/time-markdown.html` imports `/src/core/` as modules under classic's CSP; a spec adds classic's script to
   it with `page.addScriptTag({ url })` built from `CLASSIC_URL`, never a written `/js/` path.
 
+## Core fakes and the adapter contract (v1.2.1)
+
+`src/core/adapters.js` is the only module that touches browser storage, and it takes the browser objects it wraps as
+arguments. So the unit tests hand it fakes **of the browser API** (not of the adapter): the adapter's own code runs in
+Node. Both fakes use only globals looked up at call time (`setTimeout`, `queueMicrotask`, `structuredClone`), so
+`mock.timers` drives their delays. Their own rules are tested in `fake-storage.test.js` and `fake-indexeddb.test.js`.
+
+**`fake-storage.js`: `createFakeOrigin({ initial, quotaChars, delivery })`.** One origin's storage for several tabs.
+- `origin.tab('A')` gives `{ label, storage, events }` (the same tab for the same label): `storage` is a Web Storage
+  (`getItem`, `setItem`, `removeItem`, `clear`, `key`, `length`; keys and values go through `String()`) and `events` an
+  `EventTarget`. A change sends one `storage` event to every tab but the writer, never to the writer, and none for a no-op
+  (the value already stored, a removal of an absent key). The event's `storageArea` is the receiving tab's `storage`.
+- `quotaChars` is the size limit in UTF-16 units (the sum of key and value lengths); a `setItem` over it throws
+  `QuotaExceededError` and changes nothing. `origin.failWrites(({ tab, key, value, oldValue }) => boolean)` makes the
+  matching `setItem` calls throw the same error (`null` removes the rule).
+- `delivery` is `'task'` (events arrive in a `setTimeout(0)` task) or `'hold'` (they wait for `origin.release()`, which hands
+  them over in order, synchronously; `origin.pending()` counts them). It can be changed on the origin as `origin.delivery`.
+- `origin.write(key, value)` and `origin.clear()` are a writer outside the test's adapters (an old classic tab): events to
+  every tab, never refused by the quota. `origin.map` is the underlying `Map`: writing to it sends no event (a silent
+  write, the stale-read cases). `origin.log` holds `{ tab, op, key, value }` for every change (`tab` is `null` for a
+  writer outside).
+
+```js
+import { createFakeOrigin } from '../helpers/fake-storage.js';
+import { createLocalAdapter } from '../../src/core/adapters.js';
+
+const origin = createFakeOrigin({ initial: { 'hw.tasks': '[]' }, delivery: 'hold' });
+const a = origin.tab('A');
+const b = origin.tab('B');
+const local = createLocalAdapter({ storage: a.storage, events: a.events }); // the real adapter, over tab A
+const seen = [];
+local.onChange((e) => seen.push(e));
+b.storage.setItem('hw.tasks', '[1]'); // another tab's write
+origin.release(); // now A's event arrives: seen is [{ key: 'hw.tasks', oldValue: '[]', newValue: '[1]' }]
+```
+
+**`fake-indexeddb.js`: `createFakeIndexedDB()`.** The subset of IndexedDB the adapter uses (`open`, `transaction`,
+`objectStore` with `get`, `getAllKeys`, `put` and `delete`; `on...` handler properties only), with faults.
+- `fake.factory()` is one tab's `indexedDB`; all factories of one fake share its databases. `fake.seed(name, version,
+  layout, records)` makes a database as another app left it (`layout`: `[{ name, keyPath }]`; `records`: `[[store, value],
+  ...]`, `{ store: [values] }` or bare values for a one-store layout). `fake.records(name, store)` reads the stored records
+  back, `fake.names()` lists the databases, `fake.versionChange(name)` fires `versionchange` at every open connection
+  (the adapter's handle closes itself), `fake.connections(name)` lists every connection ever opened, with `closed`.
+- The order rule: a `readwrite` transaction starts only after every earlier transaction on a store it uses has finished, a
+  `readonly` one only after every earlier `readwrite` on its stores. A write lands when its transaction completes, and an
+  abort drops it.
+- **Success, then complete, as two steps.** A request's `success` runs in its own microtask, and its transaction completes
+  only in a later `setTimeout(0)` task. `put` resolves on `complete`, so a test that checks "pending after success" sees it.
+- Faults: set `fake.onOpen = (name) => rule` or `fake.onRequest = ({ db, store, op, key, value, mode }) => rule`; the
+  rule is read when the open or the request is **created**, so set it around the call that should fail. The five kinds:
+  `{ kind: 'error', name }` (the request fails with a `DOMException` of that name), `{ kind: 'never' }` (it never
+  settles; `abort()` still works), `{ kind: 'late', afterMs }` (it settles after a delay), `{ kind: 'committing',
+  afterMs }` (the transaction is committing for that long, so `abort()` throws `InvalidStateError`) and `{ kind:
+  'commitLate', afterMs }` (the request succeeds, the commit comes late). An open takes only the first three.
+- `fake.log` has one entry per transaction at its creation (`{ seq, db, store, mode, ops, keys, outcome }`, `outcome`
+  changed in place from `'pending'` to `'complete'` or `'abort'`), and `fake.mark(note)` adds a `{ seq, note }` entry, so a
+  test can say "the clean-up delete started after this point".
+
+```js
+import { mock } from 'node:test';
+import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
+import { createIdbAdapter, FILES_DB } from '../../src/core/adapters.js';
+
+const fake = createFakeIndexedDB();
+const idb = createIdbAdapter({ factory: fake.factory() });
+const db = await idb.open(FILES_DB); // real timers here: the fake's transactions complete in a later task
+mock.timers.enable({ apis: ['setTimeout'] }); // from here the test drives time; reset it in afterEach
+fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'never' } : undefined);
+const put = db.put('files', { id: 'f_a', name: 'a' }, { deadlineMs: 1000, fresh: true }).catch((e) => e);
+fake.onRequest = null; // the put's request has been created with its fault
+mock.timers.tick(1000); // the deadline: the put aborts, starts the clean-up delete and rejects
+const error = await put; // a TimeoutError; `error.cleanup` resolves true once the delete has completed
+```
+
+A wait that mixes promises and the fakes' timers needs the microtask queue run between ticks (above, the clean-up delete
+completes only after a few more `tick(0)` steps). `core-adapters.test.js` has the small `settle(ms)` that does it
+(`setImmediate`, then `tick`, three times); copy it instead of tick-and-hope.
+
+**The adapter contract: `tests/harness/adapter-contract.js`.** One list of cases, `CASES`, run twice: in Node over the
+fakes (`tests/unit/core-contract.test.js`) and in Chromium, Firefox and WebKit over the real adapters on the real storage
+(the harness page, below, driven by `tests/e2e/core/core-contract.spec.js`, one test per case). The module is pure: it
+imports nothing and takes everything from `env`, which the host builds fresh for every case (`env`'s members are listed
+in the module's header: the adapters, the lock helper, `rawGet`, `createDb`, `holdStore`, `body`/`bodyText`, and so on).
+The names: `L1` to `L8` (local), `I1` to `I10` (IndexedDB), `K1` to `K6` (locks).
+- **To add a case**, append one object to the matching list: `{ name, envs, run(env) }` with `envs` `['node', 'browser']`,
+  or one of the two when only one host can run it (`L7`, the two tabs' `storage` events, is Node only: a page has one
+  storage; the browser spec has its own two-page tests). A case throws an `Error` with a message that says what broke
+  the contract (`check`, `same`, `throwsNamed` and `rejectsNamed` are in the module). The Node test and the browser spec
+  pick the case up by name, and the name must be unique. A locks case runs once per lock kind, `web` and `local`.
+- Deadlines in a case are 300 ms on real timers in both hosts, never `mock.timers`. Locks cases compare only the order of
+  grants and settlements (Node grants a free lock synchronously, browsers in a later task).
+- A case that stores a record body uses `env.body(text)` and `await env.bodyText(record)`, so it runs where an engine
+  cannot store a Blob in IndexedDB (Playwright's WebKit: the body is then a text field and the test is annotated
+  `untestable`).
+
+**The harness page: `tests/harness/core.html` and `core.js`** (dev-only, `--dev`; it imports `/src/core/` and the
+contract as modules under classic's CSP). It puts `window.__core` on the page: `adapters`, `schema`, `ids`, `semver`
+and `bus` (the modules), `runCase(name, locksKind)`, `raw` (helpers written with the browser's own `indexedDB` and
+`localStorage`: this file is test code, outside the storage grep of `src/`) and `ready: true` once the modules have
+loaded (`#status` reads `ready`). `runCase` first **resets the page's storage** (`localStorage` and every IndexedDB
+database of the origin), builds the real adapters, runs the case and returns `'ok'`, or `'ok-no-blob'` where the engine
+cannot store a Blob; a failure is the case's own `Error`. A spec opens it with `page.goto('/tests/harness/core.html')`
+(a `/tests/harness/` URL may be written out) and calls `page.evaluate(() => window.__core.runCase(name, kind))`.
+
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
 The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in

@@ -1,0 +1,173 @@
+{
+  "description": "A classic 1.1 export of v2 data (v1.2.1 item 18): the export format { version: 1, exportedAt, tasks }, not seedable. Items carry every v2 field. t_ex_event_nodate is an event with an empty due. t_ex_icon_both has a bare f_ iconId next to an iconDataURL (a 1x1 PNG) with iconName and iconType, one inline attachment (dataURL, no id) and one stored (id, name, type): stored-data shapes only, since the import stores a string iconDataURL under a new id and replaces iconId. t_ex_unknown has an unknown item field (futureItemField) and an unknown attachment field (futureAtt). t_ex_no_updated has no updatedAt. Three items share ids with v2-classic-edited.json, for the Merge cases: t_ce_full_task (pair 1: the export's updatedAt is older than the local one), t_ce_full_event (pair 2: newer) and t_ce_title_by_10 (pair 3: equal).",
+  "version": 1,
+  "exportedAt": "2026-12-13T09:00:00.000Z",
+  "tasks": [
+    {
+      "id": "t_ex_event_nodate",
+      "title": "Exported event with an empty date",
+      "due": "",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "event",
+      "dueTime": "09:30",
+      "endTime": "10:30",
+      "location": "Room 101",
+      "reminders": [
+        60,
+        1440
+      ],
+      "importedFrom": "t_ex_orig",
+      "updatedAt": 1796806800000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ex_icon_both",
+      "title": "Bare iconId beside iconDataURL",
+      "due": "2026-12-20",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": "f_exicon01",
+      "attachments": [
+        {
+          "name": "inline.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,aW5saW5lIGJvZHkK"
+        },
+        {
+          "id": "f_exatt001",
+          "name": "stored.txt",
+          "type": "text/plain"
+        }
+      ],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "iconName": "dot.png",
+      "iconType": "image/png",
+      "dueTime": "12:00",
+      "reminders": [
+        15
+      ],
+      "updatedAt": 1796979600000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ex_unknown",
+      "title": "Unknown item and attachment fields",
+      "due": "2026-12-29",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [
+        {
+          "id": "f_exatt002",
+          "name": "x.txt",
+          "type": "text/plain",
+          "futureAtt": "unknown attachment field"
+        }
+      ],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "updatedAt": 1797066000000,
+      "completedAt": null,
+      "futureItemField": {
+        "n": 1,
+        "list": [
+          "a"
+        ]
+      }
+    },
+    {
+      "id": "t_ex_no_updated",
+      "title": "An item with no updatedAt",
+      "due": "2026-12-30",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task"
+    },
+    {
+      "id": "t_ce_full_task",
+      "title": "Pair 1: the export is older",
+      "due": "2026-12-24",
+      "description": "",
+      "color": "#10b981",
+      "iconId": "f_ceicon01",
+      "attachments": [
+        {
+          "id": "f_cefile01",
+          "name": "notes.txt",
+          "type": "text/plain"
+        },
+        {
+          "id": "f_cefile02",
+          "name": "plan.pdf",
+          "type": "application/pdf"
+        }
+      ],
+      "completed": true,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "dueTime": "08:15",
+      "reminders": [
+        10,
+        60
+      ],
+      "importedFrom": "t_ce_orig_task",
+      "completedAt": 1797152280000,
+      "updatedAt": 1797065880000
+    },
+    {
+      "id": "t_ce_full_event",
+      "title": "Pair 2: the export is newer",
+      "due": "2026-12-23",
+      "description": "",
+      "color": "#f59e0b",
+      "iconId": null,
+      "attachments": [
+        {
+          "id": "f_cefile03",
+          "name": "tickets.txt",
+          "type": "text/plain"
+        }
+      ],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "event",
+      "dueTime": "18:00",
+      "endTime": "19:30",
+      "location": "Main hall",
+      "reminders": [
+        30,
+        1440
+      ],
+      "importedFrom": "t_ce_orig_event",
+      "completedAt": null,
+      "updatedAt": 1797238500000
+    },
+    {
+      "id": "t_ce_title_by_10",
+      "title": "Pair 3: the same updatedAt, another title",
+      "due": "2026-12-21",
+      "description": "Same stamp as the local item.",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "updatedAt": 1796893200000,
+      "completedAt": null
+    }
+  ]
+}

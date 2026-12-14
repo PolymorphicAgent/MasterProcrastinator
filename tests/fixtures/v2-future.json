@@ -1,0 +1,127 @@
+{
+  "description": "Future data (v1.2.1 item 18): unknown fields on items (futureString, futureNumber, futureObject, futureList, futureEvent), on an attachment (futureAtt, sizeHint), in mp.settings (futureSetting, and futureParticle inside particles), in mp.tiles (futureTiles), on a theme (futureThemeField), two unknown mp.* keys (mp.futureKey, mp.anotherFutureKey) and hw.schema \"3\". Seedable; classic loads it and writes nothing.",
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_fu_1",
+        "title": "Item with unknown fields",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "task",
+        "updatedAt": 1797066000000,
+        "completedAt": null,
+        "futureString": "x",
+        "futureNumber": 42,
+        "futureObject": {
+          "a": [
+            1,
+            2,
+            {
+              "b": null
+            }
+          ],
+          "c": true
+        },
+        "futureList": [
+          "p",
+          "q"
+        ]
+      },
+      {
+        "id": "t_fu_2",
+        "title": "Item whose attachment has unknown fields",
+        "due": "2026-12-26",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [
+          {
+            "id": "f_fufile01",
+            "name": "a.txt",
+            "type": "text/plain",
+            "futureAtt": "kept by a copy",
+            "sizeHint": 12
+          }
+        ],
+        "completed": false,
+        "createdAt": 1796634000000,
+        "kind": "event",
+        "dueTime": "10:00",
+        "endTime": "11:00",
+        "updatedAt": 1797066000000,
+        "completedAt": null,
+        "futureEvent": {
+          "room": 7
+        }
+      }
+    ],
+    "hw.tasksSeal": "751:f6fa9674",
+    "hw.schema": "3",
+    "mp.settings": {
+      "view": "list",
+      "showCreated": true,
+      "futureSetting": {
+        "a": 1
+      },
+      "particles": {
+        "on": true,
+        "count": 2000,
+        "max": 8000,
+        "futureParticle": "z"
+      }
+    },
+    "mp.tiles": {
+      "colors": [
+        "#6d28d9"
+      ],
+      "icons": [
+        "f_fufile01"
+      ],
+      "futureTiles": [
+        1,
+        2
+      ]
+    },
+    "mp.futureKey": {
+      "v": "a key a later version writes"
+    },
+    "mp.anotherFutureKey": [
+      1,
+      2,
+      3
+    ],
+    "hw.mp_custom_themes_v1": [
+      {
+        "id": "custom_1797152400003_fu1",
+        "name": "Future theme",
+        "description": "Custom theme",
+        "isPreset": false,
+        "vars": {
+          "--bg": "#101010",
+          "--text": "#f0f0f0",
+          "--primary": "#7c3aed"
+        },
+        "particles": {
+          "h": 260,
+          "s": 0.8,
+          "l": 0.4,
+          "opacity": 0.3
+        },
+        "futureThemeField": {
+          "x": 1
+        }
+      }
+    ]
+  }
+}

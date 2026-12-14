@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-14, evening UTC** (v1.2.0's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-14, evening UTC** (v1.2.1's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -21,16 +21,15 @@ this file at the next Finalize.
   `main` and `v1.1`.
 - **Pending with the owner:** retire the Oracle host once 1.1 has been in use for a few days (CP-1 step 10; until then it
   is the rollback target, §2.9).
-- **v1.2.0 is merged** (time and Markdown, `src/core/`). **v1.2.1** (adapters, schema, ids, locks; ★) is built, reviewed
-  and through fix loop 1; its Opus recheck runs, then it merges `main` (with v1.2.0; `check-host.test.js`'s three cases
-  pass only after that merge), runs its full `npm test` and is Finalized.
-- **Next step for a parent:** finish v1.2.1 as above, then plan v1.2.2 from roadmap §7.
+- **v1.2.0 and v1.2.1 are merged** (time and Markdown; adapters, schema, ids, locks; `src/core/`, nothing shipped imports
+  it yet, and no served file changed).
+- **Next step for a parent:** plan v1.2.2 from roadmap §7.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
 ## Open branches
 
-- `v1.2.1-adapters-schema` (`.claude/worktrees/v1.2.1-adapters-schema`): Status review, fix loop 1 done.
+None.
 
 Merged branches are kept and not listed here. Worktrees live under `.claude/worktrees/<dir>` (the branch name with
 `/` replaced by `-`); recreate one on a new machine as `docs/agents/new-machine.md`, section 5, says.
@@ -47,10 +46,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.1.5 production static server | 78cff10 | the allowlist, ETag/304/gzip and the cache rules, `CSP_MODE`, the reminders hook and `/api/health`, shutdown and logging, the `/sw.js` tombstone and `/__dev/fault`, the `sw` project, `MP_WORKERS`; no classic file changed |
 | v1.1.6 deploy files and release 1.1 (★, CP-1) | the merge after d5baaa8 | `deploy/` (Dockerfile, compose, README), `tools/check-host.mjs`, `check-container.mjs`, `npm run doctor`, the repository checks, `VERSION` 1.1 and its notes, `compat-live1.spec.js` (classic 1.0 over 1.1 data) |
 | v1.2.0 time and Markdown | the merge after its Finalize commit | `src/core/time.js`, `src/core/markdown.js` (a token tree, classic's link scan, R3, B37 in the new app, `- ` lists), the parity and budget tests, `tests/harness/time-markdown.*` and `tests/e2e/core/`; no classic file changed |
+| v1.2.1 adapters, schema, ids, locks (★) | the merge after its Finalize commit | `src/core/adapters.js` (the only module that touches browser storage, the read-only preview form, the Web Lock helper, the seal), `schema.js` (views never written, patches, the verdict per key, `mp.settings`), `ids.js`, `bus.js`, `semver.js`; the fakes of the browser's storage, the adapter contract (Node and three engines), the source greps, the `v2-*` fixtures; no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.2.1 (merges `main` first), then v1.2.2 onward in §7's order.
+1. v1.2.2 onward, in §7's order.
 
 ## Time gates
 
@@ -75,6 +75,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.1.5's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.5 5c7bce2 | 805 | 380 (none skipped on Linux) | 2554 passed, 102 skipped; timing pass 6 passed, 2 skipped | 14.1 min (e2e normal pass 12.6) |
 | New machine, v1.1.6's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.6 d3b0ddc | 1059 | 421 (none skipped on Linux) | 2626 passed, 102 skipped, 2 failed (one load-related, one older test race fixed in d5baaa8); timing pass 6 passed, 2 skipped | 11.6 min |
 | New machine, v1.2.0's fix loop 1 | 28 logical | about 62 GB | 7 (`MP_WORKERS`), with v1.2.1's suite at 7 at the same time | v1.2.0 fa94c54 | 1317 | 421 | 2653 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 19.5 min (two suites at once) |
+| New machine, v1.2.1 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.1 8806960 | 1668 | 421 | 2833 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 10.3 min |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason

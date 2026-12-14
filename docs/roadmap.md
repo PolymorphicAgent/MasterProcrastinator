@@ -387,10 +387,14 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
 - **ES modules** (`<script type="module">`) with no bundler. **Static imports only** (no `import()`), so a running page
   never mixes files from two releases (v1.7.1). The new app imports the ES-module builds of three.js and marked.
 - **Storage goes through adapters.** `src/core/adapters.js` is the only module that touches `localStorage`,
-  `sessionStorage` or `indexedDB`. A source-grep unit test enforces this.
+  `sessionStorage`, `indexedDB`, `navigator.locks` or the `storage` event. A source-grep unit test enforces this.
   - The adapters are: the real ones; Map-backed fakes for unit tests; and, in preview mode, read-only real adapters
     that throw on any write (§4.10).
-  - Pure logic in `src/core/` has no DOM access.
+  - The adapters take the browser objects they wrap as arguments, the page's globals by default; the unit tests pass
+    fakes of the browser API (`tests/helpers/fake-storage.js`, `fake-indexeddb.js`), so the real adapter code runs in
+    Node.
+  - Pure logic in `src/core/` has no DOM access (a grep test, from v1.2.1: no `document` or `window` outside
+    `adapters.js`).
 - **Storage mode** comes from the page: `next.html` declares preview mode, the root `index.html` real mode (from the
   switch-over), and the dev-only `/real.html` real mode for tests (§6).
 
@@ -481,7 +485,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 - An event with an empty `due` (possible after a classic edit) shows as an **undated event** with a "set a date" note.
   It is never silently turned into a task.
 - Unknown fields are kept exactly as they are. Keys named `__proto__`, `constructor` and `prototype` are dropped wherever
-  data is parsed.
+  data is parsed. No field of any version is ever named `__proto__`, `constructor` or `prototype`; classic keeps such
+  keys as data, v2 drops them (v1.2.1).
 - **Unknown values in known fields** (a future `kind`, an enum value in `mp.settings` added by a later build) are shown
   as the default but never written back unless the user changes that field. An unknown `kind` shows as a task and is
   kept as it is. So a rollback or a `/v1/` tab never resets a newer build's choice.
@@ -525,7 +530,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       the lock is released. IndexedDB runs
       that delete only after the aborted transaction has finished, and every later transaction on `files`, from any
       tab, only after the delete. So a write that commits late leaves nothing behind, and no other tab ever sees it (a
-      late `b_pre2` can never pass for "already migrated").
+      late `b_pre2` can never pass for "already migrated"). The clean-up delete of the timed-out id applies only to a
+      write-once record whose id was chosen for that put (`fresh`, v1.2.1); a put that rewrites a key only aborts.
     - A mutation waiting for the lock shows the busy state after 1 s, and after the deadline an error that says why;
       it never waits silently.
   - Nothing writes these keys except a mutation: no saves on render, focus, visibility change or unload.
@@ -678,6 +684,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     data", then "Reset this group to defaults" (after a `prerestore` backup, since a reset restores the defaults).
     Classic 1.1's theme save no longer falls back to an empty list (today `loadCustomThemes()` does, so one save would
     wipe a malformed key).
+  - **`''` counts as an empty value for every key but `mp.protectedFiles`, which classic reads as unreadable (v1.2.1).**
   - **Keys that hold no user data are replaced, never blocking.** `mp.protectedFiles` is derived: v2 recomputes it
     whole from the holders. A malformed `mp.pendingDeletes` is logged and replaced by an array holding only the new
     entries; any lost entries leave orphan files for the manual cleanup (v1.7.3). No user action is ever refused
@@ -703,6 +710,26 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
 | `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup. A build that finds a higher value opens read-only with "Reload to update". |
+
+**The `mp.settings` fields** (v1.2.1). The table names the fields, their valid values and their defaults; later versions
+extend it (unknown fields are kept, so adding a field is safe; a rename after the switch-over is not).
+
+| Field | Valid | Default |
+|---|---|---|
+| `view` | `'list'`, `'calendar'` | `'list'` |
+| `calendarMode` | `'month'`, `'week'` (U2) | `'month'` |
+| `showCreated` | boolean | `false` |
+| `defaultColor` | a 3- or 6-digit hex color, or `null` | `null` |
+| `defaultIconId` | a file id, or `null` (a file holder, §4.8) | `null` |
+| `particles` | an object; its fields below | `{}` |
+| `particles.on` | boolean | `true` |
+| `particles.count` | a safe integer; shown clamped to 0..1,000,000 (D28) and then to at most `max` | 5,000 |
+| `particles.max` | a safe integer; shown clamped to 0..1,000,000 | the larger of 10,000 and the count |
+| `lastLightTheme`, `lastDarkTheme` | a string of 1 to 200 UTF-16 units (a theme id), or `null` | `null` |
+| `sort` | `'manual'`, `'dueAsc'`, `'dueDesc'`, `'title'` (classic's `hw.sort` values) | `'manual'` |
+| `filterType` | `'all'`, `'tasks'`, `'events'` (the type filter, v1.4.0) | `'all'` |
+| `toolbarSearch` | boolean | `false` (D8) |
+| `includeAttachments` | boolean | `true` (D6) |
 
 **Seeding on the first v2 load:**
 - Particles:
@@ -1170,7 +1197,8 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
     - "future" data (unknown fields everywhere, `hw.schema` = `'3'`);
     - future values in known fields (`kind: 'note'`, unknown view, calendar mode and sort values in `mp.settings`);
     - a classic 1.1 export of v2 data: a version-1 file whose items carry every v2 field, including an event with an
-      empty `due` and a bare `f_` `iconId` next to an `iconDataURL`.
+      empty `due` and a bare `f_` `iconId` next to an `iconDataURL`;
+    - and two permutation files made by Haiku, `v2-perm-items.json` (seedable) and `v2-perm-settings.json`.
 - **Platform-aware server tests:**
   - a symlink escape uses a directory junction on Windows and a symlink on POSIX;
   - file-mode checks run on POSIX only (with a written reason);
@@ -1916,10 +1944,10 @@ chain. Merged after CP-1 sign-off, in order.
       never shortened; control, format and separator characters in a URL's shown text become U+FFFD);
     - a linear-time tokenizer: a 100 KB pathological input finishes in under 200 ms.
   - Tests: DST transitions, and v1.1.3's XSS corpus, extended, and a harness check in Chromium, Firefox and WebKit.
-- [ ] **v1.2.1 — Adapters, schema, ids, locks** ★
+- [x] **v1.2.1 — Adapters, schema, ids, locks** ★
   - `core/adapters.js`, the only module touching browser storage (§3):
-    - the `localStorage` adapter and its Map fake;
-    - the IndexedDB adapter and its fake;
+    - the `localStorage` and IndexedDB adapters, which take the browser objects as arguments, and fakes of those
+      browser APIs in `tests/helpers/` (a Map-backed `Storage` with `storage` events; the IndexedDB subset with faults);
     - the read-only real adapters for preview mode;
     - a Web Lock helper, with a fallback when `navigator.locks` is absent;
     - the FNV-1a seal function (§4.1).
@@ -1933,13 +1961,17 @@ chain. Merged after CP-1 sign-off, in order.
   - `core/semver.js`: numeric version comparison (§2.7), with its unit cases.
   - The harness pages import `src/`, which the dev server already serves (v1.1.0, and as a dev-only path from v1.1.5).
     v1.2.1 edits no server file.
-  - The source grep for storage APIs (§3). The v1.2.1 fixtures (§6); Haiku makes the permutations.
+  - The source grep for storage APIs (§3), and the literal-1 grep (§4.1), since the open call lives in `adapters.js`.
+    The v1.2.1 fixtures (§6); Haiku makes the permutations.
 - [ ] **v1.2.2 — IndexedDB, files, references, backups** ★
   - `core/db.js`:
-    - `masterProcrastinator` version 1, store `files`, never upgraded, and opened only with the literal `1` (grep test);
+    - `masterProcrastinator` version 1, store `files`, never upgraded, and opened only with the literal `1` (the grep test of v1.2.1);
     - get, put and delete by id; listing by prefix (`b_`) is for v2 only;
     - adds `addedAt` to the records it writes;
-    - preview mode uses `mpPreview` (§4.10).
+    - preview mode uses `mpPreview` (§4.10), with its layout row in `DB_LAYOUTS` and its writable adapter in
+      `createAdapters({ mode: 'preview' })`;
+    - every `f_` and `b_` put passes `fresh: true` (the clean-up delete of a timed-out put is for write-once records
+      only; the `kv` store's puts are never fresh).
   - `core/blobs.js`: an object-URL cache with release (**B18**: no re-reading every file on each render). Display URLs
     follow v1.1.3's safe lists, icon rasterizing included; downloads are always `application/octet-stream`.
   - `core/refs.js`: references from `hw.tasks`, `mp.tiles`, the default icon and the backups' `fileIds`, the set of

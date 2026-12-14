@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>core adapters harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of tests/e2e/core/core-contract.spec.js (v1.2.1). Served with the classic CSP, so the script is an external module
+     file of the same origin (script-src 'self'). The module imports src/core/ and the adapter contract, puts them on window.__core and
+     says "ready". The page WRITES storage (localStorage and IndexedDB of its own origin): it runs the contract on the real adapters. -->
+<script type="module" src="core.js"></script>
+</head>
+<body>
+<h1>core adapters harness page</h1>
+<p id="status">loading</p>
+</body>
+</html>
