@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { ORIGIN_IDS, main, runChecks } from '../../tools/check-host.mjs';
-import { REPO_ROOT, copyServer, startServer } from '../helpers/mpserver.js';
+import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
+import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, runChecks, urlPathOf } from '../../tools/check-host.mjs';
+import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
 
 const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip'];
 
@@ -45,6 +46,50 @@ async function check(startOptions) {
   } finally {
     await srv.stop();
   }
+}
+
+// The probes of `private-paths`, built the way the tool builds them (it reads the repository it is given, which is REPO_ROOT here), so a
+// branch that adds a file that sorts first under tests/harness, src or tests changes the probes and not these tests: the paths and the
+// copied files below come from the same functions. The first file under a directory is the tool's own pick (firstFileUnder).
+const PROBES = buildPrivateProbes(REPO_ROOT, DEV_ONLY);
+const probeOf = (dir) => {
+  const file = firstFileUnder(REPO_ROOT, dir);
+  assert.ok(file, `the repository has a file under ${dir}, so check-host probes one`);
+  assert.ok(PROBES.some((p) => p.path === urlPathOf(file)), `check-host probes ${file}`);
+  return { file, urlPath: urlPathOf(file) };
+};
+const HARNESS_PROBE = probeOf('tests/harness');
+const SRC_PROBE = probeOf('src');
+const TESTS_PROBE = probeOf('tests');
+/** The `extra` of makeCopy for some probed files: each gets a line of text (the bytes do not matter, only that the path is served). */
+const copyOf = (...probes) => Object.fromEntries(probes.map((pr) => [pr.file, pr.file.endsWith('.html') ? '<!doctype html><title>h</title>' : '// probe file\n']));
+
+/**
+ * Like check(), and the status of every probed path as the server answered it, asked before the server stops: the verdict's detail names
+ * only the first three problems, so the paths are judged here one by one. `expected` is { probed path: status }, 404 for any other probe.
+ */
+async function checkProbes(startOptions, expected) {
+  const srv = await startServer(startOptions);
+  try {
+    const results = await runChecks({ mode: 'origin', base: srv.url, repo: REPO_ROOT });
+    const problems = [];
+    for (const { path: probePath } of PROBES) {
+      const want = expected[probePath] ?? 404;
+      const got = (await request(srv, probePath)).status;
+      assert.equal(got, want, `${probePath} is answered ${want}`);
+      if (want !== 404) problems.push(probePath);
+    }
+    // every path that is not a 404 is one problem of the verdict: its count is the count of the paths pinned above
+    assert.match(detail(results, 'private-paths'), new RegExp(`^${problems.length} of ${PROBES.length} failed: `));
+    return { results, problems };
+  } finally {
+    await srv.stop();
+  }
+}
+/** The verdict names its first three problems: when there are no more than three, each failed path is in the detail. */
+function namedInDetail(results, problems) {
+  if (problems.length > 3) return;
+  for (const p of problems) assert.ok(detail(results, 'private-paths').includes(`${p}: status `), `${p} is named in the verdict`);
 }
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id).sort();
 const detail = (results, id) => results.find((r) => r.id === id).detail;
@@ -91,31 +136,39 @@ describe('check-host --origin on a production server over the repository', () =>
 
 describe('check-host --origin: each negative case fails exactly its ids', () => {
   test('a --dev server over the repository: hsts, security-headers, private-paths', async () => {
-    const r = await check({ dev: true });
+    const { results: r, problems } = await checkProbes({ dev: true }, {
+      [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ and src/
+      [SRC_PROBE.urlPath]: 200,
+      '/__dev/fault': 405,
+      '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
+    });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
-    assert.match(detail(r, 'private-paths'), /\/tests\/harness\//);
-    assert.match(detail(r, 'private-paths'), /\/__dev\/fault: status 405/);
-    assert.match(detail(r, 'private-paths'), /\/__dev\/ref\/live1\.0\/: status 200/, 'git is available here, so the copy of 1.0 is served');
+    assert.equal(problems.length, 4, 'the two probed files, /__dev/fault and the copy of 1.0');
     assert.ok(!detail(r, 'security-headers').includes(REPO_ROOT), 'the folder X-MP-Root names is never printed');
   });
 
-  test('a --dev server over a copy that is not a repository: the same ids, through the harness file and /__dev/fault, without git', async () => {
-    const { script } = makeCopy({ 'tests/harness/sw-page.html': '<!doctype html><title>h</title>' });
-    const r = await check({ dev: true, script });
+  test('a --dev server over a copy that is not a repository: the same ids, through the probed files and /__dev/fault, without git', async () => {
+    // The probed files of tests/harness and src (whichever sort first today) are copied in, so each is a 200 probe.
+    const { script } = makeCopy(copyOf(HARNESS_PROBE, SRC_PROBE));
+    const { results: r, problems } = await checkProbes({ dev: true, script }, {
+      [HARNESS_PROBE.urlPath]: 200,
+      [SRC_PROBE.urlPath]: 200,
+      '/__dev/fault': 405,
+    });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
-    const d = detail(r, 'private-paths');
-    assert.match(d, /\/tests\/harness\/sw-page\.html: status 200/);
-    assert.match(d, /\/__dev\/fault: status 405/);
-    assert.ok(!/__dev\/ref\/live1\.0/.test(d), 'no git history in the copy: that probe is a 404');
+    assert.equal(problems.length, 3, 'the two probed files and /__dev/fault: no git history in the copy, so the probe of 1.0 is a 404');
+    namedInDetail(r, problems);
   });
 
-  test('a production copy whose allowlist serves tests/: only private-paths, naming the harness file', async () => {
-    const { script } = makeCopy({ 'tests/harness/sw-page.html': '<!doctype html><title>h</title>' }, (dest) =>
+  test('a production copy whose allowlist serves tests/: only private-paths, for the probed files under tests/', async () => {
+    // tests/ is served whole: the probe of tests/ itself and the probe of tests/harness/ are two files (distinct, or the count says so).
+    const { script } = makeCopy(copyOf(TESTS_PROBE, HARNESS_PROBE), (dest) =>
       editFile(dest, 'server/lib/allowlist.mjs', replaceText("{ path: 'index.html', kind: 'file' },", "{ path: 'index.html', kind: 'file' },\n  { path: 'tests/', kind: 'dir' },")));
-    const r = await check({ dev: false, script });
+    const { results: r, problems } = await checkProbes({ dev: false, script }, { [TESTS_PROBE.urlPath]: 200, [HARNESS_PROBE.urlPath]: 200 });
     assert.deepEqual(failing(r), ['private-paths']);
-    assert.match(detail(r, 'private-paths'), /\/tests\/harness\/sw-page\.html: status 200, expected 404/);
+    assert.equal(problems.length, new Set([TESTS_PROBE.urlPath, HARNESS_PROBE.urlPath]).size);
+    namedInDetail(r, problems);
   });
 
   test('CSP_MODE=report-only: only csp, with the CSP_MODE text', async () => {
