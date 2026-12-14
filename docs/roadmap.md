@@ -1019,6 +1019,7 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
 - **Reminders (O24, A3, U3):**
   - Lead times: 1 day, 1 hour, or a custom number of minutes, hours or days. An item can have several; Notifications sets the defaults.
   - A date-only item counts as due at the **all-day reminder time** (a setting, default 09:00 local), so "1 day before" fires the day before at 09:00.
+  - A lead time's whole days move the date and keep the wall-clock time; the rest counts as elapsed time (v1.2.0).
   - Completed and dismissed items have no reminders.
   - The client computes absolute fire times and sends its whole schedule, so a time-zone change is handled at the next sync.
   - Reminders are sent only by the site's own server: same origin, no server-URL field (D17). Details, including the sending budgets, are in v1.8.0–v1.8.2.
@@ -1899,18 +1900,22 @@ chain. Merged after CP-1 sign-off, in order.
 - [ ] **v1.2.0 — Time and Markdown** (stands alone)
   - `core/time.js`:
     - local-date math;
-    - "due today / tomorrow / in N days / overdue N days";
-    - formatting;
-    - week grids (Sunday start);
-    - the all-day reminder time.
-  - `core/markdown.js`:
-    - a token tree (text, link, bold, italic, code, line break), never HTML;
+    - "due today / tomorrow / in N days / overdue N days" (F3's words: `due in N days`, `overdue 1 day`);
+    - formatting (F3's fixed English formats and 12-hour clock);
+    - week grids (Sunday start) and rolling 7-day strips;
+    - the all-day reminder time (`'HH:MM'`, default `09:00`) and the fire time of a lead time (whole days move the date
+      and keep the wall-clock time; the rest is elapsed time).
+  - `core/markdown.js`, for user text only (the project's own Markdown goes through `marked`, §3):
+    - a token tree (text, link, bold, italic, code spans, line break, and list items for lines that start with `- `;
+      `* `, `#` and `>` lines stay text: the owner, 2026-12-14), never HTML;
     - links only `http(s)`, through `new URL()`;
     - a bare URL ends before trailing punctuation, by classic 1.1's rule (v1.1.3, the owner, 2026-12-07), so both
       apps link the same text alike;
-    - **R3:** long links display as the hostname plus a shortened path, and the full URL stays for `href` and `title`;
+    - **R3:** long links display as the hostname plus a shortened path, and the full URL stays for `href` and `title`
+      (over 40 code points; the hostname is never cut, and shown as the URL parser reads it (punycode); a label is
+      never shortened; control, format and separator characters in a URL's shown text become U+FFFD);
     - a linear-time tokenizer: a 100 KB pathological input finishes in under 200 ms.
-  - Tests: DST transitions, and v1.1.3's XSS corpus, extended.
+  - Tests: DST transitions, and v1.1.3's XSS corpus, extended, and a harness check in Chromium, Firefox and WebKit.
 - [ ] **v1.2.1 — Adapters, schema, ids, locks** ★
   - `core/adapters.js`, the only module touching browser storage (§3):
     - the `localStorage` adapter and its Map fake;
@@ -3330,6 +3335,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B34 | **New (v1.1.3):** in classic, stored fields of the wrong type still break three actions: Duplicate of a task whose title is an object that can't become a string throws, a Firefox drag of a card whose id is an object throws, and an attachment whose id is an object makes Export ask whether to export without files and then write every stored file as a marker | v1.1.4 |
 | B35 | **New (v1.1.3):** in classic 1.1, one stored file whose bytes can't be read makes Export say that file storage isn't available and, on OK, leave every stored file out of the export (Cancel exports nothing) | v1.1.4 |
 | B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
+| B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
 
 ## 11. Out of scope
 
