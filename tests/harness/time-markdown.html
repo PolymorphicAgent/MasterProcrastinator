@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>time and markdown harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of tests/e2e/core/time-markdown.spec.js (v1.2.0). Served with the classic CSP, so the script is an external module
+     file of the same origin (script-src 'self'). The module imports src/core/time.js and src/core/markdown.js, puts their namespaces on
+     window.__core and says "ready". The page touches no storage and no IndexedDB. -->
+<script type="module" src="time-markdown.js"></script>
+</head>
+<body>
+<h1>time and markdown harness page</h1>
+<p id="status">loading</p>
+</body>
+</html>
