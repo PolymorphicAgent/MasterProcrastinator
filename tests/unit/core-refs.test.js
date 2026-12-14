@@ -116,9 +116,10 @@ function backupRecord(kind, createdAt, fileIds, extra = {}) {
 }
 
 /** Item 15's order, as a stand-in until backups.js has `createBackup`: `protectFiles`, then the put. */
-async function standInBackup(held, env, kind, createdAt, fileIds) {
+async function standInBackup(held, env, kind, createdAt, fileIds, gate = null) {
   const protect = protectFiles(held, env, fileIds);
   assert.notEqual(protect.status, 'failed');
+  if (gate !== null) await gate; // a test holds the creator here, with the ids protected and the record not yet written
   await finish(env.files.putBackup(backupRecord(kind, createdAt, fileIds)));
   return protect;
 }
@@ -632,15 +633,24 @@ describe('concurrent recomputes (several tabs, one lock manager)', () => {
     const w = world();
     const a = await w.tab('A');
     const b = await w.tab('B');
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    let started = false;
     const aRun = withTasksLock(async (held) => {
-      await standInBackup(held, a.env, 'daily', NOW, ['f_new']);
+      started = true;
+      await standInBackup(held, a.env, 'daily', NOW, ['f_new'], gate);
     });
-    const bRun = runFileMaintenance(b.env); // requested while A holds the lock: it waits
+    for (let i = 0; i < 30 && !started; i++) await settle(0);
+    assert.equal(started, true, 'A holds the lock');
+    // B asks while A holds the lock, with f_new protected and its record not yet written: B's listing, if it were read now, is empty
+    const bRun = runFileMaintenance(b.env);
+    for (let i = 0; i < 10; i++) await settle(0);
+    assert.equal(w.read('mp.protectedFiles'), '["f_new"]');
+    open();
     await finish(aRun);
     const result = await finish(bRun);
     assert.equal(result.protect.complete, true);
     assert.equal(w.read('mp.protectedFiles'), '["f_new"]', 'B\'s recompute, run after A released, keeps f_new');
-    assert.equal(a.files.listBackupIds !== undefined, true);
     assert.deepEqual(await finish(a.files.listBackupIds()), ['b_daily_' + NOW]);
   });
 
