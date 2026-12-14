@@ -9,7 +9,9 @@
 // A view is what the screen shows: frozen, display-ready, never written to storage. A patch function copies the raw
 // value it is given (every key, in order, unknown fields and unknown values byte for byte), sets only the fields the
 // patch names, and writes only valid values: that is the only way v2 builds a value to write, so a view is never
-// written back. A value read earlier from storage or a file goes back as it was through `patchItem`'s `restore`.
+// written back: every view is branded in a module-private WeakSet, and a patch function refuses one as its `raw`
+// ("<fn>: raw is a view"). A value read earlier from storage or a file goes back as it was through `patchItem`'s
+// `restore`.
 //
 // What it must never do: touch the DOM, storage, the network or the console; recurse over data (a stored list may be
 // nested 100,000 deep); look a name up in a table without `Object.hasOwn` (a key of `constructor` or `__proto__` must
@@ -204,11 +206,20 @@ export const ITEM_FIELDS = Object.freeze({
 export const REMOVABLE_FIELDS = Object.freeze([...LEGACY_INLINE, 'kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt']);
 const REMOVABLE = new Set(REMOVABLE_FIELDS);
 
-function deepFreeze(value) {
-  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const key of Object.keys(value)) deepFreeze(value[key]);
-  return value;
+/**
+ * Every view that `itemView`, `settingsView` and `tilesView` return is in this set, so a patch function can refuse one
+ * as its `raw` (a view is never written). Module-private: nothing else can add to it.
+ */
+const VIEWS = new WeakSet();
+
+/**
+ * Freeze a view and brand it. A view is frozen part by part, by the code that builds each part: never by a walk over
+ * its values, because a stored value (an inline attachment's `dataURL` may be any JSON value) can be nested 100,000
+ * deep and must be neither recursed over nor frozen (it is shown as stored, and it belongs to the raw item).
+ */
+function sealView(view) {
+  VIEWS.add(view);
+  return Object.freeze(view);
 }
 
 /**
@@ -219,27 +230,27 @@ function deepFreeze(value) {
 function attachmentsOf(raw) {
   const shown = [];
   let unknown = false;
-  if (!Array.isArray(raw.attachments)) return { shown, unknown: Object.hasOwn(raw, 'attachments') };
+  if (!Array.isArray(raw.attachments)) return { shown: Object.freeze(shown), unknown: Object.hasOwn(raw, 'attachments') };
   raw.attachments.forEach((entry, at) => {
     if (!isObject(entry)) { unknown = true; return; }
     if (isInlineAttachment(entry)) {
       if (!isString(entry.name) || !isString(entry.type)) unknown = true;
-      shown.push({ at, inline: true, dataURL: entry.dataURL, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '' });
+      shown.push(Object.freeze({ at, inline: true, dataURL: entry.dataURL, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '' }));
     } else if (entry.id) {
       if (!isNonEmptyString(entry.id)) { unknown = true; return; }
       const fileId = isFileId(entry.id);
       if (!fileId || !isString(entry.name) || !isString(entry.type)) unknown = true;
-      shown.push({ at, id: entry.id, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '', fileId });
+      shown.push(Object.freeze({ at, id: entry.id, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '', fileId }));
     } else {
       unknown = true; // an empty entry: not shown
     }
   });
-  return { shown, unknown };
+  return { shown: Object.freeze(shown), unknown };
 }
 
 /**
  * The view of one stored item, or null for an entry that isn't an object (it stays in storage, isn't shown, isn't
- * counted). A frozen object: every field of ITEM_FIELDS (the stored value when valid, else the default), `unknown` (the
+ * counted). A frozen object (its parts frozen one by one; a stored value is never walked or frozen): every field of ITEM_FIELDS (the stored value when valid, else the default), `unknown` (the
  * sorted names of the fields that are present with an invalid value), `index`, `attachments`, `inlineIcon`,
  * `holdsInline`, `undated`, `clearable` and `clearHeld`.
  */
@@ -256,10 +267,10 @@ export function itemView(raw, index = null) {
     if (name === 'reminders') {
       if (present && Array.isArray(value)) {
         const cleaned = cleanReminders(value);
-        view[name] = cleaned;
+        view[name] = Object.freeze(cleaned);
         if (cleaned.length !== value.length || !remindersValid(value)) unknown.push(name);
       } else {
-        view[name] = [];
+        view[name] = Object.freeze([]);
         if (present) unknown.push(name);
       }
       continue;
@@ -281,7 +292,7 @@ export function itemView(raw, index = null) {
   // completedAt is meaningful only when the item is completed (§4.2)
   if (!view.completed) view.completedAt = null;
   const inlineIcon = inlineIconOf(raw);
-  view.unknown = unknown.sort();
+  view.unknown = Object.freeze(unknown.sort());
   view.index = index;
   view.inlineIcon = typeof inlineIcon === 'string' ? inlineIcon : '';
   view.holdsInline = holdsInlineData(raw);
@@ -289,7 +300,7 @@ export function itemView(raw, index = null) {
   const clearBase = raw.completed === true && (raw.kind === undefined || raw.kind === 'task');
   view.clearable = clearBase && !view.holdsInline;
   view.clearHeld = clearBase && view.holdsInline;
-  return deepFreeze(view);
+  return sealView(view);
 }
 
 /** The views of the object entries of a stored list, in order, each with its position in the list as `index`. */
@@ -328,6 +339,12 @@ function restoredValue(fn, name, value) {
 
 function checkObjectArg(fn, name, value) {
   if (!isObject(value)) throw new TypeError(`${fn}: ${name} must be an object`);
+}
+
+/** `raw` of a patch function: an object that is not a view (a view is never written, so a patch never starts from one). */
+function checkRawArg(fn, raw) {
+  checkObjectArg(fn, 'raw', raw);
+  if (VIEWS.has(raw)) throw new TypeError(`${fn}: raw is a view`);
 }
 
 function keysOf(obj) {
@@ -395,7 +412,7 @@ function patchedAttachments(raw, entries, removeAttachmentIds, dropInline) {
  * the guards of §4.4 refuse to lose inline data or an attachment reference unseen. It stamps nothing.
  */
 export function patchItem(raw, patch, options = {}) {
-  checkObjectArg('patchItem', 'raw', raw);
+  checkRawArg('patchItem', raw);
   checkObjectArg('patchItem', 'patch', patch);
   checkObjectArg('patchItem', 'options', options);
   const { remove = [], restore = {}, removeAttachmentIds = [], dropInline = false } = options;
@@ -515,9 +532,9 @@ export function settingsView(raw) {
   let max = Math.min(Math.max(PARTICLE_DEFAULT_MAX, count), PARTICLE_CAP);
   if (has('max') && Number.isSafeInteger(p.max)) max = clampInt(p.max);
   else if (has('max')) unknown.push('particles.max');
-  view.particles = { on, count: Math.min(count, max), max };
-  view.unknown = unknown.sort();
-  return deepFreeze(view);
+  view.particles = Object.freeze({ on, count: Math.min(count, max), max });
+  view.unknown = Object.freeze(unknown.sort());
+  return sealView(view);
 }
 
 /**
@@ -526,7 +543,7 @@ export function settingsView(raw) {
  * when that is an object (its unknown fields kept), else into `{}`.
  */
 export function patchSettings(raw, patch) {
-  checkObjectArg('patchSettings', 'raw', raw);
+  checkRawArg('patchSettings', raw);
   checkObjectArg('patchSettings', 'patch', patch);
   const keys = keysOf(patch);
   for (const key of keys) {
@@ -604,20 +621,20 @@ export function tilesView(raw) {
   for (const [name, valid] of [['colors', isHexColor], ['icons', isFileId]]) {
     const present = Object.hasOwn(raw, name);
     if (present && Array.isArray(raw[name])) {
-      view[name] = validEntries(raw[name], valid);
+      view[name] = Object.freeze(validEntries(raw[name], valid));
       if (view[name].length !== raw[name].length) unknown.push(name);
     } else {
-      view[name] = [];
+      view[name] = Object.freeze([]);
       if (present) unknown.push(name);
     }
   }
-  view.unknown = unknown.sort();
-  return deepFreeze(view);
+  view.unknown = Object.freeze(unknown.sort());
+  return sealView(view);
 }
 
 /** A new raw `mp.tiles` from `raw` and a patch of `colors` and `icons` (arrays of valid, distinct entries): the copy rule. */
 export function patchTiles(raw, patch) {
-  checkObjectArg('patchTiles', 'raw', raw);
+  checkRawArg('patchTiles', raw);
   checkObjectArg('patchTiles', 'patch', patch);
   const keys = keysOf(patch);
   for (const key of keys) {

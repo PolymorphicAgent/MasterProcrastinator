@@ -997,6 +997,88 @@ describe('tiles', () => {
   });
 });
 
+// ---------- views build their own frozen parts and never walk a stored value (fix loop 1, FX1-1) ----------
+
+describe('a view freezes only what it builds', () => {
+  const depth = 100000;
+  const nestedList = () => parseJSON('[{"id":"a","attachments":[{"name":"n","type":"t","dataURL":' + '['.repeat(depth) + ']'.repeat(depth)
+    + '}]},{"id":"b","title":"second"}]');
+
+  test('an inline attachment whose dataURL is nested 100,000 deep: listView gives both items (no RangeError)', () => {
+    const list = nestedList();
+    const views = listView(list);
+    assert.equal(views.length, 2);
+    assert.equal(views[0].id, 'a');
+    assert.equal(views[0].holdsInline, true);
+    assert.equal(views[1].title, 'second');
+    // shown as stored: the very value of the raw entry, not a copy
+    assert.equal(views[0].attachments[0].dataURL, list[0].attachments[0].dataURL);
+  });
+
+  test('the stored raw entry and its dataURL are not frozen afterwards', () => {
+    const list = nestedList();
+    listView(list);
+    const entry = list[0].attachments[0];
+    assert.equal(Object.isFrozen(list), false);
+    assert.equal(Object.isFrozen(list[0]), false);
+    assert.equal(Object.isFrozen(list[0].attachments), false);
+    assert.equal(Object.isFrozen(entry), false);
+    assert.equal(Object.isFrozen(entry.dataURL), false);
+    assert.equal(Object.isFrozen(entry.dataURL[0]), false);
+  });
+
+  test('the view\'s own parts are frozen: the view, attachments, each shown entry, reminders and unknown', () => {
+    const v = listView(nestedList())[0];
+    for (const part of [v, v.attachments, v.attachments[0], v.reminders, v.unknown]) assert.equal(Object.isFrozen(part), true);
+    const w = itemView({ title: 3, reminders: [5, 5, 1], attachments: [{ id: 'f_a', name: 'n', type: 't' }, 'x'] }, 0);
+    for (const part of [w, w.attachments, w.attachments[0], w.reminders, w.unknown]) assert.equal(Object.isFrozen(part), true);
+    assert.deepEqual([...w.reminders], [1, 5]);
+    const bare = itemView({ id: 'x', reminders: 'no', attachments: 'no' }, 0);
+    for (const part of [bare.attachments, bare.reminders, bare.unknown]) assert.equal(Object.isFrozen(part), true);
+  });
+
+  test('settingsView and tilesView freeze their own parts (the view, particles, each array, unknown)', () => {
+    const s = settingsView({ particles: { on: true, count: 5 }, sort: 'x' });
+    for (const part of [s, s.particles, s.unknown]) assert.equal(Object.isFrozen(part), true);
+    const t = tilesView({ colors: ['#fff', 5], icons: 'no' });
+    for (const part of [t, t.colors, t.icons, t.unknown]) assert.equal(Object.isFrozen(part), true);
+  });
+});
+
+// ---------- a view is never written (fix loop 1, FX1-2) ----------
+
+describe('the patch functions refuse a view as raw', () => {
+  const makers = {
+    itemView: () => itemView({ id: 'a', title: 'S3CRET' }, 0),
+    'listView item': () => listView([{ id: 'a', title: 'S3CRET' }])[0],
+    settingsView: () => settingsView({ sort: 'title' }),
+    tilesView: () => tilesView({ colors: ['#fff'] }),
+  };
+  const patchers = {
+    patchItem: (raw) => patchItem(raw, { title: 'x' }),
+    patchSettings: (raw) => patchSettings(raw, { showCreated: true }),
+    patchTiles: (raw) => patchTiles(raw, { colors: [] }),
+  };
+
+  for (const [maker, make] of Object.entries(makers)) {
+    for (const [name, patcher] of Object.entries(patchers)) {
+      test(`${name} given the ${maker} throws "${name}: raw is a view", with no value in the message`, () => {
+        assert.throws(() => patcher(make()), (e) => {
+          assert.equal(e.name, 'TypeError');
+          assert.equal(e.message, `${name}: raw is a view`);
+          return true;
+        });
+      });
+    }
+  }
+
+  test('a raw value the caller froze on purpose is still accepted', () => {
+    assert.deepEqual(plain(patchItem(Object.freeze({ id: 'a' }), { title: 'x' })), { id: 'a', title: 'x' });
+    assert.deepEqual(plain(patchSettings(Object.freeze({ sort: 'title' }), { showCreated: true })), { sort: 'title', showCreated: true });
+    assert.deepEqual(plain(patchTiles(Object.freeze({ colors: [] }), { icons: ['f_a'] })), { colors: [], icons: ['f_a'] });
+  });
+});
+
 // ---------- a view is never written back ----------
 
 describe('a view is not a raw value', () => {
