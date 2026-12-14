@@ -15,6 +15,7 @@ import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { loadStore } from '../helpers/store-vm.js';
 import { FILES_DB, OPEN_TIMEOUT_MS, PREVIEW_DB, createIdbAdapter, createLocalAdapter, withTasksLock } from '../../src/core/adapters.js';
+import { createBackup } from '../../src/core/backups.js';
 import { openFileStore } from '../../src/core/db.js';
 import { backupIdOf } from '../../src/core/ids.js';
 import {
@@ -114,18 +115,6 @@ function backupRecord(kind, createdAt, fileIds, extra = {}) {
     app: '1.2.2', build: 'test', size: text.length, fileIds: [...fileIds].sort(), ...extra,
   };
 }
-
-/** Item 15's order, as a stand-in until backups.js has `createBackup`: `protectFiles`, then the put. */
-async function standInBackup(held, env, kind, createdAt, fileIds, gate = null) {
-  const protect = protectFiles(held, env, fileIds);
-  assert.notEqual(protect.status, 'failed');
-  if (gate !== null) await gate; // a test holds the creator here, with the ids protected and the record not yet written
-  await finish(env.files.putBackup(backupRecord(kind, createdAt, fileIds)));
-  return protect;
-}
-
-/** Seed a backup record straight through `putBackup`, with `protectFiles` before it, inside the lock. */
-const seedBackup = (tab, kind, createdAt, fileIds) => finish(withTasksLock((held) => standInBackup(held, tab.env, kind, createdAt, fileIds)));
 
 const inLock = (fn) => finish(withTasksLock(fn));
 
@@ -630,28 +619,27 @@ describe('protection before removal', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 describe('concurrent recomputes (several tabs, one lock manager)', () => {
   test('a maintenance run that waits behind a backup keeps the file the backup protected', async () => {
-    const w = world();
+    const w = world({ initial: { 'hw.tasks': taskList(fileTask('t_1', 'f_new')) } });
     const a = await w.tab('A');
     const b = await w.tab('B');
-    let open;
-    const gate = new Promise((resolve) => { open = resolve; });
-    let started = false;
-    const aRun = withTasksLock(async (held) => {
-      started = true;
-      await standInBackup(held, a.env, 'daily', NOW, ['f_new'], gate);
-    });
-    for (let i = 0; i < 30 && !started; i++) await settle(0);
-    assert.equal(started, true, 'A holds the lock');
-    // B asks while A holds the lock, with f_new protected and its record not yet written: B's listing, if it were read now, is empty
-    const bRun = runFileMaintenance(b.env);
+    // A's own listing is held (the fake's late fault), so B asks while A holds the lock and before f_new is protected or its record written
+    let lists = 0;
+    w.fake.onRequest = ({ op }) => (op === 'getAllKeys' && lists++ === 0 ? { kind: 'late', afterMs: 3000 } : undefined);
+    const aRun = track(withTasksLock((held) => createBackup(held, a.env, { kind: 'daily', app: '1.2.2', build: 'test' })));
     for (let i = 0; i < 10; i++) await settle(0);
-    assert.equal(w.read('mp.protectedFiles'), '["f_new"]');
-    open();
-    await finish(aRun);
-    const result = await finish(bRun);
-    assert.equal(result.protect.complete, true);
+    assert.equal(aRun.state, 'pending');
+    const bRun = track(runFileMaintenance(b.env)); // B's listing, if it were read now, would be empty
+    for (let i = 0; i < 10; i++) await settle(0);
+    assert.equal(bRun.state, 'pending', 'B waits for the lock');
+    await settle(3000);
+    for (let i = 0; i < 60 && (aRun.state === 'pending' || bRun.state === 'pending'); i++) await settle(0);
+    w.fake.onRequest = null;
+    assert.equal(aRun.state, 'resolved');
+    assert.equal(aRun.value.status, 'written');
+    assert.equal(bRun.state, 'resolved');
+    assert.equal(bRun.value.protect.complete, true);
     assert.equal(w.read('mp.protectedFiles'), '["f_new"]', 'B\'s recompute, run after A released, keeps f_new');
-    assert.deepEqual(await finish(a.files.listBackupIds()), ['b_daily_' + NOW]);
+    assert.deepEqual(await finish(a.files.listBackupIds()), [aRun.value.id]);
   });
 
   test('ten interleaved recomputes and backups from three tabs end with the union of every backup and the tiles', async () => {
@@ -661,7 +649,9 @@ describe('concurrent recomputes (several tabs, one lock manager)', () => {
     for (let i = 0; i < 10; i++) {
       const tab = tabs[i % 3];
       runs.push(i % 2 === 0
-        ? withTasksLock((held) => standInBackup(held, tab.env, i % 4 === 0 ? 'daily' : 'shadow', NOW + i, [`f_b${i}`, 'f_shared']))
+        ? withTasksLock((held) => createBackup(held, tab.env, {
+          kind: 'pre2', app: '1.2.2', build: 'test', overrides: { 'hw.tasks': taskList(fileTask('t_1', `f_b${i}`, [{ id: 'f_shared' }])) },
+        }))
         : withTasksLock((held) => recomputeProtected(held, tab.env)));
     }
     await finish(Promise.all(runs));
