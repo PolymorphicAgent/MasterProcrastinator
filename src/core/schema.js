@@ -15,9 +15,14 @@
 //
 // What it must never do: touch the DOM, storage, the network or the console; recurse over data (a stored list may be
 // nested 100,000 deep); look a name up in a table without `Object.hasOwn` (a key of `constructor` or `__proto__` must
-// give the named TypeError, never a value from Object.prototype); put a stored value in an error message; use
+// give the named TypeError, never a value from Object.prototype); put a stored value in a message of its own (below); use
 // Object.assign (a key named `__proto__` must stay data); write a field named `__proto__`, `constructor` or `prototype`.
 // Classic keeps such keys as data; v2 drops them wherever data is parsed (§4.2, SEC-14).
+//
+// Error messages: it never puts a stored value in an error message of its own (a TypeError it throws). The one
+// exception is not its own: `parseJSON` passes on JSON.parse's SyntaxError (and `readVerdict` carries it as `error`),
+// whose message may quote a piece of the stored text; so a caller never logs `verdict.error.message`, only the key and
+// the error's name (§4.4).
 
 import { isFileId } from './ids.js';
 
