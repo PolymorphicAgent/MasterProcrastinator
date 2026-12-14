@@ -52,6 +52,27 @@ describe('newFileId and newTaskId', () => {
     }
   });
 
+  test('with no source the ids come from crypto.getRandomValues: a recording stub is asked for 16 bytes and its bytes decide the id (fix loop 1, FX1-6)', () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis.crypto, 'getRandomValues'); // undefined: it lives on the prototype
+    const asked = [];
+    globalThis.crypto.getRandomValues = (arr) => {
+      asked.push({ isBytes: arr instanceof Uint8Array, length: arr.length });
+      for (let i = 0; i < arr.length; i++) arr[i] = i + 2 * asked.length; // the first call: 2, 3, 4 ...; the second: 4, 5, 6 ...
+      return arr;
+    };
+    try {
+      assert.equal(newFileId(), 'f_cdefghijklmn'); // bytes 2 .. 13 give c .. n
+      assert.equal(newTaskId(), 't_efghijklmnop'); // bytes 4 .. 15 give e .. p
+    } finally {
+      if (own === undefined) delete globalThis.crypto.getRandomValues;
+      else Object.defineProperty(globalThis.crypto, 'getRandomValues', own);
+    }
+    assert.deepEqual(asked, [{ isBytes: true, length: 16 }, { isBytes: true, length: 16 }]);
+    assert.equal(typeof globalThis.crypto.getRandomValues, 'function');
+    assert.equal(Object.hasOwn(globalThis.crypto, 'getRandomValues'), own !== undefined, 'the stub was left installed');
+    assert.match(newFileId(), /^f_[a-z0-9]{12}$/); // the real one is back
+  });
+
   test('a fake source decides every character: bytes 252 to 255 are skipped, 251 gives the last character, 36 wraps to the first', () => {
     const feed = [255, 254, 253, 252, 251, 36, 35, 0, 1, 2, 3, 4, 5, 6, 7, 8];
     let at = 0;
