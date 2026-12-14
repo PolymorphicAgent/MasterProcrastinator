@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import {
-  DB_LAYOUTS, FILES_DB, FILES_STORE, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, ReadOnlyError, createAdapters, createIdbAdapter, createLocalAdapter,
+  DB_LAYOUTS, FILES_DB, FILES_STORE, KV_STORE, LOCK_TASKS, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB, ReadOnlyError, assertHeld,
+  createAdapters, createIdbAdapter, createLocalAdapter, createLocks, isHeld, withTasksLock,
 } from '../../src/core/adapters.js';
 
 const LAYOUT = [{ name: 'files', keyPath: 'id' }];
@@ -230,15 +231,25 @@ describe('the local adapter: onChange', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 describe('the IndexedDB adapter: constants and arguments', () => {
-  test('the exported constants and the layout table (frozen, exactly what classic creates)', () => {
+  test('the exported constants and the layout table (frozen: classic\'s row, and the preview\'s own)', () => {
     assert.equal(FILES_DB, 'masterProcrastinator');
     assert.equal(FILES_STORE, 'files');
+    assert.equal(PREVIEW_DB, 'mpPreview');
+    assert.equal(KV_STORE, 'kv');
     assert.equal(OPEN_TIMEOUT_MS, 5000);
     assert.equal(OP_DEADLINE_MS, 10000);
-    assert.deepEqual(DB_LAYOUTS, { masterProcrastinator: [{ name: 'files', keyPath: 'id' }] });
+    // Changes on purpose in v1.2.2: v1.2.1 pinned one row (masterProcrastinator only); mpPreview's row is added (brief item 2, section 4.10).
+    assert.deepEqual(DB_LAYOUTS, {
+      masterProcrastinator: [{ name: 'files', keyPath: 'id' }],
+      mpPreview: [{ name: 'kv', keyPath: 'key' }, { name: 'files', keyPath: 'id' }],
+    });
+    assert.deepEqual(Object.keys(DB_LAYOUTS), ['masterProcrastinator', 'mpPreview']);
+    assert.deepEqual(DB_LAYOUTS.mpPreview.map((s) => s.name), ['kv', 'files'], 'the stores are in this order');
     assert.equal(Object.isFrozen(DB_LAYOUTS), true);
-    assert.equal(Object.isFrozen(DB_LAYOUTS.masterProcrastinator), true);
-    assert.equal(Object.isFrozen(DB_LAYOUTS.masterProcrastinator[0]), true);
+    for (const rows of Object.values(DB_LAYOUTS)) {
+      assert.equal(Object.isFrozen(rows), true);
+      for (const row of rows) assert.equal(Object.isFrozen(row), true);
+    }
   });
 
   test('createIdbAdapter checks names, and the adapter is frozen', () => {
@@ -257,8 +268,13 @@ describe('the IndexedDB adapter: constants and arguments', () => {
     }
     const narrow = setupIdb({ names: [] });
     await assert.rejects(narrow.idb.open(FILES_DB), TypeError); // in DB_LAYOUTS but not in `names`
-    const extra = setupIdb({ names: [FILES_DB, 'mpPreview'] });
-    await assert.rejects(extra.idb.open('mpPreview'), TypeError); // in `names` but not in DB_LAYOUTS (v1.2.2 adds the row)
+    // Changes on purpose in v1.2.2: 'mpPreview' now has a layout row, so it opens through an adapter whose `names` include it;
+    // a name that is in `names` but has no row ('other') still rejects.
+    const extra = setupIdb({ names: [FILES_DB, 'other'] });
+    await assert.rejects(extra.idb.open('other'), TypeError); // in `names` but not in DB_LAYOUTS
+    const wrong = setupIdb(); // `names` is [FILES_DB]: mpPreview is in DB_LAYOUTS but not in `names`
+    await assert.rejects(wrong.idb.open(PREVIEW_DB), TypeError);
+    assert.deepEqual(wrong.opens, []);
     assert.deepEqual(ctx.opens, []);
     assert.deepEqual(narrow.opens, []);
     assert.deepEqual(extra.opens, []);
@@ -327,6 +343,40 @@ describe('the IndexedDB adapter: the open', () => {
     assert.deepEqual(ctx.opens, [[FILES_DB, 1], [FILES_DB, 1]]);
     assert.deepEqual([...again.stores], ['files']);
     assert.equal(txOf(ctx.fake, 'versionchange').length, 1, 'the second open upgraded');
+  });
+
+  test('mpPreview opens at version 1 with kv (keyPath key) and files (keyPath id), through an adapter whose names include it (v1.2.2)', async () => {
+    const ctx = setupIdb({ names: [PREVIEW_DB] });
+    const t = track(ctx.idb.open(PREVIEW_DB));
+    await settle();
+    assert.equal(t.state, 'resolved');
+    const db = t.value;
+    assert.equal(db.name, PREVIEW_DB);
+    assert.deepEqual([...db.stores], ['files', 'kv'], 'objectStoreNames is sorted by name, as in a browser');
+    assert.deepEqual(ctx.opens, [[PREVIEW_DB, 1]], 'the same one open call with the literal 1');
+    assert.deepEqual(ctx.fake.names(), [PREVIEW_DB], 'no masterProcrastinator was created');
+    await assert.rejects(ctx.idb.open(FILES_DB), TypeError, 'this adapter\'s names are [mpPreview] only');
+    // a record of each store round-trips under its keyPath
+    const putKv = track(db.put(KV_STORE, { key: 'hw.sort', value: 'manual' }));
+    const putFile = track(db.put(FILES_STORE, rec('f_p')));
+    await settle();
+    assert.equal(putKv.state, 'resolved');
+    assert.equal(putFile.state, 'resolved');
+    assert.deepEqual(ctx.fake.records(PREVIEW_DB, 'kv').map(([k]) => k), ['hw.sort']);
+    assert.deepEqual(ctx.fake.records(PREVIEW_DB, 'files').map(([k]) => k), ['f_p']);
+    // a kv record with no string `key` is refused before any transaction
+    const before = ctx.fake.log.length;
+    await assert.rejects(db.put(KV_STORE, { id: 'hw.sort', value: 'x' }), TypeError);
+    assert.equal(ctx.fake.log.length, before);
+  });
+
+  test('a read-only adapter over mpPreview on a fresh profile opens null and creates nothing', async () => {
+    const ctx = setupIdb({ names: [PREVIEW_DB], readOnly: true });
+    const t = track(ctx.idb.open(PREVIEW_DB));
+    await settle();
+    assert.equal(t.state, 'resolved');
+    assert.equal(t.value, null);
+    assert.deepEqual(ctx.fake.names(), []);
   });
 
   test('an open that never settles rejects with a TimeoutError at OPEN_TIMEOUT_MS, and not before', async () => {
@@ -791,12 +841,21 @@ describe('read-only adapters', () => {
 });
 
 describe('createAdapters', () => {
+  function withLocalStorage(storage, fn) {
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    try {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+      return fn();
+    } finally {
+      if (had) Object.defineProperty(globalThis, 'localStorage', had);
+      else delete globalThis.localStorage;
+    }
+  }
+
   test('real and preview give the right readOnly flags over the same browser objects; any other mode throws', () => {
     const origin = createFakeOrigin();
     const tab = origin.tab('A');
-    const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    try {
-      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: tab.storage });
+    withLocalStorage(tab.storage, () => {
       const real = createAdapters({ mode: 'real' });
       const preview = createAdapters({ mode: 'preview' });
       assert.equal(real.mode, 'real');
@@ -812,13 +871,211 @@ describe('createAdapters', () => {
       assert.equal(origin.map.get('k'), 'v');
       assert.equal(preview.local.get('k'), 'v');
       assert.throws(() => preview.local.set('k', 'w'), ReadOnlyError);
-    } finally {
-      if (had) Object.defineProperty(globalThis, 'localStorage', had);
-      else delete globalThis.localStorage;
-    }
+    });
     for (const mode of [undefined, 'REAL', 'preview ', '', null, 'readonly', 5]) {
       assert.throws(() => createAdapters({ mode }), (e) => e instanceof TypeError && /createAdapters/.test(e.message), String(mode));
     }
     assert.throws(() => createAdapters(), TypeError);
+  });
+
+  // Changes on purpose in v1.2.2: v1.2.1 returned { mode, local, idb, locks }; `preview` is added (null in real mode, the writable adapter over
+  // mpPreview in preview mode), brief item 2.
+  test('the result is { mode, local, idb, preview, locks }, frozen; preview is null in real mode and a writable mpPreview adapter in preview mode', async () => {
+    const fake = createFakeIndexedDB();
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    try {
+      Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: fake.factory() });
+      const real = createAdapters({ mode: 'real' });
+      const preview = createAdapters({ mode: 'preview' });
+      assert.deepEqual(Object.keys(real), ['mode', 'local', 'idb', 'preview', 'locks']);
+      assert.deepEqual(Object.keys(preview), ['mode', 'local', 'idb', 'preview', 'locks']);
+      assert.equal(real.preview, null);
+      assert.equal(preview.preview.kind, 'idb');
+      assert.equal(preview.preview.readOnly, false);
+      assert.equal(preview.local.readOnly, true);
+      assert.equal(preview.idb.readOnly, true);
+      // no adapter of either mode opens a database it may not: the preview's `idb` and `preview` are each confined to their own name
+      await assert.rejects(preview.preview.open(FILES_DB), (e) => e instanceof TypeError && /idb\.open/.test(e.message));
+      await assert.rejects(preview.idb.open(PREVIEW_DB), TypeError);
+      await assert.rejects(real.idb.open(PREVIEW_DB), TypeError);
+      assert.deepEqual(fake.names(), [], 'a refused open created nothing');
+      // the writable preview adapter opens mpPreview (the page's `indexedDB` is read at call time) and creates it with both stores
+      const t = track(preview.preview.open(PREVIEW_DB));
+      await settle();
+      assert.deepEqual([...t.value.stores], ['files', 'kv']);
+      assert.deepEqual(fake.names(), [PREVIEW_DB]);
+      t.value.close();
+    } finally {
+      if (had) Object.defineProperty(globalThis, 'indexedDB', had);
+      else delete globalThis.indexedDB;
+    }
+  });
+});
+
+describe('withTasksLock, isHeld and assertHeld (v1.2.2, brief item 3)', () => {
+  const deferred = () => {
+    const d = {};
+    d.promise = new Promise((resolve, reject) => {
+      d.resolve = resolve;
+      d.reject = reject;
+    });
+    return d;
+  };
+
+  test('the callback gets a live frozen token; it is dead once the callback settled; the promise settles with the return value', async () => {
+    let token = null;
+    const result = await withTasksLock((held) => {
+      token = held;
+      assert.equal(isHeld(held), true);
+      assert.equal(Object.isFrozen(held), true);
+      assert.deepEqual({ ...held }, { mode: 'real' });
+      assert.doesNotThrow(() => assertHeld(held, 'x'));
+      return 'value';
+    });
+    assert.equal(result, 'value');
+    assert.equal(isHeld(token), false);
+    assert.throws(() => assertHeld(token, 'refs.do'), (e) => e instanceof TypeError && e.message === 'refs.do: the mp.tasks lock is not held');
+  });
+
+  test('a throwing callback rejects the promise with its error and kills the token; the lock is released', async () => {
+    let token = null;
+    const boom = new Error('boom');
+    await assert.rejects(withTasksLock((held) => {
+      token = held;
+      throw boom;
+    }), (e) => e === boom);
+    assert.equal(isHeld(token), false);
+    assert.equal(await withTasksLock(() => 'after'), 'after', 'the next request ran');
+  });
+
+  test('an async callback keeps the token live until its promise settles, and a rejection kills it too', async () => {
+    const gate = deferred();
+    let token = null;
+    const run = withTasksLock(async (held) => {
+      token = held;
+      await gate.promise;
+      assert.equal(isHeld(held), true, 'still live after an await');
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(isHeld(token), true);
+    gate.resolve();
+    await run;
+    assert.equal(isHeld(token), false);
+    let token2 = null;
+    await assert.rejects(withTasksLock(async (held) => {
+      token2 = held;
+      throw new RangeError('late');
+    }), RangeError);
+    assert.equal(isHeld(token2), false);
+  });
+
+  test('assertHeld and isHeld refuse a dead token, {}, null, a frozen look-alike and a copy of a live token', async () => {
+    await withTasksLock((held) => {
+      const lookAlike = Object.freeze({ mode: 'real' });
+      const copy = Object.freeze({ ...held });
+      for (const bad of [{}, null, undefined, 'real', 5, lookAlike, copy, Object.create(held)]) {
+        assert.equal(isHeld(bad), false, String(typeof bad));
+        assert.throws(() => assertHeld(bad, 'refs.x'), (e) => e instanceof TypeError && e.message.startsWith('refs.x:'));
+      }
+    });
+  });
+
+  test('two calls run one after the other, in call order', async () => {
+    const log = [];
+    const gate = deferred();
+    const a = withTasksLock(async () => {
+      log.push('a start');
+      await gate.promise;
+      log.push('a end');
+    });
+    const b = withTasksLock(() => {
+      log.push('b');
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(log, ['a start']);
+    gate.resolve();
+    await Promise.all([a, b]);
+    assert.deepEqual(log, ['a start', 'a end', 'b']);
+  });
+
+  test('real mode requests the mp.tasks lock; a helper given as `locks` is the one used; a signal is passed through', async () => {
+    const calls = [];
+    const helper = {
+      request(name, options, cb) {
+        calls.push([name, options]);
+        return cb({ name });
+      },
+    };
+    const controller = new AbortController();
+    assert.equal(await withTasksLock(() => 7, { locks: helper }), 7);
+    assert.equal(await withTasksLock(() => 8, { locks: helper, signal: controller.signal }), 8);
+    assert.deepEqual(calls[0], [LOCK_TASKS, {}]);
+    assert.equal(calls[1][0], LOCK_TASKS);
+    assert.equal(calls[1][1].signal, controller.signal);
+  });
+
+  test('argument mistakes reject TypeError: fn, mode, options, and a `locks` option in preview mode', async () => {
+    for (const fn of [undefined, null, 'f', 5, {}]) await assert.rejects(withTasksLock(fn), (e) => e instanceof TypeError && /withTasksLock/.test(e.message));
+    for (const mode of ['x', 'REAL', '', null, 5]) await assert.rejects(withTasksLock(() => 1, { mode }), TypeError, String(mode));
+    await assert.rejects(withTasksLock(() => 1, null), TypeError);
+    await assert.rejects(withTasksLock(() => 1, { mode: 'preview', locks: createLocks(null) }), (e) => e instanceof TypeError && /withTasksLock/.test(e.message));
+    assert.equal(await withTasksLock(() => 1, { mode: 'preview', locks: undefined }), 1, 'an undefined locks option is not given');
+  });
+
+  test('preview mode: a token of mode preview, no call of navigator.locks.request, calls queue one after the other', async () => {
+    const spy = mock.method(navigator.locks, 'request');
+    try {
+      const log = [];
+      const gate = deferred();
+      let token = null;
+      const a = withTasksLock(async (held) => {
+        token = held;
+        log.push('a start');
+        await gate.promise;
+        log.push('a end');
+      }, { mode: 'preview' });
+      const b = withTasksLock(() => {
+        log.push('b');
+      }, { mode: 'preview' });
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(log, ['a start']);
+      assert.deepEqual({ ...token }, { mode: 'preview' });
+      assert.equal(isHeld(token), true);
+      gate.resolve();
+      await Promise.all([a, b]);
+      assert.deepEqual(log, ['a start', 'a end', 'b']);
+      assert.equal(isHeld(token), false);
+      assert.equal(spy.mock.callCount(), 0, 'preview mode never touched the browser lock');
+    } finally {
+      spy.mock.restore();
+    }
+  });
+
+  test('a preview call holding its page-local queue does not make a real-mode call wait, and the reverse', async () => {
+    const gate = deferred();
+    const log = [];
+    const preview = withTasksLock(async () => {
+      log.push('preview start');
+      await gate.promise;
+      log.push('preview end');
+    }, { mode: 'preview' });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(log, ['preview start']);
+    const real = await withTasksLock(() => 'real ran', { mode: 'real' });
+    assert.equal(real, 'real ran', 'the real-mode call ran while the preview call was still running');
+    assert.deepEqual(log, ['preview start']);
+    const gate2 = deferred();
+    const realHeld = withTasksLock(async () => {
+      log.push('real start');
+      await gate2.promise;
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(log, ['preview start', 'real start']);
+    gate.resolve(); // the preview call ends while the real one is still held: the two never shared a queue
+    await preview;
+    assert.equal(await withTasksLock(() => 'second preview ran', { mode: 'preview' }), 'second preview ran');
+    gate2.resolve();
+    await realHeld;
+    assert.deepEqual(log, ['preview start', 'real start', 'preview end']);
   });
 });

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { FILE_ID_RE, isFileId, newFileId, newTaskId, randomBase36 } from '../../src/core/ids.js';
+import { BACKUP_ID_RE, FILE_ID_RE, backupIdOf, isBackupId, isFileId, newFileId, newTaskId, parseBackupId, randomBase36 } from '../../src/core/ids.js';
 
 describe('isFileId (frozen: ^f_[a-z0-9]+$)', () => {
   test('accepts f_ and one or more lowercase letters or digits', () => {
@@ -103,5 +103,55 @@ describe('newFileId and newTaskId', () => {
     assert.throws(() => randomBase36('3'), TypeError);
     assert.throws(() => randomBase36(3, 'x'), { name: 'TypeError', message: /randomBase36/ });
     assert.throws(() => randomBase36(3, (a) => a.fill(255)), /randomBase36/);
+  });
+});
+
+describe('backup ids (v1.2.2, brief item 4): b_<kind>_<createdAt>', () => {
+  test('BACKUP_ID_RE is the pattern of the brief', () => {
+    assert.equal(BACKUP_ID_RE.source, '^b_([a-z0-9]+)_(0|[1-9][0-9]*)$');
+  });
+
+  test('isBackupId accepts a kind and a decimal timestamp with no padding', () => {
+    for (const id of ['b_pre2_1765000000000', 'b_daily_0', 'b_foreign_12', 'b_a_1', 'b_x9_9007199254740991', 'b_daily_100']) {
+      assert.equal(isBackupId(id), true, id);
+    }
+  });
+
+  test('isBackupId refuses padding, upper case, empty parts, a suffix, a file id, a trailing newline and non-strings', () => {
+    const refused = ['b_daily_01', 'b_daily_00', 'b_Daily_1', 'b__1', 'b_daily_', 'b_daily_1x', 'b_da_ily_1', 'b_daily_1_2', 'f_abc', 'f_b_1',
+      'b_daily_1\n', ' b_daily_1', 'b_daily_1 ', 'b_daily_-1', 'b_daily_1.5', 'B_daily_1', 'b_daily', 'b_', '', 'xb_daily_1', 'b_é_1', 'b_daily_١'];
+    for (const id of refused) assert.equal(isBackupId(id), false, JSON.stringify(id));
+    for (const v of [null, undefined, 0, 5, {}, [], ['b_daily_1'], { toString() { return 'b_daily_1'; } }, true]) assert.equal(isBackupId(v), false, String(typeof v));
+  });
+
+  test('a backup id is never a file id, and a file id is never a backup id', () => {
+    for (const id of ['b_pre2_1', 'b_daily_0']) {
+      assert.equal(isFileId(id), false);
+      assert.equal(isBackupId(id), true);
+    }
+    for (const id of ['f_a', 'f_pre2']) assert.equal(isBackupId(id), false);
+  });
+
+  test('backupIdOf and parseBackupId round trip', () => {
+    for (const [kind, createdAt] of [['pre2', 1765000000000], ['daily', 0], ['foreign', 1], ['k9', Number.MAX_SAFE_INTEGER]]) {
+      const id = backupIdOf(kind, createdAt);
+      assert.equal(id, `b_${kind}_${createdAt}`);
+      assert.equal(isBackupId(id), true);
+      assert.deepEqual(parseBackupId(id), { kind, createdAt });
+    }
+  });
+
+  test('backupIdOf refuses a bad kind and a negative, fractional, unsafe or non-number createdAt with a TypeError that names the function', () => {
+    const named = (e) => e instanceof TypeError && e.message.startsWith('backupIdOf:');
+    for (const kind of ['', 'Daily', 'a_b', 'a-b', 'é', 'a b', 'a\n', null, undefined, 5, {}]) assert.throws(() => backupIdOf(kind, 1), named, String(kind));
+    for (const at of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '1', null, undefined, 1n, {}]) {
+      assert.throws(() => backupIdOf('daily', at), named, String(typeof at === 'bigint' ? 'bigint' : at));
+    }
+  });
+
+  test('parseBackupId gives null for anything that is not a backup id, a timestamp beyond the safe integers included', () => {
+    for (const v of ['b_daily_01', 'f_abc', '', 'b_daily_9007199254740993', 'b_daily_99999999999999999999', null, undefined, 5, {}, ['b_a_1']]) {
+      assert.equal(parseBackupId(v), null, String(v));
+    }
   });
 });
