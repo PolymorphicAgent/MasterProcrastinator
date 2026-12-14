@@ -8,7 +8,14 @@
 //             stays allowed (v1.2.5's core/storage.js needs navigator.storage);
 //   the open  adapters.js holds exactly one `.open(` call, of the form `<identifier>.open(<identifier>, 1)`, and no deleteDatabase
 //             (§4.1: v2 opens the files database only with the literal 1; v1.2.2 keeps this grep);
-//   ids       src/core/ids.js has no Math.random.
+//   ids       src/core/ids.js has no Math.random;
+//   versioned no file of src/ but adapters.js has an `.open(` call whose second argument is a number literal (v1.2.2: db.js opens through the
+//   open      adapters, which always pass the literal 1);
+//   lifetime  no file of src/ but src/core/refs.js has a `.set(` or `.remove(` call whose arguments name `pendingDeletes` or
+//   keys      `protectedFiles` (v1.2.2, §4.8: refs.js is the one writer of the file-lifetime keys);
+//   records   no file of src/ but db.js and adapters.js has a `.put(` or `.delete(` call whose first argument is a literal store (`'files'`,
+//             `'kv'`, `FILES_STORE`, `KV_STORE`), so every write of a record is db.js's `putFile` / `putBackup` / `delete` (fresh, with
+//             `addedAt`). Accepted limit: a store held in a variable (`handle.put(store, rec)`) passes; review catches that.
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -23,6 +30,8 @@ import { stripComments } from '../helpers/js-code.js';
 const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 const ADAPTERS = 'src/core/adapters.js';
 const IDS = 'src/core/ids.js';
+const REFS = 'src/core/refs.js';
+const DB = 'src/core/db.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -90,12 +99,63 @@ function openProblems(adapters) {
 /** Uses of Math.random in the text of ids.js. */
 const randomUses = (idsText) => stripComments(idsText).match(/\bMath\s*(?:\.\s*random|\[\s*(['"`])random\1\s*\])/g) ?? [];
 
+/** [{ file, text }] for every `.open(` call outside adapters.js whose second argument is a number literal (a versioned open). */
+function versionedOpens(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === ADAPTERS) continue;
+    const m = /\.open\(\s*[^,()]+,\s*\d/.exec(stripComments(text));
+    if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+/** The text between the parentheses of the call whose `(` is at `open` in `code` (strings are skipped, so a parenthesis in one does not count). */
+function argumentText(code, open) {
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    const c = code[i];
+    if (c === "'" || c === '"' || c === '`') {
+      for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return code.slice(open + 1, i);
+  }
+  return code.slice(open + 1);
+}
+
+/** [{ file, text }] for every `.set(` or `.remove(` call outside refs.js whose arguments name a file-lifetime key. */
+function lifetimeKeyWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === REFS) continue;
+    const code = stripComments(text);
+    const re = /\.(?:set|remove)\s*\(/g;
+    for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+      const args = argumentText(code, m.index + m[0].length - 1);
+      if (/\b(?:pendingDeletes|protectedFiles)\b/.test(args)) found.push({ file, text: m[0] + args });
+    }
+  }
+  return found;
+}
+
+/** [{ file, text }] for every `.put(` or `.delete(` call outside db.js and adapters.js whose first argument is a literal store. */
+function recordWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === DB || file === ADAPTERS) continue;
+    const re = /\.(?:put|delete)\s*\(\s*(?:(['"])(?:files|kv)\1|(?:FILES_STORE|KV_STORE)\b)/g;
+    for (const m of stripComments(text).matchAll(re)) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
   test('src/ holds the modules of this version, adapters.js and ids.js among them', () => {
     const files = Object.keys(sources);
-    for (const f of [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js']) assert.ok(files.includes(f), f);
+    const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', 'src/ui/raster.js'];
+    for (const f of expected) assert.ok(files.includes(f), f);
   });
 
   test('stripComments reads every file of src/ (a string or template it could not close would throw)', () => {
@@ -155,6 +215,12 @@ describe('no DOM in src/core/ outside adapters.js', () => {
     assert.deepEqual(domUses({ 'src/boot/classic.js': 'document.title = 1;' }), []);
     assert.deepEqual(domUses({ 'src/core/storage.js': 'navigator.storage.persist();' }), []);
   });
+
+  test('src/ui/raster.js may use document (it is not scanned) and src/core/blobs.js may not (it is)', () => {
+    assert.deepEqual(domUses({ 'src/ui/raster.js': 'const c = document.createElement("canvas");' }), []);
+    assert.deepEqual(domUses({ 'src/core/blobs.js': 'document.title = 1;' }).map((u) => u.file), ['src/core/blobs.js']);
+    assert.match(stripComments(readSources()['src/ui/raster.js']), /\bdocument\b/); // the rasterizer really does use it
+  });
 });
 
 describe('the open: adapters.js opens the files database only with the literal 1 and never deletes a database', () => {
@@ -162,7 +228,7 @@ describe('the open: adapters.js opens the files database only with the literal 1
     assert.deepEqual(openProblems(readSources()[ADAPTERS]), []);
   });
 
-  test('no other file of src/ has an .open( call on a factory or a deleteDatabase', () => {
+  test('no other file of src/ has a deleteDatabase', () => {
     for (const [file, text] of Object.entries(readSources())) {
       if (file === ADAPTERS) continue;
       assert.doesNotMatch(stripComments(text), /\bdeleteDatabase\b/, file);
@@ -179,6 +245,83 @@ describe('the open: adapters.js opens the files database only with the literal 1
     assert.equal(openProblems('const r = factory.open(name, 1); const q = f.open(a, v);').length, 1);
     assert.deepEqual(openProblems('const r = factory.open(name, 1); factory.deleteDatabase(name);'), ['deleteDatabase']);
     assert.equal(openProblems('const nothing = 1;').length, 2);
+  });
+});
+
+describe('versioned open: no file of src/ but adapters.js opens a database with a number literal', () => {
+  test('no other file of src/ has one', () => {
+    assert.deepEqual(versionedOpens(readSources()), []);
+  });
+
+  test('the files it reads do open databases (the rule is not vacuous): db.js opens through the adapters', () => {
+    assert.match(stripComments(readSources()[DB]), /\.open\(\s*FILES_DB\s*,\s*\{/);
+  });
+
+  test('planted sources: factory.open(name, 2) in db.js fails; the real db.js form and a comment pass; adapters.js is not scanned', () => {
+    assert.deepEqual(versionedOpens({ [DB]: 'const r = factory.open(name, 2);' }).map((u) => u.file), [DB]);
+    assert.deepEqual(versionedOpens({ 'src/ui/raster.js': 'indexedDB.open("x", 1);' }).map((u) => u.file), ['src/ui/raster.js']);
+    assert.deepEqual(versionedOpens({ [DB]: 'own = await adapters.idb.open(FILES_DB, { timeoutMs });' }), []);
+    assert.deepEqual(versionedOpens({ [DB]: 'const [a, b] = [idb.open(FILES_DB, { timeoutMs }), preview.open(PREVIEW_DB, { timeoutMs })];' }), []);
+    assert.deepEqual(versionedOpens({ [DB]: '// about x.open(a, 1)\n/* y.open(b, 2) */' }), []);
+    assert.deepEqual(versionedOpens({ [ADAPTERS]: 'const request = f.open(name, 1);' }), []);
+  });
+});
+
+describe('lifetime keys: only refs.js writes mp.pendingDeletes and mp.protectedFiles', () => {
+  test('no other file of src/ writes or removes one', () => {
+    assert.deepEqual(lifetimeKeyWrites(readSources()), []);
+  });
+
+  test('refs.js itself does write them (the rule is not vacuous)', () => {
+    const code = stripComments(readSources()[REFS]);
+    assert.match(code, /\.set\(KEYS\.protectedFiles\b/);
+    assert.match(code, /\.set\(KEYS\.pendingDeletes\b/);
+  });
+
+  test('planted sources: local.set(KEYS.protectedFiles, ...) in backups.js fails, each spelling, a comment passes, refs.js is not scanned', () => {
+    const plant = (text, file = 'src/core/backups.js') => lifetimeKeyWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant("local.set(KEYS.protectedFiles, '[]');"), ['src/core/backups.js']);
+    assert.deepEqual(plant('env.local.remove(KEYS.pendingDeletes);'), ['src/core/backups.js']);
+    assert.deepEqual(plant("env.local.set('mp.pendingDeletes', '[]');"), ['src/core/backups.js']);
+    assert.deepEqual(plant('local.set(\n  KEYS.protectedFiles,\n  JSON.stringify(next));', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant("local.set(wrap(KEYS.protectedFiles), '[]');"), ['src/core/backups.js']);
+    assert.deepEqual(plant("// local.set(KEYS.protectedFiles, '[]')\n/* local.remove(KEYS.pendingDeletes) */"), []);
+    assert.deepEqual(plant('const raw = local.get(KEYS.protectedFiles); local.set(KEYS.tasks, raw);'), []);
+    assert.deepEqual(plant('local.set(KEYS.protectedFiles, x);', REFS), []);
+  });
+});
+
+describe('records: only db.js (and adapters.js) puts or deletes a record of a store', () => {
+  test('no other file of src/ does, src/ui/ included', () => {
+    assert.deepEqual(recordWrites(readSources()), []);
+  });
+
+  test('db.js itself writes through the adapters (the rule is not vacuous)', () => {
+    const code = stripComments(readSources()[DB]);
+    assert.match(code, /\.put\(FILES_STORE\b/);
+    assert.match(code, /\.delete\(FILES_STORE\b/);
+    assert.match(code, /\.put\(KV_STORE\b/);
+  });
+
+  test('planted sources: every literal spelling fails in refs.js and in src/ui/, a comment, a variable store and db.js pass', () => {
+    const plant = (text, file = REFS) => recordWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('handle.put(FILES_STORE, rec);'), [REFS]);
+    assert.deepEqual(plant("h.put('files', r);", 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant('h.put("files", r);'), [REFS]);
+    assert.deepEqual(plant("h.put('kv', r);"), [REFS]);
+    assert.deepEqual(plant('h.put("kv", r);'), [REFS]);
+    assert.deepEqual(plant('h.put(KV_STORE, r);'), [REFS]);
+    assert.deepEqual(plant("h.delete('files', id);"), [REFS]);
+    assert.deepEqual(plant('h.delete("files", id);'), [REFS]);
+    assert.deepEqual(plant("h.delete('kv', id);"), [REFS]);
+    assert.deepEqual(plant('h.delete("kv", id);'), [REFS]);
+    assert.deepEqual(plant('h.delete(FILES_STORE, id);'), [REFS]);
+    assert.deepEqual(plant('h.delete( KV_STORE , id);'), [REFS]);
+    assert.deepEqual(plant("// h.put('files', r)\n/* h.delete(FILES_STORE, id) */"), []);
+    assert.deepEqual(plant('files.delete(id); files.putFile(record); kv.put(key, value);'), []);
+    assert.deepEqual(plant('handle.put(store, rec);'), []); // the accepted limit: a variable store passes, review catches it
+    assert.deepEqual(plant("own.put(FILES_STORE, stored, { fresh: true });", DB), []);
+    assert.deepEqual(plant("own.put(FILES_STORE, stored, { fresh: true });", ADAPTERS), []);
   });
 });
 
