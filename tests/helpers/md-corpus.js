@@ -27,6 +27,11 @@ export const MD_CORPUS_EXTRA = [
   'https://[::1]:8080/x).',
   'HTTPS://EXAMPLE.COM:443/Path',
   'http://a.com:80/x and http://a.com:8080/y',
+  // a double quote in a host: new URL() keeps it there, and both apps link these alike
+  'http://a.b"c',
+  'http://a.b%22c',
+  '[x](http://a.b"c)',
+  'https://a.com"onmouseover="alert(1)',
   // authority tricks
   'https://@a.com/x',
   'https://:@a.com',

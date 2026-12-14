@@ -98,10 +98,25 @@ describe('the test helpers fail on planted input', () => {
       'an href that is not new URL(href).href': { ...ok, href: 'https://A.com/x', title: 'https://A.com/x' },
       'a title that differs': { ...ok, title: 'https://a.com/y' },
       'a quote in the href': { ...ok, href: 'https://a.com/"', title: 'https://a.com/"' },
+      'a quote in the href\'s query': { ...ok, href: 'https://a.com/x?a="', title: 'https://a.com/x?a="' },
+      'a quote in the href\'s hash': { ...ok, href: 'https://a.com/x#"', title: 'https://a.com/x#"' },
+      'a bracket in the host': { ...ok, href: 'https://a<b.com/x', title: 'https://a<b.com/x' },
       'an empty text': { ...ok, text: '' },
       'a source that is no string': { ...ok, source: 5 },
     };
     for (const [name, link] of Object.entries(bad)) assert.throws(() => checkTree([link]), Error, name);
+    // A quote in the path, the query or the hash is refused for the quote itself (not only because new URL() would write it as %22).
+    for (const rest of ['/"', '/x?a="', '/x#"']) {
+      const href = 'https://a.com' + rest;
+      assert.throws(() => checkTree([{ ...ok, href, title: href }]), /double quote outside its host/, rest);
+    }
+  });
+
+  test('checkTree accepts a double quote in the href\'s host, as new URL() keeps it there', () => {
+    const href = 'http://a.b"c/';
+    assert.equal(new URL('http://a.b%22c').href, href, 'the premise: new URL() keeps the quote in the host');
+    checkTree([LINK(href, 'a', '[a](http://a.b"c)')]);
+    checkTree([LINK('https://a.com"onmouseover="alert(1)/', 'a', 'https://a.com"onmouseover="alert(1)')]);
   });
 
   test('checkTree accepts the deepest paths', () => {
@@ -283,6 +298,15 @@ describe('links (items 8 and 9)', () => {
     const tree = parse('See [Example site](https://example.com/docs) for details');
     assert.deepEqual(tree, [T('See '), LINK('https://example.com/docs', 'Example site', '[Example site](https://example.com/docs)'), T(' for details')]);
     assert.deepEqual(parse('[see https://inner.com/x here](https://outer.com/y)').length, 1);
+  });
+
+  test('a double quote in the host stays in the href, as new URL() keeps it there; a quote after the host is encoded (FX0-1)', () => {
+    // Classic links the same strings (parity), so the new app links them too. A renderer sets href through the DOM, never as HTML text.
+    assert.deepEqual(parse('http://a.b"c'), [LINK('http://a.b"c/', 'http://a.b"c', 'http://a.b"c')]);
+    assert.equal(parse('http://a.b%22c')[0].href, 'http://a.b"c/');
+    assert.equal(parse('[x](http://a.b"c)')[0].href, 'http://a.b"c/');
+    assert.equal(parse('https://a.com"onmouseover="alert(1)')[0].href, 'https://a.com"onmouseover="alert(1)/');
+    assert.equal(parse('https://a.com/p"q?r="s#t"x')[0].href, 'https://a.com/p%22q?r=%22s#t%22x');
   });
 
   test('a bare URL is one link whose source is the typed URL, and whose text is the URL while it is short', () => {
@@ -512,7 +536,7 @@ describe('R3: the shown text of a link', () => {
 
 describe('the rebuild invariant: nothing is lost, duplicated or reordered', () => {
   test('every pinned case of this file, the corpora and 20,000 drawn strings rebuild the input (line breaks as a line feed) and are well-formed', () => {
-    const pieces = ['*', '**', '`', '[', ']', '(', ')', 'https://', 'a.com', '/', '.', ' ', '\t', '-', '- ', '\n- ', '\n', '\r', 'x', 'é', String.fromCodePoint(0x1f600)];
+    const pieces = ['*', '**', '`', '[', ']', '(', ')', '"', 'https://', 'a.com', '/', '.', ' ', '\t', '-', '- ', '\n- ', '\n', '\r', 'x', 'é', String.fromCodePoint(0x1f600)];
     const drawn = drawStrings({ seed: 0x5eed, count: 20000, pieces, maxLength: 24 });
     let tokens = 0;
     for (const s of [...CORPUS, ...MD_CORPUS_EXTRA, ...drawn]) {

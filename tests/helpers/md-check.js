@@ -46,9 +46,14 @@ export function checkTree(tokens) {
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') fail(path, `protocol ${u.protocol}`);
     if (u.username || u.password) fail(path, 'a link with credentials');
+    // White space, < , > and control characters are forbidden everywhere in the href. A double quote is allowed in the host part only:
+    // new URL() keeps one there (and decodes %22 in a host), classic links the same strings, and a renderer sets href through the DOM.
+    if (/[<>\s\x00-\x1f\x7f]/.test(t.href)) fail(path, 'href holds a bracket, white space or a control character');
+    const hostEnd = u.protocol.length + 2 + u.host.length;
+    if (!t.href.startsWith(u.protocol + '//' + u.host)) fail(path, 'href does not start with its protocol and host');
+    if (t.href.slice(hostEnd).includes('"')) fail(path, 'href holds a double quote outside its host');
     if (t.href !== u.href) fail(path, `href ${JSON.stringify(t.href)} is not new URL(href).href`);
     if (t.title !== t.href) fail(path, 'title differs from href');
-    if (/["<>\s\x00-\x1f\x7f]/.test(t.href)) fail(path, 'href holds a quote, a bracket, white space or a control character');
   }
 
   /**
