@@ -514,6 +514,43 @@ describe('the IndexedDB adapter: put', () => {
     assert.deepEqual(ctx.fake.records(FILES_DB, 'files'), []);
   });
 
+  test('the cleanup promise is false when the clean-up delete fails (its request errors, so its transaction aborts)', async () => {
+    const ctx = setupIdb();
+    const db = await openFiles(ctx);
+    ctx.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'never' } : op === 'delete' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const t = track(db.put('files', rec('f_a'), { deadlineMs: 1000, fresh: true }));
+    await settle(1000); // the deadline: the put is aborted, the delete is started (its fault is read now) and fails
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'TimeoutError');
+    const cleanup = track(t.error.cleanup);
+    await settle();
+    ctx.fake.onRequest = null;
+    assert.equal(cleanup.state, 'resolved', 'the cleanup promise must never reject');
+    assert.equal(cleanup.value, false);
+    const writes = txOf(ctx.fake, 'readwrite').filter((e) => e.db === FILES_DB);
+    assert.deepEqual(writes.map((e) => [e.ops[0], e.outcome]), [['put', 'abort'], ['delete', 'abort']]);
+  });
+
+  test('a handle closed by another tab\'s versionchange before the deadline: the clean-up delete cannot start, and cleanup resolves false (it never rejects)', async () => {
+    const ctx = setupIdb();
+    const db = await openFiles(ctx);
+    ctx.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'never' } : undefined);
+    const t = track(db.put('files', rec('f_a'), { deadlineMs: 1000, fresh: true }));
+    ctx.fake.onRequest = null;
+    await settle(500);
+    ctx.fake.versionChange(FILES_DB); // the adapter closes the handle at once
+    assert.equal(ctx.fake.connections(FILES_DB)[0].closed, true);
+    await settle(500); // the deadline: db.transaction for the clean-up throws InvalidStateError
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'TimeoutError');
+    assert.ok(t.error.cleanup instanceof Promise);
+    const cleanup = track(t.error.cleanup);
+    await settle();
+    assert.equal(cleanup.state, 'resolved', 'the cleanup promise must never reject');
+    assert.equal(cleanup.value, false);
+    assert.equal(txOf(ctx.fake, 'readwrite').filter((e) => e.db === FILES_DB && e.ops?.[0] === 'delete').length, 0, 'no delete transaction exists');
+  });
+
   test('the clean-up delete\'s transaction exists in the same synchronous step as the deadline (before the catch\'s mark)', async () => {
     const ctx = setupIdb();
     const db = await openFiles(ctx);
