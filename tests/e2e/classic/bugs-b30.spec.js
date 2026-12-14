@@ -158,11 +158,15 @@ test('B30: a stale draw\'s read for a file that no card shows any more makes no 
 
   await holdGets(page);
   await page.locator('#searchInput').fill(''); // draw A: both cards, their reads held
-  await expect.poll(async () => (await getCounts(page)).requested).toBe(before + 2); // each card's read, held
+  await expect.poll(async () => (await getCounts(page)).requested).toBe(before + 2); // each card's read, requested
+  // A request is counted when get() is called, but its success event (the one that is held) arrives a little later. Disarming on the request
+  // count alone let a success event arrive after the disarm, so it was delivered at once instead of held and held never reached 2 (about 1
+  // run in 5 on one worker). Wait until both are really held.
+  await expect.poll(async () => (await getCounts(page)).held).toBe(2);
   await page.evaluate(() => { window.__gets.holding = false; }); // disarm
   await page.locator('#searchInput').fill('Alpha'); // draw B: Beta's card is hidden again, Alpha's read is delivered at once
   await expect(icon(page)).toHaveAttribute('src', /^blob:/);
-  await expect.poll(async () => (await getCounts(page)).held).toBeGreaterThanOrEqual(2);
+  expect((await getCounts(page)).held).toBe(2); // draw A's two reads are still held (draw B's one was delivered at once)
   await releaseGets(page); // draw A's two reads: its continuations are stale
   await expect.poll(async () => (await getCounts(page)).held).toBe(0);
   await page.evaluate(async () => { for (let i = 0; i < 200; i++) await Promise.resolve(); });
