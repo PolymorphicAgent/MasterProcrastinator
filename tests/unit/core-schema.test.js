@@ -795,6 +795,44 @@ describe('patchItem: attachments', () => {
 
 // ---------- settings (item 12) ----------
 
+describe('patchItem: attachments are matched in linear time (fix loop 1, FX1-3)', () => {
+  const refs = (n) => Array.from({ length: n }, (_, i) => ({ id: `f_r${i}`, name: `n${i}`, type: 't' }));
+
+  test('an item with 100,000 references, one removed: the patch takes under 1 s (fastest of three)', () => {
+    const n = 100000;
+    const raw = { id: 't', attachments: refs(n) };
+    const kept = raw.attachments.filter((_, i) => i !== n - 1);
+    let fastest = Infinity;
+    let out;
+    for (let run = 0; run < 3; run++) {
+      const t0 = performance.now();
+      out = patchItem(raw, { attachments: kept }, { removeAttachmentIds: [`f_r${n - 1}`] });
+      fastest = Math.min(fastest, performance.now() - t0);
+    }
+    assert.equal(out.attachments.length, n - 1);
+    assert.equal(out.attachments[n - 2].id, `f_r${n - 2}`);
+    assert.ok(fastest < 1000, `fastest of three: ${fastest.toFixed(0)} ms`);
+  });
+
+  test('removing the first of many (the whole tail then matches in order) and a large removed-id list stay linear too', () => {
+    const n = 50000;
+    const raw = { id: 't', attachments: refs(n) };
+    const ids = raw.attachments.slice(0, 20000).map((a) => a.id);
+    const t0 = performance.now();
+    const out = patchItem(raw, { attachments: raw.attachments.slice(20000) }, { removeAttachmentIds: ids });
+    const ms = performance.now() - t0;
+    assert.equal(out.attachments.length, n - 20000);
+    assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);
+  });
+
+  test('the first unmatched equal entry still wins: two equal primitives match in turn, and one patch entry leaves the second unmatched', () => {
+    const r = { attachments: ['x', 'x', { id: 'f_a', name: 'n', type: 't' }] };
+    assert.deepEqual(plain(patchItem(r, { attachments: ['x', r.attachments[2], 'x'] }).attachments), ['x', { id: 'f_a', name: 'n', type: 't' }, 'x']);
+    assert.throws(() => patchItem(r, { attachments: ['x', r.attachments[2]] }), /would drop an entry that is not an object/);
+    assert.throws(() => patchItem(r, { attachments: ['x', 'x', 'x', r.attachments[2]] }), /neither one of the item's own nor a new reference/);
+  });
+});
+
 describe('settingsView', () => {
   test('an empty object shows every default', () => {
     const v = settingsView({});

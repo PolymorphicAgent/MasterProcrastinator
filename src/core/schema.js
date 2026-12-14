@@ -377,19 +377,29 @@ function isNewReference(e) {
     && (e.name === undefined || isString(e.name)) && (e.type === undefined || isString(e.type));
 }
 
-/** The attachments array that `patchItem` writes for a patch `attachments`, after the guards (3 and 4). */
+/**
+ * The attachments array that `patchItem` writes for a patch `attachments`, after the guards (3 and 4). Linear in the
+ * list: the raw entries are indexed once (a Map from each entry, by identity for an object and by value for a
+ * primitive, to the queue of its positions in the raw list), so a patch entry takes the first unmatched equal raw entry
+ * as it always did, and the removed ids are a Set.
+ */
 function patchedAttachments(raw, entries, removeAttachmentIds, dropInline) {
   if (!Array.isArray(entries)) throw new TypeError('patchItem: patch.attachments must be an array');
   const rawEntries = Array.isArray(raw.attachments) ? raw.attachments : [];
   const matched = new Array(rawEntries.length).fill(false);
+  const queues = new Map(); // entry -> { at: [positions, ascending], next: how many are taken }
+  rawEntries.forEach((entry, i) => {
+    if (entry !== entry) return; // NaN is never equal to anything under ===, as before
+    const queue = queues.get(entry);
+    if (queue === undefined) queues.set(entry, { at: [i], next: 0 });
+    else queue.at.push(i);
+  });
   for (const e of entries) {
-    let hit = -1;
-    for (let i = 0; i < rawEntries.length; i++) {
-      if (!matched[i] && rawEntries[i] === e) { hit = i; break; }
-    }
-    if (hit !== -1) { matched[hit] = true; continue; }
+    const queue = queues.get(e);
+    if (queue !== undefined && queue.next < queue.at.length) { matched[queue.at[queue.next++]] = true; continue; }
     if (!isNewReference(e)) throw new TypeError('patchItem: patch.attachments has an entry that is neither one of the item\'s own nor a new reference');
   }
+  const removed = new Set(removeAttachmentIds);
   rawEntries.forEach((entry, i) => {
     if (matched[i]) return;
     if (isInlineAttachment(entry)) {
@@ -397,7 +407,7 @@ function patchedAttachments(raw, entries, removeAttachmentIds, dropInline) {
     } else if (!isObject(entry)) {
       throw new TypeError('patchItem: patch.attachments would drop an entry that is not an object');
     } else if (entry.id) {
-      if (typeof entry.id !== 'string' || !removeAttachmentIds.includes(entry.id)) throw new TypeError('patchItem: patch.attachments would drop a reference not named in removeAttachmentIds');
+      if (typeof entry.id !== 'string' || !removed.has(entry.id)) throw new TypeError('patchItem: patch.attachments would drop a reference not named in removeAttachmentIds');
     }
     // an empty entry may be left out unnamed
   });
