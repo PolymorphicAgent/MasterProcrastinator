@@ -94,7 +94,11 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     const r = await check({ dev: true });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
-    assert.match(detail(r, 'private-paths'), /\/tests\/harness\//);
+    // The verdict names the first three of the sorted problems, so the harness probe may fall in "and N more": since v1.2.0
+    // a file of src/core/ is probed too (a dev server serves src/), and it sorts before tests/. The counts pin all four.
+    assert.match(detail(r, 'private-paths'), /^4 of \d+ failed: /);
+    assert.match(detail(r, 'private-paths'), /\/src\/core\/[\w.-]+\.js: status 200, expected 404/);
+    assert.match(detail(r, 'private-paths'), /; and 1 more$/);
     assert.match(detail(r, 'private-paths'), /\/__dev\/fault: status 405/);
     assert.match(detail(r, 'private-paths'), /\/__dev\/ref\/live1\.0\/: status 200/, 'git is available here, so the copy of 1.0 is served');
     assert.ok(!detail(r, 'security-headers').includes(REPO_ROOT), 'the folder X-MP-Root names is never printed');
