@@ -484,6 +484,23 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
   still `about:blank` (origin `"null"`) is the download that takes its place. The B21 tests are `@smoke`; where the engine can't store a Blob they run
   `reducedWithoutBlobs` (annotation `untestable`), which checks `fileKind` on blobs made in the page and an octet-stream object URL opened through a link.
 
+## The core modules (v1.2.0)
+
+- `md-corpus.js` (`MD_CORPUS_EXTRA`): the corpus extension, data only, run by v2's tests and by classic's scanner;
+  characters built with `String.fromCharCode`.
+- `md-check.js`: `checkTree` (the tree's shape and link rules; a double quote is allowed in a link's host only),
+  `rebuild` (the tree back to its text: nothing lost or duplicated), `drawStrings` (seeded strings from pieces),
+  `classicLinks` (classic's anchors from its one fixed form) and `PERF_SHAPES` (the 100,000-unit inputs of the budget,
+  shared by the unit and e2e tests).
+- `untrusted-vm.js` also exposes `trimBareURL`; the parity test compares classic's anchors with v2's link tokens (`href`
+  against `new URL(classicHref).href`, the shown text by R3).
+- A unit test that needs a zone sets `process.env.TZ` in a `before()` hook of the zone's `describe` (or at the start of
+  a test), never in a `describe` body (`node:test` runs those while it collects, so the last zone would win), and
+  first checks two known offsets there (an unknown zone silently becomes UTC); an e2e test uses
+  `test.use({ timezoneId })`.
+- `tests/harness/time-markdown.html` imports `/src/core/` as modules under classic's CSP; a spec adds classic's script to
+  it with `page.addScriptTag({ url })` built from `CLASSIC_URL`, never a written `/js/` path.
+
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
 The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in

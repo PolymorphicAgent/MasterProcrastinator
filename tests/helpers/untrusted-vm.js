@@ -22,6 +22,7 @@ export function loadUntrusted() {
     ctx,
     escapeHTML: call('escapeHTML'),
     isSafeLinkURL: call('isSafeLinkURL'),
+    trimBareURL: call('trimBareURL'),
     renderDescription: call('renderDescription'),
     markdownListItems: call('markdownListItems'),
     sniffFileType: call('sniffFileType'),

@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { CORPUS } from '../helpers/desc-corpus.js';
+import { MD_CORPUS_EXTRA } from '../helpers/md-corpus.js';
 import { loadUntrusted } from '../helpers/untrusted-vm.js';
 
 const u = loadUntrusted();
@@ -407,7 +408,7 @@ describe('renderDescription: $-patterns never reach a replacement string', () =>
 });
 
 describe('renderDescription: the XSS corpus (OWASP filter evasion and more)', () => {
-  const corpus = CORPUS;
+  const corpus = [...CORPUS, ...MD_CORPUS_EXTRA]; // v1.2.0: the new app's extra strings go through classic's scanner too
 
   test('every output passes the scanner: only the allowed elements and attributes, no < from the input, only safe hrefs', () => {
     for (const typed of corpus) {
