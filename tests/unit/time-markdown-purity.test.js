@@ -18,7 +18,11 @@ export const PURE_MODULES = ['src/core/time.js', 'src/core/markdown.js'];
 
 /** [name, pattern]: a pattern that matches anywhere in the text is a problem named `name`. */
 const BANNED = [
-  ['an import statement', /^\s*import\b/m],
+  // at a line start, or after a `;`, a `}` or the end of a block comment on the same line (`x = 1; import 'y';`)
+  ['an import statement', /(?:^|[;}]|\*\/)\s*import\b/m],
+  // a re-export imports without an `import` statement: `export * from`, `export * as ns from`, `export { a } from`, `export { default } from`
+  ['export * (a re-export)', /\bexport\s*\*/],
+  ['export { } from (a re-export)', /\bexport\s*\{[^}]*\}\s*from\b/],
   ['a dynamic import', /\bimport\s*\(/],
   ['import.meta', /\bimport\s*\.\s*meta\b/],
   ['require(', /\brequire\s*\(/],
@@ -44,7 +48,11 @@ export function problemsOf(text) {
 
 describe('the scanner, on planted text', () => {
   const planted = {
-    'an import statement': ["import x from './x.js';", "  import { a } from 'b';", "// c\nimport 'x';"],
+    'an import statement': ["import x from './x.js';", "  import { a } from 'b';", "// c\nimport 'x';", "const a = 1; import 'x';", "function f() {} import { y } from './y.js';",
+      "const a = 1;import x from './x.js';", "/* c */ import x from './x.js';"],
+    'export * (a re-export)': ["export * from './time.js';", "export*from './time.js';", "export * as time from './time.js';", "const a = 1; export * from './x.js';"],
+    'export { } from (a re-export)': ["export { a } from './x.js';", "export {a as b, c} from './x.js';", "export { default } from './x.js';", "export {\n  a,\n  b,\n} from './x.js';",
+      "export { a }\n  from './x.js';"],
     'a dynamic import': ["const m = await import('./x.js');", "import ('./x.js')"],
     'import.meta': ['const u = import.meta.url;'],
     'require(': ["const fs = require('node:fs');", "require ('x')"],
@@ -100,14 +108,24 @@ describe('the scanner, on planted text', () => {
       'const importance = 1; const required = 2;',
       'const reimport = 1; const requireX = 2;',
       '/** the date of a day */',
+      'const a = 1; const b = 2;',
+      'function f() { return 1; } const g = 2;',
+      'export { a, b };',
+      'export { a as b };',
+      'export function from(x) { return x; }',
+      'export const text = \'a from "b"\';',
+      "export const multiply = (a, b) => a * b;",
+      'const x = a\n  * b;',
     ];
     for (const text of allowed) assert.deepEqual(problemsOf(text), [], JSON.stringify(text));
   });
 
-  test('the import rule is for a statement at a line start, and import( anywhere', () => {
+  test('the import rule is for a statement at a line start or after `;` or `}`, and import( anywhere', () => {
     assert.deepEqual(problemsOf('const important = 1;'), []);
     assert.deepEqual(problemsOf('// the import of data'), []);
     assert.ok(problemsOf('x\n  import y from "z";').includes('an import statement'));
+    assert.ok(problemsOf('const a = 1; import y from "z";').includes('an import statement'));
+    assert.deepEqual(problemsOf('const a = 1; // import of data'), []);
   });
 });
 
