@@ -1,0 +1,633 @@
+// src/core/schema.js (v1.2.1, roadmap §4.2, §4.4, §4.5): the data rules every later v2 module reads and writes through.
+//
+// What it is: `parseJSON` (a plain JSON.parse, then an iterative walk that drops the three reserved keys at every
+// depth), the key names and the "unreadable" verdict per read-modify-write key (`KEYS`, `KEY_RULES`, `readVerdict`),
+// item views and patches (`itemView`, `listView`, `patchItem`), the `mp.settings` schema (`SETTINGS_FIELDS`,
+// `settingsView`, `patchSettings`, `clampSetting`, `seedSettings`) and `mp.tiles` (`tilesView`, `patchTiles`), and
+// classic's inline-data rules (`inlineIconOf`, `isInlineAttachment`, `holdsInlineData`) word for word.
+//
+// A view is what the screen shows: frozen, display-ready, never written to storage. A patch function copies the raw
+// value it is given (every key, in order, unknown fields and unknown values byte for byte), sets only the fields the
+// patch names, and writes only valid values: that is the only way v2 builds a value to write, so a view is never
+// written back. A value read earlier from storage or a file goes back as it was through `patchItem`'s `restore`.
+//
+// What it must never do: touch the DOM, storage, the network or the console; recurse over data (a stored list may be
+// nested 100,000 deep); look a name up in a table without `Object.hasOwn` (a key of `constructor` or `__proto__` must
+// give the named TypeError, never a value from Object.prototype); put a stored value in an error message; use
+// Object.assign (a key named `__proto__` must stay data); write a field named `__proto__`, `constructor` or `prototype`.
+// Classic keeps such keys as data; v2 drops them wherever data is parsed (§4.2, SEC-14).
+
+import { isFileId } from './ids.js';
+
+// ---------- Parsing ----------
+
+export const DROPPED_KEYS = Object.freeze(['__proto__', 'constructor', 'prototype']);
+const DROPPED = new Set(DROPPED_KEYS);
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+export { isObject as isObj };
+
+/** Set an own data property by definition, so a key named `__proto__` never changes a prototype. */
+function defineData(obj, key, value) {
+  Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+/** Delete every own property named in DROPPED_KEYS from `root` and from every object under it, with an explicit stack. */
+function dropReservedKeys(root) {
+  if (root === null || typeof root !== 'object') return root;
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const child = node[i];
+        if (child !== null && typeof child === 'object') stack.push(child);
+      }
+    } else {
+      for (const key of Object.keys(node)) {
+        if (DROPPED.has(key)) {
+          delete node[key];
+          continue;
+        }
+        const child = node[key];
+        if (child !== null && typeof child === 'object') stack.push(child);
+      }
+    }
+  }
+  return root;
+}
+
+/**
+ * JSON.parse(text) with no reviver (a reviver recurses and throws RangeError at about 5,000 levels, where a plain parse
+ * reads 200,000, and classic reads every string a plain parse reads), then every reserved key deleted at every depth.
+ * Throws JSON.parse's SyntaxError for bad JSON and a TypeError for a non-string.
+ */
+export function parseJSON(text) {
+  if (typeof text !== 'string') throw new TypeError('parseJSON: text must be a string');
+  return dropReservedKeys(JSON.parse(text));
+}
+
+// ---------- Keys and the verdict (§4.4, "Unreadable data") ----------
+
+export const KEYS = Object.freeze({
+  tasks: 'hw.tasks',
+  seal: 'hw.tasksSeal',
+  sealBroken: 'hw.tasksSealBroken',
+  themes: 'hw.mp_custom_themes_v1',
+  activeTheme: 'hw.mp_active_theme_v1',
+  settings: 'mp.settings',
+  tiles: 'mp.tiles',
+  pendingDeletes: 'mp.pendingDeletes',
+  protectedFiles: 'mp.protectedFiles',
+  schema: 'hw.schema',
+  classic: 'mp.classic',
+});
+
+const row = (type, emptyString, onUnreadable) => Object.freeze({ type, emptyString, onUnreadable });
+
+/** One row per read-modify-write key: the expected top-level type, what '' counts as, and the store's rule on unreadable. */
+export const KEY_RULES = Object.freeze({
+  'hw.tasks': row('array', 'empty', 'refuse'),
+  'hw.mp_custom_themes_v1': row('array', 'empty', 'refuse'),
+  'mp.settings': row('object', 'empty', 'refuse'),
+  'mp.tiles': row('object', 'empty', 'refuse'),
+  'mp.pendingDeletes': row('array', 'empty', 'replace'),
+  'mp.protectedFiles': row('array', 'unreadable', 'recompute'),
+});
+
+const emptyOf = (type) => (type === 'array' ? [] : {});
+const hasType = (type, value) => (type === 'array' ? Array.isArray(value) : isObject(value));
+
+/**
+ * What a stored string is, for one read-modify-write key: { key, raw, state, value, error? } with `state` absent, empty,
+ * ok or unreadable. Only the top-level type is judged (the views judge what is inside).
+ */
+export function readVerdict(key, raw) {
+  if (typeof key !== 'string' || !Object.hasOwn(KEY_RULES, key)) throw new TypeError('readVerdict: key is not a read-modify-write key');
+  if (raw === undefined) raw = null;
+  if (raw !== null && typeof raw !== 'string') throw new TypeError(`readVerdict: raw must be a string or null (${key})`);
+  const rule = KEY_RULES[key];
+  const make = (state, value, error) => {
+    const verdict = { key, raw, state, value };
+    if (error !== undefined) verdict.error = error;
+    return Object.freeze(verdict);
+  };
+  if (raw === null) return make('absent', emptyOf(rule.type));
+  if (raw === '') return rule.emptyString === 'empty' ? make('empty', emptyOf(rule.type)) : make('unreadable', null);
+  let value;
+  try {
+    value = parseJSON(raw);
+  } catch (error) {
+    return make('unreadable', null, error);
+  }
+  if (!hasType(rule.type, value)) return make('unreadable', null);
+  return make('ok', value);
+}
+
+// ---------- Classic's inline-data rules, word for word (js/store.js) ----------
+
+export const LEGACY_INLINE = Object.freeze(['iconDataURL', 'iconName', 'iconType']);
+
+/** An item with a stored icon holds no inline icon, whatever iconDataURL it still has. */
+export const inlineIconOf = (raw) => (raw.iconId ? '' : raw.iconDataURL || '');
+
+/** An attachment entry that is inline data: an object with a truthy dataURL and a falsy id. */
+export const isInlineAttachment = (a) => isObject(a) && !!a.dataURL && !a.id;
+
+/** An item that still holds inline data (read-only until the data moves, §4.4). */
+export function holdsInlineData(raw) {
+  return !!inlineIconOf(raw) || (Array.isArray(raw.attachments) && raw.attachments.some(isInlineAttachment));
+}
+
+// ---------- Items (§4.2) ----------
+
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+const isString = (v) => typeof v === 'string';
+const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
+const isHexColor = (v) => typeof v === 'string' && HEX_COLOR_RE.test(v);
+const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+function isRealDate(text) {
+  const m = DATE_RE.exec(text);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= days;
+}
+
+/** The reminders of a stored value: the valid entries, de-duplicated, ascending. */
+function cleanReminders(v) {
+  const entries = v.filter((n) => Number.isSafeInteger(n) && n >= 0);
+  return [...new Set(entries)].sort((a, b) => a - b);
+}
+
+function remindersValid(v) {
+  if (!Array.isArray(v)) return false;
+  for (let i = 0; i < v.length; i++) {
+    if (!Number.isSafeInteger(v[i]) || v[i] < 0) return false;
+    if (i > 0 && v[i] <= v[i - 1]) return false;
+  }
+  return true;
+}
+
+const field = (valid, fallback) => Object.freeze({ valid, default: fallback });
+
+/** The item fields: each row holds the write rule `valid(value)` and the `default` a view shows for an absent or invalid value. */
+export const ITEM_FIELDS = Object.freeze({
+  id: field(isNonEmptyString, null),
+  kind: field((v) => v === 'task' || v === 'event', 'task'),
+  title: field(isString, ''),
+  description: field(isString, ''),
+  location: field(isString, ''),
+  color: field(isHexColor, null),
+  iconId: field((v) => v === null || isFileId(v), null),
+  attachments: field(Array.isArray, Object.freeze([])),
+  due: field((v) => v === '' || (typeof v === 'string' && isRealDate(v)), ''),
+  dueTime: field((v) => v === '' || (typeof v === 'string' && TIME_RE.test(v)), ''),
+  endTime: field((v) => v === '' || (typeof v === 'string' && TIME_RE.test(v)), ''),
+  reminders: field(remindersValid, Object.freeze([])),
+  importedFrom: field(isNonEmptyString, null),
+  completed: field((v) => typeof v === 'boolean', false),
+  completedAt: field((v) => v === null || isFiniteNumber(v), null),
+  createdAt: field((v) => v === null || isFiniteNumber(v), null),
+  updatedAt: field(isFiniteNumber, null),
+});
+
+/** The names `patchItem`'s `remove` may name: the legacy inline keys and the optional fields (own-name lookup, a Set). */
+export const REMOVABLE_FIELDS = Object.freeze([...LEGACY_INLINE, 'kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt']);
+const REMOVABLE = new Set(REMOVABLE_FIELDS);
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const key of Object.keys(value)) deepFreeze(value[key]);
+  return value;
+}
+
+/**
+ * The attachments of an item as the view shows them, and whether anything in them is "unknown". Classic's classes: a
+ * non-object is kept and not shown; inline (a truthy dataURL and a falsy id); a reference (an object that isn't inline
+ * and has a truthy id: shown when the id is a non-empty string); empty (neither: classic drops it on the next write).
+ */
+function attachmentsOf(raw) {
+  const shown = [];
+  let unknown = false;
+  if (!Array.isArray(raw.attachments)) return { shown, unknown: Object.hasOwn(raw, 'attachments') };
+  raw.attachments.forEach((entry, at) => {
+    if (!isObject(entry)) { unknown = true; return; }
+    if (isInlineAttachment(entry)) {
+      if (!isString(entry.name) || !isString(entry.type)) unknown = true;
+      shown.push({ at, inline: true, dataURL: entry.dataURL, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '' });
+    } else if (entry.id) {
+      if (!isNonEmptyString(entry.id)) { unknown = true; return; }
+      const fileId = isFileId(entry.id);
+      if (!fileId || !isString(entry.name) || !isString(entry.type)) unknown = true;
+      shown.push({ at, id: entry.id, name: isString(entry.name) ? entry.name : '', type: isString(entry.type) ? entry.type : '', fileId });
+    } else {
+      unknown = true; // an empty entry: not shown
+    }
+  });
+  return { shown, unknown };
+}
+
+/**
+ * The view of one stored item, or null for an entry that isn't an object (it stays in storage, isn't shown, isn't
+ * counted). A frozen object: every field of ITEM_FIELDS (the stored value when valid, else the default), `unknown` (the
+ * sorted names of the fields that are present with an invalid value), `index`, `attachments`, `inlineIcon`,
+ * `holdsInline`, `undated`, `clearable` and `clearHeld`.
+ */
+export function itemView(raw, index = null) {
+  if (!isObject(raw)) return null;
+  const unknown = [];
+  const view = {};
+  for (const name of Object.keys(ITEM_FIELDS)) {
+    const rule = ITEM_FIELDS[name];
+    const present = Object.hasOwn(raw, name);
+    const value = present ? raw[name] : undefined;
+    if (name === 'attachments') continue;
+    if (name === 'iconId' && value === '') { view[name] = rule.default; continue; }
+    if (name === 'reminders') {
+      if (present && Array.isArray(value)) {
+        const cleaned = cleanReminders(value);
+        view[name] = cleaned;
+        if (cleaned.length !== value.length || !remindersValid(value)) unknown.push(name);
+      } else {
+        view[name] = [];
+        if (present) unknown.push(name);
+      }
+      continue;
+    }
+    if (name === 'completed') {
+      view[name] = !!value;
+      if (present && !rule.valid(value)) unknown.push(name);
+      continue;
+    }
+    if (present && rule.valid(value)) view[name] = value;
+    else {
+      view[name] = rule.default;
+      if (present) unknown.push(name);
+    }
+  }
+  const att = attachmentsOf(raw);
+  if (att.unknown) unknown.push('attachments');
+  view.attachments = att.shown;
+  // completedAt is meaningful only when the item is completed (§4.2)
+  if (!view.completed) view.completedAt = null;
+  const inlineIcon = inlineIconOf(raw);
+  view.unknown = unknown.sort();
+  view.index = index;
+  view.inlineIcon = typeof inlineIcon === 'string' ? inlineIcon : '';
+  view.holdsInline = holdsInlineData(raw);
+  view.undated = view.kind === 'event' && view.due === '';
+  const clearBase = raw.completed === true && (raw.kind === undefined || raw.kind === 'task');
+  view.clearable = clearBase && !view.holdsInline;
+  view.clearHeld = clearBase && view.holdsInline;
+  return deepFreeze(view);
+}
+
+/** The views of the object entries of a stored list, in order, each with its position in the list as `index`. */
+export function listView(list) {
+  if (!Array.isArray(list)) throw new TypeError('listView: list must be an array');
+  const out = [];
+  list.forEach((entry, index) => {
+    const view = itemView(entry, index);
+    if (view !== null) out.push(view);
+  });
+  return Object.freeze(out);
+}
+
+// ---------- The copy rule and the patch helpers ----------
+
+/** A new object with every own enumerable key of `raw` in order, the reserved keys left out. */
+function copyOf(raw) {
+  const out = {};
+  for (const key of Object.keys(raw)) {
+    if (DROPPED.has(key)) continue;
+    defineData(out, key, raw[key]);
+  }
+  return out;
+}
+
+/** A value as it was read, for `restore`: a primitive as it is, an object as a clone without the reserved keys. */
+function restoredValue(fn, name, value) {
+  if (value === null || typeof value !== 'object') {
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
+      throw new TypeError(`${fn}: restore.${name} is not a JSON value`);
+    }
+    return value;
+  }
+  return parseJSON(JSON.stringify(value));
+}
+
+function checkObjectArg(fn, name, value) {
+  if (!isObject(value)) throw new TypeError(`${fn}: ${name} must be an object`);
+}
+
+function keysOf(obj) {
+  return Object.keys(obj);
+}
+
+/**
+ * The attachments a patch writes, as classic's normalizeAttachments writes them: a non-object as it is, an object with
+ * a truthy dataURL as it is, an object with a truthy id as exactly { id, name, type } (a member that is undefined left
+ * out), an empty entry left out.
+ */
+function normalizeAttachments(entries) {
+  const out = [];
+  for (const a of entries) {
+    if (!isObject(a)) out.push(a);
+    else if (a.dataURL) out.push(a);
+    else if (a.id) {
+      const ref = {};
+      defineData(ref, 'id', a.id);
+      if (a.name !== undefined) defineData(ref, 'name', a.name);
+      if (a.type !== undefined) defineData(ref, 'type', a.type);
+      out.push(ref);
+    }
+  }
+  return out;
+}
+
+function isNewReference(e) {
+  return isObject(e) && isNonEmptyString(e.id) && !Object.hasOwn(e, 'dataURL')
+    && (e.name === undefined || isString(e.name)) && (e.type === undefined || isString(e.type));
+}
+
+/** The attachments array that `patchItem` writes for a patch `attachments`, after the guards (3 and 4). */
+function patchedAttachments(raw, entries, removeAttachmentIds, dropInline) {
+  if (!Array.isArray(entries)) throw new TypeError('patchItem: patch.attachments must be an array');
+  const rawEntries = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const matched = new Array(rawEntries.length).fill(false);
+  for (const e of entries) {
+    let hit = -1;
+    for (let i = 0; i < rawEntries.length; i++) {
+      if (!matched[i] && rawEntries[i] === e) { hit = i; break; }
+    }
+    if (hit !== -1) { matched[hit] = true; continue; }
+    if (!isNewReference(e)) throw new TypeError('patchItem: patch.attachments has an entry that is neither one of the item\'s own nor a new reference');
+  }
+  rawEntries.forEach((entry, i) => {
+    if (matched[i]) return;
+    if (isInlineAttachment(entry)) {
+      if (!dropInline) throw new TypeError('patchItem: patch.attachments would drop inline data (the inline move only)');
+    } else if (!isObject(entry)) {
+      throw new TypeError('patchItem: patch.attachments would drop an entry that is not an object');
+    } else if (entry.id) {
+      if (typeof entry.id !== 'string' || !removeAttachmentIds.includes(entry.id)) throw new TypeError('patchItem: patch.attachments would drop a reference not named in removeAttachmentIds');
+    }
+    // an empty entry may be left out unnamed
+  });
+  return normalizeAttachments(entries);
+}
+
+/**
+ * A new raw item from `raw` and a patch (the only way v2 builds an item to write). `raw` is an item read from storage,
+ * or an item of a parsed file; its keys are copied in order, the reserved keys left out, unknown fields and unknown
+ * values byte for byte. `patch` sets fields of ITEM_FIELDS with valid values; `restore` writes values read earlier
+ * from storage or a file as they were (no validity check); `remove` deletes legacy inline keys and optional fields only;
+ * the guards of §4.4 refuse to lose inline data or an attachment reference unseen. It stamps nothing.
+ */
+export function patchItem(raw, patch, options = {}) {
+  checkObjectArg('patchItem', 'raw', raw);
+  checkObjectArg('patchItem', 'patch', patch);
+  checkObjectArg('patchItem', 'options', options);
+  const { remove = [], restore = {}, removeAttachmentIds = [], dropInline = false } = options;
+  checkObjectArg('patchItem', 'restore', restore);
+  if (!Array.isArray(remove)) throw new TypeError('patchItem: remove must be an array');
+  if (!Array.isArray(removeAttachmentIds)) throw new TypeError('patchItem: removeAttachmentIds must be an array');
+  if (typeof dropInline !== 'boolean') throw new TypeError('patchItem: dropInline must be a boolean');
+
+  const patchKeys = keysOf(patch);
+  for (const key of patchKeys) {
+    if (!Object.hasOwn(ITEM_FIELDS, key)) throw new TypeError(`patchItem: patch.${key} is not an item field`);
+    if (key !== 'attachments' && !ITEM_FIELDS[key].valid(patch[key])) throw new TypeError(`patchItem: patch.${key} is not a valid value`);
+  }
+  const restoreKeys = keysOf(restore);
+  for (const key of restoreKeys) {
+    if (!Object.hasOwn(ITEM_FIELDS, key) || key === 'id' || key === 'attachments') throw new TypeError(`patchItem: restore.${key} cannot be restored`);
+    if (Object.hasOwn(patch, key)) throw new TypeError(`patchItem: restore.${key} is also in patch`);
+  }
+  for (const name of remove) {
+    if (typeof name !== 'string' || !REMOVABLE.has(name)) throw new TypeError('patchItem: remove names a field that may not be removed');
+    if (Object.hasOwn(patch, name) || Object.hasOwn(restore, name)) throw new TypeError(`patchItem: remove.${name} is also in patch or restore`);
+  }
+
+  const out = copyOf(raw);
+  for (const key of patchKeys) {
+    if (key === 'attachments') defineData(out, key, patchedAttachments(raw, patch[key], removeAttachmentIds, dropInline));
+    else defineData(out, key, patch[key]);
+  }
+  for (const key of restoreKeys) defineData(out, key, restoredValue('patchItem', key, restore[key]));
+
+  // the icon rule: a new stored icon never stays beside a leftover inline icon
+  if (isFileId(out.iconId) && out.iconId !== raw.iconId) {
+    for (const name of LEGACY_INLINE) delete out[name];
+  }
+  for (const name of remove) delete out[name];
+
+  // guard 1: an inline icon is dropped only once iconId is a file id
+  if (remove.some((name) => LEGACY_INLINE.includes(name)) && inlineIconOf(raw) && !isFileId(out.iconId)) {
+    throw new TypeError('patchItem: remove would drop an inline icon that has no stored icon');
+  }
+  // guard 2: clearing iconId must clear the leftover too (or the old icon would come back as inline data)
+  if (!out.iconId && out.iconDataURL && raw.iconId) {
+    throw new TypeError('patchItem: iconId cleared but iconDataURL left beside it');
+  }
+  return out;
+}
+
+// ---------- mp.settings (§4.5) ----------
+
+const PARTICLE_CAP = 1000000;
+const PARTICLE_DEFAULT_COUNT = 5000;
+const PARTICLE_DEFAULT_MAX = 10000;
+const SORTS = ['manual', 'dueAsc', 'dueDesc', 'title'];
+
+const isBoolean = (v) => typeof v === 'boolean';
+const inRangeInt = (v) => Number.isSafeInteger(v) && v >= 0 && v <= PARTICLE_CAP;
+const themeId = (v) => v === null || (typeof v === 'string' && v.length >= 1 && v.length <= 200);
+const clampInt = (v) => Math.min(Math.max(v, 0), PARTICLE_CAP);
+
+const setting = (valid, fallback, clamp) => Object.freeze({ valid, default: fallback, clamp });
+
+/**
+ * The `mp.settings` fields: a row per top-level field and one per particle field (`particles.on`, `particles.count`,
+ * `particles.max`). `valid` is the write rule, `default` what a view shows, `clamp` the integer fields' range rule.
+ */
+export const SETTINGS_FIELDS = Object.freeze({
+  view: setting((v) => v === 'list' || v === 'calendar', 'list'),
+  calendarMode: setting((v) => v === 'month' || v === 'week', 'month'),
+  showCreated: setting(isBoolean, false),
+  defaultColor: setting((v) => v === null || isHexColor(v), null),
+  defaultIconId: setting((v) => v === null || isFileId(v), null),
+  particles: setting(isObject, Object.freeze({})),
+  'particles.on': setting(isBoolean, true),
+  'particles.count': setting(inRangeInt, PARTICLE_DEFAULT_COUNT, clampInt),
+  'particles.max': setting(inRangeInt, null, clampInt), // the default is the larger of 10,000 and the count
+  lastLightTheme: setting(themeId, null),
+  lastDarkTheme: setting(themeId, null),
+  sort: setting((v) => SORTS.includes(v), 'manual'),
+  filterType: setting((v) => v === 'all' || v === 'tasks' || v === 'events', 'all'),
+  toolbarSearch: setting(isBoolean, false),
+  includeAttachments: setting(isBoolean, true),
+});
+
+const isTopLevelSetting = (name) => typeof name === 'string' && Object.hasOwn(SETTINGS_FIELDS, name) && !name.includes('.');
+const TOP_LEVEL_SETTINGS = Object.keys(SETTINGS_FIELDS).filter(isTopLevelSetting);
+const PARTICLE_FIELDS = Object.keys(SETTINGS_FIELDS).filter((n) => n.startsWith('particles.'));
+
+/**
+ * The view of `mp.settings`: a frozen object with every field (the stored value when valid, else the default),
+ * `particles` as { on, count, max } (an integer out of range is clamped for display, not listed; a wrong type is
+ * replaced by the default and listed), and `unknown`, sorted (a particle field is named `particles.count`).
+ */
+export function settingsView(raw) {
+  if (!isObject(raw)) throw new TypeError('settingsView: raw must be an object');
+  const unknown = [];
+  const view = {};
+  for (const name of TOP_LEVEL_SETTINGS) {
+    if (name === 'particles') continue;
+    const rule = SETTINGS_FIELDS[name];
+    const present = Object.hasOwn(raw, name);
+    if (present && rule.valid(raw[name])) view[name] = raw[name];
+    else {
+      view[name] = rule.default;
+      if (present) unknown.push(name);
+    }
+  }
+  const hasParticles = Object.hasOwn(raw, 'particles');
+  if (hasParticles && !isObject(raw.particles)) unknown.push('particles');
+  const p = hasParticles && isObject(raw.particles) ? raw.particles : {};
+  const has = (name) => Object.hasOwn(p, name);
+  let on = SETTINGS_FIELDS['particles.on'].default;
+  if (has('on') && isBoolean(p.on)) on = p.on;
+  else if (has('on')) unknown.push('particles.on');
+  let count = PARTICLE_DEFAULT_COUNT;
+  if (has('count') && Number.isSafeInteger(p.count)) count = clampInt(p.count);
+  else if (has('count')) unknown.push('particles.count');
+  let max = Math.min(Math.max(PARTICLE_DEFAULT_MAX, count), PARTICLE_CAP);
+  if (has('max') && Number.isSafeInteger(p.max)) max = clampInt(p.max);
+  else if (has('max')) unknown.push('particles.max');
+  view.particles = { on, count: Math.min(count, max), max };
+  view.unknown = unknown.sort();
+  return deepFreeze(view);
+}
+
+/**
+ * A new raw `mp.settings` from `raw` and a patch: the copy rule of `patchItem`. Every patch field is a top-level field
+ * of SETTINGS_FIELDS with a valid value; `patch.particles` is an object of particle fields, merged into `raw.particles`
+ * when that is an object (its unknown fields kept), else into `{}`.
+ */
+export function patchSettings(raw, patch) {
+  checkObjectArg('patchSettings', 'raw', raw);
+  checkObjectArg('patchSettings', 'patch', patch);
+  const keys = keysOf(patch);
+  for (const key of keys) {
+    if (!isTopLevelSetting(key)) throw new TypeError(`patchSettings: patch.${key} is not a settings field`);
+    if (!SETTINGS_FIELDS[key].valid(patch[key])) throw new TypeError(`patchSettings: patch.${key} is not a valid value`);
+  }
+  if (Object.hasOwn(patch, 'particles')) {
+    for (const key of keysOf(patch.particles)) {
+      const full = `particles.${key}`;
+      if (!Object.hasOwn(SETTINGS_FIELDS, full) || !PARTICLE_FIELDS.includes(full)) throw new TypeError(`patchSettings: patch.particles.${key} is not a particle field`);
+      if (!SETTINGS_FIELDS[full].valid(patch.particles[key])) throw new TypeError(`patchSettings: patch.particles.${key} is not a valid value`);
+    }
+  }
+  const out = copyOf(raw);
+  for (const key of keys) {
+    if (key === 'particles') {
+      const merged = isObject(raw.particles) ? copyOf(raw.particles) : {};
+      for (const sub of keysOf(patch.particles)) defineData(merged, sub, patch.particles[sub]);
+      defineData(out, key, merged);
+    } else {
+      defineData(out, key, patch[key]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The value made valid for import (§4.13): a valid value as it is, a safe integer of an integer field clamped into its
+ * range, anything else `undefined` (not importable). `field` is a leaf name: a top-level field or `particles.on`,
+ * `particles.count`, `particles.max`; `particles` itself and any other name is a TypeError.
+ */
+export function clampSetting(field, value) {
+  if (typeof field !== 'string' || !Object.hasOwn(SETTINGS_FIELDS, field) || field === 'particles') {
+    throw new TypeError('clampSetting: field is not a settings leaf field');
+  }
+  const rule = SETTINGS_FIELDS[field];
+  if (rule.clamp) return Number.isSafeInteger(value) ? rule.clamp(value) : undefined;
+  return rule.valid(value) ? value : undefined;
+}
+
+/**
+ * §4.5's seeding from classic's keys: the raw strings (or null) of `hw.sort`, `hw.particles`, `hw.particlesCount` and
+ * `hw.particlesMax`. `sort` is the stored value if it is one of the four, else 'manual'; `on` unless `particles` is
+ * '0'; `count` and `max` by classic's `particleSettingsOf`.
+ */
+export function seedSettings(raws) {
+  checkObjectArg('seedSettings', 'argument', raws);
+  const { sort, particles, particlesCount, particlesMax } = raws;
+  const isWhole = (v) => typeof v === 'string' && /^[0-9]+$/.test(v);
+  const count = isWhole(particlesCount) ? Math.min(Number(particlesCount), PARTICLE_CAP) : PARTICLE_DEFAULT_COUNT;
+  const max = isWhole(particlesMax) ? Math.min(Number(particlesMax), PARTICLE_CAP) : Math.min(Math.max(PARTICLE_DEFAULT_MAX, count), PARTICLE_CAP);
+  return {
+    sort: typeof sort === 'string' && SORTS.includes(sort) ? sort : 'manual',
+    particles: { on: particles !== '0', count: Math.min(count, max), max },
+  };
+}
+
+// ---------- mp.tiles (§4.5) ----------
+
+/** The valid, de-duplicated entries of `list` (first-seen order), and whether it lost any. */
+function validEntries(list, valid) {
+  const seen = new Set();
+  const out = [];
+  for (const e of list) {
+    if (valid(e) && !seen.has(e)) { seen.add(e); out.push(e); }
+  }
+  return out;
+}
+
+/** The view of `mp.tiles` ({ colors, icons }): frozen { colors, icons, unknown }. */
+export function tilesView(raw) {
+  if (!isObject(raw)) throw new TypeError('tilesView: raw must be an object');
+  const unknown = [];
+  const view = {};
+  for (const [name, valid] of [['colors', isHexColor], ['icons', isFileId]]) {
+    const present = Object.hasOwn(raw, name);
+    if (present && Array.isArray(raw[name])) {
+      view[name] = validEntries(raw[name], valid);
+      if (view[name].length !== raw[name].length) unknown.push(name);
+    } else {
+      view[name] = [];
+      if (present) unknown.push(name);
+    }
+  }
+  view.unknown = unknown.sort();
+  return deepFreeze(view);
+}
+
+/** A new raw `mp.tiles` from `raw` and a patch of `colors` and `icons` (arrays of valid, distinct entries): the copy rule. */
+export function patchTiles(raw, patch) {
+  checkObjectArg('patchTiles', 'raw', raw);
+  checkObjectArg('patchTiles', 'patch', patch);
+  const keys = keysOf(patch);
+  for (const key of keys) {
+    const valid = key === 'colors' ? isHexColor : key === 'icons' ? isFileId : null;
+    if (valid === null) throw new TypeError(`patchTiles: patch.${key} is not a tiles field`);
+    const list = patch[key];
+    if (!Array.isArray(list) || !list.every(valid)) throw new TypeError(`patchTiles: patch.${key} must be an array of valid entries`);
+    if (new Set(list).size !== list.length) throw new TypeError(`patchTiles: patch.${key} has a duplicate entry`);
+  }
+  const out = copyOf(raw);
+  for (const key of keys) defineData(out, key, patch[key].slice());
+  return out;
+}
