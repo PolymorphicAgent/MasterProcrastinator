@@ -1944,7 +1944,7 @@ chain. Merged after CP-1 sign-off, in order.
       never shortened; control, format and separator characters in a URL's shown text become U+FFFD);
     - a linear-time tokenizer: a 100 KB pathological input finishes in under 200 ms.
   - Tests: DST transitions, and v1.1.3's XSS corpus, extended, and a harness check in Chromium, Firefox and WebKit.
-- [ ] **v1.2.1 — Adapters, schema, ids, locks** ★
+- [x] **v1.2.1 — Adapters, schema, ids, locks** ★
   - `core/adapters.js`, the only module touching browser storage (§3):
     - the `localStorage` and IndexedDB adapters, which take the browser objects as arguments, and fakes of those
       browser APIs in `tests/helpers/` (a Map-backed `Storage` with `storage` events; the IndexedDB subset with faults);
