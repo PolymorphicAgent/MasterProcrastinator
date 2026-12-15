@@ -9,7 +9,8 @@
 // last paired string; write `mp.sealBrokenHandled` for any marker present; keep the decision's snapshot over an answered string; leave a pending
 // decision open on a sealed 1.1 write; adopt before the `foreign` backup's put resolves; request the lock without `local`; treat a
 // `StaleReadError` as a write failure that changes the memory; reseal when the backup failed; Keep without the marker; hold the lock during the
-// event path's 250 ms; Put back over an unreadable stored list; take a new `createBackup` in the restarted decision.
+// event path's 250 ms; Put back over an unreadable stored list; take a new `createBackup` in the restarted decision; map a `close()` during the guard's wait to anything but failed closed (fix loop 2,
+// FX3-13).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -843,6 +844,34 @@ describe('a StaleReadError (item 22a, 22b)', () => {
       await end();
     }
   });
+
+  // Fix loop 2, FX3-13: `onGranted` sets `granted` before the guard's wait, so a `close()` during that wait aborted the call's signal and
+  // the pipeline's catch no longer mapped it (an AbortError escaped). It is a failed result for a closed store, nothing written.
+  for (const [name, start] of [
+    ['mutateTasks', (a) => a.store.mutateTasks(titleEdit('t_a', 'late'))],
+    ['mutateKey', (a) => a.store.mutateKey('mp.settings', (v) => ({ ...v, sort: 'title' }))],
+    ['run', (a) => a.store.run('late', async (tx) => tx.replaceTasks([item('t_a')]))],
+    ['resetGroup', (a) => a.store.resetGroup('mp.tiles')],
+  ]) {
+    test(`close() during the guard's wait: ${name} resolves failed closed, nothing is written (fix loop 2, FX3-13)`, async () => {
+      const { w, a, view, end } = await laggingWorld();
+      try {
+        view.lag = true;
+        const logBefore = w.origin.log.length;
+        let outcome = null;
+        start(a).then((r) => { outcome = ['resolved', r.status, r.cause]; }, (e) => { outcome = ['rejected', e && e.name]; });
+        await settle(1000);
+        assert.equal(outcome, null, 'granted and waiting in the guard');
+        a.store.close();
+        await settle(100);
+        assert.deepEqual(outcome, ['resolved', 'failed', 'closed']);
+        assert.equal(w.origin.log.length, logBefore, 'nothing was written');
+        assert.equal(a.store.state().busy, false);
+      } finally {
+        await end();
+      }
+    });
+  }
 
   test('an event check that fails the same way arms itself again and adopts nothing; caught up, it decides', async () => {
     const { w, a, view, end } = await laggingWorld();

@@ -1382,6 +1382,9 @@ export function createStore(options) {
         }, lockOptions(local, w.ac.signal, () => startWaiter(w)));
       } catch (err) {
         if (err instanceof StaleReadError) return { status: 'failed', cause: 'stale', ctx: {} };
+        // `close()` after the grant (the guard's wait ends through the signal; onGranted has set `granted`): a failed result for a closed
+        // store, as every other closed path gives, never the AbortError (fix loop 2, FX3-13). Before the grant it is a `lock-wait` failure.
+        if (closed && w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'closed', ctx: {} };
         if (!w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'lock-wait', ctx: {} };
         throw err;
       } finally {
