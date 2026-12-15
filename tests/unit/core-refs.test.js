@@ -6,7 +6,8 @@
 // backup listing before the lock (B's recompute drops `f_new`); call `commit` before `protectFiles`; let `withProtection` call `commit`
 // after a failed protect; replace an unreadable stored set on an incomplete view (the brief's earlier rule); `protectFiles` writing its
 // ids over an unreadable stored set; a throwing read of `mp.protectedFiles` treated as an empty unreadable value; a `ReadOnlyError`
-// turned into a `'failed'` result (the read-only case finds a result, not a throw).
+// turned into a `'failed'` result (the read-only case finds a result, not a throw); (fix loop 1, FX2-2) a throwing read of `hw.tasks`, `mp.tiles`
+// or `mp.settings` taken as an absent key (`return holders(null)` in `recomputeProtected`'s read helper).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -439,20 +440,20 @@ describe('an unreadable stored set is left alone without a complete view', () =>
   });
 });
 
-describe('a read of mp.protectedFiles that throws', () => {
-  /** The tab's storage, wrapped so that getItem throws for one key only. */
-  function throwingFor(w, key) {
-    const t = w.origin.tab('T');
-    const storage = new Proxy(t.storage, {
-      get(target, prop) {
-        if (prop === 'getItem') return (k) => { if (k === key) throw new Error('storage is gone'); return target.getItem(k); };
-        const v = target[prop];
-        return typeof v === 'function' ? v.bind(target) : v;
-      },
-    });
-    return createLocalAdapter({ storage, events: t.events });
-  }
+/** The tab's storage, wrapped so that getItem throws for one key only. */
+function throwingFor(w, key) {
+  const t = w.origin.tab('T');
+  const storage = new Proxy(t.storage, {
+    get(target, prop) {
+      if (prop === 'getItem') return (k) => { if (k === key) throw new Error('storage is gone'); return target.getItem(k); };
+      const v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  return createLocalAdapter({ storage, events: t.events });
+}
 
+describe('a read of mp.protectedFiles that throws', () => {
   async function setup() {
     const w = world({ initial: { 'mp.tiles': JSON.stringify({ icons: ['f_tile'] }) } });
     const local = throwingFor(w, 'mp.protectedFiles');
@@ -483,6 +484,25 @@ describe('a read of mp.protectedFiles that throws', () => {
     assert.deepEqual({ status: result.status, stage: result.stage, cause: result.cause }, { status: 'failed', stage: 'protect', cause: 'unavailable' });
     assert.equal(result.error.message, 'storage is gone');
   });
+});
+
+// FX2-2: item 11 step 2: a get of hw.tasks, mp.tiles or mp.settings that throws is an unreadable key with nothing to scan, never an
+// absent one: the view is incomplete and the set can't shrink.
+describe('a read of hw.tasks, mp.tiles or mp.settings that throws', () => {
+  for (const key of ['hw.tasks', 'mp.tiles', 'mp.settings']) {
+    test(`${key}: the view is incomplete, nothing is written and the stored set stays byte for byte`, async () => {
+      const w = world({
+        initial: { 'mp.protectedFiles': ids('f_def', 'f_old', 'f_tile'), 'mp.tiles': JSON.stringify({ icons: ['f_tile'] }), 'mp.settings': JSON.stringify({ defaultIconId: 'f_def' }), 'hw.tasks': '[]' },
+      });
+      const a = await w.tab('T', { local: throwingFor(w, key) });
+      const stored = w.read('mp.protectedFiles');
+      const result = await inLock((held) => recomputeProtected(held, a.env));
+      assert.equal(result.complete, false, 'a throwing holder read is not an absent key');
+      assert.equal(result.status, 'noop');
+      assert.equal(w.writesOf('mp.protectedFiles').length, 0, 'no write of the key in the log');
+      assert.equal(w.read('mp.protectedFiles'), stored, 'byte for byte');
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
