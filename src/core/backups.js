@@ -244,7 +244,7 @@ async function retentionAfter(held, env, options) {
  * now and one more than the newest backup of the kind, the `fileIds` are computed and protected in `mp.protectedFiles`, and the put starts.
  * `{ status: 'written', id, createdAt, fileIds, size, retention }` (the retention of the kind has run: its outcome is reported, never a
  * failure of this call), or `{ status: 'failed', cause, error?, cleanup? }`: `unavailable` (no file store, a listing or a read that
- * failed), `lock`, `protect` (the ids could not be protected: nothing was put), or the put's own (`full`, `timeout` with `cleanup`, the
+ * failed, or a listed id whose timestamp leaves no safe integer for the new one), `lock`, `protect` (the ids could not be protected: nothing was put), or the put's own (`full`, `timeout` with `cleanup`, the
  * clean-up delete the adapter started, `unavailable`).
  */
 export async function createBackup(held, env, options) {
@@ -291,6 +291,7 @@ export async function createBackup(held, env, options) {
       if (parsed !== null && parsed.kind === kind && parsed.createdAt > newest) newest = parsed.createdAt;
     }
     const createdAt = Math.max(Date.now(), newest + 1);
+    if (!Number.isSafeInteger(createdAt)) return { status: 'failed', cause: 'unavailable' }; // a listed id at the end of the safe integers: stored data, not a caller's mistake
     const fileIds = backupFileIds(keys);
     const blob = new Blob([JSON.stringify({ format: 'mp-backup', version: 1, kind, createdAt, app, build, keys })], { type: BACKUP_TYPE });
     record = { id: backupIdOf(kind, createdAt), blob, name: backupName(kind, createdAt), type: BACKUP_TYPE, kind, createdAt, app, build, size: blob.size, fileIds };
@@ -298,8 +299,7 @@ export async function createBackup(held, env, options) {
     if (protect.status !== 'failed') putPromise = files.putBackup(record);
   } catch (err) {
     guard(err);
-    if (err instanceof TypeError) throw err;
-    return failure(err); // a throwing local read
+    return failure(err); // a throwing local read, or anything stored data makes throw: the argument checks at the top are the only TypeErrors
   }
   if (protect.status === 'failed') return { status: 'failed', cause: 'protect', error: protect.error };
 
@@ -358,7 +358,10 @@ export async function copyBackup(held, env, options) {
   if (!isHeld(held)) return { status: 'failed', cause: 'lock' };
   const taken = new Set(listed);
   let createdAt = meta.createdAt;
-  while (taken.has(`b_${kind}_${createdAt}`)) createdAt += 1;
+  while (taken.has(`b_${kind}_${createdAt}`)) {
+    createdAt += 1;
+    if (!Number.isSafeInteger(createdAt)) return { status: 'failed', cause: 'unavailable' }; // stored ids up to the end of the safe integers
+  }
 
   // 3. Protect, then put, in one synchronous step.
   const record = {

@@ -14,7 +14,8 @@
 // `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns); (FX2-4) remove the `isHeld` check after the
 // other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-8) an argument spread over a stored array
 // in `backupFileIds`, `removeBackups`' others or queued ids (`push(...x)`); (FX2-6) drop `source.type !== BACKUP_TYPE` from
-// `copyBackup`, make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
+// `copyBackup`, (FX2-10) remove the `Number.isSafeInteger(createdAt)` returns of `createBackup` and `copyBackup` (and, for the first, restore the
+// `if (err instanceof TypeError) throw err` of its step 3 catch), make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -776,6 +777,44 @@ describe('mayShrink reaches every recompute', () => {
     assert.equal(result.status, 'written');
     assert.ok(result.retention.rolledOff.includes('b_foreign_1'));
     assert.ok(w.protectedSet().includes('f_gone'));
+  });
+});
+
+// FX2-10: a listed id whose timestamp is at the end of the safe integers is stored data: createdAt can't be the next one, and the call is a
+// result, never a TypeError (only the argument checks at the top of a function throw).
+describe('a listed id at the end of the safe integers', () => {
+  const MAX = Number.MAX_SAFE_INTEGER; // 9007199254740991
+
+  test('createBackup: failed unavailable, nothing written, no throw', async () => {
+    const w = world({ backups: [rawBackup('daily', MAX, [])] });
+    const a = await w.tab();
+    const result = await create(a, 'daily');
+    assert.deepEqual(result, { status: 'failed', cause: 'unavailable' });
+    assert.deepEqual(w.backupKeys(), [`b_daily_${MAX}`]);
+    assert.deepEqual(w.fileWrites(), []);
+    assert.equal(w.read('mp.protectedFiles'), null);
+    const other = await create(a, 'shadow');
+    assert.equal(other.status, 'written', 'another kind is not affected');
+  });
+
+  test('one step short: the next backup is written at the last safe integer, and the one after it is a result too', async () => {
+    const w = world({ backups: [rawBackup('daily', MAX - 1, [])] });
+    const a = await w.tab();
+    const first = await create(a, 'daily');
+    assert.equal(first.status, 'written');
+    assert.equal(first.id, `b_daily_${MAX}`);
+    assert.deepEqual(await create(a, 'daily'), { status: 'failed', cause: 'unavailable' });
+  });
+
+  test('copyBackup: the free-id search stops at the end of the safe integers with a failed result', async () => {
+    const w = world({ backups: [rawBackup('shadow', MAX, ['f_s']), rawBackup('foreign', MAX, [])] });
+    const a = await w.tab();
+    const before = w.backupKeys();
+    const result = await inLock((held) => copyBackup(held, a.env, { from: `b_shadow_${MAX}`, kind: 'foreign' }));
+    assert.deepEqual(result, { status: 'failed', cause: 'unavailable' });
+    assert.deepEqual(w.backupKeys(), before);
+    assert.deepEqual(w.fileWrites(), []);
+    assert.equal(w.read('mp.protectedFiles'), null, 'nothing protected');
   });
 });
 
