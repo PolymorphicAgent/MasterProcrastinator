@@ -1179,7 +1179,8 @@ export function createStore(options) {
     }
     if (look.ss !== 'mismatch') emitChange('tasks');
     // 5.5 the shadow on load
-    if (checked !== null && pending === null && !isNonEmpty(read.marker) && filesState === 'available') {
+    // (not while the marker hold of a Keep whose marker write failed runs: that shadow would replace the pre-incident copy, D3-2)
+    if (checked !== null && pending === null && !isNonEmpty(read.marker) && filesState === 'available' && Date.now() >= markerHoldUntil) {
       let res;
       try {
         res = await createBackup(held, env(), { kind: 'shadow', app, build, overrides: { [KEYS.tasks]: checked.raw, [KEYS.seal]: checked.seal } });
@@ -2178,6 +2179,7 @@ export function createStore(options) {
     const R = readNow();
     if (R === null || memory === null || R.unreadable || !R.sealed || R.raw !== memory.raw) return;
     if (isNonEmpty(R.marker) && R.handled !== R.marker) return; // an unhandled marker: the next load turns the shadow into the foreign copy
+    if (Date.now() < markerHoldUntil) return; // a Keep whose marker write failed: the held copy is the pre-incident one (D3-2)
     let res;
     try {
       res = await createBackup(held, env(), { kind: 'shadow', app, build, overrides: { [KEYS.tasks]: R.raw, [KEYS.seal]: R.seal } });

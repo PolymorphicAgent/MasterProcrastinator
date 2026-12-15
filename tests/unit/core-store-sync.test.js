@@ -407,6 +407,53 @@ describe('pending from memory (item 10)', () => {
     assert.deepEqual(later.process.deleted, ['f_old']);
   });
 
+  test('Keep with the marker write failing: no shadow replaces the pre-incident copy for 24 h, then one is taken (fix loop 1, D3-2)', async () => {
+    // from the load's shadow: the record that holds the previous state is the only copy
+    const shadow = shadowOf(L0);
+    const w = storeWorld({ initial: { 'hw.tasks': L1, 'hw.tasksSeal': sealOf(L0) }, backups: [shadow] });
+    putsFail(w);
+    const a = tabOf(w, 'A');
+    await finish(a.store.load(), 400);
+    assert.equal(a.store.state().pendingForeign.source, 'shadow');
+    w.fake.onRequest = null;
+    w.origin.failWrites(({ key }) => key === 'hw.tasksSealBroken');
+    const r = await finish(a.store.resolveForeign('keep'));
+    assert.equal(r.status, 'written', 'the brief: a marker write that throws still reseals (B33 and D30 parity)');
+    assert.equal(w.read('hw.tasksSealBroken'), null);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(L1));
+    await settle(6000);
+    assert.deepEqual(shadowKeys(w), [shadow.id], 'the shadow of 5 s after the Keep stands down');
+    assert.equal((await w.blobKeys(shadow.id))['hw.tasks'], L0);
+    const edit = await finish(a.store.mutateTasks(titleEdit('t_a', 'later')));
+    assert.equal(edit.status, 'written');
+    await settle(6000);
+    assert.deepEqual(shadowKeys(w), [shadow.id], 'and so does the shadow of a later write');
+    // the hold ends after 24 h: a write then takes its shadow as usual
+    w.origin.failWrites(null);
+    mock.timers.setTime(Date.now() + DAY + 1000);
+    const later = await finish(a.store.mutateTasks(titleEdit('t_a', 'much later')));
+    assert.equal(later.status, 'written');
+    await settle(6000);
+    const keys = shadowKeys(w);
+    assert.equal(keys.length, 1);
+    assert.notEqual(keys[0], shadow.id, 'the shadow is replaced once the hold is over');
+  });
+
+  test('the same from memory: the load\'s shadow of the kept state\'s predecessor survives a Keep whose marker write failed', async () => {
+    const { w, a } = await pendingTab();
+    const before = shadowKeys(w);
+    assert.equal(before.length, 1, 'the load took its shadow of L0');
+    w.origin.write('hw.tasks', L1);
+    await settle(400);
+    w.fake.onRequest = null;
+    w.origin.failWrites(({ key }) => key === 'hw.tasksSealBroken');
+    const r = await finish(a.store.resolveForeign('keep'));
+    assert.equal(r.status, 'written');
+    await settle(6000);
+    assert.deepEqual(shadowKeys(w), before);
+    assert.equal((await w.blobKeys(before[0]))['hw.tasks'], L0);
+  });
+
   test("over a memory whose raw was null, Put back writes '[]' with its seal", async () => {
     const { w, a } = await pendingTab({});
     w.origin.write('hw.tasks', L1);
