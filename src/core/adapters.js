@@ -593,9 +593,9 @@ export class StaleReadError extends Error {
 }
 
 const genText = (n) => String(n).padStart(GEN_DIGITS, '0');
-// A number above MAX_SAFE_INTEGER - 4 reads as 0 (a counter or a receipt's name): `publish` adds at most 3 to what it reads, so the
-// counter and the receipts it writes are always safe integers (a hand-edited '9007199254740991' would otherwise publish an unsafe one that
-// reads as 0 for every page, which switches the guard off).
+// A number above MAX_SAFE_INTEGER - 4 reads as 0 (a counter or a receipt's name). `publish` never makes a counter or a receipt at or above
+// GEN_MAX (one above it would read as 0 on every page, which switches the guard off for a page with a lagging view; GEN_MAX itself is
+// left out too, so a page's own receipt always has room for the restart's next number): it restarts from the listed receipts instead.
 const GEN_MAX = Number.MAX_SAFE_INTEGER - 4;
 function genOf(raw) {
   if (typeof raw !== 'string' || !GEN_RE.test(raw)) return 0;
@@ -688,18 +688,62 @@ function takeReceipt(helper, gen) {
   });
 }
 
+// Whether the stored counter is one every page reads: absent, or 16 digits and at most GEN_MAX. A present value that is not (a hand-edited
+// or hostile one) is "unreadable": it reads as 0 on every page, and `publish` takes its number from the receipts instead.
+function counterUnreadable(local) {
+  try {
+    const raw = local.get(LOCK_GEN_KEY);
+    return raw !== null && !(typeof raw === 'string' && GEN_RE.test(raw) && Number(raw) <= GEN_MAX);
+  } catch {
+    return true;
+  }
+}
+
+// The number a hold takes when the counter can't be built on: one past the larger of this page's own receipt and the largest listed
+// `mp.tasks.gen:` receipt that is at most GEN_MAX (1 when there is none), so a hostile counter lasts at most one hold and goes back to a
+// number every page reads. When this page's own receipt is what puts that at GEN_MAX or more (a hand-edited counter two or three below it
+// made the page climb there), the other receipts alone give the number: the own receipt is released right after the counter is written.
+// A `query()` that fails or runs past FRESH_READ_MS counts as no listed receipt.
+async function restartNumber(helper) {
+  const own = ownReceipt?.gen ?? 0;
+  let others = 0;
+  try {
+    const snapshot = await raceQuery(helper.query(), FRESH_READ_MS);
+    for (const lock of snapshot?.held ?? []) {
+      const n = receiptGen(lock?.name);
+      if (n !== own) others = Math.max(others, n);
+    }
+  } catch {
+    // no listed receipt
+  }
+  return Math.max(own, others) + 1 < GEN_MAX ? Math.max(own, others) + 1 : others + 1;
+}
+
 // After a hold that changed localStorage: the receipt first (granted, so the lock manager lists it before mp.tasks is released), then
 // the counter, written last, then the page's previous receipt is released. Never throws.
+// No counter and no receipt is ever made at or above GEN_MAX (every page reads such a number as 0, which would let a page with a lagging view
+// pass the check without proof of this hold's writes). `next` is max(N, own receipt) + 1; when that, a retry's next + 1, or an unreadable
+// stored counter says it can't be used (`next >= GEN_MAX`), `next` restarts once from the listed receipts (`restartNumber`) and the retries
+// go on from there, so a hostile counter lasts one hold and goes back to a number every page reads. Only if even that is at or above GEN_MAX
+// (a listed receipt of GEN_MAX - 1 or more: no code of this module makes one) does the hold publish nothing.
 async function publish(helper, local, gen) {
   let next = Math.max(gen, ownReceipt?.gen ?? 0) + 1;
+  let restarted = false;
+  const restart = async () => {
+    if (restarted) return false;
+    restarted = true;
+    next = await restartNumber(helper);
+    return next < GEN_MAX;
+  };
+  if (counterUnreadable(local) && !(await restart())) return;
   let receipt = null;
   for (let tries = 0; tries < 3; tries++) {
-    if (!Number.isSafeInteger(next)) return; // fail closed: the old receipt stays and nothing is written, so other pages fail 'stale'
+    if (next >= GEN_MAX && !(await restart())) return;
     receipt = await takeReceipt(helper, next);
     if (receipt !== null) break;
     next++;
   }
-  if (!Number.isSafeInteger(next)) return;
+  if (receipt === null && next >= GEN_MAX && !(await restart())) return;
   try {
     local.set(LOCK_GEN_KEY, genText(next));
   } catch {

@@ -684,27 +684,141 @@ describe('onGranted (fix loop 1: G3-3)', () => {
   });
 });
 
-// This case ends the file: it leaves the page's own receipt at the top of the safe range (module memory), which the other cases' relative
-// numbers must not see.
-describe('publish never writes a number that is not a safe integer (fix loop 1: G3-1 and S3-2)', () => {
-  test('from MAX_SAFE_INTEGER - 4 the counter climbs by safe 16-digit numbers, then a hold keeps its old receipt and writes nothing', async () => {
+// Fix loop 2, FX3-14: no counter and no receipt is ever made at or above GEN_MAX (= MAX_SAFE_INTEGER - 4, the largest number a page reads;
+// anything above it reads as 0). A hold whose next number would be, or whose stored counter is unreadable, restarts from the listed
+// receipts: a hostile counter lasts at most one hold, and no page is left waiting on an idle tab's receipt (it is a number every page reads).
+// Mutations these cases fail on (shown once in a scratch copy): the loop-1 publish; the pre-loop bound `>` for `>=`; no restart inside the
+// retry loop; no unreadable-counter test; the own-receipt-free fallback of the restart.
+const GEN_MAX = Number.MAX_SAFE_INTEGER - 4;
+
+/** No receipt at or above GEN_MAX is listed, and the stored counter is not either. */
+async function assertNothingHigh(w) {
+  for (const n of await receipts()) assert.ok(n < GEN_MAX, `receipt ${n} is below GEN_MAX`);
+  const c = w.read(LOCK_GEN_KEY);
+  assert.ok(c === null || Number(c) < GEN_MAX, `counter ${c} is below GEN_MAX`);
+}
+
+describe('no counter and no receipt at or above GEN_MAX (fix loop 2, FX3-14)', () => {
+  for (const seed of [gen(GEN_MAX), gen(GEN_MAX - 1), '9007199254740991']) {
+    test(`a counter seeded ${seed}: the next hold publishes the small number, and a page with a lagging view waits for it`, async () => {
+      const w = world();
+      const base = await ownGen();
+      w.origin.write(LOCK_GEN_KEY, seed);
+      await finish(withTasksLock(() => { w.local.set('k', 'v'); }, { local: w.local }));
+      assert.equal(w.read(LOCK_GEN_KEY), gen(base + 1), 'the counter is back to a number every page reads');
+      assert.deepEqual(await receipts(), [base + 1], 'the page\'s receipt is that number');
+      await assertNothingHigh(w);
+
+      // the recheck's case: a second page whose view still shows no counter takes the lock next and must wait for the receipt
+      // (a second instance of the module: its own receipt memory, as another page has)
+      const pageB = await import(`../../src/core/adapters.js?page-b-${seed}`);
+      const view = lagging(w.tab.storage, { stale: {}, reads: 10 });
+      let ran = 0;
+      const run = track(pageB.withTasksLock(() => { ran++; }, { local: pageB.createLocalAdapter({ storage: view.storage }) }));
+      await settleNow();
+      await advance(50);
+      assert.equal(ran, 0, 'no proof of the first page\'s write: it waits');
+      assert.equal(run.state, 'pending');
+      await finish(run, 400);
+      assert.equal(ran, 1, 'and runs once its view has the counter');
+    });
+  }
+
+  test('a counter two below GEN_MAX climbs once; the page\'s own receipt is then too high to build on, and the next hold restarts from the others', async () => {
     const w = world();
-    w.origin.write(LOCK_GEN_KEY, '9007199254740987');
-    const counters = [];
-    let last = null;
-    for (let i = 0; i < 7; i++) {
-      await finish(withTasksLock(() => { w.local.set('k', String(i)); }, { local: w.local }));
-      const c = w.read(LOCK_GEN_KEY);
-      assert.match(c, /^[0-9]{16}$/);
-      assert.ok(Number.isSafeInteger(Number(c)), `hold ${i}: ${c} is a safe integer`);
-      counters.push(c);
-      const held = await receipts();
-      assert.ok(held.every((n) => Number.isSafeInteger(n)));
-      last = held;
+    w.origin.write(LOCK_GEN_KEY, gen(GEN_MAX - 2));
+    await finish(withTasksLock(() => { w.local.set('k', '1'); }, { local: w.local }));
+    assert.equal(w.read(LOCK_GEN_KEY), gen(GEN_MAX - 1), 'GEN_MAX - 1 is the largest number a hold makes');
+    assert.deepEqual(await receipts(), [GEN_MAX - 1]);
+    await finish(withTasksLock(() => { w.local.set('k', '2'); }, { local: w.local }));
+    assert.equal(w.read(LOCK_GEN_KEY), gen(1), 'the next number would be GEN_MAX: a restart that ignores the own receipt, there is no other');
+    assert.deepEqual(await receipts(), [1], 'the old receipt is released');
+    await finish(withTasksLock(() => { w.local.set('k', '3'); }, { local: w.local }));
+    assert.equal(w.read(LOCK_GEN_KEY), gen(2), 'and the page publishes from there');
+  });
+
+  test('an unreadable counter takes its number from the receipts listed at the publish (one taken during the hold), not from the check', async () => {
+    const w = world();
+    const base = await ownGen();
+    w.origin.write(LOCK_GEN_KEY, '9007199254740991');
+    let other = null;
+    await finish(withTasksLock(async () => {
+      other = await holdReceipt(base + 50);
+      w.local.set('k', 'v');
+    }, { local: w.local }));
+    try {
+      assert.equal(w.read(LOCK_GEN_KEY), gen(base + 51), 'past the largest listed receipt');
+      assert.deepEqual(await receipts(), [base + 50, base + 51]);
+    } finally {
+      other.release();
     }
-    assert.equal(counters[0], '9007199254740988');
-    assert.equal(counters[6], counters[5], 'the last holds wrote no counter: the next number would not be safe');
-    assert.equal(counters[6], '9007199254740991');
-    assert.deepEqual(last, [9007199254740991], 'the receipt of the last number written is kept');
+  });
+
+  // The retry path: the numbers the hold tries (GEN_MAX - 2, GEN_MAX - 1) are taken during the hold, so the third try would be GEN_MAX.
+  async function holdNearTop(w, locks) {
+    w.origin.write(LOCK_GEN_KEY, gen(GEN_MAX - 3));
+    const held = [];
+    await finish(withTasksLock(async () => {
+      held.push(await holdReceipt(GEN_MAX - 2), await holdReceipt(GEN_MAX - 1));
+      w.local.set('k', 'v');
+    }, { local: w.local, ...(locks === undefined ? {} : { locks }) }));
+    return held;
+  }
+
+  test('a retry that would pass GEN_MAX restarts: with the listing failing, from this page\'s own receipt', async () => {
+    const w = world();
+    const base = await ownGen();
+    let queries = 0;
+    const real = navigator.locks;
+    const locks = createLocks({
+      request: (...a) => real.request(...a),
+      query: () => (++queries === 1 ? real.query() : Promise.reject(new Error('no listing'))),
+    });
+    const held = await holdNearTop(w, locks);
+    try {
+      assert.equal(w.read(LOCK_GEN_KEY), gen(base + 1));
+      assert.equal(queries, 2, 'the check listed once and the restart once');
+      assert.ok((await receipts()).includes(base + 1));
+      await assertNothingHigh(w);
+    } finally {
+      for (const h of held) h.release();
+    }
+  });
+
+  test('three taken numbers that end at GEN_MAX (no receipt, no listing): the counter is written from the restart, never at GEN_MAX', async () => {
+    const w = world();
+    const base = await ownGen();
+    let queries = 0;
+    const real = navigator.locks;
+    const locks = createLocks({
+      request: (...a) => real.request(...a),
+      query: () => (++queries === 1 ? real.query() : Promise.reject(new Error('no listing'))),
+    });
+    w.origin.write(LOCK_GEN_KEY, gen(GEN_MAX - 4));
+    const held = [];
+    await finish(withTasksLock(async () => {
+      for (const n of [GEN_MAX - 3, GEN_MAX - 2, GEN_MAX - 1]) held.push(await holdReceipt(n));
+      w.local.set('k', 'v');
+    }, { local: w.local, locks }));
+    try {
+      assert.equal(w.read(LOCK_GEN_KEY), gen(base + 1), 'the three tries are taken and the fourth number is GEN_MAX: restarted');
+      await assertNothingHigh(w);
+    } finally {
+      for (const h of held) h.release();
+    }
+  });
+
+  test('a retry that would pass GEN_MAX with the listing working: the receipts held at GEN_MAX - 2 and GEN_MAX - 1 leave no number, so nothing is published', async () => {
+    const w = world();
+    const base = await ownGen();
+    const held = await holdNearTop(w);
+    try {
+      assert.equal(w.read(LOCK_GEN_KEY), gen(GEN_MAX - 3), 'the counter is as it was');
+      const listed = await receipts();
+      assert.deepEqual(listed, base === 0 ? [GEN_MAX - 2, GEN_MAX - 1] : [base, GEN_MAX - 2, GEN_MAX - 1], 'the page keeps its old receipt, and takes none');
+      await assertNothingHigh(w);
+    } finally {
+      for (const h of held) h.release();
+    }
   });
 });
