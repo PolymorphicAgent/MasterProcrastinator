@@ -16,9 +16,11 @@
 //   7  classic 1.1 open while the store saves twice: it shows both edits, asks nothing, shows no notice and writes nothing                      (@smoke)
 //
 // Projects: desktop, tablet and mobile run every test; firefox and webkit run the @smoke ones; the timing pass (`MP_E2E_PASS=timing`) runs test 4.
-// Playwright's WebKit delivers no `storage` event to another page of one context (v1.2.1's finding): test 6 calls `resync()` there and says so in an
-// `untestable` annotation, and test 7 is skipped there (classic's page would need the event). Classic 1.0 runs in Chromium only (test 5 is
-// desktop only, for the reason of tests/e2e/classic/compat-live1.spec.js).
+// v1.2.1 found that Playwright's WebKit delivered no `storage` event between two harness pages of one context. Here it did, in tests 6 and 7 (the
+// receiving page is the store's or classic's, the writer the other one; three runs each, v1.2.3 part 4), so both run in WebKit as they are. Test 6
+// still falls back to `resync()` with an `untestable` annotation when no event arrives in 3 s in WebKit (and fails in any other engine); test 7
+// has no fallback: classic's page must hear the store. Classic 1.0 runs in Chromium only (test 5 is desktop only, for the reason of
+// tests/e2e/classic/compat-live1.spec.js).
 
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -292,8 +294,7 @@ test('classic 1.1 saves an edit while the store page is open: the store adopts i
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-test('classic 1.1 open while the store saves twice: it shows both edits, asks nothing, shows no seal-broken notice and writes nothing', { tag: '@smoke' }, async ({ page, context }, testInfo) => {
-  test.skip(testInfo.project.name === 'webkit', 'WebKit delivers no `storage` event to another page of one context (v1.2.1\'s finding), so classic\'s page could not hear the store; the unit case with classic\'s own loadStore() covers the rule in Node');
+test('classic 1.1 open while the store saves twice: it shows both edits, asks nothing, shows no seal-broken notice and writes nothing', { tag: '@smoke' }, async ({ page, context }) => {
   const list = [task('t_sv1', 'Alpha'), task('t_sv2', 'Beta')];
   await seedSealed(page, list);
   await openHarness(page);
