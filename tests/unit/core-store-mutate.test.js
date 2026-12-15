@@ -587,6 +587,78 @@ describe('clear completed takes the confirmed set (item 12)', () => {
   });
 });
 
+describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
+  // Node's JSON.stringify throws a RangeError from about 6,000 levels; the item is stored (a hostile or other-engine write) and read back
+  // without recursion. Every operation ends a result, never a throw, and writes nothing.
+  const DEPTH = 10000;
+  const deep = '['.repeat(DEPTH) + ']'.repeat(DEPTH);
+
+  for (const withId of [false, true]) {
+    describe(withId ? 'with a string id' : 'with no id', () => {
+      async function deepTab() {
+        const raw = `[{${withId ? '"id":"t_deep",' : ''}"title":"d","completed":true,"deep":${deep}},{"id":"t_ok","title":"ok","completed":true}]`;
+        const w = storeWorld({ initial: sealedLocal(raw) });
+        const a = await openTab(w);
+        assert.equal(a.store.state().phase, 'ready');
+        return { w, a };
+      }
+      const targets = withId ? [['{ index }', { index: 0 }], ['the id', 't_deep']] : [['{ index }', { index: 0 }]];
+
+      for (const [label, target] of targets) {
+        const ops = {
+          updateItem: (a) => a.store.updateItem(target, { title: 'n' }),
+          deleteItems: (a) => a.store.deleteItems([target]),
+          moveItem: (a) => a.store.moveItem(target, { before: [] }),
+          clearCompleted: (a) => a.store.clearCompleted({ targets: [target] }),
+        };
+        for (const [name, run] of Object.entries(ops)) {
+          test(`${name} by ${label} is failed 'stringify', not a RangeError, and writes nothing; the lock is free`, async () => {
+            const { w, a } = await deepTab();
+            const before = w.origin.log.length;
+            const r = await finish(run(a));
+            assert.deepEqual([r.status, r.cause], ['failed', 'stringify'], 'a result, never a throw');
+            assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), [], 'nothing was written');
+            // the lock was released: a plain mutation that drops the poisoned item writes
+            const dropped = await finish(a.store.mutateTasks((l) => l.slice(1)));
+            assert.equal(dropped.status, 'written');
+            assert.deepEqual(ids(w.read('hw.tasks')), ['t_ok']);
+          });
+        }
+      }
+
+      test('the same operations on the other item (t_ok) give results too, with nothing thrown', async () => {
+        const { a } = await deepTab();
+        for (const run of [
+          () => a.store.updateItem('t_ok', { title: 'n' }),
+          () => a.store.deleteItems(['t_ok']),
+          () => a.store.moveItem('t_ok', { before: [] }),
+          () => a.store.clearCompleted({ targets: ['t_ok'] }),
+        ]) {
+          const r = await finish(run());
+          assert.ok(['failed', 'noop', 'written'].includes(r.status), `a result: ${r.status}`);
+        }
+      });
+    });
+  }
+
+  test('moveItem with a place reference that is itself too deep to print: failed stringify, nothing written', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    let nested = {};
+    for (let i = 0; i < DEPTH; i++) nested = { n: nested };
+    const before = w.origin.log.length;
+    const r = await finish(a.store.moveItem('t_b', { before: [nested] }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'stringify']);
+    assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), []);
+  });
+
+  test('a TypeError of patchItem still rejects (a caller\'s mistake), also on an item that can be printed', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await assert.rejects(a.store.updateItem('t_a', { title: 5 }), TypeError);
+  });
+});
+
 describe('every fixture (item 12, §4.2)', () => {
   const dir = classicPath('tests', 'fixtures');
   const skipped = [];

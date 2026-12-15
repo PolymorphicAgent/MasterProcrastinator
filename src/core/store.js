@@ -1593,6 +1593,29 @@ export function createStore(options) {
   };
   const stringId = (item) => (typeof item.id === 'string' ? item.id : null);
 
+  // A stored item can be too deeply nested to print (a hostile or other-engine write): `JSON.stringify` throws a `RangeError`. A storage problem
+  // is a result, never a throw (item 1), so the operations print through `printable` and find through `findAt`, and an `unprintable()` answer
+  // ends the operation failed `'stringify'` with nothing written, as the write's own print does (`applyAndWrite`). `schema.js`'s port of
+  // `findItemIndex` stays word for word; its stringify is what `findAt` guards.
+  const printable = (value) => {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return null;
+    }
+  };
+  const findAt = (list, target) => {
+    try {
+      return findItemIndex(list, target);
+    } catch {
+      return null;
+    }
+  };
+  const unprintable = () => {
+    writeFailed('stringify', KEYS.tasks);
+    return early('failed', { cause: 'stringify' });
+  };
+
   function checkPlaceOption(fnName, place) {
     if (!isObj(place)) throw fail(fnName, 'the place must be an object');
     for (const side of ['before', 'after']) {
@@ -1666,7 +1689,8 @@ export function createStore(options) {
       if (Object.hasOwn(restore, name)) throw fail('updateItem', `restore must not name ${name}`);
     }
     return saveTasks((list, ctx, extras) => {
-      const at = t === GONE ? -1 : findItemIndex(list, t);
+      const at = t === GONE ? -1 : findAt(list, t);
+      if (at === null) return unprintable();
       if (at < 0) return early('missing');
       const item = list[at];
       const id = stringId(item);
@@ -1677,8 +1701,11 @@ export function createStore(options) {
       } catch (err) {
         throw renamed('updateItem', err);
       }
+      const printedNext = printable(next);
+      const printedItem = printable(item);
+      if (printedNext === null || printedItem === null) return unprintable();
       if (id !== null) extras.id = id;
-      if (JSON.stringify(next) === JSON.stringify(item)) return null;
+      if (printedNext === printedItem) return null;
       const now = Date.now();
       const stamp = { updatedAt: now };
       const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
@@ -1689,8 +1716,11 @@ export function createStore(options) {
       const absent = [];
       for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
         const had = Object.hasOwn(item, name);
-        if (had && Object.hasOwn(out, name) && JSON.stringify(item[name]) === JSON.stringify(out[name])) continue;
-        if (had) values[name] = parseJSON(JSON.stringify(item[name]));
+        const was = had ? printable(item[name]) : null;
+        const printedOut = had && Object.hasOwn(out, name) ? printable(out[name]) : null;
+        if (had && (was === null || (Object.hasOwn(out, name) && printedOut === null))) return unprintable();
+        if (had && Object.hasOwn(out, name) && was === printedOut) continue;
+        if (had) values[name] = parseJSON(was);
         else absent.push(name);
       }
       extras.id = out.id;
@@ -1711,7 +1741,8 @@ export function createStore(options) {
       const skipped = [];
       const missing = [];
       for (const t of resolved) {
-        const at = t === GONE ? -1 : findItemIndex(list, t);
+        const at = t === GONE ? -1 : findAt(list, t);
+        if (at === null) return unprintable();
         if (at < 0) {
           missing.push(t === GONE ? null : labelOf(t));
           continue;
@@ -1722,7 +1753,9 @@ export function createStore(options) {
           continue;
         }
         const place = placeOf(list, at);
-        removed.push({ id: stringId(item), json: JSON.stringify(item), before: place.before, after: place.after });
+        const json = printable(item);
+        if (json === null) return unprintable();
+        removed.push({ id: stringId(item), json, before: place.before, after: place.after });
         list.splice(at, 1);
       }
       Object.assign(extras, { removed, skipped, missing });
@@ -1767,14 +1800,21 @@ export function createStore(options) {
     const t = resolveTarget('moveItem', target);
     checkPlaceOption('moveItem', place);
     return saveTasks((list, ctx, extras) => {
-      const at = t === GONE ? -1 : findItemIndex(list, t);
+      const at = t === GONE ? -1 : findAt(list, t);
+      if (at === null) return unprintable();
       if (at < 0) return early('missing');
       const item = list[at];
       const id = stringId(item);
       if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
+      const from = placeOf(list, at);
+      let to;
+      try {
+        to = moveInList(list, item, place); // its own finds print the item (and every entry, for an item with no id)
+      } catch {
+        return unprintable();
+      }
       extras.id = id;
-      extras.from = placeOf(list, at);
-      const to = moveInList(list, item, place);
+      extras.from = from;
       return to === at ? null : list;
     });
   }
@@ -1788,7 +1828,14 @@ export function createStore(options) {
       const t = resolveTarget('clearCompleted', target);
       if (t === GONE) unresolved++;
       else if (typeof t === 'string') ids.add(t);
-      else texts.add(JSON.stringify(t));
+      else {
+        const text = printable(t);
+        if (text === null) {
+          writeFailed('stringify', KEYS.tasks);
+          return { status: 'failed', cause: 'stringify', ctx: {} };
+        }
+        texts.add(text);
+      }
     }
     return saveTasks((list, ctx, extras) => {
       const removed = [];
@@ -1804,7 +1851,8 @@ export function createStore(options) {
             hit = ids.has(e.id);
             if (hit) foundIds.add(e.id);
           } else if (texts.size > 0) {
-            text = JSON.stringify(e);
+            text = printable(e);
+            if (text === null) return unprintable();
             hit = texts.has(text);
             if (hit) foundTexts.add(text);
           }
@@ -1816,7 +1864,9 @@ export function createStore(options) {
           continue;
         }
         const place = placeOf(list, i);
-        removed.push({ id: stringId(e), json: JSON.stringify(e), before: place.before, after: place.after });
+        const json = printable(e);
+        if (json === null) return unprintable();
+        removed.push({ id: stringId(e), json, before: place.before, after: place.after });
         list.splice(i, 1);
       }
       const missing = [...ids].filter((id) => !foundIds.has(id));
