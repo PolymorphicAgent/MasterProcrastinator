@@ -8,7 +8,8 @@
 // is in the future; process a `b_` id; skip the marker check before each entry; an `await` between the reads and the delete's start (the
 // one-step test: the mark comes first); write the queue after every entry; drop the ill-formed entries after a stop in step 3; a `get` of
 // `hw.tasks` or `mp.tiles` that throws taken as an absent key (the throwing-read test: the due file is deleted); (fix loop 1, FX2-4) remove the loop's
-// `if (!isHeld(held)) { stopped = 'lock'; break; }`, remove the `isHeld` check after `readBackupHolders`.
+// `if (!isHeld(held)) { stopped = 'lock'; break; }`, remove the `isHeld` check after `readBackupHolders`;
+// (FX2-5) remove `if (queue.state !== 'ok') return stop('queue');` from `readStep` (the run then rejects with a TypeError).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -608,6 +609,30 @@ describe('failures, ends and the one-step rule', () => {
     assert.deepEqual(result, { deleted: [], done: 0, dropped: 0, stopped: 'lock', queueWrite: 'noop' });
     assert.equal(w.stored().has('f_a'), true);
   });
+
+  // FX2-5: the queue is read again for each entry; a second read that gives an unreadable string stops the run.
+  for (const second of ['nope', '']) {
+    test(`the second read of mp.pendingDeletes gives ${JSON.stringify(second)}: stopped queue, nothing deleted, no end write`, async () => {
+      const queue = queueText(entry('f_a'));
+      const w = world({ initial: { 'mp.pendingDeletes': queue, ...sealedTasks([]) }, files: ['f_a'] });
+      let reads = 0;
+      const a = await w.tab('A', {
+        wrap: (storage) => new Proxy(storage, {
+          get(target, prop) {
+            if (prop === 'getItem') return (k) => (k === 'mp.pendingDeletes' && ++reads === 2 ? second : target.getItem(k)); // 1: the plan, 2: the entry's step
+            const v = target[prop];
+            return typeof v === 'function' ? v.bind(target) : v;
+          },
+        }),
+      });
+      const result = await processNow(a);
+      assert.deepEqual(result, { deleted: [], done: 0, dropped: 0, stopped: 'queue', queueWrite: 'noop' });
+      assert.equal(w.fileWrites().length, 0, 'no readwrite transaction on files');
+      assert.equal(w.writesOf('mp.pendingDeletes').length, 0, 'no end write');
+      assert.equal(w.read('mp.pendingDeletes'), queue);
+      assert.ok(w.stored().has('f_a'));
+    });
+  }
 
   describe('a read that throws stops the run', () => {
     const KEYS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.protectedFiles', 'mp.tiles', 'mp.settings', 'mp.pendingDeletes'];
