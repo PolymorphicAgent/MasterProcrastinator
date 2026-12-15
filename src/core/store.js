@@ -30,8 +30,9 @@ import { OPEN_TIMEOUT_MS, ReadOnlyError, StaleReadError, isHeld, sealOf, withTas
 import { copyBackup, createBackup, listBackups } from './backups.js';
 import { createBus } from './bus.js';
 import { openFileStore } from './db.js';
-import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, runFileMaintenance, taskFileIds } from './refs.js';
-import { KEYS, holdsInlineData, isObj, listView, parseJSON, readVerdict } from './schema.js';
+import { newTaskId } from './ids.js';
+import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
+import { KEYS, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { isVersion } from './semver.js';
 
 export const BUSY_AFTER_MS = 1000;
@@ -1069,35 +1070,49 @@ export function createStore(options) {
   }
 
   /**
+   * Sub-step 5.1 of item 6 (v1.2.4's `backups` hook): `{ ok: true }` (each of its `failures` is now a `backup-failed` notice), `{ ok: false,
+   * notice }` (a rejection counts as `{ ok: false }`) or `{ closed: true }`. No hook: `{ ok: true }`.
+   */
+  async function runBackupsHook(held) {
+    if (typeof hooks.backups !== 'function') return { ok: true };
+    let res;
+    try {
+      res = await hooks.backups(held, env());
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      res = { ok: false };
+    }
+    if (isDead(held)) return { closed: true };
+    if (res === null || typeof res !== 'object' || res.ok !== true) {
+      return { ok: false, notice: res !== null && typeof res === 'object' ? res.notice : undefined };
+    }
+    if (Array.isArray(res.failures)) {
+      for (const f of res.failures) {
+        if (isObj(f) && isNonEmpty(f.kind)) setNotice(`backup-failed:${f.kind}`, 'backup-failed', { kind: f.kind, cause: f.cause });
+      }
+    }
+    return { ok: true };
+  }
+
+  /**
    * Steps 5.1 to 5.7 of item 6, in the load's lock; also run again when a store that loaded 'unreadable' gets a readable list. Every
    * condition is checked again, so a second run is safe. Resolves `'ready'`, `'read-only'` or `'closed'`.
    */
-  async function runLoadSequence(held) {
+  async function runLoadSequence(held, { skipBackups = false } = {}) {
     const ctx = { fromLoad: true, baseline: null, loadMarker: null, copyDone: null };
     const unreadableNow = () => {
       loadStepsPending = true;
       enterReadOnly('unreadable');
       return 'read-only';
     };
-    // 5.1 the backups hook (v1.2.4's pre2, prerelease, daily)
-    if (typeof hooks.backups === 'function') {
-      let res;
-      try {
-        res = await hooks.backups(held, env());
-      } catch (err) {
-        if (err instanceof ReadOnlyError) throw err;
-        res = { ok: false };
-      }
-      if (isDead(held)) return 'closed';
-      if (res === null || typeof res !== 'object' || res.ok !== true) {
+    // 5.1 the backups hook (v1.2.4's pre2, prerelease, daily); a run that already ran it skips it
+    if (!skipBackups) {
+      const hook = await runBackupsHook(held);
+      if (hook.closed) return 'closed';
+      if (hook.ok !== true) {
         loadStepsPending = false;
-        enterReadOnly('first-load', res !== null && typeof res === 'object' ? res.notice : undefined);
+        enterReadOnly('first-load', hook.notice);
         return 'read-only';
-      }
-      if (Array.isArray(res.failures)) {
-        for (const f of res.failures) {
-          if (isObj(f) && isNonEmpty(f.kind)) setNotice(`backup-failed:${f.kind}`, 'backup-failed', { kind: f.kind, cause: f.cause });
-        }
       }
     }
     // 5.2 the re-read
@@ -1346,55 +1361,141 @@ export function createStore(options) {
   }
 
   const refusedFor = (reason, extra = {}) => ({ status: 'refused', reason, ...extra, ctx: {} });
+  const deadCause = () => (closed ? 'closed' : 'lock');
+
+  /** The session's deleted-inline set (item 13): the JSON of an inline item a confirmed delete removed, until a reinsert writes it back. */
+  const deletedInline = new Set();
+
+  /** What an internal `apply` returns to end a mutation with a status of its own (`missing`, a refusal): nothing is written. */
+  const EARLY = Symbol('early');
+  const early = (status, fields = {}) => ({ [EARLY]: true, status, ...fields });
+
+  /** Whether a fresh read is consistent with the memory (item 12 step 1): the read loop's test, and `replaceTasks`'s. */
+  function consistentRead(R) {
+    if (R.unreadable || memory === null) return false;
+    return (R.ss === 'ok' && !isSuspect(R, memory.raw, lastMarker))
+      || (R.ss === 'none' && !hasObjectItem(memory.list))
+      || (R.ss === 'missing' && R.raw === memory.raw);
+  }
 
   /**
-   * Item 12 in the lock: the read loop, then `apply` on the fresh list, the string, the freed files and the write. (Part 3b adds the inline
-   * guard between `apply` and the string.)
+   * Item 12 step 1, in the lock: read `hw.tasks`, the seal and the marker in one synchronous step; a read that is not consistent is decided
+   * (item 10) and read again. `{ R }` or `{ result }`. With `allowUnreadable` (a `run`), an unreadable read passes once it has had its decision
+   * (or at once when the store is already read-only 'unreadable').
    */
-  async function patchTasksInLock(held, apply) {
+  async function readLoop(held, { allowUnreadable = false } = {}) {
     const ctx = {};
     for (let rounds = 0; ; rounds++) {
-      if (isDead(held)) return { status: 'failed', cause: 'closed', ctx };
+      if (isDead(held)) return { result: { status: 'failed', cause: deadCause(), ctx } };
       const R = readNow();
-      if (R === null) return { status: 'failed', cause: 'unavailable', ctx };
-      if (memory === null) return refusedFor('not-loaded');
-      const consistent = !R.unreadable && (
-        (R.ss === 'ok' && !isSuspect(R, memory.raw, lastMarker))
-        || (R.ss === 'none' && !hasObjectItem(memory.list))
-        || (R.ss === 'missing' && R.raw === memory.raw)
-      );
-      if (consistent) return applyAndWrite(held, R, apply, ctx);
-      if (rounds >= 3) return { status: 'failed', cause: 'unstable', ctx };
+      if (R === null) return { result: { status: 'failed', cause: 'unavailable', ctx } };
+      if (memory === null) {
+        if (allowUnreadable && R.unreadable) return { R };
+        return { result: refusedFor('not-loaded') };
+      }
+      if (consistentRead(R)) return { R };
+      if (allowUnreadable && R.unreadable && (rounds > 0 || readOnly === 'unreadable')) return { R };
+      if (rounds >= 3) return { result: { status: 'failed', cause: 'unstable', ctx } };
       const out = await decisionRun(held, { fromLoad: false, wait: true });
-      if (out.ended === 'closed') return { status: 'failed', cause: 'closed', ctx };
-      if (out.ended === 'unstable') return { status: 'failed', cause: 'unstable', ctx };
-      if (out.ended === 'failed') return { status: 'failed', cause: out.cause, ctx };
-      if (out.ended === 'pending') return refusedFor('foreign-pending');
-      if (out.ended === 'read-only' || phase === 'read-only') return refusedFor('read-only', { why: readOnly });
+      if (out.ended === 'closed') return { result: { status: 'failed', cause: 'closed', ctx } };
+      if (out.ended === 'unstable') return { result: { status: 'failed', cause: 'unstable', ctx } };
+      if (out.ended === 'failed') return { result: { status: 'failed', cause: out.cause, ctx } };
+      if (out.ended === 'pending') return { result: refusedFor('foreign-pending') };
+      if ((out.ended === 'read-only' || phase === 'read-only') && !(allowUnreadable && readOnly === 'unreadable')) {
+        return { result: refusedFor('read-only', { why: readOnly }) };
+      }
     }
   }
 
-  /** The synchronous part of item 12: `apply`, the string, the freed files, the write, the memory. */
-  function applyAndWrite(held, R, apply, ctx) {
+  /** The read loop and then item 12's synchronous part: `apply`, the guard, the string, the freed files, the write. */
+  async function patchTasksInLock(held, apply, { confirmedInline = [] } = {}) {
+    const loop = await readLoop(held);
+    if (loop.result !== undefined) return loop.result;
+    return applyAndWrite(held, loop.R, apply, {}, confirmedInline);
+  }
+
+  /**
+   * Item 13 on the result of an `apply`: every inline item of the fresh list (`before`: object to its JSON, or `null` when it can't be
+   * printed) must come out untouched or be removed with its id in `confirmedInline`; a new object holding inline data must be the reinsert of
+   * a confirmed delete of this session (`deletedInline`). `{ ids, removed, readded }`, `ids` non-empty on a violation.
+   */
+  function inlineGuard(before, out, confirmedInline) {
+    const counts = new Map();
+    for (const e of out) if (isObj(e)) counts.set(e, (counts.get(e) ?? 0) + 1);
+    const ids = [];
+    let violated = false;
+    const note = (it) => {
+      violated = true;
+      if (typeof it.id === 'string' && !ids.includes(it.id)) ids.push(it.id);
+    };
+    const removed = [];
+    const readded = [];
+    for (const [obj, json] of before) {
+      const n = counts.get(obj) ?? 0;
+      if (n === 1) {
+        if (json === null || JSON.stringify(obj) !== json) note(obj);
+      } else if (n === 0) {
+        if (typeof obj.id === 'string' && confirmedInline.includes(obj.id)) {
+          if (json !== null) removed.push(json);
+        } else {
+          note(obj);
+        }
+      } else {
+        note(obj);
+      }
+    }
+    for (const obj of counts.keys()) {
+      if (before.has(obj) || !holdsInlineData(obj)) continue;
+      const json = JSON.stringify(obj);
+      if (deletedInline.has(json)) readded.push(json);
+      else note(obj);
+    }
+    return { violated, ids, removed, readded };
+  }
+
+  /**
+   * The synchronous part of item 12: `apply` (an operation's gets a third argument, `extras`, whose keys join a `written` or `noop` result), the
+   * inline guard, the string, the freed files, the write, the memory.
+   */
+  function applyAndWrite(held, R, apply, ctx, confirmedInline = []) {
     const list = R.list;
     const candidates = taskFileIds(list);
-    const out = apply(list, ctx);
-    if (out === null || out === undefined) return { status: 'noop', ctx };
+    const extras = {};
+    const inlineBefore = new Map();
+    for (const it of list) {
+      if (!isObj(it) || !holdsInlineData(it)) continue;
+      try {
+        inlineBefore.set(it, JSON.stringify(it));
+      } catch {
+        inlineBefore.set(it, null);
+      }
+    }
+    const out = apply(list, ctx, extras);
+    if (out === null || out === undefined) return { status: 'noop', ctx, ...extras };
+    if (typeof out === 'object' && out[EARLY] === true) {
+      const { status, [EARLY]: marker, ...rest } = out;
+      return { status, ...rest, ...extras, ctx };
+    }
     if (!Array.isArray(out)) throw fail('mutateTasks', 'apply must return an array or null');
     let raw;
+    let guard;
     try {
-      raw = JSON.stringify(out);
+      guard = inlineGuard(inlineBefore, out, confirmedInline);
+      if (!guard.violated) raw = JSON.stringify(out);
     } catch (error) {
       writeFailed('stringify', KEYS.tasks);
       return { status: 'failed', cause: 'stringify', error, ctx };
     }
-    if (raw === R.raw || (out.length === 0 && R.ss === 'none')) return { status: 'noop', ctx };
+    if (guard.violated) return { status: 'refused', reason: 'inline', ids: guard.ids, ctx };
+    if (raw === R.raw || (out.length === 0 && R.ss === 'none')) return { status: 'noop', ctx, ...extras };
     const freed = freedFiles(candidates, out);
     const written = writeTasks(raw);
     if (!written.ok) {
       writeFailed(written.cause, KEYS.tasks);
       return { status: 'failed', cause: written.cause, error: written.error, ctx };
     }
+    for (const json of guard.removed) deletedInline.add(json);
+    for (const json of guard.readded) deletedInline.delete(json);
     let stored = out;
     try {
       stored = parseJSON(raw);
@@ -1405,7 +1506,7 @@ export function createStore(options) {
       setMemory(raw, stored, R.marker);
       emitChange('tasks');
     });
-    const result = { status: 'written', ctx };
+    const result = { status: 'written', ctx, ...extras };
     if (freed.length > 0) result.queue = queueFileDeletes(held, env(), freed);
     scheduleShadow();
     return result;
@@ -1420,7 +1521,539 @@ export function createStore(options) {
     if (!Array.isArray(confirmedInline) || !confirmedInline.every((id) => typeof id === 'string')) {
       return Promise.reject(fail('mutateTasks', 'options.confirmedInline must be an array of ids'));
     }
-    return pipeline('save', { tasksWrite: true, needsFiles }, (held) => patchTasksInLock(held, apply));
+    return pipeline('save', { tasksWrite: true, needsFiles }, (held) => patchTasksInLock(held, (list, ctx) => apply(list, ctx), { confirmedInline }));
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // The operations (item 12)
+  // ---------------------------------------------------------------------------------------------------------------------------------
+
+  /** A `{ index }` target whose shown item is not an object. */
+  const GONE = Symbol('gone');
+  const RESERVED_NEW = ['id', 'createdAt', 'updatedAt', 'completedAt'];
+
+  /** A caller's TypeError from `patchItem` or `insertAt`, renamed for the store's function (its message holds no stored value). */
+  const renamed = (fnName, err) => (err instanceof TypeError ? fail(fnName, err.message.replace(/^[A-Za-z]+: /, '')) : err);
+
+  /**
+   * A target (Words): an id (a non-empty string) or `{ index }`, the position in the shown list, taken now: the item there, which the lock then
+   * finds by its id (or by its JSON when it has none). `GONE` when there is no object at that index.
+   */
+  function resolveTarget(fnName, target) {
+    if (typeof target === 'string') {
+      if (target === '') throw fail(fnName, 'a target id must not be empty');
+      return target;
+    }
+    if (isObj(target) && Object.keys(target).length === 1 && Object.hasOwn(target, 'index')) {
+      if (!Number.isSafeInteger(target.index) || target.index < 0) throw fail(fnName, 'a target index must be a non-negative integer');
+      const src = shownSource();
+      const it = src === null ? undefined : src.list[target.index];
+      if (!isObj(it)) return GONE;
+      return typeof it.id === 'string' ? it.id : it;
+    }
+    throw fail(fnName, 'a target must be an id or { index }');
+  }
+
+  const labelOf = (t, item = null) => {
+    if (item !== null && typeof item.id === 'string') return item.id;
+    if (typeof t === 'string') return t;
+    return isObj(t) && typeof t.id === 'string' ? t.id : null;
+  };
+  const stringId = (item) => (typeof item.id === 'string' ? item.id : null);
+
+  function checkPlaceOption(fnName, place) {
+    if (!isObj(place)) throw fail(fnName, 'the place must be an object');
+    for (const side of ['before', 'after']) {
+      if (place[side] !== undefined && !Array.isArray(place[side])) throw fail(fnName, `place.${side} must be an array`);
+    }
+  }
+
+  function checkConfirmed(fnName, confirmedInline) {
+    if (!Array.isArray(confirmedInline) || !confirmedInline.every((id) => typeof id === 'string')) {
+      throw fail(fnName, 'options.confirmedInline must be an array of ids');
+    }
+  }
+
+  const checkOptionsObject = (fnName, opts) => {
+    if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw fail(fnName, 'options must be an object');
+  };
+
+  const saveTasks = (apply, confirmedInline = []) => pipeline('save', { tasksWrite: true }, (held) => patchTasksInLock(held, apply, { confirmedInline }));
+
+  /**
+   * `patchItem` knows an item's own attachment entries by identity, and a caller of the store holds copies (a view, a parse), so the entries of
+   * `patch.attachments` that are references the fresh item already holds (the same id) are replaced by the item's own objects; a new reference
+   * stays as it is. The patch is not changed.
+   */
+  function ownEntries(item, patch) {
+    if (!Object.hasOwn(patch, 'attachments') || !Array.isArray(patch.attachments) || !Array.isArray(item.attachments)) return patch;
+    const used = new Set();
+    const entries = patch.attachments.map((e) => {
+      if (!isObj(e) || typeof e.id !== 'string' || Object.hasOwn(e, 'dataURL')) return e;
+      const at = item.attachments.findIndex((r, i) => !used.has(i) && isObj(r) && r.id === e.id);
+      if (at < 0) return e;
+      used.add(at);
+      return item.attachments[at];
+    });
+    return { ...patch, attachments: entries };
+  }
+
+  async function addItem(fields = {}, place = {}) {
+    if (!isObj(fields)) throw fail('addItem', 'fields must be an object');
+    for (const name of RESERVED_NEW) {
+      if (Object.hasOwn(fields, name)) throw fail('addItem', `fields must not name ${name}`);
+    }
+    checkPlaceOption('addItem', place);
+    let base;
+    try {
+      base = patchItem({}, { id: newTaskId(), title: '', due: '', description: '', iconId: null, attachments: [], completed: false, ...fields });
+    } catch (err) {
+      throw renamed('addItem', err);
+    }
+    return saveTasks((list, ctx, extras) => {
+      const now = Date.now();
+      const item = patchItem(base, { createdAt: now, updatedAt: now, completedAt: base.completed === true ? now : null });
+      insertAt(list, item, place);
+      extras.id = item.id;
+      return list;
+    });
+  }
+
+  async function updateItem(target, patch, opts = {}) {
+    const t = resolveTarget('updateItem', target);
+    if (!isObj(patch)) throw fail('updateItem', 'patch must be an object');
+    checkOptionsObject('updateItem', opts);
+    const { remove = [], removeAttachmentIds = [], restore = {} } = opts;
+    if (!Array.isArray(remove) || !Array.isArray(removeAttachmentIds) || !isObj(restore)) {
+      throw fail('updateItem', 'remove and removeAttachmentIds must be arrays and restore an object');
+    }
+    for (const name of RESERVED_NEW) {
+      if (Object.hasOwn(patch, name)) throw fail('updateItem', `patch must not name ${name}`);
+    }
+    for (const name of ['id', 'createdAt', 'updatedAt']) {
+      if (Object.hasOwn(restore, name)) throw fail('updateItem', `restore must not name ${name}`);
+    }
+    return saveTasks((list, ctx, extras) => {
+      const at = t === GONE ? -1 : findItemIndex(list, t);
+      if (at < 0) return early('missing');
+      const item = list[at];
+      const id = stringId(item);
+      if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
+      let next;
+      try {
+        next = patchItem(item, ownEntries(item, patch), { remove, removeAttachmentIds, restore });
+      } catch (err) {
+        throw renamed('updateItem', err);
+      }
+      if (id !== null) extras.id = id;
+      if (JSON.stringify(next) === JSON.stringify(item)) return null;
+      const now = Date.now();
+      const stamp = { updatedAt: now };
+      const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
+      if (!namesCompletedAt && (item.completed === true) !== (next.completed === true)) stamp.completedAt = next.completed === true ? now : null;
+      if (id === null) stamp.id = newTaskId();
+      const out = patchItem(next, stamp);
+      const values = {};
+      const absent = [];
+      for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
+        const had = Object.hasOwn(item, name);
+        if (had && Object.hasOwn(out, name) && JSON.stringify(item[name]) === JSON.stringify(out[name])) continue;
+        if (had) values[name] = parseJSON(JSON.stringify(item[name]));
+        else absent.push(name);
+      }
+      extras.id = out.id;
+      extras.before = { values, absent };
+      list[at] = out;
+      return list;
+    });
+  }
+
+  async function deleteItems(targets, opts = {}) {
+    if (!Array.isArray(targets)) throw fail('deleteItems', 'targets must be an array');
+    checkOptionsObject('deleteItems', opts);
+    const { confirmedInline = [] } = opts;
+    checkConfirmed('deleteItems', confirmedInline);
+    const resolved = targets.map((t) => resolveTarget('deleteItems', t));
+    return saveTasks((list, ctx, extras) => {
+      const removed = [];
+      const skipped = [];
+      const missing = [];
+      for (const t of resolved) {
+        const at = t === GONE ? -1 : findItemIndex(list, t);
+        if (at < 0) {
+          missing.push(t === GONE ? null : labelOf(t));
+          continue;
+        }
+        const item = list[at];
+        if (holdsInlineData(item) && !(typeof item.id === 'string' && confirmedInline.includes(item.id))) {
+          skipped.push(stringId(item));
+          continue;
+        }
+        const place = placeOf(list, at);
+        removed.push({ id: stringId(item), json: JSON.stringify(item), before: place.before, after: place.after });
+        list.splice(at, 1);
+      }
+      Object.assign(extras, { removed, skipped, missing });
+      return removed.length > 0 ? list : null;
+    }, confirmedInline);
+  }
+
+  async function reinsertItems(removed) {
+    if (!Array.isArray(removed)) throw fail('reinsertItems', 'removed must be an array');
+    const entries = removed.map((r) => {
+      if (!isObj(r) || typeof r.json !== 'string') throw fail('reinsertItems', 'an entry must hold the json of an item');
+      for (const side of ['before', 'after']) {
+        if (r[side] !== undefined && !Array.isArray(r[side])) throw fail('reinsertItems', `an entry's ${side} must be an array`);
+      }
+      let item;
+      try {
+        item = parseJSON(r.json);
+      } catch {
+        throw fail('reinsertItems', "an entry's json is not valid JSON");
+      }
+      if (!isObj(item)) throw fail('reinsertItems', "an entry's json must be an object");
+      return { item, place: { before: r.before ?? [], after: r.after ?? [] } };
+    });
+    return saveTasks((list, ctx, extras) => {
+      const skipped = [];
+      const reinserted = [];
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const { item, place } = entries[i];
+        if (findItemIndex(list, item) >= 0) {
+          skipped.push(stringId(item));
+          continue;
+        }
+        insertAt(list, item, place);
+        reinserted.push(stringId(item));
+      }
+      Object.assign(extras, { skipped, reinserted });
+      return reinserted.length > 0 ? list : null;
+    });
+  }
+
+  async function moveItem(target, place = {}) {
+    const t = resolveTarget('moveItem', target);
+    checkPlaceOption('moveItem', place);
+    return saveTasks((list, ctx, extras) => {
+      const at = t === GONE ? -1 : findItemIndex(list, t);
+      if (at < 0) return early('missing');
+      const item = list[at];
+      const id = stringId(item);
+      if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
+      extras.id = id;
+      extras.from = placeOf(list, at);
+      const to = moveInList(list, item, place);
+      return to === at ? null : list;
+    });
+  }
+
+  async function clearCompleted(opts) {
+    if (!isObj(opts) || !Array.isArray(opts.targets)) throw fail('clearCompleted', 'options.targets must be an array');
+    const ids = new Set();
+    const texts = new Set();
+    let unresolved = 0;
+    for (const target of opts.targets) {
+      const t = resolveTarget('clearCompleted', target);
+      if (t === GONE) unresolved++;
+      else if (typeof t === 'string') ids.add(t);
+      else texts.add(JSON.stringify(t));
+    }
+    return saveTasks((list, ctx, extras) => {
+      const removed = [];
+      const skipped = [];
+      const foundIds = new Set();
+      const foundTexts = new Set();
+      for (let i = 0; i < list.length;) {
+        const e = list[i];
+        let text = null;
+        let hit = false;
+        if (isObj(e)) {
+          if (typeof e.id === 'string') {
+            hit = ids.has(e.id);
+            if (hit) foundIds.add(e.id);
+          } else if (texts.size > 0) {
+            text = JSON.stringify(e);
+            hit = texts.has(text);
+            if (hit) foundTexts.add(text);
+          }
+        }
+        const view = hit ? itemView(e) : null;
+        if (view !== null && view.clearHeld) skipped.push(stringId(e));
+        if (view === null || !view.clearable) {
+          i++;
+          continue;
+        }
+        const place = placeOf(list, i);
+        removed.push({ id: stringId(e), json: JSON.stringify(e), before: place.before, after: place.after });
+        list.splice(i, 1);
+      }
+      const missing = [...ids].filter((id) => !foundIds.has(id));
+      for (let n = 0; n < texts.size - foundTexts.size + unresolved; n++) missing.push(null);
+      Object.assign(extras, { removed, skipped, missing });
+      return removed.length > 0 ? list : null;
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // Groups (item 15)
+  // ---------------------------------------------------------------------------------------------------------------------------------
+
+  /** The state of a group key as the lock just read it; `'change'` and `'state'` when it moved. */
+  function noteGroup(key, raw, verdictState) {
+    const g = groupInfo[key];
+    if (g.raw === raw && g.state === verdictState) return;
+    groupInfo[key] = { raw, state: verdictState };
+    mark();
+    emitChange(key);
+  }
+
+  const holdersOf = (key) => (key === KEYS.tiles ? tilesHolders : key === KEYS.settings ? settingsHolders : null);
+  const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+
+  /** The recompute of `mp.protectedFiles` after a file holder changed (in-lock; its failure is a result field, never the action's). */
+  async function recomputeAfter(held) {
+    try {
+      return await recomputeProtected(held, env());
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      return { status: 'failed', cause: causeOf(err) };
+    }
+  }
+
+  /** Item 15 in the lock (`mutateKey` and `tx.patchKey`). */
+  async function keyInLock(held, key, apply) {
+    const ctx = {};
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx };
+    let raw;
+    try {
+      raw = local.get(key);
+    } catch (error) {
+      return { status: 'failed', cause: 'unavailable', error, ctx };
+    }
+    const verdict = readVerdict(key, raw);
+    noteGroup(key, raw, verdict.state);
+    if (verdict.state === 'unreadable') return refusedFor('malformed', { key });
+    const out = apply(verdict.value, ctx);
+    if (out === null || out === undefined) return { status: 'noop', ctx };
+    const isThemes = key === KEYS.themes;
+    if (isThemes ? !Array.isArray(out) : !isObj(out)) throw fail('mutateKey', `apply must return ${isThemes ? 'an array' : 'an object'} or null`);
+    let next;
+    try {
+      next = JSON.stringify(out);
+    } catch (error) {
+      writeFailed('stringify', key);
+      return { status: 'failed', cause: 'stringify', error, ctx };
+    }
+    if (next === raw || ((raw === null || raw === '') && next === (isThemes ? '[]' : '{}'))) return { status: 'noop', ctx };
+    const holders = holdersOf(key);
+    const oldIds = holders === null ? [] : holders(raw).ids;
+    const newIds = holders === null ? [] : holders(next).ids;
+    const write = () => {
+      try {
+        local.set(key, next);
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ReadOnlyError) throw error;
+        return { ok: false, cause: causeOf(error), error };
+      }
+    };
+    let written;
+    if (holders === null) {
+      written = write();
+    } else {
+      const protectedWrite = withProtection(held, env(), newIds, write);
+      if (protectedWrite.status === 'failed') {
+        writeFailed(protectedWrite.cause, KEYS.protectedFiles);
+        return { status: 'failed', cause: 'protect', stage: 'protect', error: protectedWrite.error, ctx };
+      }
+      written = protectedWrite.result;
+    }
+    if (!written.ok) {
+      writeFailed(written.cause, key);
+      return { status: 'failed', cause: written.cause, error: written.error, ctx };
+    }
+    noteGroup(key, next, 'ok');
+    const result = { status: 'written', ctx };
+    const freed = oldIds.filter((id) => !newIds.includes(id));
+    if (freed.length > 0) result.queue = queueFileDeletes(held, env(), freed);
+    scheduleShadow();
+    if (holders !== null && !sameIds(oldIds, newIds)) result.recompute = await recomputeAfter(held);
+    return result;
+  }
+
+  async function mutateKey(key, apply, opts = {}) {
+    if (!GROUP_KEYS.includes(key)) throw fail('mutateKey', 'key must be a group key');
+    if (typeof apply !== 'function') throw fail('mutateKey', 'apply must be a function');
+    checkOptionsObject('mutateKey', opts);
+    if (opts.name !== undefined && typeof opts.name !== 'string') throw fail('mutateKey', 'options.name must be a string');
+    return pipeline('save', { tasksWrite: false }, (held) => keyInLock(held, key, apply));
+  }
+
+  /** `resetGroup` in the lock (item 15): a `prerestore` backup of the malformed key, then, in one synchronous step, its removal. */
+  async function resetInLock(held, key) {
+    const ctx = {};
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx };
+    let raw;
+    try {
+      raw = local.get(key);
+    } catch (error) {
+      return { status: 'failed', cause: 'unavailable', error, ctx };
+    }
+    const state = readVerdict(key, raw).state;
+    noteGroup(key, raw, state);
+    if (state !== 'unreadable') return refusedFor('not-malformed', { key });
+    if (files === null) return { status: 'failed', cause: 'unavailable', stage: 'backup', ctx };
+    let res;
+    try {
+      res = await createBackup(held, env(), { kind: 'prerestore', app, build });
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      res = { status: 'failed', cause: 'unavailable' };
+    }
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), stage: 'backup', ctx };
+    if (res.status !== 'written') return { status: 'failed', stage: 'backup', cause: res.cause ?? 'unavailable', ctx };
+    let now;
+    try {
+      now = local.get(key);
+    } catch (error) {
+      return { status: 'failed', cause: 'unavailable', error, ctx };
+    }
+    if (now !== raw) return refusedFor('changed', { key, backupId: res.id });
+    try {
+      local.remove(key);
+    } catch (error) {
+      if (error instanceof ReadOnlyError) throw error;
+      writeFailed(causeOf(error), key);
+      return { status: 'failed', cause: causeOf(error), error, ctx };
+    }
+    noteGroup(key, null, 'absent');
+    const result = { status: 'written', backupId: res.id, ctx };
+    scheduleShadow();
+    if (holdersOf(key) !== null) {
+      const ids = scanFileIds(raw);
+      if (ids.length > 0) result.queue = queueFileDeletes(held, env(), ids);
+      result.recompute = await recomputeAfter(held);
+    }
+    return result;
+  }
+
+  async function resetGroup(key) {
+    if (!GROUP_KEYS.includes(key)) throw fail('resetGroup', 'key must be a group key');
+    return pipeline('save', { tasksWrite: false, resetGroup: true }, (held) => resetInLock(held, key));
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // run (item 21)
+  // ---------------------------------------------------------------------------------------------------------------------------------
+
+  /** `tx.replaceTasks` (item 21): the whole list in one synchronous step, over an unreadable list or a consistent read. */
+  function replaceInLock(held, st, list) {
+    if (!Array.isArray(list)) throw fail('replaceTasks', 'list must be an array');
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx: {} };
+    const R = readNow();
+    if (R === null) return { status: 'failed', cause: 'unavailable', ctx: {} };
+    if (!R.unreadable && !consistentRead(R)) return refusedFor('changed');
+    let raw;
+    try {
+      raw = JSON.stringify(list);
+    } catch (error) {
+      writeFailed('stringify', KEYS.tasks);
+      return { status: 'failed', cause: 'stringify', error, ctx: {} };
+    }
+    const candidates = R.unreadable ? scanFileIds(R.raw) : taskFileIds(R.list);
+    const freed = freedFiles(candidates, list);
+    const written = writeTasks(raw);
+    if (!written.ok) {
+      writeFailed(written.cause, KEYS.tasks);
+      return { status: 'failed', cause: written.cause, error: written.error, ctx: {} };
+    }
+    let stored = list;
+    try {
+      stored = parseJSON(raw);
+    } catch {
+      stored = list;
+    }
+    batch(() => {
+      setMemory(raw, stored, R.marker);
+      if (readOnly === 'unreadable' && !loadStepsPending) leaveReadOnly();
+      emitChange('tasks');
+    });
+    st.replaced = true;
+    const result = { status: 'written', ctx: {} };
+    if (freed.length > 0) result.queue = queueFileDeletes(held, env(), freed);
+    scheduleShadow();
+    return result;
+  }
+
+  function makeTx(held, st) {
+    const dead = () => ({ status: 'failed', cause: deadCause(), ctx: {} });
+    return Object.freeze({
+      held,
+      env: env(),
+      readTasks() {
+        const raw = local.get(KEYS.tasks);
+        const seal = local.get(KEYS.seal);
+        return { raw, seal, verdict: readVerdict(KEYS.tasks, raw) };
+      },
+      async patchTasks(apply, opts = {}) {
+        if (typeof apply !== 'function') throw fail('patchTasks', 'apply must be a function');
+        checkOptionsObject('patchTasks', opts);
+        const { confirmedInline = [] } = opts;
+        checkConfirmed('patchTasks', confirmedInline);
+        if (isDead(held)) return dead();
+        return patchTasksInLock(held, (list, ctx) => apply(list, ctx), { confirmedInline });
+      },
+      replaceTasks: (list) => replaceInLock(held, st, list),
+      async patchKey(key, apply) {
+        if (!GROUP_KEYS.includes(key)) throw fail('patchKey', 'key must be a group key');
+        if (typeof apply !== 'function') throw fail('patchKey', 'apply must be a function');
+        if (isDead(held)) return dead();
+        return keyInLock(held, key, apply);
+      },
+    });
+  }
+
+  /** The in-lock part of `run`: item 6's steps for a store still waiting for them, the read loop, then `fn(tx)`. */
+  async function runInLock(held, fn, allowUnreadable, st) {
+    if (allowUnreadable && loadStepsPending) {
+      const R0 = readNow();
+      if (R0 === null) return { status: 'failed', cause: 'unavailable', ctx: {} };
+      if (R0.unreadable) {
+        const hook = await runBackupsHook(held);
+        if (hook.closed) return { status: 'failed', cause: 'closed', ctx: {} };
+        if (hook.ok !== true) return refusedFor('first-load', hook.notice === undefined ? {} : { notice: hook.notice });
+      } else {
+        // the list became readable while the run waited: the whole sequence, hooks included
+        const seq = await runLoadSequence(held);
+        st.rest = true;
+        if (seq === 'closed') return { status: 'failed', cause: 'closed', ctx: {} };
+        if (seq === 'read-only') return refusedFor('read-only', { why: readOnly });
+      }
+    }
+    const loop = await readLoop(held, { allowUnreadable });
+    if (loop.result !== undefined) return loop.result;
+    const value = await fn(makeTx(held, st));
+    if (st.replaced && loadStepsPending && !isDead(held)) {
+      // item 6: the rest of the load, in this lock, before the run resolves (the seal step finds its own sealed write)
+      await runLoadSequence(held, { skipBackups: true });
+      st.rest = true;
+    }
+    return value;
+  }
+
+  async function run(name, fn, opts = {}) {
+    if (typeof name !== 'string') throw fail('run', 'name must be a string');
+    if (typeof fn !== 'function') throw fail('run', 'fn must be a function');
+    checkOptionsObject('run', opts);
+    const { kind = 'save', needsFiles = false, allowUnreadable = false } = opts;
+    checkKind('run', kind);
+    if (typeof needsFiles !== 'boolean' || typeof allowUnreadable !== 'boolean') throw fail('run', 'needsFiles and allowUnreadable must be booleans');
+    const st = { replaced: false, rest: false };
+    try {
+      return await pipeline(kind, { tasksWrite: true, needsFiles, allowUnreadable }, (held) => runInLock(held, fn, allowUnreadable, st));
+    } finally {
+      if (st.rest) afterSequence();
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1621,6 +2254,15 @@ export function createStore(options) {
     fileStore: () => files,
     on,
     mutateTasks,
+    addItem,
+    updateItem,
+    deleteItems,
+    reinsertItems,
+    moveItem,
+    clearCompleted,
+    mutateKey,
+    resetGroup,
+    run,
     resolveForeign,
     rawExport,
     dismissNotice,
