@@ -8,7 +8,9 @@
 // record after a failed protect; queue every `fileIds` id on delete; roll off by id order instead of `createdAt`; count a `createdAt` from
 // the future as older than 30 days; roll off `pre2`; read the keys before the listing; delete the record before queuing (the failed-append
 // test finds the record gone); stop on a `get` that fails `NotReadableError`; read the other backups once before the loop (`f_s` never
-// queued); default `mayShrink` in the recompute `createBackup`'s retention runs; stop on a `preimport` whose `fileIds` came from a scan.
+// queued); default `mayShrink` in the recompute `createBackup`'s retention runs; stop on a `preimport` whose `fileIds` came from a scan;
+// (fix loop 1, FX2-1) drop the queue half of `protectedAndQueued` (`if (false && verdict.state === 'ok')`), drop its stored-set half (`if (false && stored.ok)`), drop the
+// default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -1039,6 +1041,62 @@ describe('a record that can not be read is deleted', () => {
     w.fake.onRequest = null;
     assert.equal(result.status, 'failed');
     assert.deepEqual(w.backupKeys(), ['b_daily_5']);
+  });
+
+  // FX2-1: an unreadable record's candidates are the file ids of the stored set PLUS those of the queue (item 16 step 2). Each half has its
+  // own case, with the other source empty, so dropping either half fails exactly one of them.
+  test('only the queue names the file (the stored set is unreadable): it is queued again, and survives the next run until 24 h have passed', async () => {
+    const w = world({
+      initial: { 'mp.protectedFiles': '', ...tasksOf(), 'mp.pendingDeletes': JSON.stringify([{ id: 'f_b', notBefore: NOW - HOUR }]) },
+      files: ['f_b'],
+      backups: [rawBackup('daily', 5, ['f_b'])],
+    });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_5' ? { kind: 'error', name: 'NotReadableError' } : undefined);
+    const result = await remove(a, 'b_daily_5');
+    w.fake.onRequest = null;
+    assert.equal(result.status, 'deleted');
+    assert.deepEqual(result.queued, ['f_b'], 'the queue alone names it: queued again');
+    assert.deepEqual(w.queue(), [{ id: 'f_b', notBefore: NOW - HOUR }, { id: 'f_b', notBefore: NOW + DAY }]);
+    const run = await processNow(a);
+    assert.deepEqual(run.deleted, [], 'the older due entry is overridden by the later one');
+    assert.equal(w.stored().has('f_b'), true, 'still stored right after the next processor run');
+    assert.deepEqual(w.queue(), [{ id: 'f_b', notBefore: NOW + DAY }]);
+    mock.timers.tick(25 * HOUR);
+    const later = await processNow(a);
+    assert.deepEqual(later.deleted, ['f_b']);
+    assert.equal(w.stored().has('f_b'), false, 'deleted only after 24 h');
+  });
+
+  test('only the stored set names the file (no queue entry): it is queued', async () => {
+    const w = world({
+      initial: { 'mp.protectedFiles': JSON.stringify(['f_c']), ...tasksOf() },
+      files: ['f_c'],
+      backups: [rawBackup('daily', 5, ['f_c'])],
+    });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_5' ? { kind: 'error', name: 'NotReadableError' } : undefined);
+    const result = await remove(a, 'b_daily_5');
+    w.fake.onRequest = null;
+    assert.equal(result.status, 'deleted');
+    assert.deepEqual(result.queued, ['f_c']);
+    assert.deepEqual(w.queue(), [{ id: 'f_c', notBefore: NOW + DAY }]);
+  });
+});
+
+describe('deleting a backup whose file is also the default icon', () => {
+  test('nothing is queued: mp.settings.defaultIconId is a holder, and the set keeps the id', async () => {
+    const w = world({
+      initial: { 'mp.protectedFiles': JSON.stringify(['f_d']), ...tasksOf(), 'mp.settings': JSON.stringify({ defaultIconId: 'f_d' }) },
+      files: ['f_d'],
+      backups: [rawBackup('daily', 5, ['f_d'])],
+    });
+    const a = await w.tab();
+    const result = await remove(a, 'b_daily_5');
+    assert.equal(result.status, 'deleted');
+    assert.deepEqual(result.queued, []);
+    assert.equal(w.read('mp.pendingDeletes'), null, 'the queue is not written');
+    assert.deepEqual(w.protectedSet(), ['f_d']);
   });
 });
 
