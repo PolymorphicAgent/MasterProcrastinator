@@ -3,7 +3,8 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): the record read in display() instead
 // of once per entry; close() that revokes without counting the scopes; a download typed with the sniffed type; the B36 hold dropped (the
-// entry's raster cleared at the deadline); a record's `type` trusted in fileKind.
+// entry's raster cleared at the deadline); a record's `type` trusted in fileKind; (fix loop 1, FX2-7) a closed scope's
+// rejected read thrown instead of null (`if (closed) return null; throw err;` reduced to `throw err;` in `scope().file`).
 
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -298,6 +299,31 @@ describe('the cache: one read and one URL per file (B18)', () => {
     assert.equal(await pending, null);
     assert.equal(urls.made.length, 0);
     assert.equal(cache.size(), 0);
+  });
+
+  // FX2-7: the rejection form: a read that fails after its scope closed is not the closed scope's error.
+  test('a scope closed while its read is pending that then REJECTS gets null, not the error; a new scope reads again', async () => {
+    const gate = deferred();
+    let calls = 0;
+    const { cache, reads } = setup({}, { readRecord: () => (calls++ === 0 ? gate.promise : Promise.resolve(record('f_a', blobOf(PNG_HEAD)))) });
+    const s = cache.scope();
+    const pending = s.file('f_a');
+    s.close();
+    gate.reject(new Error('the read failed'));
+    assert.equal(await pending, null, 'resolves null, does not reject');
+    assert.equal(cache.size(), 0);
+    const s2 = cache.scope();
+    const again = await s2.file('f_a');
+    assert.notEqual(again, null, 'a new scope reads again');
+    assert.deepEqual(reads, ['f_a', 'f_a']);
+    assert.equal(typeof (await again.display()), 'string');
+    // and an open scope still sees the rejection
+    const gate2 = deferred();
+    const { cache: cache2 } = setup({}, { readRecord: () => gate2.promise });
+    const s3 = cache2.scope();
+    const open = s3.file('f_b');
+    gate2.reject(new Error('the read failed'));
+    await assert.rejects(open, /the read failed/);
   });
 
   test('a scope that is already closed gets null with no read', async () => {
