@@ -593,10 +593,14 @@ export class StaleReadError extends Error {
 }
 
 const genText = (n) => String(n).padStart(GEN_DIGITS, '0');
+// A number above MAX_SAFE_INTEGER - 4 reads as 0 (a counter or a receipt's name): `publish` adds at most 3 to what it reads, so the
+// counter and the receipts it writes are always safe integers (a hand-edited '9007199254740991' would otherwise publish an unsafe one that
+// reads as 0 for every page, which switches the guard off).
+const GEN_MAX = Number.MAX_SAFE_INTEGER - 4;
 function genOf(raw) {
   if (typeof raw !== 'string' || !GEN_RE.test(raw)) return 0;
   const n = Number(raw);
-  return Number.isSafeInteger(n) ? n : 0;
+  return Number.isSafeInteger(n) && n <= GEN_MAX ? n : 0;
 }
 function receiptGen(name) {
   if (typeof name !== 'string' || !name.startsWith(LOCK_RECEIPT_PREFIX)) return 0;
@@ -611,11 +615,46 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The fresh-read check: the newest receipt the lock manager lists is the generation of the last hold that changed localStorage. The
 // stored counter must have reached it (then every write of that hold, and of every earlier one, is visible here: the counter is written
 // last), or the receipt must be this page's own. Re-read in later tasks until then, up to FRESH_READ_MS.
+// The deadline starts before `query()` and the query is raced against it and against the signal (listener and timer ended on every path),
+// so the callback always settles and `mp.tasks` is released, whatever `query()` does.
+function raceQuery(promise, ms, signal) {
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    let onAbort = null;
+    const done = () => {
+      clearTimeout(timer);
+      if (onAbort !== null) signal.removeEventListener('abort', onAbort);
+    };
+    timer = setTimeout(() => {
+      done();
+      reject(new StaleReadError());
+    }, ms);
+    if (signal) {
+      onAbort = () => {
+        done();
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    Promise.resolve(promise).then(
+      (value) => {
+        done();
+        resolve(value);
+      },
+      (error) => {
+        done();
+        reject(error);
+      },
+    );
+  });
+}
+
 async function freshness(helper, local, signal) {
-  const snapshot = await helper.query();
+  const deadline = Date.now() + FRESH_READ_MS;
+  if (signal?.aborted) throw signal.reason;
+  const snapshot = await raceQuery(helper.query(), FRESH_READ_MS, signal);
   let target = 0;
   for (const lock of snapshot?.held ?? []) target = Math.max(target, receiptGen(lock?.name));
-  const deadline = Date.now() + FRESH_READ_MS;
   let delay = 0;
   for (;;) {
     if (signal?.aborted) throw signal.reason;
@@ -655,10 +694,12 @@ async function publish(helper, local, gen) {
   let next = Math.max(gen, ownReceipt?.gen ?? 0) + 1;
   let receipt = null;
   for (let tries = 0; tries < 3; tries++) {
+    if (!Number.isSafeInteger(next)) return; // fail closed: the old receipt stays and nothing is written, so other pages fail 'stale'
     receipt = await takeReceipt(helper, next);
     if (receipt !== null) break;
     next++;
   }
+  if (!Number.isSafeInteger(next)) return;
   try {
     local.set(LOCK_GEN_KEY, genText(next));
   } catch {
@@ -677,19 +718,22 @@ async function publish(helper, local, gen) {
  * page-local stand-in (preview mode). `held` is a fresh frozen `{ mode }`; in-lock functions (refs.js, backups.js) take it first, check it
  * with `assertHeld` and with `isHeld` after every await. The returned promise settles with what `fn` returns or throws.
  * With `local` (a createLocalAdapter result) in real mode over Web Locks, the reads are proven fresh before `fn` runs, and a hold that
- * changed localStorage publishes its generation before the release (v1.2.3).
+ * changed localStorage publishes its generation before the release (v1.2.3). `onGranted` (a function, optional) is called synchronously at
+ * the start of the lock callback, before the guard: the caller's wait for the grant is over (the guard's own wait ends through `signal`).
  * TypeError (a rejection): `fn` not a function, `mode` not 'real' or 'preview', or a `locks` option with mode 'preview'.
  */
 export async function withTasksLock(fn, options = {}) {
   if (typeof fn !== 'function') throw fail('withTasksLock', 'fn must be a function');
   if (options === null || typeof options !== 'object') throw fail('withTasksLock', 'options must be an object');
-  const { mode = 'real', locks: given, signal, local } = options;
+  const { mode = 'real', locks: given, signal, local, onGranted } = options;
+  if (onGranted !== undefined && typeof onGranted !== 'function') throw fail('withTasksLock', 'onGranted must be a function');
   if (mode !== 'real' && mode !== 'preview') throw fail('withTasksLock', "mode must be 'real' or 'preview'");
   if (mode === 'preview' && given !== undefined) throw fail('withTasksLock', "a locks option is not allowed in 'preview' mode");
   if (mode === 'real' && local !== undefined && !adapterAreas.has(local)) throw fail('withTasksLock', 'local must be a local adapter');
   const helper = mode === 'preview' ? previewLocks : (given ?? locks);
   const guarded = mode === 'real' && local !== undefined && helper.kind === 'web' && typeof helper.query === 'function';
   const callback = async () => {
+    if (onGranted !== undefined) onGranted(); // before the guard's wait: the caller learns of the grant at once
     let check = null;
     let area = null;
     let before = 0;

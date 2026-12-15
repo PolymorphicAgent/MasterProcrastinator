@@ -19,7 +19,7 @@ import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
 import { classicPath } from '../helpers/paths.js';
 import { createStore } from '../../src/core/store.js';
-import { FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, withTasksLock } from '../../src/core/adapters.js';
+import { FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, LOCK_TASKS, withTasksLock } from '../../src/core/adapters.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS } from '../../src/core/store.js';
 
 const NOW = 1_800_000_000_000;
@@ -677,6 +677,37 @@ describe('a StaleReadError (item 22a, 22b)', () => {
       assert.equal(ok.status, 'written');
       assert.equal(w.origin.log.at(-1).key, LOCK_GEN_KEY);
       assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'late');
+    } finally {
+      await end();
+    }
+  });
+
+  test('a mutation granted after 15 s with a lagging counter fails stale at grant + FRESH_READ_MS, not lock-wait at 20 s (fix loop 1, G3-3)', async () => {
+    const { w, a, view, end } = await laggingWorld();
+    try {
+      // another holder keeps mp.tasks for 15 s
+      let releaseHolder;
+      const holder = navigator.locks.request(LOCK_TASKS, () => new Promise((r) => { releaseHolder = r; }));
+      await settle(0);
+      view.lag = true;
+      const logBefore = w.origin.log.length;
+      const p = a.store.mutateTasks(titleEdit('t_a', 'late'));
+      let result = null;
+      p.then((r) => { result = r; });
+      await settle(15000);
+      releaseHolder();
+      await holder;
+      await settle(0);
+      assert.equal(result, null, 'granted at 15 s and waiting in the guard');
+      await settle(LOCK_WAIT_MS - 15000 + 500); // 500 ms past the request's 20 s: the old LOCK_WAIT_MS abort would have fired
+      assert.equal(result, null, 'the deadline of the wait ended at the grant, so nothing happens at 20 s');
+      await settle(15000 + FRESH_READ_MS - (LOCK_WAIT_MS + 500) - 100); // 100 ms before grant + FRESH_READ_MS
+      assert.equal(result, null, 'still waiting just before grant + FRESH_READ_MS');
+      await settle(200);
+      const r = await finish(p);
+      assert.deepEqual([r.status, r.cause], ['failed', 'stale']);
+      assert.equal(w.origin.log.length, logBefore, 'nothing was written');
+      assert.equal(a.store.tasks().raw, L0);
     } finally {
       await end();
     }

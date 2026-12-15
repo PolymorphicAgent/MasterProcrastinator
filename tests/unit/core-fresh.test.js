@@ -14,6 +14,7 @@
 // (case 9).
 
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import * as adapters from '../../src/core/adapters.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
@@ -356,8 +357,9 @@ describe('the check (cases 5 and 6)', () => {
     assert.equal(w.read(LOCK_GEN_KEY), gen(base + 41));
   });
 
-  test('case 6: a malformed counter reads as 0, so the hold waits for the receipt (a short, a long, a non-number and a number past the safe integers)', async () => {
-    for (const bad of ['x', '12', '00000000000000012', gen(1).slice(1), '9999999999999999', '000000000000000a', ' 000000000000001', '']) {
+  test('case 6: a malformed counter reads as 0, so the hold waits for the receipt (a short, a long, a non-number and a number past the safe integers, and the top of the safe range, MAX_SAFE_INTEGER - 3 and above: FX3-7)', async () => {
+    for (const bad of ['x', '12', '00000000000000012', gen(1).slice(1), '9999999999999999', '000000000000000a', ' 000000000000001', '',
+      '9007199254740991', '9007199254740989', '9007199254740988']) {
       const w = world();
       const T = (await ownGen()) + 9;
       w.origin.write(LOCK_GEN_KEY, bad);
@@ -392,6 +394,40 @@ describe('the check (cases 5 and 6)', () => {
       w.origin.write(LOCK_GEN_KEY, gen(T));
       await finish(run, 100);
       assert.equal(ran, 1);
+    } finally {
+      other.release();
+    }
+  });
+});
+
+describe('a counter at the top of the safe range (case 6, fix loop 1: G3-1 and S3-2)', () => {
+  test('MAX_SAFE_INTEGER - 4 is the largest number read; the next hold publishes a safe 16-digit counter and receipt, and a page whose view lags still waits for it', async () => {
+    const w = world();
+    w.origin.write(LOCK_GEN_KEY, '9007199254740991');
+    const base = await ownGen();
+    await finish(withTasksLock(() => { w.local.set('k', 'v'); }, { local: w.local }));
+    const counter = w.read(LOCK_GEN_KEY);
+    assert.match(counter, /^[0-9]{16}$/);
+    assert.ok(Number.isSafeInteger(Number(counter)), 'the counter is a safe integer');
+    assert.equal(counter, gen(base + 1), 'the hostile counter read as 0, so the next number follows the page\'s own receipt');
+    assert.deepEqual(await receipts(), [base + 1]);
+
+    // another page's newer receipt, and a view that still shows the hostile value: it reads as 0 and waits
+    const T = base + 5;
+    const other = await holdReceipt(T);
+    try {
+      const view = lagging(w.tab.storage, { stale: { [LOCK_GEN_KEY]: '9007199254740991' }, reads: Infinity });
+      let ran = 0;
+      const run = track(withTasksLock(() => { ran++; }, { local: createLocalAdapter({ storage: view.storage }) }));
+      await settleNow();
+      await advance(100);
+      assert.equal(ran, 0, 'a counter of MAX_SAFE_INTEGER does not pass a receipt');
+      assert.equal(run.state, 'pending');
+      // it ends by the deadline (a view that never catches up)
+      await advance(FRESH_READ_MS);
+      await settleNow();
+      assert.equal(run.state, 'rejected');
+      assert.ok(run.error instanceof StaleReadError);
     } finally {
       other.release();
     }
@@ -527,6 +563,57 @@ describe('the page\'s own receipt, collisions, errors and the abort (cases 7 to 
     assert.equal(await finish(withTasksLock(() => 'next')), 'next');
   });
 
+  test('case 10: a query that never settles rejects StaleReadError at exactly FRESH_READ_MS (pending one ms before), fn never runs, and mp.tasks is released', async () => {
+    const w = world();
+    const helper = Object.freeze({ ...createLocks(navigator.locks), query: () => new Promise(() => {}) });
+    let ran = 0;
+    const run = track(withTasksLock(() => { ran++; w.local.set('k', 'v'); }, { local: w.local, locks: helper }));
+    await settleNow();
+    await advance(FRESH_READ_MS - 1);
+    assert.equal(run.state, 'pending', 'pending at FRESH_READ_MS - 1');
+    await advance(1);
+    await settleNow();
+    assert.equal(run.state, 'rejected');
+    assert.ok(run.error instanceof StaleReadError);
+    assert.equal(ran, 0);
+    assert.equal(w.log().length, 0, 'nothing was written');
+    assert.equal(await finish(withTasksLock(() => 'next')), 'next', 'another mp.tasks request is granted');
+  });
+
+  test('case 10: a signal aborted while a query never settles rejects with its reason; the listener and the timer are gone', async () => {
+    const w = world();
+    const helper = Object.freeze({ ...createLocks(navigator.locks), query: () => new Promise(() => {}) });
+    const controller = new AbortController();
+    const reason = new Error('stop waiting');
+    let ran = 0;
+    const run = track(withTasksLock(() => { ran++; }, { local: w.local, locks: helper, signal: controller.signal }));
+    await settleNow();
+    await advance(1000);
+    assert.equal(run.state, 'pending');
+    controller.abort(reason);
+    await settleNow();
+    assert.equal(run.state, 'rejected');
+    assert.equal(run.error, reason);
+    assert.equal(ran, 0);
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0, 'no abort listener is left');
+    assert.equal(await finish(withTasksLock(() => 'next')), 'next');
+  });
+
+  test('case 10: the query\'s race leaves no abort listener on a signal that never aborts (the query settles, or the deadline passes first)', async () => {
+    const w = world();
+    const controller = new AbortController();
+    assert.equal(await finish(withTasksLock(() => 'ok', { local: w.local, signal: controller.signal })), 'ok');
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0, 'the query settled first');
+    const never = Object.freeze({ ...createLocks(navigator.locks), query: () => new Promise(() => {}) });
+    const second = new AbortController();
+    const run = track(withTasksLock(() => 'ok', { local: w.local, locks: never, signal: second.signal }));
+    await settleNow();
+    await advance(FRESH_READ_MS);
+    await settleNow();
+    assert.ok(run.error instanceof StaleReadError);
+    assert.equal(getEventListeners(second.signal, 'abort').length, 0, 'the deadline came first');
+  });
+
   test('case 10: a local whose get throws rejects the call with that error; fn never runs', async () => {
     const boom = new Error('get failed');
     const area = {
@@ -536,5 +623,88 @@ describe('the page\'s own receipt, collisions, errors and the abort (cases 7 to 
     let ran = 0;
     await assert.rejects(finish(withTasksLock(() => { ran++; }, { local })), (e) => e === boom);
     assert.equal(ran, 0);
+  });
+});
+
+describe('onGranted (fix loop 1: G3-3)', () => {
+  test('it is called once, synchronously at the start of the lock callback, before the guard\'s query; a non-function is a TypeError', async () => {
+    const w = world();
+    const order = [];
+    const helper = Object.freeze({ ...createLocks(navigator.locks), query: () => { order.push('query'); return navigator.locks.query(); } });
+    assert.equal(await finish(withTasksLock(() => { order.push('fn'); return 'ok'; }, {
+      local: w.local, locks: helper, onGranted: () => order.push('granted'),
+    })), 'ok');
+    assert.deepEqual(order, ['granted', 'query', 'fn']);
+    for (const bad of [null, 'x', 5, {}]) {
+      await assert.rejects(withTasksLock(() => {}, { onGranted: bad }), (e) => e instanceof TypeError && /withTasksLock/.test(e.message));
+    }
+  });
+
+  test('it is called in every mode and without a guard, and not for a request that is aborted before the grant', async () => {
+    const w = world();
+    let granted = 0;
+    await finish(withTasksLock(() => 1, { mode: 'preview', onGranted: () => { granted++; } }));
+    await finish(withTasksLock(() => 1, { onGranted: () => { granted++; } }));
+    await finish(withTasksLock(() => 1, { locks: createLocks(null), local: w.local, onGranted: () => { granted++; } }));
+    assert.equal(granted, 3);
+    // another request holds mp.tasks; the aborted one is never granted
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const holder = track(withTasksLock(() => gate, {}));
+    await settleNow();
+    const controller = new AbortController();
+    let late = 0;
+    const waiting = track(withTasksLock(() => 1, { signal: controller.signal, onGranted: () => { late++; } }));
+    await settleNow();
+    controller.abort(new Error('gone'));
+    await settleNow();
+    assert.equal(waiting.state, 'rejected');
+    open();
+    await finish(holder);
+    assert.equal(late, 0);
+  });
+
+  test('a guard that fails after the grant has already called it', async () => {
+    const w = world();
+    const T = (await ownGen()) + 9;
+    w.origin.write(LOCK_GEN_KEY, gen(T - 1));
+    const other = await holdReceipt(T);
+    try {
+      let granted = 0;
+      const run = track(withTasksLock(() => 'ran', { local: w.local, onGranted: () => { granted++; } }));
+      await settleNow();
+      assert.equal(granted, 1, 'called at the grant, while the guard still waits');
+      await advance(FRESH_READ_MS);
+      await settleNow();
+      assert.ok(run.error instanceof StaleReadError);
+      assert.equal(granted, 1);
+    } finally {
+      other.release();
+    }
+  });
+});
+
+// This case ends the file: it leaves the page's own receipt at the top of the safe range (module memory), which the other cases' relative
+// numbers must not see.
+describe('publish never writes a number that is not a safe integer (fix loop 1: G3-1 and S3-2)', () => {
+  test('from MAX_SAFE_INTEGER - 4 the counter climbs by safe 16-digit numbers, then a hold keeps its old receipt and writes nothing', async () => {
+    const w = world();
+    w.origin.write(LOCK_GEN_KEY, '9007199254740987');
+    const counters = [];
+    let last = null;
+    for (let i = 0; i < 7; i++) {
+      await finish(withTasksLock(() => { w.local.set('k', String(i)); }, { local: w.local }));
+      const c = w.read(LOCK_GEN_KEY);
+      assert.match(c, /^[0-9]{16}$/);
+      assert.ok(Number.isSafeInteger(Number(c)), `hold ${i}: ${c} is a safe integer`);
+      counters.push(c);
+      const held = await receipts();
+      assert.ok(held.every((n) => Number.isSafeInteger(n)));
+      last = held;
+    }
+    assert.equal(counters[0], '9007199254740988');
+    assert.equal(counters[6], counters[5], 'the last holds wrote no counter: the next number would not be safe');
+    assert.equal(counters[6], '9007199254740991');
+    assert.deepEqual(last, [9007199254740991], 'the receipt of the last number written is kept');
   });
 });

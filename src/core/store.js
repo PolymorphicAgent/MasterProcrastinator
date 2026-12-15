@@ -370,10 +370,11 @@ export function createStore(options) {
   const aborts = new Set();
   const lockWaits = new Set();
 
-  function lockOptions(lockLocal, signal) {
+  function lockOptions(lockLocal, signal, onGranted) {
     const o = { mode, local: lockLocal };
     if (options.locks !== undefined) o.locks = options.locks;
     if (signal !== undefined) o.signal = signal;
+    if (onGranted !== undefined) o.onGranted = onGranted;
     return o;
   }
 
@@ -1346,18 +1347,17 @@ export function createStore(options) {
       if (refusal !== null) return refusal;
       const w = makeWaiter({ deadline: true });
       try {
+        // The grant ends the LOCK_WAIT_MS deadline before the guard's wait begins (onGranted), so a lagging counter fails 'stale' at
+        // grant + FRESH_READ_MS, never 'lock-wait' (item 11 step 3).
         return await withTasksLock(async (held) => {
-          startWaiter(w);
           if (closed) return { status: 'failed', cause: 'closed', ctx: {} };
           const again = gate({ ...gateOptions, resolving: gateOptions.resolving === true });
           if (again !== null) return again;
           return work(held);
-        }, lockOptions(local, w.ac.signal));
+        }, lockOptions(local, w.ac.signal, () => startWaiter(w)));
       } catch (err) {
-        if (!w.granted) {
-          if (err instanceof StaleReadError) return { status: 'failed', cause: 'stale', ctx: {} };
-          if (w.ac.signal.aborted) return { status: 'failed', cause: 'lock-wait', ctx: {} };
-        }
+        if (err instanceof StaleReadError) return { status: 'failed', cause: 'stale', ctx: {} };
+        if (!w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'lock-wait', ctx: {} };
         throw err;
       } finally {
         endWaiter(w);
