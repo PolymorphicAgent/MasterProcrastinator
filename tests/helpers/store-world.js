@@ -117,7 +117,19 @@ export function storeWorld({ initial = {}, files = [], backups = [], quotaChars 
     } = {}) {
       const t = origin.tab(label);
       const storage = wrap === null ? t.storage : wrap(t.storage);
-      const local = given ?? createLocalAdapter({ storage, events: t.events });
+      let events = t.events;
+      if (wrap !== null) {
+        // the adapter keeps the events whose storageArea is its own Storage, so the wrapper must be the area of the events it gets
+        events = new EventTarget();
+        t.events.addEventListener('storage', (e) => {
+          const copy = new Event('storage');
+          Object.defineProperties(copy, {
+            key: { value: e.key }, oldValue: { value: e.oldValue }, newValue: { value: e.newValue }, storageArea: { value: storage },
+          });
+          events.dispatchEvent(copy);
+        });
+      }
+      const local = given ?? createLocalAdapter({ storage, events });
       const f = factory ?? fake.factory();
       const adapters = mode === 'real'
         ? { mode: 'real', idb: createIdbAdapter({ factory: f }), preview: null, local }
