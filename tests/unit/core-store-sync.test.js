@@ -480,6 +480,90 @@ describe('pending from memory (item 10)', () => {
   });
 });
 
+describe('a removed or empty list never resolves a pending decision (fix loop 1, D3-1)', () => {
+  const removals = [['absent', null], ["''", '']];
+
+  for (const [label, value] of removals) {
+    test(`from memory: ${label} arrives while pending, pendingForeign stays set, nothing is written, a mutation is refused, Put back still has its list`, async () => {
+      const w = storeWorld({ initial: sealedLocal(L0), files: ['f_old'] });
+      const a = await openTab(w);
+      putsFail(w);
+      w.origin.write('hw.tasks', L1);
+      await settle(400);
+      assert.equal(a.store.state().pendingForeign.source, 'memory');
+      const before = w.origin.log.length;
+      w.origin.write('hw.tasks', value);
+      await settle(600);
+      assert.equal(a.store.state().pendingForeign?.source, 'memory', 'still pending');
+      assert.equal(a.store.tasks().raw, L0, 'the memory is still the held list');
+      assert.deepEqual(storeWrites(w), []);
+      assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null), []);
+      assert.deepEqual(foreignKeys(w), []);
+      const r = await finish(a.store.mutateTasks(titleEdit('t_a', 'x')));
+      assert.deepEqual([r.status, r.reason], ['refused', 'foreign-pending']);
+      w.fake.onRequest = null;
+      const put = await finish(a.store.resolveForeign('putBack'));
+      assert.equal(put.status, 'written');
+      assert.equal(w.read('hw.tasks'), L0, 'the memory list is not lost');
+    });
+
+    test(`from the load's shadow: ${label} arrives while pending, pendingForeign stays set, nothing is written, the pre-incident shadow survives later writes`, async () => {
+      const shadow = shadowOf(L0);
+      const w = storeWorld({ initial: { 'hw.tasks': L1, 'hw.tasksSeal': sealOf(L0) }, backups: [shadow] });
+      putsFail(w);
+      const a = tabOf(w, 'A');
+      await finish(a.store.load(), 400);
+      assert.equal(a.store.state().pendingForeign.source, 'shadow');
+      w.fake.onRequest = null;
+      const before = w.origin.log.length;
+      w.origin.write('hw.tasks', value);
+      await settle(600);
+      assert.equal(a.store.state().pendingForeign?.source, 'shadow', 'still pending');
+      assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null), []);
+      const r = await finish(a.store.mutateTasks(titleEdit('t_a', 'x')));
+      assert.deepEqual([r.status, r.reason], ['refused', 'foreign-pending']);
+      await settle(6000);
+      assert.deepEqual(shadowKeys(w), [shadow.id], 'the pre-incident shadow is still the only one');
+      assert.deepEqual(foreignKeys(w), []);
+    });
+  }
+
+  test("resolveForeign's own test: a removal that lands while its call waits for the lock does not resolve it; Put back writes the memory", async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    putsFail(w);
+    w.origin.write('hw.tasks', L1);
+    await settle(400);
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const answer = a.store.resolveForeign('putBack');
+    await settle(10);
+    w.origin.write('hw.tasks', null);
+    await settle(50);
+    release();
+    await finish(held);
+    const r = await finish(answer);
+    assert.equal(r.status, 'written');
+    assert.equal(r.adopted, undefined);
+    assert.equal(w.read('hw.tasks'), L0);
+  });
+
+  test('a memory that holds no object item has nothing to lose: a removal resolves the pending state and is adopted', async () => {
+    const w = storeWorld({ initial: sealedLocal('[]') });
+    const a = await openTab(w);
+    putsFail(w);
+    w.origin.write('hw.tasks', L1);
+    await settle(400);
+    assert.equal(a.store.state().pendingForeign.source, 'memory');
+    w.origin.write('hw.tasks', null);
+    await settle(50);
+    assert.equal(a.store.state().pendingForeign, null);
+    assert.deepEqual(a.store.tasks().views, []);
+  });
+});
+
 describe('a restarted decision keeps its backup (item 10)', () => {
   test('a second old write lands while the backup put is held: one record, the second string adopted resealed, the notice names it', async () => {
     const w = storeWorld({ initial: sealedLocal(L0) });

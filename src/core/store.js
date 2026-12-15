@@ -840,11 +840,22 @@ export function createStore(options) {
 
   const phaseActive = () => phase === 'ready' || (phase === 'read-only' && readOnly === 'unreadable');
 
+  /**
+   * Whether a read resolves the pending question: another 1.1+ tab's write (readable, sealed, not suspect, not the string asked about). An
+   * absent or '' list never does (no 1.1+ writer removes `hw.tasks`, item 10; classic's step 2 asks again): the list the question holds is the
+   * only copy when its backup failed, and for a load's pending state (`previous` null) the shown list is the old tab's, so the next write would
+   * reseal it and the next shadow replace the pre-incident one. Only when the held list has no object item is there nothing to lose.
+   */
+  function resolvesPending(R, p) {
+    if (R.raw === p.rawR || R.unreadable || !R.sealed) return false;
+    if (R.ss === 'none' && (p.previous === null || hasObjectItem(p.previous.list))) return false;
+    return !isSuspect(R, memory === null ? null : memory.raw, p.markerRef);
+  }
+
   /** What a fresh read calls for, with no lock: `nothing`, `look`, `adopt`, `resolve-pending`, `rest-of-load` or `decide`. */
   function classify(R) {
     if (pending !== null) {
-      const resolves = R.raw !== pending.rawR && !R.unreadable && R.sealed
-        && !isSuspect(R, memory === null ? null : memory.raw, pending.markerRef);
+      const resolves = resolvesPending(R, pending);
       return resolves ? 'resolve-pending' : 'nothing';
     }
     if (loadStepsPending) return R.unreadable ? 'nothing' : 'rest-of-load';
@@ -2090,7 +2101,7 @@ export function createStore(options) {
       });
       return refusedFor('unreadable');
     }
-    if (R.raw !== p.rawR && R.sealed && !isSuspect(R, memory === null ? null : memory.raw, p.markerRef)) {
+    if (resolvesPending(R, p)) {
       resolvePendingBy(R);
       return { status: 'noop', adopted: true, ctx: {} };
     }
