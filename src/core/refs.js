@@ -568,11 +568,12 @@ function readStep(local, seen) {
  * The maintenance the load and the 20-minute tick run: under the `mp.tasks` lock (`mode` and `locks` as `withTasksLock` takes them),
  * `recomputeProtected` and then `processDueDeletes` (whatever the recompute's status: the processor re-reads every holder per entry and
  * stops on what it can't read). Resolves `{ protect, process }`. `mayShrink: false` is an outdated tab's recompute; `mayContinue` stands the
- * processor down while the store decides a seal mismatch.
+ * processor down while the store decides a seal mismatch. The lock is requested with `local: env.local` (v1.2.3), so every read of the two
+ * functions follows `withTasksLock`'s fresh-read check; a `StaleReadError` rejects it as it is (nothing ran, nothing was written).
  */
 export async function runFileMaintenance(env, options = {}) {
   const { mode, locks, mayShrink = true, mayContinue = () => true } = checkOptions('runFileMaintenance', options);
-  const lockOptions = {};
+  const lockOptions = { local: env.local }; // the fresh-read guard (v1.2.3): every read below comes after its check
   if (mode !== undefined) lockOptions.mode = mode;
   if (locks !== undefined) lockOptions.locks = locks;
   return withTasksLock(async (held) => {
