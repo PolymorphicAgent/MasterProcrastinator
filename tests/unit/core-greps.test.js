@@ -16,6 +16,22 @@
 //   records   no file of src/ but db.js and adapters.js has a `.put(` or `.delete(` call whose first argument is a literal store (`'files'`,
 //             `'kv'`, `FILES_STORE`, `KV_STORE`), so every write of a record is db.js's `putFile` / `putBackup` / `delete` (fresh, with
 //             `addedAt`). Accepted limit: a store held in a variable (`handle.put(store, rec)`) passes; review catches that.
+//   store     (v1.2.3, item 24) no file of src/ but src/core/store.js has a `.set(` or `.remove(` call whose arguments name `KEYS.tasks`,
+//   keys      `KEYS.seal`, `KEYS.sealBroken`, `KEYS.sealBrokenHandled`, `KEYS.themes`, `KEYS.settings`, `KEYS.tiles` or one of their literal key
+//             names: the store is the one writer of the list, its seal, the marker, `mp.sealBrokenHandled` and the three group keys. Accepted
+//             limit: a key held in another name (`const k = KEYS.tasks; local.set(k, x)`) passes; review catches that. `local.get(KEYS.tasks)` is a
+//             read and passes. v1.2.4's migrate.js (`hw.schema`, not in the list) and v1.2.5's io.js (writes through `run`'s `tx`) pass.
+//   dialogs   (v1.2.3, item 24; roadmap section 3: "there is no alert(), confirm() or prompt() in v2") no `alert(`, `confirm(` or `prompt(` call
+//             in any file of src/, store.js included, by name or as `x.alert(` or `x['alert'](`.
+//   locks     (v1.2.3, item 24, item 22b) every `withTasksLock(` call of src/ outside adapters.js passes `local` in its options (its second
+//             argument names `local`, or is an identifier declared in the file as an object that names it, as refs.js builds its options, so the
+//             fresh-read guard runs: a `local` inside the callback does not count).
+//   lock gen  (v1.2.3, item 24, item 22a) no file of src/ but adapters.js has a `.set(` or `.remove(` call whose arguments name `LOCK_GEN_KEY`
+//             or `'mp.lockGen'`: the counter is written only by the hold that wrote, last.
+//
+// Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
+// refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
+// `local.set(LOCK_GEN_KEY, x)` in store.js (lock gen).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -32,6 +48,7 @@ const ADAPTERS = 'src/core/adapters.js';
 const IDS = 'src/core/ids.js';
 const REFS = 'src/core/refs.js';
 const DB = 'src/core/db.js';
+const STORE = 'src/core/store.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -149,12 +166,107 @@ function recordWrites(sources) {
   return found;
 }
 
+/** The key names of the store's own keys, as `KEYS.<name>` and as literal strings (item 24). */
+const STORE_KEY_NAMES = ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'themes', 'settings', 'tiles'];
+const STORE_KEY_LITERALS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.sealBrokenHandled', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles'];
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const STORE_KEY_ARGS = new RegExp(
+  `\\bKEYS\\s*\\.\\s*(?:${STORE_KEY_NAMES.join('|')})\\b|(['"\`])(?:${STORE_KEY_LITERALS.map(escapeRe).join('|')})\\1`,
+);
+
+/** The calls `.set(` / `.remove(` of `code` as [{ args }] (the argument text up to the closing parenthesis). */
+function writeCalls(code) {
+  const out = [];
+  const re = /\.(?:set|remove)\s*\(/g;
+  for (let m = re.exec(code); m !== null; m = re.exec(code)) out.push({ text: m[0], args: argumentText(code, m.index + m[0].length - 1) });
+  return out;
+}
+
+/** [{ file, text }] for every `.set(` or `.remove(` call outside store.js whose arguments name one of the store's keys. */
+function storeKeyWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === STORE) continue;
+    for (const call of writeCalls(stripComments(text))) if (STORE_KEY_ARGS.test(call.args)) found.push({ file, text: call.text + call.args });
+  }
+  return found;
+}
+
+/** [{ file, text }] for every `alert(`, `confirm(` or `prompt(` call in src/ (by name, as a property or by a string key). */
+const DIALOG_CALL = /\b(?:alert|confirm|prompt)\s*\(|\[\s*(['"`])(?:alert|confirm|prompt)\1\s*\]\s*\(/;
+function dialogCalls(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const m = DIALOG_CALL.exec(stripComments(text));
+    if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+/** The top-level arguments of a call, given its argument text (a comma inside a string, parentheses, brackets or braces does not split). */
+function splitArguments(args) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i];
+    if (c === "'" || c === '"' || c === '`') {
+      for (i++; i < args.length && args[i] !== c; i++) if (args[i] === '\\') i++;
+    } else if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (c === ',' && depth === 0) {
+      parts.push(args.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(args.slice(start));
+  return parts.map((p) => p.trim()).filter((p) => p !== '');
+}
+
+/**
+ * Whether the options argument `options` of a `withTasksLock(` call names `local`: in its own text (`{ mode, local: env.local }`,
+ * `lockOptions(local, signal)`), or, when it is a bare identifier, in the object that `code` declares for it (`const lockOptions = { local: env.local }`).
+ */
+function namesLocal(options, code) {
+  if (/\blocal\b/.test(options)) return true;
+  if (!/^[A-Za-z_$][\w$]*$/.test(options)) return false;
+  const declared = new RegExp(`\\b(?:const|let|var)\\s+${escapeRe(options)}\\s*=\\s*\\{[^}]*\\blocal\\b`);
+  const assigned = new RegExp(`\\b${escapeRe(options)}\\s*\\.\\s*local\\s*=`);
+  return declared.test(code) || assigned.test(code);
+}
+
+/** [{ file, text }] for every `withTasksLock(` call outside adapters.js whose options (its second argument) do not name `local`. */
+function lockCallsWithoutLocal(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === ADAPTERS) continue;
+    const code = stripComments(text);
+    const re = /\bwithTasksLock\s*\(/g;
+    for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+      const args = argumentText(code, m.index + m[0].length - 1);
+      const options = splitArguments(args)[1];
+      if (options === undefined || !namesLocal(options, code)) found.push({ file, text: m[0] + args });
+    }
+  }
+  return found;
+}
+
+/** [{ file, text }] for every `.set(` or `.remove(` call outside adapters.js whose arguments name the lock counter. */
+function lockGenWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === ADAPTERS) continue;
+    for (const call of writeCalls(stripComments(text))) if (/\bLOCK_GEN_KEY\b|(['"`])mp\.lockGen\1/.test(call.args)) found.push({ file, text: call.text + call.args });
+  }
+  return found;
+}
+
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js and ids.js among them', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js and store.js among them', () => {
     const files = Object.keys(sources);
-    const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', 'src/ui/raster.js'];
+    const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE, 'src/ui/raster.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -335,5 +447,108 @@ describe('ids: src/core/ids.js has no Math.random', () => {
     assert.equal(randomUses("const x = Math['random']();").length, 1);
     assert.equal(randomUses('const x = Math . random();').length, 1);
     assert.equal(randomUses('// Math.random is never used\n/* Math.random() */ const x = 1;').length, 0);
+  });
+});
+
+describe('store keys: only store.js writes the list, its seal, the marker, mp.sealBrokenHandled and the three group keys', () => {
+  test('no other file of src/ writes or removes one', () => {
+    assert.deepEqual(storeKeyWrites(readSources()), []);
+  });
+
+  test('store.js itself writes them (the rule is not vacuous)', () => {
+    const code = stripComments(readSources()[STORE]);
+    for (const name of ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled']) assert.match(code, new RegExp(`\\.(?:set|remove)\\(KEYS\\.${name}\\b`), name);
+    assert.ok(writeCalls(code).some((c) => /\bkey\b/.test(c.args)), 'the group keys are written through a variable key (mutateKey, resetGroup)');
+  });
+
+  test('planted sources: every key as KEYS.<name> and as a literal fails in refs.js, backups.js and src/ui/raster.js', () => {
+    const plant = (text, file) => storeKeyWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('local.set(KEYS.tasks, raw);', REFS), [REFS]);
+    assert.deepEqual(plant("env.local.remove('hw.tasksSealBroken');", 'src/core/backups.js'), ['src/core/backups.js']);
+    assert.deepEqual(plant('local.set(KEYS.settings, x);', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    for (const name of STORE_KEY_NAMES) assert.deepEqual(plant(`local.set(KEYS.${name}, x);`, REFS), [REFS], name);
+    for (const name of STORE_KEY_NAMES) assert.deepEqual(plant(`local.remove(KEYS . ${name});`, REFS), [REFS], name);
+    for (const literal of STORE_KEY_LITERALS) {
+      assert.deepEqual(plant(`local.set('${literal}', x);`, REFS), [REFS], literal);
+      assert.deepEqual(plant(`local.remove("${literal}");`, REFS), [REFS], literal);
+      assert.deepEqual(plant(`env.local.set(\`${literal}\`, x);`, REFS), [REFS], literal);
+    }
+    assert.deepEqual(plant('local.set(\n  KEYS.tasks,\n  raw);', REFS), [REFS]);
+    assert.deepEqual(plant('local.set(wrap(KEYS.tiles), x);', REFS), [REFS]);
+  });
+
+  test('planted sources pass: a comment, a read, other keys, a longer name, and store.js itself (not scanned)', () => {
+    const plant = (text, file = REFS) => storeKeyWrites({ [file]: text });
+    assert.deepEqual(plant("// local.set(KEYS.tasks, raw)\n/* env.local.remove('hw.tasksSealBroken') */"), []);
+    assert.deepEqual(plant('const raw = local.get(KEYS.tasks); const s = local.get(KEYS.seal);'), []);
+    assert.deepEqual(plant('local.set(KEYS.protectedFiles, x); local.set(KEYS.pendingDeletes, y); local.set(KEYS.schema, z);'), []);
+    assert.deepEqual(plant("local.set('hw.tasksSealing', x); local.set('mp.tilesX', y); local.set(KEYS.tilesOld, z);"), []);
+    assert.deepEqual(plant('local.set(KEYS.tasks, raw);', STORE), []);
+  });
+});
+
+describe('dialogs: no alert(), confirm() or prompt() in src/ (roadmap section 3)', () => {
+  test('no file of src/ calls one, store.js included', () => {
+    assert.deepEqual(dialogCalls(readSources()), []);
+  });
+
+  test("planted sources: confirm('x'), window.alert(1) and globalThis.prompt('a') fail, so does the string-key form; a comment and a longer name pass", () => {
+    const plant = (text, file = STORE) => dialogCalls({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant("if (confirm('x')) go();"), [STORE]);
+    assert.deepEqual(plant('window.alert(1);', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant("globalThis.prompt('a');", REFS), [REFS]);
+    assert.deepEqual(plant('alert ("x");'), [STORE]);
+    assert.deepEqual(plant("globalThis['confirm']('x');"), [STORE]);
+    assert.deepEqual(plant('// confirm(x)\n/* alert(1) */'), []);
+    assert.deepEqual(plant('confirmedInline(x); const prompted = promptText(y); reconfirm(z);'), []);
+    assert.deepEqual(plant("const msg = 'confirm please';"), []);
+  });
+});
+
+describe('withTasksLock: every call of src/ outside adapters.js passes local (item 22b)', () => {
+  test('the real tree does, and there are calls to check (the rule is not vacuous)', () => {
+    const sources = readSources();
+    assert.deepEqual(lockCallsWithoutLocal(sources), []);
+    const calls = Object.entries(sources).filter(([f]) => f !== ADAPTERS).reduce((n, [, t]) => n + (stripComments(t).match(/\bwithTasksLock\s*\(/g) ?? []).length, 0);
+    assert.ok(calls >= 4, `${calls} calls`); // refs.js's runFileMaintenance and the store's three requests
+  });
+
+  test('planted sources: no options, options without local and a local that is only inside the callback fail; local in the options passes', () => {
+    const plant = (text, file = REFS) => lockCallsWithoutLocal({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('withTasksLock(fn, { mode, locks });'), [REFS]);
+    assert.deepEqual(plant('withTasksLock(fn);'), [REFS]);
+    assert.deepEqual(plant('await withTasksLock((held) => work(held, env.local), { mode, locks });'), [REFS]);
+    assert.deepEqual(plant('withTasksLock(async (held) => { local.get(k); }, opts);', STORE), [STORE]);
+    assert.deepEqual(plant('withTasksLock(fn, { mode, locks, local: env.local });'), []);
+    assert.deepEqual(plant('withTasksLock(fn, { local });'), []);
+    assert.deepEqual(plant('const o = { local: env.local };\nif (mode) o.mode = mode;\nwithTasksLock(fn, o);'), []); // refs.js's form: an options object built first
+    assert.deepEqual(plant('const o = {};\no.local = env.local;\nwithTasksLock(fn, o);'), []);
+    assert.deepEqual(plant('const o = { mode };\nwithTasksLock(fn, o);'), [REFS]);
+    assert.deepEqual(plant('withTasksLock(fn, o);'), [REFS]);
+    assert.deepEqual(plant('withTasksLock(fn, lockOptions(mode, signal));'), [REFS]);
+    assert.deepEqual(plant('withTasksLock(async (held) => { a(1, 2); }, lockOptions(local, signal));', STORE), []);
+    assert.deepEqual(plant('// withTasksLock(fn, { mode })\n/* withTasksLock(fn) */'), []);
+    assert.deepEqual(plant('withTasksLock(fn, { mode });', ADAPTERS), []);
+    assert.deepEqual(plant("withTasksLock(fn, { note: 'a, b', mode });"), [REFS]);
+  });
+});
+
+describe('lock gen: only adapters.js writes mp.lockGen (item 22a)', () => {
+  test('no other file of src/ writes or removes it', () => {
+    assert.deepEqual(lockGenWrites(readSources()), []);
+  });
+
+  test('adapters.js itself writes it (the rule is not vacuous)', () => {
+    assert.match(stripComments(readSources()[ADAPTERS]), /\.set\(LOCK_GEN_KEY\b/);
+  });
+
+  test('planted sources: local.set(LOCK_GEN_KEY, x) in store.js fails, each spelling, a comment and a read pass, adapters.js is not scanned', () => {
+    const plant = (text, file = STORE) => lockGenWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('local.set(LOCK_GEN_KEY, x);'), [STORE]);
+    assert.deepEqual(plant("env.local.set('mp.lockGen', '0000000000000001');", REFS), [REFS]);
+    assert.deepEqual(plant('local.remove(LOCK_GEN_KEY);', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant('// local.set(LOCK_GEN_KEY, x)\n/* local.remove("mp.lockGen") */'), []);
+    assert.deepEqual(plant('const n = local.get(LOCK_GEN_KEY);'), []);
+    assert.deepEqual(plant('local.set(LOCK_GEN_KEY, x);', ADAPTERS), []);
   });
 });
