@@ -17,9 +17,10 @@
 //   - guarded: `withTasksLock(fn, { local })`. Every read must equal, character for character, what the previous holder wrote, and the
 //     final counter must equal the total number of rounds (no lost update). This is the check the store relies on.
 //   - raw: `withTasksLock(fn)` with no `local` (part 1's probe): its stale reads are counted and annotated, never a failure (they show
-//     that the probe still has teeth in this engine; Chromium usually shows none). One thing is asserted there, the premise the check
-//     rests on: a read never sees a holder's later write (`b`) without its earlier one (`a`). WebKit's raw reads often see `a` but not
-//     yet `b` (a prefix, which the counter written last covers); the reverse was never seen.
+//     that the probe still has teeth in this engine; Chromium usually shows none). WebKit's raw reads often see `a` but not
+//     yet `b` (a prefix, which the counter written last covers). The reverse is counted too but not asserted: stale holders overlap in
+//     the raw rounds, so a reader can take one holder's `b` and another's `a` (seen about once in 600 rounds in WebKit). The premise the
+//     check rests on, one holder's writes arriving in its order, is asserted by the guarded variant, where holders never overlap.
 // The guarded variant also counts the reads of `mp.lockGen` (a counting Storage over localStorage): every read past one per round is a
 // re-read the check made because the counter hadn't arrived yet, i.e. a stale read it caught. Annotated, never asserted.
 //
@@ -193,9 +194,11 @@ for (const { kind, rounds, padUnits, timeout } of KINDS) {
     // The stale count is this engine's evidence, not a pass or fail (the guarded test is the check).
     expect(result.resultA.records).toHaveLength(rounds);
     expect(result.resultB.records).toHaveLength(rounds);
-    // The premise of the check: one holder's writes arrive in the order it made them (the counter is written last, so a page that has
-    // it has every write before it).
-    expect(t.aBehind, 'a read saw the second key\'s new value without the first key\'s').toBe(0);
+    // Not asserted here: whether a read can see the second key's new value with the first key's old one. In the raw rounds stale
+    // holders overlap (page Y writes a=7, b=7, then page X, from a stale read, writes a=5, b=5), so a reader can take Y's b and then X's
+    // a, which arrived between its two reads, with every writer's own order kept; it showed in WebKit about once in 600 rounds. The
+    // premise the check rests on (one holder's writes arrive in its order, the counter last) is what the guarded test asserts: there the
+    // holders never overlap and every round must read exactly the previous holder's value in both keys. The count is annotated above.
     expect(result.finalValue.left, 'the probe keys are removed at the end').toEqual([null, null, null]);
   });
 }
