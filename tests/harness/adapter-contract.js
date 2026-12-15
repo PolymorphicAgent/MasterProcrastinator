@@ -12,6 +12,7 @@
 //   local, localRO       the writable and the read-only local adapter over this page's / tab A's storage
 //   localB               tab B's writable local adapter over the same storage (Node only; one page has one storage)
 //   idb, idbRO           the writable and the read-only IndexedDB adapter
+//   preview              the preview's writable IndexedDB adapter, createIdbAdapter({ names: ['mpPreview'] }) (v1.2.2)
 //   locks                the lock helper under test (the host builds it as 'web' or 'local'; the locks cases only compare the order
 //                        of grants and settlements: Node grants a free lock synchronously, browsers in a later task)
 //   quotaProbeChars      the size of a string no storage here can hold
@@ -27,6 +28,7 @@
 // To add a case: append one object to CASES with its `envs`; the Node test and the browser spec pick it up by name.
 
 const FILES = 'masterProcrastinator';
+const PREVIEW = 'mpPreview';
 const LAYOUT = [{ name: 'files', keyPath: 'id' }];
 const DEADLINE = 300;
 
@@ -400,6 +402,55 @@ const idbCases = [
         release = null;
         const rec = await db.get('files', 'f_i10'); // queued behind everything the timed-out put started
         check(rec !== undefined && rec.name === 'old' && (await env.bodyText(rec)) === 'old', 'the old record did not stay unchanged');
+      } finally {
+        if (release) release();
+        db.close();
+      }
+    },
+  },
+  {
+    name: 'I11 the preview adapter opens mpPreview at version 1 with kv (keyPath key) and files (keyPath id) on a fresh profile, and the read-only real adapter beside it creates no masterProcrastinator',
+    envs: ['node', 'browser'],
+    async run(env) {
+      check(env.preview.kind === 'idb' && env.preview.readOnly === false, 'flags of the preview adapter');
+      same(await env.databaseNames(), [], 'databases before the open');
+      check((await env.idbRO.open(FILES)) === null, 'the read-only real open on a fresh profile is not null');
+      const db = await env.preview.open(PREVIEW);
+      try {
+        check(db.name === PREVIEW && db.readOnly === false, 'name and readOnly of the handle');
+        same(Array.from(db.stores).sort(), ['files', 'kv'], 'stores of the handle');
+        check((await env.idbRO.open(FILES)) === null, 'the read-only real open, with mpPreview present, is not null');
+        await db.put('kv', { key: 'hw.sort', value: 'manual' });
+        same(await db.get('kv', 'hw.sort'), { key: 'hw.sort', value: 'manual' }, 'a kv record round trip');
+        await db.put('files', { id: 'f_i11', ...env.body('p'), name: 'p', type: 'text/plain' });
+        same(await db.keys('files'), ['f_i11'], 'a files record in mpPreview');
+      } finally {
+        db.close();
+      }
+      same(await env.databaseNames(), [PREVIEW], 'only mpPreview exists');
+      const layout = await env.inspectDb(PREVIEW);
+      check(layout.version === 1, `mpPreview is at version ${layout.version}`);
+      same([...layout.stores].sort((a, b) => (a.name < b.name ? -1 : 1)), [{ name: 'files', keyPath: 'id' }, { name: 'kv', keyPath: 'key' }], 'the stores of mpPreview');
+      await rejectsNamed(env.preview.open(FILES), 'TypeError', 'the preview adapter opening masterProcrastinator');
+      await rejectsNamed(env.idb.open(PREVIEW), 'TypeError', 'the real adapter opening mpPreview');
+      same(await env.databaseNames(), [PREVIEW], 'a refused open made a database');
+    },
+  },
+  {
+    name: 'I12 a kv put that is not fresh, held past its deadline, rejects TimeoutError with no cleanup, and the previous value stays',
+    envs: ['node', 'browser'],
+    async run(env) {
+      const db = await env.preview.open(PREVIEW);
+      let release = null;
+      try {
+        await db.put('kv', { key: 'hw.sort', value: 'old' });
+        release = await env.holdStore(PREVIEW, 'kv');
+        const err = await rejectsNamed(db.put('kv', { key: 'hw.sort', value: 'new' }, { deadlineMs: DEADLINE }), 'TimeoutError', 'a held kv put');
+        check(!('cleanup' in err), 'a put that is not fresh has a cleanup property');
+        release();
+        release = null;
+        const rec = await db.get('kv', 'hw.sort'); // queued behind everything the timed-out put started
+        check(rec !== undefined && rec.value === 'old', 'the previous value did not stay');
       } finally {
         if (release) release();
         db.close();

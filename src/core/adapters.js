@@ -1,13 +1,17 @@
-// src/core/adapters.js (v1.2.1, roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2 that touches browser storage.
+// src/core/adapters.js (v1.2.1; v1.2.2 adds mpPreview and the lock token; roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2
+// that touches browser storage.
 //
 // What it holds:
 //   - createLocalAdapter: the `localStorage` adapter (get, set, remove, keys, onChange) and its `storage` event filter.
 //   - createIdbAdapter: the IndexedDB adapter over classic's `masterProcrastinator` database (open, then get, keys, put,
 //     delete, close; every call has a deadline, a write that timed out never lingers).
 //   - ReadOnlyError and the `readOnly` form of both adapters (preview mode refuses every write before the browser).
-//   - createAdapters({ mode }): the real adapters, or the read-only ones, over the same browser objects.
+//   - createAdapters({ mode }): the real adapters, or the read-only ones over the same browser objects plus the preview's own
+//     writable adapter over `mpPreview` (v1.2.2, §4.10).
 //   - createLocks and `locks`: the Web Lock helper, with a first-in first-out fallback for this page when the browser
 //     has no `navigator.locks`.
+//   - withTasksLock, isHeld and assertHeld (v1.2.2): the `mp.tasks` lock as a token an in-lock function can prove it holds; in
+//     preview mode the lock is a queue of this page only, never the browser's (§4.10).
 //   - fnv1a32 and sealOf: the seal of `hw.tasks` (§4.1, frozen: tests/fixtures/seal-vectors.json).
 //
 // The adapters take the browser objects they wrap as arguments and look the page's globals up at each call, so a unit
@@ -26,10 +30,17 @@ export const OPEN_TIMEOUT_MS = 5000;
 export const OP_DEADLINE_MS = 10000;
 export const LOCK_TASKS = 'mp.tasks';
 export const LOCK_PREVIEW = 'mp.preview';
+export const PREVIEW_DB = 'mpPreview';
+export const KV_STORE = 'kv';
 
-/** The stores of each database v2 may open: exactly what classic creates (`js/utils.js` openDB: keyPath 'id', no index). */
+/**
+ * The stores of each database v2 may open. `masterProcrastinator` is exactly what classic creates (`js/utils.js` openDB: keyPath 'id',
+ * no index). `mpPreview` is the preview's own (§4.10): `kv` holds `{ key, value }` (the copy of a localStorage key, a string), `files`
+ * has classic's layout so a record moves between the two databases unchanged.
+ */
 export const DB_LAYOUTS = Object.freeze({
   [FILES_DB]: Object.freeze([Object.freeze({ name: FILES_STORE, keyPath: 'id' })]),
+  [PREVIEW_DB]: Object.freeze([Object.freeze({ name: KV_STORE, keyPath: 'key' }), Object.freeze({ name: FILES_STORE, keyPath: 'id' })]),
 });
 
 export class ReadOnlyError extends Error {
@@ -539,10 +550,61 @@ export function createLocks(native = globalThis.navigator?.locks ?? null) {
 export const locks = createLocks();
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The mp.tasks lock as a token (v1.2.2)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Preview mode never takes a browser lock (§4.10): a preview tab must not make a /real.html tab's mutation wait, and it can't take
+// `mp.preview` either (the page holds it for its life as the one-tab guard; Web Locks are not reentrant). Only one preview tab runs at
+// a time, so a first-in first-out queue of this page serializes its own in-lock work.
+const previewLocks = createLocks(null);
+
+// The tokens whose callback is still running. A token is live while `fn(held)` runs and dead once its promise has settled.
+const liveTokens = new WeakSet();
+
+/**
+ * Run `fn(held)` while this page holds the `mp.tasks` lock (real mode; the browser's lock through `locks`, or the helper given) or its
+ * page-local stand-in (preview mode). `held` is a fresh frozen `{ mode }`; in-lock functions (refs.js, backups.js) take it first, check it
+ * with `assertHeld` and with `isHeld` after every await. The returned promise settles with what `fn` returns or throws.
+ * TypeError (a rejection): `fn` not a function, `mode` not 'real' or 'preview', or a `locks` option with mode 'preview'.
+ */
+export async function withTasksLock(fn, options = {}) {
+  if (typeof fn !== 'function') throw fail('withTasksLock', 'fn must be a function');
+  if (options === null || typeof options !== 'object') throw fail('withTasksLock', 'options must be an object');
+  const { mode = 'real', locks: given, signal } = options;
+  if (mode !== 'real' && mode !== 'preview') throw fail('withTasksLock', "mode must be 'real' or 'preview'");
+  if (mode === 'preview' && given !== undefined) throw fail('withTasksLock', "a locks option is not allowed in 'preview' mode");
+  const helper = mode === 'preview' ? previewLocks : (given ?? locks);
+  const callback = async () => {
+    const held = Object.freeze({ mode });
+    liveTokens.add(held);
+    try {
+      return await fn(held);
+    } finally {
+      liveTokens.delete(held);
+    }
+  };
+  return helper.request(LOCK_TASKS, signal ? { signal } : {}, callback);
+}
+
+/** Whether `held` is a token that `withTasksLock` made and whose callback is still running. */
+export function isHeld(held) {
+  return held !== null && typeof held === 'object' && liveTokens.has(held);
+}
+
+/** TypeError naming `fnName` for anything but a live token (a dead one, `{}`, `null`, a frozen look-alike). */
+export function assertHeld(held, fnName) {
+  if (!isHeld(held)) throw new TypeError(`${fnName}: the mp.tasks lock is not held`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The two sets of adapters
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** 'real': the adapters over the page's storage. 'preview': the read-only ones over the same objects (§4.10). */
+/**
+ * 'real': the adapters over the page's storage, `preview` null. 'preview': `local` and `idb` stay the read-only real adapters over the same
+ * objects (idb's `names` stay [FILES_DB]), and `preview` is the writable adapter over `mpPreview`, the only database a preview writes
+ * (§4.10). No adapter of either mode can write `masterProcrastinator` in preview mode or open `mpPreview` in real mode.
+ */
 export function createAdapters({ mode } = {}) {
   if (mode !== 'real' && mode !== 'preview') throw fail('createAdapters', "mode must be 'real' or 'preview'");
   const readOnly = mode === 'preview';
@@ -550,6 +612,7 @@ export function createAdapters({ mode } = {}) {
     mode,
     local: createLocalAdapter({ readOnly }),
     idb: createIdbAdapter({ readOnly }),
+    preview: readOnly ? createIdbAdapter({ names: [PREVIEW_DB] }) : null,
     locks,
   });
 }

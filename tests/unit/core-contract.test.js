@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 import { CASES } from '../harness/adapter-contract.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
-import { createIdbAdapter, createLocalAdapter, createLocks } from '../../src/core/adapters.js';
+import { PREVIEW_DB, createIdbAdapter, createLocalAdapter, createLocks } from '../../src/core/adapters.js';
 
 const HOLD_KEY = '__hold__';
 const NODE_QUOTA_CHARS = 400000; // L2's 100 KB fits, the probe below does not
@@ -29,6 +29,7 @@ function makeNodeEnv(locksKind) {
     localB: createLocalAdapter({ storage: tabB.storage, events: tabB.events }),
     idb: createIdbAdapter({ factory }),
     idbRO: createIdbAdapter({ factory, readOnly: true }),
+    preview: createIdbAdapter({ factory, names: [PREVIEW_DB] }),
     locks,
     quotaProbeChars: NODE_PROBE_CHARS,
     rawGet: (key) => (origin.map.has(key) ? origin.map.get(key) : null),

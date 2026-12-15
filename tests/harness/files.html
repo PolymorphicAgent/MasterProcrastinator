@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>files harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of tests/e2e/core/files.spec.js (v1.2.2). Served with the classic CSP, so the script is an external module file of the
+     same origin (script-src 'self'). The module imports src/core/{adapters,ids,db,blobs,refs,backups}.js and src/ui/raster.js, puts them on
+     window.__files and says "ready". The page WRITES storage (localStorage and IndexedDB of its own origin): it runs the file layer on the
+     real adapters, in the same origin as classic, so a spec can look at what classic makes of v2's records. -->
+<script type="module" src="files.js"></script>
+</head>
+<body>
+<h1>files harness page</h1>
+<p id="status">loading</p>
+</body>
+</html>

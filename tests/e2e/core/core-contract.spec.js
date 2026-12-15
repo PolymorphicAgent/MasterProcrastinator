@@ -5,6 +5,8 @@
 // Node over the fakes), the locks cases once per lock kind, and then three tests of its own: two pages and one lock, two pages and the
 // real `storage` events, and the seal that classic accepts. Every test is tagged @smoke so firefox and webkit run it too.
 //
+// The cases I11 and I12 (v1.2.2) are the preview adapter's: `env.preview` is a writable adapter over `mpPreview`.
+//
 // A case that an engine cannot run for a reason outside our code is skipped there with its reason (none yet).
 
 import { expect, test } from '@playwright/test';
@@ -28,9 +30,11 @@ test('the page loads every core module with no console error', { tag: '@smoke' }
   const names = await page.evaluate(() => Object.keys(window.__core).sort());
   expect(names).toEqual(['adapters', 'bus', 'ids', 'ready', 'raw', 'runCase', 'schema', 'semver'].sort());
   const exported = await page.evaluate(() => Object.keys(window.__core.adapters).sort());
+  // Changes on purpose in v1.2.2: PREVIEW_DB, KV_STORE, assertHeld, isHeld and withTasksLock join the v1.2.1 exports.
   expect(exported).toEqual([
-    'DB_LAYOUTS', 'FILES_DB', 'FILES_STORE', 'LOCK_PREVIEW', 'LOCK_TASKS', 'OPEN_TIMEOUT_MS', 'OP_DEADLINE_MS', 'ReadOnlyError',
-    'createAdapters', 'createIdbAdapter', 'createLocalAdapter', 'createLocks', 'fnv1a32', 'locks', 'sealOf',
+    'DB_LAYOUTS', 'FILES_DB', 'FILES_STORE', 'KV_STORE', 'LOCK_PREVIEW', 'LOCK_TASKS', 'OPEN_TIMEOUT_MS', 'OP_DEADLINE_MS', 'PREVIEW_DB',
+    'ReadOnlyError', 'assertHeld', 'createAdapters', 'createIdbAdapter', 'createLocalAdapter', 'createLocks', 'fnv1a32', 'isHeld', 'locks',
+    'sealOf', 'withTasksLock',
   ]);
 });
 

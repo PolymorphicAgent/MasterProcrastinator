@@ -1,4 +1,4 @@
-// The module script of tests/harness/core.html (v1.2.1, brief item 16). It imports the core modules and the adapter contract by relative
+// The module script of tests/harness/core.html (v1.2.1, brief item 16; v1.2.2 adds `env.preview`). It imports the core modules and the adapter contract by relative
 // paths (the dev server serves src/ and tests/harness/ in --dev only) and puts them on window.__core:
 //
 //   { adapters, schema, ids, semver, bus, runCase(name, locksKind), raw, ready: true }
@@ -132,6 +132,7 @@ function makeEnv(locksKind, blobs) {
     localB: null,
     idb: adapters.createIdbAdapter(),
     idbRO: adapters.createIdbAdapter({ readOnly: true }),
+    preview: adapters.createIdbAdapter({ names: [adapters.PREVIEW_DB] }),
     locks,
     quotaProbeChars: QUOTA_PROBE_CHARS,
     rawGet: raw.rawGet,

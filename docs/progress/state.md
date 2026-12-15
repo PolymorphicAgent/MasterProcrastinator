@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-14, evening UTC** (v1.2.1's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-15, UTC** (v1.2.2's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -21,9 +21,9 @@ this file at the next Finalize.
   `main` and `v1.1`.
 - **Pending with the owner:** retire the Oracle host once 1.1 has been in use for a few days (CP-1 step 10; until then it
   is the rollback target, §2.9).
-- **v1.2.0 and v1.2.1 are merged** (time and Markdown; adapters, schema, ids, locks; `src/core/`, nothing shipped imports
-  it yet, and no served file changed).
-- **Next step for a parent:** plan v1.2.2 from roadmap §7.
+- **v1.2.0, v1.2.1 and v1.2.2 are merged** (time and Markdown; adapters, schema, ids, locks; IndexedDB, files, references,
+  backups: `src/core/` and `src/ui/raster.js`, nothing shipped imports them yet, and no served file changed).
+- **Next step for a parent:** plan v1.2.3 (Store, ★) from roadmap §7.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
@@ -47,10 +47,12 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.1.6 deploy files and release 1.1 (★, CP-1) | the merge after d5baaa8 | `deploy/` (Dockerfile, compose, README), `tools/check-host.mjs`, `check-container.mjs`, `npm run doctor`, the repository checks, `VERSION` 1.1 and its notes, `compat-live1.spec.js` (classic 1.0 over 1.1 data) |
 | v1.2.0 time and Markdown | the merge after its Finalize commit | `src/core/time.js`, `src/core/markdown.js` (a token tree, classic's link scan, R3, B37 in the new app, `- ` lists), the parity and budget tests, `tests/harness/time-markdown.*` and `tests/e2e/core/`; no classic file changed |
 | v1.2.1 adapters, schema, ids, locks (★) | the merge after its Finalize commit | `src/core/adapters.js` (the only module that touches browser storage, the read-only preview form, the Web Lock helper, the seal), `schema.js` (views never written, patches, the verdict per key, `mp.settings`), `ids.js`, `bus.js`, `semver.js`; the fakes of the browser's storage, the adapter contract (Node and three engines), the source greps, the `v2-*` fixtures; no classic file changed |
+| fix/b30-flake | 6e079fc | `bugs-b30.spec.js` item 24's test waited on the request count, not on the held events, and failed about 1 run in 5 alone (on `main` too); it now disarms the held reads only when both are held; a test change only |
+| v1.2.2 IndexedDB, files, references, backups (★) | the merge after its Finalize commit | `src/core/db.js` (the file store over `masterProcrastinator` and the preview's `mpPreview`, fresh puts with their deadlines), `blobs.js` (kinds by their bytes, display and download URLs, one read and one URL per file while shown), `refs.js` (the holder set, `mp.protectedFiles`, the queue and the processor, classic's rules), `backups.js` (create, copy, list, delete, retention), `src/ui/raster.js`, the lock token and `mpPreview` in `adapters.js`, backup ids in `ids.js`; the harness page `files.html` and `files.spec.js`; no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.2.2 onward, in §7's order.
+1. v1.2.3 onward, in §7's order.
 
 ## Time gates
 
@@ -76,6 +78,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.1.6's Finalize | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.1.6 d3b0ddc | 1059 | 421 (none skipped on Linux) | 2626 passed, 102 skipped, 2 failed (one load-related, one older test race fixed in d5baaa8); timing pass 6 passed, 2 skipped | 11.6 min |
 | New machine, v1.2.0's fix loop 1 | 28 logical | about 62 GB | 7 (`MP_WORKERS`), with v1.2.1's suite at 7 at the same time | v1.2.0 fa94c54 | 1317 | 421 | 2653 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 19.5 min (two suites at once) |
 | New machine, v1.2.1 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.1 8806960 | 1668 | 421 | 2833 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 10.3 min |
+| New machine, v1.2.2's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.2 218f9e7 | 1989 | 421 | 2875 passed, 102 skipped; timing pass 16 passed, 2 skipped | e2e 12.0 min |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -159,6 +162,11 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   10 s) and `[webkit] bugs-b21:427` (no download in time), each passing alone (3 of 3, 10 of 10 repeated). Not load:
   `[desktop] untrusted-broken-image:146` failed 5 of 200 alone on `main` too, a test race in the spec (two valid orders of
   a shared info object), fixed in d5baaa8.
+- **v1.2.2 (integrate and fix loop 1), at 14 workers:** `[desktop] bugs-b21:677` (a live blob URL after closing the dialog) in one full
+  run and `[webkit] bugs-b21:258` ("an octet-stream URL gives a download") in another, each once under full load and 3 of 3
+  alone; the fix loop's full run was clean. **`bugs-b30:144` ("a stale draw's read for a file that no card shows any more")
+  is fixed:** it failed about 1 run in 5 alone, on `main` as on the branch, because the test waited on the request count
+  and not on the held events; `fix/b30-flake` (6e079fc) waits until both reads are held.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.
