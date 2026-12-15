@@ -530,7 +530,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     nothing. A counter or a receipt number above `MAX_SAFE_INTEGER - 4` reads as 0 (a page waits and fails stale at worst), and a hold
     never makes a counter or a receipt at or above it: when its next number would be, or the stored counter is unreadable, it takes
     one past the largest listed receipt below it, so a hostile counter lasts one hold and the counter goes back to a number every
-    page reads. Classic takes no lock and never writes the counter: its writes stay the seal's job. Accepted
+    page reads (a counter hand-edited to within a few of that bound can still let a lagging page pass until the pages reload:
+    accepted, since a counter climbs by one per write). Classic takes no lock and never writes the counter: its writes stay the seal's job. Accepted
     remaining risk: a holder whose tab closes or crashes within milliseconds of its release.
   - **Deadlines inside the lock.** Every IndexedDB operation started while `mp.tasks` is held has a deadline of about
     10 s. On expiry the transaction is aborted, the step counts as failed (soft backups as in §4.9, hard gates refuse,

@@ -725,7 +725,9 @@ async function restartNumber(helper) {
 // pass the check without proof of this hold's writes). `next` is max(N, own receipt) + 1; when that, a retry's next + 1, or an unreadable
 // stored counter says it can't be used (`next >= GEN_MAX`), `next` restarts once from the listed receipts (`restartNumber`) and the retries
 // go on from there, so a hostile counter lasts one hold and goes back to a number every page reads. Only if even that is at or above GEN_MAX
-// (a listed receipt of GEN_MAX - 1 or more: no code of this module makes one) does the hold publish nothing.
+// (a listed receipt of GEN_MAX - 1 or more, which a page that climbed from a hand-edited counter near GEN_MAX can hold) does the hold
+// publish nothing. Accepted residue (v1.2.3, the parent's ruling after fix loop 2): only a hand-edited mp.lockGen within a few of GEN_MAX
+// gets here or lowers the counter, and either can let a page with a lagging view pass until the pages reload.
 async function publish(helper, local, gen) {
   let next = Math.max(gen, ownReceipt?.gen ?? 0) + 1;
   let restarted = false;
