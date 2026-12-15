@@ -1,4 +1,4 @@
-// src/core/adapters.js (v1.2.1; v1.2.2 adds mpPreview and the lock token; roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2
+// src/core/adapters.js (v1.2.1; v1.2.2 adds mpPreview and the lock token; v1.2.3 the fresh-read guard; roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2
 // that touches browser storage.
 //
 // What it holds:
@@ -12,6 +12,9 @@
 //     has no `navigator.locks`.
 //   - withTasksLock, isHeld and assertHeld (v1.2.2): the `mp.tasks` lock as a token an in-lock function can prove it holds; in
 //     preview mode the lock is a queue of this page only, never the browser's (§4.10).
+//   - The fresh-read guard (v1.2.3, §4.4 "Fresh reads inside the lock"): `withTasksLock(fn, { local })` proves, after the grant and before `fn`
+//     runs, that this page's `localStorage` has reached the previous holder's writes (the counter `mp.lockGen` against the receipt locks
+//     `mp.tasks.gen:<n>` that `navigator.locks.query()` lists), and a hold that wrote publishes its own receipt and counter before the release.
 //   - fnv1a32 and sealOf: the seal of `hw.tasks` (§4.1, frozen: tests/fixtures/seal-vectors.json).
 //
 // The adapters take the browser objects they wrap as arguments and look the page's globals up at each call, so a unit
@@ -32,6 +35,11 @@ export const LOCK_TASKS = 'mp.tasks';
 export const LOCK_PREVIEW = 'mp.preview';
 export const PREVIEW_DB = 'mpPreview';
 export const KV_STORE = 'kv';
+export const LOCK_GEN_KEY = 'mp.lockGen';
+export const LOCK_RECEIPT_PREFIX = 'mp.tasks.gen:';
+export const FRESH_READ_MS = 10000;
+const GEN_DIGITS = 16;
+const GEN_RE = /^[0-9]{16}$/;
 
 /**
  * The stores of each database v2 may open. `masterProcrastinator` is exactly what classic creates (`js/utils.js` openDB: keyPath 'id',
@@ -89,6 +97,13 @@ export function sealOf(text) {
 // localStorage
 // ---------------------------------------------------------------------------------------------------------------------
 
+// The writes per storage area (every set or remove that didn't throw): how withTasksLock knows a hold wrote localStorage, whichever
+// adapter over that area wrote.
+const areaWrites = new WeakMap();
+const adapterAreas = new WeakMap();
+const writesOf = (area) => areaWrites.get(area) ?? 0;
+const bump = (area) => areaWrites.set(area, writesOf(area) + 1);
+
 export function createLocalAdapter({ storage, events, readOnly = false } = {}) {
   const store = () => storage ?? globalThis.localStorage;
 
@@ -101,13 +116,17 @@ export function createLocalAdapter({ storage, events, readOnly = false } = {}) {
     checkKey('local.set', key);
     if (typeof value !== 'string') throw fail('local.set', 'value must be a string');
     if (readOnly) throw new ReadOnlyError('set', key);
-    store().setItem(key, value);
+    const area = store();
+    area.setItem(key, value);
+    bump(area);
   }
 
   function remove(key) {
     checkKey('local.remove', key);
     if (readOnly) throw new ReadOnlyError('remove', key);
-    store().removeItem(key);
+    const area = store();
+    area.removeItem(key);
+    bump(area);
   }
 
   function keys() {
@@ -143,7 +162,9 @@ export function createLocalAdapter({ storage, events, readOnly = false } = {}) {
     };
   }
 
-  return Object.freeze({ kind: 'local', readOnly: Boolean(readOnly), get, set, remove, keys, onChange });
+  const adapter = Object.freeze({ kind: 'local', readOnly: Boolean(readOnly), get, set, remove, keys, onChange });
+  adapterAreas.set(adapter, store);
+  return adapter;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -444,6 +465,9 @@ export function createLocks(native = globalThis.navigator?.locks ?? null) {
   if (web) {
     return Object.freeze({
       kind: 'web',
+      // The native `query()`, its promise as it is (v1.2.3: the fresh-read guard lists the receipt locks with it). A native object without
+      // one gives a helper without it, and no guard: there is nothing to prove a read fresh with.
+      ...(typeof native.query === 'function' ? { query: () => native.query() } : {}),
       request(...args) {
         const [name, options, fn] = normalize(...args);
         const problem = lockProblem(name, options, fn);
@@ -561,26 +585,126 @@ const previewLocks = createLocks(null);
 // The tokens whose callback is still running. A token is live while `fn(held)` runs and dead once its promise has settled.
 const liveTokens = new WeakSet();
 
+export class StaleReadError extends Error {
+  constructor() {
+    super('mp.tasks: the reads in the lock could not be shown fresh before the deadline');
+    this.name = 'StaleReadError';
+  }
+}
+
+const genText = (n) => String(n).padStart(GEN_DIGITS, '0');
+function genOf(raw) {
+  if (typeof raw !== 'string' || !GEN_RE.test(raw)) return 0;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+function receiptGen(name) {
+  if (typeof name !== 'string' || !name.startsWith(LOCK_RECEIPT_PREFIX)) return 0;
+  return genOf(name.slice(LOCK_RECEIPT_PREFIX.length));
+}
+
+// This page's receipt: { gen, release } of the newest receipt lock it holds, or null.
+let ownReceipt = null;
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The fresh-read check: the newest receipt the lock manager lists is the generation of the last hold that changed localStorage. The
+// stored counter must have reached it (then every write of that hold, and of every earlier one, is visible here: the counter is written
+// last), or the receipt must be this page's own. Re-read in later tasks until then, up to FRESH_READ_MS.
+async function freshness(helper, local, signal) {
+  const snapshot = await helper.query();
+  let target = 0;
+  for (const lock of snapshot?.held ?? []) target = Math.max(target, receiptGen(lock?.name));
+  const deadline = Date.now() + FRESH_READ_MS;
+  let delay = 0;
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    const gen = genOf(local.get(LOCK_GEN_KEY));
+    if (gen >= target || (ownReceipt !== null && ownReceipt.gen === target)) return { gen: Math.max(gen, target) };
+    const left = deadline - Date.now();
+    if (left <= 0) throw new StaleReadError();
+    await pause(Math.min(delay, left)); // never past the deadline: the failure comes at FRESH_READ_MS, not a pause later
+    delay = delay === 0 ? 1 : Math.min(16, delay * 2);
+  }
+}
+
+function takeReceipt(helper, gen) {
+  return new Promise((resolveTaken) => {
+    let release;
+    const kept = new Promise((resolve) => {
+      release = resolve;
+    });
+    try {
+      helper.request(LOCK_RECEIPT_PREFIX + genText(gen), { ifAvailable: true }, (lock) => {
+        if (lock === null) {
+          resolveTaken(null);
+          return undefined;
+        }
+        resolveTaken({ gen, release });
+        return kept;
+      }).catch(() => resolveTaken(null));
+    } catch {
+      resolveTaken(null);
+    }
+  });
+}
+
+// After a hold that changed localStorage: the receipt first (granted, so the lock manager lists it before mp.tasks is released), then
+// the counter, written last, then the page's previous receipt is released. Never throws.
+async function publish(helper, local, gen) {
+  let next = Math.max(gen, ownReceipt?.gen ?? 0) + 1;
+  let receipt = null;
+  for (let tries = 0; tries < 3; tries++) {
+    receipt = await takeReceipt(helper, next);
+    if (receipt !== null) break;
+    next++;
+  }
+  try {
+    local.set(LOCK_GEN_KEY, genText(next));
+  } catch {
+    // full or unavailable: this page's receipt still names `next`, so other pages wait (and fail at their deadline) until this page
+    // writes the counter or closes; this page itself goes on (its own receipt).
+  }
+  if (receipt !== null) {
+    const old = ownReceipt;
+    ownReceipt = receipt;
+    if (old !== null) old.release();
+  }
+}
+
 /**
  * Run `fn(held)` while this page holds the `mp.tasks` lock (real mode; the browser's lock through `locks`, or the helper given) or its
  * page-local stand-in (preview mode). `held` is a fresh frozen `{ mode }`; in-lock functions (refs.js, backups.js) take it first, check it
  * with `assertHeld` and with `isHeld` after every await. The returned promise settles with what `fn` returns or throws.
+ * With `local` (a createLocalAdapter result) in real mode over Web Locks, the reads are proven fresh before `fn` runs, and a hold that
+ * changed localStorage publishes its generation before the release (v1.2.3).
  * TypeError (a rejection): `fn` not a function, `mode` not 'real' or 'preview', or a `locks` option with mode 'preview'.
  */
 export async function withTasksLock(fn, options = {}) {
   if (typeof fn !== 'function') throw fail('withTasksLock', 'fn must be a function');
   if (options === null || typeof options !== 'object') throw fail('withTasksLock', 'options must be an object');
-  const { mode = 'real', locks: given, signal } = options;
+  const { mode = 'real', locks: given, signal, local } = options;
   if (mode !== 'real' && mode !== 'preview') throw fail('withTasksLock', "mode must be 'real' or 'preview'");
   if (mode === 'preview' && given !== undefined) throw fail('withTasksLock', "a locks option is not allowed in 'preview' mode");
+  if (mode === 'real' && local !== undefined && !adapterAreas.has(local)) throw fail('withTasksLock', 'local must be a local adapter');
   const helper = mode === 'preview' ? previewLocks : (given ?? locks);
+  const guarded = mode === 'real' && local !== undefined && helper.kind === 'web' && typeof helper.query === 'function';
   const callback = async () => {
+    let check = null;
+    let area = null;
+    let before = 0;
+    if (guarded) {
+      check = await freshness(helper, local, signal);
+      area = adapterAreas.get(local)();
+      before = writesOf(area);
+    }
     const held = Object.freeze({ mode });
     liveTokens.add(held);
     try {
       return await fn(held);
     } finally {
       liveTokens.delete(held);
+      if (guarded && writesOf(area) !== before) await publish(helper, local, check.gen);
     }
   };
   return helper.request(LOCK_TASKS, signal ? { signal } : {}, callback);
