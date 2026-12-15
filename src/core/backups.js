@@ -24,7 +24,7 @@
 // build doesn't know, an unreadable record or a record whose id isn't a backup id, shrink `mp.protectedFiles` under `mayShrink: false`,
 // log, alert, confirm or prompt, or put a stored value into an error message. The clock is the global `Date.now()`, looked up at call time.
 
-import { ReadOnlyError, isHeld } from './adapters.js';
+import { LOCK_GEN_KEY, ReadOnlyError, isHeld } from './adapters.js';
 import { backupIdOf, isBackupId, isFileId, parseBackupId } from './ids.js';
 import {
   assertEnv, isQueueEntry, protectFiles, queueFileDeletes, readProtected, recomputeProtected, scanFileIds, settingsHolders, taskFileIds,
@@ -54,8 +54,11 @@ export const RETENTION = Object.freeze({
 
 const BACKUP_TYPE = 'application/json';
 
-/** The keys a backup never holds (§4.9, exact names): the device's reminder id and the two file-lifetime keys and the cleanup's list. */
-const EXCLUDED = Object.freeze(['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates']);
+/**
+ * The keys a backup never holds (§4.9, exact names): the device's reminder id, the two file-lifetime keys, the cleanup's list and the lock
+ * counter (v1.2.3: no restore may write an old `mp.lockGen` back).
+ */
+const EXCLUDED = Object.freeze(['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates', LOCK_GEN_KEY]);
 
 function fail(fnName, what) {
   return new TypeError(`${fnName}: ${what}`);
@@ -114,7 +117,7 @@ export function retainedBy(row, rank, createdAt, now) {
 
 /**
  * Does a backup hold this localStorage key (§4.9)? Every `hw.` key, `noFirstVisit`, `lastLoadedVersion` (exact names) and every `mp.` key
- * but the four excluded ones.
+ * but the five excluded ones.
  */
 export function isBackedUpKey(name) {
   if (typeof name !== 'string') return false;

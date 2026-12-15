@@ -100,7 +100,7 @@ describe('KEYS and KEY_RULES', () => {
     assert.deepEqual({ ...KEYS }, {
       tasks: 'hw.tasks', seal: 'hw.tasksSeal', sealBroken: 'hw.tasksSealBroken', themes: 'hw.mp_custom_themes_v1',
       activeTheme: 'hw.mp_active_theme_v1', settings: 'mp.settings', tiles: 'mp.tiles', pendingDeletes: 'mp.pendingDeletes',
-      protectedFiles: 'mp.protectedFiles', schema: 'hw.schema', classic: 'mp.classic',
+      protectedFiles: 'mp.protectedFiles', schema: 'hw.schema', classic: 'mp.classic', sealBrokenHandled: 'mp.sealBrokenHandled',
     });
     assert.equal(Object.isFrozen(KEYS), true);
     assert.equal(Object.isFrozen(KEY_RULES), true);

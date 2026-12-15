@@ -8,7 +8,8 @@
 // ids over an unreadable stored set; a throwing read of `mp.protectedFiles` treated as an empty unreadable value; a `ReadOnlyError`
 // turned into a `'failed'` result (the read-only case finds a result, not a throw); (fix loop 1, FX2-2) a throwing read of `hw.tasks`, `mp.tiles`
 // or `mp.settings` taken as an absent key (`return holders(null)` in `recomputeProtected`'s read helper); (FX2-8) an argument spread over a stored
-// array in `readBackupHolders` (`ids.push(...record.fileIds)`: the 200,000-id case throws a RangeError).
+// array in `readBackupHolders` (`ids.push(...record.fileIds)`: the 200,000-id case throws a RangeError); (v1.2.3, item 22b) `runFileMaintenance` calling
+// `withTasksLock` without `local` (the stale-view case finds the record deleted).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +17,9 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { loadStore } from '../helpers/store-vm.js';
-import { FILES_DB, OPEN_TIMEOUT_MS, PREVIEW_DB, createIdbAdapter, createLocalAdapter, withTasksLock } from '../../src/core/adapters.js';
+import {
+  FILES_DB, FRESH_READ_MS, OPEN_TIMEOUT_MS, PREVIEW_DB, StaleReadError, createIdbAdapter, createLocalAdapter, withTasksLock,
+} from '../../src/core/adapters.js';
 import { createBackup } from '../../src/core/backups.js';
 import { openFileStore } from '../../src/core/db.js';
 import { backupIdOf } from '../../src/core/ids.js';
@@ -102,6 +105,7 @@ function world({ initial = {}, quotaChars = Infinity, records = [] } = {}) {
     },
     read: (key) => origin.map.get(key) ?? null,
     set: (key, value) => origin.write(key, value),
+    stored: () => new Set(fake.records(FILES_DB, 'files').map(([k]) => k)),
     /** The writes a tab's own code made to `key` (a seed through `set()` is the origin's, with tab null). */
     writesOf: (key) => origin.log.filter((e) => e.key === key && e.tab !== null && e.op === 'set'),
   };
@@ -804,5 +808,113 @@ describe('runFileMaintenance', () => {
     assert.equal(request.mock.callCount(), 0);
     assert.equal(result.protect.status, 'noop');
     request.mock.restore();
+  });
+});
+
+// v1.2.3, brief item 22b: `runFileMaintenance` takes the lock with `local: env.local`, so every read of the recompute and the processor follows
+// `withTasksLock`'s fresh-read check (adapters.js). Mutation (scratch copy, never committed): call `withTasksLock` without `local` (the first case
+// finds the record deleted and the queue emptied).
+describe('runFileMaintenance and the fresh-read guard (v1.2.3, item 22b)', () => {
+  const GEN = 'mp.lockGen';
+  const gen = (n) => String(n).padStart(16, '0');
+
+  async function ownGen() {
+    const names = (await navigator.locks.query()).held.map((l) => l.name).filter((n) => n.startsWith('mp.tasks.gen:'));
+    return names.reduce((m, n) => Math.max(m, Number(n.slice('mp.tasks.gen:'.length))), 0);
+  }
+
+  function holdReceipt(n) {
+    return new Promise((resolve) => {
+      let release;
+      const kept = new Promise((r) => {
+        release = r;
+      });
+      navigator.locks.request(`mp.tasks.gen:${gen(n)}`, () => {
+        resolve({ release });
+        return kept;
+      });
+    });
+  }
+
+  /** A page whose localStorage answers from `stale` until `reads` reads of the counter have been made (`Infinity`: for ever). */
+  function lagging(real, stale, reads) {
+    let counted = 0;
+    return {
+      reads: () => counted,
+      storage: {
+        getItem(k) {
+          if (k === GEN) counted++;
+          if (counted <= reads) return Object.hasOwn(stale, k) ? stale[k] : null;
+          return real.getItem(k);
+        },
+        setItem: (k, v) => real.setItem(k, v),
+        removeItem: (k) => real.removeItem(k),
+        key: (i) => real.key(i),
+        get length() {
+          return real.length;
+        },
+      },
+    };
+  }
+
+  async function advance(ms) {
+    for (let left = ms; left > 0;) {
+      const step = Math.min(16, left);
+      left -= step;
+      mock.timers.tick(step);
+      await flush();
+      await flush();
+    }
+  }
+
+  const DUE = JSON.stringify([{ id: 'f_old', notBefore: NOW - 1000 }]);
+  const oldRecord = { id: 'f_old', blob: new Blob(['x']), name: 'old', type: 'text/plain' };
+
+  test('a receipt ahead of a counter that never arrives: it rejects StaleReadError at FRESH_READ_MS, deletes no record and leaves the queue as it was', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': DUE }, records: [oldRecord] });
+    const T = (await ownGen()) + 5;
+    w.set(GEN, gen(T));
+    const view = lagging(w.origin.tab('S').storage, { 'mp.pendingDeletes': DUE, [GEN]: gen(T - 2) }, Infinity);
+    const a = await w.tab('A', { local: createLocalAdapter({ storage: view.storage }) });
+    const other = await holdReceipt(T);
+    try {
+      const logBefore = w.origin.log.length;
+      const run = track(runFileMaintenance(a.env));
+      for (let i = 0; i < 40 && view.reads() === 0; i++) await settle(0);
+      await advance(FRESH_READ_MS - 1);
+      assert.equal(run.state, 'pending', 'still waiting at FRESH_READ_MS - 1');
+      await advance(1);
+      await settle(0);
+      assert.equal(run.state, 'rejected');
+      assert.ok(run.error instanceof StaleReadError);
+      assert.deepEqual([...w.stored()], ['f_old'], 'no record was deleted');
+      assert.equal(w.read('mp.pendingDeletes'), DUE, 'the queue is unchanged');
+      assert.equal(w.read('mp.protectedFiles'), null, 'the recompute wrote nothing');
+      assert.equal(w.origin.log.length, logBefore, 'nothing was written');
+    } finally {
+      other.release();
+    }
+  });
+
+  test('with the view caught up, the due entry is processed: the record is deleted and the queue emptied', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': DUE }, records: [oldRecord] });
+    const T = (await ownGen()) + 5;
+    w.set(GEN, gen(T));
+    const view = lagging(w.origin.tab('S').storage, { 'mp.pendingDeletes': DUE, [GEN]: gen(T - 2) }, 2);
+    const a = await w.tab('A', { local: createLocalAdapter({ storage: view.storage }) });
+    const other = await holdReceipt(T);
+    try {
+      const run = track(runFileMaintenance(a.env));
+      for (let i = 0; i < 40 && run.state === 'pending'; i++) {
+        await advance(16);
+        await settle(0);
+      }
+      assert.equal(run.state, 'resolved');
+      assert.deepEqual(run.value.process.deleted, ['f_old']);
+      assert.deepEqual([...w.stored()], []);
+      assert.equal(Number(w.read(GEN)), T + 1, 'the hold wrote, so it published its counter past the receipt');
+    } finally {
+      other.release();
+    }
   });
 });

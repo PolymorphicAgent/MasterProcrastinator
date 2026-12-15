@@ -4,7 +4,8 @@
 // depth), the key names and the "unreadable" verdict per read-modify-write key (`KEYS`, `KEY_RULES`, `readVerdict`),
 // item views and patches (`itemView`, `listView`, `patchItem`), the `mp.settings` schema (`SETTINGS_FIELDS`,
 // `settingsView`, `patchSettings`, `clampSetting`, `seedSettings`) and `mp.tiles` (`tilesView`, `patchTiles`), and
-// classic's inline-data rules (`inlineIconOf`, `isInlineAttachment`, `holdsInlineData`) word for word.
+// classic's inline-data rules (`inlineIconOf`, `isInlineAttachment`, `holdsInlineData`) word for word, and (v1.2.3) the
+// list-position helpers (`findItemIndex`, `moveInList`, classic's rules; `placeOf`, `insertAt`, the record of a removal).
 //
 // A view is what the screen shows: frozen, display-ready, never written to storage. A patch function copies the raw
 // value it is given (every key, in order, unknown fields and unknown values byte for byte), sets only the fields the
@@ -88,6 +89,7 @@ export const KEYS = Object.freeze({
   protectedFiles: 'mp.protectedFiles',
   schema: 'hw.schema',
   classic: 'mp.classic',
+  sealBrokenHandled: 'mp.sealBrokenHandled',
 });
 
 const row = (type, emptyString, onUnreadable) => Object.freeze({ type, emptyString, onUnreadable });
@@ -473,6 +475,115 @@ export function patchItem(raw, patch, options = {}) {
     throw new TypeError('patchItem: iconId cleared but iconDataURL left beside it');
   }
   return out;
+}
+
+// ---------- List positions (v1.2.3, classic's rules; roadmap §4.4) ----------
+
+/** How many neighbour ids `placeOf` records on each side of an item. */
+export const PLACE_IDS_MAX = 50;
+
+function checkListArg(fn, list) {
+  if (!Array.isArray(list)) throw new TypeError(`${fn}: list must be an array`);
+}
+
+function checkPlaceArg(fn, place) {
+  checkObjectArg(fn, 'place', place);
+  for (const side of ['before', 'after']) {
+    if (Object.hasOwn(place, side) && place[side] !== undefined && !Array.isArray(place[side])) {
+      throw new TypeError(`${fn}: place.${side} must be an array`);
+    }
+  }
+}
+
+/**
+ * Classic's `findTaskIndex`, word for word: a string finds the first object entry whose `id` is that string; an object
+ * with a string `id` the first object entry with that id; an object without one the first object entry whose
+ * JSON.stringify equals the target's. Non-object entries never match. -1 when none. Pure; reads and writes nothing.
+ */
+export function findItemIndex(list, target) {
+  checkListArg('findItemIndex', list);
+  if (typeof target === 'string') return list.findIndex((e) => isObject(e) && e.id === target);
+  if (!isObject(target)) return -1;
+  if (typeof target.id === 'string') return list.findIndex((e) => isObject(e) && e.id === target.id);
+  const text = JSON.stringify(target);
+  return list.findIndex((e) => isObject(e) && JSON.stringify(e) === text);
+}
+
+/**
+ * Classic's `moveTaskInList`, word for word, on a freshly read list (it splices `list` in place). `before` are the ids
+ * after the drop place, nearest first; `after` the ones before it, nearest first. The item goes before the first of
+ * `before` that the list still has; only when `before` is empty, after the first of `after` that it has; else to the
+ * end (so a non-empty `before` whose ids are all gone sends it to the end). A target that is gone does nothing.
+ * Returns the index it was moved to, or -1.
+ */
+export function moveInList(list, target, place = {}) {
+  checkListArg('moveInList', list);
+  checkPlaceArg('moveInList', place);
+  const { before = [], after = [] } = place;
+  const from = findItemIndex(list, target);
+  if (from < 0) return -1;
+  const [moved] = list.splice(from, 1);
+  let to = list.length;
+  if (before.length) {
+    for (const ref of before) {
+      const i = findItemIndex(list, ref);
+      if (i >= 0) { to = i; break; }
+    }
+  } else {
+    for (const ref of after) {
+      const i = findItemIndex(list, ref);
+      if (i >= 0) { to = i + 1; break; }
+    }
+  }
+  list.splice(to, 0, moved);
+  return to;
+}
+
+/**
+ * Where the item at `index` sits, for an undo: `before` the string ids of the object entries after it, nearest first;
+ * `after` those of the object entries before it, nearest first; each cut to the nearest PLACE_IDS_MAX. Non-object
+ * entries and objects without a string id are skipped. `index` is an integer from 0 to the list's length.
+ */
+export function placeOf(list, index) {
+  checkListArg('placeOf', list);
+  if (!Number.isInteger(index) || index < 0 || index > list.length) throw new TypeError('placeOf: index must be an integer within the list');
+  const before = [];
+  for (let i = index + 1; i < list.length && before.length < PLACE_IDS_MAX; i++) {
+    const e = list[i];
+    if (isObject(e) && typeof e.id === 'string') before.push(e.id);
+  }
+  const after = [];
+  for (let i = index - 1; i >= 0 && after.length < PLACE_IDS_MAX; i--) {
+    const e = list[i];
+    if (isObject(e) && typeof e.id === 'string') after.push(e.id);
+  }
+  return { before, after };
+}
+
+/**
+ * Put `item` into `list` (in place) by its recorded place: before the first of `before` that the list still has, else
+ * after the first of `after` that it has (whether or not `before` is empty: unlike `moveInList`), else at the end.
+ * Returns the index.
+ */
+export function insertAt(list, item, place = {}) {
+  checkListArg('insertAt', list);
+  if (!isObject(item)) throw new TypeError('insertAt: item must be an object');
+  checkPlaceArg('insertAt', place);
+  const { before = [], after = [] } = place;
+  let to = list.length;
+  let found = false;
+  for (const ref of before) {
+    const i = findItemIndex(list, ref);
+    if (i >= 0) { to = i; found = true; break; }
+  }
+  if (!found) {
+    for (const ref of after) {
+      const i = findItemIndex(list, ref);
+      if (i >= 0) { to = i + 1; break; }
+    }
+  }
+  list.splice(to, 0, item);
+  return to;
 }
 
 // ---------- mp.settings (§4.5) ----------

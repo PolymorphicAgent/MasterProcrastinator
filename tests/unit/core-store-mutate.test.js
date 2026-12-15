@@ -1,0 +1,1586 @@
+// tests/unit/core-store-mutate.test.js (v1.2.3, part 3b, brief items 12, 13, 15, 16 and 21): the store's operations (`addItem`, `updateItem`,
+// `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
+// failures and `run`, over v1.2.1's fakes with the real adapters (tests/helpers/store-world.js), `mock.timers` driving every timer.
+//
+// Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): write the list before the seal; leave
+// the new seal after a failed list write; restore the seal without the `remove` fallback; update the memory before the write; remove the inline
+// guard's in-place check; allow a dropped inline item without `confirmedInline`; queue every id the read list held (not `freedFiles`); take the
+// freed candidates after `apply`; queue before the write; apply a removed list under a non-empty memory without a decision; clear every completed
+// item instead of the targets; `addItem` with `color: null`; drop `removeAttachmentIds` in `updateItem`; let `replaceTasks` write over a
+// mismatched readable list; write a malformed group with its patch; refuse a group write when `mp.protectedFiles` is unreadable; reset without the
+// `prerestore`; include `mp.pendingDeletes` in `RAW_EXPORT_KEYS`; stamp a reorder; count the busy timer from the grant; no `AbortSignal` on the
+// wait; a `close()` that leaves an in-lock wait unsettled.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
+import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
+import { sealOf, sealedLocal } from '../helpers/seal.js';
+import { loadStore } from '../helpers/store-vm.js';
+import { classicPath } from '../helpers/paths.js';
+import { LOCK_GEN_KEY, withTasksLock } from '../../src/core/adapters.js';
+import { createBackup } from '../../src/core/backups.js';
+import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf } from '../../src/core/store.js';
+import { holdsInlineData as holds, parseJSON } from '../../src/core/schema.js';
+
+const NOW = 1_800_000_000_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const stores = [];
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW }));
+afterEach(async () => {
+  // a store's background work may still hold the lock: close and let it end, or the next test waits for it
+  const closes = stores.splice(0).map((s) => s.close());
+  try {
+    await finish(Promise.all(closes), 120000);
+  } catch {
+    // nothing more to wait for
+  }
+  mock.timers.reset();
+});
+
+function tabOf(w, label, opts) {
+  const t = w.tab(label, opts);
+  stores.push(t.store);
+  return t;
+}
+
+async function openTab(w, label = 'A', opts) {
+  const t = tabOf(w, label, opts);
+  await finish(t.store.load(), 400);
+  return t;
+}
+
+const listOf = (...items) => JSON.stringify(items);
+const L0 = listOf(item('t_a', { title: 'a' }), item('t_b', { title: 'b' }), item('t_c', { title: 'c' }), item('t_d', { title: 'd' }));
+const titleEdit = (id, title) => (list) => {
+  list.find((x) => x.id === id).title = title;
+  return list;
+};
+const ids = (raw) => JSON.parse(raw).map((x) => x.id);
+const foreignKeys = (w) => w.backupKeys().filter((k) => k.startsWith('b_foreign_'));
+const shadowKeys = (w) => w.backupKeys().filter((k) => k.startsWith('b_shadow_'));
+const storeWrites = (w) => w.origin.log.filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY);
+const keyOrder = (w) => storeWrites(w).map((e) => e.key);
+const noticeIds = (st) => st.notices.map((n) => n.id);
+const sealedWrite = (w, raw) => {
+  w.origin.write('hw.tasksSeal', sealOf(raw));
+  w.origin.write('hw.tasks', raw);
+};
+const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+const readJSON = (w, key) => JSON.parse(w.read(key));
+
+describe('the operations (item 12): stamps, results and writes only on change', () => {
+  test('addItem writes a sealed list: the item gets createdAt = updatedAt = now, completedAt null, a t_ id and no color key; seal first', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const r = await finish(a.store.addItem({ title: 'x' }));
+    assert.equal(r.status, 'written');
+    assert.match(r.id, /^t_[a-z0-9]{12}$/);
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((x) => x.id), ['t_a', 't_b', 't_c', 't_d', r.id]);
+    const added = stored[4];
+    assert.deepEqual(added, { id: r.id, title: 'x', due: '', description: '', iconId: null, attachments: [], completed: false, createdAt: NOW, updatedAt: NOW, completedAt: null });
+    assert.ok(!('color' in added), 'no color key: a reader shows the default');
+    assert.equal(w.read('hw.tasksSeal'), sealOf(w.read('hw.tasks')));
+    assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks'], 'the seal is written first');
+    assert.equal(a.store.tasks().raw, w.read('hw.tasks'));
+  });
+
+  test('addItem with a color keeps it; completed gives completedAt = now; a place puts it by insertAt; the reserved fields are a TypeError', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const r1 = await finish(a.store.addItem({ title: 'c', color: '#123456', completed: true }, { before: ['t_b'] }));
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((x) => x.id), ['t_a', r1.id, 't_b', 't_c', 't_d']);
+    assert.equal(stored[1].color, '#123456');
+    assert.equal(stored[1].completed, true);
+    assert.equal(stored[1].completedAt, NOW);
+    const r2 = await finish(a.store.addItem({ title: 'z' }, { after: ['t_a'] }));
+    assert.equal(ids(w.read('hw.tasks'))[1], r2.id);
+    for (const bad of [{ id: 't_x' }, { createdAt: 1 }, { updatedAt: 1 }, { completedAt: 1 }, { color: null }, { nope: 1 }]) {
+      await assert.rejects(a.store.addItem(bad), (err) => err instanceof TypeError && /addItem/.test(err.message));
+    }
+    const before = w.read('hw.tasks');
+    await assert.rejects(a.store.addItem({ title: 'x' }, { before: 'nope' }), TypeError);
+    assert.equal(w.read('hw.tasks'), before, 'a caller\'s mistake writes nothing');
+    await assert.rejects(a.store.addItem('x'), TypeError);
+  });
+
+  test('updateItem: a changed title sets updatedAt and leaves completedAt; completing sets both to now; un-completing sets completedAt null', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    mock.timers.tick(1000);
+    const r1 = await finish(a.store.updateItem('t_a', { title: 'A!' }));
+    assert.deepEqual([r1.status, r1.id], ['written', 't_a']);
+    let t = JSON.parse(w.read('hw.tasks'))[0];
+    assert.equal(t.title, 'A!');
+    assert.equal(t.updatedAt, NOW + 1000);
+    assert.equal(t.completedAt, null, 'completedAt is untouched by a title edit');
+    assert.equal(t.createdAt, 1_799_000_000_000);
+    mock.timers.tick(1000);
+    const r2 = await finish(a.store.updateItem('t_a', { completed: true }));
+    assert.equal(r2.status, 'written');
+    t = JSON.parse(w.read('hw.tasks'))[0];
+    assert.deepEqual([t.completed, t.updatedAt, t.completedAt], [true, NOW + 2000, NOW + 2000]);
+    mock.timers.tick(1000);
+    await finish(a.store.updateItem('t_a', { completed: false }));
+    t = JSON.parse(w.read('hw.tasks'))[0];
+    assert.deepEqual([t.completed, t.updatedAt, t.completedAt], [false, NOW + 3000, null]);
+  });
+
+  test('updateItem: a patch equal to the item is a noop with no stamp and no write; a target that is gone is missing', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const writes = storeWrites(w).length;
+    const r = await finish(a.store.updateItem('t_a', { title: 'a', completed: false }));
+    assert.equal(r.status, 'noop');
+    assert.equal(w.read('hw.tasks'), L0);
+    const r2 = await finish(a.store.updateItem('t_nope', { title: 'x' }));
+    assert.equal(r2.status, 'missing');
+    assert.equal(storeWrites(w).length, writes, 'nothing was written');
+  });
+
+  test('updateItem: an item with no string id gets a t_ id in the same patch, found by { index }; a numeric id counts as none', async () => {
+    const list = [item('t_a'), { title: 'no id', completed: false, createdAt: 5 }, { id: 7, title: 'numeric' }];
+    const w = storeWorld({ initial: sealedLocal(list) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem({ index: 1 }, { title: 'named' }));
+    assert.equal(r.status, 'written');
+    assert.match(r.id, /^t_[a-z0-9]{12}$/);
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.equal(stored[1].id, r.id);
+    assert.equal(stored[1].title, 'named');
+    assert.equal(stored[1].updatedAt, NOW);
+    assert.deepEqual(stored[2], { id: 7, title: 'numeric' }, 'the other items are written as read');
+    const r2 = await finish(a.store.updateItem({ index: 2 }, { title: 'n2' }));
+    assert.match(r2.id, /^t_/);
+    assert.deepEqual(await finish(a.store.updateItem({ index: 40 }, { title: 'x' })), { status: 'missing', ctx: {} });
+  });
+
+  test('updateItem: patch and restore that name id, createdAt or updatedAt (and a patch that names completedAt) are a TypeError, nothing written', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const writes = storeWrites(w).length;
+    for (const [patch, opts] of [
+      [{ updatedAt: 5 }, {}], [{ id: 't_z' }, {}], [{ createdAt: 5 }, {}], [{ completedAt: 5 }, {}],
+      [{}, { restore: { createdAt: 5 } }], [{}, { restore: { updatedAt: 5 } }], [{}, { restore: { id: 'x' } }],
+    ]) {
+      await assert.rejects(a.store.updateItem('t_a', patch, opts), (err) => err instanceof TypeError && /updateItem/.test(err.message));
+    }
+    await assert.rejects(a.store.updateItem('t_a', { nope: 1 }), TypeError);
+    await assert.rejects(a.store.updateItem('', { title: 'x' }), TypeError);
+    await assert.rejects(a.store.updateItem({ index: -1 }, { title: 'x' }), TypeError);
+    await assert.rejects(a.store.updateItem({ id: 't_a' }, { title: 'x' }), TypeError);
+    assert.equal(storeWrites(w).length, writes);
+    assert.equal(w.read('hw.tasks'), L0);
+  });
+
+  test('deleteItems, reinsertItems, moveItem and clearCompleted stamp nothing', async () => {
+    const list = [item('t_a'), item('t_b', { completed: true, completedAt: 5, updatedAt: 6 }), item('t_c'), item('t_d')];
+    const w = storeWorld({ initial: sealedLocal(list) });
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    const m = await finish(a.store.moveItem('t_a', { after: ['t_c'] }));
+    assert.equal(m.status, 'written');
+    const moved = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(moved.map((x) => x.id), ['t_b', 't_c', 't_a', 't_d']);
+    assert.deepEqual(moved.find((x) => x.id === 't_a'), item('t_a'), 'a reorder stamps nothing');
+    const back = await finish(a.store.moveItem('t_a', m.from));
+    assert.equal(back.status, 'written');
+    assert.equal(w.read('hw.tasks'), before, 'moveItem(id, from) restores the order byte for byte');
+    const d = await finish(a.store.deleteItems(['t_c']));
+    assert.deepEqual(JSON.parse(w.read('hw.tasks')).find((x) => x.id === 't_b'), list[1]);
+    const ri = await finish(a.store.reinsertItems(d.removed));
+    assert.equal(ri.status, 'written');
+    assert.equal(w.read('hw.tasks'), before, 'a delete and its reinsert leave hw.tasks byte for byte as before');
+    const c = await finish(a.store.clearCompleted({ targets: ['t_b'] }));
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_c', 't_d']);
+    assert.deepEqual(c.removed.map((r) => r.id), ['t_b']);
+    assert.deepEqual(JSON.parse(w.read('hw.tasks')).find((x) => x.id === 't_a'), list[0], 'no other item was stamped');
+    const ri2 = await finish(a.store.reinsertItems(c.removed));
+    assert.equal(ri2.status, 'written');
+    assert.equal(w.read('hw.tasks'), before);
+  });
+
+  test('a delete of the last two items and its reinsert restore the list byte for byte: reinserted in the reverse order of removal', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const d = await finish(a.store.deleteItems(['t_c', 't_d', 't_gone', 't_a']));
+    assert.equal(d.status, 'written');
+    assert.deepEqual(d.removed.map((r) => r.id), ['t_c', 't_d', 't_a']);
+    assert.deepEqual(d.missing, ['t_gone']);
+    assert.deepEqual(d.removed[1], { id: 't_d', json: JSON.stringify(item('t_d', { title: 'd' })), before: [], after: ['t_b', 't_a'] });
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_b']);
+    const r = await finish(a.store.reinsertItems(d.removed));
+    assert.deepEqual([r.status, r.reinserted], ['written', ['t_a', 't_d', 't_c']]);
+    assert.equal(w.read('hw.tasks'), L0);
+  });
+
+  test('moveItem: a stamp-free reorder (mutation: stamp a reorder); the same place is a noop; a gone target is missing', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const r = await finish(a.store.moveItem('t_d', { before: ['t_a'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.from, { before: [], after: ['t_c', 't_b', 't_a'] });
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_d', 't_a', 't_b', 't_c']);
+    assert.ok(JSON.parse(w.read('hw.tasks')).every((x) => x.updatedAt === 1_799_000_000_000), 'no item has a new updatedAt');
+    const same = await finish(a.store.moveItem('t_d', { before: ['t_a'] }));
+    assert.equal(same.status, 'noop');
+    assert.equal((await finish(a.store.moveItem('t_zz', {}))).status, 'missing');
+    await assert.rejects(a.store.moveItem('t_a', { before: 'x' }), TypeError);
+  });
+
+  test('writes only on change: an apply that returns the list unchanged, null, or [] over an absent list writes nothing, not even the seal', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const n = storeWrites(w).length;
+    assert.equal((await finish(a.store.mutateTasks((list) => list))).status, 'noop');
+    assert.equal((await finish(a.store.mutateTasks(() => null))).status, 'noop');
+    assert.equal(storeWrites(w).length, n);
+    const w2 = storeWorld({});
+    const b = await openTab(w2);
+    const k = storeWrites(w2).length;
+    assert.equal((await finish(b.store.mutateTasks(() => []))).status, 'noop');
+    assert.equal(w2.read('hw.tasks'), null);
+    assert.equal(storeWrites(w2).length, k);
+  });
+});
+
+describe('results an undo builds on (item 12)', () => {
+  const R0 = listOf(
+    item('t_a', { title: 'a', due: '2026-12-20', description: 'desc', color: '#112233' }),
+    item('t_b', { title: 'b', completed: true, completedAt: 1_799_500_000_000, dueTime: '10:00' }),
+    item('t_c'),
+  );
+
+  test('before lists exactly the fields the call changed: values as read, absent for the ones the item lacked, completedAt included when completing', async () => {
+    const w = storeWorld({ initial: sealedLocal(R0) });
+    const a = await openTab(w);
+    mock.timers.tick(5000);
+    const r = await finish(a.store.updateItem('t_a', { title: 'A2', due: '2026-12-21', completed: true, location: 'home' }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.before.values, { title: 'a', due: '2026-12-20', completed: false, updatedAt: 1_799_000_000_000, completedAt: null });
+    assert.deepEqual(r.before.absent, ['location']);
+    assert.equal(r.id, 't_a');
+    const r2 = await finish(a.store.updateItem('t_c', { description: 'new' }));
+    assert.deepEqual(r2.before, { values: { description: '', updatedAt: 1_799_000_000_000 }, absent: [] });
+  });
+
+  test('feeding before back (patch/restore for values, remove for the removable absent ones) gives the item as read, except updatedAt', async () => {
+    const w = storeWorld({ initial: sealedLocal(R0) });
+    const a = await openTab(w);
+    const asRead = JSON.parse(R0)[1];
+    mock.timers.tick(5000);
+    const r = await finish(a.store.updateItem('t_b', { completed: false, location: 'x', title: 'bb' }, { remove: ['dueTime'] }));
+    assert.equal(r.status, 'written');
+    const now = JSON.parse(w.read('hw.tasks'))[1];
+    assert.equal(now.completedAt, null);
+    const { updatedAt: _u, completedAt, dueTime, ...patchValues } = r.before.values;
+    const undo = await finish(a.store.updateItem('t_b', patchValues, { restore: { completedAt, dueTime }, remove: r.before.absent }));
+    assert.equal(undo.status, 'written');
+    const back = JSON.parse(w.read('hw.tasks'))[1];
+    const { updatedAt: u1, ...restored } = back;
+    const { updatedAt: u0, ...original } = asRead;
+    assert.deepEqual(restored, original);
+    assert.equal(u1, NOW + 5000, 'the undo is a content change and stamps');
+    assert.equal(u0, 1_799_000_000_000);
+  });
+
+  test('a restore of an unknown value writes it byte for byte', async () => {
+    const w = storeWorld({ initial: sealedLocal(R0) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_c', {}, { restore: { due: 'someday' } }));
+    assert.equal(r.status, 'written');
+    assert.equal(JSON.parse(w.read('hw.tasks'))[2].due, 'someday');
+    assert.match(w.read('hw.tasks'), /"due":"someday"/);
+    assert.deepEqual(r.before.values.due, '');
+  });
+
+  test('restore may name completedAt: an undo of an un-complete is not re-stamped by the completion rule', async () => {
+    const w = storeWorld({ initial: sealedLocal(R0) });
+    const a = await openTab(w);
+    await finish(a.store.updateItem('t_b', { completed: false }));
+    assert.equal(JSON.parse(w.read('hw.tasks'))[1].completedAt, null);
+    mock.timers.tick(9000);
+    const r = await finish(a.store.updateItem('t_b', { completed: true }, { restore: { completedAt: 1_799_500_000_000 } }));
+    assert.equal(r.status, 'written');
+    const t = JSON.parse(w.read('hw.tasks'))[1];
+    assert.deepEqual([t.completed, t.completedAt, t.updatedAt], [true, 1_799_500_000_000, NOW + 9000]);
+  });
+});
+
+describe('attachments through updateItem (item 12)', () => {
+  const AL = listOf(
+    item('t_a', { attachments: [{ id: 'f_1', name: 'one.txt', type: 'text/plain', extra: 'kept?' }, { id: 'f_2', name: 'two.txt', type: 'text/plain' }] }),
+    item('t_b', { iconId: 'f_3', attachments: [{ id: 'f_2', name: 'two.txt', type: 'text/plain' }] }),
+  );
+  const one = { id: 'f_1', name: 'one.txt', type: 'text/plain' };
+
+  test('a dropped reference named in removeAttachmentIds: the rest is written as { id, name, type }; the id another item holds is not queued', async () => {
+    const w = storeWorld({ initial: sealedLocal(AL), files: ['f_1', 'f_2', 'f_3'] });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_a', { attachments: [one] }, { removeAttachmentIds: ['f_2'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(JSON.parse(w.read('hw.tasks'))[0].attachments, [one]);
+    assert.deepEqual(w.queue(), [], 'f_2 is still referenced by t_b');
+    assert.equal(r.queue, undefined);
+  });
+
+  test('the dropped id that no other item holds is queued with notBefore = now + 24 h', async () => {
+    const w = storeWorld({ initial: sealedLocal(AL), files: ['f_1', 'f_2', 'f_3'] });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_b', { attachments: [], iconId: null }, { removeAttachmentIds: ['f_2'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(w.queue(), [{ id: 'f_3', notBefore: NOW + DAY }], 'f_3 (the icon) is freed, f_2 is still on t_a');
+    const r2 = await finish(a.store.updateItem('t_a', { attachments: [one] }, { removeAttachmentIds: ['f_2'] }));
+    assert.equal(r2.status, 'written');
+    assert.deepEqual(w.queue().map((e) => e.id), ['f_3', 'f_2']);
+    assert.equal(r2.queue.status, 'written');
+  });
+
+  test('a dropped reference that is not named is a TypeError and nothing is written', async () => {
+    const w = storeWorld({ initial: sealedLocal(AL), files: ['f_1', 'f_2'] });
+    const a = await openTab(w);
+    await a.store.idle();
+    const n = storeWrites(w).length;
+    await assert.rejects(a.store.updateItem('t_a', { attachments: [one] }), (err) => err instanceof TypeError && /updateItem/.test(err.message));
+    assert.equal(storeWrites(w).length, n);
+    assert.equal(w.read('hw.tasks'), AL);
+    assert.deepEqual(w.queue(), []);
+  });
+});
+
+describe('two stores on one storage (§7 test 1)', () => {
+  const XL = listOf(item('t_x', { title: 'x' }), item('t_y', { title: 'y' }), item('t_z', { title: 'z' }));
+  async function two() {
+    const w = storeWorld({ initial: sealedLocal(XL), delivery: 'hold' }); // no tab hears the other's writes: B stays stale
+    const a = await openTab(w, 'A');
+    const b = await openTab(w, 'B');
+    return { w, a, b };
+  }
+
+  test('delete vs stale tab: B edits y after A deleted x: x stays gone, y has the edit; B editing x is missing and does not resurrect it', async () => {
+    const { w, a, b } = await two();
+    assert.equal((await finish(a.store.deleteItems(['t_x']))).status, 'written');
+    assert.equal(b.store.tasks().raw, XL, 'B has not adopted');
+    const r = await finish(b.store.updateItem('t_y', { title: 'y2' }));
+    assert.equal(r.status, 'written');
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((t) => [t.id, t.title]), [['t_y', 'y2'], ['t_z', 'z']]);
+    const miss = await finish(b.store.updateItem('t_x', { title: 'x2' }));
+    assert.equal(miss.status, 'missing');
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_y', 't_z'], 'x is not resurrected');
+    assert.deepEqual(foreignKeys(w), [], 'a stale tab that never heard of the write is no old code');
+  });
+
+  for (const first of ['A', 'B']) {
+    test(`reorder vs edit (${first} first): A moves x before z, B edits x's title: both hold`, async () => {
+      const { w, a, b } = await two();
+      const move = () => finish(a.store.moveItem('t_x', { before: ['t_z'] }));
+      const edit = () => finish(b.store.updateItem('t_x', { title: 'x edited' }));
+      if (first === 'A') {
+        await move();
+        await edit();
+      } else {
+        await edit();
+        await move();
+      }
+      const stored = JSON.parse(w.read('hw.tasks'));
+      assert.deepEqual(stored.map((t) => t.id), ['t_y', 't_x', 't_z']);
+      assert.equal(stored[1].title, 'x edited');
+    });
+  }
+
+  test('edit vs delete: A edits x, B deletes x after: x is gone', async () => {
+    const { w, a, b } = await two();
+    await finish(a.store.updateItem('t_x', { title: 'x edited' }));
+    const del = await finish(b.store.deleteItems(['t_x']));
+    assert.equal(del.status, 'written');
+    assert.deepEqual(del.removed.map((r) => r.id), ['t_x']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_y', 't_z']);
+  });
+
+  test('B edits x after A deleted it: missing', async () => {
+    const { w, a, b } = await two();
+    await finish(a.store.deleteItems(['t_x']));
+    assert.equal((await finish(b.store.updateItem('t_x', { title: 'late' }))).status, 'missing');
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_y', 't_z']);
+  });
+});
+
+describe('a restore after an old write (§7 test 4) and a group write while a decision is pending', () => {
+  test('A edits, an old write lands, the foreign record holds the edit and the shadow does not; a run that replaces the list restores the edit byte for byte', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const shadowBefore = shadowKeys(w);
+    assert.equal(shadowBefore.length, 1);
+    await finish(a.store.updateItem('t_a', { title: 'A edit' }));
+    const edited = w.read('hw.tasks');
+    assert.equal(a.store.tasks().raw, edited);
+    const old = listOf(item('t_a', { title: 'old tab' }));
+    w.origin.write('hw.tasks', old); // an old write: no seal, the shadow debounce has not fired
+    await settle(400);
+    assert.equal(a.store.tasks().raw, old);
+    const fk = foreignKeys(w);
+    assert.equal(fk.length, 1);
+    assert.equal((await w.blobKeys(fk[0]))['hw.tasks'], edited, 'the foreign record holds A\'s edit');
+    for (const k of shadowKeys(w)) assert.notEqual((await w.blobKeys(k))['hw.tasks'], edited, 'the shadow does not');
+    const r = await finish(a.store.run('restore', async (tx) => {
+      const keys = await w.blobKeys(fk[0]);
+      return tx.replaceTasks(parseJSON(keys['hw.tasks']));
+    }));
+    assert.equal(r.status, 'written');
+    assert.equal(a.store.tasks().raw, edited, 'byte for byte');
+    assert.equal(w.read('hw.tasks'), edited);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(edited));
+  });
+
+  test('with every put failing an old write leaves a decision pending, and mutateKey on mp.settings still writes while tasks are refused', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), files: ['f_old'] });
+    const a = await openTab(w);
+    w.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    w.origin.write('hw.tasks', listOf(item('t_a', { title: 'old' })));
+    await settle(400);
+    assert.ok(a.store.state().pendingForeign !== null);
+    const r = await finish(a.store.mutateKey('mp.settings', (v) => ({ ...v, sort: 'title' })));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(readJSON(w, 'mp.settings'), { sort: 'title' });
+    assert.ok(a.store.state().pendingForeign !== null, 'the decision is still pending');
+    const t = await finish(a.store.updateItem('t_a', { title: 'x' }));
+    assert.deepEqual([t.status, t.reason], ['refused', 'foreign-pending']);
+    assert.deepEqual(a.store.group('mp.settings'), { raw: '{"sort":"title"}', state: 'ok' });
+  });
+});
+
+describe('inline files (item 13, §7 test 9)', () => {
+  const inl = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
+  const INL = JSON.stringify(inl);
+
+  for (const [name, rule, cause] of [
+    ['an open that fails', { kind: 'error', name: 'UnknownError' }, 'unavailable'],
+    ['an open that never settles', { kind: 'never' }, 'timeout'],
+  ]) {
+    test(`${name}: inline items are refused an edit or a move, saved untouched beside a plain edit, skipped by a delete, and a confirmed delete reinserts byte for byte`, async () => {
+      const w = storeWorld({ initial: sealedLocal(inl) });
+      w.fake.onOpen = () => rule;
+      const a = tabOf(w, 'A');
+      await finish(a.store.load(), 6000);
+      assert.equal(a.store.state().filesCause, cause);
+      assert.deepEqual({ ...a.store.state().inline, causes: [...a.store.state().inline.causes] }, { count: 2, causes: ['unavailable'] });
+      const e = await finish(a.store.updateItem('t_inline001', { title: 'x' }));
+      assert.deepEqual([e.status, e.reason, e.ids], ['refused', 'inline', ['t_inline001']]);
+      const m = await finish(a.store.moveItem('t_inline002', { before: ['t_inline003'] }));
+      assert.deepEqual([m.status, m.reason], ['refused', 'inline']);
+      assert.equal(w.read('hw.tasks'), INL, 'byte for byte unchanged');
+      assert.equal(w.origin.log.length, 0);
+      const ok = await finish(a.store.updateItem('t_inline003', { title: 'plain edit' }));
+      assert.equal(ok.status, 'written');
+      const stored = JSON.parse(w.read('hw.tasks'));
+      assert.equal(JSON.stringify(stored[0]), JSON.stringify(inl[0]));
+      assert.equal(JSON.stringify(stored[1]), JSON.stringify(inl[1]));
+      assert.equal(stored[2].title, 'plain edit');
+      const before = w.read('hw.tasks');
+      const skip = await finish(a.store.deleteItems(['t_inline001']));
+      assert.deepEqual([skip.status, skip.skipped, skip.removed], ['noop', ['t_inline001'], []]);
+      assert.equal(w.read('hw.tasks'), before);
+      const del = await finish(a.store.deleteItems(['t_inline001'], { confirmedInline: ['t_inline001'] }));
+      assert.equal(del.status, 'written');
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_inline002', 't_inline003']);
+      assert.deepEqual(a.store.state().inline.count, 1);
+      const back = await finish(a.store.reinsertItems(del.removed));
+      assert.equal(back.status, 'written');
+      assert.equal(w.read('hw.tasks'), before, 'the reinsert leaves hw.tasks byte for byte as before the delete');
+      assert.equal(a.store.state().inline.count, 2);
+      const again = await finish(a.store.reinsertItems(del.removed));
+      assert.deepEqual([again.status, again.skipped], ['noop', ['t_inline001']], 'an id already in the list is skipped');
+    });
+  }
+
+  test('a mutateTasks whose apply edits an inline item in place, drops one without confirmedInline or adds a copy of one is refused inline', async () => {
+    const w = storeWorld({ initial: sealedLocal(inl) });
+    const a = await openTab(w);
+    const refusals = [
+      ['an in-place edit', (list) => { list[0].title = 'changed'; return list; }],
+      ['a dropped item', (list) => { list.splice(1, 1); return list; }],
+      ['a copy', (list) => { list.push(structuredClone(list[0])); return list; }],
+      ['a duplicate reference', (list) => { list.push(list[1]); return list; }],
+      ['inline data added to a plain item', (list) => { list[2].attachments = [{ name: 'n', type: 'text/plain', dataURL: 'data:text/plain;base64,AA==' }]; return list; }],
+    ];
+    for (const [name, apply] of refusals) {
+      const r = await finish(a.store.mutateTasks(apply));
+      assert.deepEqual([name, r.status, r.reason], [name, 'refused', 'inline']);
+      assert.equal(w.read('hw.tasks'), INL, name);
+    }
+    assert.equal(w.origin.log.filter((e) => e.key === 'hw.tasks').length, 0);
+    const r = await finish(a.store.mutateTasks((list) => { list.splice(1, 1); return list; }, { confirmedInline: ['t_inline002'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_inline001', 't_inline003']);
+    const r2 = await finish(a.store.mutateTasks((list) => { list.push(item('t_other', { title: 'plain' })); return list; }));
+    assert.equal(r2.status, 'written');
+  });
+
+  test('the deleted-inline set is this session only: a new store cannot reinsert what the old one deleted', async () => {
+    const w = storeWorld({ initial: sealedLocal(inl) });
+    const a = await openTab(w, 'A');
+    const del = await finish(a.store.deleteItems(['t_inline001'], { confirmedInline: ['t_inline001'] }));
+    assert.equal(del.status, 'written');
+    await a.store.close();
+    const b = await openTab(w, 'B');
+    const r = await finish(b.store.reinsertItems(del.removed));
+    assert.deepEqual([r.status, r.reason], ['refused', 'inline']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_inline002', 't_inline003']);
+  });
+
+  test('Clear completed skips a completed inline item and counts it; the plain completed one is removed', async () => {
+    const list = JSON.parse(INL);
+    list[0].completed = true;
+    const w = storeWorld({ initial: sealedLocal(list) });
+    w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+    const a = tabOf(w, 'A');
+    await finish(a.store.load(), 6000);
+    const r = await finish(a.store.clearCompleted({ targets: ['t_inline001', 't_inline003'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.skipped, ['t_inline001']);
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_inline003']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_inline001', 't_inline002']);
+    assert.equal(JSON.stringify(JSON.parse(w.read('hw.tasks'))[0]), JSON.stringify(list[0]), 'the skipped item is written as read');
+  });
+});
+
+describe('clear completed takes the confirmed set (item 12)', () => {
+  test('a stale tab\'s targets: an item another tab completed meanwhile stays, one it un-completed stays, the rest of the targets go', async () => {
+    const CL = listOf(
+      item('t_x', { completed: true }), item('t_y', { completed: false }), item('t_z', { completed: true }), item('t_w', { completed: true }), item('t_v', { completed: false }),
+    );
+    const w = storeWorld({ initial: sealedLocal(CL), delivery: 'hold' });
+    const a = await openTab(w, 'A');
+    const b = await openTab(w, 'B');
+    const targets = b.store.tasks().views.filter((v) => v.completed).map((v) => v.id);
+    assert.deepEqual(targets, ['t_x', 't_z', 't_w']);
+    await finish(a.store.updateItem('t_y', { completed: true }));
+    await finish(a.store.updateItem('t_z', { completed: false }));
+    const r = await finish(b.store.clearCompleted({ targets }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_x', 't_w']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_y', 't_z', 't_v']);
+    assert.deepEqual(r.skipped, []);
+    assert.deepEqual(r.missing, []);
+  });
+
+  test('targets not found are in missing, an { index } target is resolved to the shown item, an event is never cleared', async () => {
+    const list = [item('t_a', { completed: true }), { title: 'no id', completed: true }, item('t_e', { completed: true, kind: 'event' }), item('t_b')];
+    const w = storeWorld({ initial: sealedLocal(list) });
+    const a = await openTab(w);
+    const r = await finish(a.store.clearCompleted({ targets: ['t_gone', { index: 1 }, 't_e', { index: 99 }] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), [null]);
+    assert.deepEqual(r.missing, ['t_gone', null]);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_e', 't_b']);
+    await assert.rejects(a.store.clearCompleted({}), TypeError);
+    await assert.rejects(a.store.clearCompleted({ targets: [5] }), TypeError);
+  });
+});
+
+describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
+  // Node's JSON.stringify throws a RangeError from about 6,000 levels; the item is stored (a hostile or other-engine write) and read back
+  // without recursion. Every operation ends a result, never a throw, and writes nothing.
+  const DEPTH = 10000;
+  const deep = '['.repeat(DEPTH) + ']'.repeat(DEPTH);
+
+  for (const withId of [false, true]) {
+    describe(withId ? 'with a string id' : 'with no id', () => {
+      async function deepTab() {
+        const raw = `[{${withId ? '"id":"t_deep",' : ''}"title":"d","completed":true,"deep":${deep}},{"id":"t_ok","title":"ok","completed":true}]`;
+        const w = storeWorld({ initial: sealedLocal(raw) });
+        const a = await openTab(w);
+        assert.equal(a.store.state().phase, 'ready');
+        return { w, a };
+      }
+      const targets = withId ? [['{ index }', { index: 0 }], ['the id', 't_deep']] : [['{ index }', { index: 0 }]];
+
+      for (const [label, target] of targets) {
+        const ops = {
+          updateItem: (a) => a.store.updateItem(target, { title: 'n' }),
+          deleteItems: (a) => a.store.deleteItems([target]),
+          moveItem: (a) => a.store.moveItem(target, { before: [] }),
+          clearCompleted: (a) => a.store.clearCompleted({ targets: [target] }),
+        };
+        for (const [name, run] of Object.entries(ops)) {
+          test(`${name} by ${label} is failed 'stringify', not a RangeError, and writes nothing; the lock is free`, async () => {
+            const { w, a } = await deepTab();
+            const before = w.origin.log.length;
+            const r = await finish(run(a));
+            assert.deepEqual([r.status, r.cause], ['failed', 'stringify'], 'a result, never a throw');
+            assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), [], 'nothing was written');
+            // the lock was released: a plain mutation that drops the poisoned item writes
+            const dropped = await finish(a.store.mutateTasks((l) => l.slice(1)));
+            assert.equal(dropped.status, 'written');
+            assert.deepEqual(ids(w.read('hw.tasks')), ['t_ok']);
+          });
+        }
+      }
+
+      test('the same operations on the other item (t_ok) give results too, with nothing thrown', async () => {
+        const { a } = await deepTab();
+        for (const run of [
+          () => a.store.updateItem('t_ok', { title: 'n' }),
+          () => a.store.deleteItems(['t_ok']),
+          () => a.store.moveItem('t_ok', { before: [] }),
+          () => a.store.clearCompleted({ targets: ['t_ok'] }),
+        ]) {
+          const r = await finish(run());
+          assert.ok(['failed', 'noop', 'written'].includes(r.status), `a result: ${r.status}`);
+        }
+      });
+    });
+  }
+
+  test('moveItem with a place reference that is itself too deep to print: failed stringify, nothing written', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    let nested = {};
+    for (let i = 0; i < DEPTH; i++) nested = { n: nested };
+    const before = w.origin.log.length;
+    const r = await finish(a.store.moveItem('t_b', { before: [nested] }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'stringify']);
+    assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), []);
+  });
+
+  test('a TypeError of patchItem still rejects (a caller\'s mistake), also on an item that can be printed', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await assert.rejects(a.store.updateItem('t_a', { title: 5 }), TypeError);
+  });
+});
+
+describe('every fixture (item 12, §4.2)', () => {
+  const dir = classicPath('tests', 'fixtures');
+  const skipped = [];
+  for (const name of fs.readdirSync(dir).filter((n) => /^v[12]-.*\.json$/.test(n)).sort()) {
+    const data = JSON.parse(fs.readFileSync(`${dir}/${name}`, 'utf8'));
+    let list = data.local?.['hw.tasks'] ?? data.tasks;
+    if (typeof list === 'string') {
+      try {
+        list = JSON.parse(list);
+      } catch {
+        list = null;
+      }
+    }
+    const plain = Array.isArray(list)
+      ? list.findIndex((it) => it !== null && typeof it === 'object' && !Array.isArray(it) && typeof it.id === 'string' && it.id !== '' && !holds(it))
+      : -1;
+    if (plain < 0) {
+      skipped.push(name);
+      continue;
+    }
+    test(`${name}: an unrelated edit leaves every other item as stored`, async () => {
+      const raw = JSON.stringify(list);
+      const w = storeWorld({ initial: sealedLocal(raw) });
+      const a = await openTab(w);
+      const r = await finish(a.store.updateItem(list[plain].id, { title: 'unrelated edit' }));
+      assert.equal(r.status, 'written');
+      const stored = JSON.parse(w.read('hw.tasks'));
+      assert.equal(stored.length, list.length);
+      const edited = stored.findIndex((it) => it !== null && typeof it === 'object' && it.title === 'unrelated edit' && it.id === list[plain].id);
+      assert.ok(edited >= 0);
+      stored.forEach((it, i) => {
+        if (i === edited) return;
+        // an item with a reserved key loses it (§4.2); everything else is written back as read
+        assert.equal(JSON.stringify(it), JSON.stringify(parseJSON(JSON.stringify(list[i]))), `item ${i}`);
+      });
+    });
+  }
+  test('the fixtures with no plain item with an id are skipped by name', () => {
+    assert.ok(skipped.includes('v1-inline-legacy.json') && skipped.includes('v1-bug-b24.json'), skipped.join(', '));
+  });
+});
+
+describe('write failures (item 16, §7 test 2)', () => {
+  test('a quota failure on the list: failed full, the seal as before, tasks() and the shown memory unchanged, the write-failed notice stays until dismissed', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'hw.tasks');
+    const r = await finish(a.store.updateItem('t_a', { title: 'x' }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'full']);
+    assert.equal(r.error.name, 'QuotaExceededError', 'the browser\'s error unchanged');
+    assert.equal(w.read('hw.tasksSeal'), sealOf(L0), 'the seal is put back');
+    assert.equal(w.read('hw.tasks'), L0);
+    assert.equal(a.store.tasks().raw, L0);
+    assert.deepEqual({ ...a.store.state().notices.find((n) => n.id === 'write-failed') }, { id: 'write-failed', kind: 'write-failed', cause: 'full', key: 'hw.tasks' });
+    w.origin.failWrites(null);
+    const ok = await finish(a.store.updateItem('t_b', { title: 'ok' }));
+    assert.equal(ok.status, 'written');
+    assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'a', 'the failed edit was never applied to the memory');
+    assert.ok(noticeIds(a.store.state()).includes('write-failed'), 'a later success does not clear it');
+    a.store.dismissNotice('write-failed');
+    assert.ok(!noticeIds(a.store.state()).includes('write-failed'));
+  });
+
+  test('a failed first list write over an absent list leaves the seal absent', async () => {
+    const w = storeWorld({});
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'hw.tasks');
+    const r = await finish(a.store.addItem({ title: 'x' }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'full']);
+    assert.equal(w.read('hw.tasksSeal'), null);
+    assert.equal(w.read('hw.tasks'), null);
+    assert.equal(a.store.tasks().raw, null);
+  });
+
+  test('the list write and the seal restore both fail: the seal is removed, and classic\'s load writes the seal and no marker', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key, value }) => key === 'hw.tasks' || (key === 'hw.tasksSeal' && value === sealOf(L0)));
+    const r = await finish(a.store.updateItem('t_a', { title: 'y' }));
+    assert.equal(r.status, 'failed');
+    assert.equal(w.read('hw.tasksSeal'), null, 'the restore failed, so the seal is removed');
+    assert.equal(w.read('hw.tasks'), L0);
+    w.origin.failWrites(null);
+    await classicLoad(w);
+    assert.equal(w.read('hw.tasksSealBroken'), null, 'a missing seal is no sign of old code');
+    assert.equal(w.read('hw.tasksSeal'), sealOf(L0));
+  });
+
+  test('a failing seal write: nothing is written', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'hw.tasksSeal');
+    const r = await finish(a.store.updateItem('t_a', { title: 'y' }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'full']);
+    assert.equal(w.read('hw.tasks'), L0);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(L0));
+    assert.equal(a.store.tasks().raw, L0);
+  });
+
+  test('a stringify that throws (an item nested 20,000 deep) is a failed stringify, nothing written', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const deep = (list) => {
+      const o = { id: 't_deep' };
+      let c = o;
+      for (let i = 0; i < 20000; i++) {
+        c.n = {};
+        c = c.n;
+      }
+      list.push(o);
+      return list;
+    };
+    const r = await finish(a.store.mutateTasks(deep));
+    assert.deepEqual([r.status, r.cause], ['failed', 'stringify']);
+    assert.equal(w.read('hw.tasks'), L0);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(L0));
+    assert.equal(w.origin.log.filter((e) => e.key === 'hw.tasks').length, 0);
+    assert.deepEqual({ ...a.store.state().notices.find((n) => n.id === 'write-failed') }, { id: 'write-failed', kind: 'write-failed', cause: 'stringify', key: 'hw.tasks' });
+  });
+
+  test('a failing mp.settings write: failed, the key unchanged', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': '{"sort":"manual"}' } });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'mp.settings');
+    const r = await finish(a.store.mutateKey('mp.settings', (v) => ({ ...v, sort: 'title' })));
+    assert.deepEqual([r.status, r.cause], ['failed', 'full']);
+    assert.equal(w.read('mp.settings'), '{"sort":"manual"}');
+    assert.deepEqual(a.store.group('mp.settings'), { raw: '{"sort":"manual"}', state: 'ok' });
+    assert.deepEqual({ ...a.store.state().notices.find((n) => n.id === 'write-failed') }, { id: 'write-failed', kind: 'write-failed', cause: 'full', key: 'mp.settings' });
+  });
+
+  test('order: the seal is written before the list, and the memory follows the write (an event handler that reads tasks() between them sees the old list)', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    let seen = null;
+    const a = tabOf(w, 'A', {
+      wrap: (storage) => ({
+        get length() { return storage.length; },
+        key: (i) => storage.key(i),
+        getItem: (k) => storage.getItem(k),
+        setItem(k, v) {
+          if (k === 'hw.tasks') seen = { seal: storage.getItem('hw.tasksSeal'), mem: a.store.tasks().raw, v };
+          storage.setItem(k, v);
+        },
+        removeItem: (k) => storage.removeItem(k),
+        clear: () => storage.clear(),
+      }),
+    });
+    await finish(a.store.load(), 400);
+    await finish(a.store.updateItem('t_a', { title: 'z' }));
+    assert.equal(seen.seal, sealOf(seen.v), 'the new seal was already there when the list was written');
+    assert.equal(seen.mem, L0, 'the memory is changed only after the write');
+    assert.equal(a.store.tasks().raw, seen.v);
+  });
+});
+
+describe('a removed list under a mutation (item 12 step 1)', () => {
+  test('another tab removes hw.tasks and the call comes at once: a foreign record of the memory exists before the write, the notice shows, the list is [n], sealed', async () => {
+    let w;
+    let atWrite = null;
+    const wrap = (storage) => ({
+      get length() { return storage.length; },
+      key: (i) => storage.key(i),
+      getItem: (k) => storage.getItem(k),
+      setItem(k, v) {
+        if (k === 'hw.tasks' && atWrite === null) atWrite = foreignKeys(w).length;
+        storage.setItem(k, v);
+      },
+      removeItem: (k) => storage.removeItem(k),
+      clear: () => storage.clear(),
+    });
+    w = storeWorld({ initial: sealedLocal(L0), delivery: 'hold' });
+    const a = tabOf(w, 'A', { wrap });
+    await finish(a.store.load(), 400);
+    w.origin.write('hw.tasks', null);
+    const r = await finish(a.store.addItem({ title: 'n' }), 600);
+    assert.equal(r.status, 'written');
+    assert.equal(atWrite, 1, 'the foreign record was there before the list was written');
+    const fk = foreignKeys(w);
+    assert.equal(fk.length, 1);
+    assert.equal((await w.blobKeys(fk[0]))['hw.tasks'], L0);
+    assert.ok(a.store.state().notices.some((n) => n.kind === 'foreign'));
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((t) => t.title), ['n']);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(w.read('hw.tasks')));
+  });
+});
+
+describe('corrupt and malformed data (§7 test 11, item 15, item 17)', () => {
+  const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
+  for (const c of corrupt.cases.filter((x) => x.raw !== '')) {
+    test(`hw.tasks "${c.name}": every operation is refused read-only and the key stays byte for byte`, async () => {
+      const w = storeWorld({ initial: { 'hw.tasks': c.raw, 'hw.tasksSeal': '3:00000000' } });
+      const a = await openTab(w);
+      assert.equal(a.store.state().readOnly, 'unreadable');
+      const calls = {
+        addItem: () => a.store.addItem({ title: 'x' }),
+        updateItem: () => a.store.updateItem('t_a', { title: 'x' }),
+        deleteItems: () => a.store.deleteItems(['t_a']),
+        reinsertItems: () => a.store.reinsertItems([{ json: '{"id":"t_q"}', before: [], after: [] }]),
+        moveItem: () => a.store.moveItem('t_a', {}),
+        clearCompleted: () => a.store.clearCompleted({ targets: ['t_a'] }),
+        mutateTasks: () => a.store.mutateTasks((l) => l),
+        mutateKey: () => a.store.mutateKey('mp.settings', (v) => ({ ...v, x: 1 })),
+        run: () => a.store.run('x', async () => 1),
+      };
+      for (const [name, call] of Object.entries(calls)) {
+        const r = await finish(call());
+        assert.deepEqual([name, r.status, r.reason, r.why], [name, 'refused', 'read-only', 'unreadable']);
+      }
+      assert.equal(w.read('hw.tasks'), c.raw);
+      assert.equal(w.origin.log.length, 0);
+    });
+  }
+
+  test('a malformed mp.settings, mp.tiles and themes key: mutateKey is refused malformed with the key untouched, while updateItem still writes', async () => {
+    const bad = { 'mp.settings': 'nope', 'mp.tiles': '[1]', 'hw.mp_custom_themes_v1': '{}' };
+    const w = storeWorld({ initial: { ...sealedLocal(L0), ...bad } });
+    const a = await openTab(w);
+    assert.deepEqual({ ...a.store.state().groups }, { 'hw.mp_custom_themes_v1': 'malformed', 'mp.settings': 'malformed', 'mp.tiles': 'malformed' });
+    for (const key of Object.keys(bad)) {
+      let called = false;
+      const r = await finish(a.store.mutateKey(key, (v) => { called = true; return v; }));
+      assert.deepEqual([key, r.status, r.reason, r.key], [key, 'refused', 'malformed', key]);
+      assert.equal(called, false, 'apply never sees a malformed key');
+      assert.equal(w.read(key), bad[key]);
+    }
+    assert.equal((await finish(a.store.updateItem('t_a', { title: 'still writes' }))).status, 'written');
+    for (const key of Object.keys(bad)) assert.equal(w.read(key), bad[key]);
+  });
+
+  test('mutateKey: a bad key or apply is a TypeError; an apply returning the wrong top-level type is a TypeError and writes nothing', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await assert.rejects(a.store.mutateKey('hw.tasks', (v) => v), (err) => err instanceof TypeError && /mutateKey/.test(err.message));
+    await assert.rejects(a.store.mutateKey('mp.settings', 'x'), TypeError);
+    await assert.rejects(a.store.mutateKey('mp.settings', () => []), TypeError);
+    await assert.rejects(a.store.mutateKey('hw.mp_custom_themes_v1', () => ({})), TypeError);
+    await assert.rejects(a.store.mutateKey('mp.settings', () => 'x'), TypeError);
+    assert.equal(w.read('mp.settings'), null);
+    assert.equal((await finish(a.store.mutateKey('mp.settings', () => null))).status, 'noop');
+    assert.equal((await finish(a.store.mutateKey('mp.settings', () => ({})))).status, 'noop', '{} over an absent key writes nothing');
+    assert.equal((await finish(a.store.mutateKey('hw.mp_custom_themes_v1', () => []))).status, 'noop');
+    assert.equal((await finish(a.store.mutateKey('hw.mp_custom_themes_v1', (l) => [...l, { id: 'mine' }]))).status, 'written');
+    assert.deepEqual(readJSON(w, 'hw.mp_custom_themes_v1'), [{ id: 'mine' }]);
+    assert.equal(w.origin.log.filter((e) => e.key === 'mp.settings').length, 0);
+  });
+
+  test('resetGroup takes a prerestore first (its blob holds the malformed raw string), then removes the key; nothing but a malformed key is reset', async () => {
+    let w;
+    let atRemove = null;
+    const wrap = (storage) => ({
+      get length() { return storage.length; },
+      key: (i) => storage.key(i),
+      getItem: (k) => storage.getItem(k),
+      setItem: (k, v) => storage.setItem(k, v),
+      removeItem(k) {
+        if (k === 'mp.settings') atRemove = w.backupKeys().filter((x) => x.startsWith('b_prerestore_'));
+        storage.removeItem(k);
+      },
+      clear: () => storage.clear(),
+    });
+    w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': 'nope', 'mp.tiles': '{"icons":[]}' } });
+    const a = tabOf(w, 'A', { wrap });
+    await finish(a.store.load(), 400);
+    const r = await finish(a.store.resetGroup('mp.settings'));
+    assert.equal(r.status, 'written');
+    assert.equal(atRemove.length, 1, 'the prerestore exists before the key is removed');
+    assert.equal(r.backupId, atRemove[0]);
+    assert.equal((await w.blobKeys(r.backupId))['mp.settings'], 'nope');
+    assert.equal(w.read('mp.settings'), null);
+    assert.deepEqual(a.store.group('mp.settings'), { raw: null, state: 'absent' });
+    assert.equal(a.store.state().groups['mp.settings'], 'ok');
+    const readable = await finish(a.store.resetGroup('mp.tiles'));
+    assert.deepEqual([readable.status, readable.reason], ['refused', 'not-malformed']);
+    assert.equal(w.read('mp.tiles'), '{"icons":[]}');
+    await assert.rejects(a.store.resetGroup('hw.tasks'), TypeError);
+  });
+
+  test('resetGroup: a prerestore put that fails is failed at the backup stage, the key unchanged; with no file store it is failed unavailable, no backup, no action', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': 'nope' } });
+    const a = await openTab(w);
+    w.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const r = await finish(a.store.resetGroup('mp.settings'));
+    assert.deepEqual([r.status, r.stage, r.cause], ['failed', 'backup', 'full']);
+    assert.equal(w.read('mp.settings'), 'nope');
+    assert.deepEqual(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')), []);
+    const w2 = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': 'nope' } });
+    w2.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+    const b = tabOf(w2, 'B');
+    await finish(b.store.load(), 6000);
+    const r2 = await finish(b.store.resetGroup('mp.settings'));
+    assert.deepEqual([r2.status, r2.cause], ['failed', 'unavailable']);
+    assert.equal(w2.read('mp.settings'), 'nope');
+  });
+
+  describe('resetGroup over a store that loaded unreadable (fix loop 1, D3-4)', () => {
+    async function unreadableTab(backups) {
+      const w = storeWorld({ initial: { 'hw.tasks': '{', 'mp.settings': 'nope' } });
+      const calls = [];
+      const a = tabOf(w, 'A');
+      const st = await finish(a.store.load({
+        backups: async (held, env) => {
+          calls.push({ hook: 'backups', prerestores: w.backupKeys().filter((k) => k.startsWith('b_prerestore_')).length });
+          return backups(held, env);
+        },
+        migrate: async () => { calls.push({ hook: 'migrate' }); return { ok: true }; },
+      }), 400);
+      assert.deepEqual([st.phase, st.readOnly], ['read-only', 'unreadable']);
+      assert.deepEqual(calls, [], 'the load runs no hook over an unreadable list');
+      return { w, a, calls };
+    }
+
+    test('the backups hook runs first, before the prerestore put; then the key is reset', async () => {
+      const { w, a, calls } = await unreadableTab(async () => ({ ok: true }));
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(calls, [{ hook: 'backups', prerestores: 0 }], 'the hook saw no prerestore yet, and ran once');
+      assert.equal(w.read('mp.settings'), null);
+      assert.equal(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')).length, 1);
+    });
+
+    test('a hook that returns { ok: false } refuses first-load, with its notice: the key and the backups are untouched', async () => {
+      const { w, a } = await unreadableTab(async () => ({ ok: false, notice: 'pre2-failed' }));
+      const before = w.origin.log.length;
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.deepEqual([r.status, r.reason], ['refused', 'first-load']);
+      assert.equal(r.notice, 'pre2-failed');
+      assert.equal(w.read('mp.settings'), 'nope');
+      assert.deepEqual(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')), []);
+      assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), []);
+    });
+
+    test('a store that loaded readable never runs the hook for a reset (it ran in the load)', async () => {
+      const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': 'nope' } });
+      const calls = [];
+      const a = tabOf(w, 'A');
+      await finish(a.store.load({ backups: async () => { calls.push('backups'); return { ok: true }; } }), 400);
+      assert.deepEqual(calls, ['backups']);
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(calls, ['backups']);
+    });
+
+    test('close() while the hook is running: failed closed, nothing written', async () => {
+      let release;
+      const gate = new Promise((res) => { release = res; });
+      const { w, a } = await unreadableTab(() => gate);
+      const p = a.store.resetGroup('mp.settings');
+      await settle(10);
+      const closing = a.store.close();
+      release({ ok: true });
+      const r = await finish(p);
+      assert.deepEqual([r.status, r.cause], ['failed', 'closed']);
+      await finish(closing);
+      assert.equal(w.read('mp.settings'), 'nope');
+      assert.deepEqual(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')), []);
+    });
+  });
+
+  test('resetGroup of a malformed mp.tiles that holds f_t queues f_t and recomputes the protected set (the backup keeps it protected); a key that changed since the backup is refused changed', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.tiles': '{"icons":["f_t"', 'mp.protectedFiles': '["f_t"]' } });
+    const a = await openTab(w);
+    const r = await finish(a.store.resetGroup('mp.tiles'));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(w.queue(), [{ id: 'f_t', notBefore: NOW + DAY }]);
+    assert.equal(w.read('mp.tiles'), null);
+    assert.equal(r.recompute.complete, true, 'the protected set was recomputed from every holder');
+    assert.deepEqual(readJSON(w, 'mp.protectedFiles'), ['f_t'], 'the prerestore backup holds the malformed text, so the file stays protected');
+    // changed since the backup: the key is rewritten by another tab while the backup put is held
+    const w2 = storeWorld({ initial: { ...sealedLocal(L0), 'mp.tiles': 'nope' } });
+    const b = await openTab(w2);
+    w2.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'late', afterMs: 1000 } : undefined);
+    const p = b.store.resetGroup('mp.tiles');
+    await settle(100);
+    w2.origin.write('mp.tiles', 'other');
+    const r2 = await finish(p, 3000);
+    assert.deepEqual([r2.status, r2.reason], ['refused', 'changed']);
+    assert.equal(w2.read('mp.tiles'), 'other');
+    assert.ok(r2.backupId.startsWith('b_prerestore_'), 'the backup stays');
+  });
+});
+
+describe('run over an unreadable list (item 21, item 6)', () => {
+  const corrupt = '{"id":"t_trunc001",';
+  const REPL = [item('t_r1', { title: 'restored' })];
+  const prerestore = (tx) => createBackup(tx.held, tx.env, { kind: 'prerestore', app: '1.3.0', build: 'test-build' });
+
+  test('a list found corrupt while open: run with allowUnreadable takes its backup and replaces the list, sealed; the store becomes ready', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.write('hw.tasks', corrupt);
+    await settle(400);
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['read-only', 'unreadable']);
+    const r = await finish(a.store.run('restore', async (tx) => {
+      const backup = await prerestore(tx);
+      assert.equal(backup.status, 'written');
+      return tx.replaceTasks(REPL);
+    }, { allowUnreadable: true, kind: 'restore' }));
+    assert.equal(r.status, 'written');
+    assert.equal(w.read('hw.tasks'), JSON.stringify(REPL));
+    assert.equal(w.read('hw.tasksSeal'), sealOf(JSON.stringify(REPL)));
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['ready', null]);
+    const pre = w.backupKeys().filter((k) => k.startsWith('b_prerestore_'));
+    assert.equal((await w.blobKeys(pre[0]))['hw.tasks'], corrupt, 'the backup keeps the corrupt string');
+    assert.deepEqual(a.store.tasks().views.map((v) => v.id), ['t_r1']);
+    assert.equal((await finish(a.store.updateItem('t_r1', { title: 'again' }))).status, 'written');
+  });
+
+  test('a list that was corrupt at load, with recording hooks: backups before fn, migrate after the write and before the run resolves', async () => {
+    const w = storeWorld({ initial: { 'hw.tasks': corrupt } });
+    const a = tabOf(w, 'A');
+    const log = [];
+    await finish(a.store.load({
+      backups: async () => { log.push('backups'); return { ok: true }; },
+      migrate: async () => { log.push('migrate'); log.push(`list:${w.read('hw.tasks')}`); return { ok: true }; },
+    }), 400);
+    assert.deepEqual(log, [], 'a load that found the list corrupt runs neither hook');
+    assert.equal(a.store.state().readOnly, 'unreadable');
+    const r = await finish(a.store.run('restore', async (tx) => {
+      log.push('fn');
+      await prerestore(tx);
+      const res = tx.replaceTasks(REPL);
+      log.push(`phase:${a.store.state().phase}`);
+      return res;
+    }, { allowUnreadable: true }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(log, ['backups', 'fn', 'phase:read-only', 'migrate', `list:${JSON.stringify(REPL)}`]);
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['ready', null]);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(JSON.stringify(REPL)));
+    assert.equal(shadowKeys(w).length, 1, 'the rest of the load took its shadow');
+  });
+
+  test('with the backups hook returning { ok: false } the run is refused first-load and fn never runs', async () => {
+    const w = storeWorld({ initial: { 'hw.tasks': corrupt } });
+    const a = tabOf(w, 'A');
+    await finish(a.store.load({ backups: async () => ({ ok: false, notice: { why: 'pre2' } }), migrate: async () => ({ ok: true }) }), 400);
+    let ran = false;
+    const r = await finish(a.store.run('restore', async (tx) => { ran = true; return tx.replaceTasks(REPL); }, { allowUnreadable: true }));
+    assert.deepEqual([r.status, r.reason], ['refused', 'first-load']);
+    assert.equal(ran, false);
+    assert.equal(w.read('hw.tasks'), corrupt);
+    assert.equal(a.store.state().readOnly, 'unreadable', 'the store stays as it was');
+  });
+
+  test('the list became readable while the run waited (no event arrived): the whole sequence runs first, hooks included, then fn', async () => {
+    const w = storeWorld({ initial: { 'hw.tasks': corrupt }, delivery: 'hold' });
+    const a = tabOf(w, 'A');
+    const log = [];
+    await finish(a.store.load({
+      backups: async () => { log.push('backups'); return { ok: true }; },
+      migrate: async () => { log.push('migrate'); return { ok: true }; },
+    }), 400);
+    assert.equal(a.store.state().readOnly, 'unreadable');
+    const fixed = JSON.stringify(REPL);
+    w.origin.write('hw.tasksSeal', sealOf(fixed));
+    w.origin.write('hw.tasks', fixed); // another tab's Restore; its events are held
+    const r = await finish(a.store.run('x', async (tx) => {
+      log.push('fn');
+      return tx.readTasks().raw;
+    }, { allowUnreadable: true }));
+    assert.equal(r, fixed);
+    assert.deepEqual(log, ['backups', 'migrate', 'fn']);
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['ready', null]);
+    assert.equal(a.store.tasks().raw, fixed);
+  });
+
+  test('tx.replaceTasks over a readable list that an old tab wrote after the read loop is refused changed, nothing written (mutation: write over it)', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const old = listOf(item('t_a', { title: 'old tab' }));
+    const r = await finish(a.store.run('replace', async (tx) => {
+      await prerestore(tx);
+      w.origin.write('hw.tasks', old); // lands while fn awaited
+      return tx.replaceTasks(REPL);
+    }, { kind: 'import' }));
+    assert.deepEqual([r.status, r.reason], ['refused', 'changed']);
+    assert.equal(w.read('hw.tasks'), old);
+    assert.equal(storeWrites(w).filter((e) => e.key === 'hw.tasks').length, 0);
+  });
+
+  test('a run over a mismatched list: the read loop decides first (a foreign record of the memory), then fn runs and replaces', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), delivery: 'hold' });
+    const a = await openTab(w);
+    const old = listOf(item('t_a', { title: 'old tab' }));
+    w.origin.write('hw.tasks', old); // its event is held: only the run's own read finds it
+    let foreignAtFn = null;
+    const r = await finish(a.store.run('replace', async (tx) => {
+      foreignAtFn = foreignKeys(w).length;
+      await createBackup(tx.held, tx.env, { kind: 'preimport', app: '1.3.0', build: 'test-build' });
+      return tx.replaceTasks(REPL);
+    }, { kind: 'import' }), 600);
+    assert.equal(r.status, 'written');
+    assert.equal(foreignAtFn, 1, 'the decision came before fn');
+    assert.equal((await w.blobKeys(foreignKeys(w)[0]))['hw.tasks'], L0);
+    assert.equal(w.read('hw.tasks'), JSON.stringify(REPL));
+  });
+
+  test('tx: frozen; readTasks reads fresh; patchTasks writes like mutateTasks (the inline guard too); patchKey writes a group; a finished run\'s tx writes nothing (failed lock)', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': '{}' } });
+    const a = await openTab(w);
+    let kept;
+    const r = await finish(a.store.run('multi', async (tx) => {
+      kept = tx;
+      assert.ok(Object.isFrozen(tx));
+      assert.ok(tx.held && tx.env.local && tx.env.files);
+      assert.deepEqual({ raw: tx.readTasks().raw, seal: tx.readTasks().seal, state: tx.readTasks().verdict.state }, { raw: L0, seal: sealOf(L0), state: 'ok' });
+      const p = await tx.patchTasks(titleEdit('t_a', 'via tx'));
+      assert.equal(p.status, 'written');
+      assert.equal(tx.readTasks().raw, w.read('hw.tasks'));
+      const k = await tx.patchKey('mp.settings', (v) => ({ ...v, sort: 'title' }));
+      assert.equal(k.status, 'written');
+      await assert.rejects(tx.patchKey('hw.tasks', (v) => v), TypeError);
+      await assert.rejects(tx.patchTasks('x'), TypeError);
+      assert.throws(() => tx.replaceTasks('x'), TypeError);
+      return 'fn result';
+    }));
+    assert.equal(r, 'fn result');
+    assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'via tx');
+    assert.deepEqual(readJSON(w, 'mp.settings'), { sort: 'title' });
+    const n = storeWrites(w).length;
+    const dead = [await kept.replaceTasks([]), await kept.patchTasks(() => []), await kept.patchKey('mp.settings', () => ({}))];
+    for (const d of dead) assert.deepEqual([d.status, d.cause], ['failed', 'lock']);
+    assert.equal(storeWrites(w).length, n, 'a dead token writes nothing');
+  });
+
+  test('run: an error of fn rejects the run and frees the lock; bad arguments are TypeErrors; a run is refused while a decision is pending', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), files: ['f_old'] });
+    const a = await openTab(w);
+    await assert.rejects(a.store.run('x', async () => { throw new RangeError('boom'); }), RangeError);
+    await assert.rejects(a.store.run(1, async () => 1), TypeError);
+    await assert.rejects(a.store.run('x', 'nope'), TypeError);
+    await assert.rejects(a.store.run('x', async () => 1, { kind: 'x' }), TypeError);
+    await assert.rejects(a.store.run('x', async () => 1, { allowUnreadable: 'yes' }), TypeError);
+    assert.equal(await finish(a.store.run('ok', async () => 7)), 7, 'the lock was freed');
+    w.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    w.origin.write('hw.tasks', listOf(item('t_a', { title: 'old' })));
+    await settle(400);
+    const r = await finish(a.store.run('x', async () => 7));
+    assert.deepEqual([r.status, r.reason], ['refused', 'foreign-pending']);
+  });
+
+  test('a run of kind background is counted as background while it runs and as a save when it has the default kind', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const bg = a.store.run('daily', () => gate, { kind: 'background' });
+    const sv = a.store.run('save', () => gate);
+    await settle(10);
+    assert.deepEqual({ ...a.store.pending() }, { total: 2, save: 1, import: 0, restore: 0, export: 0, background: 1 });
+    release();
+    await finish(bg);
+    await finish(sv);
+    assert.equal(a.store.pending().total, 0);
+  });
+});
+
+describe('the queue and the protected set (§7 test 12, item 12, item 15)', () => {
+  const QL = listOf(
+    item('t_x', { iconId: 'f_a', attachments: [{ id: 'f_b', name: 'b', type: 'text/plain' }] }),
+    item('t_y', { attachments: [{ id: 'f_b', name: 'b', type: 'text/plain' }] }),
+    item('t_z'),
+  );
+
+  test('an unreadable queue is replaced by exactly the freed ids with notBefore = now + 24 h, one warning (refs.js\'s), none from the store; f_b stays: t_y holds it', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    try {
+      const w = storeWorld({ initial: { ...sealedLocal(QL), 'mp.pendingDeletes': 'nope' }, files: ['f_a', 'f_b'] });
+      const a = await openTab(w);
+      await a.store.idle();
+      warn.mock.resetCalls();
+      const r = await finish(a.store.deleteItems(['t_x']));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(w.queue(), [{ id: 'f_a', notBefore: NOW + DAY }]);
+      assert.equal(r.queue.status, 'written');
+      assert.equal(warn.mock.callCount(), 1);
+      assert.match(warn.mock.calls[0].arguments[0], /mp\.pendingDeletes/);
+    } finally {
+      warn.mock.restore();
+    }
+  });
+
+  test('a failing queue write: the delete is still written and result.queue is failed', async () => {
+    const warn = mock.method(console, 'warn', () => {});
+    try {
+      const w = storeWorld({ initial: sealedLocal(QL), files: ['f_a', 'f_b'] });
+      const a = await openTab(w);
+      w.origin.failWrites(({ key }) => key === 'mp.pendingDeletes');
+      const r = await finish(a.store.deleteItems(['t_x']));
+      assert.equal(r.status, 'written');
+      assert.equal(r.queue.status, 'failed');
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_y', 't_z']);
+      assert.equal(a.store.state().notices.some((n) => n.kind === 'write-failed'), false, 'a failed queue write is no failure of the action');
+    } finally {
+      warn.mock.restore();
+    }
+  });
+
+  test('the queue is written after the list: a failed list write queues nothing; both ids when both are freed (mutation: queue before the write)', async () => {
+    const w = storeWorld({ initial: sealedLocal(QL), files: ['f_a', 'f_b'] });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'hw.tasks');
+    const r = await finish(a.store.deleteItems(['t_x']));
+    assert.equal(r.status, 'failed');
+    assert.deepEqual(w.queue(), []);
+    w.origin.failWrites(null);
+    const both = await finish(a.store.deleteItems(['t_x', 't_y']));
+    assert.equal(both.status, 'written');
+    assert.deepEqual(w.queue().map((e) => e.id).sort(), ['f_a', 'f_b']);
+  });
+
+  test('the freed candidates are taken before apply: an apply that splices the fresh list in place still frees what it removed', async () => {
+    const w = storeWorld({ initial: sealedLocal(QL), files: ['f_a', 'f_b'] });
+    const a = await openTab(w);
+    const r = await finish(a.store.mutateTasks((list) => { list.splice(0, 1); return list; }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(w.queue(), [{ id: 'f_a', notBefore: NOW + DAY }]);
+  });
+
+  for (const bad of ['nope', '']) {
+    test(`a malformed mp.protectedFiles (${JSON.stringify(bad)}): a tiles write, a delete and resetGroup still run; after maintain() the key is a valid array holding f_t`, async () => {
+      const w = storeWorld({
+        initial: { ...sealedLocal(QL), 'mp.protectedFiles': bad, 'mp.settings': 'nope' },
+        files: ['f_a', 'f_b', 'f_t'],
+      });
+      const warn = mock.method(console, 'warn', () => {});
+      try {
+        const a = await openTab(w);
+        const t = await finish(a.store.mutateKey('mp.tiles', (v) => ({ ...v, icons: ['f_t'] })));
+        assert.equal(t.status, 'written', 'the write is not refused');
+        assert.deepEqual(readJSON(w, 'mp.tiles'), { icons: ['f_t'] });
+        assert.equal((await finish(a.store.deleteItems(['t_z']))).status, 'written');
+        const reset = await finish(a.store.resetGroup('mp.settings'));
+        assert.equal(reset.status, 'written');
+        const m = await finish(a.store.maintain(), 400);
+        assert.notEqual(m, null);
+        const stored = readJSON(w, 'mp.protectedFiles');
+        assert.ok(Array.isArray(stored));
+        assert.ok(stored.includes('f_t'));
+      } finally {
+        warn.mock.restore();
+      }
+    });
+  }
+});
+
+describe('groups and holders (item 15)', () => {
+  test('adding f_t to mp.tiles writes mp.protectedFiles before mp.tiles; removing it queues f_t and the recompute drops it from the set', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), files: ['f_t'] });
+    const a = await openTab(w);
+    await a.store.idle();
+    const n = w.origin.log.length;
+    const add = await finish(a.store.mutateKey('mp.tiles', (v) => ({ ...v, icons: ['f_t'] })));
+    assert.equal(add.status, 'written');
+    const order = w.origin.log.slice(n).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY).map((e) => e.key);
+    assert.deepEqual(order, ['mp.protectedFiles', 'mp.tiles']);
+    assert.deepEqual(readJSON(w, 'mp.protectedFiles'), ['f_t']);
+    assert.deepEqual(a.store.group('mp.tiles'), { raw: '{"icons":["f_t"]}', state: 'ok' });
+    const rm = await finish(a.store.mutateKey('mp.tiles', (v) => ({ ...v, icons: [] })));
+    assert.equal(rm.status, 'written');
+    assert.deepEqual(w.queue(), [{ id: 'f_t', notBefore: NOW + DAY }]);
+    assert.equal(rm.recompute.status, 'written');
+    assert.deepEqual(readJSON(w, 'mp.protectedFiles'), []);
+  });
+
+  test('mp.settings: a defaultIconId is protected before the write and queued when it is replaced; the group state and a change event follow', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), files: ['f_d1', 'f_d2'] });
+    const a = await openTab(w);
+    const events = [];
+    a.store.on('change', (e) => events.push(e.what));
+    await finish(a.store.mutateKey('mp.settings', (v) => ({ ...v, defaultIconId: 'f_d1' })));
+    await finish(a.store.mutateKey('mp.settings', (v) => ({ ...v, defaultIconId: 'f_d2' })));
+    assert.deepEqual(w.queue(), [{ id: 'f_d1', notBefore: NOW + DAY }]);
+    assert.deepEqual(readJSON(w, 'mp.protectedFiles'), ['f_d2']);
+    assert.deepEqual(events, ['mp.settings', 'mp.settings']);
+  });
+
+  test('with failWrites on mp.protectedFiles the write is failed protect and mp.tiles is unchanged', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.tiles': '{"icons":[]}' } });
+    const a = await openTab(w);
+    w.origin.failWrites(({ key }) => key === 'mp.protectedFiles');
+    const r = await finish(a.store.mutateKey('mp.tiles', (v) => ({ ...v, icons: ['f_t'] })));
+    assert.deepEqual([r.status, r.cause, r.stage], ['failed', 'protect', 'protect']);
+    assert.equal(w.read('mp.tiles'), '{"icons":[]}');
+    assert.equal(w.read('mp.protectedFiles'), null);
+    assert.deepEqual({ ...a.store.state().notices.find((n) => n.id === 'write-failed') }, { id: 'write-failed', kind: 'write-failed', cause: 'full', key: 'mp.protectedFiles' });
+  });
+
+  test('a noop writes nothing: the same value, {} over an absent key; the themes key holds no files and writes no protection', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.tiles': '{"icons":[]}' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    const n = w.origin.log.length;
+    assert.equal((await finish(a.store.mutateKey('mp.tiles', (v) => v))).status, 'noop');
+    assert.equal((await finish(a.store.mutateKey('mp.settings', () => ({})))).status, 'noop');
+    assert.equal(w.origin.log.length, n);
+    const t = await finish(a.store.mutateKey('hw.mp_custom_themes_v1', () => [{ id: 'x' }]));
+    assert.equal(t.status, 'written');
+    assert.equal(w.read('mp.protectedFiles'), null);
+  });
+});
+
+describe('"Export raw data" (item 18, §7 test 13)', () => {
+  const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
+
+  test('a corrupt hw.tasks beside reminders secrets: the export names only hw.tasks and holds no secret; a healthy store has none', async () => {
+    const device = '{"token":"tok-SECRET","deviceId":"d","topic":"top-SECRET"}';
+    const w = storeWorld({ initial: { 'hw.tasks': '[{"id":', 'mp.reminders.device': device, 'mp.reminders': '[{"id":"r"}]' } });
+    const a = await openTab(w);
+    const ex = a.store.rawExport({ now: NOW });
+    assert.ok(!ex.text.includes('tok-SECRET') && !ex.text.includes('top-SECRET'));
+    assert.deepEqual(Object.keys(JSON.parse(ex.text).keys), ['hw.tasks']);
+    assert.deepEqual(JSON.parse(ex.text).keys['hw.tasks'], '[{"id":');
+    assert.equal(a.store.state().notices.find((n) => n.id === 'read-only').rawExport, true);
+    const w2 = storeWorld({ initial: { ...sealedLocal(L0), 'mp.reminders.device': device } });
+    const b = await openTab(w2);
+    assert.equal(b.store.rawExport(), null);
+  });
+
+  test('the keys come in RAW_EXPORT_KEYS order and mp.pendingDeletes and mp.protectedFiles are never exported (mutation: include mp.pendingDeletes)', async () => {
+    const w = storeWorld({ initial: { 'mp.tiles': '[1]', 'hw.tasks': '{', 'mp.settings': 'x', 'hw.mp_custom_themes_v1': '{}', 'mp.pendingDeletes': 'nope', 'mp.protectedFiles': 'nope' } });
+    const a = await openTab(w);
+    const ex = a.store.rawExport({ now: Date.UTC(2026, 11, 15, 23, 59) });
+    assert.deepEqual(Object.keys(JSON.parse(ex.text).keys), ['hw.tasks', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles']);
+    assert.equal(ex.name, 'master-procrastinator-raw-2026-12-15.json');
+    assert.equal(ex.text, JSON.stringify({ rawExport: 1, exportedAt: '2026-12-15T23:59:00.000Z', keys: JSON.parse(ex.text).keys }, null, 2));
+  });
+
+  test('rawExportOf equals classic\'s buildRawExport on every corrupt case, for hw.tasks and for the themes key, at one now', () => {
+    const s = loadStore();
+    for (const key of ['hw.tasks', 'hw.mp_custom_themes_v1']) {
+      for (const c of corrupt.cases) {
+        s.sandbox.fakeStore = { [key]: c.raw };
+        const classic = s.plain(s.run(`buildRawExport((k) => (k in fakeStore ? fakeStore[k] : null), ${NOW})`));
+        const mine = rawExportOf((k) => (k === key ? c.raw : null), NOW);
+        assert.deepEqual(mine, classic, `${key}: ${c.name}`);
+      }
+    }
+  });
+});
+
+describe('the lock wait, busy and idle (item 11, item 20) through the operations', () => {
+  test('updateItem behind a held lock: busy false at 999 ms and true at 1,000 ms; at LOCK_WAIT_MS failed lock-wait and busy false; nothing written after the release', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const p = a.store.updateItem('t_a', { title: 'x' });
+    await settle(BUSY_AFTER_MS - 1);
+    assert.equal(a.store.state().busy, false);
+    await settle(1);
+    assert.equal(a.store.state().busy, true);
+    await settle(LOCK_WAIT_MS - BUSY_AFTER_MS);
+    const r = await finish(p);
+    assert.deepEqual([r.status, r.cause], ['failed', 'lock-wait']);
+    assert.equal(a.store.state().busy, false);
+    release();
+    await finish(held);
+    await settle(100);
+    assert.equal(storeWrites(w).length, 0);
+    assert.equal(w.read('hw.tasks'), L0);
+  });
+
+  test('a call that gets the lock at 5 s writes and clears busy', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const p = a.store.updateItem('t_a', { title: 'late' });
+    await settle(5000);
+    assert.equal(a.store.state().busy, true);
+    release();
+    await finish(held);
+    const r = await finish(p);
+    assert.equal(r.status, 'written');
+    assert.equal(a.store.state().busy, false);
+    assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'late');
+  });
+
+  test('pending counts a waiting save and a tracked import, idle() resolves after both settle, at once with nothing running; a bad kind is a TypeError', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.idle());
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const save = a.store.updateItem('t_a', { title: 'x' });
+    let done;
+    const imp = a.store.track(new Promise((r) => { done = r; }), 'import');
+    assert.deepEqual({ ...a.store.pending() }, { total: 2, save: 1, import: 1, restore: 0, export: 0, background: 0 });
+    let idle = false;
+    a.store.idle().then(() => { idle = true; });
+    await settle(10);
+    assert.equal(idle, false);
+    release();
+    await finish(held);
+    await finish(save);
+    await settle(10);
+    assert.equal(idle, false, 'the import is still running');
+    done();
+    await imp;
+    await settle(10);
+    assert.equal(idle, true);
+    await assert.rejects(a.store.idle({ kinds: ['x'] }), TypeError);
+  });
+
+  test('a scheduled shadow is not counted, a running one is; idle of the user kinds resolves while it runs, idle() only after', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.updateItem('t_a', { title: 'x' }));
+    await settle(SHADOW_DEBOUNCE_MS - 1);
+    assert.equal(a.store.pending().total, 0, 'a scheduled shadow is not counted');
+    w.fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'late', afterMs: 3000 } : undefined);
+    await settle(10);
+    assert.equal(a.store.pending().background, 1, 'a running shadow is');
+    let userIdle = false;
+    let allIdle = false;
+    a.store.idle({ kinds: ['import', 'restore', 'export'] }).then(() => { userIdle = true; });
+    a.store.idle().then(() => { allIdle = true; });
+    await settle(100);
+    assert.deepEqual([userIdle, allIdle], [true, false]);
+    w.fake.onRequest = null;
+    await settle(3500);
+    assert.equal(allIdle, true);
+  });
+
+  test('close(): a call inside its 250 ms re-read fails closed, nothing is written and the lock is released at once', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), delivery: 'hold' });
+    const a = await openTab(w);
+    w.origin.write('hw.tasks', listOf(item('t_a', { title: 'old' }))); // an old write nobody heard: the call re-reads after 250 ms
+    const p = a.store.updateItem('t_a', { title: 'x' });
+    await settle(100);
+    const closing = a.store.close();
+    let granted = false;
+    const other = withTasksLock(async () => { granted = true; });
+    await settle(20);
+    assert.equal(granted, true, 'the lock is released although the 250 ms had not passed');
+    const r = await finish(p);
+    assert.deepEqual([r.status, r.cause], ['failed', 'closed']);
+    await finish(other);
+    await finish(closing);
+    assert.equal(storeWrites(w).length, 0);
+  });
+});
+
+describe('the shadow after writes (item 19)', () => {
+  const titleOf = async (w, k) => JSON.parse((await w.blobKeys(k))['hw.tasks'])[0].title;
+
+  test('one write: no new shadow at 4,999 ms, the new one at 5,000 ms; three writes 2 s apart give one shadow 5 s after the last', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.updateItem('t_a', { title: '1' }));
+    await settle(SHADOW_DEBOUNCE_MS - 1);
+    assert.equal(await titleOf(w, shadowKeys(w)[0]), 'a');
+    await settle(200);
+    assert.equal(await titleOf(w, shadowKeys(w)[0]), '1');
+    for (const t of ['2', '3', '4']) {
+      await finish(a.store.updateItem('t_a', { title: t }));
+      await settle(2000);
+    }
+    assert.equal(await titleOf(w, shadowKeys(w)[0]), '1', 'not yet');
+    await settle(SHADOW_DEBOUNCE_MS - 2000 + 200);
+    assert.equal(shadowKeys(w).length, 1);
+    assert.equal(await titleOf(w, shadowKeys(w)[0]), '4');
+  });
+
+  test('a group write schedules a shadow too', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    const before = await w.blobKeys(shadowKeys(w)[0]);
+    assert.ok(!('mp.settings' in before));
+    await finish(a.store.mutateKey('mp.settings', () => ({ sort: 'title' })));
+    await settle(SHADOW_DEBOUNCE_MS + 200);
+    assert.equal((await w.blobKeys(shadowKeys(w)[0]))['mp.settings'], '{"sort":"title"}');
+  });
+
+  test('an unhandled marker set: no shadow after a write; a failing put: backup-failed shadow and the old shadow stays', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    w.origin.write('hw.tasksSealBroken', String(NOW - 1000));
+    await settle(0);
+    await finish(a.store.updateItem('t_a', { title: 'marker' }));
+    await settle(SHADOW_DEBOUNCE_MS + 200);
+    assert.equal(await titleOf(w, shadowKeys(w)[0]), 'a', 'the shadow is still the older state');
+    const w2 = storeWorld({ initial: sealedLocal(L0) });
+    const b = await openTab(w2);
+    await b.store.idle();
+    w2.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    await finish(b.store.updateItem('t_a', { title: 'fails' }));
+    await settle(SHADOW_DEBOUNCE_MS + 200);
+    const n = b.store.state().notices.find((x) => x.id === 'backup-failed:shadow');
+    assert.deepEqual([n.kind, n.cause], ['shadow', 'full']);
+    assert.equal(await titleOf(w2, shadowKeys(w2)[0]), 'a', 'the old shadow stays');
+  });
+
+  test('an old write that lands while the shadow lists the backup ids: the shadow holds the checked string, not the old tab\'s', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.updateItem('t_a', { title: 'checked' }));
+    const checked = w.read('hw.tasks');
+    await settle(SHADOW_DEBOUNCE_MS - 20);
+    let n = 0;
+    w.fake.onRequest = ({ op }) => (op === 'getAllKeys' && n++ === 0 ? { kind: 'late', afterMs: 1000 } : undefined);
+    await settle(50);
+    w.origin.write('hw.tasks', listOf(item('t_a', { title: 'old tab' })));
+    await settle(1500);
+    assert.equal(shadowKeys(w).length, 1);
+    assert.equal((await w.blobKeys(shadowKeys(w)[0]))['hw.tasks'], checked);
+  });
+});

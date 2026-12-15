@@ -14,7 +14,7 @@
 // `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns); (FX2-4) remove the `isHeld` check after the
 // other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-8) an argument spread over a stored array
 // in `backupFileIds`, `removeBackups`' others or queued ids (`push(...x)`); (FX2-6) drop `source.type !== BACKUP_TYPE` from
-// `copyBackup`, (FX2-10) remove the `Number.isSafeInteger(createdAt)` returns of `createBackup` and `copyBackup` (and, for the first, restore the
+// `copyBackup`, (v1.2.3, item 22b) leave `EXCLUDED` as it was (without `LOCK_GEN_KEY`: the `isBackedUpKey`, the blob and the overrides cases fail), (FX2-10) remove the `Number.isSafeInteger(createdAt)` returns of `createBackup` and `copyBackup` (and, for the first, restore the
 // `if (err instanceof TypeError) throw err` of its step 3 catch), make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
 
 import assert from 'node:assert/strict';
@@ -185,11 +185,13 @@ describe('the format: kinds, retention table, backed-up keys', () => {
     for (const row of Object.values(RETENTION)) assert.ok(Object.isFrozen(row));
   });
 
-  test('isBackedUpKey: hw. keys, the two exact names, and mp. keys but the four excluded', () => {
+  // Changes on purpose in v1.2.3: `mp.lockGen` (the fresh-read guard's counter, adapters.js) is excluded too: four excluded keys are five, so no
+  // restore can write an old counter back (roadmap §4.9).
+  test('isBackedUpKey: hw. keys, the two exact names, and mp. keys but the five excluded', () => {
     for (const name of ['hw.tasks', 'hw.tasksSeal', 'hw.sort', 'hw.anything', 'noFirstVisit', 'lastLoadedVersion', 'mp.settings', 'mp.tiles', 'mp.reminders', 'mp.future', 'mp.classic', 'mp.lastBackupBuild']) {
       assert.equal(isBackedUpKey(name), true, name);
     }
-    for (const name of ['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates', 'other', 'noFirstVisitX', 'lastLoadedVersion.bak', 'HW.tasks', '', 'b_x_1']) {
+    for (const name of ['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates', 'mp.lockGen', 'other', 'noFirstVisitX', 'lastLoadedVersion.bak', 'HW.tasks', '', 'b_x_1']) {
       assert.equal(isBackedUpKey(name), false, name);
     }
     assert.equal(isBackedUpKey(5), false);
@@ -252,6 +254,7 @@ describe('createBackup: the record, the blob and the arguments', () => {
     'mp.pendingDeletes': '[{"id":"f_q","notBefore":5}]',
     'mp.protectedFiles': '["f_p"]',
     'mp.cleanupCandidates': '[]',
+    'mp.lockGen': '0000000000000007',
     other: 'x',
     noFirstVisitX: '1',
     'lastLoadedVersion.bak': '1.0',
@@ -284,7 +287,7 @@ describe('createBackup: the record, the blob and the arguments', () => {
       'hw.particles', 'hw.sort', 'hw.tasks', 'hw.tasksSeal', 'lastLoadedVersion', 'mp.future', 'mp.reminders', 'mp.settings', 'mp.tiles', 'noFirstVisit',
     ]);
     assert.equal(parsed.keys['hw.tasks'], STORAGE['hw.tasks'], 'the raw string, byte for byte');
-    for (const left of ['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates', 'other', 'noFirstVisitX', 'lastLoadedVersion.bak']) {
+    for (const left of ['mp.reminders.device', 'mp.pendingDeletes', 'mp.protectedFiles', 'mp.cleanupCandidates', 'mp.lockGen', 'other', 'noFirstVisitX', 'lastLoadedVersion.bak']) {
       assert.ok(!(left in parsed.keys), `${left} is left out`);
     }
     assert.deepEqual(rec.fileIds, [...rec.fileIds].sort());
@@ -308,7 +311,7 @@ describe('createBackup: the record, the blob and the arguments', () => {
     const before = w.fake.log.length;
     const bad = [
       { kind: 'weekly' }, { kind: 5 }, { kind: 'toString' }, { kind: 'daily', app: '1.2' }, { kind: 'daily', app: 12 }, { kind: 'daily', build: '' },
-      { kind: 'daily', build: 7 }, { kind: 'daily', overrides: { other: 'x' } }, { kind: 'daily', overrides: { 'mp.pendingDeletes': 'x' } },
+      { kind: 'daily', build: 7 }, { kind: 'daily', overrides: { other: 'x' } }, { kind: 'daily', overrides: { 'mp.pendingDeletes': 'x' } }, { kind: 'daily', overrides: { 'mp.lockGen': '0000000000000001' } },
       { kind: 'daily', overrides: { 'hw.tasks': 5 } }, { kind: 'daily', overrides: [] }, { kind: 'daily', overrides: null }, { kind: 'daily', mayShrink: 'no' },
     ];
     for (const extra of bad) {
