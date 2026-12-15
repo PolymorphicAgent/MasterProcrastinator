@@ -83,16 +83,21 @@ test('a sealed v2-classic-edited.json and one store edit: the stored seal is sea
   const FX = fixture('v2-classic-edited.json');
   const list = FX.local['hw.tasks'];
   const target = list[0].id;
+  await page.addInitScript(STORAGE_SPY); // the order of the store's writes: the seal, then the list
   await seed(page, { local: { ...FX.local, ...sealedLocal(list) } });
   await openHarness(page);
   const loaded = await makeAndLoad(page);
   expect(loaded.phase).toBe('ready');
+  expect((await spyLog(page)).filter((w) => w.key === 'hw.tasks' || w.key === 'hw.tasksSeal')).toEqual([]); // the load writes neither
   const result = await page.evaluate(async (id) => {
     const r = await window.__s.updateItem(id, { title: 'v2 edit' });
     await window.__s.close(); // no shadow timer, no maintenance left running behind classic
     return { status: r.status };
   }, target);
   expect(result.status).toBe('written');
+  const writes = (await spyLog(page)).filter((w) => w.op === 'setItem').map((w) => w.key);
+  expect(writes.filter((k) => k === 'hw.tasksSeal' || k === 'hw.tasks')).toEqual(['hw.tasksSeal', 'hw.tasks']); // the seal first, then the list
+  expect(writes.at(-1)).toBe('mp.lockGen'); // and the hold's counter last
   const stored = await readLocal(page, ['hw.tasks', 'hw.tasksSeal']);
   expect(JSON.parse(stored['hw.tasks']).find((t) => t.id === target).title).toBe('v2 edit');
   expect(stored['hw.tasksSeal']).toBe(sealOf(stored['hw.tasks']));
@@ -135,6 +140,16 @@ test('legacy inline data and an open that never settles: the list shows, nothing
 
   const guarded = await page.evaluate(() => window.__s.updateItem('t_inline001', { title: 'edited inline item' }));
   expect(guarded).toMatchObject({ status: 'refused', reason: 'inline' });
+  expect(await storedRaw(page, 'hw.tasks')).toBe(seedStrings['hw.tasks']);
+
+  // the guard is the store's, whatever a caller's apply does: an edit in place and a drop with no confirmation are refused, and nothing is written
+  const inPlace = await page.evaluate(() => window.__s.mutateTasks((l) => {
+    l.find((t) => t.id === 't_inline001').title = 'edited in place';
+    return l;
+  }, { name: 'probe' }));
+  expect(inPlace).toMatchObject({ status: 'refused', reason: 'inline' });
+  const dropped = await page.evaluate(() => window.__s.mutateTasks((l) => l.filter((t) => t.id !== 't_inline002'), { name: 'probe' }));
+  expect(dropped).toMatchObject({ status: 'refused', reason: 'inline' });
   expect(await storedRaw(page, 'hw.tasks')).toBe(seedStrings['hw.tasks']);
 
   const deleted = await page.evaluate(() => window.__s.deleteItems(['t_inline001'], { confirmedInline: ['t_inline001'] }));
