@@ -199,7 +199,7 @@ export async function readBackupHolders(env) {
       ok = false;
       continue;
     }
-    ids.push(...record.fileIds);
+    for (const id of record.fileIds) ids.push(id);
     byId.set(key, [...record.fileIds]);
   }
   return { complete: ok, ids: sortedUnique(ids), byId };

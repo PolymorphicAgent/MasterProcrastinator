@@ -12,7 +12,8 @@
 // (fix loop 1, FX2-1) drop the queue half of `protectedAndQueued` (`if (false && verdict.state === 'ok')`), drop its stored-set half (`if (false && stored.ok)`), drop the
 // default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop); (FX2-3) go on to the next record after a `TimeoutError` or
 // `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns); (FX2-4) remove the `isHeld` check after the
-// other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-6) drop `source.type !== BACKUP_TYPE` from
+// other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-8) an argument spread over a stored array
+// in `backupFileIds`, `removeBackups`' others or queued ids (`push(...x)`); (FX2-6) drop `source.type !== BACKUP_TYPE` from
 // `copyBackup`, make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
 
 import assert from 'node:assert/strict';
@@ -1264,6 +1265,49 @@ describe('a stuck store while the other backups are read', () => {
     assert.equal(result.cause, 'timeout');
     assert.deepEqual(w.backupKeys(), ['b_daily_10', 'b_daily_11', 'b_daily_12', 'b_daily_13']);
     assert.equal(w.read('mp.pendingDeletes'), null);
+  });
+});
+
+// FX2-8: no argument spread over a stored array: a record, a list or a tile set of 200,000 ids is a result, never a RangeError.
+describe('200,000 file ids', () => {
+  const N = 200_000;
+  const big = Array.from({ length: N }, (_, i) => `f_${i.toString(36).padStart(5, '0')}`);
+
+  test('backupFileIds over a task list, tiles and settings of that size', () => {
+    const attachments = big.map((id) => att(id));
+    const keys = { 'hw.tasks': JSON.stringify([taskItem('t_1', 'f_icon', attachments)]), 'mp.tiles': JSON.stringify({ icons: big }), 'mp.settings': JSON.stringify({ defaultIconId: 'f_def' }) };
+    const ids = backupFileIds(keys);
+    assert.equal(ids.length, N + 2);
+    assert.ok(ids.includes('f_icon') && ids.includes('f_def'));
+    const scanned = backupFileIds({ 'hw.tasks': `[{"x":"${big.join(' ')}"` }); // unreadable: the scan of the same size
+    assert.equal(scanned.length, N);
+  });
+
+  test('deleting a small record subtracts the big one as another holder; deleting the big one queues all of its ids', async () => {
+    const bigIds = [...big, 'f_shared'];
+    const w = world({
+      initial: { 'mp.protectedFiles': JSON.stringify([...bigIds, 'f_own']), ...tasksOf() },
+      files: [...bigIds, 'f_own'],
+      backups: [rawBackup('daily', 5, bigIds), rawBackup('daily', 6, ['f_own', 'f_shared', big[3]])],
+    });
+    const a = await w.tab();
+    const small = await remove(a, 'b_daily_6');
+    assert.equal(small.status, 'deleted');
+    assert.deepEqual(small.queued, ['f_own'], 'f_shared and the id of big[3] are held by the big record');
+    const bigResult = await remove(a, 'b_daily_5');
+    assert.equal(bigResult.status, 'deleted');
+    assert.equal(bigResult.queued.length, N + 1, 'every id of the big record, once');
+    assert.equal(bigResult.protect.complete, true);
+  });
+
+  test('an unreadable record whose candidates are a stored set of that size: all of them are queued', async () => {
+    const w = world({ initial: { 'mp.protectedFiles': JSON.stringify(big), ...tasksOf() }, files: [], backups: [rawBackup('daily', 5, ['f_x'])] });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_5' ? { kind: 'error', name: 'NotReadableError' } : undefined);
+    const result = await remove(a, 'b_daily_5');
+    w.fake.onRequest = null;
+    assert.equal(result.status, 'deleted');
+    assert.equal(result.queued.length, N);
   });
 });
 

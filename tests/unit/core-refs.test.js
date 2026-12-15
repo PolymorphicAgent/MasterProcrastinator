@@ -7,7 +7,8 @@
 // after a failed protect; replace an unreadable stored set on an incomplete view (the brief's earlier rule); `protectFiles` writing its
 // ids over an unreadable stored set; a throwing read of `mp.protectedFiles` treated as an empty unreadable value; a `ReadOnlyError`
 // turned into a `'failed'` result (the read-only case finds a result, not a throw); (fix loop 1, FX2-2) a throwing read of `hw.tasks`, `mp.tiles`
-// or `mp.settings` taken as an absent key (`return holders(null)` in `recomputeProtected`'s read helper).
+// or `mp.settings` taken as an absent key (`return holders(null)` in `recomputeProtected`'s read helper); (FX2-8) an argument spread over a stored
+// array in `readBackupHolders` (`ids.push(...record.fileIds)`: the 200,000-id case throws a RangeError).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -256,6 +257,21 @@ describe('readBackupHolders', () => {
     assert.deepEqual(view.byId.get('b_daily_5'), ['f_a', 'f_b']);
     const none = await readBackupHolders({ local: a.local, files: null });
     assert.deepEqual({ complete: none.complete, ids: none.ids, size: none.byId.size }, { complete: false, ids: [], size: 0 });
+  });
+
+  // FX2-8: no argument spread over a stored array (an engine's call-argument limit is far below what a record can hold).
+  test('a record of 200,000 file ids gives a complete view and a complete recompute, no throw', async () => {
+    const big = Array.from({ length: 200_000 }, (_, i) => `f_${i.toString(36).padStart(5, '0')}`);
+    const w = world({ records: [backupRecord('daily', 5, big)] });
+    const a = await w.tab();
+    const view = await finish(readBackupHolders(a.env));
+    assert.equal(view.complete, true);
+    assert.equal(view.ids.length, 200_000);
+    assert.equal(view.byId.get('b_daily_5').length, 200_000);
+    const result = await inLock((held) => recomputeProtected(held, a.env));
+    assert.equal(result.status, 'written');
+    assert.equal(result.complete, true);
+    assert.equal(JSON.parse(w.read('mp.protectedFiles')).length, 200_000);
   });
 
   test('a record with a string blob and a valid fileIds counts as readable; a bad fileIds makes the view incomplete', async () => {

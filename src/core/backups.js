@@ -132,12 +132,12 @@ export function backupFileIds(keys) {
   const tasks = Object.hasOwn(keys, KEYS.tasks) ? keys[KEYS.tasks] : null;
   if (typeof tasks === 'string') {
     const verdict = readVerdict(KEYS.tasks, tasks);
-    ids.push(...(verdict.state === 'ok' ? taskFileIds(verdict.value) : verdict.state === 'unreadable' ? scanFileIds(tasks) : []));
+    for (const id of verdict.state === 'ok' ? taskFileIds(verdict.value) : verdict.state === 'unreadable' ? scanFileIds(tasks) : []) ids.push(id);
   }
   const tiles = Object.hasOwn(keys, KEYS.tiles) ? keys[KEYS.tiles] : null;
-  if (typeof tiles === 'string') ids.push(...tilesHolders(tiles).ids);
+  if (typeof tiles === 'string') for (const id of tilesHolders(tiles).ids) ids.push(id);
   const settings = Object.hasOwn(keys, KEYS.settings) ? keys[KEYS.settings] : null;
-  if (typeof settings === 'string') ids.push(...settingsHolders(settings).ids);
+  if (typeof settings === 'string') for (const id of settingsHolders(settings).ids) ids.push(id);
   return sortedUnique(ids);
 }
 
@@ -417,7 +417,7 @@ function protectedAndQueued(local) {
   const ids = [];
   try {
     const stored = readProtected(local.get(KEYS.protectedFiles));
-    if (stored.ok) ids.push(...stored.ids);
+    if (stored.ok) for (const id of stored.ids) ids.push(id);
   } catch {
     // nothing from this key
   }
@@ -506,7 +506,7 @@ export async function removeBackups(held, env, ids) {
     const onlyIt = onlyHeldBy(env, candidates, others);
     const queue = queueFileDeletes(held, env, onlyIt);
     if (queue.status === 'failed') return stop(queue.error, 'queue', queue.cause);
-    if (queue.status === 'written') queued.push(...onlyIt);
+    if (queue.status === 'written') for (const fid of onlyIt) queued.push(fid);
 
     // 4. The delete (the call starts in this step).
     try {
@@ -575,7 +575,7 @@ export async function applyRetention(held, env, options = {}) {
     own.forEach((b, rank) => {
       if (!retainedBy(RETENTION[kind], rank, b.createdAt, now) && !kept.has(b.id)) old.push(b.id);
     });
-    doomed.push(...old.reverse()); // oldest first
+    for (const id of old.reverse()) doomed.push(id); // oldest first
   }
   let rolledOff = [];
   let queued = [];

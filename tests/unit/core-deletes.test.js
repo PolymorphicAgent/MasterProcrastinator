@@ -9,7 +9,8 @@
 // one-step test: the mark comes first); write the queue after every entry; drop the ill-formed entries after a stop in step 3; a `get` of
 // `hw.tasks` or `mp.tiles` that throws taken as an absent key (the throwing-read test: the due file is deleted); (fix loop 1, FX2-4) remove the loop's
 // `if (!isHeld(held)) { stopped = 'lock'; break; }`, remove the `isHeld` check after `readBackupHolders`;
-// (FX2-5) remove `if (queue.state !== 'ok') return stop('queue');` from `readStep` (the run then rejects with a TypeError).
+// (FX2-5) remove `if (queue.state !== 'ok') return stop('queue');` from `readStep` (the run then rejects with a TypeError); (FX2-8) the argument spread
+// `ids.push(...record.fileIds)` back in `readBackupHolders`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -473,6 +474,16 @@ describe('holders each keep a due file', () => {
     const result = await processNow(a);
     assert.deepEqual(result, { deleted: ['f_free'], done: 2, dropped: 0, stopped: null, queueWrite: 'written' });
     assert.ok(w.stored().has('f_a') && !w.stored().has('f_free'));
+  });
+
+  test('a backup record of 200,000 file ids is a complete view: the due file is still deleted, nothing throws (FX2-8)', async () => {
+    const big = Array.from({ length: 200_000 }, (_, i) => `f_${i.toString(36).padStart(5, '0')}`);
+    const w = world({ initial: { 'mp.pendingDeletes': queueText(entry('f_due'), entry('f_00007')), ...sealedTasks([]) }, files: ['f_due', 'f_00007'], backups: [backupRecord('daily', 5, big)] });
+    const a = await w.tab();
+    const result = await processNow(a);
+    assert.deepEqual(result, { deleted: ['f_due'], done: 2, dropped: 0, stopped: null, queueWrite: 'written' });
+    assert.ok(w.stored().has('f_00007'), 'held by the big record');
+    assert.ok(!w.stored().has('f_due'));
   });
 
   test('a file nothing holds is deleted, and the later entry of the same id decides (D27)', async () => {
