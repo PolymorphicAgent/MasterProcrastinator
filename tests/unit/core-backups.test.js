@@ -11,7 +11,8 @@
 // queued); default `mayShrink` in the recompute `createBackup`'s retention runs; stop on a `preimport` whose `fileIds` came from a scan;
 // (fix loop 1, FX2-1) drop the queue half of `protectedAndQueued` (`if (false && verdict.state === 'ok')`), drop its stored-set half (`if (false && stored.ok)`), drop the
 // default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop); (FX2-3) go on to the next record after a `TimeoutError` or
-// `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns).
+// `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns); (FX2-4) remove the `isHeld` check after the
+// other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -971,6 +972,51 @@ describe('deleteBackup and removeBackups', () => {
     const late = await finish(result);
     assert.equal(late.status, 'failed');
     assert.equal(late.cause, 'lock');
+  });
+});
+
+// FX2-4: the token dies at one specific await (the lock callback returns after a few rounds while a `late` request is in flight), so only the
+// isHeld check that follows that await can catch it.
+describe('a token that dies at one await', () => {
+  const seeded = () => world({
+    initial: { 'mp.protectedFiles': JSON.stringify(['f_1']), ...tasksOf() },
+    files: ['f_1'],
+    backups: [rawBackup('daily', 10, ['f_1'])],
+  });
+  /** Start `start(held)` inside the lock, let the callback return while the late request is in flight, then let the request end. */
+  async function dieDuring(w, a, onRequest, start) {
+    w.fake.onRequest = onRequest;
+    let inner;
+    await finish(withTasksLock(async (held) => {
+      inner = start(held, a.env);
+      for (let i = 0; i < 12; i++) await settle(0);
+    }));
+    const result = await finish(inner, 500);
+    w.fake.onRequest = null;
+    return result;
+  }
+  const late = (op, key) => (req) => (req.op === op && (key === undefined || req.key === key) ? { kind: 'late', afterMs: 500 } : undefined);
+
+  test('during the read of the other backups: the call stops with lock before anything is queued or deleted', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    const result = await dieDuring(w, a, late('getAllKeys'), (held, env) => removeBackups(held, env, ['b_daily_10']));
+    assert.equal(result.status, 'failed');
+    assert.equal(result.stage, 'read');
+    assert.equal(result.cause, 'lock');
+    assert.deepEqual(w.backupKeys(), ['b_daily_10'], 'the record stays');
+    assert.equal(w.read('mp.pendingDeletes'), null, 'nothing queued');
+  });
+
+  test('during the delete of the record: deleteBackup returns a lock result and runs no recompute', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    const setBefore = w.read('mp.protectedFiles');
+    const result = await dieDuring(w, a, late('delete', 'b_daily_10'), (held, env) => deleteBackup(held, env, 'b_daily_10'));
+    assert.equal(result.status, 'deleted', 'the delete itself went through');
+    assert.deepEqual(result.protect, { status: 'failed', cause: 'lock', complete: false, ids: [] });
+    assert.equal(w.read('mp.protectedFiles'), setBefore, 'the recompute did not run');
+    assert.equal(w.writesOf('mp.protectedFiles').length, 0);
   });
 });
 

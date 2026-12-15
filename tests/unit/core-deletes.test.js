@@ -7,7 +7,8 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): delete a due entry whose later entry
 // is in the future; process a `b_` id; skip the marker check before each entry; an `await` between the reads and the delete's start (the
 // one-step test: the mark comes first); write the queue after every entry; drop the ill-formed entries after a stop in step 3; a `get` of
-// `hw.tasks` or `mp.tiles` that throws taken as an absent key (the throwing-read test: the due file is deleted).
+// `hw.tasks` or `mp.tiles` that throws taken as an absent key (the throwing-read test: the due file is deleted); (fix loop 1, FX2-4) remove the loop's
+// `if (!isHeld(held)) { stopped = 'lock'; break; }`, remove the `isHeld` check after `readBackupHolders`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -575,6 +576,37 @@ describe('failures, ends and the one-step rule', () => {
     assert.deepEqual(result, { deleted: ['f_a'], done: 1, dropped: 0, stopped: 'lock', queueWrite: 'noop' });
     assert.equal(w.read('mp.pendingDeletes'), queue, 'the processed entry stays queued');
     assert.equal(w.writesOf('mp.pendingDeletes').length, 0);
+  });
+
+  // FX2-4: the token dies while the run waits for the file store; every isHeld check of the processor has a case of its own.
+  test('the loop\'s own check: two due entries, a slow first delete, the token dies at that await: the second file is never deleted', async () => {
+    const queue = queueText(entry('f_a'), entry('f_b'));
+    const w = world({ initial: { 'mp.pendingDeletes': queue, ...sealedTasks([]) }, files: ['f_a', 'f_b'] });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'delete' && key === 'f_a' ? { kind: 'late', afterMs: 500 } : undefined);
+    let inner;
+    await finish(withTasksLock(async (held) => {
+      inner = processDueDeletes(held, a.env);
+      for (let i = 0; i < 12; i++) await settle(0); // the first delete is in flight
+    }));
+    const result = await finish(inner, 500);
+    w.fake.onRequest = null;
+    assert.deepEqual(result, { deleted: ['f_a'], done: 1, dropped: 0, stopped: 'lock', queueWrite: 'noop' });
+    assert.equal(w.stored().has('f_b'), true, 'the second file is still present: nothing is deleted outside the lock');
+    assert.equal(w.fileWrites().filter((e) => e.keys.includes('f_b')).length, 0, 'no transaction on f_b');
+    assert.equal(w.read('mp.pendingDeletes'), queue);
+  });
+
+  test('the check after the backups are read: a token that died during an incomplete read stops with lock, not backups', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': queueText(entry('f_a')), ...sealedTasks([]) }, files: ['f_a'] });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'error', name: 'UnknownError' } : undefined);
+    let inner;
+    await finish(withTasksLock((held) => { inner = processDueDeletes(held, a.env); })); // returns at once: the token is dead at the first await
+    const result = await finish(inner);
+    w.fake.onRequest = null;
+    assert.deepEqual(result, { deleted: [], done: 0, dropped: 0, stopped: 'lock', queueWrite: 'noop' });
+    assert.equal(w.stored().has('f_a'), true);
   });
 
   describe('a read that throws stops the run', () => {
