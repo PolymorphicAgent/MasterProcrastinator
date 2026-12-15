@@ -12,7 +12,8 @@
 // (fix loop 1, FX2-1) drop the queue half of `protectedAndQueued` (`if (false && verdict.state === 'ok')`), drop its stored-set half (`if (false && stored.ok)`), drop the
 // default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop); (FX2-3) go on to the next record after a `TimeoutError` or
 // `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns); (FX2-4) remove the `isHeld` check after the
-// other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`.
+// other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-6) drop `source.type !== BACKUP_TYPE` from
+// `copyBackup`, make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -836,6 +837,45 @@ describe('copyBackup', () => {
       await assert.rejects(inLock((held) => copyBackup(held, a.env, options)), (e) => e instanceof TypeError && /copyBackup/.test(e.message));
     }
     assert.deepEqual(await inLock((held) => copyBackup(held, w.nullTab().env, { from: 'b_shadow_500', kind: 'foreign' })), { status: 'failed', cause: 'unavailable' });
+  });
+
+  // FX2-6: a source whose type isn't application/json is not a backup: unreadable, nothing written (the put would throw a TypeError).
+  test('a source of type text/plain is unreadable and writes nothing', async () => {
+    const w = world({ backups: [rawBackup('shadow', 500, ['f_s'], { type: 'text/plain' })] });
+    const a = await w.tab();
+    const result = await inLock((held) => copyBackup(held, a.env, { from: 'b_shadow_500', kind: 'foreign' }));
+    assert.deepEqual(result, { status: 'failed', cause: 'unreadable' });
+    assert.deepEqual(w.backupKeys(), ['b_shadow_500']);
+    assert.deepEqual(w.fileWrites(), []);
+    assert.equal(w.read('mp.protectedFiles'), null, 'nothing protected either');
+  });
+
+  // FX2-6: the record's name is the LOCAL date of createdAt (section 4.9), pinned with a literal. The instant is 23:30 local on 2027-01-15
+  // west of UTC and 00:30 local east of it, so that the UTC date is another day in this test's own zone (in UTC itself there is no such
+  // instant, and the literal still holds).
+  const localInstant = (() => {
+    const offset = new Date(2027, 0, 15, 12).getTimezoneOffset(); // minutes, positive west of UTC
+    return offset < 0 ? new Date(2027, 0, 15, 0, 30).getTime() : new Date(2027, 0, 15, 23, 30).getTime();
+  })();
+  const LITERAL = 'todo-backup-foreign-2027-01-15.json';
+
+  test('the copy\'s name is the local date of createdAt, as a literal', async () => {
+    const w = world({ backups: [rawBackup('shadow', localInstant, ['f_s'])] });
+    const a = await w.tab();
+    const copy = await inLock((held) => copyBackup(held, a.env, { from: backupIdOf('shadow', localInstant), kind: 'foreign' }));
+    assert.equal(copy.status, 'written');
+    assert.equal(copy.createdAt, localInstant);
+    assert.equal(w.record(copy.id).name, LITERAL);
+  });
+
+  test('createBackup\'s name is the local date of createdAt, as a literal', async () => {
+    const w = world();
+    const a = await w.tab();
+    setNow(localInstant);
+    const made = await create(a, 'foreign');
+    assert.equal(made.status, 'written');
+    assert.equal(made.createdAt, localInstant);
+    assert.equal(w.record(made.id).name, LITERAL);
   });
 
   test('the copy protects its ids before the put; a failed protect writes nothing', async () => {
