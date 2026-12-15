@@ -89,6 +89,8 @@ function failure(err, extra = {}) {
 }
 
 const nameOf = (err) => (err !== null && typeof err === 'object' ? err.name : undefined);
+/** A deadline or an abort: the store is stuck, so the call stops instead of going on to the next record. */
+const isStuck = (err) => nameOf(err) === 'TimeoutError' || nameOf(err) === 'AbortError';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The format (pure)
@@ -435,7 +437,8 @@ function protectedAndQueued(local) {
  *      same;
  *   2. its candidates are its `fileIds`, or, for an unreadable record, the file ids of `mp.protectedFiles` and of the queue;
  *   3. the other holders are read fresh (the other backups, `hw.tasks`, the tiles, the default icon), and the ids only this record held are
- *      queued (a failed append keeps the record: `stage: 'queue'`);
+ *      queued (a failed append keeps the record: `stage: 'queue'`); a `TimeoutError` or `AbortError` of the listing or of another record's
+ *      read stops the call as in 1, before anything is queued or deleted for this id;
  *   4. the record is deleted (a failure: `stage: 'delete'`; its ids stay queued).
  * `{ status: 'removed' | 'missing' | 'noop' | 'failed', removed, missing, queued, stage?, cause?, error? }`.
  */
@@ -464,7 +467,7 @@ export async function removeBackups(held, env, ids) {
       record = await files.get(id);
     } catch (err) {
       guard(err);
-      if (nameOf(err) === 'TimeoutError' || nameOf(err) === 'AbortError') return stop(err, 'read');
+      if (isStuck(err)) return stop(err, 'read');
       unreadable = true;
     }
     if (!isHeld(held)) return stop(undefined, 'read', 'lock');
@@ -476,7 +479,9 @@ export async function removeBackups(held, env, ids) {
       if (!isObj(record) || !Array.isArray(record.fileIds) || !record.fileIds.every(isFileId)) unreadable = true;
     }
 
-    // 3a. The other backups, read fresh for this id (a listing or a record that can't be read only subtracts less).
+    // 3a. The other backups, read fresh for this id (a listing or a record that can't be read only subtracts less). A `TimeoutError` or
+    // `AbortError` (the store is stuck) stops the call before anything is queued or deleted for this id: the record stays, and the lock is
+    // held for one deadline, not one per record.
     const others = [];
     try {
       const listed = await files.listBackupIds();
@@ -484,13 +489,15 @@ export async function removeBackups(held, env, ids) {
         if (key === id) continue;
         try {
           const other = await files.get(key);
-          if (isObj(other) && Array.isArray(other.fileIds) && other.fileIds.every(isFileId)) others.push(...other.fileIds);
+          if (isObj(other) && Array.isArray(other.fileIds) && other.fileIds.every(isFileId)) for (const fid of other.fileIds) others.push(fid);
         } catch (err) {
           guard(err);
+          if (isStuck(err)) return stop(err, 'read');
         }
       }
     } catch (err) {
       guard(err);
+      if (isStuck(err)) return stop(err, 'read');
     }
     if (!isHeld(held)) return stop(undefined, 'read', 'lock');
 

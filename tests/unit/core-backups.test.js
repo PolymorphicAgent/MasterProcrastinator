@@ -10,7 +10,8 @@
 // test finds the record gone); stop on a `get` that fails `NotReadableError`; read the other backups once before the loop (`f_s` never
 // queued); default `mayShrink` in the recompute `createBackup`'s retention runs; stop on a `preimport` whose `fileIds` came from a scan;
 // (fix loop 1, FX2-1) drop the queue half of `protectedAndQueued` (`if (false && verdict.state === 'ok')`), drop its stored-set half (`if (false && stored.ok)`), drop the
-// default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop).
+// default-icon subtraction in `onlyHeldBy` (the `attempt(KEYS.settings, ...)` loop); (FX2-3) go on to the next record after a `TimeoutError` or
+// `AbortError` of another record's read or of the listing in `removeBackups` (the `isStuck` returns).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -1097,6 +1098,86 @@ describe('deleting a backup whose file is also the default icon', () => {
     assert.deepEqual(result.queued, []);
     assert.equal(w.read('mp.pendingDeletes'), null, 'the queue is not written');
     assert.deepEqual(w.protectedSet(), ['f_d']);
+  });
+});
+
+// FX2-3: a deadline or an abort while the other holders are read stops the call before anything is queued or deleted for that id (item 17:
+// an operation under the lock that reaches its deadline fails the step), so the lock is held for one deadline, not one per record.
+describe('a stuck store while the other backups are read', () => {
+  const seeded = () => world({
+    initial: { 'mp.protectedFiles': JSON.stringify(['f_1', 'f_2', 'f_3']), ...tasksOf() },
+    files: ['f_1', 'f_2', 'f_3'],
+    backups: [rawBackup('daily', 10, ['f_1']), rawBackup('daily', 11, ['f_2']), rawBackup('daily', 12, ['f_3']), rawBackup('daily', 13, [])],
+  });
+  const nothingDone = (w, result) => {
+    assert.equal(result.status, 'failed');
+    assert.equal(result.stage, 'read');
+    assert.deepEqual(result.queued, []);
+    assert.deepEqual(w.backupKeys(), ['b_daily_10', 'b_daily_11', 'b_daily_12', 'b_daily_13'], 'every record stays');
+    assert.equal(w.read('mp.pendingDeletes'), null, 'nothing queued');
+    assert.equal(w.writesOf('mp.protectedFiles').length, 0, 'and no recompute ran');
+  };
+
+  test('two gets of other records that never settle: the call ends after one deadline, the records stay', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key !== 'b_daily_10' ? { kind: 'never' } : undefined);
+    const t0 = Date.now();
+    const result = await inLock((held) => deleteBackup(held, a.env, 'b_daily_10'), 10000);
+    w.fake.onRequest = null;
+    assert.ok(Date.now() - t0 <= 10000, 'one deadline of mocked time, not one per record');
+    assert.equal(result.cause, 'timeout');
+    assert.equal(result.protect, null);
+    nothingDone(w, result);
+  });
+
+  test('a listing that never settles (the other-backups listing)', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    w.fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'never' } : undefined);
+    const result = await inLock((held) => deleteBackup(held, a.env, 'b_daily_10'), 10000);
+    w.fake.onRequest = null;
+    assert.equal(result.cause, 'timeout');
+    nothingDone(w, result);
+  });
+
+  test('an AbortError of another record\'s get stops the call too', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_12' ? { kind: 'error', name: 'AbortError' } : undefined);
+    const result = await remove(a, 'b_daily_10');
+    w.fake.onRequest = null;
+    assert.equal(result.cause, 'unavailable', 'an AbortError is not a deadline');
+    nothingDone(w, result);
+  });
+
+  test('a record whose get fails some other way only subtracts less: the call goes on', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_12' ? { kind: 'error', name: 'NotReadableError' } : undefined);
+    const result = await remove(a, 'b_daily_10');
+    w.fake.onRequest = null;
+    assert.equal(result.status, 'deleted');
+    assert.deepEqual(result.queued, ['f_1']);
+    assert.deepEqual(w.backupKeys(), ['b_daily_11', 'b_daily_12', 'b_daily_13']);
+  });
+
+  test('applyRetention: the first roll-off stops the run after one deadline, nothing rolled off', async () => {
+    const w = seeded();
+    const a = await w.tab();
+    // the listing reads b_daily_12 once, fine; the read of the other backups under the roll-off meets the stuck store
+    let reads = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === 'b_daily_12' && reads++ > 0 ? { kind: 'never' } : undefined);
+    const t0 = Date.now();
+    // daily keeps the newest 3: b_daily_10 is the one to roll off
+    const result = await inLock((held) => applyRetention(held, a.env, { kinds: ['daily'] }), 10000);
+    w.fake.onRequest = null;
+    assert.ok(Date.now() - t0 <= 10000);
+    assert.equal(result.status, 'failed');
+    assert.deepEqual(result.rolledOff, []);
+    assert.equal(result.cause, 'timeout');
+    assert.deepEqual(w.backupKeys(), ['b_daily_10', 'b_daily_11', 'b_daily_12', 'b_daily_13']);
+    assert.equal(w.read('mp.pendingDeletes'), null);
   });
 });
 
