@@ -425,7 +425,8 @@ function outcome(state, stopped, queueWrite, dropped, error) {
 
 /**
  * Delete the files of every due queue entry that nothing holds (in-lock). Classic's `runDueDeletes` rule for rule, plus v2's holders:
- *   1. `files` null: stop `unavailable`. 2. Read the queue; nothing due and nothing ill-formed: done. 3. Read the backups as holders; an
+ *   1. `files` null: stop `unavailable`. 2. Read the queue; nothing due and nothing ill-formed: done; a queue that can't be planned (an
+ *   ill-formed entry nested too deeply to print) stops the run: `queue`, with the error and no end write. 3. Read the backups as holders; an
  *   incomplete view stops the run (`backups`) before any delete. A stop in 1 or 3 writes nothing.
  *   4. For each due entry, in one synchronous step from the reads to the start of the delete: the token (`lock`), `mayContinue()`
  *   (`caller`), `hw.tasks` readable (`tasks`) and sealed (`seal`), the marker not within 24 h of now (`marker`), `mp.protectedFiles`
@@ -454,7 +455,14 @@ export async function processDueDeletes(held, env, options = {}) {
   }
   const first = readVerdict(KEYS.pendingDeletes, queueRaw);
   if (first.state !== 'ok') return outcome(state, null, 'noop', 0);
-  const plan = planDueDeletes(first.value, Date.now());
+  let plan;
+  try {
+    plan = planDueDeletes(first.value, Date.now());
+  } catch (err) {
+    // An ill-formed entry that JSON.stringify can't print (nesting JSON.parse accepted): the queue can't be planned, so the run stops with
+    // no delete and no end write. Guarded here, never inside classic's `planDueDeletes` (ported word for word).
+    return outcome(state, 'queue', 'noop', 0, err);
+  }
   if (plan.due.length === 0 && plan.dropped.length === 0) return outcome(state, null, 'noop', 0);
 
   // 3. The backups, once per run (only v2 writes `b_` records, and only under the lock this run holds).

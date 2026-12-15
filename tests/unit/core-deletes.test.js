@@ -10,7 +10,8 @@
 // `hw.tasks` or `mp.tiles` that throws taken as an absent key (the throwing-read test: the due file is deleted); (fix loop 1, FX2-4) remove the loop's
 // `if (!isHeld(held)) { stopped = 'lock'; break; }`, remove the `isHeld` check after `readBackupHolders`;
 // (FX2-5) remove `if (queue.state !== 'ok') return stop('queue');` from `readStep` (the run then rejects with a TypeError); (FX2-8) the argument spread
-// `ids.push(...record.fileIds)` back in `readBackupHolders`.
+// `ids.push(...record.fileIds)` back in `readBackupHolders`; (FX2-9) the try/catch around `planDueDeletes` in `processDueDeletes` removed (the run
+// rejects with a RangeError); `removeQueueEntries` hoisted out of the end write's `try` (the deep-entry-at-the-end-write case).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -644,6 +645,57 @@ describe('failures, ends and the one-step rule', () => {
       assert.ok(w.stored().has('f_a'));
     });
   }
+
+  // FX2-9: JSON.parse accepts nesting that JSON.stringify can't print, and classic's planDueDeletes stringifies every ill-formed entry. The
+  // guard is at the callers (classic's functions stay word for word): a full-shape stop, no end write, and a failed append.
+  const DEEP = `[${'['.repeat(10_000)}${']'.repeat(10_000)},{"id":"f_due","notBefore":0}]`;
+
+  test('a 10,000-level ill-formed queue entry: the processor stops with queue, a full result, no end write, nothing deleted', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': DEEP, ...sealedTasks([]) }, files: ['f_due'] });
+    const a = await w.tab();
+    const result = await processNow(a);
+    assert.deepEqual({ ...result, error: undefined }, { deleted: [], done: 0, dropped: 0, stopped: 'queue', queueWrite: 'noop', error: undefined });
+    assert.ok(result.error instanceof RangeError);
+    assert.equal(w.writesOf('mp.pendingDeletes').length, 0, 'no end write');
+    assert.equal(w.read('mp.pendingDeletes'), DEEP, 'byte for byte');
+    assert.equal(w.fileWrites().length, 0);
+    assert.ok(w.stored().has('f_due'));
+  });
+
+  test('a deep entry that arrives before the end write: queueWrite failed with the error, nothing thrown, the delete stands', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': queueText(entry('f_a'), null), ...sealedTasks([]) }, files: ['f_a'] });
+    let reads = 0;
+    const deepFresh = `[[${'['.repeat(10_000)}${']'.repeat(10_000)}],null,{"id":"f_a","notBefore":${NOW - 1000}}]`;
+    const a = await w.tab('A', {
+      wrap: (storage) => new Proxy(storage, {
+        get(target, prop) {
+          if (prop === 'getItem') return (k) => (k === 'mp.pendingDeletes' && ++reads === 3 ? deepFresh : target.getItem(k)); // 1: the plan, 2: the entry's step, 3: the end write
+          const v = target[prop];
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      }),
+    });
+    const result = await processNow(a);
+    assert.deepEqual({ ...result, error: undefined }, { deleted: ['f_a'], done: 1, dropped: 0, stopped: null, queueWrite: 'failed', error: undefined });
+    assert.ok(result.error instanceof RangeError);
+    assert.equal(w.writesOf('mp.pendingDeletes').length, 0);
+  });
+
+  test('queueFileDeletes over that queue returns its failed result (one warning with a count), never a throw', async () => {
+    const w = world({ initial: { 'mp.pendingDeletes': DEEP } });
+    const a = await w.tab();
+    const warn = mock.method(console, 'warn', () => {});
+    let result;
+    try {
+      result = await finish(withTasksLock((held) => queueFileDeletes(held, a.env, ['f_a', 'f_b'])));
+    } finally {
+      warn.mock.restore();
+    }
+    assert.deepEqual({ status: result.status, replaced: result.replaced, cause: result.cause }, { status: 'failed', replaced: false, cause: 'unavailable' });
+    assert.ok(result.error instanceof RangeError);
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [["mp.pendingDeletes couldn't be written; 2 files stay as orphans"]]);
+    assert.equal(w.read('mp.pendingDeletes'), DEEP);
+  });
 
   describe('a read that throws stops the run', () => {
     const KEYS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.protectedFiles', 'mp.tiles', 'mp.settings', 'mp.pendingDeletes'];
