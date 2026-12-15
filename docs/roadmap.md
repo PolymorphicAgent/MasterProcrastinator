@@ -513,8 +513,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   - **After a browser dialog the read waits.** A commit that follows a dialog (`confirm`, `alert`, `prompt`) reads
     storage only 250 ms after the dialog closed, and waits in the queue until then. Chromium and WebKit give the page
     another tab's write that landed while the dialog was open only later: Chromium in the next task, WebKit up to tens
-    of milliseconds later. An earlier read would match its stale seal (found in v1.1.2; for reads inside the
-    `mp.tasks` lock see §7 v1.2.3).
+    of milliseconds later. An earlier read would match its stale seal (found in v1.1.2; reads inside the `mp.tasks`
+    lock: "Fresh reads inside the lock", below).
   - **On a seal mismatch the mutation waits.** It is queued in order, and later mutations queue behind it (classic
     shows a brief busy state; v2 keeps holding the `mp.tasks` lock). After the asynchronous 250 ms re-read decides,
     each queued patch applies to the list read then. Busy-waiting is forbidden: another tab's writes arrive as
@@ -522,6 +522,13 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   - Between v2 tabs it also holds the Web Lock `mp.tasks`. Inside the same critical section v2 recomputes
     `mp.protectedFiles` from the freshly read data whenever a file holder changes (§4.8: written before any reference
     is removed, and shrunk only on a complete view).
+  - **Fresh reads inside the lock (v2, v1.2.3).** A `localStorage` read right after the grant may not show the
+    previous holder's writes yet (found in Firefox and WebKit, and once in Chromium). So a v2 hold that wrote writes
+    `mp.lockGen` (§4.5) last and takes the lock `mp.tasks.gen:<counter>` before it releases `mp.tasks`, and the next
+    holder reads `navigator.locks.query()` and reads again, in later tasks, until the stored counter has reached the
+    newest such lock or the lock is its own. After about 10 s the step fails and writes nothing. Classic takes no lock
+    and never writes the counter: its writes stay the seal's job. Accepted remaining risk: a holder whose tab closes or
+    crashes within milliseconds of its release.
   - **Deadlines inside the lock.** Every IndexedDB operation started while `mp.tasks` is held has a deadline of about
     10 s. On expiry the transaction is aborted, the step counts as failed (soft backups as in §4.9, hard gates refuse,
     a deletion waits for the next tick), and the lock is released once the clean-up below has started.
@@ -721,6 +728,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 | `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false (v1.8.2). **Never exported or imported.** |
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
+| `mp.lockGen` | A 16-digit decimal counter that v2 writes last in each hold of the `mp.tasks` lock that wrote anything, with the receipt lock `mp.tasks.gen:<counter>`, so the next holder can prove its reads fresh (§4.4, v1.2.3). v2 only: classic never reads or writes it. Never backed up, exported, imported or restored. |
 | `mp.sealBrokenHandled` | The `hw.tasksSealBroken` value v2 has handled (§4.4), so a marker is turned into one `foreign` backup and one notice. Removed when v2 clears the marker. |
 | `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup. A build that finds a higher value opens read-only with "Reload to update". |
 
@@ -853,8 +861,8 @@ never deletes events.
     raw string for `f_[a-z0-9]+`. It is part of the frozen holder set (§4.8).
   - The blob is JSON `{format: 'mp-backup', version: 1, kind, createdAt, app, build, keys: {<key>: <raw string>}}`.
     It never leaves the browser in this form (Export converts it, below). It holds every `hw.*` key, `noFirstVisit`,
-    `lastLoadedVersion` and the `mp.*` keys, except `mp.reminders.device`, `mp.pendingDeletes`, `mp.protectedFiles`
-    and `mp.cleanupCandidates`.
+    `lastLoadedVersion` and the `mp.*` keys, except `mp.reminders.device`, `mp.pendingDeletes`, `mp.protectedFiles`,
+    `mp.cleanupCandidates` and `mp.lockGen`.
 - **Kinds, and how many are kept:**
 
   | Kind | Taken | Kept |
@@ -904,7 +912,7 @@ never deletes events.
   | Themes (checkbox, off) | `hw.mp_custom_themes_v1`; `hw.mp_active_theme_v1` | Custom themes merged by id. The active theme is restored only if that theme exists. |
   | Tiles and defaults (checkbox, off) | `mp.tiles`; the default color and icon in `mp.settings` | Merged: tiles by value, defaults field by field. |
   | Settings (checkbox, off) | the other `mp.settings` fields | Validated by the `mp.settings` schema, field by field. |
-  | Never | `hw.tasksSeal`, `hw.tasksSealBroken`, `hw.schema`, the classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax`, `hw.autosaveAttachments`), `noFirstVisit`, `lastLoadedVersion`, `mp.welcomed`, `mp.lastSeenVersion`, `mp.lastBackupBuild`, `mp.lastBackupVersion`, `mp.lastRollOff`, `mp.classic`, `mp.reminders*`, `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates`, `mp.sealBrokenHandled` | — |
+  | Never | `hw.tasksSeal`, `hw.tasksSealBroken`, `hw.schema`, the classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax`, `hw.autosaveAttachments`), `noFirstVisit`, `lastLoadedVersion`, `mp.welcomed`, `mp.lastSeenVersion`, `mp.lastBackupBuild`, `mp.lastBackupVersion`, `mp.lastRollOff`, `mp.classic`, `mp.reminders*`, `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates`, `mp.sealBrokenHandled`, `mp.lockGen` | — |
 
   - **Safety net:** a `prerestore` backup first; a confirmation with counts for each group; one Undo that covers every
     group written; and a list of the items whose files are missing.
@@ -2066,7 +2074,9 @@ chain. Merged after CP-1 sign-off, in order.
     - with `mp.reminders.device` seeded and `hw.tasks` corrupt, the raw export contains neither the token nor the topic.
   - **Stale reads inside the lock.** v1.2.3 checks, in Chromium, Firefox and WebKit, that a `localStorage` read inside
     the `mp.tasks` lock sees the previous holder's writes. If a read can be stale there (v1.1.2 found that one right
-    after a browser dialog is, §4.4), the store adds a check that doesn't depend on timing.
+    after a browser dialog is, §4.4), the store adds a check that doesn't depend on timing. It can, in all three
+    (v1.2.3): the check is §4.4's "Fresh reads inside the lock", built into `withTasksLock`, so it also covers
+    `refs.js`'s and `backups.js`'s reads.
 - [ ] **v1.2.4 — Migration and undo** ★
   - `core/migrate.js`, the first-load steps, in order:
     1. the automatic backups (§4.9): `pre2` first if none exists, which also counts as this build's `prerelease`;
