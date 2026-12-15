@@ -1969,7 +1969,7 @@ chain. Merged after CP-1 sign-off, in order.
     v1.2.1 edits no server file.
   - The source grep for storage APIs (§3), and the literal-1 grep (§4.1), since the open call lives in `adapters.js`.
     The v1.2.1 fixtures (§6); Haiku makes the permutations.
-- [ ] **v1.2.2 — IndexedDB, files, references, backups** ★
+- [x] **v1.2.2 — IndexedDB, files, references, backups** ★
   - `core/db.js`:
     - `masterProcrastinator` version 1, store `files`, never upgraded, and opened only with the literal `1` (the grep test of v1.2.1);
     - get, put and delete by id; listing by prefix (`b_`) is for v2 only;

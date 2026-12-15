@@ -605,6 +605,74 @@ database of the origin), builds the real adapters, runs the case and returns `'o
 cannot store a Blob; a failure is the case's own `Error`. A spec opens it with `page.goto('/tests/harness/core.html')`
 (a `/tests/harness/` URL may be written out) and calls `page.evaluate(() => window.__core.runCase(name, kind))`.
 
+## Files, references and backups (v1.2.2)
+
+The file layer (`src/core/db.js`, `blobs.js`, `refs.js`, `backups.js`, and `src/ui/raster.js`) takes everything it touches
+as arguments, so the unit tests run it over the fakes above and the harness runs it on the real storage. Nothing here is
+shared code: `core-refs`, `core-deletes` and `core-backups` each carry their own `settle`, `track`, `finish` and a `world()`
+of the same shape; copy one of them instead of writing a fourth.
+
+**Building an env in a unit test.** An env is `{ local, files }`. A `world()` makes one `createFakeOrigin` and one
+`createFakeIndexedDB` (seeded with `masterProcrastinator`'s layout, `[{ name: 'files', keyPath: 'id' }]`, and with the
+raw records a test needs, even ones `putBackup` would refuse), and `world.tab(label)` gives a tab: `createLocalAdapter`
+over the tab's storage, and `openFileStore({ mode: 'real', idb: createIdbAdapter({ factory }), preview: null })` over a
+factory of the same fake. `openFileStore` takes any `{ mode, idb, preview }`, so a hand-built object is the recipe for a
+preview env too (`{ mode: 'preview', idb: createIdbAdapter({ factory, readOnly: true }), preview: createIdbAdapter({
+factory, names: [PREVIEW_DB] }) }`). A call under the lock is `withTasksLock((held) => fn(held, env, ...))`, which uses
+Node's own lock manager; a test that needs the page-local queue passes `{ mode: 'preview' }`. Time is `mock.timers`
+(`['setTimeout', 'Date']`), and the fakes' transactions complete in later tasks, so a call is driven with
+`finish(promise, advanceMs)`: it runs the microtask and timer queues in rounds, advances the clock once if the call is
+still waiting (a deadline, a held lock), and fails the test if it never ends. A call that must be seen pending (the
+`isHeld` checks after an `await`) is tracked with `track(promise)` and its state read between rounds.
+
+**Making an incomplete view** (the cases of "complete for holders", each of which must stop a shrink or a processor run):
+- the listing fails: `fake.onRequest = ({ op }) => (op === 'getAllKeys' ? { kind: 'error', name: 'UnknownError' } : undefined)`;
+- one backup record does not read: the same hook on `op === 'get'` with the `b_` key and `name: 'NotReadableError'`
+  (a `TimeoutError`, `{ kind: 'never' }`, is the stuck store: the call stops instead of going on to the next record);
+- the open fails or never answers: `fake.onOpen = () => ({ kind: 'never' })`, then `openFileStore(..., { timeoutMs })`
+  rejects and the test builds the env with `files: null`;
+- a malformed holder: `mp.tiles` or `mp.settings` set to a string that does not parse, or a `hw.tasks` that is not an
+  array; a read that throws is a `Proxy` of the tab's storage whose `getItem` throws for one key (`throwingFor` in
+  `core-refs`, or `world.tab(label, { wrap })` in `core-deletes`).
+Clear a rule with `fake.onRequest = null` after the call that should fail has been made (the rule is read when the
+request is created).
+
+**Classic's queue as the oracle.** `core-deletes` and `core-blobs` run classic's own functions (`js/store.js`, `js/untrusted.js`)
+in a vm with `loadStore()` and `untrusted-vm.js` and compare their results with the ported ones over a written-out
+corpus: the same queue text, the same time, the same answer, and the stored string v2's `queueFileDeletes` writes is
+compared byte for byte with the one classic's writes. A queue that classic's code built in the vm (`queueFileDeletes`
+run there) is handed to `processDueDeletes` as a stored string. `core-formats.test.js` writes the frozen values out (an `f_` record's keys
+in order, a queue entry's `['id', 'notBefore']`, `mp.protectedFiles` sorted and unique with no whitespace, a backup
+record and its blob's top-level keys, `BACKUP_KINDS`, `RETENTION`, `HOLDERS`, `DB_LAYOUTS.mpPreview`) and never computes
+them from the module, so a later version that moves a field fails there and the failure names the format.
+
+**The harness page: `tests/harness/files.html` and `files.js`** (dev-only, as `core.html`). It puts `window.__files` on
+the page: the modules (`adapters`, `ids`, `db`, `blobs`, `refs`, `backups`, `raster`), `ready: true` once they have
+loaded (`#status` reads `ready`; a failed import is a console error the spec's guard fails on), and `raw`, written with
+the page's own `indexedDB` and `localStorage` (test code, outside the storage grep of `src/`):
+- `reset()` clears `localStorage` and deletes every database of the origin, `mpPreview` included;
+- `holdStore(dbName, store)` keeps a readwrite transaction alive until the function it returns is called (it throws for a
+  database that does not exist, so it never creates an empty version-1 database), which is how a put is made to hang;
+- `records(dbName, store)` reads every record back, each Blob as `{ size, type, text }`, and `dbVersion(name)` the version;
+  **both return `null` for a database that does not exist and never create one**, so a "nothing was created" check is real;
+- `canStoreBlob()` probes once whether the engine can store a Blob in IndexedDB (Playwright's WebKit cannot), and a test
+  that needs one runs reduced there with an `untestable` annotation;
+- `neverFactory()` is an `IDBFactory` stand-in whose `open()` never fires (the open that times out);
+- `memoryStorage()` is a small Map-backed `Storage`, the preview's copy of `localStorage` (the page's own is never the
+  preview's);
+- `realEnv({ factory, timeoutMs })` and `previewEnv({ factory, timeoutMs })` give `{ adapters, files, env }` of that mode
+  (`files` is `null`, with `error`, when the open fails), the preview's `env.local` over `memoryStorage()`.
+
+**Handing over to classic in a spec.** `tests/e2e/core/files.spec.js` writes with v2's code in the harness page, then
+loads classic in the same page with `gotoClassic(page)` (`tests/e2e/classic/ready.js`: it waits for `state.loaded`), after
+`noWebGL(page)` (`store-support.js`: software WebGL on every page makes the tests that share a worker slow and flaky). The
+24 hours are the page's clock: `page.clock.install()` first, then `pastTheDay(page)` and `processNow(page)`
+(`queue-support.js`, which runs classic's `processDueDeletes`) and `queueOf(page)` / `fileIds(page)` read what is left. The
+spec runs **with tracing off for the whole file** (`test.use({ trace: 'off' })` at the top, since Playwright refuses it
+inside a describe), because the rasterizer test loads an SVG on purpose; the guard allows nothing. Its lock test needs
+the real 10 s deadline and is tagged `@timing`, so `MP_E2E_PASS=timing npx playwright test tests/e2e/core/files.spec.js
+--project=desktop --output=<dir>` runs only the file's `@timing` test.
+
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
 The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in
