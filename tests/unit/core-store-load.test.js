@@ -483,6 +483,70 @@ describe('the marker and a mismatched seal in one load', () => {
   });
 });
 
+describe('a new marker after the load handled one (fix loop 1, D3-3)', () => {
+  test('step 5.3 handled M, a classic load writes M2 during the 250 ms: H is M2, and a second load writes no record and shows no notice', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), backups: [shadowOf(L0)] });
+    w.origin.write('hw.tasks', L1); // 1.0 write: the seal stays L0's
+    await classicLoad(w); // classic load #1: marker M, reseal of L1
+    const M = w.read('hw.tasksSealBroken');
+    await settle(1000);
+    w.origin.write('hw.tasks', L2); // 1.0 writes again
+    const a = tabOf(w, 'A');
+    const p = a.store.load();
+    await settle(50);
+    await classicLoad(w); // classic load #2 during the 250 ms: marker M2, reseal of L2
+    const M2 = w.read('hw.tasksSealBroken');
+    assert.notEqual(M2, M);
+    const st = await finish(p, 400);
+    assert.equal(st.phase, 'ready');
+    assert.equal(foreignKeys(w).length, 1, 'one incident, one record');
+    assert.equal(w.read('mp.sealBrokenHandled'), M2, 'the marker the load saw last is the handled one');
+    assert.equal(a.store.tasks().raw, L2);
+    await a.store.close();
+    const b = tabOf(w, 'B');
+    const st2 = await loadAll(b);
+    assert.equal(foreignKeys(w).length, 1, 'the second load makes no second record');
+    assert.deepEqual(st2.notices.filter((n) => ['foreign', 'marker'].includes(n.kind)), [], 'and shows no notice');
+  });
+
+  test('a marker that is the baseline (nothing new) leaves H as step 5.3 wrote it', async () => {
+    const M = String(NOW - 1000);
+    const w = storeWorld({ initial: { 'hw.tasks': L2, 'hw.tasksSeal': sealOf(L1), 'hw.tasksSealBroken': M }, backups: [shadowOf(L0)] });
+    const a = tabOf(w, 'A');
+    const st = await loadAll(a, 400);
+    assert.equal(st.phase, 'ready');
+    assert.equal(w.read('mp.sealBrokenHandled'), M);
+    assert.equal(foreignKeys(w).length, 1);
+  });
+});
+
+describe('the marker clear rule re-reads (fix loop 1, C3-3)', () => {
+  test('a new marker written while the foreign copy\'s put is late survives the load, and the next load copies it', async () => {
+    const M = String(NOW - 30 * HOUR);
+    const shadow = shadowOf(L0, NOW - 40 * HOUR);
+    const w = storeWorld({ initial: { ...sealedLocal(L0), 'hw.tasksSealBroken': M }, backups: [shadow] });
+    const a = tabOf(w, 'A');
+    w.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'late', afterMs: 3000 } : undefined);
+    const p = a.store.load();
+    await settle(1000);
+    const M2 = String(NOW);
+    w.origin.write('hw.tasksSealBroken', M2); // classic 1.1 wrote a new marker meanwhile
+    const st = await finish(p, 6000);
+    assert.equal(st.phase, 'ready');
+    assert.equal(foreignKeys(w).length, 1, 'the first marker was copied');
+    assert.equal(w.read('hw.tasksSealBroken'), M2, 'the new marker was not removed');
+    assert.equal(w.read('mp.sealBrokenHandled'), M, 'H stays what the copy wrote: M2 is not handled');
+    await a.store.close();
+    w.fake.onRequest = null;
+    const b = tabOf(w, 'B');
+    const st2 = await loadAll(b);
+    assert.equal(foreignKeys(w).length, 2, 'the next load copies for M2');
+    assert.equal(w.read('mp.sealBrokenHandled'), M2);
+    assert.ok(st2.notices.find((n) => n.kind === 'marker'));
+    assert.equal(w.read('hw.tasksSealBroken'), M2, 'within 24 h of its time it stays, as any marker');
+  });
+});
+
 describe('the seal step', () => {
   test('a present, readable list without a seal: the load writes exactly its seal', async () => {
     const w = storeWorld({ initial: { 'hw.tasks': L0 } });

@@ -708,9 +708,12 @@ export function createStore(options) {
     }
     if (ctx.loadMarker !== null && ctx.loadMarker.handled === true && ctx.copyDone === null) {
       // Step 5.3 handled the marker in this load: one incident, one record, one notice.
+      // R is this step's own read (nothing was awaited since decideOnce took it), so the reseal, the adoption and `mp.sealBrokenHandled` come
+      // from one read; a marker that a classic load wrote during the 250 ms is handled too, or the next load copies the same shadow again.
       batch(() => {
         if (R.ss !== 'none' && R.ss !== 'ok') resealOf(R);
         adoptRead(R);
+        if (isNonEmpty(R.marker) && R.marker !== ctx.baseline) attempt(() => local.set(KEYS.sealBrokenHandled, R.marker));
       });
       return { ended: 'adopted' };
     }
@@ -1079,9 +1082,19 @@ export function createStore(options) {
     }
     let cleared = false;
     if (handled && !withinHold(M)) {
-      if (attempt(() => local.remove(KEYS.sealBroken))) {
+      // Read both keys again in this step and remove each only if it still is M: a marker that classic wrote while the copy's put was awaited
+      // is a new incident (and its 24 h hold), so it stays, and the baseline stays M (C3-3).
+      let storedM = null;
+      let storedH = null;
+      try {
+        storedM = local.get(KEYS.sealBroken);
+        storedH = local.get(KEYS.sealBrokenHandled);
+      } catch {
+        storedM = null;
+      }
+      if (storedM === M && attempt(() => local.remove(KEYS.sealBroken))) {
         cleared = true;
-        attempt(() => local.remove(KEYS.sealBrokenHandled));
+        if (storedH === M) attempt(() => local.remove(KEYS.sealBrokenHandled));
       }
     }
     if (cleared) ctx.baseline = null;
