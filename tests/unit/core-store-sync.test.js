@@ -12,10 +12,13 @@
 // event path's 250 ms; Put back over an unreadable stored list; take a new `createBackup` in the restarted decision.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
+import { classicPath } from '../helpers/paths.js';
+import { createStore } from '../../src/core/store.js';
 import { FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, withTasksLock } from '../../src/core/adapters.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS } from '../../src/core/store.js';
 
@@ -203,6 +206,27 @@ describe('the pair rule and the marker rule (item 9)', () => {
   });
 });
 
+describe('a paired string is judged before the foreign seals (item 9)', () => {
+  test('a string seen unpaired and then written again as a pair is consistent for a mutation: it writes at once, on that list, with no 250 ms wait', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.write('hw.tasks', L1); // unpaired: its seal joins the foreign seals, the check is armed
+    await settle(20);
+    sealedWrite(w, L3);
+    await settle(20);
+    sealedWrite(w, L1); // a 1.1+ writer's undo back to the string the old tab wrote
+    await settle(20);
+    const r = await finish(a.store.mutateTasks(titleEdit('t_d', 'edited'))); // no clock advance: no wait
+    assert.equal(r.status, 'written');
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((x) => x.id), ['t_a', 't_b', 't_c', 't_d']);
+    assert.equal(stored[3].title, 'edited');
+    await settle(600);
+    assert.deepEqual(foreignKeys(w), []);
+    assert.equal(a.store.state().notices.length, 0);
+  });
+});
+
 describe('the marker removal is not old code', () => {
   const M = String(NOW - HOUR);
   const seeded = () => storeWorld({ initial: { ...sealedLocal(L0), 'hw.tasksSealBroken': M, 'mp.sealBrokenHandled': M } });
@@ -215,6 +239,23 @@ describe('the marker removal is not old code', () => {
     assert.equal(w.read('hw.tasksSealBroken'), null);
     sealedWrite(w, L3);
     await settle(400);
+    for (const t of [a, b]) {
+      assert.equal(t.store.tasks().raw, L3);
+      assert.equal(t.store.state().notices.length, 0);
+    }
+    assert.deepEqual(foreignKeys(w), []);
+  });
+
+  test('the same when the tabs never get the events: resync() adopts the 1.1 save, with no backup', async () => {
+    const w = seeded();
+    w.origin.delivery = 'hold';
+    const a = await openTab(w, 'A');
+    mock.timers.setTime(Number(M) + DAY + 1);
+    const b = await openTab(w, 'B');
+    assert.equal(w.read('hw.tasksSealBroken'), null);
+    sealedWrite(w, L3); // no event is delivered to either tab
+    for (const t of [a, b]) t.store.resync();
+    await settle(600);
     for (const t of [a, b]) {
       assert.equal(t.store.tasks().raw, L3);
       assert.equal(t.store.state().notices.length, 0);
@@ -656,6 +697,83 @@ describe('a StaleReadError (item 22a, 22b)', () => {
     } finally {
       await end();
     }
+  });
+});
+
+describe('the options, the state and the way out of unreadable', () => {
+  test('createStore refuses a wrong option with a TypeError that names the option and no value', () => {
+    const w = storeWorld({});
+    const good = w.tab('A');
+    stores.push(good.store);
+    const base = { adapters: { mode: 'real', idb: { open() {} }, preview: null, local: good.local }, app: '1.3.0', build: 'b' };
+    assert.equal(typeof createStore(base).load, 'function');
+    for (const [bad, text] of [
+      [{ ...base, app: undefined }, 'options.app'],
+      [{ ...base, app: 'one' }, 'options.app'],
+      [{ ...base, build: '' }, 'options.build'],
+      [{ ...base, build: undefined }, 'options.build'],
+      [{ ...base, adapters: { ...base.adapters, mode: 'x' } }, 'options.adapters.mode'],
+      [{ ...base, local: {} }, 'options.local'],
+      [{ ...base, openTimeoutMs: -1 }, 'options.openTimeoutMs'],
+      [{ ...base, locks: {} }, 'options.locks'],
+      [{ ...base, adapters: { ...base.adapters, mode: 'preview' }, locks: { request() {} } }, 'options.locks'],
+      [{ ...base, secret: 'sk-12345' }, 'known ones'],
+    ]) {
+      assert.throws(() => createStore(bad), (e) => e instanceof TypeError && e.message.includes(text) && !e.message.includes('sk-12345'), text);
+    }
+    assert.throws(() => createStore(null), TypeError);
+  });
+
+  test('before the load nothing is read or written, and the state is new; on() returns an unsubscribe function', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = tabOf(w, 'A');
+    assert.equal(a.store.state().phase, 'new');
+    assert.deepEqual(a.store.tasks(), { raw: null, views: [] });
+    const refused = await finish(a.store.mutateTasks((l) => l));
+    assert.deepEqual([refused.status, refused.reason], ['refused', 'not-loaded']);
+    const seen = [];
+    const off = a.store.on('state', (s) => seen.push(s.phase));
+    await finish(a.store.load(), 400);
+    assert.ok(seen.includes('loading') && seen.at(-1) === 'ready');
+    off();
+    seen.length = 0;
+    await a.store.close();
+    assert.deepEqual(seen, []);
+    assert.throws(() => a.store.on('other', () => {}), TypeError);
+  });
+
+  test('legacy inline data: the state counts the inline items and names the cause while the file store is unavailable, and the notice follows', async () => {
+    const fx = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-legacy-inline.json'), 'utf8'));
+    const raw = typeof fx.local['hw.tasks'] === 'string' ? fx.local['hw.tasks'] : JSON.stringify(fx.local['hw.tasks']);
+    const w = storeWorld({ initial: sealedLocal(raw) });
+    w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+    const a = await openTab(w);
+    const st = a.store.state();
+    assert.deepEqual({ ...st.inline, causes: [...st.inline.causes] }, { count: 2, causes: ['unavailable'] });
+    assert.deepEqual({ ...st.notices.find((n) => n.id === 'inline') }, { id: 'inline', kind: 'inline', count: 2, causes: ['unavailable'] });
+    a.store.reportInlineFailure('full');
+    assert.deepEqual([...a.store.state().inline.causes], ['full', 'unavailable']);
+    assert.throws(() => a.store.reportInlineFailure('weird'), TypeError);
+    a.store.dismissNotice('inline');
+    assert.equal(a.store.state().notices.some((n) => n.id === 'inline'), false);
+    assert.equal(w.origin.log.length, 0, 'nothing was written');
+  });
+
+  test('an unreadable list found while open ends when a readable, sealed list arrives (another tab\'s Restore); maintain() waits until then', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    w.origin.write('hw.tasks', '{');
+    await settle(400);
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['read-only', 'unreadable']);
+    assert.equal(await finish(a.store.maintain()), null, 'maintenance does not run while read-only');
+    sealedWrite(w, L3);
+    await settle(50);
+    const st = a.store.state();
+    assert.deepEqual([st.phase, st.readOnly], ['ready', null]);
+    assert.equal(st.notices.some((n) => n.id === 'read-only'), false);
+    assert.equal(a.store.tasks().raw, L3);
+    const r = await finish(a.store.mutateTasks(titleEdit('t_a', 'back')));
+    assert.equal(r.status, 'written');
   });
 });
 

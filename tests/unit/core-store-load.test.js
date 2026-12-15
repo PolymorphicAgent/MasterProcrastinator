@@ -247,6 +247,21 @@ describe('an old write with no tab open (§7 test 3 on load)', () => {
     assert.deepEqual(foreignKeys(w), []);
   });
 
+  test('a shadow record that cannot be read is not "no shadow": pending from the shadow, no seal written, tasks refused', async () => {
+    const shadow = shadowOf(L0);
+    const w = storeWorld({ initial: sealedLocal(L0), backups: [shadow] });
+    w.origin.write('hw.tasks', L1);
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && key === shadow.id ? { kind: 'error', name: 'UnknownError' } : undefined);
+    const a = tabOf(w, 'A');
+    const st = await loadAll(a, 400);
+    assert.equal(st.phase, 'ready');
+    assert.deepEqual({ ...st.pendingForeign }, { source: 'shadow', cause: 'unreadable' });
+    assert.deepEqual(w.writesOf('hw.tasksSeal'), []);
+    assert.deepEqual(foreignKeys(w), []);
+    const r = await finish(a.store.mutateTasks(titleEdit('t_a', 'x')));
+    assert.deepEqual([r.status, r.reason], ['refused', 'foreign-pending']);
+  });
+
   test('with the file store failing: no seal written, pending from the shadow, tasks refused, Keep writes the marker then the seal, the next load copies the shadow', async () => {
     const shadow = shadowOf(L0);
     const w = storeWorld({ initial: sealedLocal(L0), backups: [shadow] });

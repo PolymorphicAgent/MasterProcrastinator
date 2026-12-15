@@ -362,8 +362,8 @@ export function createStore(options) {
   const aborts = new Set();
   const lockWaits = new Set();
 
-  function lockOptions(signal) {
-    const o = { mode, local };
+  function lockOptions(lockLocal, signal) {
+    const o = { mode, local: lockLocal };
     if (options.locks !== undefined) o.locks = options.locks;
     if (signal !== undefined) o.signal = signal;
     return o;
@@ -414,7 +414,7 @@ export function createStore(options) {
     const ac = new AbortController();
     aborts.add(ac);
     try {
-      return await withTasksLock(fn, lockOptions(ac.signal));
+      return await withTasksLock(fn, lockOptions(local, ac.signal));
     } catch (err) {
       if (closed && ac.signal.aborted) return undefined;
       throw err;
@@ -432,7 +432,7 @@ export function createStore(options) {
           return await withTasksLock(async (held) => {
             startWaiter(w);
             return fn(held);
-          }, lockOptions(w.ac.signal));
+          }, lockOptions(local, w.ac.signal));
         } catch (err) {
           if (!w.granted && err instanceof StaleReadError && !closed) continue;
           if (closed && !w.granted && w.ac.signal.aborted) return undefined;
@@ -1316,7 +1316,7 @@ export function createStore(options) {
           const again = gate({ ...gateOptions, resolving: gateOptions.resolving === true });
           if (again !== null) return again;
           return work(held);
-        }, lockOptions(w.ac.signal));
+        }, lockOptions(local, w.ac.signal));
       } catch (err) {
         if (!w.granted) {
           if (err instanceof StaleReadError) return { status: 'failed', cause: 'stale', ctx: {} };
