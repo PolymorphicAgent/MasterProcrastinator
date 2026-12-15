@@ -882,6 +882,70 @@ describe('corrupt and malformed data (§7 test 11, item 15, item 17)', () => {
     assert.equal(w2.read('mp.settings'), 'nope');
   });
 
+  describe('resetGroup over a store that loaded unreadable (fix loop 1, D3-4)', () => {
+    async function unreadableTab(backups) {
+      const w = storeWorld({ initial: { 'hw.tasks': '{', 'mp.settings': 'nope' } });
+      const calls = [];
+      const a = tabOf(w, 'A');
+      const st = await finish(a.store.load({
+        backups: async (held, env) => {
+          calls.push({ hook: 'backups', prerestores: w.backupKeys().filter((k) => k.startsWith('b_prerestore_')).length });
+          return backups(held, env);
+        },
+        migrate: async () => { calls.push({ hook: 'migrate' }); return { ok: true }; },
+      }), 400);
+      assert.deepEqual([st.phase, st.readOnly], ['read-only', 'unreadable']);
+      assert.deepEqual(calls, [], 'the load runs no hook over an unreadable list');
+      return { w, a, calls };
+    }
+
+    test('the backups hook runs first, before the prerestore put; then the key is reset', async () => {
+      const { w, a, calls } = await unreadableTab(async () => ({ ok: true }));
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(calls, [{ hook: 'backups', prerestores: 0 }], 'the hook saw no prerestore yet, and ran once');
+      assert.equal(w.read('mp.settings'), null);
+      assert.equal(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')).length, 1);
+    });
+
+    test('a hook that returns { ok: false } refuses first-load, with its notice: the key and the backups are untouched', async () => {
+      const { w, a } = await unreadableTab(async () => ({ ok: false, notice: 'pre2-failed' }));
+      const before = w.origin.log.length;
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.deepEqual([r.status, r.reason], ['refused', 'first-load']);
+      assert.equal(r.notice, 'pre2-failed');
+      assert.equal(w.read('mp.settings'), 'nope');
+      assert.deepEqual(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')), []);
+      assert.deepEqual(w.origin.log.slice(before).filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY), []);
+    });
+
+    test('a store that loaded readable never runs the hook for a reset (it ran in the load)', async () => {
+      const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.settings': 'nope' } });
+      const calls = [];
+      const a = tabOf(w, 'A');
+      await finish(a.store.load({ backups: async () => { calls.push('backups'); return { ok: true }; } }), 400);
+      assert.deepEqual(calls, ['backups']);
+      const r = await finish(a.store.resetGroup('mp.settings'));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(calls, ['backups']);
+    });
+
+    test('close() while the hook is running: failed closed, nothing written', async () => {
+      let release;
+      const gate = new Promise((res) => { release = res; });
+      const { w, a } = await unreadableTab(() => gate);
+      const p = a.store.resetGroup('mp.settings');
+      await settle(10);
+      const closing = a.store.close();
+      release({ ok: true });
+      const r = await finish(p);
+      assert.deepEqual([r.status, r.cause], ['failed', 'closed']);
+      await finish(closing);
+      assert.equal(w.read('mp.settings'), 'nope');
+      assert.deepEqual(w.backupKeys().filter((k) => k.startsWith('b_prerestore_')), []);
+    });
+  });
+
   test('resetGroup of a malformed mp.tiles that holds f_t queues f_t and recomputes the protected set (the backup keeps it protected); a key that changed since the backup is refused changed', async () => {
     const w = storeWorld({ initial: { ...sealedLocal(L0), 'mp.tiles': '{"icons":["f_t"', 'mp.protectedFiles': '["f_t"]' } });
     const a = await openTab(w);

@@ -1925,6 +1925,13 @@ export function createStore(options) {
   async function resetInLock(held, key) {
     const ctx = {};
     if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx };
+    if (loadStepsPending) {
+      // A store that loaded 'unreadable' has not run v1.2.4's backups hook (roadmap 4.9: before v2 first writes anything): as `run` does,
+      // the hook first; a refusal writes nothing (D3-4).
+      const hook = await runBackupsHook(held);
+      if (hook.closed) return { status: 'failed', cause: deadCause(), ctx };
+      if (hook.ok !== true) return refusedFor('first-load', hook.notice === undefined ? {} : { notice: hook.notice });
+    }
     let raw;
     try {
       raw = local.get(key);
