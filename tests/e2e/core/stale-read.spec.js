@@ -1,29 +1,39 @@
-// Stale reads inside the lock (v1.2.3, brief item 22; roadmap §7). Does a page that has just been granted the `mp.tasks` Web Lock
-// read what the previous holder (in another page) wrote? The store relies on it: it reads `hw.tasks` as the first statement of its
-// in-lock callback, and a stale read would make a write lose another page's update.
+// Stale reads inside the lock (v1.2.3, brief item 22; roadmap §7, §4.4). Does a page that has just been granted the `mp.tasks` Web
+// Lock read what the previous holder (in another page) wrote? Part 1 (37bf72a) found that it may not, in every engine: Firefox and
+// WebKit showed stale reads in every run, Chromium once. So the lock helper proves its reads fresh (withTasksLock's `local` option,
+// src/core/adapters.js): a hold that changed localStorage writes the counter `mp.lockGen` last and takes the receipt lock
+// `mp.tasks.gen:<counter>` before it releases `mp.tasks`; the next holder reads `navigator.locks.query()` and reads again, in later
+// tasks, until the stored counter has reached the newest receipt (or the receipt is its own), and fails at FRESH_READ_MS.
 //
-// Two pages of one context ping-pong the real lock through `withTasksLock` of src/core/adapters.js on the harness page
-// /tests/harness/core.html. Each round is `withTasksLock(async () => { read; write })`: the read is the callback's first synchronous
-// statement (`local.get('mp.probe.stale')`), the write is the counter plus one, and the page requests the lock again at once.
+// Two pages of one context ping-pong the real lock through `withTasksLock` on the harness page /tests/harness/core.html. Each round
+// reads two keys as the first synchronous statements of the callback, then writes both with the counter plus one: `mp.probe.stale.a`
+// first (padded to 1 MiB in the padded kind), then `mp.probe.stale.b` (short), so a read that sees `b` but not `a` would show too.
 // A third page holds the lock while both loops queue their first request and releases it only when `navigator.locks.query()` shows
-// both queued, so the other page's request is always already queued while the holder writes, from the first round (the lock manager
-// grants requests of one name in order: the writers must alternate A, B, A, B, ..., which the test also checks).
+// both queued. The lock manager grants requests of one name in order, so most rounds read the other page's write (a handover); the
+// guarded test asserts at least one handover per two rounds (599 of 600 were seen), since a page may win twice in a row when the
+// other page's next request comes late.
 //
-// The check, per round and over all rounds: every read equals, character for character, the value the previous holder wrote
-// (`{ read, wrote }` is recorded per round), the counters read are 0, 1, 2, ... with none twice, and the final counter equals the
-// total number of rounds of both pages (a stale read shows as a duplicate counter and a lost update). Rounds: 300 per page with a
-// short value, 50 per page with a value padded to 1 MiB (512 Ki UTF-16 units) beside the counter. The probe key is removed at the end.
+// Two variants of each round kind, in the same run:
+//   - guarded: `withTasksLock(fn, { local })`. Every read must equal, character for character, what the previous holder wrote, and the
+//     final counter must equal the total number of rounds (no lost update). This is the check the store relies on.
+//   - raw: `withTasksLock(fn)` with no `local` (part 1's probe): its stale reads are counted and annotated, never a failure (they show
+//     that the probe still has teeth in this engine; Chromium usually shows none). One thing is asserted there, the premise the check
+//     rests on: a read never sees a holder's later write (`b`) without its earlier one (`a`). WebKit's raw reads often see `a` but not
+//     yet `b` (a prefix, which the counter written last covers); the reverse was never seen.
+// The guarded variant also counts the reads of `mp.lockGen` (a counting Storage over localStorage): every read past one per round is a
+// re-read the check made because the counter hadn't arrived yet, i.e. a stale read it caught. Annotated, never asserted.
 //
-// What a pass shows: no stale read in these rounds, not that none can happen (in Chromium two pages of one context may share a
-// renderer process, where a read is never stale). The test times nothing: every wait hangs on an event (the queue length, a settled
-// promise), never on a delay.
+// What a pass shows: no stale read got past the check in these rounds, not that none can (in Chromium two pages of one context may
+// share a renderer process). The test times nothing: every wait hangs on an event (the queue length, a settled promise).
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 
 guard();
 
-const KEY = 'mp.probe.stale';
+const KEY_A = 'mp.probe.stale.a';
+const KEY_B = 'mp.probe.stale.b';
+const GEN_KEY = 'mp.lockGen';
 const SHORT_ROUNDS = 300;
 const PADDED_ROUNDS = 50;
 const PAD_UNITS = 512 * 1024; // 1 MiB of UTF-16 code units
@@ -35,107 +45,157 @@ async function openHarness(page) {
 }
 
 // Runs in a page: starts the loop (returns at once) and keeps its promise in window.__probe.done. `tag` names the page.
-function startLoop({ tag, rounds, padUnits, key }) {
+function startLoop({ tag, rounds, padUnits, keyA, keyB, genKey, guarded }) {
   const { withTasksLock, createLocalAdapter } = window.__core.adapters;
-  const local = createLocalAdapter();
+  let genReads = 0;
+  // A Storage that counts the reads of the counter key, over the page's own localStorage.
+  const counting = {
+    getItem(k) {
+      if (k === genKey) genReads++;
+      return localStorage.getItem(k);
+    },
+    setItem: (k, v) => localStorage.setItem(k, v),
+    removeItem: (k) => localStorage.removeItem(k),
+    key: (i) => localStorage.key(i),
+    get length() {
+      return localStorage.length;
+    },
+  };
+  const local = createLocalAdapter({ storage: counting });
   const pad = padUnits > 0 ? 'x'.repeat(padUnits) : '';
-  const valueOf = (n) => (padUnits > 0 ? `${n}:${pad}` : String(n));
+  const valueA = (n) => (padUnits > 0 ? `${n}:${pad}` : String(n));
   const counterOf = (text) => {
+    if (typeof text !== 'string') return NaN;
     const i = text.indexOf(':');
     return Number(i === -1 ? text : text.slice(0, i));
   };
+  const options = guarded ? { local } : {};
   const records = [];
-  window.__probe = { records, tag, done: null };
+  window.__probe = { records, tag, done: null, genReads: () => genReads };
   window.__probe.done = (async () => {
     for (let round = 0; round < rounds; round++) {
       await withTasksLock(async () => {
-        const read = local.get(key); // the first synchronous statement of the callback
-        const n = counterOf(read);
-        const wrote = valueOf(n + 1);
-        local.set(key, wrote);
-        // Kept small: the counters, whether the whole read equals the value of its counter (the padding included), and the length.
-        records.push({ page: tag, read: n, wrote: n + 1, exact: read === valueOf(n), length: read.length });
-      });
+        const readA = local.get(keyA); // the first synchronous statements of the callback
+        const readB = local.get(keyB);
+        const n = counterOf(readB);
+        local.set(keyA, valueA(n + 1));
+        local.set(keyB, String(n + 1));
+        // Kept small: the counters, and whether the whole of `a` equals the value of its counter (the padding included).
+        records.push({ page: tag, a: counterOf(readA), b: n, exact: readA === valueA(counterOf(readA)) });
+      }, options);
     }
-    return records;
+    return { records, genReads };
   })();
 }
 
-async function probe(context, { rounds, padUnits }) {
+async function probe(context, { rounds, padUnits, guarded }) {
   const holder = await context.newPage();
   const a = await context.newPage();
   const b = await context.newPage();
   for (const p of [holder, a, b]) await openHarness(p);
   try {
-    // Seed the counter and hold the lock until both loops have queued.
-    await holder.evaluate(async ([key, padUnits]) => {
+    // Seed both keys and hold the lock until both loops have queued.
+    await holder.evaluate(async ([keyA, keyB, padUnits]) => {
       const { withTasksLock, createLocalAdapter, LOCK_TASKS } = window.__core.adapters;
-      createLocalAdapter().set(key, padUnits > 0 ? `0:${'x'.repeat(padUnits)}` : '0');
-      window.__holder = { release: null, started: false };
+      const local = createLocalAdapter();
+      local.set(keyA, padUnits > 0 ? `0:${'x'.repeat(padUnits)}` : '0');
+      local.set(keyB, '0');
+      window.__holder = { release: null, started: false, name: LOCK_TASKS };
       window.__holder.done = withTasksLock(() => new Promise((resolve) => {
         window.__holder.started = true;
         window.__holder.release = resolve;
       }));
-      window.__holder.name = LOCK_TASKS;
-    }, [KEY, padUnits]);
+    }, [KEY_A, KEY_B, padUnits]);
     await holder.waitForFunction(() => window.__holder.started === true);
-    await a.evaluate(startLoop, { tag: 'A', rounds, padUnits, key: KEY });
-    await b.evaluate(startLoop, { tag: 'B', rounds, padUnits, key: KEY });
+    const loop = { rounds, padUnits, keyA: KEY_A, keyB: KEY_B, genKey: GEN_KEY, guarded };
+    await a.evaluate(startLoop, { ...loop, tag: 'A' });
+    await b.evaluate(startLoop, { ...loop, tag: 'B' });
     // Both first requests are queued behind the holder when the lock manager lists two pending requests for the name.
     await holder.waitForFunction(async () => (await navigator.locks.query()).pending.filter((l) => l.name === window.__holder.name).length === 2);
     await holder.evaluate(async () => {
       window.__holder.release();
       await window.__holder.done;
     });
-    const recordsA = await a.evaluate(() => window.__probe.done);
-    const recordsB = await b.evaluate(() => window.__probe.done);
-    const finalValue = await holder.evaluate(([key]) => {
+    const resultA = await a.evaluate(() => window.__probe.done);
+    const resultB = await b.evaluate(() => window.__probe.done);
+    const finalValue = await holder.evaluate(([keyA, keyB, genKey]) => {
       const local = window.__core.adapters.createLocalAdapter();
-      const v = local.get(key);
-      local.remove(key);
-      return { counter: Number(v.slice(0, v.indexOf(':') === -1 ? v.length : v.indexOf(':'))), length: v.length, left: local.get(key) };
-    }, [KEY]);
-    return { recordsA, recordsB, finalValue };
+      const va = local.get(keyA);
+      const vb = local.get(keyB);
+      for (const k of [keyA, keyB, genKey]) local.remove(k);
+      return { a: Number(va.slice(0, va.indexOf(':') === -1 ? va.length : va.indexOf(':'))), b: Number(vb), length: va.length, left: [keyA, keyB, genKey].map((k) => local.get(k)) };
+    }, [KEY_A, KEY_B, GEN_KEY]);
+    return { resultA, resultB, finalValue };
   } finally {
-    // The probe key never outlives the test (each test has its own context: this is for a failure halfway).
-    await holder.evaluate((key) => window.__core.adapters.createLocalAdapter().remove(key), KEY).catch(() => {});
+    // The probe keys never outlive the test (each test has its own context: this is for a failure halfway).
+    await holder.evaluate((keys) => {
+      const local = window.__core.adapters.createLocalAdapter();
+      for (const k of keys) local.remove(k);
+    }, [KEY_A, KEY_B, GEN_KEY]).catch(() => {});
   }
 }
 
-function check({ recordsA, recordsB, finalValue }, { rounds, padUnits }, testInfo, kind) {
-  const all = [...recordsA, ...recordsB].sort((x, y) => x.read - y.read);
-  const total = 2 * rounds;
+function tally({ resultA, resultB, finalValue }, { rounds }) {
+  const all = [...resultA.records, ...resultB.records].sort((x, y) => x.b - y.b || x.a - y.a);
   const stale = [];
-  const inexact = all.filter((r) => !r.exact);
   for (let i = 0; i < all.length; i++) {
-    // The round with counter i must read exactly i (the previous holder's write), and write i + 1.
-    if (all[i].read !== i || all[i].wrote !== i + 1) stale.push({ index: i, read: all[i].read, wrote: all[i].wrote, page: all[i].page });
+    // The round with counter i must read exactly i in both keys (the previous holder's writes).
+    if (all[i].a !== i || all[i].b !== i) stale.push({ index: i, a: all[i].a, b: all[i].b, page: all[i].page });
   }
-  const writers = all.map((r) => r.page).join('');
-  const alternating = writers === 'AB'.repeat(rounds) || writers === 'BA'.repeat(rounds);
-  testInfo.annotations.push({
-    type: 'stale-read-probe',
-    description: `${kind}: rounds ${recordsA.length} + ${recordsB.length} = ${all.length}, stale reads ${stale.length}, inexact reads ${inexact.length}, final counter ${finalValue.counter}, alternating ${alternating}`,
-  });
-  expect(recordsA).toHaveLength(rounds);
-  expect(recordsB).toHaveLength(rounds);
-  expect(stale, 'a round read a value other than the one the previous holder wrote').toEqual([]);
-  expect(inexact, 'a read was not, character for character, the value of its counter').toEqual([]);
-  expect(finalValue.counter, 'the final counter equals the total number of rounds: no lost update').toBe(total);
-  if (padUnits > 0) expect(finalValue.length).toBe(String(total).length + 1 + padUnits);
-  expect(finalValue.left, 'the probe key is removed at the end').toBeNull();
-  // The lock manager grants the page that queued first: the pages alternate from the first round on (this is what makes the
-  // other page's request always queued while the holder writes, so a stale read has every chance).
-  expect(alternating, 'the two pages alternate: the other request was queued during every round').toBe(true);
+  const inexact = all.filter((r) => !r.exact);
+  let handovers = 0;
+  for (let i = 1; i < all.length; i++) if (all[i].page !== all[i - 1].page) handovers++;
+  const rereads = resultA.genReads + resultB.genReads - all.length;
+  // For the raw variant, where one stale read shifts every later counter: the counters read by more than one round (each is a read
+  // that missed the previous holder's write) and the rounds whose two keys disagreed.
+  const twice = all.length - new Set(all.map((r) => r.b)).size;
+  const torn = all.filter((r) => r.a !== r.b).length;
+  const aBehind = all.filter((r) => r.a < r.b).length;
+  return { all, stale, inexact, handovers, rereads, twice, torn, aBehind, lost: 2 * rounds - finalValue.b };
 }
 
-test(`two pages ping-pong the mp.tasks lock, ${SHORT_ROUNDS} rounds each with a short value: every read is the previous holder's write`, { tag: '@smoke' }, async ({ context }, testInfo) => {
-  const result = await probe(context, { rounds: SHORT_ROUNDS, padUnits: 0 });
-  check(result, { rounds: SHORT_ROUNDS, padUnits: 0 }, testInfo, 'short');
-});
+const KINDS = [
+  { kind: 'short', rounds: SHORT_ROUNDS, padUnits: 0, timeout: 60_000 },
+  { kind: 'padded', rounds: PADDED_ROUNDS, padUnits: PAD_UNITS, timeout: 120_000 },
+];
 
-test(`two pages ping-pong the mp.tasks lock, ${PADDED_ROUNDS} rounds each with a value padded to 1 MiB: every read is the previous holder's write`, { tag: '@smoke' }, async ({ context }, testInfo) => {
-  test.setTimeout(120_000);
-  const result = await probe(context, { rounds: PADDED_ROUNDS, padUnits: PAD_UNITS });
-  check(result, { rounds: PADDED_ROUNDS, padUnits: PAD_UNITS }, testInfo, 'padded');
-});
+for (const { kind, rounds, padUnits, timeout } of KINDS) {
+  const what = padUnits > 0 ? `${rounds} rounds each with a value padded to 1 MiB` : `${rounds} rounds each with a short value`;
+
+  test(`guarded: two pages ping-pong the mp.tasks lock with withTasksLock's fresh-read check, ${what}: every read is the previous holder's write`, { tag: '@smoke' }, async ({ context }, testInfo) => {
+    test.setTimeout(timeout);
+    const result = await probe(context, { rounds, padUnits, guarded: true });
+    const t = tally(result, { rounds });
+    testInfo.annotations.push({
+      type: 'stale-read-probe',
+      description: `guarded ${kind}: rounds ${t.all.length}, stale reads ${t.stale.length} (counters read twice ${t.twice}, keys disagreeing ${t.torn}), lost updates ${t.lost}, re-reads by the check ${t.rereads}, handovers ${t.handovers}`,
+    });
+    expect(result.resultA.records).toHaveLength(rounds);
+    expect(result.resultB.records).toHaveLength(rounds);
+    expect(t.stale, 'a guarded round read a value other than the one the previous holder wrote').toEqual([]);
+    expect(t.inexact, 'a read was not, character for character, the value of its counter').toEqual([]);
+    expect(result.finalValue.a, 'the final counter of the first key equals the total number of rounds: no lost update').toBe(2 * rounds);
+    expect(result.finalValue.b, 'the final counter of the second key equals the total number of rounds: no lost update').toBe(2 * rounds);
+    if (padUnits > 0) expect(result.finalValue.length).toBe(String(2 * rounds).length + 1 + padUnits);
+    expect(result.finalValue.left, 'the probe keys and the counter are removed at the end').toEqual([null, null, null]);
+    // Most rounds read the other page's write (the lock manager serves the queued request first): the check had work in every round.
+    expect(t.handovers, 'at least half of the rounds read the other page\'s write').toBeGreaterThanOrEqual(rounds);
+  });
+
+  test(`raw: two pages ping-pong the mp.tasks lock without the check, ${what}: stale reads are counted, never a failure`, { tag: '@smoke' }, async ({ context }, testInfo) => {
+    test.setTimeout(timeout);
+    const result = await probe(context, { rounds, padUnits, guarded: false });
+    const t = tally(result, { rounds });
+    testInfo.annotations.push({
+      type: 'stale-read-probe',
+      description: `raw ${kind}: rounds ${t.all.length}, counters read twice ${t.twice}, keys disagreeing ${t.torn} (first key behind ${t.aBehind}), lost updates ${t.lost}, handovers ${t.handovers}`,
+    });
+    // The stale count is this engine's evidence, not a pass or fail (the guarded test is the check).
+    expect(result.resultA.records).toHaveLength(rounds);
+    expect(result.resultB.records).toHaveLength(rounds);
+    // The premise of the check: one holder's writes arrive in the order it made them (the counter is written last, so a page that has
+    // it has every write before it).
+    expect(t.aBehind, 'a read saw the second key\'s new value without the first key\'s').toBe(0);
+    expect(result.finalValue.left, 'the probe keys are removed at the end').toEqual([null, null, null]);
+  });
+}
