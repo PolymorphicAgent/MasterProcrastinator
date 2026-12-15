@@ -533,7 +533,7 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       tab, only after the delete. So a write that commits late leaves nothing behind, and no other tab ever sees it (a
       late `b_pre2` can never pass for "already migrated"). The clean-up delete of the timed-out id applies only to a
       write-once record whose id was chosen for that put (`fresh`, v1.2.1); a put that rewrites a key only aborts.
-    - A mutation waiting for the lock shows the busy state after 1 s, and after the deadline an error that says why;
+    - A mutation waiting for the lock shows the busy state after 1 s, and after the deadline an error that says why (20 s in v2, v1.2.3; v2's load and background work wait with no deadline and say so after 20 s);
       it never waits silently.
   - Nothing writes these keys except a mutation: no saves on render, focus, visibility change or unload.
   - **Nothing writes before the load has finished.** A tab reads `hw.tasks` before it opens IndexedDB, and a failed or
@@ -621,9 +621,19 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     2. it responds (below);
     3. only then does it adopt the stored list. A mutation that was waiting runs after that, on the adopted list.
   - **v2's response:** it keeps a `foreign` backup of the previous state (§4.9), reseals, and shows "An older tab
-    replaced your tasks — Restore". The previous state comes from its memory if a tab was open, or from the `shadow`
+    replaced your tasks — Restore" (from memory; on load, from the `shadow`, with no one-click Restore, below). The previous state comes from its memory if a tab was open, or from the `shadow`
     backup on load. If the `foreign` backup can't be written (IndexedDB unavailable or full), it doesn't adopt
     silently: like classic, it offers "Put back the tasks shown here" from memory, and "Export them".
+    v2 tells another 1.1+ tab's write from old code as classic does by the `storage` events (a seal event followed by a
+    list event whose seal it is), and also treats a sealed list as old code when its string arrived unpaired, or when a
+    new `hw.tasksSealBroken` value appeared since it last looked (a classic tab resealed it); a removed marker never
+    counts. An unreadable, removed or `''` list that replaces a non-empty one counts as old code too. On load, the
+    `foreign` copy of a `shadow` is never offered as a one-click Restore, with or without the marker (that shadow can be
+    weeks old): the notice gives its date and the count of items changed since. A load that can't copy its `shadow`
+    writes no seal and refuses task writes until the user keeps the list, so the next load's `shadow` can't replace that
+    copy. A live tab that keeps a `foreign` backup while a marker written during that incident is set records the marker
+    in `mp.sealBrokenHandled`. When the `foreign` backup can't be written, v2's "keep" writes `hw.tasksSealBroken`
+    before it reseals, as classic's Keep does (D30) (v1.2.3).
   - **Classic 1.1's response:**
     - Live: it asks "Another tab running an older version just replaced your tasks. Put back the tasks shown here?",
       offering the list it held before the change.
@@ -855,10 +865,11 @@ never deletes events.
   | `preimport` | before every import | the newest 3 |
   | `prerestore` | before every restore | the newest 3 |
   | `foreign` | when the seal catches old code (§4.4) | the newest 3 |
-  | `shadow` | after v2's own writes (debounced 5 s), and on each load where the seal matches and no `hw.tasksSealBroken` marker is set | 1 |
+  | `shadow` | after v2's own writes (debounced 5 s; not while a marker v2 hasn't handled is set, v1.2.3), and on each load where the seal matches and no `hw.tasksSealBroken` marker is set | 1 |
 
 - **Order on load.** Every automatic backup is taken before the store accepts writes, before the migration and
-  before the deferred-deletion tick.
+  before the deferred-deletion tick. In v2 they run in the store's one load critical section: v1.2.4's backups, then the
+  marker and the seal checks, then the `shadow`, then the migration (v1.2.3).
 - **One tab at a time.** The first-load steps (the automatic backups, the migration, and setting `hw.schema`,
   `mp.lastBackupBuild` and `mp.lastBackupVersion`) run inside the `mp.tasks` Web Lock. Each condition is checked
   again inside the lock (the last backup's build, the day of the last `daily`, a `b_pre2` record, `hw.schema`, the
@@ -960,7 +971,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 |---|---|---|---|
 | `hw.tasks` | item array (§4.2), read-modify-write | both | both |
 | `hw.tasksSeal` | `"<length>:<8 hex>"`: 32-bit FNV-1a over the UTF-16 code units of the exact `hw.tasks` string (§4.1; vectors in `tests/fixtures/seal-vectors.json`), written before `hw.tasks` | both | both |
-| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load, and from v1.1.4 when its Keep reseals an older tab's list (B33, D29) | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets, v2 clears once it is 24 h old (§4.4) |
+| `hw.tasksSealBroken` | timestamp in ms; set when classic finds a broken seal on load, and from v1.1.4 when its Keep reseals an older tab's list (B33, D29) | both (classic: the Put back rule, §4.4; the processors' 24 h hold, §4.8) | classic sets; v2's keep after a failed `foreign` backup sets it too (D30); v2 clears it once it is 24 h old (§4.4) |
 | `attachments[]` | `{id,name,type}`; a legacy attachment with a `dataURL` and no `id` is kept as it is until moved | both | both |
 | IndexedDB `f_…` | `{id, blob, name, type}` (+ `addedAt` from v2) | both | both |
 | `mp.pendingDeletes` | `[{id, notBefore}]`, read-modify-write | both | both |
@@ -3242,6 +3253,7 @@ the build").
 | D27 | v1.1.3 settles these frozen behaviours. A due entry of `mp.pendingDeletes` deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future, so a file is deleted no sooner than 24 h after its last release. This holds for both apps, classic from v1.1.3 and v2 from v1.2.2, and so does this: a processor deletes nothing while `hw.tasksSealBroken` is within 24 h of now, and v2 clears the marker only after that. Records written for a save, an import or a restore that then didn't commit are among §4.8's immediate deletes. Classic's Clear completed removes only completed items whose `kind` is absent or `'task'`. Classic's replacing import asks its own question before it removes items that hold unmoved inline data. Classic 1.1 writes v2's omitted markers only while file storage is down, and only after the user agrees. (Q1, the markers, and Q3, the import's question, are the owner's, in `docs/decisions.md`; the rest are the planner's.) | An append always adds an entry, and either app may append, so only the processor's rule is right for any number of entries. After a classic 1.0 tab's write, a 1.1 tab's Put back may still restore a list that references a file the 1.0 list dropped. Nothing ever referenced the records of a save, an import or a restore that didn't commit. A kind added later stays safe. Classic has no backup to bring inline data back. |
 | D28 | Classic and the new app read `hw.particlesCount` and `hw.particlesMax` as decimal integer strings from 0 to 1,000,000, and cap both at 1,000,000 (classic from v1.1.4, B14; the new app's seeding, §4.5). | The owner's B14 gives Max no upper bound, but tens of millions of particles make the typed arrays throw or hang the page at every load. This is the §9 decision that §4.12 requires for the change to the `hw.particlesMax` format. |
 | D29 | Classic 1.1's Keep writes `hw.tasksSealBroken` (the current time) before it reseals an older tab's list, as a load does, and a classic tab whose marker write fails holds its own file processor for 24 h (from v1.1.4, B33). | The processors' 24 h hold (§4.8, D27) must also follow a live answer: after a Keep in one tab, another tab's Put back may restore a list that references a file the old tab's list dropped. The marker keeps its format and its meaning for v2 (an older tab changed the tasks), so §4.12's row changes only in who writes it. v1.1.4's analysis of B29 rejected this change as a fix for B29, which it doesn't close; made for the hold, it also stops a gap's check from taking another tab's Keep for a 1.1 write. |
+| D30 | v2's answer "keep", reachable only when the `foreign` backup of a confirmed mismatch couldn't be written, writes `hw.tasksSealBroken` (the current time) before it reseals the old tab's list, as classic's Keep does (D29); a store whose marker write fails holds its own file processor for 24 h (v1.2.3). | Nothing else holds the files the old tab's list dropped: without the marker every processor resumes on the matching seal while a classic tab may still put back a list that references them (B33's gap). The marker's format and meaning are unchanged, so §4.12's row changes only in who writes it, and classic needs no patch. |
 
 ## 10. Traceability
 

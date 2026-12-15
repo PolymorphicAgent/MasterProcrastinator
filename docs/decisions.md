@@ -168,6 +168,7 @@ Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.
 | Folio's location for v1.9.1 (where its feedback service lives after its refactor, and whether agents may branch in the Folio repo) | Ask at CP-3b (roadmap §8). Nothing to do before. | Not yet | n/a |
 | The e2e worker count | **Answered 2026-12-08:** configurable, sized per machine (`MP_WORKERS`, from v1.1.5; roadmap §6 Load). | Answered | Yes |
 | B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and the brief, on v1.1.3's branch until it merges). | n/a | Yes, 2026-12-08 |
+| D30 (v1.2.3's planning): v2's "keep", reachable only when a `foreign` backup couldn't be written, writes `hw.tasksSealBroken` before it reseals, as classic's Keep does (D29) | Yes, as written (roadmap §9 D30, §4.4, §4.12); the build doesn't wait on it | Told 2026-12-15, after v1.2.3's planning; no answer yet | Yes |
 | A tracked `.claude/settings.json` (allow and deny rules for subagents) | No file. Only if the owner asks. | Not yet | n/a |
 | v1.1.3's review findings (20, and the queue area's 3) | All in v1.1.3's fix list, fixed in its fix loops (`docs/progress/v1.1.3.findings.md`). | n/a | Yes, 2026-12-09 |
 | B31, B32 and D28 (the particle cap of 1,000,000), from v1.1.4's planning | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" Planned in v1.1.4. | n/a | Yes, 2026-12-09 |
