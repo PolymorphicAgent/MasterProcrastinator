@@ -206,6 +206,20 @@ describe('the operations (item 12): stamps, results and writes only on change', 
     assert.equal(w.read('hw.tasks'), before);
   });
 
+  test('a delete of the last two items and its reinsert restore the list byte for byte: reinserted in the reverse order of removal', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const d = await finish(a.store.deleteItems(['t_c', 't_d', 't_gone', 't_a']));
+    assert.equal(d.status, 'written');
+    assert.deepEqual(d.removed.map((r) => r.id), ['t_c', 't_d', 't_a']);
+    assert.deepEqual(d.missing, ['t_gone']);
+    assert.deepEqual(d.removed[1], { id: 't_d', json: JSON.stringify(item('t_d', { title: 'd' })), before: [], after: ['t_b', 't_a'] });
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_b']);
+    const r = await finish(a.store.reinsertItems(d.removed));
+    assert.deepEqual([r.status, r.reinserted], ['written', ['t_a', 't_d', 't_c']]);
+    assert.equal(w.read('hw.tasks'), L0);
+  });
+
   test('moveItem: a stamp-free reorder (mutation: stamp a reorder); the same place is a noop; a gone target is missing', async () => {
     const w = storeWorld({ initial: sealedLocal(L0) });
     const a = await openTab(w);
@@ -951,6 +965,28 @@ describe('run over an unreadable list (item 21, item 6)', () => {
     assert.equal(ran, false);
     assert.equal(w.read('hw.tasks'), corrupt);
     assert.equal(a.store.state().readOnly, 'unreadable', 'the store stays as it was');
+  });
+
+  test('the list became readable while the run waited (no event arrived): the whole sequence runs first, hooks included, then fn', async () => {
+    const w = storeWorld({ initial: { 'hw.tasks': corrupt }, delivery: 'hold' });
+    const a = tabOf(w, 'A');
+    const log = [];
+    await finish(a.store.load({
+      backups: async () => { log.push('backups'); return { ok: true }; },
+      migrate: async () => { log.push('migrate'); return { ok: true }; },
+    }), 400);
+    assert.equal(a.store.state().readOnly, 'unreadable');
+    const fixed = JSON.stringify(REPL);
+    w.origin.write('hw.tasksSeal', sealOf(fixed));
+    w.origin.write('hw.tasks', fixed); // another tab's Restore; its events are held
+    const r = await finish(a.store.run('x', async (tx) => {
+      log.push('fn');
+      return tx.readTasks().raw;
+    }, { allowUnreadable: true }));
+    assert.equal(r, fixed);
+    assert.deepEqual(log, ['backups', 'migrate', 'fn']);
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['ready', null]);
+    assert.equal(a.store.tasks().raw, fixed);
   });
 
   test('tx.replaceTasks over a readable list that an old tab wrote after the read loop is refused changed, nothing written (mutation: write over it)', async () => {

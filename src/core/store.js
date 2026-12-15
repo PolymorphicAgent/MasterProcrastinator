@@ -1,10 +1,11 @@
-// src/core/store.js (v1.2.3, part 3a; roadmap §3, §4.4, §4.9, §4.11, §4.12): v2's store, the one module through which the new app reads
-// and writes `hw.tasks` (with its seal `hw.tasksSeal`), the marker `hw.tasksSealBroken` and `mp.sealBrokenHandled`, and, from part 3b,
-// the three group keys, under the `mp.tasks` lock.
+// src/core/store.js (v1.2.3, parts 3a and 3b; roadmap §3, §4.4, §4.9, §4.11, §4.12): v2's store, the one module through which the new app reads
+// and writes `hw.tasks` (with its seal `hw.tasksSeal`), the marker `hw.tasksSealBroken` and `mp.sealBrokenHandled`, and the three group keys
+// (`hw.mp_custom_themes_v1`, `mp.settings`, `mp.tiles`), under the `mp.tasks` lock.
 //
-// What it holds (this part, items 4 to 11, 14, 17, 18, 19 and 20 of the brief):
-//   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, `mutateTasks`,
-//     `resolveForeign`, `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`.
+// What it holds:
+//   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
+//     operations `addItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
+//     `resolveForeign`), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`.
 //   - The load (§4.4 "Nothing writes before the load has finished", §4.9 "Order on load", B23): `hw.tasks` is read before IndexedDB is
 //     opened (5 s), then, in one `mp.tasks` hold, the v1.2.4 hooks, the marker turned into one `foreign` backup, the seal's checks, the
 //     `shadow`, the migration hook. A failed or slow open never empties the shown list.
@@ -13,7 +14,13 @@
 //     new marker (the brief's item 9), keeps a `foreign` backup of the previous state before adopting (item 10), and where no backup
 //     can be written it doesn't adopt: `pendingForeign` and `resolveForeign` ("Put back" or "Keep", D30).
 //   - The pipeline (item 11): the gate, the wait with `busy` after 1 s and the 20 s lock-wait failure, the fresh-read guard's
-//     `StaleReadError` as a `stale` failure; `mutateTasks` (item 12's read loop, the freed files, writes only on change).
+//     `StaleReadError` as a `stale` failure; `mutateTasks` (item 12's read loop, the freed files, writes only on change) and the operations
+//     built on it, each patching the freshly read list by target (an id, or `{ index }`), with the inline guard of item 13 for every tasks write
+//     (inline data is never edited, moved or dropped unseen) and the results an undo builds on (`before`, `removed`, `from`).
+//   - The group keys (item 15): `mutateKey` (a malformed key is never written; protection before a new holder; the queue and the recompute
+//     after), `resetGroup` (a `prerestore` backup, then the key removed). Write failures (item 16) are results and the `write-failed` notice.
+//   - `run` (item 21): the lower layer for v1.2.4's undo, inline move and `daily` check and v1.2.5's import and restore: the pipeline, the read
+//     loop, then `fn(tx)`; with `allowUnreadable` it is the way out of an unreadable `hw.tasks` (item 6's steps wait for it).
 //   - "Export raw data" (`rawExportOf`), the debounced `shadow` and `maintain`, the pending counts and `idle()`.
 //
 // Every lock request passes `local: options.local` (the fresh-read guard of adapters.js). Inside the lock nothing is awaited but file-store
