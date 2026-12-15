@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-15, UTC** (v1.2.2's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-15, UTC** (v1.2.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -20,10 +20,12 @@ this file at the next Finalize.
   on the host network reaches `127.0.0.1:8385`), and the annotated tag `v1.1` is on the sign-off merge. The owner pushes
   `main` and `v1.1`.
 - **Pending with the owner:** retire the Oracle host once 1.1 has been in use for a few days (CP-1 step 10; until then it
-  is the rollback target, §2.9).
-- **v1.2.0, v1.2.1 and v1.2.2 are merged** (time and Markdown; adapters, schema, ids, locks; IndexedDB, files, references,
-  backups: `src/core/` and `src/ui/raster.js`, nothing shipped imports them yet, and no served file changed).
-- **Next step for a parent:** plan v1.2.3 (Store, ★) from roadmap §7.
+  is the rollback target, §2.9). The owner has said they will retire it soon; remind them until it is done.
+- **v1.2.0, v1.2.1, v1.2.2 and v1.2.3 are merged** (time and Markdown; adapters, schema, ids, locks; IndexedDB, files,
+  references, backups; the store and the fresh-read guard: `src/core/` and `src/ui/raster.js`, nothing shipped imports
+  them yet, and no served file changed). **D30 is accepted** (the owner, 2026-12-15): v2's "keep" writes the marker as
+  classic's Keep does.
+- **Next step for a parent:** plan v1.2.4 (Migration and undo, ★) from roadmap §7.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
@@ -49,10 +51,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.2.1 adapters, schema, ids, locks (★) | the merge after its Finalize commit | `src/core/adapters.js` (the only module that touches browser storage, the read-only preview form, the Web Lock helper, the seal), `schema.js` (views never written, patches, the verdict per key, `mp.settings`), `ids.js`, `bus.js`, `semver.js`; the fakes of the browser's storage, the adapter contract (Node and three engines), the source greps, the `v2-*` fixtures; no classic file changed |
 | fix/b30-flake | 6e079fc | `bugs-b30.spec.js` item 24's test waited on the request count, not on the held events, and failed about 1 run in 5 alone (on `main` too); it now disarms the held reads only when both are held; a test change only |
 | v1.2.2 IndexedDB, files, references, backups (★) | the merge after its Finalize commit | `src/core/db.js` (the file store over `masterProcrastinator` and the preview's `mpPreview`, fresh puts with their deadlines), `blobs.js` (kinds by their bytes, display and download URLs, one read and one URL per file while shown), `refs.js` (the holder set, `mp.protectedFiles`, the queue and the processor, classic's rules), `backups.js` (create, copy, list, delete, retention), `src/ui/raster.js`, the lock token and `mpPreview` in `adapters.js`, backup ids in `ids.js`; the harness page `files.html` and `files.spec.js`; no classic file changed |
+| v1.2.3 store (★) | the merge after its Finalize commit | `src/core/store.js` (the one writer of `hw.tasks`, the seal, the marker, `mp.sealBrokenHandled` and the group keys: the load, the pair rule, `foreign` backups and `pendingForeign` with D30, the pipeline, the operations, the inline guard, `run`/`tx`, "Export raw data"), the list positions in `schema.js`, and **the fresh-read guard** in `adapters.js` (`withTasksLock(fn, { local })`: `mp.lockGen` and the receipt locks `mp.tasks.gen:<n>`, `StaleReadError`; `refs.js` and `backups.js` follow it) after §7's check found stale reads right after the lock's grant in Firefox and WebKit; `store-world.js`, the harness page `store.html`, `stale-read.spec.js` and `store.spec.js`; no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.2.3 onward, in §7's order.
+1. v1.2.4 onward, in §7's order.
 
 ## Time gates
 
@@ -79,6 +82,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.2.0's fix loop 1 | 28 logical | about 62 GB | 7 (`MP_WORKERS`), with v1.2.1's suite at 7 at the same time | v1.2.0 fa94c54 | 1317 | 421 | 2653 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 19.5 min (two suites at once) |
 | New machine, v1.2.1 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.1 8806960 | 1668 | 421 | 2833 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 10.3 min |
 | New machine, v1.2.2's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.2 218f9e7 | 1989 | 421 | 2875 passed, 102 skipped; timing pass 16 passed, 2 skipped | e2e 12.0 min |
+| New machine, v1.2.3's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.3 f6cfa4f | 2352 | 421 | 2920 passed, 104 skipped, 1 load failure (`bugs-b21:677`, 3 of 3 alone); timing pass 21 passed, 2 skipped | not recorded (the integrate run at 9a1d9bc: e2e 11.0 min) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -167,6 +171,9 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   alone; the fix loop's full run was clean. **`bugs-b30:144` ("a stale draw's read for a file that no card shows any more")
   is fixed:** it failed about 1 run in 5 alone, on `main` as on the branch, because the test waited on the request count
   and not on the held events; `fix/b30-flake` (6e079fc) waits until both reads are held.
+- **v1.2.3 (integrate and fix loops), at 14 workers:** `[desktop] bugs-b21:677` ("a read held across two dialogs") seen again
+  once under a full load in fix loop 2's run (v1.2.2's entry above has it too), 3 of 3 alone; integrate's run and fix
+  loop 1's were clean. If it recurs, look at its blob reads before calling it load.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

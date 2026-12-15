@@ -673,6 +673,85 @@ inside a describe), because the rasterizer test loads an SVG on purpose; the gua
 the real 10 s deadline and is tagged `@timing`, so `MP_E2E_PASS=timing npx playwright test tests/e2e/core/files.spec.js
 --project=desktop --output=<dir>` runs only the file's `@timing` test.
 
+## The store (v1.2.3)
+
+`src/core/store.js` runs in the unit tests over v1.2.1's fakes with the real adapters, and in the harness on the real
+storage. Nothing about the store is shared between test files but `tests/helpers/store-world.js`.
+
+**`store-world.js`: `storeWorld({ initial, files, backups, quotaChars, delivery })`.** One `createFakeOrigin` and one
+`createFakeIndexedDB` (seeded with `masterProcrastinator`'s layout, the `files` ids and the raw `b_` records given) for
+every tab of a test; the lock is Node's own `navigator.locks`, shared by every store of the process, so two stores of one
+world exclude each other.
+- `w.tab('A', { mode, wrap, app, build, openTimeoutMs, locks, local, factory, options })` gives `{ store, local, storage,
+  label }`: a store over the tab's storage and over a factory of the shared fake database. `mode: 'preview'` builds the
+  read-only real adapter plus `mpPreview`. `wrap(storage)` replaces the Storage the adapter reads and writes (a
+  **lagging view** that returns `null` for `mp.lockGen`, or a recording one; the world re-targets the `storage` events at
+  the wrapper), and `options` adds or overrides `createStore` options.
+- `w.read(key)`, `w.set(key, value)`, `w.writesOf(key)` (the successful sets made by a tab's adapter; an outside writer's
+  are not counted), `w.backupKeys()`, `w.blobKeys(id)` (the `keys` a backup's blob holds), `w.records()`, `w.record(id)`
+  and `w.queue()` read what is stored; `w.origin` and `w.fake` are the fakes themselves.
+- Helpers beside it: `item(id, extra)` (a task as classic stores it), `rawBackup(kind, createdAt, { keys, fileIds })` (a
+  record to seed, even one `putBackup` would refuse), `settle(ms)` and `finish(promise, advanceMs)`.
+- **Time.** The test calls `mock.timers.enable({ apis: ['setTimeout', 'Date'], now })` before it makes anything, and
+  resets it afterwards, so the store's timers, the fakes' delays and the guard's pauses run on one clock. `settle(ms)`
+  advances the clock in steps of at most 25 ms with the microtask and timer queues drained between steps (a timer's
+  continuation sets the next one, so one big tick would skip them); `finish(promise, advanceMs)` runs rounds until the call
+  ends, advances the clock once if it is still waiting, and fails the test if it never ends (a rejection is thrown).
+- **`classicLoad(w)`** runs classic 1.1's own `storeLoadBegin()` (`tests/helpers/store-vm.js`) over a copy of the origin's
+  keys, with the test realm's `Date` so the marker carries the mocked time, advances its clock by 250 ms and replays its
+  writes into the origin as an outside writer, so every tab gets the events. It is how a test lets classic's load act on
+  storage a store has written.
+
+**Making the cases the store must meet.**
+- *A stale tab or a delayed event:* `storeWorld({ delivery: 'hold' })` (or `w.origin.delivery = 'hold'`), then
+  `w.origin.release()` hands the events over, in order, when the test decides.
+- *An old tab:* `w.origin.write('hw.tasks', raw)` with no `hw.tasksSeal` write (classic 1.0 never writes one); a 1.1+ tab
+  writes the pair, the seal first (`sealedLocal` and `sealOf` in `tests/helpers/seal.js`); a new `hw.tasksSealBroken` is
+  classic's Keep or load reseal.
+- *A held lock:* `const held = withTasksLock(() => gate)` with `gate` a promise the test resolves (the `holdLock()` of
+  `core-store-load` and `core-store-sync`); a mutation queued behind it shows `busy` at 1 s and fails at 20 s.
+- *A failing or never-settling open:* `w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' })` or `{ kind: 'never' }`,
+  with `openTimeoutMs` on the tab (the 5 s open is a failure, never an empty list). A failing request is `w.fake.onRequest`,
+  as in the file layer's section above.
+- *A write that fails:* `w.origin.failWrites(...)` or `quotaChars`; the store's answer is a `failed` result with a `cause`.
+- *The guard's case:* a tab whose view lags (`wrap`) while a test holds the receipt lock `mp.tasks.gen:<16 digits>` with
+  `navigator.locks.request(...)`. **A page's own receipt is module memory and outlives a test**, and a receipt that is the
+  page's own counts as fresh, so each test numbers its receipt above the last (`laggingWorld()` in `core-store-sync`).
+- *A `close()` in the middle of an await*, and the rules no other file could fail on, are `core-store-closed` and
+  `core-store-rules`: each case names the line whose removal it must fail on (the Log of v1.2.3 lists the mutations).
+
+**What each unit file covers.** `core-list` (the list positions against classic's `findTaskIndex` and `moveTaskInList` in a
+vm), `core-fresh` (the guard over a lock helper that models `query()`: the counter and the receipts, the number range and
+`GEN_MAX`, the deadline before `query()`, `onGranted`, the abort and a close in the guard's wait), `core-store-load` (the load's
+order, the marker, the shadow, the open), `core-store-sync` (events, the pair rule, decisions, `foreign` backups, `pendingForeign`,
+the pipeline's busy and 20 s wait, the stale failure), `core-store-mutate` (the operations, stamps, the inline guard, the
+group keys, `resetGroup`, `run`, "Export raw data", `idle`), `core-store-closed` and `core-store-rules`.
+
+**The harness page: `tests/harness/store.html` and `store.js`** (dev-only, as `files.html`; it WRITES the page's own
+`localStorage` and IndexedDB, beside classic in the same origin). `window.__store` holds the modules (`adapters`,
+`schema`, `db`, `refs`, `backups`, `store`), `ready: true` once they have loaded (`#status` reads `ready`; a failed import is
+a console error the spec's guard fails on), and `raw`, written with the page's own storage (test code, outside the storage
+grep of `src/`):
+- `reset()`, `records(dbName, store)` (each Blob as `{ size, type, text }`; `null` for a database that does not exist, never
+  creating one) and `canStoreBlob()` are `files.js`'s helpers, duplicated here so the module is not imported (importing it
+  would set `window.__files`); `neverFactory()` is the `IDBFactory` whose `open()` never fires;
+- `make({ factory, timeoutMs, app, build })` builds a real-mode store over `{ mode: 'real', idb: createIdbAdapter({ factory }),
+  preview: null, local: createLocalAdapter() }`, keeps it as `window.__s` and returns it; it is not loaded, the spec calls `load()`.
+`tests/e2e/core/store.spec.js` opens classic beside the harness page with `openClassic(context)` (and `noWebGL`) from
+`tests/e2e/classic/store-support.js`, and classic 1.0 as the old tab with `openLive1` (desktop only, for the reason of
+`compat-live1.spec.js`).
+
+**The stale-read probe: `tests/e2e/core/stale-read.spec.js`** (on `tests/harness/core.html`, all `@smoke`). Two pages of one
+context ping-pong the real `mp.tasks` lock; each round reads `mp.probe.stale.a` and `.b` as the first statements of its
+callback, then writes both with the counter plus one (`a` first, padded to 1 MiB in the padded kind). The **guarded**
+variant (`withTasksLock(fn, { local })`) asserts that every read is the previous holder's write and that no update is
+lost, and annotates how often the guard had to read `mp.lockGen` again; the **raw** variant (no `local`) counts its stale
+reads and lost updates and annotates them, never failing (they show that the probe still has teeth: Firefox and WebKit
+show them, Chromium usually none). **What a pass shows:** no stale read got past the guard in those rounds, not that none
+can happen; two pages of one context may share a renderer process, where a read is never stale, and real Safari and iOS
+are not Playwright's WebKit. The test times nothing: its waits hang on events (the lock queue's length, a settled
+promise), never on a delay.
+
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
 The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in

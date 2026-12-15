@@ -2028,7 +2028,7 @@ chain. Merged after CP-1 sign-off, in order.
       a classic tick on real IndexedDB: a file only a backup holds survives;
     - harness e2e: a put that never completes inside the lock releases it within the deadline, and a second tab's
       edit then saves.
-- [ ] **v1.2.3 — Store** ★
+- [x] **v1.2.3 — Store** ★
   - `core/store.js`:
     - read-modify-write patches for every shared key (§4.4), under the `mp.tasks` lock;
     - no write before the load has finished; `hw.tasks` is read before IndexedDB is opened, and a failed open leaves
