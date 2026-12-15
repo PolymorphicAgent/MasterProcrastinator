@@ -377,34 +377,42 @@ export function createStore(options) {
     }
   }
 
-  /** A call that waits for the lock: `busy` after BUSY_AFTER_MS, a deadline of LOCK_WAIT_MS (a mutation) or the `lock-wait` notice (the load). */
+  /**
+   * A call that waits for the lock: `busy` after BUSY_AFTER_MS, a deadline of LOCK_WAIT_MS (a mutation) or the `lock-wait` notice (the load).
+   * `startWaiter` ends the deadline (or the notice) at the grant; `busy` stays on for a mutation until its call ends (a decision inside the
+   * lock is waiting too), and ends at the grant for the load.
+   */
   function makeWaiter({ deadline }) {
-    const w = { on: false, ac: new AbortController(), timers: [], granted: false, timedOut: false };
-    w.timers.push(setTimeout(() => {
+    const w = { on: false, ac: new AbortController(), busyTimer: null, deadlineTimer: null, granted: false, timedOut: false, keepBusy: deadline };
+    w.busyTimer = setTimeout(() => {
       w.on = true;
       refreshBusy();
-    }, BUSY_AFTER_MS));
-    w.timers.push(setTimeout(() => {
+    }, BUSY_AFTER_MS);
+    w.deadlineTimer = setTimeout(() => {
       if (deadline) {
         w.timedOut = true;
         w.ac.abort();
       } else {
         setNotice('lock-wait', 'lock-wait', { since: Date.now() });
       }
-    }, LOCK_WAIT_MS));
+    }, LOCK_WAIT_MS);
     waiters.add(w);
     return w;
   }
 
   function startWaiter(w) {
     w.granted = true;
-    endWaiter(w);
+    clearTimeout(w.deadlineTimer);
+    w.deadlineTimer = null;
     removeNotice('lock-wait');
+    if (!w.keepBusy) endWaiter(w);
   }
 
   function endWaiter(w) {
-    for (const t of w.timers) clearTimeout(t);
-    w.timers = [];
+    clearTimeout(w.busyTimer);
+    clearTimeout(w.deadlineTimer);
+    w.busyTimer = null;
+    w.deadlineTimer = null;
     waiters.delete(w);
     refreshBusy();
   }
@@ -846,6 +854,7 @@ export function createStore(options) {
 
   let checkArmed = false;
   let checkTimer = null;
+  let afterRest = false;
 
   function armCheck() {
     if (checkArmed || closed) return;
@@ -857,6 +866,10 @@ export function createStore(options) {
       decisions.delete(d);
       checkArmed = false;
       endBackground();
+      if (afterRest) {
+        afterRest = false;
+        afterSequence();
+      }
       if (eventsDuring && !closed) {
         eventsDuring = false;
         checkTasks();
@@ -908,6 +921,7 @@ export function createStore(options) {
         return 'done';
       case 'rest-of-load':
         await runLoadSequence(held);
+        afterRest = true;
         return 'done';
       case 'decide': {
         const out = await decisionRun(held, { fromLoad: false, wait: false, d });

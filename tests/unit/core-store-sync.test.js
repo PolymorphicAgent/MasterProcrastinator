@@ -800,6 +800,24 @@ describe('the pipeline, idle and close (spot checks of items 11, 19 and 20)', ()
     assert.equal(a.store.tasks().raw, L0);
   });
 
+  test('a decision inside the lock counts as waiting: busy turns on at BUSY_AFTER_MS of the call and off when it ends', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0), delivery: 'hold' });
+    const a = await openTab(w);
+    w.fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'late', afterMs: 3000 } : undefined);
+    w.origin.write('hw.tasks', L1); // an old write whose event never arrives: only the mutation's read finds it
+    const p = a.store.mutateTasks(titleEdit('t_a', 'x'));
+    await settle(BUSY_AFTER_MS - 1);
+    assert.equal(a.store.state().busy, false);
+    await settle(1);
+    assert.equal(a.store.state().busy, true, 'the call is deciding inside the lock');
+    const r = await finish(p, 5000);
+    assert.equal(r.status, 'written');
+    assert.equal(a.store.state().busy, false);
+    assert.equal(foreignKeys(w).length, 1);
+    assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'x');
+    assert.equal(JSON.parse(w.read('hw.tasks')).length, 4, 'the edit is on the adopted list');
+  });
+
   test('writes only on change: an unchanged list is a noop with no write', async () => {
     const w = storeWorld({ initial: sealedLocal(L0) });
     const a = await openTab(w);
