@@ -145,6 +145,41 @@ describe('the themes group (item 20 step 7)', () => {
     }
   });
 
+  // (fix loop 1, FX5-7) A restore's result is item 18's shape, `mode` included (v1.3.8's toast reads it), and the themes group carries an
+  // `activeTheme` sub-status of its own: 'written', 'noop', 'failed' or 'not-restored' (the Pins list them). Mutation: `mode: 'restore'`
+  // removed from the result; `groupResults.themes.activeTheme = 'noop'` removed (the noop case reads undefined).
+  test('the result carries mode "restore" and the active theme sub-status: written, noop, failed and not-restored', async () => {
+    {
+      const { r } = await run((await setup('bk')).a, BID(), { themes: true });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.equal(r.mode, 'restore');
+      assert.equal(r.undo.mode, 'restore');
+      assert.equal(r.groups.themes.activeTheme, 'written');
+    }
+    {
+      // the stored active theme is already the backup's: the themes are merged, the tasks restored, the active theme write is a noop
+      const { r } = await run((await setup('bk', 'bk')).a, BID(), { themes: true });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.equal(r.mode, 'restore');
+      assert.equal(r.groups.themes.activeTheme, 'noop');
+    }
+    {
+      const { w, a } = await setup('bk');
+      const p = await preview(a, BID());
+      w.origin.failWrites(({ key }) => key === ACTIVE_KEY);
+      const r = await apply(a, p.plan, { themes: true });
+      assert.equal(r.status, 'partial', JSON.stringify(r));
+      assert.equal(r.mode, 'restore');
+      assert.equal(r.groups.themes.activeTheme, 'failed');
+      assert.equal(r.groups.themes.status, 'failed');
+    }
+    {
+      const { r } = await run((await setup('ghost')).a, BID(), { themes: true });
+      assert.equal(r.mode, 'restore');
+      assert.equal(r.groups.themes.activeTheme, 'not-restored');
+    }
+  });
+
   test('a backup active theme of 201 characters naming a backup theme of that id is not restored: no TypeError, the key byte for byte', async () => {
     const long = 'x'.repeat(201);
     const w = world(localKeys(), [], [backupWith({ 'hw.tasks': j(THEN_LIST), [THEMES_KEY]: j([theme(long, 'long id')]), [ACTIVE_KEY]: long })]);

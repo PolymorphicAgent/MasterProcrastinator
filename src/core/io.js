@@ -2928,7 +2928,7 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
   let status;
   if (failed.length === 0) status = anyWritten ? 'written' : 'noop';
   else status = anyWritten ? 'partial' : 'failed';
-  const result = { status, backupId, tasks: tasksResult, groups: groupResults, failed };
+  const result = { status, mode: 'restore', backupId, tasks: tasksResult, groups: groupResults, failed };
   if (status === 'failed') result.stage = 'commit';
   if (anyWritten) result.undo = makeRecord(ctx, { kind: 'restore', mode: 'restore', backupId, tasks: undo.tasks, keys: undo.keys, activeTheme: undo.activeTheme });
   return result;
