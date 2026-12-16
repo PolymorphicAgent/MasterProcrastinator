@@ -178,3 +178,26 @@ export async function classicLoad(world) {
   await settle(0);
   return s;
 }
+
+/**
+ * Classic 1.1's own edit over the shared storage (v1.2.4, item 22): `classicLoad(world)`, then classic's `state.loaded = true` in the vm, then
+ * `tasksCommit({ name: 'test', apply: <applySource> })` (`applySource` is the source text of a function `(list) => list | null`, which may
+ * call classic's `patchTaskItem`; it runs inside the vm, on the freshly read list), the vm clock advanced 250 ms, and every successful `set`
+ * and `remove` of `s.log` that `classicLoad` had not replayed written into the origin with `origin.write` (an outside writer: every tab gets
+ * the events). The way a unit test lets classic 1.1 edit shared storage, for the round trips. Returns the classic context `s`.
+ */
+export async function classicCommit(world, applySource) {
+  if (typeof applySource !== 'string') throw new TypeError('classicCommit: applySource must be the source text of a function');
+  const s = await classicLoad(world);
+  const replayed = s.log.length; // classicLoad replayed everything it wrote
+  s.run('state.loaded = true');
+  s.run(`tasksCommit({ name: 'test', apply: ${applySource} })`);
+  s.advance(250);
+  for (const e of s.log.slice(replayed)) {
+    if (e.failed) continue;
+    if (e.op === 'set') world.origin.write(e.key, e.value);
+    else if (e.op === 'remove') world.origin.write(e.key, null);
+  }
+  await settle(0);
+  return s;
+}
