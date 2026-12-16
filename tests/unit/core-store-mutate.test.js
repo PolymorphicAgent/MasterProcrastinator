@@ -1603,6 +1603,30 @@ describe('the lock wait, busy and idle (item 11, item 20) through the operations
     assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'late');
   });
 
+  // (fix loop 2, FX5-18) `run`'s `counted: false`: the pipeline doesn't count a call its caller counts with `track`. Mutation: `counted` ignored.
+  test('run with counted: false is not counted by the pipeline (a waiting run, kind restore); counted by default; a non-boolean is a TypeError', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const uncounted = a.store.run('x', async () => ({ status: 'noop', ctx: {} }), { kind: 'restore', counted: false });
+    const counted = a.store.run('y', async () => ({ status: 'noop', ctx: {} }), { kind: 'import' });
+    await settle(10);
+    try {
+      assert.deepEqual({ ...a.store.pending() }, { total: 1, save: 0, import: 1, restore: 0, export: 0, background: 0 });
+      await assert.rejects(a.store.run('z', async () => ({}), { counted: 'no' }), { name: 'TypeError' });
+    } finally {
+      release();
+    }
+    await finish(held);
+    await finish(uncounted);
+    await finish(counted);
+    assert.equal(a.store.pending().total, 0);
+  });
+
   test('pending counts a waiting save and a tracked import, idle() resolves after both settle, at once with nothing running; a bad kind is a TypeError', async () => {
     const w = storeWorld({ initial: sealedLocal(L0) });
     const a = await openTab(w);

@@ -799,35 +799,48 @@ describe('what only a restore does: the active theme alone, a malformed local gr
     assert.equal(keysOfKind(w, 'prerestore').length, 1, 'no prerestore was taken');
   });
 
-  // (`pending()` counts a restore twice while it runs: once by io's `store.track(..., 'restore')` and once by the run's own pipeline of that
-  // kind. `idle()` and the v1.7.1 reload only need "more than none", so the test pins the kind, not the number; the double count is
-  // listed in the progress file's open questions.)
-  test('store.pending().restore is above 0 while a restore or its Undo is pending (and import stays 0); an import\'s Undo is counted as an import', async () => {
+  // (fix loop 2, FX5-18) The call is counted once, in its own kind: io's `store.track(..., kind)` counts it and the run's pipeline doesn't
+  // (`counted: false`). Fix loop 1 pinned "above 0" because both counted it. The counts are read when the call starts and again after the
+  // microtasks that reach the lock. Mutation: `counted: false` removed from io's three `run` calls.
+  const turns = async (n = 30) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+  const only = (kind) => ({ total: 1, save: 0, import: 0, restore: 0, export: 0, background: 0, [kind]: 1 });
+  const none = { total: 0, save: 0, import: 0, restore: 0, export: 0, background: 0 };
+  test('store.pending() counts a restore, an import and each Undo once, in its own kind', async () => {
     const w = world(sealedLocal([item('t_a', { title: 'now' })]), [], [backupWith({ 'hw.tasks': j([item('t_a', { title: 'then' })]) })]);
     const a = boot(w);
     await a.load();
+    const counts = () => ({ ...a.store.pending() });
     const p = await preview(a, BID());
-    assert.equal(a.store.pending().restore, 0);
+    assert.deepEqual(counts(), none);
     const pending = a.io.applyRestore(p.plan, {});
-    assert.ok(a.store.pending().restore >= 1, 'a restore is counted as a restore');
-    assert.equal(a.store.pending().import, 0);
+    assert.deepEqual(counts(), only('restore'), 'a restore, as it starts');
+    await turns();
+    assert.deepEqual(counts(), only('restore'), 'a restore, at the lock');
     const r = await finish(pending, 400);
     assert.equal(r.status, 'written', JSON.stringify(r));
-    assert.equal(a.store.pending().restore, 0);
+    assert.deepEqual(counts(), none);
     const undoing = a.io.undo(r.undo);
-    assert.ok(a.store.pending().restore >= 1, 'a restore\'s Undo is counted as a restore');
-    assert.equal(a.store.pending().import, 0);
+    assert.deepEqual(counts(), only('restore'), 'a restore\'s Undo, as it starts');
+    await turns(2); // an Undo is short: two turns are still inside its call
+    assert.deepEqual(counts(), only('restore'), 'a restore\'s Undo, in its call');
     const u = await finish(undoing);
     assert.equal(u.status, 'written', JSON.stringify(u));
-    assert.deepEqual([a.store.pending().restore, a.store.pending().import], [0, 0]);
-    // an import's Undo is an import
+    assert.deepEqual(counts(), none);
+    // an import, and its Undo, are imports
     const text = JSON.stringify({ version: 1, exportedAt: '2026-12-01T00:00:00.000Z', tasks: [item('t_imp', { title: 'imported' })] });
     const ip = await finish(a.io.previewImport(text));
-    const ir = await finish(a.io.applyImport(ip.plan, { mode: 'merge' }), 400);
+    const importing = a.io.applyImport(ip.plan, { mode: 'merge' });
+    assert.deepEqual(counts(), only('import'), 'an import, as it starts');
+    await turns();
+    assert.deepEqual(counts(), only('import'), 'an import, at the lock');
+    const ir = await finish(importing, 400);
     assert.equal(ir.status, 'written', JSON.stringify(ir));
+    assert.deepEqual(counts(), none);
     const iu = a.io.undo(ir.undo);
-    assert.ok(a.store.pending().import >= 1, 'an import\'s Undo is counted as an import');
-    assert.equal(a.store.pending().restore, 0);
+    assert.deepEqual(counts(), only('import'), 'an import\'s Undo, as it starts');
+    await turns(2);
+    assert.deepEqual(counts(), only('import'), 'an import\'s Undo, in its call');
     await finish(iu);
+    assert.deepEqual(counts(), none);
   });
 });

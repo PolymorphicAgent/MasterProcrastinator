@@ -1439,8 +1439,8 @@ export function createStore(options) {
    * after BUSY_AFTER_MS, a `lock-wait` failure at LOCK_WAIT_MS) or `'background'` (v1.2.4, §4.4: no `busy`, no deadline, the `lock-wait` notice
    * after LOCK_WAIT_MS, and a `closed` failure when `close()` ends the wait before the grant).
    */
-  async function pipeline(kind, gateOptions, work, { wait = 'deadline' } = {}) {
-    const end = begin(kind);
+  async function pipeline(kind, gateOptions, work, { wait = 'deadline', counted = true } = {}) {
+    const end = counted ? begin(kind) : () => {};
     try {
       const refusal = gate(gateOptions);
       if (refusal !== null) return refusal;
@@ -2378,13 +2378,16 @@ export function createStore(options) {
     if (typeof name !== 'string') throw fail('run', 'name must be a string');
     if (typeof fn !== 'function') throw fail('run', 'fn must be a function');
     checkOptionsObject('run', opts);
-    const { kind = 'save', needsFiles = false, allowUnreadable = false, wait = 'deadline' } = opts;
+    const { kind = 'save', needsFiles = false, allowUnreadable = false, wait = 'deadline', counted = true } = opts;
     checkKind('run', kind);
+    // `counted: false` (fix loop 2, FX5-18): the caller already counts the whole call with `track(promise, kind)` (v1.2.5's import, restore and
+    // Undo, whose call also covers the work before the lock and the clean-ups after it), so the pipeline doesn't count it a second time.
+    if (typeof counted !== 'boolean') throw fail('run', 'options.counted must be a boolean');
     if (wait !== 'deadline' && wait !== 'background') throw fail('run', "options.wait must be 'deadline' or 'background'");
     if (typeof needsFiles !== 'boolean' || typeof allowUnreadable !== 'boolean') throw fail('run', 'needsFiles and allowUnreadable must be booleans');
     const st = { replaced: false, rest: false };
     try {
-      return await pipeline(kind, { tasksWrite: true, needsFiles, allowUnreadable }, (held) => runInLock(held, fn, allowUnreadable, st), { wait });
+      return await pipeline(kind, { tasksWrite: true, needsFiles, allowUnreadable }, (held) => runInLock(held, fn, allowUnreadable, st), { wait, counted });
     } finally {
       if (st.rest) afterSequence();
     }

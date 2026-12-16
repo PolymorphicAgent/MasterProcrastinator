@@ -2426,7 +2426,7 @@ async function applyImportIn(ctx, plan, mode, boxes) {
   try {
     const estimate = await ctx.storage().estimate();
     result = await ctx.store.run('import', (tx) => importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups), {
-      kind: 'import', needsFiles: true, allowUnreadable: mode === 'replace',
+      kind: 'import', needsFiles: true, allowUnreadable: mode === 'replace', counted: false,
     });
   } finally {
     // (a clean-up promise never rejects)
@@ -2575,7 +2575,7 @@ function undoImportIn(ctx, record, tx) {
 async function undoIn(ctx, record) {
   if (ctx.spent.has(record)) return { status: 'refused', reason: 'done' };
   const res = await ctx.store.run('undo', (tx) => (record.kind === 'restore' ? undoRestoreIn(ctx, record, tx) : undoImportIn(ctx, record, tx)), {
-    kind: record.kind, needsFiles: false,
+    kind: record.kind, needsFiles: false, counted: false,
   });
   if (res.status === 'written' || res.status === 'partial') ctx.spent.add(record);
   return res;
@@ -3051,7 +3051,7 @@ async function applyRestoreIn(ctx, plan, boxes) {
   let settled = [];
   try {
     result = await ctx.store.run('restore', (tx) => restoreInLock(ctx, tx, plan, boxes, cleanups), {
-      kind: 'restore', needsFiles: true, allowUnreadable: true,
+      kind: 'restore', needsFiles: true, allowUnreadable: true, counted: false,
     });
   } finally {
     // (a clean-up promise never rejects)
