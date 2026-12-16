@@ -37,7 +37,7 @@ import { createBackup } from './backups.js';
 import { fileKind, isSafeImageKind } from './blobs.js';
 import { putDeadlineMs } from './db.js';
 import { isBackupId, isFileId, newFileId as defaultNewFileId, newTaskId as defaultNewTaskId, parseBackupId, randomBase36 } from './ids.js';
-import { cleanUp, dataURLToBlob, putPlan } from './inline.js';
+import { casPatch, cleanUp, dataURLToBlob, planItem, putPlan } from './inline.js';
 import { backupCause } from './migrate.js';
 import { protectFiles, scanFileIds, taskFileIds } from './refs.js';
 import {
@@ -2363,16 +2363,467 @@ async function undoIn(ctx, record) {
   return res;
 }
 
-// ---------- The seam to part 5 (restore): stubs that part 5 replaces ----------
+// ---------- Restore (items 19 and 20; the seam's three functions) ----------
 
-function previewRestoreIn() {
-  throw new Error('not built: previewRestoreIn');
+/** A backup group key's side: `usable` for the empty value or a value of the key's type (an absent or unreadable key contributes nothing). */
+function backupSide(keys, key) {
+  const s = sideOf(key, keys[key] ?? null);
+  return { state: s.state, usable: s.state === 'ok' || s.state === 'empty', malformed: s.state === 'malformed', value: s.state === 'malformed' ? null : s.value };
 }
-function applyRestoreIn() {
-  throw new Error('not built: applyRestoreIn');
+
+/** The file ids an item references (a file-id `iconId`, each attachment `id` that is a file id), for the missing-files list. */
+function refsOfItem(item) {
+  const ids = [];
+  if (isFileId(item.iconId)) ids.push(item.iconId);
+  if (Array.isArray(item.attachments)) for (const a of item.attachments) if (isObj(a) && isFileId(a.id)) ids.push(a.id);
+  return ids;
 }
-function undoRestoreIn() {
-  throw new Error('not built: undoRestoreIn');
+
+/** §4.9: the backup's active theme comes back only when it is a string of 1 to 200 characters naming a preset or a theme of `themes`. */
+function activeThemeToRestore(raw, themes) {
+  if (typeof raw !== 'string' || raw.length < 1 || raw.length > 200) return null;
+  if (PRESET_THEME_IDS.includes(raw)) return raw;
+  if (Array.isArray(themes) && themes.some((t) => isObj(t) && t.id === raw)) return raw;
+  return null;
+}
+
+/** The counts of item 19 by content: local items the backup lacks or holds differently, backup items no local item has. */
+function changeCounts(localList, backupList) {
+  const byId = new Map();
+  const backupJson = new Set();
+  for (const x of backupList) {
+    if (!isObj(x)) continue;
+    const json = printable(x);
+    if (json !== null) backupJson.add(json);
+    if (typeof x.id === 'string' && !byId.has(x.id)) byId.set(x.id, json);
+  }
+  const localIds = new Set();
+  const localJson = new Set();
+  let changedSince = 0;
+  for (const x of localList ?? []) {
+    if (!isObj(x)) continue;
+    const json = printable(x);
+    if (json !== null) localJson.add(json);
+    if (typeof x.id === 'string') {
+      localIds.add(x.id);
+      if (!byId.has(x.id) || byId.get(x.id) !== json) changedSince++;
+    } else if (json === null || !backupJson.has(json)) {
+      changedSince++;
+    }
+  }
+  let comeBack = 0;
+  for (const x of backupList) {
+    if (!isObj(x)) continue;
+    if (typeof x.id === 'string' ? !localIds.has(x.id) : !localJson.has(printable(x))) comeBack++;
+  }
+  return { changedSince, comeBack };
+}
+
+/** The tasks outcome of a restore on a list (`null`: unreadable): which backup entries are written, which moves they need, the kept local inline items. */
+function decideRestoreTasks(plan, list) {
+  const kept = (list ?? []).filter((x) => isObj(x) && holdsInlineData(x));
+  const keptIds = new Set(kept.map((x) => x.id).filter((id) => typeof id === 'string'));
+  const indexes = [];
+  let skippedInline = 0;
+  plan.items.forEach((entry, i) => {
+    if (isObj(entry) && typeof entry.id === 'string' && keptIds.has(entry.id)) skippedInline++;
+    else indexes.push(i);
+  });
+  const moves = indexes.filter((i) => {
+    const p = plan.inlinePlans.get(i);
+    return p !== undefined && p.ok && p.plan.length > 0;
+  });
+  return { kept, indexes, moves, skippedInline, counts: { written: indexes.length, keptInline: kept.length, skippedInline } };
+}
+
+/** The list a restore writes: the backup's entries that are not left out (a moved item as `casPatch` made it), then the kept local inline items. */
+function restoreListOf(plan, tasks, patched) {
+  const out = tasks.indexes.map((i) => (patched.has(i) ? patched.get(i) : plan.items[i]));
+  for (const item of tasks.kept) out.push(item);
+  return out;
+}
+
+/** The outcomes of the three groups of the ticked boxes on the local sides given (a side that is `malformed` is never touched). */
+function decideRestoreGroups(plan, side, boxes) {
+  const b = plan.groups;
+  const out = { themes: null, activeTheme: null, tiles: null, defaults: null, settings: null, settingsPatch: null };
+  if (boxes.themes && b.themes.usable && side.themes.state !== 'malformed') {
+    out.themes = restoreThemes(side.themes.value, b.themes.value);
+    out.activeTheme = activeThemeToRestore(b.activeTheme, out.themes.value === null ? side.themes.value : out.themes.value);
+  }
+  if (boxes.tiles && b.tiles.usable && side.tiles.state !== 'malformed') out.tiles = restoreTiles(side.tiles.value, b.tiles.value);
+  const settingsOk = side.settings.state !== 'malformed';
+  if (boxes.tiles && b.settings.usable && settingsOk) out.defaults = restoreDefaults(side.settings.value, b.settings.value);
+  if (boxes.settings && b.settings.usable && settingsOk) out.settings = restoreSettings(side.settings.value, b.settings.value);
+  out.settingsPatch = combineSettingsPatches(out.defaults === null ? null : out.defaults.patch, out.settings === null ? null : out.settings.patch);
+  return out;
+}
+
+/** Item 19 (`previewRestore`) past the argument check. */
+async function previewRestoreIn(ctx, id) {
+  const { store } = ctx;
+  const refusal = phaseRefusal(store);
+  if (refusal !== null) return refusal;
+  const st = store.state();
+  const files = store.fileStore();
+  if (st.files !== 'available' || files === null) return { status: 'refused', reason: 'files', cause: st.filesCause };
+  const read = await readBackup(ctx, id);
+  if (read.out !== undefined) return read.out;
+  const { rec, keys } = read;
+  const verdict = readVerdict(KEYS.tasks, keys[KEYS.tasks] ?? null);
+  if (verdict.state === 'unreadable') return { status: 'refused', reason: 'unreadable-backup' };
+  const items = verdict.value;
+  const parsed = parseBackupId(id);
+  const backup = {
+    id,
+    kind: typeof rec.kind === 'string' ? rec.kind : parsed.kind,
+    createdAt: isFiniteNumber(rec.createdAt) ? rec.createdAt : parsed.createdAt,
+    app: typeof rec.app === 'string' ? rec.app : null,
+  };
+  const groups = {
+    themes: backupSide(keys, KEYS.themes),
+    tiles: backupSide(keys, KEYS.tiles),
+    settings: backupSide(keys, KEYS.settings),
+    activeTheme: typeof keys[KEYS.activeTheme] === 'string' ? keys[KEYS.activeTheme] : null,
+  };
+  const inlinePlans = new Map();
+  items.forEach((entry, i) => {
+    if (isObj(entry) && holdsInlineData(entry)) inlinePlans.set(i, planItem(entry));
+  });
+  const plan = Object.freeze({ kind: 'restore', backupId: id, backup, items, inlinePlans, groups });
+  const local = shownList(store);
+  const side = { themes: storeSide(store, KEYS.themes), tiles: storeSide(store, KEYS.tiles), settings: storeSide(store, KEYS.settings) };
+  const tasks = decideRestoreTasks(plan, local.list);
+  let inline = 0;
+  let inlineKept = 0;
+  for (const i of tasks.indexes) {
+    const p = inlinePlans.get(i);
+    if (p === undefined) continue;
+    if (tasks.moves.includes(i)) inline++;
+    else inlineKept++;
+  }
+  const exists = new Map();
+  const missingFiles = [];
+  for (const i of tasks.indexes) {
+    const entry = items[i];
+    if (!isObj(entry)) continue;
+    let count = 0;
+    for (const fid of refsOfItem(entry)) {
+      if (!exists.has(fid)) {
+        try {
+          const r = await files.get(fid);
+          exists.set(fid, r !== null && r !== undefined && typeof r === 'object' && isBlob(r.blob));
+        } catch (err) {
+          return { status: 'failed', cause: causeOfError(err) };
+        }
+      }
+      if (!exists.get(fid)) count++;
+    }
+    if (count > 0) missingFiles.push({ index: i, id: typeof entry.id === 'string' ? entry.id : null, count });
+  }
+  const out = decideRestoreGroups(plan, side, { themes: true, tiles: true, settings: true });
+  const preview = freezeDeep({
+    backup,
+    tasks: {
+      count: countObjects(items), ...changeCounts(local.list, items), inline, inlineKept, keptInline: tasks.kept.length, skippedInline: tasks.skippedInline, missingFiles,
+    },
+    local: { readable: local.readable },
+    groups: {
+      themes: {
+        inBackup: groups.themes.usable,
+        malformed: groups.themes.malformed,
+        state: side.themes.state,
+        replaced: out.themes === null ? 0 : out.themes.counts.replaced,
+        added: out.themes === null ? 0 : out.themes.counts.added,
+        activeTheme: out.activeTheme !== null,
+      },
+      tiles: {
+        inBackup: groups.tiles.usable || groups.settings.usable,
+        malformed: groups.tiles.malformed || groups.settings.malformed,
+        state: side.tiles.state,
+        colorsAdded: out.tiles === null ? 0 : out.tiles.counts.colorsAdded,
+        iconsAdded: out.tiles === null ? 0 : out.tiles.counts.iconsAdded,
+        kept: out.tiles === null ? [] : out.tiles.kept,
+        defaults: out.defaults === null ? [] : out.defaults.changes,
+      },
+      settings: {
+        inBackup: groups.settings.usable,
+        malformed: groups.settings.malformed,
+        state: side.settings.state,
+        changes: out.settings === null ? [] : out.settings.changes,
+      },
+    },
+  });
+  ctx.plans.add(plan);
+  return { status: 'ok', plan, preview };
+}
+
+/** The job `casPatch` takes for one item's plan, with the ids chosen for its files. */
+function jobOfRestorePlan(entries, ids) {
+  let icon = null;
+  const attachments = [];
+  entries.forEach((entry, i) => {
+    if (entry.slot === 'icon') icon = { dataURL: entry.dataURL, id: ids[i] };
+    else attachments.push({ dataURL: entry.dataURL, ref: { id: ids[i], name: entry.name, type: entry.type } });
+  });
+  return { icon, attachments };
+}
+
+/** Item 20 in the lock: the steps of `importInLock` for a restore (Replace's commit, the inline move for its puts, the three groups). */
+async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
+  const files = tx.env.files;
+  const localAdapter = tx.env.local;
+  const b = plan.groups;
+
+  // Step 3: one synchronous step: the list, the active theme's key and every ticked group's key whose group the backup holds.
+  const wanted = [];
+  if (boxes.themes && b.themes.usable) wanted.push({ group: 'themes', key: KEYS.themes });
+  if (boxes.tiles && b.tiles.usable) wanted.push({ group: 'tiles', key: KEYS.tiles });
+  if (boxes.tiles && b.settings.usable) wanted.push({ group: 'tiles', key: KEYS.settings });
+  if (boxes.settings && b.settings.usable) wanted.push({ group: 'settings', key: KEYS.settings });
+  const side = {
+    themes: { state: 'skip', value: null }, tiles: { state: 'skip', value: null }, settings: { state: 'skip', value: null },
+  };
+  let R;
+  let activeNow = null;
+  try {
+    R = tx.readTasks();
+    for (const { group, key } of wanted) {
+      const s = sideOf(key, localAdapter.get(key));
+      if (s.state === 'malformed') return { status: 'refused', reason: 'malformed', key };
+      side[key === KEYS.settings ? 'settings' : group] = s;
+    }
+    if (boxes.themes && b.themes.usable) activeNow = localAdapter.get(KEYS.activeTheme);
+  } catch (err) {
+    if (err instanceof ReadOnlyError) throw err;
+    return { status: 'failed', cause: 'unavailable' };
+  }
+  const readable = R.verdict.state !== 'unreadable';
+  for (const name of ['themes', 'tiles', 'settings']) {
+    if (side[name].state === 'skip') side[name] = { state: 'ok', value: name === 'themes' ? [] : {} };
+  }
+  const tasks = decideRestoreTasks(plan, readable ? R.verdict.value : null);
+  const groups = decideRestoreGroups(plan, side, boxes);
+  let tasksChanged;
+  if (tasks.moves.length > 0 || !readable) {
+    tasksChanged = true;
+  } else {
+    const would = restoreListOf(plan, tasks, new Map());
+    tasksChanged = would.length === 0 && (R.raw === null || R.raw === '') ? false : printable(would) !== R.raw;
+  }
+  const activeChanged = groups.activeTheme !== null && activeNow !== groups.activeTheme;
+  const groupsChanged = groups.themes !== null && groups.themes.value !== null
+    || activeChanged
+    || groups.tiles !== null && groups.tiles.value !== null
+    || groups.settingsPatch !== null;
+  if (!tasksChanged && !groupsChanged) return { status: 'noop', counts: tasks.counts };
+
+  // Step 4: the prerestore backup (the hard gate).
+  const backup = await createBackup(tx.held, tx.env, { kind: 'prerestore', app: ctx.app, build: ctx.build });
+  if (backup.status !== 'written') return failedResult('backup', backupCause(backup));
+  const backupId = backup.id;
+  if (!isHeld(tx.held)) return failedResult('backup', 'lock', { backupId });
+
+  // Step 5: the inline move's puts, every id chosen (and every moved item built) before the first put.
+  const patched = new Map();
+  const putIds = [];
+  const putEntries = [];
+  const used = new Set();
+  for (const i of tasks.moves) {
+    const entries = plan.inlinePlans.get(i).plan;
+    const ids = entries.map(() => {
+      let id;
+      do id = ctx.ids.newFileId(); while (used.has(id));
+      used.add(id);
+      return id;
+    });
+    let next = null;
+    try {
+      next = casPatch(plan.items[i], jobOfRestorePlan(entries, ids));
+    } catch {
+      next = null;
+    }
+    if (next === null) continue; // the item comes back inline as it is
+    patched.set(i, next);
+    entries.forEach((e, k) => {
+      putEntries.push({ blob: e.blob, name: e.name, type: e.type });
+      putIds.push(ids[k]);
+    });
+  }
+  if (putIds.length > 0) {
+    const put = await putPlan(files, putEntries, putIds, { mayContinue: () => isHeld(tx.held), collect: cleanups });
+    if (!put.ok) return failedResult('put', put.cause === null ? 'lock' : put.cause, { backupId });
+    if (!isHeld(tx.held)) {
+      cleanups.push(...cleanUp(files, putIds));
+      return failedResult('put', 'lock', { backupId });
+    }
+  }
+  const dropPuts = () => cleanups.push(...cleanUp(files, putIds));
+
+  // Step 6: the commit (Replace's: the read loop, then one synchronous step that refuses a list that changed since step 3).
+  const undo = { tasks: null, keys: [], activeTheme: null };
+  let tasksResult = { status: 'noop', counts: tasks.counts };
+  let writtenList = null;
+  if (tasksChanged) {
+    if (readable) {
+      const settle = await tx.patchTasks(() => null);
+      if (settle.status === 'refused' || settle.status === 'failed') {
+        dropPuts();
+        const { ctx: dropped, ...rest } = settle;
+        return { ...rest, status: settle.status, stage: 'commit', backupId };
+      }
+      if (!isHeld(tx.held)) {
+        dropPuts();
+        return failedResult('commit', 'lock', { backupId });
+      }
+    }
+    let R2;
+    try {
+      R2 = tx.readTasks();
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      dropPuts();
+      return failedResult('commit', 'unavailable', { backupId });
+    }
+    if (R2.raw !== R.raw) {
+      dropPuts();
+      return { status: 'refused', reason: 'changed', stage: 'commit', backupId };
+    }
+    const list = restoreListOf(plan, decideRestoreTasks(plan, R2.verdict.state === 'unreadable' ? null : R2.verdict.value), patched);
+    const res = tx.replaceTasks(list);
+    if (res.status === 'refused' || res.status === 'failed') {
+      dropPuts();
+      const { ctx: dropped, ...rest } = res;
+      return { ...rest, status: res.status, stage: 'commit', backupId };
+    }
+    writtenList = list;
+    undo.tasks = { type: 'replace', before: R2.raw };
+    tasksResult = { status: 'written', counts: { ...tasks.counts } };
+    if (res.queue !== undefined) tasksResult.queue = res.queue;
+  }
+
+  // Step 7: the groups, in §4.4's order (themes, the active theme, mp.tiles, mp.settings), each independent of the others.
+  const failed = [];
+  const groupResults = {
+    themes: { status: boxes.themes ? (b.themes.usable ? 'noop' : 'not-in-backup') : 'off' },
+    tiles: { status: boxes.tiles ? (b.tiles.usable || b.settings.usable ? 'noop' : 'not-in-backup') : 'off' },
+    settings: { status: boxes.settings ? (b.settings.usable ? 'noop' : 'not-in-backup') : 'off' },
+  };
+  const noteGroup = (name, key, written) => {
+    const g = groupResults[name];
+    if (written.res.status === 'written') {
+      if (g.status !== 'failed') g.status = 'written';
+      if (written.rec !== null) undo.keys.push(written.rec);
+    } else if (written.res.status === 'failed' || written.res.status === 'refused') {
+      g.status = 'failed';
+      if (g.cause === undefined) g.cause = groupCause(written.res);
+      failed.push({ group: name, key, cause: groupCause(written.res) });
+    }
+  };
+  const lateResult = () => {
+    dropPuts();
+    return failedResult('commit', 'lock', { backupId });
+  };
+  if (groups.themes !== null && groups.themes.value !== null) {
+    const w = await writeGroup(tx, KEYS.themes, 'themes', (value) => restoreThemes(value, b.themes.value).value);
+    noteGroup('themes', KEYS.themes, w);
+    if (!isHeld(tx.held)) return lateResult();
+  }
+  if (boxes.themes && b.themes.usable) {
+    // §4.9: the active theme comes back only if that theme exists (checked on the themes as they now stand)
+    let X = null;
+    try {
+      const now = readVerdict(KEYS.themes, localAdapter.get(KEYS.themes));
+      X = activeThemeToRestore(b.activeTheme, now.state === 'unreadable' ? [] : now.value);
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      X = null;
+    }
+    groupResults.themes.activeTheme = 'not-restored';
+    if (X !== null) {
+      let res;
+      try {
+        res = tx.setActiveTheme(X);
+      } catch (err) {
+        if (err instanceof ReadOnlyError) throw err;
+        res = { status: 'failed', cause: 'unavailable' };
+      }
+      if (res.status === 'written') {
+        groupResults.themes.activeTheme = 'written';
+        if (groupResults.themes.status !== 'failed') groupResults.themes.status = 'written';
+        undo.activeTheme = Object.freeze({ written: X, before: res.before });
+      } else if (res.status === 'noop') {
+        groupResults.themes.activeTheme = 'noop';
+      } else {
+        groupResults.themes.activeTheme = 'failed';
+        groupResults.themes.status = 'failed';
+        if (groupResults.themes.cause === undefined) groupResults.themes.cause = res.cause;
+        failed.push({ group: 'themes', key: KEYS.activeTheme, cause: res.cause });
+      }
+    }
+  }
+  if (groups.tiles !== null && groups.tiles.value !== null) {
+    const w = await writeGroup(tx, KEYS.tiles, 'tiles', (value, c2) => {
+      const o = restoreTiles(value, b.tiles.value);
+      c2.kept = o.kept;
+      return o.value;
+    });
+    noteGroup('tiles', KEYS.tiles, w);
+    if (w.c.kept !== undefined && w.c.kept.length > 0) groupResults.tiles.kept = w.c.kept;
+    if (!isHeld(tx.held)) return lateResult();
+  } else if (groups.tiles !== null && groups.tiles.kept.length > 0) {
+    groupResults.tiles.kept = groups.tiles.kept;
+  }
+  if (groups.settingsPatch !== null) {
+    const w = await writeGroup(tx, KEYS.settings, 'settings', (value) => {
+      const d = boxes.tiles && b.settings.usable ? restoreDefaults(value, b.settings.value) : null;
+      const s = boxes.settings && b.settings.usable ? restoreSettings(value, b.settings.value) : null;
+      return settingsAfter(value, combineSettingsPatches(d === null ? null : d.patch, s === null ? null : s.patch));
+    });
+    const viaTiles = boxes.tiles && groups.defaults !== null && groups.defaults.patch !== null;
+    const viaSettings = boxes.settings && groups.settings !== null && groups.settings.patch !== null;
+    // one write serves both boxes; its record is kept once (for the Undo)
+    if (viaSettings) noteGroup('settings', KEYS.settings, w);
+    if (viaTiles) noteGroup('tiles', KEYS.settings, viaSettings ? { res: w.res, rec: null } : w);
+    if (!isHeld(tx.held)) return lateResult();
+  }
+
+  // Step 8: the moved files' records that the written list doesn't reference go, at once, in the lock, never awaited there.
+  const referenced = new Set();
+  if (writtenList !== null) for (const id of scanFileIds(printable(writtenList))) referenced.add(id);
+  const unused = putIds.filter((id) => !referenced.has(id));
+  if (unused.length > 0) cleanups.push(...cleanUp(files, unused));
+
+  // Step 9: the result.
+  const anyWritten = tasksResult.status === 'written' || undo.keys.length > 0 || undo.activeTheme !== null;
+  let status;
+  if (failed.length === 0) status = anyWritten ? 'written' : 'noop';
+  else status = anyWritten ? 'partial' : 'failed';
+  const result = { status, backupId, tasks: tasksResult, groups: groupResults, failed };
+  if (status === 'failed') result.stage = 'commit';
+  if (anyWritten) result.undo = makeRecord(ctx, { kind: 'restore', mode: 'restore', backupId, tasks: undo.tasks, keys: undo.keys, activeTheme: undo.activeTheme });
+  return result;
+}
+
+/** Item 20 (`applyRestore`) past the argument checks. */
+async function applyRestoreIn(ctx, plan, boxes) {
+  const cleanups = [];
+  let result;
+  let settled = [];
+  try {
+    result = await ctx.store.run('restore', (tx) => restoreInLock(ctx, tx, plan, boxes, cleanups), {
+      kind: 'restore', needsFiles: true, allowUnreadable: true,
+    });
+  } finally {
+    // (a clean-up promise never rejects)
+    settled = await Promise.all(cleanups);
+  }
+  return { ...result, cleanups: { started: settled.length, failed: settled.filter((ok) => !ok).length } };
+}
+
+/** The Undo of a restore's record (item 21): the same body as an import's (`undoRecordIn`: the list before, the active theme and each group by compare-and-swap). */
+function undoRestoreIn(ctx, record, tx) {
+  return undoRecordIn(ctx, record, tx);
 }
 
 // ---------- createIO (item 14) ----------
