@@ -8,7 +8,8 @@
 // written after a failed `prerelease`; a `pre2` taken when the id listing failed (the open-store listing case); `isEmptyProfile` counting the
 // first-load keys (the empty-profile case ends read-only); the listing gate checked before the empty profile (the empty `onOpen` `never`
 // case); the `migrate` hook listing again despite the hold's record; the `migrate` hook writing over a newer S; `dailyDue` counting a future
-// `pre2`; `dailyTick` with `run`'s deadline wait (the 25 s tick); `dailyTick` noting a `run` failure (the `'stale'` stub).
+// `pre2`; `dailyTick` with `run`'s deadline wait (the 25 s tick); `dailyTick` noting a `run` failure (the `'stale'` stub); fix loop 1: `fl.daily` without its first `hw.schema` read (the newer case) or
+// without `stage: 'schema'` on a throwing read, `dailyStep` without the empty-profile skip, the prerelease step without its empty branch.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -863,5 +864,124 @@ describe('preview mode (§4.10, item 17)', () => {
     assert.equal(a.fl.lastRun().backups.pre2, 'already');
     assert.equal(o.map.get('mp.lastBackupBuild'), 'build-1');
     assert.deepEqual(snapshot(w), realBefore);
+  });
+});
+
+describe('fix loop 1 (D4-1, D4-3 and C4-5): the tick reads hw.schema first, an empty profile takes no daily and no prerelease', () => {
+  test('D4-1: a ready store, hw.schema 3 stored by another tab, a tick the next day: newer, nothing listed, no b_daily_, no write, no notice', async () => {
+    const w = storeWorld({ initial: MIGRATED(), backups: [PRE2()] });
+    const a = boot(w);
+    await a.load();
+    assert.equal(a.store.state().phase, 'ready');
+    w.origin.write('hw.schema', '3');
+    mock.timers.tick(DAY);
+    const dailiesBefore = kindKeys(w, 'daily');
+    const keysBefore = w.backupKeys();
+    const lockGen = w.read(LOCK_GEN_KEY);
+    const logBefore = w.origin.log.length;
+    let listings = 0;
+    w.fake.onRequest = ({ op, store }) => {
+      if (op === 'getAllKeys' && store === 'files') listings += 1;
+      return undefined;
+    };
+    const r = await finish(dailyTick(a.store, a.fl));
+    assert.deepEqual({ ...r }, { status: 'newer' });
+    assert.equal(listings, 0, 'nothing is listed');
+    assert.deepEqual(kindKeys(w, 'daily'), dailiesBefore);
+    assert.deepEqual(w.backupKeys(), keysBefore, 'no backup written, no retention, no delete');
+    assert.equal(w.read(LOCK_GEN_KEY), lockGen, 'a hold that wrote nothing leaves mp.lockGen');
+    assert.deepEqual(w.origin.log.slice(logBefore).filter((e) => e.tab !== null), [], 'this store wrote no key');
+    assert.equal(w.read('hw.schema'), '3');
+    assert.equal(noticeIds(a.store.state()).includes('backup-failed:daily'), false);
+  });
+
+  test('D4-1: a hw.schema read that throws on the tick is failed unavailable, lists nothing, writes nothing and is no backup failure', async () => {
+    const w = storeWorld({ initial: MIGRATED(), backups: [PRE2()] });
+    let armed = false;
+    const a = boot(w, 'A', {
+      wrap: (st) => ({
+        get length() { return st.length; },
+        key: (i) => st.key(i),
+        getItem: (k) => {
+          if (armed && k === 'hw.schema') throw new Error('storage unavailable');
+          return st.getItem(k);
+        },
+        setItem: (k, v) => st.setItem(k, v),
+        removeItem: (k) => st.removeItem(k),
+      }),
+    });
+    await a.load();
+    mock.timers.tick(DAY);
+    const keysBefore = w.backupKeys();
+    const logBefore = w.origin.log.length;
+    let listings = 0;
+    w.fake.onRequest = ({ op, store }) => {
+      if (op === 'getAllKeys' && store === 'files') listings += 1;
+      return undefined;
+    };
+    armed = true;
+    const r = await finish(dailyTick(a.store, a.fl));
+    assert.deepEqual({ ...r }, { status: 'failed', cause: 'unavailable', stage: 'schema' });
+    assert.equal(listings, 0);
+    assert.deepEqual(w.backupKeys(), keysBefore);
+    assert.deepEqual(w.origin.log.slice(logBefore).filter((e) => e.tab !== null), []);
+    assert.equal(noticeIds(a.store.state()).includes('backup-failed:daily'), false, 'not a backup failure');
+  });
+
+  test('D4-3: an empty profile\'s tick writes no b_daily_ (skipped); the first task the same day makes the next tick write one', async () => {
+    mock.timers.setTime(new Date(2026, 11, 15, 9, 0).getTime());
+    const w = storeWorld({ initial: {} });
+    const a = boot(w);
+    await a.load();
+    assert.equal(a.store.state().phase, 'ready');
+    assert.equal(a.fl.lastRun().backups.daily, 'skipped');
+    mock.timers.tick(20 * 60_000);
+    const r1 = await finish(dailyTick(a.store, a.fl));
+    assert.deepEqual({ ...r1 }, { status: 'skipped' });
+    assert.deepEqual(kindKeys(w, 'daily'), []);
+    const added = await finish(a.store.addItem({ title: 'first task' }));
+    assert.equal(added.status, 'written');
+    mock.timers.tick(20 * 60_000);
+    const r2 = await finish(dailyTick(a.store, a.fl));
+    assert.equal(r2.status, 'written');
+    assert.equal(kindKeys(w, 'daily').length, 1);
+    assert.ok((await w.blobKeys(r2.id))['hw.tasks'].includes('first task'), 'the daily holds the first task');
+  });
+
+  test('D4-3: a profile with hw.schema 2 and the build keys only takes no daily on the load either; one holding noFirstVisit does', async () => {
+    const empty = storeWorld({ initial: { 'hw.schema': '2', 'mp.lastBackupBuild': 'build-1', 'mp.lastBackupVersion': '1.3.0' } });
+    const a = boot(empty);
+    await a.load();
+    assert.deepEqual({ ...a.fl.lastRun().backups }, { pre2: 'already', prerelease: 'current', daily: 'skipped', rollOff: null });
+    assert.deepEqual(kindKeys(empty, 'daily'), []);
+    const visited = storeWorld({ initial: { 'hw.schema': '2', 'mp.lastBackupBuild': 'build-1', 'mp.lastBackupVersion': '1.3.0', noFirstVisit: 'true' } });
+    const b = boot(visited);
+    await b.load();
+    assert.equal(b.fl.lastRun().backups.daily, 'written');
+  });
+
+  test('C4-5: hw.schema 2 and build keys only on a new build: no b_prerelease_, covered, B and V written, no daily; a profile with data still takes one', async () => {
+    const empty = storeWorld({ initial: { 'hw.schema': '2', 'mp.lastBackupBuild': 'build-0', 'mp.lastBackupVersion': '1.2.0' } });
+    const a = boot(empty, 'A', { build: 'build-1' });
+    const st = await a.load();
+    assert.equal(st.phase, 'ready');
+    assert.deepEqual({ ...a.fl.lastRun().backups }, { pre2: 'already', prerelease: 'covered', daily: 'skipped', rollOff: null });
+    assert.deepEqual(empty.backupKeys().filter((k) => !k.startsWith('b_shadow_')), []);
+    assert.equal(empty.read('mp.lastBackupBuild'), 'build-1');
+    assert.equal(empty.read('mp.lastBackupVersion'), '1.3.0');
+    const full = storeWorld({ initial: MIGRATED({ 'mp.lastBackupBuild': 'build-0', 'mp.lastBackupVersion': '1.2.0' }), backups: [PRE2()] });
+    const b = boot(full, 'A', { build: 'build-1' });
+    await b.load();
+    assert.equal(b.fl.lastRun().backups.prerelease, 'written');
+    assert.equal(kindKeys(full, 'prerelease').length, 1);
+  });
+
+  test('C4-5: an empty profile on a rollback still leaves B and V alone', async () => {
+    const empty = storeWorld({ initial: { 'hw.schema': '2', 'mp.lastBackupBuild': 'build-9', 'mp.lastBackupVersion': '2.0.0' } });
+    const a = boot(empty, 'A', { build: 'build-1' });
+    await a.load();
+    assert.equal(a.fl.lastRun().backups.prerelease, 'rollback');
+    assert.equal(empty.read('mp.lastBackupBuild'), 'build-9');
+    assert.equal(empty.read('mp.lastBackupVersion'), '2.0.0');
   });
 });

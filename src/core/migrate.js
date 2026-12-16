@@ -6,9 +6,9 @@
 //   - The `backups` hook: the `pre2` backup once, before v2 first writes anything, unless the profile is already migrated (`hw.schema` is
 //     `'2'` or a `b_pre2` record exists) or holds no key a backup would hold; the `prerelease` backup on the first load of each new build
 //     (none on a rollback); the `daily` backup on the first load or tick of each local day (none on a day that already has a `pre2`,
-//     `prerelease` or `daily`); and the pressure roll-off for a quota failure of the last two, recorded in `mp.lastRollOff` before its first
-//     deletion and at most once per build. `pre2` is a hard gate (a failure is `{ ok: false, notice }` and the store opens read-only); the
-//     other two are soft (the load continues, the failure is a `failures` entry the store shows once).
+//     `prerelease` or `daily`, and none for an empty profile, which takes no `prerelease` either); and the pressure
+//     roll-off for a quota failure of the last two, recorded in `mp.lastRollOff` before its first deletion and at most once per build.
+//     `pre2` is a hard gate (a failure is `{ ok: false, notice }` and the store opens read-only); the other two are soft (the load continues, the failure is a `failures` entry the store shows once).
 //   - The `migrate` hook: `hw.schema` `'2'` (only once `pre2` exists or the profile is empty).
 //   - `dailyTick(store, fl)` and `fl.daily(held, env)`; `lastRun()` (what each hook last did, for tests and the harness); and the pure
 //     rules `isRollback`, `dailyDue`, `rollOffCandidates`, `readRollOff`, `backupCause` and `isEmptyProfile` (the one definition of an empty
@@ -254,11 +254,13 @@ async function attempt(held, env, ctx, kind) {
 }
 
 /**
- * The `daily` step on the listing of the hold (the hook's, or the tick's own): `{ status: 'unknown', cause }` for a listing that failed,
- * `{ status: 'not-due' }`, `{ status: 'written', id, rollOff }` or `{ status: 'failed', cause, rollOff }` (`cause: 'lock'` for a dead token,
+ * The `daily` step on the listing of the hold (the hook's, or the tick's own): `{ status: 'skipped' }` for an empty profile (nothing to back up),
+ * `{ status: 'unknown', cause }` for a listing that failed, `{ status: 'not-due' }`, `{ status: 'written', id, rollOff }` or `{ status: 'failed', cause, rollOff }` (`cause: 'lock'` for a dead token,
  * which is not a backup cause).
  */
 async function dailyStep(held, env, ctx, listing) {
+  // An empty profile takes no daily, on the load and on the tick alike (D4-3 and C4-5: the one definition, `emptyNow`).
+  if (emptyNow(env.local)) return { status: 'skipped' };
   if (!listing.ok) return { status: 'unknown', cause: listing.cause };
   if (!dailyDue(listing.ids, Date.now())) return { status: 'not-due' };
   const res = await attempt(held, env, ctx, 'daily');
@@ -358,6 +360,10 @@ export function createFirstLoad(options) {
         out.prerelease = 'current';
       } else if (isRollback(app, V)) {
         out.prerelease = 'rollback';
+      } else if (empty) {
+        // Nothing a backup would hold (the first-load keys apart): no prerelease, the build is still recorded (D4-3 and C4-5).
+        writeBuildKeys(local, build, app);
+        out.prerelease = 'covered';
       } else {
         const res = await attempt(held, env, ctx, 'prerelease');
         if (res.rollOff !== null) out.rollOff = res.rollOff;
@@ -454,6 +460,16 @@ export function createFirstLoad(options) {
 
   async function daily(held, env) {
     assertEnv(held, env, 'daily');
+    // The first synchronous step (D4-1, §4.9 "the daily check on the tick does the same"): `hw.schema` is read before anything is listed. A
+    // newer value writes nothing and lists nothing; a read that throws is a failure that is not a backup failure (`stage: 'schema'`).
+    let S;
+    try {
+      S = env.local.get(KEYS.schema);
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      return { status: 'failed', cause: 'unavailable', stage: 'schema' };
+    }
+    if (isNewerSchema(S)) return { status: 'newer' };
     const listing = await listIds(env);
     if (!isHeld(held)) return { status: 'failed', cause: 'lock' };
     const res = await dailyStep(held, env, ctx, listing);
@@ -488,7 +504,7 @@ export async function dailyTick(store, fl) {
   let ran = null;
   const res = await store.run('daily', async (tx) => (ran = await fl.daily(tx.held, tx.env)), { kind: 'background', needsFiles: true, wait: 'background' });
   if (isObj(ran)) {
-    if (ran.status === 'failed' && BACKUP_CAUSES.includes(ran.cause)) store.noteBackupFailure({ kind: 'daily', cause: ran.cause });
+    if (ran.status === 'failed' && ran.stage !== 'schema' && BACKUP_CAUSES.includes(ran.cause)) store.noteBackupFailure({ kind: 'daily', cause: ran.cause });
     else if (ran.status === 'written') store.dismissNotice('backup-failed:daily');
   }
   return res;
