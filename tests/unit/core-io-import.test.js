@@ -550,7 +550,10 @@ describe('classic\'s four keys in the apply (item 18 step 3)', () => {
       get(target, prop) {
         if (prop === 'getItem') {
           return (k) => {
-            if (armed && k === 'hw.particlesMax') throw new Error('the read fails');
+            if (armed && k === 'hw.particlesMax') {
+              armed = false; // only the apply's own read fails: the backup's later read of every key would otherwise fail the apply by itself
+              throw new Error('the read fails');
+            }
             return target.getItem(k);
           };
         }
@@ -567,8 +570,8 @@ describe('classic\'s four keys in the apply (item 18 step 3)', () => {
     armed = true;
     const before = snapshot(w);
     const r = await apply(a, p.plan, { mode: 'merge', tiles: false, themes: false, settings: true });
-    armed = false;
-    assert.deepEqual({ status: r.status, cause: r.cause }, { status: 'failed', cause: 'unavailable' }, JSON.stringify(r));
+    assert.equal(armed, false, 'the apply read the key');
+    assert.deepEqual({ status: r.status, stage: r.stage, cause: r.cause }, { status: 'failed', stage: undefined, cause: 'unavailable' }, JSON.stringify(r));
     assert.deepEqual(snapshot(w), before, 'nothing written: every key and record as before, no backup');
     assert.equal(w.read('mp.settings'), null);
   });
