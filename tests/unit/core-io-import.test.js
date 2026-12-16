@@ -1298,6 +1298,45 @@ describe('another tab writes during the puts (item 18 step 6)', () => {
     assert.equal(r.cleanups.started, 1);
     assert.equal(r.cleanups.failed, 0);
   });
+
+  // FX5-11 (review C5-2). Mutation this case must fail on (shown once in a scratch copy of io.js): `lacking.add(file);` removed from the
+  // merge's `fileId` (the item whose file was not put is then written with a reference `f_0` to a record that does not exist).
+  test('FX5-11: a Merge item that needs a file nobody put (its local copy was deleted during the puts) is skipped: skippedChanged 1, no reference to a missing record, no f_0', async () => {
+    const localRace = item('t_race', { title: 'local newer', updatedAt: 99 });
+    const w = world({ ...CE_LOCAL, ...sealedLocal([...JSON.parse(CE_LOCAL['hw.tasks']), localRace]) }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    const text = exportText([
+      { id: 't_race', title: 'raced', updatedAt: 5, attachments: [{ name: 'r.txt', type: 'text/plain', dataURL: textURL('race') }] },
+      { id: 't_fine', title: 'fine', attachments: [{ name: 'f.txt', type: 'text/plain', dataURL: textURL('fine') }] },
+    ]);
+    const p = await preview(a, text);
+    assert.equal(p.preview.merge.counts.keptNewer, 1, 'at the preview the local t_race is newer: its file is not needed');
+    assert.equal(p.preview.merge.files.count, 1, 'only t_fine\'s file is put');
+    const fBefore = fKeys(w);
+    let n = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') && ++n === 1 ? { kind: 'late', afterMs: 3000 } : undefined);
+    const pending = a.io.applyImport(p.plan, { mode: 'merge' });
+    await settle(200);
+    // another tab deletes t_race while the put is held: on the fresh list the file's t_race is new, and its file was never put
+    await classicCommit(w, `(list) => list.filter((t) => t.id !== 't_race')`);
+    assert.equal(readJSON(w, 'hw.tasks').some((t) => t.id === 't_race'), false);
+    const r = await finish(pending, 4000);
+    w.fake.onRequest = undefined;
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.tasks.counts.skippedChanged, 1);
+    assert.equal(r.tasks.counts.new, 1, 'only t_fine is new');
+    const stored = readJSON(w, 'hw.tasks');
+    assert.equal(stored.some((t) => t.id === 't_race'), false, 't_race is not written: its file was not put');
+    const fine = stored.find((t) => t.id === 't_fine');
+    assert.equal(fine.attachments.length, 1);
+    const referenced = new Set(stored.flatMap((t) => [t.iconId, ...(t.attachments ?? []).map((x) => x.id)]).filter((x) => typeof x === 'string' && x));
+    const have = new Set(w.records().map(([k]) => k));
+    for (const id of referenced) assert.ok(have.has(id), `${id} is referenced and has a record`);
+    assert.equal(referenced.has('f_0'), false, 'no f_0 reference');
+    assert.equal(w.read('hw.tasks').includes('f_0'), false);
+    assert.deepEqual(fKeys(w), [...fBefore, fine.attachments[0].id].sort(), 'only t_fine\'s record was added');
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
