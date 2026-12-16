@@ -9,6 +9,7 @@
 // by index (the inserted-item case); the in-lock schema check removed (case (a)), or run only in `runLoadSequence` (case (c)); `moveInlineItem`
 // resolving the pipeline's failure after its own write landed (the publish-rejects-after-close case: every id in `unused`); `updateItem`'s
 // `after` taken from `before`; a backup failure noted on every call (not once).
+// Fix loop 1 (C4-4): `dropWaitNotice` left out of `endWaiter`, and the `readFailed` branch left out of `runInLock` or of `resetInLock`.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -789,5 +790,68 @@ describe('noteBackupFailure and the once-per-load rule (item 11)', () => {
     await finish(a.store.run('second', async () => 'two', { allowUnreadable: true }));
     assert.equal(runs, 2, 'the hook ran again');
     assert.equal(noticeIds(a.store.state()).includes('backup-failed:prerelease'), false, 'but its failure is not shown again');
+  });
+});
+
+describe('fix loop 1 (C4-4): a wait that ends before its grant, and a hw.schema read that throws before a hook', () => {
+  test('a background wait closed before the grant removes the lock-wait notice (and its fn never runs)', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const { release, held } = holdLock();
+    await settle(0);
+    let ran = 0;
+    const p = a.store.run('wait', async () => { ran++; return 'ran'; }, { wait: 'background' });
+    await settle(LOCK_WAIT_MS + 1);
+    assert.ok(noticeIds(a.store.state()).includes('lock-wait'), 'the notice shows after 20 s');
+    await finish(a.store.close(), 400);
+    assert.equal(noticeIds(a.store.state()).includes('lock-wait'), false, 'the ended wait took its notice down');
+    release();
+    await finish(held);
+    await finish(p);
+    assert.equal(ran, 0, 'fn never ran');
+  });
+
+  /** A store over an unreadable list (so the hooks are still pending) whose `hw.schema` read throws once `armed.on` is set. */
+  async function unreadableWithBrokenSchema(initial) {
+    const armed = { on: false };
+    const w = storeWorld({ initial });
+    const calls = [];
+    const wrap = (st) => ({
+      get length() { return st.length; },
+      key: (i) => st.key(i),
+      getItem: (k) => {
+        if (armed.on && k === 'hw.schema') throw new Error('storage unavailable');
+        return st.getItem(k);
+      },
+      setItem: (k, v) => st.setItem(k, v),
+      removeItem: (k) => st.removeItem(k),
+    });
+    const a = await openTab(w, 'A', { wrap }, { backups: async () => { calls.push('backups'); return { ok: true, failures: [] }; }, migrate: async () => { calls.push('migrate'); return { ok: true }; } });
+    assert.deepEqual(calls, [], 'the unreadable load has not run the hooks');
+    armed.on = true;
+    return { w, a, calls };
+  }
+
+  test('run(allowUnreadable) on an unreadable store whose hw.schema read throws: failed unavailable, no hook, fn never runs, nothing written', async () => {
+    const { w, a, calls } = await unreadableWithBrokenSchema({ 'hw.tasks': '{not json' });
+    const before = storeWrites(w).length;
+    let ran = false;
+    const r = await finish(a.store.run('fix', async () => { ran = true; }, { allowUnreadable: true }));
+    assert.deepEqual([r.status, r.cause], ['failed', 'unavailable']);
+    assert.equal(ran, false);
+    assert.deepEqual(calls, []);
+    assert.equal(storeWrites(w).length, before);
+    assert.deepEqual(nonShadow(w), []);
+  });
+
+  test('resetGroup on an unreadable store whose hw.schema read throws: failed unavailable, no hook, no prerestore backup, the key unchanged', async () => {
+    const { w, a, calls } = await unreadableWithBrokenSchema({ 'hw.tasks': '{not json', 'mp.settings': '{bad' });
+    const before = storeWrites(w).length;
+    const r = await finish(a.store.resetGroup('mp.settings'));
+    assert.deepEqual([r.status, r.cause], ['failed', 'unavailable']);
+    assert.deepEqual(calls, []);
+    assert.equal(w.read('mp.settings'), '{bad');
+    assert.deepEqual(nonShadow(w), []);
+    assert.equal(storeWrites(w).length, before);
   });
 });

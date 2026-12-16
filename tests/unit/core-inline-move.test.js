@@ -7,6 +7,8 @@
 // (test 13's put count); the summary resolved before the clean-ups settled (the `idle`/`cleanups` case); a rejection of `moveInlineItem` treated
 // as a failure (the job's ids deleted: the rejection case); `'stale'` mapped to `'unavailable'` (the `'stale'` stub case); the closed check between
 // items only (the close-between-files case).
+// Fix loop 1 (M4-2, C4-4): `putPlan` storing another entry's bytes under an id (the bytes cases), a `missing` result of `moveInlineItem` not counted
+// as lost (the removed-target case).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -277,6 +279,24 @@ function sealedWriteRaw(w, raw) {
   w.origin.write('hw.tasksSeal', sealed['hw.tasksSeal']);
   w.origin.write('hw.tasks', raw);
 }
+
+describe('a target another tab removed between the puts and the patch (C4-4: a missing result is lost)', () => {
+  test('t_leg_2 is deleted by another tab while its file is put: it is lost, its records are deleted, and the run goes on to t_leg_4', async () => {
+    const w = storeWorld({ initial: sealedLocal([LEG[1], LEG[3]]) });
+    const a = await openTab(w);
+    const p = moveInlineFiles(a.store, { newId: counter() });
+    sealedWriteRaw(w, JSON.stringify([LEG[3]]));
+    const s = await finish(p, 400);
+    await a.store.idle();
+    assert.deepEqual([s.status, s.moved, s.lost, s.failed], ['done', ['t_leg_4'], ['t_leg_2'], []]);
+    const stored = readJSON(w, 'hw.tasks');
+    assert.deepEqual(stored.map((t) => t.id), ['t_leg_4'], 'the removed item did not come back');
+    assert.equal(holdsInlineData(stored[0]), false);
+    assert.deepEqual(fKeys(w), referenced(stored), 'the removed item\'s record is gone: the f_ records are the references of t_leg_4');
+    assert.equal(s.cleanups.started >= 1, true);
+    assert.deepEqual(a.store.state().inline.causes, []);
+  });
+});
 
 describe('§7 test 13: puts that never settle', () => {
   const MANY = [item('t_plain', { title: 'plain' }), ...Array.from({ length: 10 }, (_, i) => inlineItem(`t_in${i}`, i))];
