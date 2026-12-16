@@ -1483,14 +1483,19 @@ const storeSide = (store, key) => sideOf(key, store.group(key).raw);
 
 const CLASSIC_KEYS = Object.freeze({ sort: 'hw.sort', particles: 'hw.particles', particlesCount: 'hw.particlesCount', particlesMax: 'hw.particlesMax' });
 
-/** The raw strings (or `null`) of classic's four keys that seed the settings (item 12's user's max); a read that throws counts as `null`. */
-function classicRawsOf(get) {
+/**
+ * The raw strings (or `null`) of classic's four keys that seed the settings (item 12's user's max). A read that throws counts as `null`
+ * (the preview's rule), or, with `strict`, throws on (the apply's: it fails `unavailable` with nothing written, since a max read as
+ * the default could let a file's max above the user's own be imported; fix loop 1, FX5-6).
+ */
+function classicRawsOf(get, strict = false) {
   const out = {};
   for (const name of Object.keys(CLASSIC_KEYS)) {
     let v = null;
     try {
       v = get(CLASSIC_KEYS[name]);
-    } catch {
+    } catch (err) {
+      if (strict) throw err;
       v = null;
     }
     out[name] = typeof v === 'string' ? v : null;
@@ -2059,7 +2064,7 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
       if (s.state === 'malformed') return { status: 'refused', reason: 'malformed', key };
       side[key === KEYS.settings ? 'settings' : group] = s;
     }
-    if (boxes.settings && prep.settings !== null) classicRaws = classicRawsOf((k) => localAdapter.get(k));
+    if (boxes.settings && prep.settings !== null) classicRaws = classicRawsOf((k) => localAdapter.get(k), true);
   } catch (err) {
     if (err instanceof ReadOnlyError) throw err;
     return { status: 'failed', cause: 'unavailable' };

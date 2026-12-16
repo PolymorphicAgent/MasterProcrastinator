@@ -540,6 +540,40 @@ describe('themes, tiles, defaults and settings (item 12 through the apply)', () 
   }
 });
 
+// (fix loop 1, FX5-6) Item 18 step 3: the apply's read of classic's four keys that throws fails `unavailable` with nothing written (the
+// preview's read counts a throw as absent). Mutation: `strict` removed from the apply's `classicRawsOf` call (the max falls back to 10,000
+// and the file's 8,000 is imported over the user's real 2,000).
+describe('classic\'s four keys in the apply (item 18 step 3)', () => {
+  test('a read of hw.particlesMax that throws fails the apply unavailable and writes nothing', async () => {
+    let armed = false;
+    const wrap = (storage) => new Proxy(storage, {
+      get(target, prop) {
+        if (prop === 'getItem') {
+          return (k) => {
+            if (armed && k === 'hw.particlesMax') throw new Error('the read fails');
+            return target.getItem(k);
+          };
+        }
+        const v = target[prop];
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const w = world({ ...sealedLocal([item('t_a')]), 'hw.particlesMax': '2000' });
+    const a = boot(w, 'A', { tabOptions: { wrap } });
+    await a.load();
+    const p = await preview(a, v2Text({ tasks: [], settings: { particles: { max: 8000, count: 40000 } } }));
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    assert.deepEqual(p.preview.groups.settings.ignored, ['particles.max'], 'the preview read the real 2,000');
+    armed = true;
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { mode: 'merge', tiles: false, themes: false, settings: true });
+    armed = false;
+    assert.deepEqual({ status: r.status, cause: r.cause }, { status: 'failed', cause: 'unavailable' }, JSON.stringify(r));
+    assert.deepEqual(snapshot(w), before, 'nothing written: every key and record as before, no backup');
+    assert.equal(w.read('mp.settings'), null);
+  });
+});
+
 describe('what changes nothing, and what is refused', () => {
   for (const seeded of [true, false]) {
     test(`includeTitles: true and a reminders block change nothing (${seeded ? 'seeded' : 'unseeded'}): a noop, every key byte for byte, no mp.reminders, no backup`, async () => {
