@@ -441,6 +441,37 @@ describe('markers keep the local files (item 11)', () => {
     assert.deepEqual(queued, ['f_afile001'], 'only the replaced A is queued');
   });
 
+  // (fix loop 2, FX5-16) One local item with 990 attachments (dangling references: no record to read) and a file of 40 items with 990 markers
+  // each: every item has the local item's plain part, so each is compared with it. One cell budget serves the whole preview and again the whole
+  // apply (`ALIGN_BUDGET_CELLS`: four tables of this size), so each finishes in a bounded time (the old cost was about 200 ms a comparison) and
+  // the result is the documented one: four compare equal (unchanged), the other 36 count as different content (new items, never merged away).
+  // Mutation: the budget not spent.
+  test('a local item with 990 attachments against 40 file items with 990 markers each: preview and apply are bounded and give the documented counts', async () => {
+    const N = 990;
+    const X = item('t_big', { title: 'Big', updatedAt: 100 });
+    X.attachments = Array.from({ length: N }, (_, i) => ({ id: `f_gone${String(i).padStart(5, '0')}`, name: `s${i}.png`, type: 'image/png' }));
+    const w = world(sealedLocal([X]));
+    const a = boot(w);
+    await a.load();
+    const markers = Array.from({ length: N }, (_, i) => ({ name: `other${i}.png`, type: 'image/png', omitted: true }));
+    const { id: _id, updatedAt: _u, attachments: _a, ...samePlain } = X;
+    const items = Array.from({ length: 40 }, () => ({ ...samePlain, attachments: markers }));
+    const t0 = performance.now();
+    const p = await preview(a, exportText(items));
+    const previewMs = performance.now() - t0;
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    assert.deepEqual([p.preview.merge.counts.unchanged, p.preview.merge.counts.new], [4, 36]);
+    assert.ok(previewMs < 4000, `the preview took ${previewMs} ms`);
+    const t1 = performance.now();
+    const r = await apply(a, p.plan, { mode: 'merge' }, 600);
+    const applyMs = performance.now() - t1;
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.tasks.counts.unchanged, 4);
+    assert.equal(r.tasks.counts.new, 36);
+    assert.equal(readJSON(w, 'hw.tasks').length, 37);
+    assert.ok(applyMs < 4000, `the apply took ${applyMs} ms`);
+  });
+
   // (fix loop 1, FX5-4) A marker names a file by its label (classic keeps `image/svg+xml`, v2's import stores the sniffed
   // `application/octet-stream`), so one profile's marker must match the same file in the other, in both directions. Mutation: the literal
   // type compare in `markerMatches` (no stored-type comparison under the record's bytes).

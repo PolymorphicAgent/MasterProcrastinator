@@ -46,7 +46,7 @@ import { BACKUP_KINDS, RETENTION, createBackup } from '../../src/core/backups.js
 import { openFileStore } from '../../src/core/db.js';
 import { DELETE_DELAY_MS, HOLDERS, protectFiles, queueFileDeletes } from '../../src/core/refs.js';
 import { moveInlineFiles } from '../../src/core/inline.js';
-import { EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
+import { ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
 import { STORAGE_DEADLINE_MS } from '../../src/core/storage.js';
 import { THEME_VALUE_MAX } from '../../src/core/themeschema.js';
 import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
@@ -716,6 +716,7 @@ describe('the export and import formats of v1.2.5 (roadmap section 4.13), writte
     assert.equal(IMPORTED_SUFFIX, ' (imported)', 'IMPORTED_SUFFIX');
     assert.equal(TASKS_SIZE_LIMIT, 4_500_000, 'TASKS_SIZE_LIMIT');
     assert.equal(GROUP_SIZE_LIMIT, 524_288, 'GROUP_SIZE_LIMIT (512 KiB, fix loop 1 FX5-9)');
+    assert.equal(ALIGN_BUDGET_CELLS, 4_000_000, 'ALIGN_BUDGET_CELLS (table cells of one Merge decision, fix loop 2 FX5-16)');
     assert.equal(THEME_VALUE_MAX, 64, 'THEME_VALUE_MAX');
     assert.equal(STORAGE_DEADLINE_MS, 5000, 'STORAGE_DEADLINE_MS');
   });

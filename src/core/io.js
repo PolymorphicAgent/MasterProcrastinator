@@ -686,7 +686,19 @@ function sameIcon(imp, loc) {
 //     with nothing and makes the lists differ.
 // The lists are the same when an alignment pairs or skips every entry. Tables of the two lists' sizes are bounded (`ALIGN_CELL_LIMIT`): past
 // it the lists count as different content and a marker keeps no local file by alignment (`keptMarkers` falls back to places).
+// One decision (a preview's `mergeList`, an apply's) shares one budget of table cells across every comparison it makes (fix loop 2, FX5-16):
+// past `ALIGN_BUDGET_CELLS` a comparison counts as different content and a marker keeps the local entry of its own place when its name and
+// stored type match, exactly as past `ALIGN_CELL_LIMIT`. A conflict copy is the safe answer; nothing merges silently and no file is dropped.
 const ALIGN_CELL_LIMIT = 1000000;
+export const ALIGN_BUDGET_CELLS = 4000000;
+/** Takes one table of imp x loc from a decision's budget (`null`: no budget, the per-table limit only); false when it is spent. */
+function spendCells(budget, imp, loc) {
+  if (budget === null) return true;
+  const cells = (imp.length + 1) * (loc.length + 1);
+  if (cells > budget.left) return false;
+  budget.left -= cells;
+  return true;
+}
 const standsForNothing = (I) => I.omitted === true && I.unreadable !== true;
 const pairable = (I, L) => {
   if (I.unreadable || L.unreadable) return false;
@@ -716,7 +728,7 @@ function strictTable(imp, loc) {
 
 const tooBig = (imp, loc) => (imp.length + 1) * (loc.length + 1) > ALIGN_CELL_LIMIT;
 
-function sameAttachments(imp, loc) {
+function sameAttachments(imp, loc, budget = null) {
   let files = 0;
   let present = 0;
   for (const I of imp) {
@@ -728,7 +740,7 @@ function sameAttachments(imp, loc) {
     if (L.missing !== true) present++;
   }
   if (files > loc.length || present > imp.length) return false; // every imported file and every present local entry needs a partner
-  if (tooBig(imp, loc)) return false;
+  if (tooBig(imp, loc) || !spendCells(budget, imp, loc)) return false;
   return strictTable(imp, loc)[0] === 1;
 }
 
@@ -738,10 +750,10 @@ function sameAttachments(imp, loc) {
  * imported marker keeps its local file when the item is replaced by a newer one whose other entries differ). The fallback scores marker
  * pairs only (fix loop 2, FX5-15): a marker paired with a local entry whose record is present weighs 2, with a missing entry 1, so a
  * dangling reference never wins a marker over a present file of the same name and type; file pairs weigh 0 and are not made. `null` past
- * `ALIGN_CELL_LIMIT`.
+ * `ALIGN_CELL_LIMIT` or the decision's `budget`.
  */
-function alignPairs(imp, loc) {
-  if (tooBig(imp, loc)) return null;
+function alignPairs(imp, loc, budget = null) {
+  if (tooBig(imp, loc) || !spendCells(budget, imp, loc)) return null;
   const n = imp.length;
   const m = loc.length;
   const w = m + 1;
@@ -757,6 +769,7 @@ function alignPairs(imp, loc) {
     }
     return pairs;
   }
+  if (!spendCells(budget, imp, loc)) return null;
   // The weight of pairing imp[i] with loc[j]: 0 (not made) for a file or an unpairable entry.
   const weight = (i, j) => (imp[i].omitted === true && pairable(imp[i], loc[j]) ? (loc[j].missing === true ? 1 : 2) : 0);
   const best = new Int32Array((n + 1) * w);
@@ -788,11 +801,11 @@ function alignPairs(imp, loc) {
  * nothing in its place is skipped, as item 9 drops it. The attachment lists are compared as an alignment (see `sameAttachments`), so
  * a marker, a file and a missing entry may be skipped whatever their neighbours are.
  */
-export function sameContent(a, b) {
+export function sameContent(a, b, budget = null) {
   if (!a || !b || typeof a.plain !== 'string' || typeof b.plain !== 'string') return false;
   if (a.plain !== b.plain) return false;
   if (a.icon === undefined || b.icon === undefined || !Array.isArray(a.attachments) || !Array.isArray(b.attachments)) return false;
-  return sameIcon(a.icon, b.icon) && sameAttachments(a.attachments, b.attachments);
+  return sameIcon(a.icon, b.icon) && sameAttachments(a.attachments, b.attachments, budget);
 }
 
 // ---------- The tasks outcome (item 11) ----------
@@ -854,13 +867,13 @@ function writtenItem(prepared, ids, local, tally, kept = null) {
  * describe is aligned by the names and types of its own entries, where no file can be equal). Past `ALIGN_CELL_LIMIT` a marker takes the
  * local entry of its own place if that entry's name and type match.
  */
-function keptMarkers(F, X, known) {
+function keptMarkers(F, X, known, budget = null) {
   const places = localPlaces(X);
   const described = known.items.get(X);
   const descs = described && described.attachments.length === places.length
     ? described.attachments
     : places.map((a) => ({ entry: { name: a.name, type: a.type }, name: a.name, type: a.type }));
-  let pairs = alignPairs(F.attachments, descs);
+  let pairs = alignPairs(F.attachments, descs, budget);
   if (pairs === null) {
     pairs = new Map();
     F.attachments.forEach((d, i) => { if (i < descs.length && d.omitted === true && markerMatches(d, descs[i])) pairs.set(i, i); });
@@ -909,13 +922,14 @@ export function mergeList(local, prepared, known, ids) {
     }
     return byPlain;
   };
+  const budget = { left: ALIGN_BUDGET_CELLS }; // one for this whole decision (FX5-16)
   const localContent = (item) => {
     const files = known.items.get(item);
     return files ? { plain: plainPartOf(item), icon: files.icon, attachments: files.attachments } : null;
   };
   const contentMatches = (content, item) => {
     const c = localContent(item);
-    return c !== null && sameContent(content, c);
+    return c !== null && sameContent(content, c, budget);
   };
   const anyLocalMatches = (content) => (plainIndex().get(content.plain) || []).some((item) => contentMatches(content, item));
   const insertAt = (completed) => {
@@ -958,7 +972,7 @@ export function mergeList(local, prepared, known, ids) {
       const before = printable(X);
       if (before === null) { counts.skippedUnprintable++; continue; }
       const tally = { filesKept: 0, filesDropped: 0 };
-      const item = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known));
+      const item = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known, budget));
       out[out.indexOf(X)] = item;
       replaced.push({ id: X.id, before, after: jsonOf(item) });
       counts.updated++;
@@ -974,7 +988,7 @@ export function mergeList(local, prepared, known, ids) {
     const copyPlain = plainPartOf({ ...Object.fromEntries(P.entries.filter(([k]) => !NOT_PLAIN.has(k))), title });
     if (anyLocalMatches({ plain: copyPlain, icon: F.icon, attachments: F.attachments })) { counts.unchanged++; continue; }
     const tally = { filesKept: 0, filesDropped: 0 };
-    const base = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known));
+    const base = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known, budget));
     const copy = {};
     for (const key of Object.keys(base)) {
       if (key === 'id') defineData(copy, key, ids.taskId());

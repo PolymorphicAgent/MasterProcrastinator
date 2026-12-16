@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { afterEach, describe, mock, test } from 'node:test';
 import {
-  EXPORT_FORMAT, EXPORT_VERSION, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, blobToDataURL, canonicalJSON, combineSettingsPatches, describeLocalFiles,
+  ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, blobToDataURL, canonicalJSON, combineSettingsPatches, describeLocalFiles,
   describeRecord, digestOf, exportFileName, exportHold, exportItems, filesOfPrepared, headOf, importDefaults, importSettings, importThemes,
   importTiles, isFilesDown, isFreshId, mergeList, plainPartOf, prepareImport, preparedContent, readBlobText, recognizeFile, recordDescriptor,
   replaceList, restoreDefaults, restoreSettings, restoreThemes, restoreTiles, sameContent, storedTypeOf, userParticleMax,
@@ -1034,6 +1034,50 @@ describe('mergeList (item 11): every Merge case', () => {
     assert.throws(() => mergeList('x', [], { items: new Map(), records: new Map() }, makeIds()), { name: 'TypeError', message: /mergeList/ });
     assert.throws(() => mergeList([], [], {}, makeIds()), { name: 'TypeError', message: /mergeList/ });
     assert.throws(() => mergeList([], [], { items: new Map(), records: new Map() }, {}), { name: 'TypeError', message: /mergeList/ });
+  });
+});
+
+// (fix loop 2, FX5-16) One budget of table cells for a whole decision (`ALIGN_BUDGET_CELLS`), shared by every attachment comparison a
+// `mergeList` makes. Past it a comparison counts as different content and a marker keeps the local entry of its own place when its name and
+// stored type match. Mutation: the budget not spent (`spendCells` always true).
+describe('one cell budget for a whole Merge decision (FX5-16)', () => {
+  const N = 990; // 991 x 991 cells a table: ALIGN_BUDGET_CELLS holds four of them
+  const dangling = (i) => ({ id: `f_gone${String(i).padStart(5, '0')}`, name: `s${i}.png`, type: 'image/png' });
+  const L = { id: 't_big', title: 'Big', completed: false, updatedAt: 100, attachments: Array.from({ length: N }, (_, i) => dangling(i)) };
+  const markers = (name) => Array.from({ length: N }, (_, i) => ({ name: name(i), type: 'image/png', omitted: true }));
+
+  test('the first four comparisons of a decision align; the rest count as different content (a new item, never a silent merge)', async () => {
+    assert.equal(ALIGN_BUDGET_CELLS, 4_000_000);
+    const items = Array.from({ length: 6 }, () => ({ title: 'Big', completed: false, attachments: markers((i) => `other${i}.png`) }));
+    const t0 = performance.now();
+    const r = await merge([L], items);
+    const ms = performance.now() - t0;
+    assert.equal(r.counts.unchanged, 4, 'a marker that names no local entry stands for nothing: the lists align');
+    assert.equal(r.counts.new, 2, 'past the budget the content is different: inserted, not merged away');
+    assert.equal(r.list.length, 3);
+    assert.ok(ms < 4000, `six comparisons took ${ms} ms`);
+  });
+
+  test('past the budget a marker keeps the local entry of its own place when name and type match, and no other', async () => {
+    const spend = Array.from({ length: 4 }, () => ({ title: 'Big', completed: false, attachments: markers((i) => `other${i}.png`) }));
+    // place 2 names the local entry of place 5: kept by an alignment, not by its own place
+    const names = (i) => (i === 2 ? 's5.png' : i < 10 ? `s${i}.png` : `x${i}.png`);
+    const win = { id: 't_big', title: 'Big2', completed: false, updatedAt: 200, attachments: markers(names) };
+    const r = await merge([L], [...spend, win]);
+    assert.equal(r.counts.unchanged, 4);
+    assert.equal(r.counts.updated, 1);
+    assert.equal(r.counts.filesKept, 9, 'places 0 to 9 but 2');
+    assert.equal(r.counts.filesDropped, N - 9);
+    const stored = r.list.find((x) => x.id === 't_big');
+    assert.deepEqual(stored.attachments.map((a) => a.id), Array.from({ length: 10 }, (_, i) => dangling(i).id).filter((_, i) => i !== 2));
+  });
+
+  test('sameContent with a spent budget is false for lists that align, and true again without one', () => {
+    const a = { plain: 'P', icon: null, attachments: [{ omitted: true, name: 'a.txt', type: 'text/plain' }] };
+    const b = { plain: 'P', icon: null, attachments: [{ missing: true, name: 'a.txt', type: 'text/plain' }] };
+    assert.equal(sameContent(a, b), true);
+    assert.equal(sameContent(a, b, { left: 3 }), false, 'the table needs 4 cells');
+    assert.equal(sameContent(a, b, { left: 4 }), true);
   });
 });
 
