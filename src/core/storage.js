@@ -9,7 +9,7 @@
 // spec gives). `storage` is the object to use: `undefined` means `globalThis.navigator?.storage`, looked up when
 // `createStorageInfo` is called; `null` means none.
 //
-// What it must never do: be the only reach to `navigator.storage` of anything but this file (`core-greps.test.js`); throw or
+// What it must never do: let any other file reach `navigator.storage` (`core-greps.test.js` will say so); throw or
 // reject for a browser's failure (a result); call `persist()` by itself (only a user's request asks for it); keep a result
 // (nothing is cached) or a timer beyond the call that started it (cleared when the call settles; a late answer is ignored);
 // log, or touch the DOM, `localStorage` or IndexedDB. The timer is the global `setTimeout`, looked up at call time.
