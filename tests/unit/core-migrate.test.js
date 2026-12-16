@@ -10,6 +10,8 @@
 // case); the `migrate` hook listing again despite the hold's record; the `migrate` hook writing over a newer S; `dailyDue` counting a future
 // `pre2`; `dailyTick` with `run`'s deadline wait (the 25 s tick); `dailyTick` noting a `run` failure (the `'stale'` stub); fix loop 1: `fl.daily` without its first `hw.schema` read (the newer case) or
 // without `stage: 'schema'` on a throwing read, `dailyStep` without the empty-profile skip, the prerelease step without its empty branch.
+// Fix loop 1 (C4-1): each `isHeld` of migrate.js after an await set to false, one at a time (lines 193, 205, 222, 227, 267, 322, 346, 370, 385, 451, 474 at
+// the time): each fails the dead-token describe at the end of this file.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -983,5 +985,218 @@ describe('fix loop 1 (D4-1, D4-3 and C4-5): the tick reads hw.schema first, an e
     assert.equal(a.fl.lastRun().backups.prerelease, 'rollback');
     assert.equal(empty.read('mp.lastBackupBuild'), 'build-9');
     assert.equal(empty.read('mp.lastBackupVersion'), '2.0.0');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Fix loop 1, C4-1: a dead token after each await of migrate.js
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+};
+const quotaError = () => new DOMException('full', 'QuotaExceededError');
+
+/**
+ * The file store with its calls scripted: `script(name, n, args)` (n counts the calls of that method, from 1) answers `undefined` (the call passes
+ * through), `{ reject }` (it rejects at once) or `{ stall: true, reject? }` (the call is held until `release()`, then it rejects with `reject` or passes
+ * through). `reached` resolves when the stalled call starts, `calls` lists every call and `after` the calls started after the release.
+ */
+function scripted(files, script) {
+  const calls = [];
+  const after = [];
+  const counts = {};
+  let released = false;
+  const reached = deferred();
+  const gate = deferred();
+  const out = { ...files };
+  for (const name of ['get', 'putFile', 'putBackup', 'delete', 'listBackupIds']) {
+    out[name] = async (...args) => {
+      counts[name] = (counts[name] ?? 0) + 1;
+      calls.push(name);
+      if (released) after.push(name);
+      const act = script(name, counts[name], args) ?? {};
+      if (act.stall) {
+        reached.resolve();
+        await gate.promise;
+      }
+      if (act.reject) throw act.reject;
+      return files[name](...args);
+    };
+  }
+  return { files: out, reached: reached.promise, release: () => { released = true; gate.resolve(); }, calls, after };
+}
+
+/**
+ * Runs `hook(held, env)` in a lock whose callback ends as soon as the scripted call is stalled (the token dies with that await pending), then
+ * releases the call and lets the hook go on. Resolves `{ res, calls, after, writesAfter }`: the hook's result, the file-store calls the hook made
+ * after the token died, and the keys this tab wrote after it (the lock counter apart).
+ */
+async function deadHook(w, a, script, hook) {
+  const sc = scripted(a.store.fileStore(), script);
+  let hookP;
+  await finish(withTasksLock((held) => {
+    hookP = hook(held, { local: a.local, files: sc.files });
+    return sc.reached;
+  }, { mode: 'real', local: a.local }));
+  const before = writes(w).length;
+  sc.release();
+  const res = await finish(hookP);
+  const writesAfter = writes(w).slice(before).filter((e) => e.key !== LOCK_GEN_KEY).map((e) => `${e.op} ${e.key}`);
+  return { res, calls: sc.calls, after: sc.after, writesAfter };
+}
+
+const stall = (name, nth = 1, reject) => (n, i) => (n === name && i === nth ? { stall: true, reject } : undefined);
+/** A script that is the first answering one of its parts. */
+const together = (...parts) => (name, n, args) => {
+  for (const p of parts) {
+    const act = p(name, n, args);
+    if (act !== undefined) return act;
+  }
+  return undefined;
+};
+const rejectOn = (name, nth, error) => (n, i) => (n === name && i === nth ? { reject: error } : undefined);
+const DAILIES = () => [rawBackup('daily', NOW - 10 * DAY), rawBackup('daily', NOW - 9 * DAY), rawBackup('daily', NOW - 8 * DAY)];
+const DEAD = { ok: false };
+
+/** A loaded store (no hooks) over `initial`, and its own `createFirstLoad` (build-1 of 1.3.0). */
+async function loaded(initial, backups) {
+  const w = storeWorld({ initial, backups });
+  const a = boot(w);
+  await finish(a.store.load(), 400);
+  await a.store.idle();
+  return { w, a };
+}
+
+describe('C4-1: the token dies during each await of the hooks: {ok:false} (failed lock for daily), no B, V, S or mp.lastRollOff, no further call', () => {
+  // Every case runs the hook in a lock that is left while one file-store call is pending, then lets the call end. A check that is missing makes the
+  // hook go on: a key written, a listing or a delete after the death. Four checks have no case, because no ordering reaches them (a token ends only
+  // when the lock's callback returns, so it can't die between two lines with no await between them): the roll-off's `isHeld` before
+  // `recomputeProtected` (the loop's two checks end the roll-off first, and no await follows them); `writeSchema`'s own check (its callers
+  // are `migrate`'s first synchronous step, the record gate in that step, and the line right after the check that follows the listing: the token is
+  // live at each); and the record gate's `isHeld` in `migrate` (no await since `assertEnv`). They are belt and braces.
+
+  test('backups, the id listing (step 2): an empty profile writes neither B nor V, a profile with data takes no pre2 and lists no more', async () => {
+    const empty = await loaded({});
+    for (const k of ['hw.tasksSeal', 'hw.tasks', LOCK_GEN_KEY]) empty.w.origin.write(k, null);
+    const e = await deadHook(empty.w, empty.a, stall('listBackupIds'), (held, env) => empty.a.fl.backups(held, env));
+    assert.deepEqual({ ...e.res }, DEAD);
+    assert.deepEqual(e.after, []);
+    assert.deepEqual(e.writesAfter, [], 'neither B nor V');
+    assert.equal(empty.w.read('mp.lastBackupBuild'), null);
+
+    const legacy = await loaded(LEGACY());
+    const l = await deadHook(legacy.w, legacy.a, stall('listBackupIds'), (held, env) => legacy.a.fl.backups(held, env));
+    assert.deepEqual({ ...l.res }, DEAD);
+    assert.deepEqual(l.after, [], 'no second listing, no put');
+    assert.deepEqual(l.writesAfter, []);
+    assert.equal(kindKeys(legacy.w, 'pre2').length, 0);
+  });
+
+  test('backups, the pre2 put (step 3): the put lands, but B and V are not written and the hook says {ok:false} without a notice', async () => {
+    const { w, a } = await loaded(LEGACY());
+    const r = await deadHook(w, a, stall('putBackup'), (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, []);
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(w.read('mp.lastBackupBuild'), null);
+    assert.equal(w.read('mp.lastBackupVersion'), null);
+    assert.equal(kindKeys(w, 'pre2').length, 1, 'the put that was in flight completed');
+  });
+
+  test('backups, the prerelease put (step 4): B and V stay as they were, and no daily is tried', async () => {
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2()]);
+    const r = await deadHook(w, a, stall('putBackup'), (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, []);
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(w.read('mp.lastBackupBuild'), 'build-0');
+    assert.equal(kindKeys(w, 'prerelease').length, 1);
+  });
+
+  test('backups, the daily put (step 5): {ok:false}, not {ok:true} with a failed daily', async () => {
+    const { w, a } = await loaded(MIGRATED(), [PRE2()]);
+    const r = await deadHook(w, a, stall('putBackup'), (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, []);
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(kindKeys(w, 'daily').length, 1, 'the put that was in flight completed');
+  });
+
+  test('daily, the id listing (the hook\'s first await) and the daily put (dailyStep): failed lock, nothing listed or written after the death', async () => {
+    const listing = await loaded(MIGRATED(), [PRE2()]);
+    const l = await deadHook(listing.w, listing.a, stall('listBackupIds'), (held, env) => listing.a.fl.daily(held, env));
+    assert.deepEqual({ ...l.res }, { status: 'failed', cause: 'lock' });
+    assert.deepEqual(l.after, [], 'no second listing for the daily');
+    assert.deepEqual(l.writesAfter, []);
+    assert.equal(kindKeys(listing.w, 'daily').length, 0);
+
+    const put = await loaded(MIGRATED(), [PRE2()]);
+    const p = await deadHook(put.w, put.a, stall('putBackup'), (held, env) => put.a.fl.daily(held, env));
+    assert.deepEqual({ ...p.res }, { status: 'failed', cause: 'lock' }, 'a daily that landed after the death is not reported as written');
+    assert.deepEqual(p.after, []);
+    assert.deepEqual(p.writesAfter, []);
+    assert.equal(kindKeys(put.w, 'daily').length, 1, 'the put that was in flight completed');
+  });
+
+  test('migrate, its own listing (step 3): no notice (a dead token is not "no pre2"), and with a pre2 listed no hw.schema write', async () => {
+    const none = await loaded(LEGACY());
+    const n = await deadHook(none.w, none.a, stall('listBackupIds'), (held, env) => none.a.fl.migrate(held, env));
+    assert.deepEqual({ ...n.res }, DEAD, 'no notice: the listing proved nothing');
+    assert.equal(none.a.fl.lastRun().migrate, 'refused');
+    assert.deepEqual(n.writesAfter, []);
+    assert.equal(none.w.read('hw.schema'), null);
+
+    const some = await loaded(LEGACY(), [PRE2()]);
+    const s = await deadHook(some.w, some.a, stall('listBackupIds'), (held, env) => some.a.fl.migrate(held, env));
+    assert.deepEqual({ ...s.res }, DEAD);
+    assert.equal(some.a.fl.lastRun().migrate, 'refused');
+    assert.deepEqual(s.writesAfter, []);
+    assert.equal(some.w.read('hw.schema'), null, 'S is never written with a dead token');
+  });
+
+  test('roll-off, entry (item 14 step 1): the first put dies full after the token did: nothing is read, listed or written', async () => {
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2(), ...DAILIES()]);
+    const r = await deadHook(w, a, stall('putBackup', 1, quotaError()), (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, [], 'no listing for the roll-off');
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(w.read('mp.lastRollOff'), null);
+    assert.equal(kindKeys(w, 'daily').length, 3, 'nothing was removed');
+  });
+
+  test('roll-off, its listing (step 2): the record mp.lastRollOff is not written and nothing is removed', async () => {
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2(), ...DAILIES()]);
+    // listings: the hook's own (1), createBackup's before the failing put (2), the roll-off's (3)
+    const script = together(rejectOn('putBackup', 1, quotaError()), stall('listBackupIds', 3));
+    const r = await deadHook(w, a, script, (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after.filter((n) => n !== 'get'), [], 'the listing\'s own record reads end, then nothing');
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(w.read('mp.lastRollOff'), null);
+    assert.equal(kindKeys(w, 'daily').length, 3);
+  });
+
+  test('roll-off, the removal (step 5): the delete that was in flight lands, and no retry is made', async () => {
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2(), ...DAILIES()]);
+    const script = together(rejectOn('putBackup', 1, quotaError()), stall('delete'));
+    const r = await deadHook(w, a, script, (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, [], 'no retry of the backup, no second removal');
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(kindKeys(w, 'daily').length, 2, 'the one delete in flight');
+    assert.equal(kindKeys(w, 'prerelease').length, 0);
+  });
+
+  test('roll-off, the retry (step 5): a retry that dies full after the token did does not go on to the next candidate', async () => {
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2(), ...DAILIES()]);
+    const script = together(rejectOn('putBackup', 1, quotaError()), stall('putBackup', 2, quotaError()));
+    const r = await deadHook(w, a, script, (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res }, DEAD);
+    assert.deepEqual(r.after, [], 'no second removal');
+    assert.deepEqual(r.writesAfter, []);
+    assert.equal(kindKeys(w, 'daily').length, 2, 'only the first candidate was removed');
   });
 });
