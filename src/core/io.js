@@ -32,14 +32,21 @@
 // preview computed (`items`: a `Map` from a local item object to `{ icon, attachments }`; `records`: a `Map` from a file id to its
 // record descriptor, or `null` for a missing record).
 
+import { isHeld } from './adapters.js';
+import { createBackup } from './backups.js';
 import { fileKind, isSafeImageKind } from './blobs.js';
 import { putDeadlineMs } from './db.js';
-import { isFileId, newTaskId as defaultNewTaskId, randomBase36 } from './ids.js';
-import { dataURLToBlob } from './inline.js';
+import { isBackupId, isFileId, newFileId as defaultNewFileId, newTaskId as defaultNewTaskId, parseBackupId, randomBase36 } from './ids.js';
+import { cleanUp, dataURLToBlob, putPlan } from './inline.js';
+import { backupCause } from './migrate.js';
+import { protectFiles, scanFileIds, taskFileIds } from './refs.js';
 import {
-  ITEM_FIELDS, SETTINGS_FIELDS, clampSetting, holdsInlineData, isInlineAttachment, isObj, parseJSON, patchSettings, patchTiles, seedSettings,
-  settingsView, tilesView,
+  ITEM_FIELDS, KEYS, SETTINGS_FIELDS, clampSetting, holdsInlineData, isInlineAttachment, isObj, parseJSON, patchItem, patchSettings, patchTiles,
+  readVerdict, seedSettings, settingsView, tilesView,
 } from './schema.js';
+import { isVersion } from './semver.js';
+import { createStorageInfo } from './storage.js';
+import { rawExportOf } from './store.js';
 import { PRESET_THEME_IDS, cleanImportedTheme } from './themeschema.js';
 import { localDate } from './time.js';
 
@@ -1300,4 +1307,1166 @@ export async function exportItems(items, readFile, { includeAttachments = true, 
 function omitIcon(tcopy) {
   for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) delete tcopy[k];
   defineData(tcopy, 'iconOmitted', true);
+}
+
+// =====================================================================================================================================
+// The actions (items 14 to 21 of the brief): `createIO` and what it holds. Everything below reaches the store through `store.run`'s
+// `tx`, the file store the store gives it, `createBackup`, `protectFiles` and `putPlan`/`cleanUp`; it never takes the lock itself.
+// =====================================================================================================================================
+
+/** `full` for a quota error, `timeout` for a deadline, `unavailable` for anything else (what a rejected file-store call is called). */
+function causeOfError(err) {
+  const name = err !== null && typeof err === 'object' ? err.name : undefined;
+  if (name === 'QuotaExceededError') return 'full';
+  if (name === 'TimeoutError') return 'timeout';
+  return 'unavailable';
+}
+
+/** `{ status: 'refused', reason: 'not-loaded' | 'closed' }` for a store that can't be asked yet or any more, else `null`. */
+function phaseRefusal(store) {
+  const phase = store.state().phase;
+  if (phase === 'closed') return { status: 'refused', reason: 'closed' };
+  if (phase === 'new' || phase === 'loading') return { status: 'refused', reason: 'not-loaded' };
+  return null;
+}
+
+function printable(value) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
+const countObjects = (list) => list.filter(isObj).length;
+
+/**
+ * The list the store shows, for a preview: `{ readable, list }`. It is unreadable when the store is read-only `'unreadable'` (a store
+ * loaded over an unreadable list shows `raw === null`, one that became unreadable while open shows its last list: both are unreadable
+ * here), and then `list` is `null`; otherwise the parse of `store.tasks().raw` (`null` or `''` is `[]`).
+ */
+function shownList(store) {
+  if (store.state().readOnly === 'unreadable') return { readable: false, list: null };
+  const verdict = readVerdict(KEYS.tasks, store.tasks().raw);
+  if (verdict.state === 'unreadable') return { readable: false, list: null };
+  return { readable: true, list: verdict.value };
+}
+
+/** `{ state: 'ok' | 'absent' | 'empty' | 'malformed', value, raw }` of a group key's raw string (`value` is `null` for a malformed key). */
+function sideOf(key, raw) {
+  const verdict = readVerdict(key, raw === undefined ? null : raw);
+  if (verdict.state === 'unreadable') return { state: 'malformed', value: null, raw };
+  return { state: verdict.state, value: verdict.value, raw };
+}
+const storeSide = (store, key) => sideOf(key, store.group(key).raw);
+
+const CLASSIC_KEYS = Object.freeze({ sort: 'hw.sort', particles: 'hw.particles', particlesCount: 'hw.particlesCount', particlesMax: 'hw.particlesMax' });
+
+/** The raw strings (or `null`) of classic's four keys that seed the settings (item 12's user's max); a read that throws counts as `null`. */
+function classicRawsOf(get) {
+  const out = {};
+  for (const name of Object.keys(CLASSIC_KEYS)) {
+    let v = null;
+    try {
+      v = get(CLASSIC_KEYS[name]);
+    } catch {
+      v = null;
+    }
+    out[name] = typeof v === 'string' ? v : null;
+  }
+  return out;
+}
+
+// ---------- Building an export file (items 15 and 16) ----------
+
+/** A copy of the stored settings without the two defaults (they travel in the file's `defaults`). */
+function settingsWithoutDefaults(value) {
+  const out = {};
+  for (const key of Object.keys(value)) if (key !== 'defaultColor' && key !== 'defaultIconId') defineData(out, key, value[key]);
+  return out;
+}
+
+/** Whether a list, the tiles or the default icon reference a stored file (what an export with files would have to read). */
+function referencesFiles(list, tilesSide, settingsSide) {
+  for (const t of list) {
+    if (!isObj(t)) continue;
+    if (isNonEmptyString(t.iconId)) return true;
+    if (Array.isArray(t.attachments) && t.attachments.some((a) => isObj(a) && a.id)) return true;
+  }
+  if (tilesSide.state !== 'malformed' && tilesView(tilesSide.value).icons.length > 0) return true;
+  if (settingsSide.state !== 'malformed' && settingsView(settingsSide.value).defaultIconId !== null) return true;
+  return false;
+}
+
+/** One stored file as data: the record's data URL held in `hold`, or `null` (a missing record); an unreadable one is named in `unreadable`. */
+async function exportOneFile(id, readFile, hold, unreadable) {
+  const rec = await exportRecord(id, readFile);
+  if (rec === null) return null;
+  const url = await exportDataURL(rec.blob);
+  if (url === null) {
+    unreadable.push(importString(rec.name, 'icon'));
+    return null;
+  }
+  return hold.hold(url);
+}
+
+/**
+ * The text of an export v2 (item 15) as a `Blob`: `{ format, version, app, exportedAt, tasks, tiles, defaults, themes, settings }`, in that
+ * key order, 2-space JSON made from parts. `list` is the parsed list, `themes`, `tiles` and `settings` the three group sides (`{ state,
+ * value }`); a malformed group's member is left out and its key named in `skipped`. `useFiles` reads the stored files (with
+ * `includeAttachments` true); otherwise the markers are written. A read that is down throws `ExportFilesDown` (`isFilesDown`).
+ */
+async function buildExportFile({ app, now, list, themes, tiles, settings, files, includeAttachments, useFiles }) {
+  const hold = exportHold();
+  const readFile = (id) => files.get(id);
+  const filesOn = includeAttachments && useFiles;
+  const { tasks, unreadable } = await exportItems(list, readFile, { includeAttachments, withoutFiles: !useFiles, hold });
+  const root = {};
+  defineData(root, 'format', EXPORT_FORMAT);
+  defineData(root, 'version', EXPORT_VERSION);
+  defineData(root, 'app', app);
+  defineData(root, 'exportedAt', new Date(now).toISOString());
+  defineData(root, 'tasks', tasks);
+  const skipped = [];
+  if (tiles.state !== 'malformed') {
+    const view = tilesView(tiles.value);
+    const icons = [];
+    if (filesOn) {
+      for (const id of view.icons) {
+        const held = await exportOneFile(id, readFile, hold, unreadable);
+        if (held !== null) icons.push(held);
+      }
+    }
+    defineData(root, 'tiles', { colors: [...view.colors], icons });
+  }
+  if (settings.state !== 'malformed') {
+    const view = settingsView(settings.value);
+    let icon = null;
+    if (filesOn && view.defaultIconId !== null) icon = await exportOneFile(view.defaultIconId, readFile, hold, unreadable);
+    defineData(root, 'defaults', { color: view.defaultColor, icon });
+  }
+  if (themes.state !== 'malformed') defineData(root, 'themes', themes.value.filter(isObj));
+  if (settings.state !== 'malformed') defineData(root, 'settings', settingsWithoutDefaults(settings.value));
+  if (themes.state === 'malformed') skipped.push(KEYS.themes);
+  if (settings.state === 'malformed') skipped.push(KEYS.settings);
+  if (tiles.state === 'malformed') skipped.push(KEYS.tiles);
+  const blob = new Blob(hold.parts(root), { type: 'application/json' });
+  return { blob, unreadable, skipped };
+}
+
+/** Item 15 (`exportData`) past the argument checks. */
+async function exportDataIn(ctx, { includeAttachments, withoutFiles, now }) {
+  const { store } = ctx;
+  const refusal = phaseRefusal(store);
+  if (refusal !== null) return refusal;
+  const raw = store.tasks().raw;
+  if (store.state().readOnly === 'unreadable' && raw === null) return { status: 'refused', reason: 'unreadable' };
+  const verdict = readVerdict(KEYS.tasks, raw);
+  if (verdict.state === 'unreadable') return { status: 'refused', reason: 'unreadable' };
+  const list = verdict.value;
+  const themes = storeSide(store, KEYS.themes);
+  const tiles = storeSide(store, KEYS.tiles);
+  const settings = storeSide(store, KEYS.settings);
+  const include = includeAttachments === undefined ? settingsView(settings.state === 'malformed' ? {} : settings.value).includeAttachments : includeAttachments;
+  const files = store.fileStore();
+  const needsFiles = include && referencesFiles(list, tiles, settings);
+  const inputs = { app: ctx.app, now, list, themes, tiles, settings, files, includeAttachments: include };
+  if (needsFiles && files === null && !withoutFiles) return { status: 'refused', reason: 'files' };
+  let useFiles = include && files !== null;
+  let built = null;
+  for (;;) {
+    try {
+      built = await buildExportFile({ ...inputs, useFiles });
+      break;
+    } catch (err) {
+      if (isFilesDown(err) && useFiles) {
+        if (!withoutFiles) return { status: 'refused', reason: 'files' };
+        useFiles = false;
+        continue;
+      }
+      return { status: 'failed', cause: 'unavailable' };
+    }
+  }
+  return {
+    status: 'ok', name: exportFileName(now), blob: built.blob, unreadable: built.unreadable, withoutFiles: include && !useFiles && needsFiles, skipped: built.skipped,
+  };
+}
+
+// ---------- Reading a backup's blob (items 16, 19: the only readers of one) ----------
+
+/** `{ rec, keys }` (the backup's string-valued keys) or `{ out }`, the result to return (`files`, `missing`, `unreadable-backup`, a failure). */
+async function readBackup(ctx, id) {
+  const files = ctx.store.fileStore();
+  if (files === null) return { out: { status: 'refused', reason: 'files' } };
+  let rec;
+  try {
+    rec = await files.get(id);
+  } catch (err) {
+    return { out: { status: 'failed', cause: causeOfError(err) } };
+  }
+  if (rec === null || typeof rec !== 'object' || !isBlob(rec.blob)) return { out: { status: 'refused', reason: 'missing' } };
+  let text;
+  try {
+    text = await readBlobText(rec.blob);
+  } catch (err) {
+    return { out: { status: 'failed', cause: causeOfError(err) } };
+  }
+  let doc;
+  try {
+    doc = parseJSON(text);
+  } catch {
+    return { out: { status: 'refused', reason: 'unreadable-backup' } };
+  }
+  if (!isObj(doc) || doc.format !== 'mp-backup' || doc.version !== 1 || !isObj(doc.keys)) return { out: { status: 'refused', reason: 'unreadable-backup' } };
+  const keys = {};
+  for (const key of Object.keys(doc.keys)) if (typeof doc.keys[key] === 'string') defineData(keys, key, doc.keys[key]);
+  return { rec, keys };
+}
+
+const BACKUP_NAME_RE = /^todo-backup-[a-z0-9]+-\d{4}-\d{2}-\d{2}\.json$/;
+
+/** Item 16 (`exportBackup`) past the argument check. */
+async function exportBackupIn(ctx, id) {
+  const refusal = phaseRefusal(ctx.store);
+  if (refusal !== null) return refusal;
+  const read = await readBackup(ctx, id);
+  if (read.out !== undefined) return read.out;
+  const { rec, keys } = read;
+  const now = Date.now();
+  const verdict = readVerdict(KEYS.tasks, keys[KEYS.tasks] ?? null);
+  if (verdict.state === 'unreadable') {
+    // A way out (§4.4): the backup's unreadable `hw.tasks` leaves the browser as §4.12's frozen raw export.
+    const raw = rawExportOf((key) => (typeof keys[key] === 'string' ? keys[key] : null), now);
+    if (raw === null) return { status: 'failed', cause: 'unavailable' };
+    return { status: 'ok', raw: true, name: raw.name, blob: new Blob([raw.text], { type: 'application/json' }) };
+  }
+  const parsed = parseBackupId(id);
+  const name = typeof rec.name === 'string' && BACKUP_NAME_RE.test(rec.name) ? rec.name : `todo-backup-${parsed.kind}-${localDate(parsed.createdAt)}.json`;
+  const files = ctx.store.fileStore();
+  try {
+    const built = await buildExportFile({
+      app: ctx.app,
+      now,
+      list: verdict.value,
+      themes: sideOf(KEYS.themes, keys[KEYS.themes] ?? null),
+      tiles: sideOf(KEYS.tiles, keys[KEYS.tiles] ?? null),
+      settings: sideOf(KEYS.settings, keys[KEYS.settings] ?? null),
+      files,
+      includeAttachments: true,
+      useFiles: true,
+    });
+    return { status: 'ok', raw: false, name, blob: built.blob, unreadable: built.unreadable, withoutFiles: false, skipped: built.skipped };
+  } catch {
+    return { status: 'failed', cause: 'unavailable' };
+  }
+}
+
+/** Item 16's `backupSummary` past the argument check: the item count of a backup, no file record read, nothing written. */
+async function backupSummaryIn(ctx, id) {
+  const read = await readBackup(ctx, id);
+  if (read.out !== undefined) return read.out;
+  const verdict = readVerdict(KEYS.tasks, read.keys[KEYS.tasks] ?? null);
+  if (verdict.state === 'unreadable') return { status: 'ok', count: null, tasks: 'unreadable' };
+  return { status: 'ok', count: countObjects(verdict.value), tasks: 'ok' };
+}
+
+// ---------- Ids of one decision ----------
+
+/** The preview's ids: one distinct placeholder of a real id's length per file object, a counter for task and theme ids. */
+function placeholderIds() {
+  const map = new Map();
+  let f = 0;
+  let t = 0;
+  let th = 0;
+  return {
+    fileId(file) {
+      if (!map.has(file)) map.set(file, `f_${String(++f).padStart(12, '0')}`);
+      return map.get(file);
+    },
+    taskId: () => `t_${String(++t).padStart(12, '0')}`,
+    newThemeId: () => `custom_0_${String(++th).padStart(6, '0')}`,
+    map,
+  };
+}
+
+/** The apply's ids: one fresh file id per file object (chosen on first asking, before any put), and the maker's task and theme ids. */
+function chosenIds(ctx) {
+  const map = new Map();
+  const used = new Set();
+  return {
+    fileId(file) {
+      if (!map.has(file)) {
+        let id;
+        do id = ctx.ids.newFileId(); while (used.has(id));
+        used.add(id);
+        map.set(file, id);
+      }
+      return map.get(file);
+    },
+    taskId: () => ctx.ids.newTaskId(),
+    newThemeId: () => ctx.ids.newThemeId(),
+    map,
+  };
+}
+
+// ---------- The decisions (shared by the preview and the apply) ----------
+
+/** The plain part of the conflict copy of a prepared item (as `mergeList` makes it): the file's keys with the suffixed title. */
+function copyPlainOf(P) {
+  const fileTitle = P.entries.find(([k]) => k === 'title');
+  const title = (fileTitle !== undefined && typeof fileTitle[1] === 'string' ? fileTitle[1] : '') + IMPORTED_SUFFIX;
+  return plainPartOf({ ...Object.fromEntries(P.entries.filter(([k]) => !NOT_PLAIN.has(k))), title });
+}
+
+/** The bare file ids of an export file's items that item 9 would keep if their records exist: `iconId`s and attachment ids, no data URL beside. */
+function bareIdsOf(data) {
+  const ids = [];
+  const seen = new Set();
+  const add = (id) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  };
+  for (const entry of data.tasks) {
+    if (!isObj(entry)) continue;
+    if (!isNonEmptyString(entry.iconDataURL) && isFileId(entry.iconId)) add(entry.iconId);
+    if (Array.isArray(entry.attachments)) {
+      for (const a of entry.attachments) if (isObj(a) && !isNonEmptyString(a.dataURL) && isFileId(a.id)) add(a.id);
+    }
+  }
+  return ids;
+}
+
+/** The file ids a plan keeps as bare references (item 9: the prepared items' `ref` entries). */
+function keptIdsOf(items) {
+  const ids = [];
+  const seen = new Set();
+  const add = (id) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  };
+  for (const P of items) {
+    if (P.icon !== null && P.icon.type === 'ref') add(P.icon.id);
+    for (const a of P.attachments) if (a.type === 'ref') add(a.ref.id);
+  }
+  return ids;
+}
+
+/**
+ * The descriptors (item 10) the comparisons may need, read now: local items whose plain part equals a prepared item's or its conflict
+ * copy's, the plan's kept references, the local tile icons and the default icon. `{ items: Map(item JSON -> { icon, attachments }), records:
+ * Map(file id -> record descriptor | null) }`. A rejected read rejects; bytes that can't be read are marker descriptors.
+ */
+async function describeLocal(files, prep, list, tilesSide, settingsSide, keptIds) {
+  const cache = new Map();
+  const readRecord = (id) => files.get(id);
+  const wanted = new Set();
+  for (const P of prep.items) {
+    wanted.add(P.plain);
+    wanted.add(copyPlainOf(P));
+  }
+  const items = new Map();
+  for (const X of list ?? []) {
+    if (!isObj(X) || !wanted.has(plainPartOf(X))) continue;
+    const json = printable(X);
+    if (json === null || items.has(json)) continue;
+    items.set(json, await describeLocalFiles(X, readRecord, cache));
+  }
+  const wantedIds = new Set(keptIds);
+  if (tilesSide.state !== 'malformed') for (const id of tilesView(tilesSide.value).icons) wantedIds.add(id);
+  if (settingsSide.state !== 'malformed') {
+    const icon = settingsView(settingsSide.value).defaultIconId;
+    if (icon !== null) wantedIds.add(icon);
+  }
+  for (const id of wantedIds) await recordDescriptor(id, readRecord, cache);
+  const records = new Map();
+  for (const [id, pending] of cache) records.set(id, await pending);
+  return { items, records };
+}
+
+/** The descriptors of a freshly read list's items, found by each item's JSON in what the plan described; an item the plan lacks is different. */
+function knownFor(known, list) {
+  const items = new Map();
+  for (const X of list ?? []) {
+    if (!isObj(X)) continue;
+    const json = printable(X);
+    if (json !== null && known.items.has(json)) items.set(X, known.items.get(json));
+  }
+  return { items, records: known.records };
+}
+
+/** The tasks outcome of a mode on a list (`null` when it is unreadable): `{ mode, list, counts, needs, ... }`. */
+function decideTasks(prep, known, mode, list, ids) {
+  if (mode === 'merge') {
+    const out = mergeList(list, prep.items, knownFor(known, list), ids);
+    return { mode, list: out.list, counts: out.counts, needs: out.needs, inserted: out.inserted, replaced: out.replaced, changed: out.inserted.length > 0 || out.replaced.length > 0 };
+  }
+  const out = replaceList(list, prep.items, ids);
+  const keptIds = new Set((list ?? []).filter((x) => isObj(x) && holdsInlineData(x) && typeof x.id === 'string').map((x) => x.id));
+  const needs = prep.items.filter((P) => !keptIds.has(P.id));
+  return { mode, list: out.list, counts: out.counts, needs, keptInline: out.keptInline, skippedInline: out.skippedInline, changed: true };
+}
+
+/** The outcomes of the three groups (themes; tiles and the defaults; settings) of the ticked boxes, each on the side it is given. */
+function decideGroups(prep, known, boxes, side, ids, taskFiles, userMax) {
+  const out = { themes: null, tiles: null, defaults: null, settings: null, settingsPatch: null, settingsValue: null, files: [] };
+  if (boxes.themes && prep.themes !== null && side.themes.state !== 'malformed') {
+    out.themes = importThemes(side.themes.value, prep.themes.list, { newThemeId: ids.newThemeId });
+  }
+  if (boxes.tiles && prep.tiles !== null && side.tiles.state !== 'malformed') {
+    out.tiles = importTiles(side.tiles.value, prep.tiles, known, ids, taskFiles);
+  }
+  const settingsOk = side.settings.state !== 'malformed';
+  if (boxes.tiles && prep.defaults !== null && settingsOk) {
+    const reusable = out.tiles === null ? taskFiles : [...taskFiles, ...out.tiles.files];
+    out.defaults = importDefaults(side.settings.value, prep.defaults, known, ids, reusable);
+  }
+  if (boxes.settings && prep.settings !== null && settingsOk) out.settings = importSettings(side.settings.value, prep.settings, userMax);
+  const patch = combineSettingsPatches(out.defaults === null ? null : out.defaults.patch, out.settings === null ? null : out.settings.patch);
+  out.settingsPatch = patch;
+  out.settingsValue = patch === null ? null : settingsAfter(side.settings.value, patch);
+  const seen = new Set();
+  for (const f of [...(out.tiles === null ? [] : out.tiles.files), ...(out.defaults === null ? [] : out.defaults.files)]) {
+    if (!seen.has(f)) {
+      seen.add(f);
+      out.files.push(f);
+    }
+  }
+  return out;
+}
+
+const uniqueFiles = (...lists) => {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const f of list) {
+      if (!seen.has(f)) {
+        seen.add(f);
+        out.push(f);
+      }
+    }
+  }
+  return out;
+};
+const bytesOf = (files) => files.reduce((n, f) => n + f.blob.size, 0);
+
+/** The size guard of item 17 step 7 for one mode: `{ tasksOk, filesOk }` (an unprintable list is not ok; an unavailable estimate skips the file check). */
+function sizeGuard(list, files, estimate) {
+  const text = list === null ? '' : printable(list);
+  const tasksOk = text !== null && text.length <= TASKS_SIZE_LIMIT;
+  const filesOk = estimate.status !== 'ok' || bytesOf(files) <= estimate.quota - estimate.usage;
+  return { tasksOk, filesOk };
+}
+
+function freezeDeep(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const key of Object.keys(value)) freezeDeep(value[key]);
+  return Object.freeze(value);
+}
+
+// ---------- previewImport (item 17) ----------
+
+/** The group part of a preview (item 17): the outcomes of every group as if its box were ticked. */
+function groupsPreview(prep, side, out) {
+  const themes = {
+    inFile: prep.themes !== null,
+    state: side.themes.state,
+    added: out.themes === null ? 0 : out.themes.counts.added,
+    copies: out.themes === null ? 0 : out.themes.counts.copies,
+    unchanged: out.themes === null ? 0 : out.themes.counts.unchanged,
+    invalid: prep.themes === null ? 0 : prep.themes.invalid,
+  };
+  const tiles = {
+    inFile: prep.tiles !== null || prep.defaults !== null,
+    state: side.tiles.state,
+    colorsAdded: out.tiles === null ? 0 : out.tiles.counts.colorsAdded,
+    iconsAdded: out.tiles === null ? 0 : out.tiles.counts.iconsAdded,
+    invalid: prep.tiles === null ? 0 : prep.tiles.invalid,
+    kept: out.tiles === null ? [] : out.tiles.kept,
+    defaults: out.defaults === null ? [] : out.defaults.changes,
+  };
+  const settings = {
+    inFile: prep.settings !== null,
+    state: side.settings.state,
+    changes: out.settings === null ? [] : out.settings.changes,
+    ignored: out.settings === null ? [] : out.settings.ignored,
+    invalid: out.settings === null ? [] : out.settings.invalid,
+  };
+  return { themes, tiles, settings };
+}
+
+async function previewImportIn(ctx, text) {
+  const { store } = ctx;
+  if (typeof text !== 'string') throw fail('previewImport', 'text must be a string');
+  const refusal = phaseRefusal(store);
+  if (refusal !== null) return refusal;
+  const st = store.state();
+  const files = store.fileStore();
+  if (st.files !== 'available' || files === null) return { status: 'refused', reason: 'files', cause: st.filesCause };
+  const recognized = recognizeFile(text);
+  if (!recognized.ok) return { status: 'refused', reason: recognized.reason };
+  const { data, shape } = recognized;
+  const recordExists = new Set();
+  for (const id of bareIdsOf(data)) {
+    try {
+      const rec = await files.get(id);
+      if (rec !== null && typeof rec === 'object' && isBlob(rec.blob)) recordExists.add(id);
+    } catch (err) {
+      return { status: 'failed', cause: causeOfError(err) };
+    }
+  }
+  let prep;
+  try {
+    prep = await prepareImport(data, { recordExists, newTaskId: ctx.ids.newTaskId });
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
+    return { status: 'failed', cause: 'unavailable' };
+  }
+  if (!prep.ok) return { status: 'refused', reason: prep.reason, at: prep.at };
+  const keptIds = keptIdsOf(prep.items);
+  const local = shownList(store);
+  const side = { themes: storeSide(store, KEYS.themes), tiles: storeSide(store, KEYS.tiles), settings: storeSide(store, KEYS.settings) };
+  const classicRaws = classicRawsOf((k) => ctx.local.get(k));
+  let known;
+  try {
+    known = await describeLocal(store.fileStore(), prep, local.list, side.tiles, side.settings, keptIds);
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
+    return { status: 'failed', cause: causeOfError(err) };
+  }
+  const estimate = await ctx.storage().estimate();
+  const ids = placeholderIds();
+  const all = { themes: true, tiles: true, settings: true };
+  const userMax = userParticleMax(side.settings.state === 'malformed' ? {} : side.settings.value, classicRaws);
+  const merge = local.readable ? decideTasks(prep, known, 'merge', local.list, ids) : null;
+  const replace = decideTasks(prep, known, 'replace', local.list, ids);
+  const groupsOf = (tasks) => decideGroups(prep, known, all, side, ids, tasks === null ? [] : filesOfPrepared(tasks.needs), userMax);
+  const mergeGroups = merge === null ? null : groupsOf(merge);
+  const replaceGroups = groupsOf(replace);
+  const modePreview = (tasks, groups) => {
+    const taskFiles = filesOfPrepared(tasks.needs);
+    const all2 = uniqueFiles(taskFiles, groups.files);
+    const guard = sizeGuard(tasks.list, all2, estimate);
+    return { files: { count: all2.length, bytes: bytesOf(all2) }, sizeOk: guard.tasksOk && guard.filesOk };
+  };
+  const mergePart = merge === null ? null : { counts: merge.counts, ...modePreview(merge, mergeGroups) };
+  const replaceMode = modePreview(replace, replaceGroups);
+  const replacePart = { count: replace.counts.written, keptInline: replace.keptInline, skippedInline: replace.skippedInline, ...replaceMode };
+  const preview = freezeDeep({
+    shape,
+    app: shape === 'v2' && typeof data.app === 'string' ? data.app : null,
+    exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : null,
+    markers: prep.markers,
+    invalid: prep.invalid,
+    merge: mergePart,
+    replace: replacePart,
+    local: { readable: local.readable, count: local.list === null ? 0 : countObjects(local.list) },
+    groups: groupsPreview(prep, side, merge === null ? replaceGroups : mergeGroups),
+  });
+  const plan = Object.freeze({ kind: 'import', shape, prepared: prep, keptIds: Object.freeze(keptIds), known });
+  ctx.plans.add(plan);
+  return { status: 'ok', plan, preview };
+}
+
+// ---------- applyImport (item 18) ----------
+
+/** The raw strings of a ticked group's keys that the file holds a member for (item 18 step 3), by group. */
+function groupKeysOf(prep, boxes) {
+  const keys = [];
+  if (boxes.themes && prep.themes !== null) keys.push({ group: 'themes', key: KEYS.themes });
+  if (boxes.tiles && prep.tiles !== null) keys.push({ group: 'tiles', key: KEYS.tiles });
+  if (boxes.tiles && prep.defaults !== null) keys.push({ group: 'tiles', key: KEYS.settings });
+  if (boxes.settings && prep.settings !== null) keys.push({ group: 'settings', key: KEYS.settings });
+  return keys;
+}
+
+const failedResult = (stage, cause, extra = {}) => ({ status: 'failed', stage, cause, ...extra });
+
+/** What a group write left, for the result and the Undo: the store's result of `tx.patchKey` and the string the apply recorded. */
+function groupRecord(res, c, key, group, before) {
+  if (res.status === 'written' && typeof c.written === 'string') return { key, group, before, written: c.written };
+  return null;
+}
+
+/** One group's `patchKey` in the apply's step 7: `{ res, rec }`; a throw that isn't a wiring bug (a `ReadOnlyError`) is a failed write. */
+async function writeGroup(tx, key, group, apply) {
+  let before = null;
+  let res;
+  try {
+    before = tx.env.local.get(key);
+    res = await tx.patchKey(key, (value, ctx2) => {
+      const out = apply(value, ctx2);
+      if (out === null || out === undefined) return null;
+      const written = printable(out);
+      if (written === null) return null;
+      ctx2.written = written;
+      return out;
+    });
+  } catch (err) {
+    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    return { res: { status: 'failed', cause: 'unavailable' }, rec: null, c: {} };
+  }
+  const c = res.ctx === undefined ? {} : res.ctx;
+  return { res, rec: groupRecord(res, c, key, group, before), c };
+}
+
+const groupStatus = (res) => (res.status === 'refused' ? 'failed' : res.status);
+const groupCause = (res) => (res.status === 'refused' ? res.reason : res.cause);
+
+async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
+  const files = tx.env.files;
+  const localAdapter = tx.env.local;
+  const prep = plan.prepared;
+  const known = plan.known;
+
+  // Step 3: one synchronous step: the list, every ticked group's key (and its verdict) and classic's four keys.
+  const wanted = groupKeysOf(prep, boxes);
+  const side = {
+    themes: { state: 'skip', value: null }, tiles: { state: 'skip', value: null }, settings: { state: 'skip', value: null },
+  };
+  let R;
+  let classicRaws = null;
+  try {
+    R = tx.readTasks();
+    for (const { group, key } of wanted) {
+      const s = sideOf(key, localAdapter.get(key));
+      if (s.state === 'malformed') return { status: 'refused', reason: 'malformed', key };
+      side[key === KEYS.settings ? 'settings' : group] = s;
+    }
+    if (boxes.settings && prep.settings !== null) classicRaws = classicRawsOf((k) => localAdapter.get(k));
+  } catch (err) {
+    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    return { status: 'failed', cause: 'unavailable' };
+  }
+  const readable = R.verdict.state !== 'unreadable';
+  if (mode === 'merge' && !readable) return { status: 'refused', reason: 'read-only', why: 'unreadable' };
+  const settingsValueNow = side.settings.state === 'skip' ? {} : side.settings.value;
+  // a group side that was not read is only ever used by the outcomes of a ticked group whose key was read
+  for (const name of ['themes', 'tiles', 'settings']) {
+    if (side[name].state === 'skip') side[name] = { state: 'ok', value: name === 'themes' ? [] : {} };
+  }
+  const userMax = classicRaws === null ? 0 : userParticleMax(settingsValueNow, classicRaws);
+  const ids = chosenIds(ctx);
+  const list = readable ? R.verdict.value : null;
+  const tasks = decideTasks(prep, known, mode, list, ids);
+  const taskFiles = filesOfPrepared(tasks.needs);
+  const groups = decideGroups(prep, known, boxes, side, ids, taskFiles, userMax);
+  const putFiles = uniqueFiles(taskFiles, groups.files);
+  let tasksChanged = tasks.changed;
+  if (mode === 'replace') {
+    if (!readable) tasksChanged = true;
+    else if (tasks.list.length === 0 && (R.raw === null || R.raw === '')) tasksChanged = false;
+    else tasksChanged = printable(tasks.list) !== R.raw;
+  }
+  const groupsChanged = groups.themes !== null && groups.themes.value !== null
+    || groups.tiles !== null && groups.tiles.value !== null
+    || groups.settingsValue !== null;
+  if (!tasksChanged && !groupsChanged) return { status: 'noop', counts: tasks.counts };
+  if (tasksChanged) {
+    const guard = sizeGuard(tasks.list, [], estimate);
+    if (!guard.tasksOk) return { status: 'refused', reason: 'size', what: 'tasks' };
+  }
+  if (!sizeGuard(null, putFiles, estimate).filesOk) return { status: 'refused', reason: 'size', what: 'files' };
+
+  // The kept references are protected, then checked again, before the backup.
+  if (plan.keptIds.length > 0) {
+    const protectedNow = protectFiles(tx.held, tx.env, plan.keptIds);
+    if (protectedNow.status === 'failed') return { status: 'failed', cause: 'protect' };
+    const missing = [];
+    for (const id of plan.keptIds) {
+      let rec;
+      try {
+        rec = await files.get(id);
+      } catch (err) {
+        return { status: 'failed', cause: causeOfError(err) };
+      }
+      if (!isHeld(tx.held)) return { status: 'failed', cause: 'lock' };
+      if (rec === null || rec === undefined || typeof rec !== 'object' || !isBlob(rec.blob)) missing.push(id);
+    }
+    if (missing.length > 0) return { status: 'refused', reason: 'stale-plan', ids: missing };
+  }
+
+  // Step 4: the preimport backup (the hard gate).
+  const backup = await createBackup(tx.held, tx.env, { kind: 'preimport', app: ctx.app, build: ctx.build });
+  if (backup.status !== 'written') return failedResult('backup', backupCause(backup));
+  const backupId = backup.id;
+  if (!isHeld(tx.held)) return failedResult('backup', 'lock', { backupId });
+
+  // Step 5: the puts, every id chosen before the first one.
+  const putIds = putFiles.map((f) => ids.fileId(f));
+  if (putFiles.length > 0) {
+    const put = await putPlan(files, putFiles.map((f) => ({ blob: f.blob, name: f.name, type: f.type })), putIds, {
+      mayContinue: () => isHeld(tx.held),
+      collect: cleanups,
+    });
+    if (!put.ok) return failedResult('put', put.cause === null ? 'lock' : put.cause, { backupId });
+    if (!isHeld(tx.held)) {
+      cleanups.push(...cleanUp(files, putIds));
+      return failedResult('put', 'lock', { backupId });
+    }
+  }
+  const dropPuts = () => cleanups.push(...cleanUp(files, putIds));
+
+  // Step 6: the commit.
+  const undo = { tasks: null, keys: [] };
+  let tasksResult = { status: 'noop', counts: tasks.counts };
+  let writtenList = null;
+  let skippedChanged = 0;
+  if (!tasksChanged) {
+    // nothing to write for the list (only groups change)
+  } else if (mode === 'merge') {
+    const putSet = new Set(putFiles);
+    const res = await tx.patchTasks((current, c) => {
+      let items = prep.items;
+      for (;;) {
+        const lacking = new Set();
+        const idsNow = {
+          taskId: ids.taskId,
+          fileId: (file) => {
+            if (!putSet.has(file)) {
+              lacking.add(file);
+              return 'f_0';
+            }
+            return ids.fileId(file);
+          },
+        };
+        const out = mergeList(current, items, knownFor(known, current), idsNow);
+        if (lacking.size === 0) {
+          c.merge = out;
+          c.skippedChanged = skippedChanged;
+          return out.inserted.length > 0 || out.replaced.length > 0 ? out.list : null;
+        }
+        const before = items.length;
+        items = items.filter((P) => !P.files.some((f) => lacking.has(f)));
+        skippedChanged += before - items.length;
+      }
+    });
+    if (res.status === 'refused' || res.status === 'failed') {
+      dropPuts();
+      const { ctx: dropped, ...rest } = res;
+      return { ...rest, status: res.status, stage: 'commit', backupId };
+    }
+    if (!isHeld(tx.held)) {
+      dropPuts();
+      return failedResult('commit', 'lock', { backupId });
+    }
+    const merged = res.ctx.merge;
+    if (res.status === 'written') {
+      writtenList = merged.list;
+      undo.tasks = { type: 'merge', inserted: merged.inserted, replaced: merged.replaced };
+      tasksResult = { status: 'written', counts: { ...merged.counts, skippedChanged } };
+      if (res.queue !== undefined) tasksResult.queue = res.queue;
+    } else {
+      tasksResult = { status: 'noop', counts: merged === undefined ? tasks.counts : { ...merged.counts, skippedChanged } };
+    }
+  } else {
+    if (readable) {
+      const settle = await tx.patchTasks(() => null);
+      if (settle.status === 'refused' || settle.status === 'failed') {
+        dropPuts();
+        const { ctx: dropped, ...rest } = settle;
+        return { ...rest, status: settle.status, stage: 'commit', backupId };
+      }
+      if (!isHeld(tx.held)) {
+        dropPuts();
+        return failedResult('commit', 'lock', { backupId });
+      }
+    }
+    let R2;
+    try {
+      R2 = tx.readTasks();
+    } catch (err) {
+      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      dropPuts();
+      return failedResult('commit', 'unavailable', { backupId });
+    }
+    if (R2.raw !== R.raw) {
+      dropPuts();
+      return { status: 'refused', reason: 'changed', stage: 'commit', backupId };
+    }
+    const rep = replaceList(R2.verdict.state === 'unreadable' ? null : R2.verdict.value, prep.items, ids);
+    const res = tx.replaceTasks(rep.list);
+    if (res.status === 'refused' || res.status === 'failed') {
+      dropPuts();
+      const { ctx: dropped, ...rest } = res;
+      return { ...rest, status: res.status, stage: 'commit', backupId };
+    }
+    writtenList = rep.list;
+    undo.tasks = { type: 'replace', before: R2.raw };
+    tasksResult = { status: 'written', counts: { ...rep.counts } };
+    if (res.queue !== undefined) tasksResult.queue = res.queue;
+  }
+
+  // Step 7: the groups, in §4.4's order (themes, mp.tiles, mp.settings); each is independent of the others.
+  const failed = [];
+  const putSet2 = new Set(putFiles);
+  const putIdOf = (file) => (putSet2.has(file) ? ids.map.get(file) : undefined);
+  const groupResults = {
+    themes: { status: boxes.themes ? (prep.themes === null ? 'not-in-file' : 'noop') : 'off' },
+    tiles: { status: boxes.tiles ? (prep.tiles === null && prep.defaults === null ? 'not-in-file' : 'noop') : 'off' },
+    settings: { status: boxes.settings ? (prep.settings === null ? 'not-in-file' : 'noop') : 'off' },
+  };
+  const noteGroup = (name, key, written) => {
+    const g = groupResults[name];
+    if (written.res.status === 'written') {
+      if (g.status !== 'failed') g.status = 'written';
+      if (written.rec !== null) undo.keys.push(written.rec);
+    } else if (written.res.status === 'failed' || written.res.status === 'refused') {
+      g.status = 'failed';
+      if (g.cause === undefined) g.cause = groupCause(written.res);
+      failed.push({ group: name, key, cause: groupCause(written.res) });
+    }
+  };
+  const idsFor = (c) => ({
+    taskId: ids.taskId,
+    newThemeId: ids.newThemeId,
+    fileId(file) {
+      const id = putIdOf(file);
+      if (id === undefined) {
+        c.missing = true;
+        return `f_${String(c.dummy = (c.dummy ?? 0) + 1).padStart(12, '0')}`;
+      }
+      return id;
+    },
+  });
+  const checkAlive = () => isHeld(tx.held);
+  let tilesWritten = [];
+  if (groups.themes !== null && groups.themes.value !== null) {
+    const w = await writeGroup(tx, KEYS.themes, 'themes', (value) => importThemes(value, prep.themes.list, { newThemeId: ids.newThemeId }).value);
+    noteGroup('themes', KEYS.themes, w);
+    if (!checkAlive()) return lateResult();
+  }
+  if (groups.tiles !== null && groups.tiles.value !== null) {
+    const w = await writeGroup(tx, KEYS.tiles, 'tiles', (value, c2) => {
+      const idsG = idsFor(c2);
+      const o = importTiles(value, prep.tiles, known, idsG, taskFiles);
+      if (c2.missing === true) return null;
+      c2.kept = o.kept;
+      tilesWritten = o.files;
+      return o.value;
+    });
+    noteGroup('tiles', KEYS.tiles, w);
+    if (w.c.kept !== undefined && w.c.kept.length > 0) groupResults.tiles.kept = w.c.kept;
+    if (!checkAlive()) return lateResult();
+  } else if (groups.tiles !== null && groups.tiles.kept.length > 0) {
+    groupResults.tiles.kept = groups.tiles.kept;
+  }
+  if (groups.settingsPatch !== null) {
+    const w = await writeGroup(tx, KEYS.settings, 'settings', (value, c2) => {
+      const idsG = idsFor(c2);
+      const reusable = [...taskFiles, ...tilesWritten];
+      const d = boxes.tiles && prep.defaults !== null ? importDefaults(value, prep.defaults, known, idsG, reusable) : null;
+      const sOut = boxes.settings && prep.settings !== null ? importSettings(value, prep.settings, userParticleMax(value, classicRaws ?? {})) : null;
+      if (c2.missing === true) return null;
+      const patch = combineSettingsPatches(d === null ? null : d.patch, sOut === null ? null : sOut.patch);
+      return settingsAfter(value, patch);
+    });
+    const viaTiles = boxes.tiles && prep.defaults !== null && groups.defaults !== null && groups.defaults.patch !== null;
+    const viaSettings = boxes.settings && prep.settings !== null && groups.settings !== null && groups.settings.patch !== null;
+    // one write serves both boxes; its record is kept once (for the Undo)
+    if (viaSettings) noteGroup('settings', KEYS.settings, w);
+    if (viaTiles) noteGroup('tiles', KEYS.settings, viaSettings ? { res: w.res, rec: null } : w);
+    if (!checkAlive()) return lateResult();
+  }
+  function lateResult() {
+    cleanups.push(...cleanUp(files, putIds));
+    return failedResult('commit', 'lock', { backupId });
+  }
+
+  // Step 8: the records this call put that nothing it wrote references go, at once, in the lock, never awaited there.
+  const referenced = new Set();
+  if (writtenList !== null) for (const id of scanFileIds(printable(writtenList))) referenced.add(id);
+  for (const rec of undo.keys) for (const id of scanFileIds(rec.written)) referenced.add(id);
+  const unused = putIds.filter((id) => !referenced.has(id));
+  if (unused.length > 0) cleanups.push(...cleanUp(files, unused));
+
+  // Step 9: the result.
+  const anyWritten = tasksResult.status === 'written' || undo.keys.length > 0;
+  let status;
+  if (failed.length === 0) status = anyWritten ? 'written' : 'noop';
+  else status = anyWritten ? 'partial' : 'failed';
+  const result = { status, mode, backupId, tasks: tasksResult, groups: groupResults, failed };
+  if (status === 'failed') result.stage = 'commit';
+  if (anyWritten) result.undo = makeRecord(ctx, { kind: 'import', mode, backupId, tasks: undo.tasks, keys: undo.keys, activeTheme: null });
+  return result;
+}
+
+/** An undo record: frozen and branded; its fields are the values the action read in its own hold (item 21). */
+function makeRecord(ctx, fields) {
+  const record = Object.freeze({ ...fields, tasks: fields.tasks === null ? null : Object.freeze(fields.tasks), keys: Object.freeze(fields.keys.map((k) => Object.freeze(k))) });
+  ctx.records.add(record);
+  return record;
+}
+
+async function applyImportIn(ctx, plan, mode, boxes) {
+  const cleanups = [];
+  let result;
+  let settled = [];
+  try {
+    const estimate = await ctx.storage().estimate();
+    result = await ctx.store.run('import', (tx) => importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups), {
+      kind: 'import', needsFiles: true, allowUnreadable: mode === 'replace',
+    });
+  } finally {
+    // (a clean-up promise never rejects)
+    settled = await Promise.all(cleanups);
+  }
+  return { ...result, cleanups: { started: settled.length, failed: settled.filter((ok) => !ok).length } };
+}
+
+// ---------- undo (item 21) ----------
+
+const isLiveStatus = (s) => s === 'written' || s === 'noop';
+
+/** The tasks part of an Undo after a Merge: the inverse patches in one `patchTasks` (item 21). */
+async function undoMergedTasks(tx, t, now, kept) {
+  const res = await tx.patchTasks((list, c) => {
+    const out = list.slice();
+    const keptHere = [];
+    let touched = false;
+    const firstWith = (id) => list.find((x) => isObj(x) && x.id === id);
+    for (const ins of t.inserted) {
+      const X = firstWith(ins.id);
+      if (X === undefined) { keptHere.push({ id: ins.id, why: 'gone' }); continue; }
+      if (printable(X) !== ins.json) { keptHere.push({ id: ins.id, why: 'changed' }); continue; }
+      out.splice(out.indexOf(X), 1);
+      touched = true;
+    }
+    for (const rep of t.replaced) {
+      const X = firstWith(rep.id);
+      if (X === undefined) { keptHere.push({ id: rep.id, why: 'gone' }); continue; }
+      if (printable(X) !== rep.after) { keptHere.push({ id: rep.id, why: 'changed' }); continue; }
+      try {
+        out[out.indexOf(X)] = patchItem(parseJSON(rep.before), { updatedAt: now });
+        touched = true;
+      } catch {
+        keptHere.push({ id: rep.id, why: 'changed' });
+      }
+    }
+    c.kept = keptHere;
+    return touched ? out : null;
+  });
+  if (res.ctx !== undefined && Array.isArray(res.ctx.kept)) for (const k of res.ctx.kept) kept.push(k);
+  if (res.status === 'refused') return { status: 'failed', cause: res.reason };
+  const part = { status: res.status };
+  if (res.cause !== undefined) part.cause = res.cause;
+  if (res.queue !== undefined) part.queue = res.queue;
+  return part;
+}
+
+/** The tasks part of an Undo after a Replace or a restore: the list as it was, in one `replaceTasks` after the read loop (item 21). */
+async function undoReplacedTasks(tx, t) {
+  const verdict = readVerdict(KEYS.tasks, t.before);
+  if (verdict.state === 'unreadable') return { status: 'skipped', reason: 'unreadable' };
+  const settle = await tx.patchTasks(() => null);
+  if (settle.status === 'refused') return { status: 'failed', cause: settle.reason };
+  if (settle.status === 'failed') return { status: 'failed', cause: settle.cause };
+  if (!isHeld(tx.held)) return { status: 'failed', cause: 'lock' };
+  let current;
+  try {
+    current = tx.readTasks();
+  } catch (err) {
+    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    return { status: 'failed', cause: 'unavailable' };
+  }
+  if (current.raw === t.before || ((current.raw === null || current.raw === '') && verdict.value.length === 0 && (t.before === null || t.before === ''))) return { status: 'noop' };
+  const res = tx.replaceTasks(verdict.value);
+  if (res.status === 'refused') return { status: 'failed', cause: res.reason };
+  const part = { status: res.status };
+  if (res.cause !== undefined) part.cause = res.cause;
+  if (res.queue !== undefined) part.queue = res.queue;
+  return part;
+}
+
+/**
+ * Item 21 in the lock: the tasks (inverse patches after a Merge, the string before after a Replace or a restore), the active theme and
+ * each group key the action wrote, in reverse order, each by compare-and-swap on the raw string it wrote. Shared by an import's record and
+ * a restore's (`undoRestoreIn` calls it): `{ status, tasks, groups, kept }`.
+ */
+async function undoRecordIn(ctx, record, tx) {
+  const now = Date.now();
+  const kept = [];
+  let tasks = { status: 'noop' };
+  if (record.tasks !== null) {
+    tasks = record.tasks.type === 'merge' ? await undoMergedTasks(tx, record.tasks, now, kept) : await undoReplacedTasks(tx, record.tasks);
+    if (!isHeld(tx.held)) return { status: tasks.status === 'written' ? 'partial' : 'failed', tasks, groups: {}, kept };
+  }
+  const groups = {};
+  if (record.activeTheme !== null) {
+    const t = record.activeTheme;
+    let part;
+    try {
+      if (tx.env.local.get(KEYS.activeTheme) !== t.written) {
+        part = { status: 'noop' };
+        kept.push({ group: 'activeTheme', key: KEYS.activeTheme, why: 'changed' });
+      } else {
+        const res = tx.setActiveTheme(t.before, { restore: true });
+        part = { status: res.status };
+        if (res.cause !== undefined) part.cause = res.cause;
+      }
+    } catch (err) {
+      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      part = { status: 'failed', cause: 'unavailable' };
+    }
+    groups.activeTheme = part;
+  }
+  for (const k of [...record.keys].reverse()) {
+    let res;
+    const c = {};
+    try {
+      res = await tx.patchKey(k.key, (value, c2) => {
+        if (tx.env.local.get(k.key) !== k.written) return null;
+        const before = readVerdict(k.key, k.before);
+        if (before.state === 'unreadable') return null;
+        c2.restoredAs = before.state === 'ok' ? 'value' : 'empty';
+        return before.value;
+      });
+    } catch (err) {
+      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      res = { status: 'failed', cause: 'unavailable', ctx: {} };
+    }
+    Object.assign(c, res.ctx);
+    const part = {};
+    if (res.status === 'written') {
+      part.status = 'written';
+      part.restoredAs = c.restoredAs;
+    } else if (res.status === 'noop' || (res.status === 'refused' && res.reason === 'malformed')) {
+      part.status = 'noop';
+      kept.push({ group: k.group, key: k.key, why: 'changed' });
+    } else {
+      part.status = 'failed';
+      part.cause = res.status === 'refused' ? res.reason : res.cause;
+    }
+    groups[k.group] = part;
+    if (!isHeld(tx.held)) break;
+  }
+  const parts = [tasks, ...Object.values(groups)];
+  const anyWritten = parts.some((p) => p.status === 'written');
+  const anyFailed = parts.some((p) => p.status === 'failed');
+  let status = 'noop';
+  if (anyFailed) status = anyWritten ? 'partial' : 'failed';
+  else if (anyWritten) status = 'written';
+  return { status, tasks, groups, kept };
+}
+
+/** The Undo of an import's record (item 21): `undoRecordIn` over the record the import kept. */
+function undoImportIn(ctx, record, tx) {
+  return undoRecordIn(ctx, record, tx);
+}
+
+async function undoIn(ctx, record) {
+  if (ctx.spent.has(record)) return { status: 'refused', reason: 'done' };
+  const res = await ctx.store.run('undo', (tx) => (record.kind === 'restore' ? undoRestoreIn(ctx, record, tx) : undoImportIn(ctx, record, tx)), {
+    kind: record.kind, needsFiles: false,
+  });
+  if (res.status === 'written' || res.status === 'partial') ctx.spent.add(record);
+  return res;
+}
+
+// ---------- The seam to part 5 (restore): stubs that part 5 replaces ----------
+
+function previewRestoreIn() {
+  throw new Error('not built: previewRestoreIn');
+}
+function applyRestoreIn() {
+  throw new Error('not built: applyRestoreIn');
+}
+function undoRestoreIn() {
+  throw new Error('not built: undoRestoreIn');
+}
+
+// ---------- createIO (item 14) ----------
+
+const isFn = (v) => typeof v === 'function';
+
+/**
+ * `createIO({ store, local, app, build, storage, newFileId, newTaskId, newThemeId })` (item 14): the actions for one store, a frozen `{
+ * exportData, exportBackup, backupSummary, previewImport, applyImport, previewRestore, applyRestore, undo }`. `store` has `run`,
+ * `track`, `tasks`, `group`, `state` and `fileStore`; `local` is the adapter the store was made over (only its `get`, for a
+ * preview's four classic keys); `app` is a version and `build` a non-empty string (both the store's own); `storage` is a
+ * `createStorageInfo()` result (made at the first use by default); the three id makers default to `ids.js`'s and item 12's.
+ */
+export function createIO(options) {
+  if (!isObj(options)) throw fail('createIO', 'options must be an object');
+  const { store, local, app, build, storage, newFileId = defaultNewFileId, newTaskId = defaultNewTaskId, newThemeId: makeThemeId = newThemeId } = options;
+  if (!isObj(store) || !['run', 'track', 'tasks', 'group', 'state', 'fileStore'].every((n) => isFn(store[n]))) throw fail('createIO', 'options.store must be a store');
+  if (!isObj(local) || !isFn(local.get)) throw fail('createIO', 'options.local must be a local adapter');
+  if (typeof app !== 'string' || !isVersion(app)) throw fail('createIO', 'options.app must be a version');
+  if (!isNonEmptyString(build)) throw fail('createIO', 'options.build must be a non-empty string');
+  if (storage !== undefined && !(isObj(storage) && isFn(storage.estimate))) throw fail('createIO', 'options.storage must be a createStorageInfo result');
+  for (const [name, fn] of [['newFileId', newFileId], ['newTaskId', newTaskId], ['newThemeId', makeThemeId]]) {
+    if (!isFn(fn)) throw fail('createIO', `options.${name} must be a function`);
+  }
+  let storageInfo = storage;
+  const ctx = {
+    store,
+    local,
+    app,
+    build,
+    ids: { newFileId, newTaskId, newThemeId: makeThemeId },
+    plans: new WeakSet(),
+    records: new WeakSet(),
+    spent: new WeakSet(),
+    storage() {
+      if (storageInfo === undefined) storageInfo = createStorageInfo();
+      return storageInfo;
+    },
+  };
+  const checkPlan = (fnName, plan, kind) => {
+    if (!isObj(plan) || !ctx.plans.has(plan) || plan.kind !== kind) throw fail(fnName, `plan must be a plan from this io's preview${kind === 'import' ? 'Import' : 'Restore'}`);
+  };
+  const checkOptions = (fnName, opts) => {
+    if (!isObj(opts)) throw fail(fnName, 'options must be an object');
+  };
+  const checkBoxes = (fnName, boxes) => {
+    for (const [name, v] of Object.entries(boxes)) if (typeof v !== 'boolean') throw fail(fnName, `options.${name} must be a boolean`);
+  };
+  return Object.freeze({
+    async exportData(opts = {}) {
+      checkOptions('exportData', opts);
+      const { includeAttachments, withoutFiles = false, now = Date.now() } = opts;
+      if (includeAttachments !== undefined && typeof includeAttachments !== 'boolean') throw fail('exportData', 'options.includeAttachments must be a boolean');
+      if (typeof withoutFiles !== 'boolean') throw fail('exportData', 'options.withoutFiles must be a boolean');
+      if (!isFiniteNumber(now)) throw fail('exportData', 'options.now must be a finite number');
+      return store.track(exportDataIn(ctx, { includeAttachments, withoutFiles, now }), 'export');
+    },
+    async exportBackup(id) {
+      if (!isBackupId(id)) throw fail('exportBackup', 'id must be a backup id');
+      return store.track(exportBackupIn(ctx, id), 'export');
+    },
+    async backupSummary(id) {
+      if (!isBackupId(id)) throw fail('backupSummary', 'id must be a backup id');
+      return backupSummaryIn(ctx, id);
+    },
+    async previewImport(text) {
+      if (typeof text !== 'string') throw fail('previewImport', 'text must be a string');
+      return previewImportIn(ctx, text);
+    },
+    async applyImport(plan, opts = {}) {
+      checkPlan('applyImport', plan, 'import');
+      checkOptions('applyImport', opts);
+      const { mode, tiles = true, themes = true, settings = false } = opts;
+      if (mode !== 'merge' && mode !== 'replace') throw fail('applyImport', "options.mode must be 'merge' or 'replace'");
+      checkBoxes('applyImport', { tiles, themes, settings });
+      return store.track(applyImportIn(ctx, plan, mode, { themes, tiles, settings }), 'import');
+    },
+    async previewRestore(id) {
+      if (!isBackupId(id)) throw fail('previewRestore', 'id must be a backup id');
+      return previewRestoreIn(ctx, id);
+    },
+    async applyRestore(plan, opts = {}) {
+      checkPlan('applyRestore', plan, 'restore');
+      checkOptions('applyRestore', opts);
+      const { themes = false, tiles = false, settings = false } = opts;
+      checkBoxes('applyRestore', { themes, tiles, settings });
+      return store.track((async () => applyRestoreIn(ctx, plan, { themes, tiles, settings }))(), 'restore');
+    },
+    async undo(record) {
+      if (!isObj(record) || !ctx.records.has(record)) throw fail('undo', 'record must be an undo record from this io');
+      return store.track(undoIn(ctx, record), record.kind);
+    },
+  });
 }
