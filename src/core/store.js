@@ -25,13 +25,14 @@
 //     after), `resetGroup` (a `prerestore` backup, then the key removed). Write failures (item 16) are results and the `write-failed` notice.
 //   - `run` (item 21): the lower layer for v1.2.4's undo, inline move and `daily` check and v1.2.5's import and restore: the pipeline, the read
 //     loop, then `fn(tx)`; with `allowUnreadable` it is the way out of an unreadable `hw.tasks` (item 6's steps wait for it).
+//     `tx.setActiveTheme(id, { restore })` (v1.2.5) is the one write of `hw.mp_active_theme_v1`, for a restore's themes group and its Undo.
 //   - "Export raw data" (`rawExportOf`), the debounced `shadow` and `maintain`, the pending counts and `idle()`.
 //
 // Every lock request passes `local: options.local` (the fresh-read guard of adapters.js). Inside the lock nothing is awaited but file-store
 // calls and the functions of refs.js and backups.js (all with deadlines), the load's hooks and the 250 ms re-read; every read, patch and
 // write of a key happens in one synchronous step after the last await before it, and `isHeld` is checked after every await.
 //
-// It must never: write a key outside the ones above or `mp.lockGen` (adapters.js does), touch `localStorage` or `indexedDB` itself (only
+// It must never: write a key outside the ones above, `hw.mp_active_theme_v1` (`tx.setActiveTheme` only) or `mp.lockGen` (adapters.js does), touch `localStorage` or `indexedDB` itself (only
 // through the adapters it is given), log, alert, confirm or prompt, touch the DOM, put a stored value into an error or a notice (notices
 // hold ids, counts, causes and times only), write before the load has finished or over an unreadable list, adopt an old tab's list without
 // a `foreign` backup or the pending state, or report a failed write as a success. The clock and the timers are the globals `Date.now()`,
@@ -2276,6 +2277,33 @@ export function createStore(options) {
     return result;
   }
 
+  /**
+   * `tx.setActiveTheme` in the lock (v1.2.5, item 6): the active theme's one write, in one synchronous step: the raw value read, equal to the
+   * wanted one -> noop, else set or remove, then the shadow and a `change`. A theme id is only ever written on a user's choice (a restore, its Undo).
+   */
+  function setActiveThemeInLock(held, id) {
+    const ctx = {};
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx };
+    let before;
+    try {
+      before = local.get(KEYS.activeTheme);
+    } catch (error) {
+      return { status: 'failed', cause: 'unavailable', error, ctx };
+    }
+    if (before === id) return { status: 'noop', ctx };
+    try {
+      if (id === null) local.remove(KEYS.activeTheme);
+      else local.set(KEYS.activeTheme, id);
+    } catch (error) {
+      if (error instanceof ReadOnlyError) throw error;
+      writeFailed(causeOf(error), KEYS.activeTheme);
+      return { status: 'failed', cause: causeOf(error), error, ctx };
+    }
+    scheduleShadow();
+    emitChange('activeTheme');
+    return { status: 'written', before, ctx };
+  }
+
   function makeTx(held, st) {
     const dead = () => ({ status: 'failed', cause: deadCause(), ctx: {} });
     return Object.freeze({
@@ -2300,6 +2328,15 @@ export function createStore(options) {
         if (typeof apply !== 'function') throw fail('patchKey', 'apply must be a function');
         if (isDead(held)) return dead();
         return keyInLock(held, key, apply);
+      },
+      setActiveTheme(id, opts = {}) {
+        checkOptionsObject('setActiveTheme', opts);
+        const { restore = false } = opts;
+        if (typeof restore !== 'boolean') throw fail('setActiveTheme', 'options.restore must be a boolean');
+        // a value v2 chooses is 1 to 200 characters; the Undo's `restore` path puts back whatever string it read from storage
+        const valid = id === null || (typeof id === 'string' && (restore || (id.length >= 1 && id.length <= 200)));
+        if (!valid) throw fail('setActiveTheme', 'id must be null or a string of 1 to 200 characters');
+        return setActiveThemeInLock(held, id);
       },
     });
   }
