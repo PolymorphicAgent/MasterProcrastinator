@@ -12,6 +12,8 @@
 // without `stage: 'schema'` on a throwing read, `dailyStep` without the empty-profile skip, the prerelease step without its empty branch.
 // Fix loop 1 (C4-1): each `isHeld` of migrate.js after an await set to false, one at a time (lines 193, 205, 222, 227, 267, 322, 346, 370, 385, 451, 474 at
 // the time): each fails the dead-token describe at the end of this file.
+// Fix loop 1 (C4-2): the roll-off's `missing` result going to the next candidate (`continue` made `break`), `emptyNow`'s catch returning true, and the
+// `migrate` hook's record 'existing' shortcut removed each fail their case in the last describe.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1001,8 +1003,8 @@ const quotaError = () => new DOMException('full', 'QuotaExceededError');
 
 /**
  * The file store with its calls scripted: `script(name, n, args)` (n counts the calls of that method, from 1) answers `undefined` (the call passes
- * through), `{ reject }` (it rejects at once) or `{ stall: true, reject? }` (the call is held until `release()`, then it rejects with `reject` or passes
- * through). `reached` resolves when the stalled call starts, `calls` lists every call and `after` the calls started after the release.
+ * through), `{ reject }` (it rejects at once), `{ before }` (`await before(files)`, with the real store, then the call passes through: another tab's
+ * work between two steps) or `{ stall: true, reject? }` (the call is held until `release()`, then it rejects with `reject` or passes through). `reached` resolves when the stalled call starts, `calls` lists every call and `after` the calls started after the release.
  */
 function scripted(files, script) {
   const calls = [];
@@ -1023,6 +1025,7 @@ function scripted(files, script) {
         await gate.promise;
       }
       if (act.reject) throw act.reject;
+      if (act.before) await act.before(files);
       return files[name](...args);
     };
   }
@@ -1198,5 +1201,94 @@ describe('C4-1: the token dies during each await of the hooks: {ok:false} (faile
     assert.deepEqual(r.after, [], 'no second removal');
     assert.deepEqual(r.writesAfter, []);
     assert.equal(kindKeys(w, 'daily').length, 2, 'only the first candidate was removed');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Fix loop 1, C4-2: roll-off and empty-profile rules the brief names
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Runs `hook(held, env)` in a lock that stays held to its end, over the scripted file store (and `a.local`). Resolves `{ res, calls }`. */
+async function liveHook(a, script, hook) {
+  const sc = scripted(a.store.fileStore(), script);
+  const res = await finish(withTasksLock((held) => hook(held, { local: a.local, files: sc.files }), { mode: 'real', local: a.local }));
+  return { res, calls: sc.calls };
+}
+
+describe('C4-2: item 14 step 5, item 13 step 2, item 16', () => {
+  test('a roll-off candidate that vanishes between the listing and its removal: the next one is still removed and the retry still runs', async () => {
+    const dailies = DAILIES();
+    const { w, a } = await loaded(MIGRATED({ 'mp.lastBackupBuild': 'build-0' }), [PRE2(), ...dailies]);
+    const [oldest, second, third] = dailies.map((r) => r.id);
+    let reads = 0;
+    // the second read of the oldest daily is the removal's own (the first is the listing's): another tab deletes the record in between
+    const script = together(
+      rejectOn('putBackup', 1, quotaError()),
+      (name, n, args) => (name === 'get' && args[0] === oldest && ++reads === 2 ? { before: (files) => files.delete(oldest) } : undefined),
+    );
+    const r = await liveHook(a, script, (held, env) => a.fl.backups(held, env));
+    assert.deepEqual({ ...r.res, failures: [...r.res.failures] }, { ok: true, failures: [] });
+    assert.equal(reads, 2);
+    assert.equal(kindKeys(w, 'daily').join(), third, 'the vanished one and the second are gone, the third stays');
+    assert.equal(kindKeys(w, 'prerelease').length, 1, 'the retry ran and was written');
+    const run = a.fl.lastRun().backups;
+    assert.equal(run.prerelease, 'written');
+    assert.deepEqual({ ...run.rollOff, removed: [...run.rollOff.removed] }, { kind: 'prerelease', removed: [second], recorded: true });
+    assert.notEqual(w.read('mp.lastRollOff'), null);
+  });
+
+  test('a local adapter whose keys() throws is not an empty profile: backups takes no empty shortcut and migrate writes no hw.schema', async () => {
+    let armed = false;
+    const w = storeWorld({ initial: LEGACY() });
+    const a = boot(w, 'A', {
+      wrap: (st) => ({
+        get length() {
+          if (armed) throw new Error('storage unavailable');
+          return st.length;
+        },
+        key: (i) => st.key(i),
+        getItem: (k) => st.getItem(k),
+        setItem: (k, v) => st.setItem(k, v),
+        removeItem: (k) => st.removeItem(k),
+      }),
+    });
+    await finish(a.store.load(), 400);
+    await a.store.idle();
+    armed = true;
+    const logBefore = writes(w).length;
+    const b = await liveHook(a, () => undefined, (held, env) => a.fl.backups(held, env));
+    assert.equal(b.res.ok, false, 'the pre2 could not be taken: its keys cannot be read');
+    assert.equal(b.res.notice.kind, 'pre2');
+    assert.equal(a.fl.lastRun().backups.pre2, 'failed', 'not "empty"');
+    assert.equal(kindKeys(w, 'pre2').length, 0);
+    const m = await liveHook(a, () => undefined, (held, env) => a.fl.migrate(held, env));
+    assert.equal(m.res.ok, false, 'migrate lists, finds no pre2 and refuses');
+    assert.equal(a.fl.lastRun().migrate, 'refused');
+    armed = false;
+    assert.equal(w.read('hw.schema'), null, 'hw.schema is not written');
+    assert.equal(w.read('mp.lastBackupBuild'), null);
+    assert.deepEqual(writes(w).slice(logBefore).filter((e) => e.key !== LOCK_GEN_KEY), [], 'no key was written');
+  });
+
+  test('migrate with the hold\'s record "existing" writes hw.schema without a second listing, even when every later listing times out', async () => {
+    const { w, a } = await loaded({ ...LEGACY(), 'mp.lastBackupBuild': 'build-1', 'mp.lastBackupVersion': '1.3.0' }, [PRE2()]);
+    const timeout = new DOMException('late', 'TimeoutError');
+    // the hook's own listing (the first) is answered; every later one times out
+    const script = (name, n) => (name === 'listBackupIds' && n > 1 ? { reject: timeout } : undefined);
+    const sc = scripted(a.store.fileStore(), script);
+    const out = await finish(withTasksLock(async (held) => {
+      const env = { local: a.local, files: sc.files };
+      const first = await a.fl.backups(held, env);
+      const listingsAfterBackups = sc.calls.filter((c) => c === 'listBackupIds').length;
+      const second = await a.fl.migrate(held, env);
+      return { first, second, listingsAfterBackups, listingsAtEnd: sc.calls.filter((c) => c === 'listBackupIds').length };
+    }, { mode: 'real', local: a.local }));
+    assert.equal(a.fl.lastRun().backups.pre2, 'existing');
+    assert.equal(out.first.ok, true);
+    assert.deepEqual({ ...out.second }, { ok: true });
+    assert.equal(out.listingsAtEnd, out.listingsAfterBackups, 'migrate listed nothing');
+    assert.equal(a.fl.lastRun().migrate, 'written');
+    assert.equal(w.read('hw.schema'), '2');
+    assert.equal(kindKeys(w, 'pre2').length, 1, 'no second pre2');
   });
 });
