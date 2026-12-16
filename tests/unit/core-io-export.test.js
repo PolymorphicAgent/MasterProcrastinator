@@ -165,6 +165,78 @@ describe('exportData: the file of §4.13 (item 15)', () => {
   });
 });
 
+/**
+ * Runs `fn` with `globalThis.Blob` replaced by a Proxy of itself that records the parts and options of every `new Blob(...)` (instanceof
+ * and every Blob method still work: the proxy has the real Blob as target). Returns the recorded constructions.
+ */
+async function recordingBlobs(fn) {
+  const Real = globalThis.Blob;
+  const made = [];
+  globalThis.Blob = new Proxy(Real, {
+    construct(target, args, newTarget) {
+      made.push({ parts: Array.isArray(args[0]) ? [...args[0]] : args[0], options: args[1] });
+      return Reflect.construct(target, args, newTarget === globalThis.Blob ? target : newTarget);
+    },
+  });
+  try {
+    await fn();
+  } finally {
+    globalThis.Blob = Real;
+  }
+  return made;
+}
+
+describe('exportData builds its file from parts (item 15; review fix loop 1, FX5-10)', () => {
+  // Mutations this describe must fail on (shown once in a scratch copy of src/core/io.js, never committed; the Log names them):
+  // `buildExportFile` calling `exportItems` with `hold: null` (every task file and the task icons inline in one string);
+  // `exportOneFile` returning its data URL with no `hold.hold` (the tile icons and the default icon inline).
+  test('the export Blob is made of one string part per stretch of JSON and one Blob part per stored file: task icon, task attachments, tile icon, default icon', async () => {
+    const w = storeWorld({ initial: CE_LOCAL, files: CE_FILES });
+    const a = boot(w);
+    await a.load();
+    let result;
+    const made = await recordingBlobs(async () => {
+      result = await finish(a.io.exportData({ includeAttachments: true, now: NOW }));
+    });
+    assert.equal(result.status, 'ok');
+    const exports = made.filter((m) => m.options?.type === 'application/json');
+    assert.equal(exports.length, 1, 'one Blob is made for the file');
+    const parts = exports[0].parts;
+    const blobParts = parts.filter((p) => typeof p !== 'string');
+    const stringParts = parts.filter((p) => typeof p === 'string');
+    assert.equal(parts.length, blobParts.length + stringParts.length, 'a part is a string or a Blob');
+    // v2-classic-edited: t_ce_full_task's icon and two attachments, t_ce_full_event's attachment, the tile icon and the default icon
+    // (each is its own stored file here, `f_ceicon01` twice: the tile and the default are the same record, read twice)
+    const texts = await Promise.all(blobParts.map((p) => p.text()));
+    assert.deepEqual(texts.slice().sort(), [
+      JSON.stringify(urlOfRecord('f_ceicon01')), // the task's icon
+      JSON.stringify(urlOfRecord('f_cefile01')),
+      JSON.stringify(urlOfRecord('f_cefile02')),
+      JSON.stringify(urlOfRecord('f_cefile03')),
+      JSON.stringify(urlOfRecord('f_ceicon01')), // the tile
+      JSON.stringify(urlOfRecord('f_ceicon01')), // the default icon
+    ].sort(), 'every stored file is its own part, quoted as a JSON string');
+    for (const id of CE_FILES) {
+      const b64id = b64(id);
+      assert.equal(stringParts.some((p) => p.includes(b64id)), false, `${id}'s data is in no string part`);
+    }
+    assert.ok(stringParts.length >= 2, 'the JSON around the files is in string parts');
+  });
+
+  test('with attachments off no file is read and the export is one string part (nothing to hold)', async () => {
+    const w = storeWorld({ initial: CE_LOCAL, files: CE_FILES });
+    const a = boot(w);
+    await a.load();
+    const made = await recordingBlobs(async () => {
+      await finish(a.io.exportData({ includeAttachments: false, now: NOW }));
+    });
+    const exports = made.filter((m) => m.options?.type === 'application/json');
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0].parts.length, 1);
+    assert.equal(typeof exports[0].parts[0], 'string');
+  });
+});
+
 describe('exportData: files that are down, missing, unreadable, and a group that is malformed', () => {
   test('file storage unavailable: refused "files" when attachments are on and something references a file; withoutFiles gives the markers; off asks nothing', async () => {
     const w = storeWorld({ initial: CE_LOCAL, files: CE_FILES });
