@@ -57,6 +57,7 @@ const L0 = listOf(item('t_a', { title: 'a' }), item('t_b', { title: 'b' }));
 const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
 const INL = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
 const INL_RAW = JSON.stringify(INL);
+const nonShadow = (w) => w.backupKeys().filter((k) => !k.startsWith('b_shadow_'));
 const storeWrites = (w) => w.origin.log.filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY);
 const noticeIds = (st) => st.notices.map((n) => n.id);
 const readJSON = (w, key) => JSON.parse(w.read(key));
@@ -661,6 +662,44 @@ describe('listBackups and deleteBackup (item 10)', () => {
     assert.deepEqual(storeWrites(w), []);
     const listing = await finish(a.store.listBackups());
     assert.deepEqual(listing.backups.map((b) => b.id), [daily.id], 'listing stays possible');
+  });
+
+  test('D4-2: a ready store, then another tab stores hw.schema 3: deleteBackup is refused schema-newer, the record and mp.protectedFiles stay, the store is read-only', async () => {
+    const w = storeWorld({ initial: { ...initial, 'hw.schema': '2' }, files: ['f_only'], backups: [daily, older] });
+    const a = await openTab(w);
+    assert.equal(a.store.state().phase, 'ready');
+    const protectedBefore = w.read('mp.protectedFiles');
+    const writesBefore = storeWrites(w).length;
+    w.origin.write('hw.schema', '3');
+    const r = await finish(a.store.deleteBackup(daily.id));
+    assert.deepEqual([r.status, r.reason, r.why], ['refused', 'read-only', 'schema-newer']);
+    assert.deepEqual(nonShadow(w), [daily.id, older.id].sort(), 'the record stays');
+    assert.equal(w.read('mp.protectedFiles'), protectedBefore);
+    assert.equal(w.read('mp.pendingDeletes'), null, 'nothing queued');
+    assert.equal(storeWrites(w).length, writesBefore, 'this store wrote nothing');
+    assert.deepEqual([a.store.state().phase, a.store.state().readOnly], ['read-only', 'schema-newer']);
+  });
+
+  test('D4-2: a hw.schema read that throws in the lock is failed unavailable and deletes nothing', async () => {
+    const w = storeWorld({ initial: { ...initial, 'hw.schema': '2' }, files: ['f_only'], backups: [daily, older] });
+    let armed = false;
+    const a = await openTab(w, 'A', {
+      wrap: (st) => ({
+        get length() { return st.length; },
+        key: (i) => st.key(i),
+        getItem: (k) => {
+          if (armed && k === 'hw.schema') throw new Error('storage unavailable');
+          return st.getItem(k);
+        },
+        setItem: (k, v) => st.setItem(k, v),
+        removeItem: (k) => st.removeItem(k),
+      }),
+    });
+    armed = true;
+    const r = await finish(a.store.deleteBackup(daily.id));
+    assert.deepEqual([r.status, r.cause], ['failed', 'unavailable']);
+    assert.deepEqual(nonShadow(w), [daily.id, older.id].sort());
+    assert.equal(w.read('mp.pendingDeletes'), null);
   });
 
   test('a ready store deletes; a store whose file store is unavailable refuses files and lists nothing; before the load it refuses not-loaded', async () => {

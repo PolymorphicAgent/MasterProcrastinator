@@ -2040,13 +2040,21 @@ export function createStore(options) {
   /**
    * Deletes one backup (§4.9: "Deleting backups stays possible in read-only mode"): in the lock, `backups.js`'s `deleteBackup` (the ids only that
    * backup held are queued before its record goes, then `mp.protectedFiles` is recomputed). Allowed in every read-only state but
-   * `'schema-newer'` (a build that a newer schema has outrun may not know every holder of the newer one); refused `files` when the file store is
+   * `'schema-newer'` (a build that a newer schema has outrun may not know every holder of the newer one: also a value stored after the load, read
+   * again in the lock); refused `files` when the file store is
    * not available. It reads no task list, so the foreign-pending state does not stop it.
    */
   async function deleteBackupOp(id) {
     if (typeof id !== 'string' || !id.startsWith('b_')) throw fail('deleteBackup', 'id must be a b_ key');
     return pipeline('save', { tasksWrite: false, needsFiles: true, backupDelete: true }, async (held) => {
       if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx: {} };
+      // D31 (§4.5, §4.9): a newer `hw.schema` stored after the load refuses too: read again here, in the lock, in one synchronous step.
+      const schema = schemaNewerNow();
+      if (schema === 'newer') {
+        enterSchemaNewer();
+        return refusedFor('read-only', { why: 'schema-newer' });
+      }
+      if (schema === 'failed') return { status: 'failed', cause: 'unavailable', ctx: {} };
       let res;
       try {
         res = await deleteBackupIn(held, env(), id);
