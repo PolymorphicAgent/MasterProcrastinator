@@ -1033,13 +1033,27 @@ export function importThemes(local, themes, { newThemeId: makeId = newThemeId } 
   const list = local.slice();
   const counts = { added: 0, copies: 0, unchanged: 0 };
   let changed = false;
+  // The list is indexed once and the index follows every push (fix loop 1, FX5-8): the first theme of an id, the key of every theme apart
+  // from its id, and the key of a theme as it is (made when a file theme meets its first local one of the id). No scan of the list.
+  const firstOfId = new Map();
+  const apartKeys = new Set();
+  const keyOfLocal = new Map();
+  const index = (t, apartKey) => {
+    if (!firstOfId.has(t.id)) firstOfId.set(t.id, t);
+    apartKeys.add(apartKey);
+  };
+  for (const t of list) if (isObj(t)) index(t, cleanKeyWithoutId(t));
+  const localKey = (t) => {
+    if (!keyOfLocal.has(t)) keyOfLocal.set(t, cleanKey(t));
+    return keyOfLocal.get(t);
+  };
   for (const T of themes) {
     const key = cleanKey(T);
-    const same = list.find((t) => isObj(t) && t.id === T.id);
+    const same = firstOfId.get(T.id);
     let toAdd = null;
     let kind = 'added';
     if (same !== undefined) {
-      if (cleanKey(same) === key) { counts.unchanged++; continue; }
+      if (localKey(same) === key) { counts.unchanged++; continue; }
       kind = 'copies';
     } else if (PRESET_THEME_IDS.includes(T.id)) {
       kind = 'copies';
@@ -1055,8 +1069,9 @@ export function importThemes(local, themes, { newThemeId: makeId = newThemeId } 
       toAdd = T;
     }
     const sameApartFromId = cleanKeyWithoutId(toAdd);
-    if (list.some((t) => isObj(t) && cleanKeyWithoutId(t) === sameApartFromId)) { counts.unchanged++; continue; }
+    if (apartKeys.has(sameApartFromId)) { counts.unchanged++; continue; }
     list.push(toAdd);
+    index(toAdd, sameApartFromId);
     counts[kind]++;
     changed = true;
   }

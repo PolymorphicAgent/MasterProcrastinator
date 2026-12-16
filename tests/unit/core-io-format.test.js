@@ -1101,6 +1101,60 @@ describe('importThemes', () => {
     assert.equal(r.value[1].name, 'Imported theme (imported)');
   });
 
+  // (fix loop 1, FX5-8) The list is indexed once. `oldImportThemes` is the function as it was (a scan of the growing list per file theme), the
+  // reference for the small case; the large one has a time budget. Mutation: the scans back (`list.find` and `list.some` of 635634a).
+  const oldImportThemes = (local, themes, makeId) => {
+    const withoutId = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'id'));
+    const cleanKey = (t) => { const c = cleanImportedTheme(t); return c === null ? null : canonicalJSON(c); };
+    const apart = (t) => { const c = cleanImportedTheme(t); return c === null ? null : canonicalJSON(withoutId(c)); };
+    const list = local.slice();
+    const counts = { added: 0, copies: 0, unchanged: 0 };
+    let changed = false;
+    for (const T of themes) {
+      const key = cleanKey(T);
+      const same = list.find((t) => isObj(t) && t.id === T.id);
+      let kind = 'added';
+      if (same !== undefined) {
+        if (cleanKey(same) === key) { counts.unchanged++; continue; }
+        kind = 'copies';
+      } else if (['midnight', 'soft-light'].includes(T.id)) kind = 'copies';
+      const toAdd = kind === 'copies' ? { ...T, id: makeId(), name: `${typeof T.name === 'string' ? T.name : 'Imported theme'} (imported)` } : T;
+      const a = apart(toAdd);
+      if (list.some((t) => isObj(t) && apart(t) === a)) { counts.unchanged++; continue; }
+      list.push(toAdd);
+      counts[kind]++;
+      changed = true;
+    }
+    return { value: changed ? list : null, counts };
+  };
+
+  test('the indexed import gives the old scan\'s result on a mixed list: duplicates in the file, a preset id, an id twice locally, non-objects', () => {
+    const local = [null, theme('custom_a', '#111111'), 7, theme('custom_a', '#999999'), theme('custom_b', '#222222', { name: 'other' })];
+    const file = [
+      theme('custom_a', '#111111'), theme('custom_a', '#999999'), theme('custom_a', '#333333'), theme('custom_a', '#333333'),
+      theme('midnight', '#444444'), theme('midnight', '#444444'), theme('custom_c', '#222222', { name: 'other' }), theme('custom_d', '#555555'),
+      theme('custom_d', '#666666'), theme('soft-light', '#555555'),
+    ].map((t) => cleanImportedTheme(t));
+    let n1 = 0;
+    let n2 = 0;
+    const now = importThemes(local, file, { newThemeId: () => `custom_9_${++n1}` });
+    const old = oldImportThemes(local, file, () => `custom_9_${++n2}`);
+    assert.deepEqual(now, old);
+    assert.equal(now.value.length > local.length, true);
+  });
+
+  test('5,000 file themes against 5,000 local ones finish within 2 s (no scan of the list per theme)', () => {
+    const mk = (prefix, i) => cleanImportedTheme({ id: `${prefix}${i}`, name: `n${prefix}${i}`, vars: { '--bg': `#${(i % 4096).toString(16).padStart(3, '0')}` }, extra: `${prefix}${i}` });
+    const local = Array.from({ length: 5000 }, (_, i) => mk('l', i));
+    const file = Array.from({ length: 5000 }, (_, i) => (i % 2 === 0 ? mk('f', i) : mk('l', i)));
+    const t0 = process.hrtime.bigint();
+    const r = importThemes(local, file);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.equal(r.counts.added, 2500);
+    assert.equal(r.counts.unchanged, 2500);
+    assert.ok(ms < 2000, `took ${ms} ms`);
+  });
+
   test('the default new id has classic\'s shape', () => {
     const r = importThemes([], [theme('midnight', '#333333')]);
     assert.match(r.value[0].id, /^custom_\d+_[a-z0-9]{6}$/);
