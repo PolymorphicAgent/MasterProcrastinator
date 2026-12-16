@@ -259,12 +259,10 @@ describe('importing the same file twice adds nothing (§4.13), and a noop writes
     'v1-export-fb25c75-initial.json', 'v1-export-markers.json', 'v1-export-unknown-fields.json', 'v1-hostile-files.json', 'v1-hostile-proto.json',
     'v2-classic11-export.json',
   ];
-  // OPEN ISSUE (brief item 10 against this test): a file item that holds a marker is stored without the file it stood for, and the same
-  // file merged again compares "marker" against "no icon", which item 10 (and core-io-format) pins as different content, so the second
-  // Merge makes a conflict copy and the third another. The brief's twice case names every accepted fixture; these two hold markers.
-  const MARKER_FILES = new Set(['v1-export-markers.json']);
+  // A marker carries no file: item 9 drops it, so the first import stores no file for it, and the second pass compares it with nothing in
+  // its place (item 10: a marker that matches nothing in its place stands for nothing). v1-export-markers.json and v2-export-v2.json hold markers.
   for (const file of FILES) {
-    test(`${file}: Merge into v2-classic-edited twice`, { todo: MARKER_FILES.has(file) ? 'brief item 10 pins a marker against no icon as different: see the progress file' : false }, async () => {
+    test(`${file}: Merge into v2-classic-edited twice`, async () => {
       const w = ceWorld();
       const a = boot(w);
       await a.load();
@@ -285,7 +283,7 @@ describe('importing the same file twice adds nothing (§4.13), and a noop writes
   }
 
   for (const markers of [true, false]) {
-    test(`v2-export-v2.json${markers ? '' : ' without its marker item'} with tiles, themes and settings ticked, twice (the settings change is applied once)`, { todo: markers ? 'brief item 10 pins a marker against no icon as different: see the progress file' : false }, async () => {
+    test(`v2-export-v2.json${markers ? '' : ' without its marker item'} with tiles, themes and settings ticked, twice (the settings change is applied once)`, async () => {
     const w = world({ ...CE_LOCAL, 'hw.mp_custom_themes_v1': JSON.stringify(THEMES.local['hw.mp_custom_themes_v1']) }, CE_IDS);
     const a = boot(w);
     await a.load();

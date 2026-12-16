@@ -1059,7 +1059,7 @@ item's types, v1.2.5). File references follow §4.12.
 - **Merge, by id:**
   - **Identical content** (every field except `updatedAt` and `importedFrom`; files compared by name, type and SHA-256
     (an item's files as its export would write them; an export marker equals any file in its place with its name and
-    type; a stored file whose record is missing equals a marker in its place or nothing, as the export writes it either
+    type, and nothing in its place (it carries no file, and its first import stored none); a stored file whose record is missing equals a marker in its place or nothing, as the export writes it either
     way; files of one import with the same bytes, type and name are one record)): skipped.
   - **Different content, and the imported `updatedAt` is strictly newer:** the imported item wins.
   - **Different content, and the local `updatedAt` is strictly newer:** the local item is kept, counted as "kept (yours

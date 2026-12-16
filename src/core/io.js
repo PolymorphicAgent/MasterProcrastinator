@@ -642,7 +642,8 @@ function sameIcon(imp, loc) {
   const nothing = loc === null || loc === undefined || loc.missing === true;
   if (imp === null) return nothing;
   if (imp.unreadable) return false;
-  if (imp.omitted) return loc !== null && loc !== undefined && !loc.unreadable;
+  // A marker carries no file: against nothing in its place it is nothing too (importing the same file twice adds nothing, §4.13).
+  if (imp.omitted) return loc === null || loc === undefined || !loc.unreadable;
   if (loc === null || loc === undefined || loc.missing || loc.omitted || loc.unreadable) return false;
   return sameFile(imp, loc);
 }
@@ -654,9 +655,21 @@ function sameAttachments(imp, loc) {
     const L = loc[j];
     const I = imp[i];
     if (L !== undefined && L.missing === true) {
-      if (I !== undefined && I.omitted === true && markerMatches(I, L)) { i++; j++; continue; }
+      if (I !== undefined && I.omitted === true) {
+        if (!markerMatches(I, L)) return false; // another name or type: not the file this reference stood for
+        i++; j++; continue;
+      }
       j++; // a missing record stands for nothing: a files-on export leaves it out
       continue;
+    }
+    if (I !== undefined && I.omitted === true && (L === undefined || (!L.unreadable && !markerMatches(I, L)))) {
+      i++; // a marker that matches nothing in its place stands for nothing (item 9 drops it, so its first import stored no file for it)
+      continue;
+    }
+    if (I !== undefined && I.omitted === true && L !== undefined && L.omitted !== true) {
+      const next = imp[i + 1];
+      // the local file is the one the next imported file stands for, not the marker's (a marker beside a file of its own name and type)
+      if (next !== undefined && next.omitted !== true && !next.unreadable && sameFile(next, L)) { i++; continue; }
     }
     if (I === undefined || L === undefined) return false;
     if (I.unreadable || L.unreadable) return false;
@@ -674,8 +687,9 @@ function sameAttachments(imp, loc) {
 /**
  * Identical content (§4.13): `a` the imported side and `b` the local side, each `{ plain, icon, attachments }`. Equal plain parts and
  * equal file parts, where a marker of the imported side equals any local descriptor in its place whose item entry has the same
- * name and type (an `iconOmitted` equals any local stored icon, a missing one included, never "no icon"), and a local `missing`
- * descriptor equals a marker in its place by that rule or else stands for nothing; then the lists have the same length.
+ * name and type (an `iconOmitted` equals any local stored icon, a missing one included, and nothing in its place: a marker carries no
+ * file), and a local `missing` descriptor equals a marker in its place by that rule or else stands for nothing; a marker that matches
+ * nothing in its place is skipped, as item 9 drops it; then the lists have the same length.
  */
 export function sameContent(a, b) {
   if (!a || !b || typeof a.plain !== 'string' || typeof b.plain !== 'string') return false;

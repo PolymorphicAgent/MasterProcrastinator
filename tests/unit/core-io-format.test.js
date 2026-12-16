@@ -557,14 +557,25 @@ describe('sameContent (item 10)', () => {
     assert.equal(sameContent(content(null, [marker('a.txt', 'image/png')]), local), false);
   });
 
-  test('an iconOmitted equals any local stored icon (a missing one too) and never "no icon"; no icon equals a missing one', () => {
+  // Changes on purpose in v1.2.5 (integrate): an `iconOmitted` against no icon was pinned as different; the twice-merge rule of §4.13 needs
+  // it equal (a marker carries no file, and its first import stored none), so the second Merge of a marker file adds no conflict copy.
+  test('an iconOmitted equals any local stored icon (a missing one too) and no icon (a marker carries no file); no icon equals a missing one', () => {
     assert.equal(sameContent(content({ omitted: true }), content(png)), true);
     assert.equal(sameContent(content({ omitted: true }), content({ missing: true })), true);
-    assert.equal(sameContent(content({ omitted: true }), content(null)), false);
+    assert.equal(sameContent(content({ omitted: true }), content(null)), true);
     assert.equal(sameContent(content(null), content({ missing: true })), true);
     assert.equal(sameContent(content(null), content(png)), false);
     assert.equal(sameContent(content(png), content(null)), false);
     assert.equal(sameContent(content({ omitted: true }), content({ unreadable: true })), false);
+  });
+
+  test('an attachment marker that matches nothing in its place stands for nothing; a local file it does not match still differs', () => {
+    assert.equal(sameContent(content(null, [marker('a.txt', 'text/plain')]), content(null, [])), true, 'a marker against no attachment');
+    assert.equal(sameContent(content(null, [marker('a.txt', 'text/plain'), { ...txt }]), content(null, [txt])), true, 'a leading marker, dropped by the first import');
+    assert.equal(sameContent(content(null, [{ ...txt }, marker('a.txt', 'text/plain')]), content(null, [txt])), true, 'a trailing marker');
+    assert.equal(sameContent(content(null, [marker('b.txt', 'text/plain')]), content(null, [txt])), false, 'another name stays different');
+    assert.equal(sameContent(content(null, [marker('a.txt', 'text/plain')]), content(null, [txt, txt])), false, 'a leftover local file');
+    assert.equal(sameContent(content(null, [marker('a.txt', 'text/plain'), { ...txt }]), content(null, [])), false, 'a file with no local one');
   });
 
   test('a missing local record (and a non-file-id reference) equals a marker with its entry\'s name and type, also equals no entry at all, and differs from another name', () => {
