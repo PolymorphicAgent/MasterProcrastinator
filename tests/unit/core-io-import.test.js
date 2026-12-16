@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicCommit, classicLoad, finish, item, settle, storeWorld } from '../helpers/store-world.js';
-import { sealedLocal } from '../helpers/seal.js';
+import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
 import { TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
@@ -170,7 +170,7 @@ describe('v2-classic11-export.json over v2-classic-edited.json (§7: Merge follo
     await a.load();
     const local = CE.local['hw.tasks'];
     const { p, r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'merge' });
-    assert.deepEqual(p.preview.merge.counts, { new: 4, updated: 1, conflicts: 1, unchanged: 0, keptNewer: 1, skippedInline: 0, filesKept: 0, filesDropped: 0 });
+    assert.deepEqual(p.preview.merge.counts, { new: 4, updated: 1, conflicts: 1, unchanged: 0, keptNewer: 1, skippedInline: 0, skippedUnprintable: 0, filesKept: 0, filesDropped: 0 });
     assert.equal(r.status, 'written');
     const stored = readJSON(w, 'hw.tasks');
     const byId = (id) => stored.find((t) => t.id === id);
@@ -826,6 +826,51 @@ describe('inline data is never lost: Merge skips and keeps it, Replace keeps it 
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// (fix loop 1, FX5-3) A local item nested deeper than JSON.stringify goes loads 'ready' (parseJSON has no recursion). A Merge of a newer file
+// item for it never replaces it (an Undo couldn't put it back): it is kept and counted under skippedUnprintable; a preview and an apply are a
+// result, never a throw. Mutation: `printable(X)` in mergeList's replace branch back to a bare `JSON.stringify`.
+describe('a local item too deeply nested to print (FX5-3)', () => {
+  const DEPTH = 100000;
+  const deepWorld = () => {
+    const deep = '['.repeat(DEPTH) + ']'.repeat(DEPTH);
+    const base = JSON.stringify(item('t_a', { title: 'old', updatedAt: 1 }));
+    const raw = `[${base.slice(0, -1)},"deep":${deep}}]`;
+    return { raw, w: storeWorld({ initial: { 'hw.tasks': raw, 'hw.tasksSeal': sealOf(raw) } }) };
+  };
+
+  test('a newer file item for it: the preview counts it skippedUnprintable, the apply writes nothing and does not throw', async () => {
+    const { raw, w } = deepWorld();
+    const a = boot(w);
+    assert.equal((await a.load()).phase, 'ready');
+    const text = exportText([item('t_a', { title: 'newer', updatedAt: 2 })]);
+    let p;
+    await assert.doesNotReject(async () => { p = await preview(a, text); });
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    assert.deepEqual(p.preview.merge.counts, { new: 0, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, skippedUnprintable: 1, filesKept: 0, filesDropped: 0 });
+    let r;
+    await assert.doesNotReject(async () => { r = await apply(a, p.plan, { mode: 'merge' }); });
+    assert.equal(r.status, 'noop', JSON.stringify(r));
+    assert.equal(w.read('hw.tasks'), raw);
+    assert.deepEqual(keysOfKind(w, 'preimport'), [], 'a noop takes no backup');
+  });
+
+  test('with other changes in the file the apply is a result too (the list it would print is refused "size"), and the local item stays byte for byte', async () => {
+    const { raw, w } = deepWorld();
+    const a = boot(w);
+    await a.load();
+    const text = exportText([item('t_a', { title: 'newer', updatedAt: 2 }), item('t_n', { title: 'brand new' })]);
+    let p;
+    await assert.doesNotReject(async () => { p = await preview(a, text); });
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    assert.equal(p.preview.merge.counts.skippedUnprintable, 1);
+    assert.equal(p.preview.merge.counts.new, 1);
+    let r;
+    await assert.doesNotReject(async () => { r = await apply(a, p.plan, { mode: 'merge' }); });
+    assert.deepEqual({ status: r.status, reason: r.reason, what: r.what }, { status: 'refused', reason: 'size', what: 'tasks' }, JSON.stringify(r));
+    assert.equal(w.read('hw.tasks'), raw, 'the unprintable item is never rewritten');
+  });
+});
+
 describe('an unreadable local list (§4.4 "A way out for hw.tasks")', () => {
   const corrupt = fixture('v1-classic-corrupt-tasks.json');
   const unreadableWorld = () => world({ ...asStored(corrupt.base), 'hw.tasks': corrupt.cases[0].raw }, []);

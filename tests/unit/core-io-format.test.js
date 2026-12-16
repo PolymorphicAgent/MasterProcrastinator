@@ -742,7 +742,7 @@ describe('mergeList (item 11): every Merge case', () => {
   test('an id missing locally is inserted after the last active item (and a deleted task comes back)', async () => {
     const r = await merge([A, null, B, C, 7], [{ id: 't_n', title: 'N', completed: false }]);
     assert.deepEqual(r.list.map((i) => (isObj(i) ? i.id : i)), ['t_a', null, 't_b', 't_n', 't_c', 7]);
-    assert.deepEqual(r.counts, { new: 1, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, filesKept: 0, filesDropped: 0 });
+    assert.deepEqual(r.counts, { new: 1, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0, filesKept: 0, filesDropped: 0 });
     assert.deepEqual(r.inserted, [{ id: 't_n', json: JSON.stringify({ id: 't_n', title: 'N', completed: false, attachments: [] }) }]);
     assert.deepEqual(r.replaced, []);
   });
@@ -851,7 +851,7 @@ describe('mergeList (item 11): every Merge case', () => {
     assert.equal(first.counts.updated, 1);
     assert.equal(first.counts.conflicts, 1);
     const second = await merge(first.list, file, { recs });
-    assert.deepEqual(second.counts, { new: 0, updated: 0, conflicts: 0, unchanged: 4, keptNewer: 0, skippedInline: 0, filesKept: 0, filesDropped: 0 });
+    assert.deepEqual(second.counts, { new: 0, updated: 0, conflicts: 0, unchanged: 4, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0, filesKept: 0, filesDropped: 0 });
     assert.deepEqual(second.list, first.list);
     assert.deepEqual(second.inserted, []);
     assert.deepEqual(second.replaced, []);
@@ -956,6 +956,22 @@ describe('mergeList (item 11): every Merge case', () => {
       const r2 = await merge([L2], [{ id: 't_q', title: 'Q2', updatedAt: 200, attachments: [m, { ...m }] }], { recs: lrecs2 });
       assert.deepEqual(r2.list[0].attachments.map((a) => a.id), ['f_att000000001', 'f_att000000002']);
       assert.equal(r2.counts.filesKept, 2);
+    });
+
+    // (fix loop 1, FX5-3) Mutation: `printable(X)` in the replace branch back to a bare `JSON.stringify`.
+    test('a local item nested too deep to print is never replaced: kept in place, counted skippedUnprintable; no throw', async () => {
+      let deep = [];
+      for (let i = 0; i < 100000; i++) deep = [deep];
+      const X = { id: 't_deep', title: 'old', completed: false, updatedAt: 10, deep };
+      const r = await merge([X], [{ id: 't_deep', title: 'new', completed: false, updatedAt: 50 }]);
+      assert.equal(r.list[0], X, 'the same object, in place');
+      assert.equal(r.counts.skippedUnprintable, 1);
+      assert.equal(r.counts.updated, 0);
+      assert.deepEqual(r.replaced, []);
+      // an equal stamp makes a conflict copy of the file item, whose own data prints: no throw there either
+      const eq = await merge([X], [{ id: 't_deep', title: 'new', completed: false, updatedAt: 10 }]);
+      assert.equal(eq.counts.conflicts, 1);
+      assert.equal(eq.list[0], X);
     });
 
     // (fix loop 1, FX5-4) Mutation: the literal type compare in `markerMatches`.

@@ -906,7 +906,7 @@ export function mergeList(local, prepared, known, ids) {
     for (let i = out.length - 1; i >= 0; i--) if (isObj(out[i]) && !out[i].completed) return i + 1;
     return 0;
   };
-  const counts = { new: 0, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, filesKept: 0, filesDropped: 0 };
+  const counts = { new: 0, updated: 0, conflicts: 0, unchanged: 0, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0, filesKept: 0, filesDropped: 0 };
   const inserted = [];
   const replaced = [];
   const needs = [];
@@ -937,10 +937,13 @@ export function mergeList(local, prepared, known, ids) {
     const fu = stampOf(P.updatedAt);
     const xu = stampOf(X.updatedAt);
     if (fu !== null && xu !== null && fu > xu) {
+      // A local item nested deeper than JSON.stringify goes can't be put back by an Undo: it is kept in place, never replaced (fix loop 1, FX5-3).
+      const before = printable(X);
+      if (before === null) { counts.skippedUnprintable++; continue; }
       const tally = { filesKept: 0, filesDropped: 0 };
       const item = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known));
       out[out.indexOf(X)] = item;
-      replaced.push({ id: X.id, before: jsonOf(X), after: jsonOf(item) });
+      replaced.push({ id: X.id, before, after: jsonOf(item) });
       counts.updated++;
       counts.filesKept += tally.filesKept;
       counts.filesDropped += tally.filesDropped;
