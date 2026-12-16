@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-15, UTC** (v1.2.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-16, UTC** (v1.2.4's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -21,11 +21,14 @@ this file at the next Finalize.
   `main` and `v1.1`.
 - **Pending with the owner:** retire the Oracle host once 1.1 has been in use for a few days (CP-1 step 10; until then it
   is the rollback target, §2.9). The owner has said they will retire it soon; remind them until it is done.
-- **v1.2.0, v1.2.1, v1.2.2 and v1.2.3 are merged** (time and Markdown; adapters, schema, ids, locks; IndexedDB, files,
-  references, backups; the store and the fresh-read guard: `src/core/` and `src/ui/raster.js`, nothing shipped imports
-  them yet, and no served file changed). **D30 is accepted** (the owner, 2026-12-15): v2's "keep" writes the marker as
-  classic's Keep does.
-- **Next step for a parent:** plan v1.2.4 (Migration and undo, ★) from roadmap §7.
+- **v1.2.0, v1.2.1, v1.2.2, v1.2.3 and v1.2.4 are merged** (time and Markdown; adapters, schema, ids, locks; IndexedDB,
+  files, references, backups; the store and the fresh-read guard; the first-load steps, the inline-data move and undo:
+  `src/core/` and `src/ui/raster.js`, nothing shipped imports them yet, and no served file changed). **D30 is accepted**
+  (the owner, 2026-12-15): v2's "keep" writes the marker as classic's Keep does. **D31 is accepted** (the owner,
+  2026-12-15): a profile with no key a backup would hold takes no `pre2`, `prerelease` or `daily` and gets `hw.schema`
+  `'2'` at once, no `daily` is taken on a day that already has a `pre2`, `prerelease` or `daily`, and no backup is
+  deleted while a newer `hw.schema` is stored.
+- **Next step for a parent:** plan v1.2.5 (Import, export, restore, storage, ★) from roadmap §7.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
@@ -52,10 +55,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | fix/b30-flake | 6e079fc | `bugs-b30.spec.js` item 24's test waited on the request count, not on the held events, and failed about 1 run in 5 alone (on `main` too); it now disarms the held reads only when both are held; a test change only |
 | v1.2.2 IndexedDB, files, references, backups (★) | the merge after its Finalize commit | `src/core/db.js` (the file store over `masterProcrastinator` and the preview's `mpPreview`, fresh puts with their deadlines), `blobs.js` (kinds by their bytes, display and download URLs, one read and one URL per file while shown), `refs.js` (the holder set, `mp.protectedFiles`, the queue and the processor, classic's rules), `backups.js` (create, copy, list, delete, retention), `src/ui/raster.js`, the lock token and `mpPreview` in `adapters.js`, backup ids in `ids.js`; the harness page `files.html` and `files.spec.js`; no classic file changed |
 | v1.2.3 store (★) | the merge after its Finalize commit | `src/core/store.js` (the one writer of `hw.tasks`, the seal, the marker, `mp.sealBrokenHandled` and the group keys: the load, the pair rule, `foreign` backups and `pendingForeign` with D30, the pipeline, the operations, the inline guard, `run`/`tx`, "Export raw data"), the list positions in `schema.js`, and **the fresh-read guard** in `adapters.js` (`withTasksLock(fn, { local })`: `mp.lockGen` and the receipt locks `mp.tasks.gen:<n>`, `StaleReadError`; `refs.js` and `backups.js` follow it) after §7's check found stale reads right after the lock's grant in Firefox and WebKit; `store-world.js`, the harness page `store.html`, `stale-read.spec.js` and `store.spec.js`; no classic file changed |
+| v1.2.4 migration and undo (★) | the merge after its Finalize commit | `src/core/migrate.js` (the `backups` and `migrate` hooks of the store's load: `pre2` as a hard gate, `prerelease` and `daily`, the pressure roll-off, `hw.schema`; `daily` and `dailyTick`), `inline.js` (classic's decoder, `casPatch`, `moveInlineFiles`: puts outside the lock, a compare-and-swap patch per item), `undo.js` (`undoUpdates` with a compare-and-swap per field, `undoRemoval`, `undoMoves`); the store gains `moveInlineItem` (the inline guard's one exception), `run`'s `wait`, `listBackups`, `deleteBackup`, `noteBackupFailure` and `hw.schema` checked again in the lock, `schema.js` the three first-load keys; `classicCommit` in `store-world.js`, the harness page `migrate.html` and `migrate.spec.js`; D31; no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.2.4 onward, in §7's order.
+1. v1.2.5 onward, in §7's order.
 
 ## Time gates
 
@@ -83,6 +87,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.2.1 with `main` merged | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.1 8806960 | 1668 | 421 | 2833 passed, 102 skipped; timing pass 11 passed, 2 skipped | e2e 10.3 min |
 | New machine, v1.2.2's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.2 218f9e7 | 1989 | 421 | 2875 passed, 102 skipped; timing pass 16 passed, 2 skipped | e2e 12.0 min |
 | New machine, v1.2.3's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.3 f6cfa4f | 2352 | 421 | 2920 passed, 104 skipped, 1 load failure (`bugs-b21:677`, 3 of 3 alone); timing pass 21 passed, 2 skipped | not recorded (the integrate run at 9a1d9bc: e2e 11.0 min) |
+| New machine, v1.2.4's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.4 0f87e9d | 2656 | 421 | 2939 passed, 105 skipped, 1 load failure (webkit `store-putback-events:62`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 12.7 min (e2e normal pass; timing pass 3.0 min) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -174,6 +179,9 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
 - **v1.2.3 (integrate and fix loops), at 14 workers:** `[desktop] bugs-b21:677` ("a read held across two dialogs") seen again
   once under a full load in fix loop 2's run (v1.2.2's entry above has it too), 3 of 3 alone; integrate's run and fix
   loop 1's were clean. If it recurs, look at its blob reads before calling it load.
+- **v1.2.4 (fix loop 1), at 14 workers:** `[webkit] store-putback-events:62` (C6, a 60 s `page.goto` timeout) seen once under a full load, 3 of 3
+  alone; its sibling cases C4 and C9 had the same kind in v1.1.4's and v1.1.6's entries above. The first pass failing stopped the
+  timing pass, which was then run alone and passed.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.
