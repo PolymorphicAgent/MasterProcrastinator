@@ -19,9 +19,12 @@
 // section 4.2; before any v2 write and in the `pre2` blob the check stays byte for byte). Every other seeded key (settings, tiles, themes, unknown
 // `mp.*` keys) is stored byte for byte at the end.
 //
+// The moved items: the expectation is derived from the seeded item by `expectedMoved` (every inline entry replaced by `{ id, name, type }` at the same
+// index, the icon's three legacy keys by `iconId`), and `MOVES` counts the moves of the inline fixtures by hand (M4-1).
+//
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): `hw.schema` written over a 'schema-newer'
 // profile (the store's in-lock check and the hooks' guard both removed); the inline move rewriting an item that holds no inline data (the store's
-// `moveInlineItem` normalizing every item through `patchItem`); a `pre2` that drops a key (`noFirstVisit`).
+// `moveInlineItem` normalizing every item through `patchItem`); a `pre2` that drops a key (`noFirstVisit`); `casPatch` dropping the matched inline entries and `casPatch` never patching (M4-1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -116,6 +119,15 @@ function buildCorpus() {
 
 const corpus = buildCorpus();
 
+/** How many items of the seeded list the move moves, written out from the fixtures (so a derivation that finds none can't pass for a move that does nothing). */
+const MOVES = {
+  'v1-inline-legacy.json (as seeded)': 4, // t_leg_1 to t_leg_4
+  'v1-classic-legacy-inline.json (as seeded)': 2,
+  'v1-inline-near-quota.json (as seeded)': 3,
+  'v1-inline-odd-shapes.json (as seeded)': 1, // t_odd_1 only: t_odd_2 has no icon data, t_odd_3's iconDataURL is ''
+};
+
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The round trip
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -160,6 +172,82 @@ function boot(w, label) {
 function counter() {
   let n = 0;
   return () => `f_rt${++n}`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// What the move must have done to a seeded item (written out from the roadmap's rules, derived from the seed, never from the run)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const REF_ID = /^f_rt\d+$/;
+const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
+/** An icon that is inline data: no `iconId`, a truthy `iconDataURL` (roadmap section 4.4). */
+const seededInlineIcon = (t) => !t.iconId && !!t.iconDataURL;
+/** An attachment entry that is inline data: an object with a truthy `dataURL` and a falsy `id`. */
+const seededInlineEntry = (a) => isObj(a) && !!a.dataURL && !a.id;
+/** Whether a data URL decodes: a comma, and base64 that `atob` takes or percent escapes that are all two hex digits. */
+function decodes(dataURL) {
+  if (typeof dataURL !== 'string') return false;
+  const comma = dataURL.indexOf(',');
+  if (comma < 0) return false;
+  const data = dataURL.slice(comma + 1);
+  if (dataURL.slice(0, comma).includes('base64')) {
+    try {
+      atob(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return !/%(?![0-9a-fA-F]{2})/.test(data);
+}
+/** The type of a data URL's header: the `:(.*?);` group, else `application/octet-stream`. */
+const mimeOf = (dataURL) => /:([^\n\r\u2028\u2029]*?);/.exec(dataURL.slice(0, dataURL.indexOf(',')))?.[1] ?? 'application/octet-stream';
+
+/** Whether the move is expected to move a seeded item: an object that holds inline data and whose every data URL decodes. */
+function expectedToMove(t) {
+  if (!isObj(t) || typeof t.id !== 'string') return false;
+  const entries = Array.isArray(t.attachments) ? t.attachments.filter(seededInlineEntry) : [];
+  if (!seededInlineIcon(t) && entries.length === 0) return false;
+  return (!seededInlineIcon(t) || decodes(t.iconDataURL)) && entries.every((a) => decodes(a.dataURL));
+}
+
+/**
+ * The seeded item as it must be once moved, every new file id written as the string '<f>': each inline entry replaced by `{ id, name, type }` at
+ * its index (the name `'file'` and the header's type when it had none), the icon's three legacy keys replaced by `iconId`, an entry with neither
+ * `id` nor `dataURL` dropped as classic's normalizer does, every other entry and key as seeded.
+ */
+function expectedMoved(seeded, seededRaw) {
+  const t = HAS_RESERVED.test(seededRaw) ? parseJSON(seededRaw) : JSON.parse(seededRaw);
+  const out = { ...t };
+  if (seededInlineIcon(t)) {
+    delete out.iconDataURL;
+    delete out.iconName;
+    delete out.iconType;
+    out.iconId = '<f>';
+  }
+  if (Array.isArray(t.attachments) && t.attachments.some(seededInlineEntry)) {
+    out.attachments = [];
+    for (const a of t.attachments) {
+      if (!isObj(a)) out.attachments.push(a);
+      else if (seededInlineEntry(a)) out.attachments.push({ id: '<f>', name: isNonEmptyString(a.name) ? a.name : 'file', type: isNonEmptyString(a.type) ? a.type : mimeOf(a.dataURL) });
+      else if (a.dataURL) out.attachments.push(a);
+      else if (a.id) {
+        const ref = { id: a.id };
+        if (a.name !== undefined) ref.name = a.name;
+        if (a.type !== undefined) ref.type = a.type;
+        out.attachments.push(ref);
+      }
+    }
+  }
+  return out;
+}
+
+/** A stored item with its move-made file ids (f_rt1, f_rt2, ...) written as '<f>', so it compares with `expectedMoved`. */
+function withPlaceholders(t) {
+  const out = { ...t };
+  if (typeof out.iconId === 'string' && REF_ID.test(out.iconId)) out.iconId = '<f>';
+  if (Array.isArray(out.attachments)) out.attachments = out.attachments.map((a) => (isObj(a) && typeof a.id === 'string' && REF_ID.test(a.id) ? { ...a, id: '<f>' } : a));
+  return out;
 }
 
 describe('the corpus is every fixture', () => {
@@ -236,6 +324,9 @@ describe('round trips: v2 load, the move, a classic edit, a second v2 load (ever
       assert.ok(['done', 'ended', 'none'].includes(move.status), move.status);
       const afterMove = w.read('hw.tasks');
       if (move.status === 'none') assert.equal(afterMove, before, 'nothing to move: the list is not rewritten');
+      const wantMoved = (seededItems ?? []).filter(expectedToMove).map((t) => t.id);
+      if (Object.hasOwn(MOVES, entry.name)) assert.equal(wantMoved.length, MOVES[entry.name], 'the table counts the seeded items that move');
+      assert.deepEqual(move.moved ?? [], wantMoved, 'the items the move moved are the seeded items that hold inline data that decodes');
       await finish(a.store.close(), 120000);
 
       // 3. the classic edit
@@ -266,17 +357,23 @@ describe('round trips: v2 load, the move, a classic edit, a second v2 load (ever
         seededItems.forEach((seededItem, i) => {
           const was = JSON.stringify(seededItem);
           const now = stored[i];
-          if (i === editedAt) {
-            assert.equal(now.title, 'classic edit', 'classic\'s edit is in the list');
+          if (i === editedAt) assert.equal(now.title, 'classic edit', 'classic\'s edit is in the list');
+          if (expectedToMove(seededItem)) {
+            // moved: the seeded item with each inline entry replaced by { id, name, type } at its index and the icon's legacy keys by iconId
+            const want = expectedMoved(seededItem, was);
+            const got = withPlaceholders(now);
+            if (i === editedAt) {
+              // classic retitled this one after the move: everything else of it is as the move left it
+              for (const o of [want, got]) {
+                delete o.title;
+                delete o.updatedAt;
+              }
+            }
+            assert.deepEqual(got, want, `item ${i} is the seeded item with its inline entries replaced by references`);
+            assert.equal(holdsInlineData(now), false, `item ${i} holds no inline data`);
             return;
           }
-          const inlineAtStart = isObj(seededItem) && holdsInlineData(seededItem);
-          if (inlineAtStart && isObj(now) && !holdsInlineData(now)) {
-            // moved: references and no inline data (an iconDataURL beside an iconId, or a dataURL beside an id, is a stored reference's leftover)
-            assert.ok(!(now.iconDataURL && !now.iconId), `${i}: no inline icon is left`);
-            for (const att of now.attachments ?? []) assert.ok(!(isObj(att) && att.dataURL && !att.id), `${i}: no inline attachment is left`);
-            return;
-          }
+          if (i === editedAt) return;
           const expected = wrote && HAS_RESERVED.test(was) ? JSON.stringify(parseJSON(was)) : was;
           assert.equal(JSON.stringify(now), expected, `item ${i} keeps its JSON`);
         });
