@@ -734,8 +734,11 @@ function sameAttachments(imp, loc) {
 
 /**
  * The pairs of the alignment of imported attachment descriptors `imp` with local ones `loc`, as a `Map` from an imported index to a local
- * index: the strict alignment when the lists are the same content, else the one with the most pairs (an imported marker keeps its local
- * file when the item is replaced by a newer one whose other entries differ). `null` past `ALIGN_CELL_LIMIT`.
+ * index: the strict alignment when the lists are the same content, else the one that keeps the most local files for the markers (an
+ * imported marker keeps its local file when the item is replaced by a newer one whose other entries differ). The fallback scores marker
+ * pairs only (fix loop 2, FX5-15): a marker paired with a local entry whose record is present weighs 2, with a missing entry 1, so a
+ * dangling reference never wins a marker over a present file of the same name and type; file pairs weigh 0 and are not made. `null` past
+ * `ALIGN_CELL_LIMIT`.
  */
 function alignPairs(imp, loc) {
   if (tooBig(imp, loc)) return null;
@@ -754,19 +757,23 @@ function alignPairs(imp, loc) {
     }
     return pairs;
   }
+  // The weight of pairing imp[i] with loc[j]: 0 (not made) for a file or an unpairable entry.
+  const weight = (i, j) => (imp[i].omitted === true && pairable(imp[i], loc[j]) ? (loc[j].missing === true ? 1 : 2) : 0);
   const best = new Int32Array((n + 1) * w);
   for (let i = n; i >= 0; i--) {
     for (let j = m; j >= 0; j--) {
       if (i === n || j === m) continue;
       let v = Math.max(best[(i + 1) * w + j], best[i * w + j + 1]);
-      if (pairable(imp[i], loc[j])) v = Math.max(v, best[(i + 1) * w + j + 1] + 1);
+      const wt = weight(i, j);
+      if (wt > 0) v = Math.max(v, best[(i + 1) * w + j + 1] + wt);
       best[i * w + j] = v;
     }
   }
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
-    if (pairable(imp[i], loc[j]) && best[i * w + j] === best[(i + 1) * w + j + 1] + 1) { pairs.set(i, j); i++; j++; }
+    const wt = weight(i, j);
+    if (wt > 0 && best[i * w + j] === best[(i + 1) * w + j + 1] + wt) { pairs.set(i, j); i++; j++; }
     else if (best[i * w + j] === best[(i + 1) * w + j]) i++;
     else j++;
   }

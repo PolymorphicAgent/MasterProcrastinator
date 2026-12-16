@@ -386,6 +386,61 @@ describe('markers keep the local files (item 11)', () => {
     assert.deepEqual(readJSON(w, 'hw.tasks')[0].attachments, [{ id: 'f_gone0001', name: 'A.txt', type: 'text/plain' }]);
   });
 
+  // (fix loop 2, FX5-15) The fallback alignment (the lists differ, as they do for a newer file item) scores marker pairs only: a marker paired
+  // with a local entry whose record is present weighs 2, with a missing one 1. Mutation: the old count of every pair, file pairs and missing
+  // entries alike (the marker takes the earliest local entry of its name, here the dangling one, and the present file is unlinked).
+  test('a marker prefers the present local file over a dangling entry of the same name and type, in a newer item that also adds a file', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [{ id: 'f_gone0001', name: 'B.txt', type: 'text/plain' }, { id: 'f_bfile001', name: 'B.txt', type: 'text/plain' }],
+    });
+    const w = world(sealedLocal([X]), ['f_bfile001']);
+    const a = boot(w);
+    await a.load();
+    const F = {
+      ...item('t_x', { title: 'new', updatedAt: 2000 }),
+      attachments: [{ name: 'q.txt', type: 'text/plain', dataURL: textURL('q') }, { name: 'B.txt', type: 'text/plain', omitted: true }],
+    };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.updated, 1);
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(p.preview.merge.counts.filesDropped, 0);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    const atts = readJSON(w, 'hw.tasks')[0].attachments;
+    assert.deepEqual(atts.map((x) => x.name), ['q.txt', 'B.txt']);
+    assert.equal(atts[1].id, 'f_bfile001', 'the present file is kept');
+    const queued = (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes')).map((e) => e.id);
+    assert.deepEqual(queued, ['f_gone0001'], 'only the dangling reference is queued');
+  });
+
+  // (fix loop 2, FX5-15) A crossing: the file lists [marker B, file A] and the local item [A, B]. The marker keeps B (it is not given up for a
+  // file pair that crosses it); the file's A (the same bytes as the local A, which the crossing leaves unpaired) is stored again and the local A, which nothing names, is queued. Mutation: the old maximum of all pairs.
+  test('a marker keeps its local file when a file entry of the same list crosses it', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [{ id: 'f_afile001', name: 'A.txt', type: 'text/plain' }, { id: 'f_bfile001', name: 'B.txt', type: 'text/plain' }],
+    });
+    const rec = (id, name, text) => ({ id, blob: new Blob([text], { type: 'text/plain' }), name, type: 'text/plain' });
+    const w = storeWorld({ initial: sealedLocal([X]), backups: [rec('f_afile001', 'A.txt', 'A'), rec('f_bfile001', 'B.txt', 'B')] });
+    const a = boot(w);
+    await a.load();
+    // the file's A has the local A's name, type and bytes: a file pair that crosses the marker's
+    const F = {
+      ...item('t_x', { title: 'new', updatedAt: 2000 }),
+      attachments: [{ name: 'B.txt', type: 'text/plain', omitted: true }, { name: 'A.txt', type: 'text/plain', dataURL: textURL('A') }],
+    };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.updated, 1);
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(p.preview.merge.counts.filesDropped, 0);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    const atts = readJSON(w, 'hw.tasks')[0].attachments;
+    assert.deepEqual(atts.map((x) => x.name), ['B.txt', 'A.txt']);
+    assert.equal(atts[0].id, 'f_bfile001', 'the marker keeps B');
+    const queued = (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes')).map((e) => e.id);
+    assert.deepEqual(queued, ['f_afile001'], 'only the replaced A is queued');
+  });
+
   // (fix loop 1, FX5-4) A marker names a file by its label (classic keeps `image/svg+xml`, v2's import stores the sniffed
   // `application/octet-stream`), so one profile's marker must match the same file in the other, in both directions. Mutation: the literal
   // type compare in `markerMatches` (no stored-type comparison under the record's bytes).
