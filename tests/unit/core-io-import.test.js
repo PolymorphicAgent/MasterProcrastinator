@@ -1055,6 +1055,8 @@ describe('another tab writes during the puts (item 18 step 6)', () => {
     const p = await preview(a, twoFiles());
     holdSecondPut(w);
     const pending = a.io.applyImport(p.plan, { mode: 'replace' });
+    let foreignWhenResolved = -1;
+    pending.then(() => { foreignWhenResolved = keysOfKind(w, 'foreign').length; }, () => {});
     await settle(200);
     const oldList = JSON.parse(w.read('hw.tasks'));
     oldList.push(item('t_from_old_tab'));
@@ -1064,8 +1066,9 @@ describe('another tab writes during the puts (item 18 step 6)', () => {
     w.fake.onRequest = undefined;
     assert.equal(r.status, 'refused', JSON.stringify(r));
     assert.ok(['changed', 'foreign-pending'].includes(r.reason), r.reason);
-    assert.equal(keysOfKind(w, 'foreign').length > 0 || a.store.state().pendingForeign !== null, true, 'the store decided the old tab\'s write');
-    assert.equal(keysOfKind(w, 'foreign').length, 1, 'the store kept a foreign backup of the state before adopting it');
+    // the decision ran inside the Replace's own hold (its read loop), so the backup exists when the Replace answers; without the
+    // read loop the store's own event path would decide after the lock is free
+    assert.equal(foreignWhenResolved, 1, 'the store kept a foreign backup of the state before adopting the old tab\'s write, before the Replace answered');
     assert.ok(w.read('hw.tasks').includes('t_from_old_tab'), 'the old tab\'s write is not overwritten');
   });
 
@@ -1190,5 +1193,29 @@ describe('the call itself: arguments, plans, counts, and a partial result', () =
     assert.deepEqual(added.filter((k) => !referenced.has(k)), [], 'the records nothing references are gone');
     assert.ok(added.some((k) => referenced.has(k)), 'the record shared with an imported task remains');
     assert.equal(w.read('mp.tiles'), CE_LOCAL['mp.tiles']);
+  });
+});
+
+describe('storage failures at the preview are results', () => {
+  const failGets = (w, name) => {
+    w.fake.onRequest = ({ op, key }) => (op === 'get' && typeof key === 'string' && key.startsWith('f_') ? { kind: 'error', name } : undefined);
+  };
+
+  test('a record read that fails while the kept references are checked, or while the local files are described: failed with the cause, nothing written', async () => {
+    for (const [name, cause] of [['QuotaExceededError', 'full'], ['UnknownError', 'unavailable']]) {
+      const w = ceWorld();
+      const a = boot(w);
+      await a.load();
+      const before = snapshot(w);
+      failGets(w, name);
+      // a bare reference: the existence check reads the record
+      const bare = await preview(a, exportText([{ id: 't_x', title: 'x', iconId: 'f_ceicon01' }]));
+      assert.deepEqual(bare, { status: 'failed', cause }, name);
+      // the same item as a local one: describing the local item's files reads its records
+      const same = JSON.stringify({ version: 1, tasks: [CE.local['hw.tasks'].find((t) => t.id === 't_ce_full_task')].map(({ iconId, attachments, ...rest }) => ({ ...rest, iconOmitted: true, attachments: [{ name: 'notes.txt', type: 'text/plain', omitted: true }] })) });
+      assert.deepEqual(await preview(a, same), { status: 'failed', cause }, `${name}: describing local files`);
+      w.fake.onRequest = undefined;
+      assert.deepEqual(snapshot(w), before);
+    }
   });
 });

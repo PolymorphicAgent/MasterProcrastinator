@@ -32,7 +32,7 @@
 // preview computed (`items`: a `Map` from a local item object to `{ icon, attachments }`; `records`: a `Map` from a file id to its
 // record descriptor, or `null` for a missing record).
 
-import { isHeld } from './adapters.js';
+import { ReadOnlyError, isHeld } from './adapters.js';
 import { createBackup } from './backups.js';
 import { fileKind, isSafeImageKind } from './blobs.js';
 import { putDeadlineMs } from './db.js';
@@ -1906,7 +1906,7 @@ async function writeGroup(tx, key, group, apply) {
       return out;
     });
   } catch (err) {
-    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    if (err instanceof ReadOnlyError) throw err;
     return { res: { status: 'failed', cause: 'unavailable' }, rec: null, c: {} };
   }
   const c = res.ctx === undefined ? {} : res.ctx;
@@ -1938,7 +1938,7 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
     }
     if (boxes.settings && prep.settings !== null) classicRaws = classicRawsOf((k) => localAdapter.get(k));
   } catch (err) {
-    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    if (err instanceof ReadOnlyError) throw err;
     return { status: 'failed', cause: 'unavailable' };
   }
   const readable = R.verdict.state !== 'unreadable';
@@ -2079,7 +2079,7 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
     try {
       R2 = tx.readTasks();
     } catch (err) {
-      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      if (err instanceof ReadOnlyError) throw err;
       dropPuts();
       return failedResult('commit', 'unavailable', { backupId });
     }
@@ -2219,8 +2219,6 @@ async function applyImportIn(ctx, plan, mode, boxes) {
 
 // ---------- undo (item 21) ----------
 
-const isLiveStatus = (s) => s === 'written' || s === 'noop';
-
 /** The tasks part of an Undo after a Merge: the inverse patches in one `patchTasks` (item 21). */
 async function undoMergedTasks(tx, t, now, kept) {
   const res = await tx.patchTasks((list, c) => {
@@ -2269,7 +2267,7 @@ async function undoReplacedTasks(tx, t) {
   try {
     current = tx.readTasks();
   } catch (err) {
-    if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+    if (err instanceof ReadOnlyError) throw err;
     return { status: 'failed', cause: 'unavailable' };
   }
   if (current.raw === t.before || ((current.raw === null || current.raw === '') && verdict.value.length === 0 && (t.before === null || t.before === ''))) return { status: 'noop' };
@@ -2308,14 +2306,13 @@ async function undoRecordIn(ctx, record, tx) {
         if (res.cause !== undefined) part.cause = res.cause;
       }
     } catch (err) {
-      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      if (err instanceof ReadOnlyError) throw err;
       part = { status: 'failed', cause: 'unavailable' };
     }
     groups.activeTheme = part;
   }
   for (const k of [...record.keys].reverse()) {
     let res;
-    const c = {};
     try {
       res = await tx.patchKey(k.key, (value, c2) => {
         if (tx.env.local.get(k.key) !== k.written) return null;
@@ -2325,10 +2322,10 @@ async function undoRecordIn(ctx, record, tx) {
         return before.value;
       });
     } catch (err) {
-      if (err !== null && typeof err === 'object' && err.name === 'ReadOnlyError') throw err;
+      if (err instanceof ReadOnlyError) throw err;
       res = { status: 'failed', cause: 'unavailable', ctx: {} };
     }
-    Object.assign(c, res.ctx);
+    const c = res.ctx === undefined ? {} : res.ctx;
     const part = {};
     if (res.status === 'written') {
       part.status = 'written';

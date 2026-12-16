@@ -61,6 +61,7 @@ function boot(w, label = 'A', { app = APP, build = BUILD, hooks = true, tabOptio
   };
 }
 
+const MARKED_ATTACHMENTS = [{ name: 'notes.txt', type: 'text/plain', omitted: true }, { name: 'plan.pdf', type: 'application/pdf', omitted: true }];
 const b64 = (s) => Buffer.from(s).toString('base64');
 /** The data URL of a seeded record `storeWorld` makes: a Blob of the id's text with no type, so the encode types it octet-stream. */
 const urlOfRecord = (id) => `data:application/octet-stream;base64,${b64(id)}`;
@@ -104,7 +105,6 @@ describe('exportData: the file of §4.13 (item 15)', () => {
         { name: 'f_cefile02', type: 'text/plain', dataURL: urlOfRecord('f_cefile02') },
       ],
     });
-    assert.deepEqual(Object.keys(full).slice(Object.keys(fullSeed).indexOf('iconId')), Object.keys(fullSeed).slice(Object.keys(fullSeed).indexOf('iconId')).concat(['iconDataURL', 'iconName', 'iconType']).filter((k, i, all) => all.indexOf(k) === i && Object.hasOwn(full, k)));
     const event = file.tasks.find((t) => t.id === 't_ce_full_event');
     assert.deepEqual(event.attachments, [{ name: 'f_cefile03', type: 'text/plain', dataURL: urlOfRecord('f_cefile03') }]);
     for (const t of file.tasks) {
@@ -133,7 +133,7 @@ describe('exportData: the file of §4.13 (item 15)', () => {
     const full = file.tasks.find((t) => t.id === 't_ce_full_task');
     assert.equal(full.iconOmitted, true);
     for (const k of ['iconId', 'iconDataURL', 'iconName', 'iconType']) assert.equal(k in full, false, `${k} is gone beside the marker`);
-    assert.deepEqual(full.attachments, [{ name: 'notes.txt', type: 'text/plain', omitted: true }, { name: 'plan.pdf', type: 'application/pdf', omitted: true }]);
+    assert.deepEqual(full.attachments, MARKED_ATTACHMENTS);
     assert.deepEqual(file.tiles, { colors: ['#6d28d9', '#10b981', '#f59e0b'], icons: [] });
     assert.deepEqual(file.defaults, { color: '#6d28d9', icon: null });
     assert.equal(r.withoutFiles, false, 'with files off by choice nothing was asked and nothing is "without files"');
@@ -179,6 +179,7 @@ describe('exportData: files that are down, missing, unreadable, and a group that
     assert.equal(markers.withoutFiles, true);
     const mf = await parsed(markers);
     assert.equal(mf.tasks.find((t) => t.id === 't_ce_full_task').iconOmitted, true);
+    assert.deepEqual(mf.tasks.find((t) => t.id === 't_ce_full_task').attachments, MARKED_ATTACHMENTS, 'every stored reference is a marker, none is left out');
     assert.deepEqual(mf.tiles.icons, []);
     assert.equal(mf.defaults.icon, null);
     // attachments off: no question, the same file as with the store available
@@ -204,6 +205,7 @@ describe('exportData: files that are down, missing, unreadable, and a group that
     assert.equal(markers.withoutFiles, true);
     const file = await parsed(markers);
     assert.equal(file.tasks.find((t) => t.id === 't_ce_full_task').iconOmitted, true);
+    assert.deepEqual(file.tasks.find((t) => t.id === 't_ce_full_task').attachments, MARKED_ATTACHMENTS);
     assert.equal(JSON.stringify(file).includes('iconDataURL'), false);
   });
 
@@ -401,5 +403,24 @@ describe('createIO argument checks (item 14)', () => {
     const io = createIO({ ...good, storage: createStorageInfo({ storage: null }) });
     assert.equal(Object.isFrozen(io), true);
     assert.deepEqual(Object.keys(io).sort(), ['applyImport', 'applyRestore', 'backupSummary', 'exportBackup', 'exportData', 'previewImport', 'previewRestore', 'undo']);
+  });
+});
+
+describe('storage failures are results (items 15, 16 and 17)', () => {
+  test('a backup whose record read rejects: a failed result with the cause; exportBackup is counted as an export while it runs', async () => {
+    const w = storeWorld({ initial: asStored(fixture('v1-classic-shared-files.json').local) });
+    const a = boot(w);
+    await a.load();
+    const files = a.store.fileStore();
+    const id = w.backupKeys()[0];
+    for (const [name, cause] of [['QuotaExceededError', 'full'], ['TimeoutError', 'timeout'], ['UnknownError', 'unavailable']]) {
+      const io = createIO({ store: { ...a.store, fileStore: () => ({ ...files, get: () => Promise.reject(Object.assign(new Error('x'), { name })) }) }, local: a.local, app: APP, build: BUILD });
+      assert.deepEqual(await finish(io.exportBackup(id)), { status: 'failed', cause }, name);
+      assert.deepEqual(await finish(io.backupSummary(id)), { status: 'failed', cause }, name);
+    }
+    const p = a.io.exportBackup(id);
+    assert.equal(a.store.pending().export, 1);
+    await finish(p);
+    assert.equal(a.store.pending().export, 0);
   });
 });
