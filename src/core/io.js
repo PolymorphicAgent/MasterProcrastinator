@@ -2633,7 +2633,8 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
   if (!tasksChanged && !groupsChanged) return { status: 'noop', counts: tasks.counts };
 
   // Step 4: the prerestore backup (the hard gate).
-  const backup = await createBackup(tx.held, tx.env, { kind: 'prerestore', app: ctx.app, build: ctx.build });
+  // `keep`: the prerestore's own retention (the newest 3) must never roll off the record this call restores (fix loop 1, FX5-1).
+  const backup = await createBackup(tx.held, tx.env, { kind: 'prerestore', app: ctx.app, build: ctx.build, keep: [plan.backupId] });
   if (backup.status !== 'written') return failedResult('backup', backupCause(backup));
   const backupId = backup.id;
   if (!isHeld(tx.held)) return failedResult('backup', 'lock', { backupId });

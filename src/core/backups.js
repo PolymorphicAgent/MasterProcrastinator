@@ -245,14 +245,14 @@ async function retentionAfter(held, env, options) {
  * Create a backup of `kind` (in-lock). The backup ids are listed first (the only await before the keys are read); then, in one synchronous
  * step: the backed-up keys are read (an `overrides` value replaces the stored one, `null` leaves the key out), `createdAt` is the larger of
  * now and one more than the newest backup of the kind, the `fileIds` are computed and protected in `mp.protectedFiles`, and the put starts.
- * `{ status: 'written', id, createdAt, fileIds, size, retention }` (the retention of the kind has run: its outcome is reported, never a
- * failure of this call), or `{ status: 'failed', cause, error?, cleanup? }`: `unavailable` (no file store, a listing or a read that
+ * `{ status: 'written', id, createdAt, fileIds, size, retention }` (the retention of the kind has run, but never rolls off an id in
+ * `options.keep`, default none: a restore keeps the record it restores; its outcome is reported, never a failure of this call), or `{ status: 'failed', cause, error?, cleanup? }`: `unavailable` (no file store, a listing or a read that
  * failed, or a listed id whose timestamp leaves no safe integer for the new one), `lock`, `protect` (the ids could not be protected: nothing was put), or the put's own (`full`, `timeout` with `cleanup`, the
  * clean-up delete the adapter started, `unavailable`).
  */
 export async function createBackup(held, env, options) {
   assertEnv(held, env, 'createBackup');
-  const { kind, app, build, overrides = {}, mayShrink = true } = checkOptions('createBackup', options);
+  const { kind, app, build, overrides = {}, mayShrink = true, keep = [] } = checkOptions('createBackup', options);
   if (!isKind(kind)) throw fail('createBackup', 'options.kind must be a backup kind');
   if (typeof app !== 'string' || !isVersion(app)) throw fail('createBackup', 'options.app must be a version');
   if (!isText(build)) throw fail('createBackup', 'options.build must be a non-empty string');
@@ -262,6 +262,7 @@ export async function createBackup(held, env, options) {
     if (typeof overrides[name] !== 'string' && overrides[name] !== null) throw fail('createBackup', 'options.overrides values must be strings or null');
   }
   checkMayShrink('createBackup', mayShrink);
+  if (!Array.isArray(keep) || !keep.every((k) => typeof k === 'string')) throw fail('createBackup', 'options.keep must be an array of strings');
 
   // 1. The file store.
   const { local, files } = env;
@@ -316,8 +317,8 @@ export async function createBackup(held, env, options) {
     return out;
   }
 
-  // 5. The retention of the kind: the new backup counts among the newest.
-  const retention = await retentionAfter(held, env, { kinds: [kind], mayShrink });
+  // 5. The retention of the kind: the new backup counts among the newest; `keep` names records it never rolls off (a restore's own target).
+  const retention = await retentionAfter(held, env, { kinds: [kind], keep, mayShrink });
   return { status: 'written', id: record.id, createdAt: record.createdAt, fileIds: record.fileIds, size: record.size, retention };
 }
 

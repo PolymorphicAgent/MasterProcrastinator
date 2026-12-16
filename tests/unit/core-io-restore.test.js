@@ -603,3 +603,50 @@ describe('another tab writes during the puts (item 20 step 6)', () => {
     assert.deepEqual(fKeys(w), fBefore);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('a restore never rolls off its own target (fix loop 1, FX5-1: the prerestore it takes keeps the record it restores)', () => {
+  // Three prerestore backups, the oldest one the target; the new prerestore would be the fourth, so its retention (the newest 3) would
+  // roll the target off inside the same call unless `keep` names it.
+  const FILE = 'f_oldest001';
+  const setup = async () => {
+    const targetKeys = { 'hw.tasks': j([item('t_a', { title: 'oldest state', iconId: FILE })]) };
+    const B1 = rawBackup('prerestore', NOW - 3 * DAY, { keys: targetKeys, fileIds: [FILE] });
+    const B2 = rawBackup('prerestore', NOW - 2 * DAY, { keys: { 'hw.tasks': j([item('t_a', { title: 'b2' })]) } });
+    const B3 = rawBackup('prerestore', NOW - 1 * DAY, { keys: { 'hw.tasks': j([item('t_a', { title: 'b3' })]) } });
+    const w = world(sealedLocal([item('t_a', { title: 'now' })]), [FILE], [B1, B2, B3]);
+    const a = boot(w);
+    await a.load();
+    return { w, a, B1 };
+  };
+  const queuedIds = (w) => (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes').map((e) => e.id));
+
+  test('(a) the commit fails: the target still exists and none of its ids is queued', async () => {
+    const { w, a, B1 } = await setup();
+    assert.equal(keysOfKind(w, 'prerestore').length, 3);
+    const p = await preview(a, B1.id);
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    w.origin.failWrites(({ key }) => key === 'hw.tasks');
+    const r = await apply(a, p.plan, {});
+    assert.equal(r.status, 'failed', JSON.stringify(r));
+    assert.equal(r.stage, 'commit');
+    assert.ok(keysOfKind(w, 'prerestore').includes(B1.id), 'the backup the user restored is still there');
+    assert.equal(queuedIds(w).includes(FILE), false, 'none of its ids is queued for deletion');
+    assert.equal(readJSON(w, 'hw.tasks')[0].title, 'now');
+  });
+
+  test('(b) written, then Undo: the target still exists, before and after the Undo', async () => {
+    const { w, a, B1 } = await setup();
+    const { r } = await run(a, B1.id);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.ok(keysOfKind(w, 'prerestore').includes(B1.id), 'kept through the restore');
+    assert.equal(queuedIds(w).includes(FILE), false);
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.equal(readJSON(w, 'hw.tasks')[0].title, 'now');
+    assert.ok(keysOfKind(w, 'prerestore').includes(B1.id), 'and after the Undo');
+    // (the Undo releases the file the restored list used, so it is queued; the target's fileIds keep it protected, so it is never deleted)
+    assert.ok(readJSON(w, 'mp.protectedFiles').includes(FILE), 'the target still protects its file');
+    assert.ok(fKeys(w).includes(FILE), 'and the record exists');
+  });
+});
