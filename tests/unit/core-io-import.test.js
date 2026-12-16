@@ -1546,7 +1546,7 @@ describe('another tab writes during the puts (item 18 step 6)', () => {
     const have = new Set(w.records().map(([k]) => k));
     for (const id of referenced) assert.ok(have.has(id), `${id} is referenced and has a record`);
     assert.equal(referenced.has('f_0'), false, 'no f_0 reference');
-    assert.equal(w.read('hw.tasks').includes('f_0'), false);
+    assert.equal(w.read('hw.tasks').includes('"f_0"'), false);
     assert.deepEqual(fKeys(w), [...fBefore, fine.attachments[0].id].sort(), 'only t_fine\'s record was added');
   });
 });
