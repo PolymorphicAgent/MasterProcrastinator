@@ -32,6 +32,10 @@
 // preview computed (`items`: a `Map` from a local item object to `{ icon, attachments }`; `records`: a `Map` from a file id to its
 // record descriptor, or `null` for a missing record).
 
+// The `isHeld(tx.held)` checks after an await in the actions are defensive: `withTasksLock` keeps its token live until the callback returns,
+// so inside `store.run` they cannot be false today. What really ends a hold early is `store.close()`, which makes `tx.*` answer a failed
+// result with `cause: 'closed'` (core-io-import's and core-io-restore's FX5-14 cases); the checks stay so that a future token that can die
+// inside its callback finds every write guarded.
 import { ReadOnlyError, isHeld } from './adapters.js';
 import { createBackup } from './backups.js';
 import { fileKind, isSafeImageKind } from './blobs.js';
@@ -2347,17 +2351,23 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
     if (viaTiles) noteGroup('tiles', KEYS.settings, viaSettings ? { res: w.res, rec: null } : w);
     if (!checkAlive()) return lateResult();
   }
+  /** Starts the clean-up of the records this call put that nothing it wrote references (the list it wrote, a group it wrote). */
+  function dropUnreferencedPuts() {
+    const referenced = new Set();
+    if (writtenList !== null) for (const id of scanFileIds(printable(writtenList))) referenced.add(id);
+    for (const rec of undo.keys) for (const id of scanFileIds(rec.written)) referenced.add(id);
+    const unused = putIds.filter((id) => !referenced.has(id));
+    if (unused.length > 0) cleanups.push(...cleanUp(files, unused));
+  }
+  // Defensive (never reached today: a token is live for the whole callback, and a closed store answers `closed` through `tx.*` instead):
+  // when the lock is gone after a write, the list that was written may reference puts, so only the records it doesn't reference go.
   function lateResult() {
-    cleanups.push(...cleanUp(files, putIds));
+    dropUnreferencedPuts();
     return failedResult('commit', 'lock', { backupId });
   }
 
   // Step 8: the records this call put that nothing it wrote references go, at once, in the lock, never awaited there.
-  const referenced = new Set();
-  if (writtenList !== null) for (const id of scanFileIds(printable(writtenList))) referenced.add(id);
-  for (const rec of undo.keys) for (const id of scanFileIds(rec.written)) referenced.add(id);
-  const unused = putIds.filter((id) => !referenced.has(id));
-  if (unused.length > 0) cleanups.push(...cleanUp(files, unused));
+  dropUnreferencedPuts();
 
   // Step 9: the result.
   const anyWritten = tasksResult.status === 'written' || undo.keys.length > 0;
@@ -2913,8 +2923,12 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
       failed.push({ group: name, key, cause: groupCause(written.res) });
     }
   };
+  // Defensive (never reached today, see `importInLock`): a list this call wrote may reference its puts, so only the unreferenced ones go.
   const lateResult = () => {
-    dropPuts();
+    const referenced = new Set();
+    if (writtenList !== null) for (const id of scanFileIds(printable(writtenList))) referenced.add(id);
+    const unused = putIds.filter((id) => !referenced.has(id));
+    if (unused.length > 0) cleanups.push(...cleanUp(files, unused));
     return failedResult('commit', 'lock', { backupId });
   };
   if (groups.themes !== null && groups.themes.value !== null) {

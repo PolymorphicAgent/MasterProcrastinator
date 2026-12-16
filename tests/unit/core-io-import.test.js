@@ -1393,6 +1393,38 @@ describe('another tab writes during the puts (item 18 step 6)', () => {
     assert.equal(r.cleanups.failed, 0);
   });
 
+  // FX5-14 (review C5-5). `isHeld(tx.held)` cannot go false inside the callback (the token lives until `fn` returns), so the real way a hold
+  // ends early is `store.close()`: `tx.*` then answers `{ failed, cause: 'closed' }`. Mutation: the clean-up of the put ids dropped from the
+  // commit's failure branches (the late put's record is left behind).
+  test('FX5-14: the store is closed while a put is held: Merge and Replace end failed at the commit with nothing written, no f_ record is left, no record the list references is deleted, the preimport is kept', async () => {
+    for (const mode of ['merge', 'replace']) {
+      const w = ceWorld();
+      const a = boot(w);
+      await a.load();
+      const p = await preview(a, twoFiles());
+      const fBefore = fKeys(w);
+      const tasksBefore = w.read('hw.tasks');
+      holdSecondPut(w);
+      const pending = a.io.applyImport(p.plan, { mode });
+      await settle(200);
+      const closing = a.store.close();
+      const r = await finish(pending, 4000);
+      await finish(closing, 4000);
+      w.fake.onRequest = undefined;
+      await settle(500);
+      assert.equal(r.status, 'failed', `${mode}: ${JSON.stringify(r)}`);
+      assert.equal(r.stage, 'commit', mode);
+      assert.equal(r.cause, 'closed', mode);
+      assert.equal(w.read('hw.tasks'), tasksBefore, `${mode}: hw.tasks is as it was`);
+      assert.deepEqual(fKeys(w), fBefore, `${mode}: no f_ record of the attempt is left`);
+      assert.equal(keysOfKind(w, 'preimport').length, 1, `${mode}: the preimport is kept`);
+      const have = new Set(w.records().map(([k]) => k));
+      for (const t of readJSON(w, 'hw.tasks')) {
+        for (const id of [t.iconId, ...(t.attachments ?? []).map((x) => x.id)]) if (typeof id === 'string' && id) assert.ok(have.has(id), `${mode}: ${id} is referenced and has its record`);
+      }
+    }
+  });
+
   // FX5-11 (review C5-2). Mutation this case must fail on (shown once in a scratch copy of io.js): `lacking.add(file);` removed from the
   // merge's `fileId` (the item whose file was not put is then written with a reference `f_0` to a record that does not exist).
   test('FX5-11: a Merge item that needs a file nobody put (its local copy was deleted during the puts) is skipped: skippedChanged 1, no reference to a missing record, no f_0', async () => {

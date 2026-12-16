@@ -676,6 +676,37 @@ describe('another tab writes during the puts (item 20 step 6)', () => {
     assert.equal(keysOfKind(w, 'prerestore').length, 1);
     assert.deepEqual(fKeys(w), fBefore);
   });
+
+  // FX5-14 (review C5-5): `isHeld` cannot turn false inside the callback; `store.close()` is how a hold ends early (`tx.*` then answers
+  // `closed`). Mutation: the restore's `dropPuts` made empty (the second moved file's record, put late, is left behind).
+  test('FX5-14: the store is closed while an inline-move put is held: the restore ends failed at the commit (closed), nothing written, no f_ record left, the prerestore kept', async () => {
+    const w = world(asStored(LEG.local), []);
+    const a = boot(w);
+    await a.load();
+    const pre2 = keysOfKind(w, 'pre2')[0];
+    assert.equal((await finish(moveInlineFiles(a.store), 2000)).status, 'done');
+    const p = await preview(a, pre2);
+    const fBefore = fKeys(w);
+    const tasksBefore = w.read('hw.tasks');
+    let n = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') && ++n === 2 ? { kind: 'late', afterMs: 3000 } : undefined);
+    const pending = a.io.applyRestore(p.plan, {});
+    await settle(200);
+    const closing = a.store.close();
+    const r = await finish(pending, 4000);
+    await finish(closing, 4000);
+    w.fake.onRequest = undefined;
+    await settle(500);
+    assert.equal(r.status, 'failed', JSON.stringify(r));
+    assert.deepEqual({ stage: r.stage, cause: r.cause }, { stage: 'commit', cause: 'closed' });
+    assert.equal(w.read('hw.tasks'), tasksBefore, 'hw.tasks is as it was');
+    assert.deepEqual(fKeys(w), fBefore, 'no f_ record of the attempt is left');
+    assert.equal(keysOfKind(w, 'prerestore').length, 1, 'the prerestore is kept');
+    const have = new Set(w.records().map(([k]) => k));
+    for (const t of readJSON(w, 'hw.tasks')) {
+      for (const id of [t.iconId, ...(t.attachments ?? []).map((x) => x.id)]) if (typeof id === 'string' && id) assert.ok(have.has(id), `${id} is referenced and has its record`);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
