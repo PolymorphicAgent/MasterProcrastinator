@@ -1,0 +1,320 @@
+// src/core/undo.js (v1.2.4, roadmap §7 v1.2.4, §4.3 "Undo is a content change too", §4.4): undo as inverse patches through the store.
+//
+// Each function takes the store and the result(s) of the action it undoes, makes ONE store write and resolves the store's result with
+// what the undo did. The UI keeps the results while its toast is shown (v1.3.2).
+//
+//   - `undoUpdates(store, results)`: the inverse of `updateItem` results (`before` and `after`). A field goes back only while the fresh
+//     item still holds what the action wrote (a compare-and-swap per field): a field another tab or action changed since is kept and
+//     reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3).
+//   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded neighbour, byte for byte, stamping nothing.
+//   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
+//   - `attachmentsInverse(current, desired)`: the pure helper that works out an attachments list's inverse.
+//
+// It must never: write a storage key itself (every `hw.tasks` write is the store's), take the lock (only the store's operations do),
+// overwrite a field another writer changed after the action, strip inline data (the store's guard refuses it, so an inline item is
+// skipped here), log, call `alert`, `confirm` or `prompt`, touch `document` or `window`, or put a stored value in an error message. A
+// caller's mistake is a TypeError that names the function and the argument; a storage failure is the store's result.
+
+import { ITEM_FIELDS, LEGACY_INLINE, REMOVABLE_FIELDS, findItemIndex, holdsInlineData, isInlineAttachment, isObj, moveInList, patchItem } from './schema.js';
+
+const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
+
+const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
+const isStringArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+function checkStore(fn, store, names) {
+  if (!isObj(store) || names.some((n) => typeof store[n] !== 'function')) throw fail(fn, 'store must be a store');
+}
+
+// ---------- attachments ----------
+
+/**
+ * The inverse of an attachments change: how to turn the `current` list into the `desired` one with `patchItem`'s rules. `{ entries,
+ * removeAttachmentIds }` (`patch.attachments` and the option of that name), or `null` when the list can't be restored (the undo skips the
+ * field). A `current` that is not an array counts as `[]`.
+ *
+ * Each desired entry in order: an object with a non-empty string `id` and no own `dataURL` takes the first unused current entry that is an
+ * object with that id (the fresh object), else it is a new reference `{ id }` plus `name` and `type` when they are strings; any other
+ * entry (a non-object, an inline entry, an empty object, an entry with both `id` and `dataURL`) takes the first unused current entry with
+ * the same `JSON.stringify` (the fresh object; a primitive as itself), else the list is not restorable (`patchItem` refuses a new entry
+ * that holds data). Every current entry left over: a reference (an object, not inline, with a non-empty string `id`) is named in
+ * `removeAttachmentIds`; an object, not inline, whose `id` is falsy may be left out; anything else (a non-object, an inline entry, an
+ * object with a truthy non-string `id`) makes the list not restorable, because `patchItem` refuses to drop it.
+ */
+export function attachmentsInverse(current, desired) {
+  if (!Array.isArray(desired)) throw fail('attachmentsInverse', 'desired must be an array');
+  const cur = Array.isArray(current) ? current : [];
+  const used = new Array(cur.length).fill(false);
+  const printed = new Array(cur.length).fill(undefined);
+  const printedAt = (i) => {
+    if (printed[i] === undefined) {
+      try {
+        printed[i] = JSON.stringify(cur[i]) ?? null;
+      } catch {
+        printed[i] = null;
+      }
+    }
+    return printed[i];
+  };
+  const entries = [];
+  for (const d of desired) {
+    if (isObj(d) && isNonEmptyString(d.id) && !Object.hasOwn(d, 'dataURL')) {
+      const at = cur.findIndex((c, i) => !used[i] && isObj(c) && c.id === d.id);
+      if (at >= 0) {
+        used[at] = true;
+        entries.push(cur[at]);
+      } else {
+        const ref = { id: d.id };
+        if (typeof d.name === 'string') ref.name = d.name;
+        if (typeof d.type === 'string') ref.type = d.type;
+        entries.push(ref);
+      }
+      continue;
+    }
+    let text;
+    try {
+      text = JSON.stringify(d);
+    } catch {
+      return null;
+    }
+    if (text === undefined) return null;
+    const at = cur.findIndex((c, i) => !used[i] && printedAt(i) === text);
+    if (at < 0) return null;
+    used[at] = true;
+    entries.push(cur[at]);
+  }
+  const removeAttachmentIds = [];
+  for (let i = 0; i < cur.length; i++) {
+    if (used[i]) continue;
+    const c = cur[i];
+    if (!isObj(c) || isInlineAttachment(c)) return null;
+    if (isNonEmptyString(c.id)) removeAttachmentIds.push(c.id);
+    else if (c.id) return null;
+  }
+  return { entries, removeAttachmentIds };
+}
+
+// ---------- undoUpdates ----------
+
+function checkUpdateResults(results) {
+  if (!Array.isArray(results)) throw fail('undoUpdates', 'results must be an array');
+  for (const r of results) {
+    const ok = isObj(r) && r.status === 'written' && typeof r.id === 'string'
+      && isObj(r.before) && isObj(r.before.values) && isStringArray(r.before.absent)
+      && isObj(r.after) && isObj(r.after.values) && isStringArray(r.after.absent);
+    if (!ok) throw fail('undoUpdates', 'every result must be a written updateItem result with id, before and after');
+  }
+}
+
+/** The state of a field in an item: `absent`, or the print of its value. */
+function stateOf(item, name) {
+  if (!Object.hasOwn(item, name)) return { absent: true };
+  try {
+    return { absent: false, text: JSON.stringify(item[name]) };
+  } catch {
+    return null;
+  }
+}
+
+function sameState(a, b) {
+  return a !== null && b !== null && a.absent === b.absent && a.text === b.text;
+}
+
+const afterStateOf = (after, name) => {
+  if (Object.hasOwn(after.values, name)) {
+    try {
+      return { absent: false, text: JSON.stringify(after.values[name]) };
+    } catch {
+      return null;
+    }
+  }
+  return after.absent.includes(name) ? { absent: true } : null;
+};
+
+/** What an absent-before field goes back to (item 19): a removal, or the value both apps show for an absent field. */
+function absentTarget(name) {
+  if (REMOVABLE_FIELDS.includes(name)) return { remove: true };
+  if (name === 'title' || name === 'description' || name === 'due') return { value: '' };
+  if (name === 'iconId') return { value: null };
+  if (name === 'completed') return { value: false };
+  if (name === 'attachments') return { value: [] };
+  return null;
+}
+
+/**
+ * Undoes `updateItem` results (each `written`, with `id`, `before: { values, absent }` and `after: { values, absent }`) in one `mutateTasks`
+ * write, handling the results in reverse order on the freshly read list. A field is restored only while the item still holds what the
+ * action wrote (present with the same JSON, or absent); otherwise it is skipped with reason `'changed'`. `completed` and `completedAt` are
+ * restored together or skipped together. An inline item is skipped whole (`'inline'`), a leftover legacy inline key `'legacy'`, a name
+ * no rule restores `'unknown'`, an attachments list `attachmentsInverse` can't restore `'attachments'`, and an item `patchItem` refuses
+ * `'refused'`. The restored item gets one fresh `updatedAt` for the whole undo; `id` and `updatedAt` are never restored.
+ *
+ * Resolves the store's result plus `{ restored: [{ id, fields }], skipped: [{ id, fields: [{ name, reason }] }], missing: [ids] }` (all
+ * three empty on a refusal or a failure); `noop` when nothing was restored.
+ */
+export async function undoUpdates(store, results) {
+  checkStore('undoUpdates', store, ['mutateTasks']);
+  checkUpdateResults(results);
+  let report = { restored: [], skipped: [], missing: [] };
+  let ran = false;
+  const apply = (list) => {
+    ran = true;
+    report = { restored: [], skipped: [], missing: [] };
+    const now = Date.now();
+    let touched = false;
+    for (let k = results.length - 1; k >= 0; k--) {
+      const r = results[k];
+      const at = findItemIndex(list, r.id);
+      if (at < 0) {
+        report.missing.push(r.id);
+        continue;
+      }
+      const item = list[at];
+      const names = [...new Set([...Object.keys(r.before.values), ...r.before.absent])].filter((n) => n !== 'updatedAt' && n !== 'id');
+      const skipped = [];
+      const wanted = [];
+      if (holdsInlineData(item)) {
+        for (const name of names) skipped.push({ name, reason: 'inline' });
+      } else {
+        for (const name of names) {
+          if (LEGACY_INLINE.includes(name)) {
+            skipped.push({ name, reason: 'legacy' });
+            continue;
+          }
+          const hereAfter = afterStateOf(r.after, name);
+          if (!sameState(stateOf(item, name), hereAfter)) {
+            skipped.push({ name, reason: 'changed' });
+            continue;
+          }
+          wanted.push(name);
+        }
+        // `completed` and `completedAt` go together
+        const pair = ['completed', 'completedAt'];
+        if (pair.every((n) => names.includes(n)) && pair.some((n) => skipped.some((s) => s.name === n && s.reason === 'changed'))) {
+          for (const n of pair) {
+            const at2 = wanted.indexOf(n);
+            if (at2 >= 0) {
+              wanted.splice(at2, 1);
+              skipped.push({ name: n, reason: 'changed' });
+            }
+          }
+        }
+      }
+      const restore = {};
+      const remove = [];
+      const patch = {};
+      let removeAttachmentIds = [];
+      const restoredNames = [];
+      for (const name of wanted) {
+        if (name === 'attachments') {
+          const desired = Object.hasOwn(r.before.values, 'attachments') ? r.before.values.attachments : [];
+          const inverse = Array.isArray(desired) ? attachmentsInverse(item.attachments, desired) : null;
+          if (inverse === null) {
+            skipped.push({ name, reason: 'attachments' });
+            continue;
+          }
+          patch.attachments = inverse.entries;
+          removeAttachmentIds = inverse.removeAttachmentIds;
+          restoredNames.push(name);
+        } else if (Object.hasOwn(r.before.values, name)) {
+          if (!Object.hasOwn(ITEM_FIELDS, name)) {
+            skipped.push({ name, reason: 'unknown' });
+            continue;
+          }
+          restore[name] = r.before.values[name];
+          restoredNames.push(name);
+        } else {
+          const target = absentTarget(name);
+          if (target === null) skipped.push({ name, reason: 'unknown' });
+          else {
+            if (target.remove) remove.push(name);
+            else restore[name] = target.value;
+            restoredNames.push(name);
+          }
+        }
+      }
+      if (restoredNames.length > 0) {
+        try {
+          list[at] = patchItem(item, { ...patch, updatedAt: now }, { restore, remove, removeAttachmentIds });
+          touched = true;
+          report.restored.push({ id: r.id, fields: restoredNames });
+        } catch (err) {
+          if (!(err instanceof TypeError)) throw err;
+          for (const name of restoredNames) skipped.push({ name, reason: 'refused' });
+        }
+      }
+      if (skipped.length > 0) report.skipped.push({ id: r.id, fields: skipped });
+    }
+    return touched ? list : null;
+  };
+  const res = await store.mutateTasks(apply, { name: 'undo' });
+  const reported = ran && (res.status === 'written' || res.status === 'noop');
+  return { ...res, restored: reported ? report.restored : [], skipped: reported ? report.skipped : [], missing: reported ? report.missing : [] };
+}
+
+// ---------- undoRemoval ----------
+
+/**
+ * Undoes `deleteItems`', `clearCompleted`'s or several such results' deletions: `removed` is the concatenation, in removal order, of their
+ * `removed` arrays. The store's `reinsertItems` puts each item back at its recorded neighbour (an item whose id is in the list again is
+ * skipped) and stamps nothing, so a delete and its undo leave `hw.tasks` byte for byte (§4.3: the undo of a delete is not a content change).
+ */
+export async function undoRemoval(store, removed) {
+  checkStore('undoRemoval', store, ['reinsertItems']);
+  if (!Array.isArray(removed)) throw fail('undoRemoval', 'removed must be an array');
+  return store.reinsertItems(removed);
+}
+
+// ---------- undoMoves ----------
+
+function checkMoveResults(results) {
+  if (!Array.isArray(results)) throw fail('undoMoves', 'results must be an array');
+  for (const r of results) {
+    const ok = isObj(r) && r.status === 'written' && (typeof r.id === 'string' || r.id === null)
+      && isObj(r.from) && (r.from.before === undefined || Array.isArray(r.from.before)) && (r.from.after === undefined || Array.isArray(r.from.after));
+    if (!ok) throw fail('undoMoves', 'every result must be a written moveItem result with id and from');
+  }
+}
+
+/**
+ * Undoes `moveItem` results (each `written`, with `id` and `from: { before, after }`) in one `mutateTasks` write, in reverse order: each item
+ * goes back to the place its result recorded, by classic's rule (`moveInList`). There is no compare-and-swap: the order holds no data, and an
+ * item another tab moved since goes back to where this action found it. A result with no id is reported `missing` as `null` without a lookup;
+ * an inline item is skipped (the store's guard does not see a move). Stamps nothing (§4.3: reordering is not a content change).
+ *
+ * Resolves the store's result plus `{ moved: [ids], skipped: [ids], missing: [ids or null] }` (empty on a refusal or a failure); `noop` when
+ * nothing moved.
+ */
+export async function undoMoves(store, results) {
+  checkStore('undoMoves', store, ['mutateTasks']);
+  checkMoveResults(results);
+  let report = { moved: [], skipped: [], missing: [] };
+  let ran = false;
+  const apply = (list) => {
+    ran = true;
+    report = { moved: [], skipped: [], missing: [] };
+    for (let k = results.length - 1; k >= 0; k--) {
+      const r = results[k];
+      if (r.id === null) {
+        report.missing.push(null);
+        continue;
+      }
+      const at = findItemIndex(list, r.id);
+      if (at < 0) {
+        report.missing.push(r.id);
+        continue;
+      }
+      const item = list[at];
+      if (holdsInlineData(item)) {
+        report.skipped.push(r.id);
+        continue;
+      }
+      const to = moveInList(list, item, { before: r.from.before ?? [], after: r.from.after ?? [] });
+      if (to !== at) report.moved.push(r.id);
+    }
+    return report.moved.length > 0 ? list : null;
+  };
+  const res = await store.mutateTasks(apply, { name: 'undo' });
+  const reported = ran && (res.status === 'written' || res.status === 'noop');
+  return { ...res, moved: reported ? report.moved : [], skipped: reported ? report.skipped : [], missing: reported ? report.missing : [] };
+}
