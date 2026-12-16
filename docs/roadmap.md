@@ -497,7 +497,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 ### 4.3 Mutation stamps (both apps; classic from v1.1.2)
 
 - Every **content change** sets `updatedAt = Date.now()`: an edit, completing or un-completing (drag between lists
-  included), an icon change, or an attachment removal. Undo is a content change too. Reordering is not.
+  included), an icon change, or an attachment removal. Undo is a content change too (the undo of an edit; the undo of
+  a delete re-inserts the item byte for byte, and moving items back is a reorder, v1.2.4). Reordering is not.
 - Completing sets `completedAt = Date.now()`; un-completing sets it to `null`.
 - A **duplicate** gets:
   - a fresh `id`, `createdAt` and `updatedAt`;
@@ -727,14 +728,14 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 | `mp.tiles` | `{colors: [hex], icons: [fileId]}` |
 | `mp.lastSeenVersion`, `mp.welcomed` | What's new and the one-time Welcome (built in v1.3.3, at the root from the switch-over). |
 | `mp.lastBackupBuild`, `mp.lastBackupVersion` | The build and version that took the last `prerelease` (or `pre2`) backup (§4.9). |
-| `mp.lastRollOff` | `{build, date}` of the last pressure roll-off, which runs at most once per build (§4.9). |
+| `mp.lastRollOff` | `{build, date}` of the last pressure roll-off (`date`: its start, in decimal milliseconds; written before its first deletion, v1.2.4), which runs at most once per build (§4.9). |
 | `mp.classic` | `'1'` or absent: stay on classic (A12, D26). **Frozen**. Only an explicit choice writes it: v2's "Always open classic" and classic 1.1's "Stay on 1.1" set it; v2's toggle, classic 1.1's "Move me to the new version" ("Open the new version" at `/v1/`) and `/v1/`'s "Try the new version →" link clear it. Only v2's boot script acts on it, from the switch-over on, and never for a `?v2` load; classic never redirects. Per browser: never exported, imported or restored. |
 | `mp.reminders` | `{enabled, paused, includeTitles, defaults, allDayTime}`; an absent `paused` counts as false (v1.8.2). **Never exported or imported.** |
 | `mp.reminders.device` | `{token, deviceId, topic}`. **Secret:** never exported, imported, backed up or sent in feedback. |
 | `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates` | File lifetime (§4.8). |
 | `mp.lockGen` | A 16-digit decimal counter that v2 writes last in each hold of the `mp.tasks` lock that wrote anything, with the receipt lock `mp.tasks.gen:<counter>`, so the next holder can prove its reads fresh (§4.4, v1.2.3). v2 only: classic never reads or writes it. Never backed up, exported, imported or restored. |
 | `mp.sealBrokenHandled` | The `hw.tasksSealBroken` value v2 has handled (§4.4), so a marker is turned into one `foreign` backup and one notice. Removed when v2 clears the marker. |
-| `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup. A build that finds a higher value opens read-only with "Reload to update". |
+| `hw.schema` | `'2'` once v2 has taken its pre-2.0 backup (or at once on a profile with no key a backup would hold, v1.2.4; v2 checks it again inside the `mp.tasks` lock before any first-load step). A build that finds a higher value opens read-only with "Reload to update". |
 
 **The `mp.settings` fields** (v1.2.1). The table names the fields, their valid values and their defaults; later versions
 extend it (unknown fields are kept, so adding a field is safe; a rename after the switch-over is not).
@@ -871,9 +872,9 @@ never deletes events.
 
   | Kind | Taken | Kept |
   |---|---|---|
-  | `pre2` | once, before v2 first writes anything, and before anything else on that load; never a second time. It also counts as that build's `prerelease` (it sets `mp.lastBackupBuild` and `mp.lastBackupVersion`), so that load writes one backup, not two. | until the user deletes it |
+  | `pre2` | once, before v2 first writes anything, and before anything else on that load; never a second time. It also counts as that build's `prerelease` (it sets `mp.lastBackupBuild` and `mp.lastBackupVersion`), so that load writes one backup, not two. A profile with no key a backup would hold takes none (nothing to back up); that load still sets `hw.schema` and the two build keys (v1.2.4). | until the user deletes it |
   | `prerelease` | on the first load of each new build (`mp.lastBackupBuild` differs), so every deploy gets one, rc builds of one version included. A **rollback** load (its version is lower than `mp.lastBackupVersion`) takes none and leaves both keys alone. | the newest 3, plus every one from the last 30 days |
-  | `daily` | on the first load or 20-minute tick of each local day | the newest 3 |
+  | `daily` | on the first load or 20-minute tick of each local day (none on a day that already has a `pre2`, `prerelease` or `daily` backup, or while a `daily` is dated ahead of the clock, v1.2.4) | the newest 3 |
   | `preimport` | before every import | the newest 3 |
   | `prerestore` | before every restore | the newest 3 |
   | `foreign` | when the seal catches old code (§4.4) | the newest 3 |
@@ -902,12 +903,14 @@ never deletes events.
     - A failed `daily` may delete only older `daily` backups. A failed `prerelease` may delete `daily` backups first,
       then `prerelease` backups other than the newest; one from the last 30 days only once every `daily` is gone.
     - It never deletes `pre2`, `foreign`, `preimport` or `prerestore`: only the user deletes those.
-    - It runs at most once per build, recorded in `mp.lastRollOff`, so reloads on a full device never delete more.
+    - It runs at most once per build, recorded in `mp.lastRollOff`, which is written before its first deletion; a
+      roll-off that can't write it doesn't run (v1.2.4), so reloads on a full device never delete more.
   - A failed `shadow` write never triggers a roll-off: the previous shadow stays.
   - If a backup still fails, a persistent notice (shown once per load) says "Couldn't save a safety backup" with the
     cause ("storage is full", or "storage didn't respond"), with Export and "Manage backups". `mp.lastBackupBuild`
     stays unchanged, so the next load retries, and the app continues normally.
-  - Deleting backups stays possible in read-only mode.
+  - Deleting backups stays possible in read-only mode (except while a newer `hw.schema` is stored: that build may
+    have holders this one doesn't know, so it writes nothing, D31, v1.2.4).
 - **Restore** (Settings › Data) is grouped and selective, like import. Each key belongs to exactly one group:
 
   | Group | Keys | How |
@@ -927,7 +930,9 @@ never deletes events.
 - **Migration runs once:** "already migrated" means `hw.schema` is `'2'` **or** a `b_pre2` record exists. It gates only
   `pre2` and setting `hw.schema`. The inline-data move (§4.4) is not part of it: it runs on every load where a loaded
   item still holds inline data, as classic does, in the background after the first render, taking the `mp.tasks` lock
-  only for each item's patch.
+  only for each item's patch. A `b_pre2` record with no `hw.schema` of `'2'` (its write failed) gets `hw.schema` set
+  on the next load; a store that can't list its backups while `hw.schema` isn't `'2'` takes no `pre2` and opens
+  read-only, since it can't know that none exists, unless the profile holds no key a backup would hold (v1.2.4).
 - **Settings › Data** lists the backups with their date, app version, item count and size, each with Restore, Export
   and Delete. A `prerelease` backup is labelled "Before <version>". The tab also says that Safari may delete a site's
   data after 7 days without a visit unless the app is installed to the Home Screen, so iPhone users should install it
@@ -2123,7 +2128,8 @@ chain. Merged after CP-1 sign-off, in order.
       throw, the delete is started before the lock callback settles, the first tab doesn't migrate (`hw.schema` is
       unchanged and it shows the no-backup notice), and a second tab whose check runs after the release finds no
       `b_pre2` and takes its own `pre2`;
-    - the switch-over load writes exactly one backup (`pre2`), and the next new build writes a `prerelease`; with a
+    - the switch-over load writes exactly one backup (`pre2`; of the first-load kinds, the load's `shadow`, §4.9, is
+      taken as on every load), and the next new build writes a `prerelease`; with a
       quota fake that fails `pre2`, the notice lists the existing backups with Delete;
     - a quota fake that fails one item's put: that item keeps its inline data, the others move, and no new record is
       left behind;
@@ -3268,6 +3274,7 @@ the build").
 | D28 | Classic and the new app read `hw.particlesCount` and `hw.particlesMax` as decimal integer strings from 0 to 1,000,000, and cap both at 1,000,000 (classic from v1.1.4, B14; the new app's seeding, §4.5). | The owner's B14 gives Max no upper bound, but tens of millions of particles make the typed arrays throw or hang the page at every load. This is the §9 decision that §4.12 requires for the change to the `hw.particlesMax` format. |
 | D29 | Classic 1.1's Keep writes `hw.tasksSealBroken` (the current time) before it reseals an older tab's list, as a load does, and a classic tab whose marker write fails holds its own file processor for 24 h (from v1.1.4, B33). | The processors' 24 h hold (§4.8, D27) must also follow a live answer: after a Keep in one tab, another tab's Put back may restore a list that references a file the old tab's list dropped. The marker keeps its format and its meaning for v2 (an older tab changed the tasks), so §4.12's row changes only in who writes it. v1.1.4's analysis of B29 rejected this change as a fix for B29, which it doesn't close; made for the hold, it also stops a gap's check from taking another tab's Keep for a 1.1 write. |
 | D30 | v2's answer "keep", reachable only when the `foreign` backup of a confirmed mismatch couldn't be written, writes `hw.tasksSealBroken` (the current time) before it reseals the old tab's list, as classic's Keep does (D29); a store whose marker write fails holds its own file processor for 24 h (v1.2.3). | Nothing else holds the files the old tab's list dropped: without the marker every processor resumes on the matching seal while a classic tab may still put back a list that references them (B33's gap). The marker's format and meaning are unchanged, so §4.12's row changes only in who writes it, and classic needs no patch. |
+| D31 | v2's first-load backups (v1.2.4): a profile with no key a backup would hold takes no `pre2` and gets `hw.schema` `'2'` at once, even when its IndexedDB can't open; no `daily` is taken on a day that already has a `pre2`, `prerelease` or `daily` backup; deleting a backup is refused while a newer `hw.schema` is stored. | An empty "Before 2.0" backup protects nothing and stays until the user deletes it; a `daily` beside that day's `pre2` or `prerelease` copies the same keys and spends quota; a build older than the stored schema may not know every holder of a file, so its recompute of `mp.protectedFiles` after a delete could unprotect files the newer build uses. D3's kinds and their hard gates are otherwise unchanged. |
 
 ## 10. Traceability
 
