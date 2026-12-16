@@ -25,8 +25,11 @@ const NOW = 1_800_000_000_000;
 const DAY = 24 * 3_600_000;
 
 const stores = [];
+const holds = [];
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW }));
 afterEach(async () => {
+  // a failed test must not leave the process-wide lock held for the next one
+  for (const release of holds.splice(0)) release();
   const closes = stores.splice(0).map((s) => s.close());
   try {
     await finish(Promise.all(closes), 120000);
@@ -68,6 +71,7 @@ function holdLock() {
   let release;
   const gate = new Promise((r) => { release = r; });
   const held = withTasksLock(() => gate);
+  holds.push(release);
   return { release, held };
 }
 
