@@ -556,3 +556,639 @@ describe('what changes nothing, and what is refused', () => {
     assertStoredShape(w2, new Set());
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('undo (item 21 for an import\'s record)', () => {
+  const bothSides = () => world({ ...CE_LOCAL, 'hw.mp_custom_themes_v1': JSON.stringify(THEMES.local['hw.mp_custom_themes_v1']) }, CE_IDS);
+  const GROUP_KEYS = ['hw.mp_custom_themes_v1', 'mp.tiles', 'mp.settings'];
+
+  test('after a Merge that wrote tasks, themes and tiles: all three revert byte for byte, the imported records are queued for 24 h, a second undo is refused', async () => {
+    const w = bothSides();
+    const a = boot(w);
+    await a.load();
+    const before = Object.fromEntries(['hw.tasks', ...GROUP_KEYS].map((k) => [k, w.read(k)]));
+    const recordsBefore = new Set(fKeys(w));
+    const { r } = await run(a, fixtureText('v2-export-v2.json'), { mode: 'merge', tiles: true, themes: true });
+    assert.equal(r.status, 'written');
+    assert.ok(r.undo);
+    assert.equal(Object.isFrozen(r.undo), true);
+    const imported = fKeys(w).filter((k) => !recordsBefore.has(k));
+    assert.ok(imported.length >= 3);
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    for (const k of ['hw.tasks', ...GROUP_KEYS]) assert.equal(w.read(k), before[k], `${k} is as before the import`);
+    assert.deepEqual(u.kept, []);
+    assert.equal(u.groups.themes.status, 'written');
+    assert.equal(u.groups.themes.restoredAs, 'value');
+    const queued = w.queue();
+    for (const id of imported) {
+      const e = queued.find((x) => x.id === id);
+      assert.ok(e, `${id} is queued`);
+      assert.ok(e.notBefore >= NOW + DAY, `${id}: not before 24 h`);
+    }
+    assert.equal(a.store.tasks().raw, w.read('hw.tasks'));
+    assert.deepEqual(await finish(a.io.undo(r.undo)), { status: 'refused', reason: 'done' });
+    await assert.rejects(() => a.io.undo({ kind: 'import' }), (e) => e instanceof TypeError && /^undo: /.test(e.message));
+    await classicAccepts(w);
+  });
+
+  test('the put-back item is stamped with the Undo\'s time, so the same Merge after the Undo does not replace it again', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const originalRaw = w.read('hw.tasks');
+    const original = JSON.parse(originalRaw);
+    const text = fixtureText('v2-classic11-export.json');
+    const { r } = await run(a, text, { mode: 'merge' });
+    assert.equal(r.tasks.counts.updated, 1);
+    await w.settle(2000);
+    const undoAt = Date.now();
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written');
+    const after = readJSON(w, 'hw.tasks');
+    assert.equal(after.length, original.length, 'the inserted items and the copy are gone');
+    for (const t of after) {
+      const was = original.find((o) => o.id === t.id);
+      if (t.id === 't_ce_full_event') {
+        assert.equal(t.updatedAt, undoAt, 'stamped with the Undo\'s now');
+        assert.deepEqual({ ...t, updatedAt: 0 }, { ...was, updatedAt: 0 }, 'byte for byte the replaced item but for its stamp');
+      } else {
+        assert.deepEqual(t, was);
+      }
+    }
+    const again = await preview(a, text);
+    assert.equal(again.preview.merge.counts.updated, 0);
+    assert.equal(again.preview.merge.counts.keptNewer, 2, 'the put-back item is newer than the file\'s: kept');
+  });
+
+  test('an absent group key: the Undo writes the empty value and says so (restoredAs "empty")', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    assert.equal(w.read('hw.mp_custom_themes_v1'), null);
+    const { r } = await run(a, fixtureText('v2-export-v2.json'), { mode: 'merge', tiles: false, themes: true });
+    assert.equal(r.groups.themes.status, 'written');
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written');
+    assert.equal(w.read('hw.mp_custom_themes_v1'), '[]');
+    assert.equal(u.groups.themes.restoredAs, 'empty');
+  });
+
+  test('changes since the import stay and are listed: an inserted item edited, a group changed', async () => {
+    const w = bothSides();
+    const a = boot(w);
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-export-v2.json'), { mode: 'merge', tiles: true, themes: true });
+    const edited = await finish(a.store.updateItem('t_ev2_event', { title: 'edited after the import' }));
+    assert.equal(edited.status, 'written');
+    const changed = await finish(a.store.mutateKey('mp.tiles', (v) => ({ ...v, colors: [...v.colors, '#abcdef'] })));
+    assert.equal(changed.status, 'written');
+    const tilesNow = w.read('mp.tiles');
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    const stored = readJSON(w, 'hw.tasks');
+    assert.equal(stored.find((t) => t.id === 't_ev2_event').title, 'edited after the import', 'the edited item stays');
+    assert.equal(stored.find((t) => t.id === 't_ev2_icon'), undefined, 'an untouched inserted item goes');
+    assert.deepEqual(u.kept.filter((k) => k.id !== undefined), [{ id: 't_ev2_event', why: 'changed' }]);
+    assert.deepEqual(u.kept.filter((k) => k.key === 'mp.tiles'), [{ group: 'tiles', key: 'mp.tiles', why: 'changed' }]);
+    assert.equal(w.read('mp.tiles'), tilesNow, 'the group changed since is not overwritten');
+    assert.equal(w.read('hw.mp_custom_themes_v1'), JSON.stringify(THEMES.local['hw.mp_custom_themes_v1']));
+  });
+
+  test('after a Replace: the list as it was before comes back whole (changes since are discarded)', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const before = w.read('hw.tasks');
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'replace' });
+    assert.equal(r.status, 'written');
+    await finish(a.store.updateItem('t_ex_unknown', { title: 'edited after' }));
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written');
+    assert.equal(w.read('hw.tasks'), before);
+    assert.equal(u.tasks.status, 'written');
+    assert.equal(a.store.tasks().raw, before);
+  });
+
+  test('a record that wrote nothing is not spent: a refused undo (a store closed meanwhile) can be tried again', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'merge' });
+    const b = boot(w, 'B');
+    await b.load();
+    const other = createIO({ store: b.store, local: b.local, app: APP, build: BUILD });
+    await assert.rejects(() => other.undo(r.undo), (e) => e instanceof TypeError, 'another createIO\'s record is refused');
+    await a.store.close();
+    const closed = await finish(a.io.undo(r.undo));
+    assert.equal(closed.status, 'refused');
+    assert.equal(closed.reason, 'closed');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('inline data is never lost: Merge skips and keeps it, Replace keeps it (item 11 through the apply)', () => {
+  const LEG = fixture('v1-classic-legacy-inline.json');
+  const legWorld = () => world(asStored(LEG.local), []);
+
+  test('Merge over unmoved inline items: written (never refused "inline"), skippedInline counted, each inline item byte for byte; the Undo keeps them', async () => {
+    const w = legWorld();
+    const a = boot(w);
+    await a.load();
+    const items = readJSON(w, 'hw.tasks');
+    assert.equal(a.store.state().inline.count, 2);
+    const inlineJson = items.slice(0, 2).map((t) => JSON.stringify(t));
+    const file = exportText([
+      { ...items[0], title: 'retitled in the file', updatedAt: 9_999_999_999_999 },
+      { id: 't_new_a', title: 'new one', attachments: [] },
+      { id: 't_new_b', title: 'another new one' },
+    ]);
+    const { p, r } = await run(a, file, { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.skippedInline, 1);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.tasks.counts.skippedInline, 1);
+    const stored = readJSON(w, 'hw.tasks');
+    assert.deepEqual(stored.slice(0, 2).map((t) => JSON.stringify(t)), inlineJson);
+    assert.ok(stored.find((t) => t.id === 't_new_a'));
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    const back = readJSON(w, 'hw.tasks');
+    assert.deepEqual(back.map((t) => JSON.stringify(t)), items.map((t) => JSON.stringify(t)), 'the list is as it was: the inline items byte for byte');
+  });
+
+  test('Replace over local inline items keeps them at the end, byte for byte and counted; a file item with one of their ids is left out', async () => {
+    const w = legWorld();
+    const a = boot(w);
+    await a.load();
+    const items = readJSON(w, 'hw.tasks');
+    const file = exportText([{ id: 't_r_new', title: 'replaces the rest' }, { ...items[1], title: 'a file item with a kept id' }, { id: 't_inline003', title: 'the plain one, replaced' }]);
+    const { p, r } = await run(a, file, { mode: 'replace' });
+    assert.equal(p.preview.replace.keptInline, 2);
+    assert.equal(p.preview.replace.skippedInline, 1);
+    assert.equal(r.status, 'written');
+    const stored = readJSON(w, 'hw.tasks');
+    assert.deepEqual(stored.map((t) => t.id), ['t_r_new', 't_inline003', 't_inline001', 't_inline002']);
+    assert.equal(JSON.stringify(stored[2]), JSON.stringify(items[0]));
+    assert.equal(JSON.stringify(stored[3]), JSON.stringify(items[1]));
+    assert.deepEqual(r.tasks.counts, { written: 2, keptInline: 2, skippedInline: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('an unreadable local list (§4.4 "A way out for hw.tasks")', () => {
+  const corrupt = fixture('v1-classic-corrupt-tasks.json');
+  const unreadableWorld = () => world({ ...asStored(corrupt.base), 'hw.tasks': corrupt.cases[0].raw }, []);
+
+  test('Replace is allowed: the preimport blob holds the raw string, the store leaves unreadable; its backup then exports as the raw file', async () => {
+    const w = unreadableWorld();
+    const a = boot(w);
+    await a.load();
+    assert.equal(a.store.state().readOnly, 'unreadable');
+    const p = await preview(a, exportText([item('t_fresh', { title: 'fresh start' })]));
+    assert.equal(p.status, 'ok');
+    assert.deepEqual(p.preview.local, { readable: false, count: 0 });
+    assert.equal(p.preview.merge, null);
+    const r = await apply(a, p.plan, { mode: 'replace' });
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(a.store.state().readOnly, null);
+    assert.equal(a.store.state().phase, 'ready');
+    const keys = await w.blobKeys(r.backupId);
+    assert.equal(keys['hw.tasks'], corrupt.cases[0].raw, 'the backup holds the unreadable string');
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((t) => t.id), ['t_fresh']);
+    // the way out: that backup leaves the browser as the raw export
+    const out = await finish(a.io.exportBackup(r.backupId));
+    assert.equal(out.raw, true);
+    assert.equal(JSON.parse(await out.blob.text()).keys['hw.tasks'], corrupt.cases[0].raw);
+    assert.deepEqual(await finish(a.io.backupSummary(r.backupId)), { status: 'ok', count: null, tasks: 'unreadable' });
+    await classicAccepts(w);
+  });
+
+  test('Merge over it is refused read-only "unreadable"; nothing is written', async () => {
+    const w = unreadableWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, exportText([item('t_x')]));
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { mode: 'merge' });
+    assert.equal(r.status, 'refused');
+    assert.equal(r.reason, 'read-only');
+    assert.equal(r.why, 'unreadable');
+    assert.deepEqual(snapshot(w), before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('the size guard (item 17 step 7, item 18 step 3)', () => {
+  const big = () => exportText([{ id: 't_big', title: 'big', description: 'x'.repeat(TASKS_SIZE_LIMIT + 100) }]);
+
+  test('a Replace list over 4,500,000 code units: the preview says so, the apply refuses "size" (tasks), nothing is written, no backup', async () => {
+    const w = world({});
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, big());
+    assert.equal(p.preview.replace.sizeOk, false);
+    assert.equal(p.preview.merge.sizeOk, false);
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { mode: 'replace' });
+    assert.deepEqual({ status: r.status, reason: r.reason, what: r.what }, { status: 'refused', reason: 'size', what: 'tasks' });
+    assert.deepEqual(snapshot(w), before);
+    assert.equal(keysOfKind(w, 'preimport').length, 0);
+    const small = await preview(a, exportText([item('t_ok')]));
+    assert.equal(small.preview.replace.sizeOk, true);
+  });
+
+  test('a storage estimate that leaves less than the files\' bytes: refused "size" (files); an unavailable estimate skips the check', async () => {
+    const text = exportText([{ id: 't_f', title: 'f', attachments: [{ name: 'a.txt', type: 'text/plain', dataURL: textURL('x'.repeat(500)) }] }]);
+    const tight = { estimate: async () => ({ status: 'ok', usage: 1000, quota: 1100 }) };
+    const w = world({});
+    const a = boot(w, 'A', { io: { storage: tight } });
+    await a.load();
+    const p = await preview(a, text);
+    assert.equal(p.preview.replace.files.bytes, 500);
+    assert.equal(p.preview.replace.sizeOk, false);
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { mode: 'replace' });
+    assert.deepEqual({ status: r.status, reason: r.reason, what: r.what }, { status: 'refused', reason: 'size', what: 'files' });
+    assert.deepEqual(snapshot(w), before);
+    const w2 = world({});
+    const b = boot(w2, 'B', { io: { storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }) } } });
+    await b.load();
+    const p2 = await preview(b, text);
+    assert.equal(p2.preview.replace.sizeOk, true);
+    assert.equal((await apply(b, p2.plan, { mode: 'replace' })).status, 'written');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('failures before the commit change nothing and leave no record (§4.4)', () => {
+  const quota = { kind: 'error', name: 'QuotaExceededError' };
+  const twoFiles = () => exportText([
+    { id: 't_two', title: 'two files', attachments: [{ name: 'a.txt', type: 'text/plain', dataURL: textURL('aaa') }, { name: 'b.txt', type: 'text/plain', dataURL: textURL('bbb') }] },
+  ]);
+
+  for (const mode of ['merge', 'replace']) {
+    test(`${mode}: a quota fault on the first f_ put: stage put, cause full, the preimport is there, hw.tasks byte for byte, no f_ record of the attempt`, async () => {
+      const w = ceWorld();
+      const a = boot(w);
+      await a.load();
+      const p = await preview(a, twoFiles());
+      const before = snapshot(w);
+      const fBefore = fKeys(w);
+      w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') ? quota : undefined);
+      const r = await apply(a, p.plan, { mode });
+      w.fake.onRequest = undefined;
+      assert.equal(r.status, 'failed');
+      assert.equal(r.stage, 'put');
+      assert.equal(r.cause, 'full');
+      assert.equal(keysOfKind(w, 'preimport').length, 1, 'the backup was taken first');
+      assert.equal(r.backupId, keysOfKind(w, 'preimport')[0]);
+      assert.equal(w.read('hw.tasks'), before.keys['hw.tasks']);
+      assert.equal(a.store.tasks().raw, before.keys['hw.tasks']);
+      assert.deepEqual(fKeys(w), fBefore);
+      for (const k of ['hw.mp_custom_themes_v1', 'mp.tiles', 'mp.settings']) assert.equal(w.read(k), before.keys[k] ?? null);
+    });
+  }
+
+  test('the second put fails: the first record is cleaned up too', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, twoFiles());
+    const fBefore = fKeys(w);
+    let n = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') && ++n === 2 ? quota : undefined);
+    const r = await apply(a, p.plan, { mode: 'merge' });
+    w.fake.onRequest = undefined;
+    assert.equal(r.stage, 'put');
+    assert.equal(r.cleanups.started >= 2, true);
+    assert.deepEqual(fKeys(w), fBefore);
+  });
+
+  test('a preimport put that fails or never settles: stage backup, nothing else written, no f_ put attempted', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, twoFiles());
+    const before = snapshot(w);
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('b_preimport_') ? quota : undefined);
+    const logFrom = w.fake.log.length;
+    const r = await apply(a, p.plan, { mode: 'merge' });
+    w.fake.onRequest = undefined;
+    assert.deepEqual({ status: r.status, stage: r.stage, cause: r.cause }, { status: 'failed', stage: 'backup', cause: 'full' });
+    assert.equal(w.fake.log.slice(logFrom).some((e) => e.ops?.includes('put') && (e.keys ?? []).some((k) => String(k).startsWith('f_'))), false);
+    assert.equal(w.read('hw.tasks'), before.keys['hw.tasks']);
+    assert.deepEqual(fKeys(w), before.records.filter((k) => k.startsWith('f_')));
+    // never settles: its deadline, then cause timeout
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('b_preimport_') ? { kind: 'never' } : undefined);
+    const r2 = await apply(a, p.plan, { mode: 'merge' }, 11000);
+    w.fake.onRequest = undefined;
+    assert.deepEqual({ status: r2.status, stage: r2.stage, cause: r2.cause }, { status: 'failed', stage: 'backup', cause: 'timeout' });
+    assert.equal(w.read('hw.tasks'), before.keys['hw.tasks']);
+  });
+
+  test('a put that never settles: stage put after its deadline, the clean-up of its pre-chosen id is started', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, twoFiles());
+    const fBefore = fKeys(w);
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') ? { kind: 'never' } : undefined);
+    const r = await apply(a, p.plan, { mode: 'merge' }, 11000);
+    w.fake.onRequest = undefined;
+    assert.equal(r.status, 'failed');
+    assert.equal(r.stage, 'put');
+    assert.equal(r.cause, 'unavailable');
+    assert.equal(r.cleanups.started >= 1, true);
+    assert.deepEqual(fKeys(w), fBefore);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('a group that cannot be written is refused before anything (item 18 step 3)', () => {
+  test('a ticked malformed mp.tiles with a file that holds tiles: refused "malformed" with the key, no backup; unticked, the import runs', async () => {
+    const w = world({ ...CE_LOCAL, 'mp.tiles': '[1' }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    assert.equal(a.store.state().groups['mp.tiles'], 'malformed');
+    const p = await preview(a, fixtureText('v2-export-v2.json'));
+    assert.equal(p.preview.groups.tiles.state, 'malformed');
+    const before = snapshot(w);
+    const refused = await apply(a, p.plan, { mode: 'merge', tiles: true, themes: false });
+    assert.deepEqual({ status: refused.status, reason: refused.reason, key: refused.key }, { status: 'refused', reason: 'malformed', key: 'mp.tiles' });
+    assert.deepEqual(snapshot(w), before);
+    assert.equal(keysOfKind(w, 'preimport').length, 0);
+    const ok = await apply(a, p.plan, { mode: 'merge', tiles: false, themes: false });
+    assert.equal(ok.status, 'written');
+    assert.equal(w.read('mp.tiles'), '[1', 'a malformed key is never overwritten');
+  });
+
+  test('a v1 file over the same profile with the default boxes (tiles and themes ticked) is written: the tiles group is "not-in-file", mp.tiles byte for byte', async () => {
+    const w = world({ ...CE_LOCAL, 'mp.tiles': '[1', 'hw.mp_custom_themes_v1': 'x' }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'merge' });
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.groups.tiles.status, 'not-in-file');
+    assert.equal(r.groups.themes.status, 'not-in-file');
+    assert.equal(w.read('mp.tiles'), '[1');
+    assert.equal(w.read('hw.mp_custom_themes_v1'), 'x');
+  });
+
+  test('odd stored tiles (a duplicate, an 8-digit color): no throw, colors byte for byte and listed in `kept`, the new icons written', async () => {
+    const oddTiles = '{"colors":["#11223344","#6d28d9","#6d28d9"],"icons":[]}';
+    const w = world({ ...CE_LOCAL, 'mp.tiles': oddTiles }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, fixtureText('v2-export-v2.json'));
+    assert.deepEqual(p.preview.groups.tiles.kept, ['colors']);
+    const r = await apply(a, p.plan, { mode: 'merge', tiles: true, themes: false });
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.deepEqual(r.groups.tiles.kept, ['colors']);
+    const tiles = readJSON(w, 'mp.tiles');
+    assert.deepEqual(tiles.colors, ['#11223344', '#6d28d9', '#6d28d9']);
+    assert.equal(tiles.icons.length, 2);
+  });
+});
+
+describe('the kept references (item 18 step 3)', () => {
+  const bare = (id) => exportText([{ id: 't_bare', title: 'bare reference', iconId: id, attachments: [{ id: 'f_cefile01', name: 'notes.txt', type: 'text/plain' }] }]);
+
+  test('a kept reference deleted between the preview and the apply: refused "stale-plan" with its id, no backup, nothing written but the protection', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, bare('f_ceicon01'));
+    assert.equal(p.status, 'ok');
+    await finish(a.store.fileStore().delete('f_ceicon01'));
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { mode: 'merge' });
+    assert.deepEqual({ status: r.status, reason: r.reason, ids: r.ids }, { status: 'refused', reason: 'stale-plan', ids: ['f_ceicon01'] });
+    assert.equal(keysOfKind(w, 'preimport').length, 0);
+    const after = snapshot(w);
+    const { 'mp.protectedFiles': protectedBefore, [LOCK_GEN_KEY]: lockBefore, ...restBefore } = before.keys;
+    const { 'mp.protectedFiles': protectedAfter, [LOCK_GEN_KEY]: lockAfter, ...restAfter } = after.keys;
+    assert.deepEqual(restAfter, restBefore);
+    assert.deepEqual(after.records, before.records);
+    assert.ok(JSON.parse(protectedAfter).includes('f_ceicon01') && JSON.parse(protectedAfter).includes('f_cefile01'), 'only the protection may have changed');
+    // a new preview drops the reference (item 9)
+    const p2 = await preview(a, bare('f_ceicon01'));
+    const r2 = await apply(a, p2.plan, { mode: 'merge' });
+    assert.equal(r2.status, 'written');
+    assert.equal(readJSON(w, 'hw.tasks').find((t) => t.id === 't_bare').iconId, undefined);
+  });
+
+  test('the kept references are protected before the preimport put starts, and the apply writes the reference with its record intact', async () => {
+    const queueId = 'f_keepme01';
+    const w = world(sealedLocal([item('t_local')]), [queueId]);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, exportText([{ id: 't_bare', title: 'bare', iconId: queueId }]));
+    assert.equal(p.status, 'ok');
+    // a due queue entry names the record (something dropped it long ago and nothing references it): a processor's tick would delete it
+    w.origin.write('mp.pendingDeletes', JSON.stringify([{ id: queueId, notBefore: NOW - 1000 }]));
+    let protectedAtPut = null;
+    w.fake.onRequest = ({ op, key }) => {
+      if (op === 'put' && typeof key === 'string' && key.startsWith('b_preimport_')) protectedAtPut = w.read('mp.protectedFiles');
+      return undefined;
+    };
+    const r = await apply(a, p.plan, { mode: 'merge' });
+    w.fake.onRequest = undefined;
+    assert.equal(r.status, 'written');
+    assert.ok(protectedAtPut !== null && JSON.parse(protectedAtPut).includes(queueId), `the id is protected when the backup put starts (${protectedAtPut})`);
+    assert.equal(readJSON(w, 'hw.tasks').find((t) => t.id === 't_bare').iconId, queueId);
+    assert.ok(w.record(queueId), 'its record exists');
+  });
+});
+
+describe('another tab writes during the puts (item 18 step 6)', () => {
+  const twoFiles = (id = 't_two') => exportText([
+    { id, title: 'two files', attachments: [{ name: 'a.txt', type: 'text/plain', dataURL: textURL('aaa') }, { name: 'b.txt', type: 'text/plain', dataURL: textURL('bbb') }] },
+  ]);
+  const CLASSIC_ADD = `(list) => { list.push({ id: 't_from_classic', title: 'written by classic 1.1', due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1, updatedAt: 1 }); return list; }`;
+  const holdSecondPut = (w) => {
+    let n = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') && ++n === 2 ? { kind: 'late', afterMs: 3000 } : undefined);
+  };
+
+  test('(a) a classic 1.1 commit: Merge decides on the fresh list and keeps it; Replace is refused "changed", the preimport stays, no f_ record is left', async () => {
+    for (const mode of ['merge', 'replace']) {
+      const w = ceWorld();
+      const a = boot(w);
+      await a.load();
+      const p = await preview(a, twoFiles());
+      const fBefore = fKeys(w);
+      holdSecondPut(w);
+      const pending = a.io.applyImport(p.plan, { mode });
+      await settle(200);
+      await classicCommit(w, CLASSIC_ADD);
+      const classicRaw = w.read('hw.tasks');
+      assert.ok(classicRaw.includes('t_from_classic'));
+      const r = await finish(pending, 4000);
+      w.fake.onRequest = undefined;
+      if (mode === 'merge') {
+        assert.equal(r.status, 'written', JSON.stringify(r));
+        const ids = readJSON(w, 'hw.tasks').map((t) => t.id);
+        assert.ok(ids.includes('t_from_classic') && ids.includes('t_two'), 'both the classic edit and the imported item');
+      } else {
+        assert.equal(r.status, 'refused', JSON.stringify(r));
+        assert.deepEqual({ reason: r.reason, stage: r.stage }, { reason: 'changed', stage: 'commit' });
+        assert.equal(w.read('hw.tasks'), classicRaw, 'storage is the classic write, untouched');
+        assert.equal(keysOfKind(w, 'preimport').length, 1, 'the preimport is kept');
+        assert.deepEqual(fKeys(w), fBefore, 'no f_ record of the attempt is left once the clean-ups ran');
+        // a second attempt writes; its backup holds the classic write; its Undo puts that write back
+        const p2 = await preview(a, twoFiles());
+        const r2 = await apply(a, p2.plan, { mode: 'replace' });
+        assert.equal(r2.status, 'written', JSON.stringify(r2));
+        assert.equal((await w.blobKeys(r2.backupId))['hw.tasks'], classicRaw);
+        const u = await finish(a.io.undo(r2.undo));
+        assert.equal(u.status, 'written');
+        assert.equal(w.read('hw.tasks'), classicRaw);
+      }
+      await a.store.close();
+    }
+  });
+
+  test('(b) an old tab\'s unsealed write: Replace\'s read loop runs the store\'s decision first (its foreign backup), then the Replace is refused', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, twoFiles());
+    holdSecondPut(w);
+    const pending = a.io.applyImport(p.plan, { mode: 'replace' });
+    await settle(200);
+    const oldList = JSON.parse(w.read('hw.tasks'));
+    oldList.push(item('t_from_old_tab'));
+    w.origin.write('hw.tasks', JSON.stringify(oldList)); // no seal: classic 1.0
+    await settle(300);
+    const r = await finish(pending, 4000);
+    w.fake.onRequest = undefined;
+    assert.equal(r.status, 'refused', JSON.stringify(r));
+    assert.ok(['changed', 'foreign-pending'].includes(r.reason), r.reason);
+    assert.equal(keysOfKind(w, 'foreign').length > 0 || a.store.state().pendingForeign !== null, true, 'the store decided the old tab\'s write');
+    assert.equal(keysOfKind(w, 'foreign').length, 1, 'the store kept a foreign backup of the state before adopting it');
+    assert.ok(w.read('hw.tasks').includes('t_from_old_tab'), 'the old tab\'s write is not overwritten');
+  });
+
+  test('a record put for an item the commit no longer writes is deleted at once, also when the import itself is written', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const text = exportText([
+      { id: 't_race', title: 'raced', updatedAt: 5, attachments: [{ name: 'r.txt', type: 'text/plain', dataURL: textURL('race') }] },
+      { id: 't_fine', title: 'fine', attachments: [{ name: 'f.txt', type: 'text/plain', dataURL: textURL('fine') }] },
+    ]);
+    const p = await preview(a, text);
+    const fBefore = fKeys(w);
+    holdSecondPut(w);
+    const pending = a.io.applyImport(p.plan, { mode: 'merge' });
+    await settle(200);
+    // another tab adds t_race with a newer stamp while the puts run
+    await classicCommit(w, `(list) => { list.push({ id: 't_race', title: 'local newer', due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1, updatedAt: 99 }); return list; }`);
+    const r = await finish(pending, 4000);
+    w.fake.onRequest = undefined;
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.tasks.counts.keptNewer, 1);
+    const stored = readJSON(w, 'hw.tasks');
+    assert.equal(stored.find((t) => t.id === 't_race').title, 'local newer');
+    const fine = stored.find((t) => t.id === 't_fine');
+    assert.deepEqual(fKeys(w), [...fBefore, fine.attachments[0].id].sort(), 'only the record that the written list references remains');
+    assert.equal(r.cleanups.started, 1);
+    assert.equal(r.cleanups.failed, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('the call itself: arguments, plans, counts, and a partial result', () => {
+  test('applyImport takes only a plan of this io\'s previewImport, a mode and boolean boxes (TypeError naming applyImport)', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, fixtureText('v2-classic11-export.json'));
+    const other = boot(w, 'B');
+    await other.load();
+    for (const [plan, opts] of [
+      [{}, { mode: 'merge' }], [null, { mode: 'merge' }], [p.plan, {}], [p.plan, { mode: 'both' }], [p.plan, { mode: 'merge', tiles: 'yes' }],
+      [p.plan, { mode: 'merge', settings: 1 }], [p.plan, null], [p.preview, { mode: 'merge' }],
+    ]) {
+      await assert.rejects(() => a.io.applyImport(plan, opts), (e) => e instanceof TypeError && /^applyImport: /.test(e.message), JSON.stringify(opts));
+    }
+    await assert.rejects(() => other.io.applyImport(p.plan, { mode: 'merge' }), (e) => e instanceof TypeError, 'another createIO\'s plan');
+    assert.equal(Object.isFrozen(p.plan), true);
+    assert.equal(Object.isFrozen(p.preview), true);
+    assert.equal(Object.isFrozen(p.preview.merge.counts), true);
+  });
+
+  test('a plan may be applied again (each attempt chooses new ids); the call is counted as an import while it runs and idle() waits for it', async () => {
+    const w = world({});
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, fixtureText('v2-classic11-export.json'));
+    const pending = a.io.applyImport(p.plan, { mode: 'replace' });
+    assert.equal(a.store.pending().import, 1);
+    const first = await finish(pending, 400);
+    assert.equal(first.status, 'written');
+    assert.equal(a.store.pending().import, 0);
+    const firstIds = fKeys(w);
+    const firstIcon = readJSON(w, 'hw.tasks')[1].iconId;
+    const second = await apply(a, p.plan, { mode: 'replace' });
+    assert.equal(second.status, 'written', 'a Replace of the same file is never a noop: a string iconDataURL gets a new record');
+    assert.equal(keysOfKind(w, 'preimport').length, 2);
+    const secondIcon = readJSON(w, 'hw.tasks')[1].iconId;
+    assert.notEqual(secondIcon, firstIcon, 'each attempt chooses new ids');
+    assert.ok(firstIds.includes(firstIcon) && !firstIds.includes(secondIcon));
+  });
+
+  test('preview fields: shape, app, exportedAt, markers, invalid, local and the three groups', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, fixtureText('v2-export-v2.json'));
+    const v = p.preview;
+    assert.equal(v.shape, 'v2');
+    assert.equal(v.app, '1.3.0');
+    assert.equal(typeof v.exportedAt, 'string');
+    assert.equal(v.markers, 1);
+    assert.equal(v.invalid, 0);
+    assert.deepEqual(v.local, { readable: true, count: 8 });
+    assert.equal(v.merge.counts.new, 6);
+    assert.equal(v.replace.count, 6);
+    assert.equal(v.groups.themes.inFile, true);
+    assert.deepEqual(v.groups.themes.state, 'absent');
+    assert.deepEqual(v.groups.tiles, { inFile: true, state: 'ok', colorsAdded: 1, iconsAdded: 2, invalid: 0, kept: [], defaults: ['defaultColor', 'defaultIconId'] });
+    assert.equal(v.groups.settings.inFile, true);
+    const c = await preview(a, fixtureText('v2-classic11-export.json'));
+    assert.equal(c.preview.shape, 'v1');
+    assert.equal(c.preview.app, null);
+    assert.equal(c.preview.groups.tiles.inFile, false);
+  });
+
+  test('a group write that fails after the commit: partial, the list shown equals storage, the unreferenced tile and default records are gone, the shared one stays', async () => {
+    const w = world({ ...CE_LOCAL, 'hw.mp_custom_themes_v1': JSON.stringify(THEMES.local['hw.mp_custom_themes_v1']) }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, fixtureText('v2-export-v2.json'));
+    const before = fKeys(w);
+    let armed = false;
+    w.origin.failWrites(({ key, value, oldValue }) => {
+      if (key === 'hw.tasks') {
+        armed = true;
+        return false;
+      }
+      return armed && value.length > (oldValue ?? '').length;
+    });
+    let r;
+    await assert.doesNotReject(async () => { r = await apply(a, p.plan, { mode: 'merge', tiles: true, themes: true, settings: true }); });
+    w.origin.failWrites(null);
+    assert.equal(r.status, 'partial', JSON.stringify(r));
+    assert.equal(r.tasks.status, 'written');
+    for (const g of ['themes', 'tiles']) assert.equal(r.groups[g].status, 'failed', g);
+    assert.ok(r.failed.length >= 2);
+    assert.ok(r.undo, 'the written list can still be undone');
+    assert.equal(a.store.tasks().raw, w.read('hw.tasks'), 'the list shown equals storage');
+    const added = fKeys(w).filter((k) => !before.includes(k));
+    const referenced = new Set(w.read('hw.tasks').match(/f_[a-z0-9]+/g));
+    assert.deepEqual(added.filter((k) => !referenced.has(k)), [], 'the records nothing references are gone');
+    assert.ok(added.some((k) => referenced.has(k)), 'the record shared with an imported task remains');
+    assert.equal(w.read('mp.tiles'), CE_LOCAL['mp.tiles']);
+  });
+});
