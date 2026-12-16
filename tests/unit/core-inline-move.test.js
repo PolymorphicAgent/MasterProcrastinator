@@ -119,6 +119,76 @@ describe('§7 test 10: a put that fails leaves its item byte for byte and no rec
   });
 });
 
+describe('every moved reference points at the record that holds the bytes of the entry it replaced (M4-2)', () => {
+  /** The bytes a seeded data URL carries: its base64 payload decoded here, not by the code under test. */
+  const payloadOf = (dataURL) => Buffer.from(dataURL.slice(dataURL.indexOf(',') + 1), 'base64');
+  const bytesOf = async (rec) => Buffer.from(await rec.blob.arrayBuffer());
+
+  test('v1-inline-legacy: each icon and attachment record holds the payload of the seeded entry at the same place, with its name and type', async () => {
+    const w = storeWorld({ initial: sealedLocal(LEG) });
+    const a = await openTab(w);
+    const summary = await finish(moveInlineFiles(a.store, { newId: counter() }), 400);
+    await a.store.idle();
+    assert.deepEqual(summary.moved, ['t_leg_1', 't_leg_2', 't_leg_3', 't_leg_4']);
+    const stored = readJSON(w, 'hw.tasks');
+    let checked = 0;
+    const distinct = new Set();
+    for (let i = 0; i < LEG.length; i++) {
+      const seeded = LEG[i];
+      const now = stored[i];
+      if (typeof seeded.iconDataURL === 'string') {
+        const rec = w.record(now.iconId);
+        assert.notEqual(rec, undefined, `${seeded.id}: the icon's record exists`);
+        const want = payloadOf(seeded.iconDataURL);
+        assert.deepEqual(await bytesOf(rec), want, `${seeded.id}: the icon's record holds the seeded icon's bytes`);
+        distinct.add(want.toString('base64'));
+        checked++;
+      }
+      const seededAtts = seeded.attachments ?? [];
+      assert.equal(now.attachments.length, seededAtts.length, `${seeded.id}: every attachment entry is still there`);
+      for (let j = 0; j < seededAtts.length; j++) {
+        const ref = now.attachments[j];
+        const rec = w.record(ref.id);
+        assert.notEqual(rec, undefined, `${seeded.id}[${j}]: the record exists`);
+        const want = payloadOf(seededAtts[j].dataURL);
+        assert.deepEqual(await bytesOf(rec), want, `${seeded.id}[${j}]: the record holds the bytes of the entry it replaced`);
+        assert.equal(rec.name, ref.name, `${seeded.id}[${j}]: the record's name is the reference's`);
+        assert.equal(rec.type, ref.type, `${seeded.id}[${j}]: the record's type is the reference's`);
+        distinct.add(want.toString('base64'));
+        checked++;
+      }
+    }
+    assert.equal(checked, 9, 'all nine entries (four icons and five files, the moved ones) are checked');
+    assert.equal(distinct.size >= 6, true, 'the seeded payloads differ from one another, so a swap changes a record');
+  });
+
+  test('an item with three entries of different content (an icon and two files): reversing or shifting the records fails', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const mk = (s) => `data:text/plain;base64,${Buffer.from(s).toString('base64')}`;
+    const one = item('t_three', {
+      iconDataURL: `data:image/png;base64,${png}`,
+      iconName: 'one.png',
+      iconType: 'image/png',
+      attachments: [
+        { name: 'a.txt', type: 'text/plain', dataURL: mk('first file') },
+        { name: 'b.txt', type: 'text/plain', dataURL: mk('second file, longer') },
+        { name: 'c.txt', type: 'text/plain', dataURL: mk('third') },
+      ],
+    });
+    const w = storeWorld({ initial: sealedLocal([one]) });
+    const a = await openTab(w);
+    const summary = await finish(moveInlineFiles(a.store, { newId: counter() }), 400);
+    await a.store.idle();
+    assert.deepEqual(summary.moved, ['t_three']);
+    const [now] = readJSON(w, 'hw.tasks');
+    assert.deepEqual(await bytesOf(w.record(now.iconId)), Buffer.from(png, 'base64'));
+    const texts = [];
+    for (const ref of now.attachments) texts.push((await bytesOf(w.record(ref.id))).toString('utf8'));
+    assert.deepEqual(texts, ['first file', 'second file, longer', 'third']);
+    assert.deepEqual(now.attachments.map((r) => r.name), ['a.txt', 'b.txt', 'c.txt']);
+  });
+});
+
 describe('§7 test 11: a failed move is retried by the next load, in the real database and in the preview copy', () => {
   test('one item\'s put fails, the store is closed, a new store with the fault cleared moves it, and an edit of it writes', async () => {
     const w = storeWorld({ initial: sealedLocal(LEG) });
