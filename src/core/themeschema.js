@@ -171,7 +171,8 @@ export function themeView(raw) {
 
 /**
  * The theme an import stores: a new plain object with every own key of `raw` in order (the reserved keys never copied), the
- * invalid values left out (see the header), unknown top-level fields kept as parsed, `isPreset: false`. `null` when `raw`
+ * invalid values left out (see the header), unknown top-level fields kept as parsed, `isPreset: false`, a `name` that is not a string, is
+ * over 200 characters or is empty after `trim()` replaced by 'Imported theme' in its place. `null` when `raw`
  * isn't an object or has no valid `id`.
  */
 export function cleanImportedTheme(raw) {
@@ -199,7 +200,8 @@ export function cleanImportedTheme(raw) {
       if (isThemeShadow(value)) defineData(out, key, value);
     } else if (key === 'name') {
       hasName = true;
-      defineData(out, key, typeof value === 'string' && value.length <= NAME_MAX ? value : FALLBACK_NAME);
+      // a name with no visible character shows a blank tile in classic, which never stores one (fix loop 1, FX5-5)
+      defineData(out, key, typeof value === 'string' && value.length <= NAME_MAX && value.trim() !== '' ? value : FALLBACK_NAME);
     } else if (key === 'isPreset') {
       hasPreset = true;
       defineData(out, key, false);

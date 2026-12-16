@@ -333,12 +333,14 @@ describe('cleanImportedTheme', () => {
     assert.deepEqual(out.particles, { h: 0, s: 0, l: 1, opacity: 1 });
   });
 
-  test('a name that is not a string, or is over 200 characters, or is absent becomes Imported theme, in its place', () => {
+  test('a name that is not a string, over 200 characters, empty after trim or absent becomes Imported theme, in its place', () => {
     assert.equal(cleanImportedTheme({ id: 'a', name: 42 }).name, 'Imported theme');
     assert.equal(cleanImportedTheme({ id: 'a', name: 'x'.repeat(201) }).name, 'Imported theme');
     assert.equal(cleanImportedTheme({ id: 'a', name: null }).name, 'Imported theme');
     assert.equal(cleanImportedTheme({ id: 'a', name: 'x'.repeat(200) }).name, 'x'.repeat(200));
-    assert.equal(cleanImportedTheme({ id: 'a', name: '' }).name, '');
+    // Changes on purpose in v1.2.5 fix loop 1 (FX5-5): an empty or blank name (classic stores neither: `||` and `trim() ||`) is replaced too.
+    for (const blank of ['', ' ', '   ', '\t\n']) assert.equal(cleanImportedTheme({ id: 'a', name: blank }).name, 'Imported theme', JSON.stringify(blank));
+    assert.equal(cleanImportedTheme({ id: 'a', name: ' x ' }).name, ' x ', 'a name with a visible character is kept as it is');
     assert.deepEqual(Object.keys(cleanImportedTheme({ id: 'a', z: 1, name: 5, y: 2 })), ['id', 'z', 'name', 'y', 'isPreset']);
     const absent = cleanImportedTheme({ id: 'a', z: 1 });
     assert.deepEqual(Object.keys(absent), ['id', 'z', 'name', 'isPreset']);

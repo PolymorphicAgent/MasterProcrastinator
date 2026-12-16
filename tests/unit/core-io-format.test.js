@@ -27,6 +27,7 @@ import {
   replaceList, restoreDefaults, restoreSettings, restoreThemes, restoreTiles, sameContent, storedTypeOf, userParticleMax,
 } from '../../src/core/io.js';
 import { isObj, parseJSON, patchTiles, tilesView } from '../../src/core/schema.js';
+import { cleanImportedTheme } from '../../src/core/themeschema.js';
 import { localDate } from '../../src/core/time.js';
 import { loadStore } from '../helpers/store-vm.js';
 
@@ -1090,6 +1091,14 @@ describe('importThemes', () => {
     const again = importThemes(r.value, [theme('midnight', '#333333'), theme('custom_b', '#444444')], { newThemeId: makeId });
     assert.equal(again.value, null, 'importing the same themes twice adds nothing');
     assert.deepEqual(again.counts, { added: 0, copies: 0, unchanged: 2 });
+  });
+
+  // (fix loop 1, FX5-5) Mutation: `trim() !== ''` removed from cleanImportedTheme's name rule.
+  test('a theme with a blank name is stored as Imported theme, and its copy is named Imported theme (imported)', () => {
+    const cleaned = cleanImportedTheme({ id: 'custom_a', name: '  ', vars: { '--bg': '#222222' } });
+    assert.equal(cleaned.name, 'Imported theme');
+    const r = importThemes([theme('custom_a', '#111111')], [cleaned], { newThemeId: makeId });
+    assert.equal(r.value[1].name, 'Imported theme (imported)');
   });
 
   test('the default new id has classic\'s shape', () => {
