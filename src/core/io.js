@@ -57,6 +57,12 @@ export const EXPORT_VERSION = 2;
 export const IMPORTED_SUFFIX = ' (imported)';
 /** The projected size limit of `hw.tasks`, in UTF-16 code units of its string (`string.length`): the unit of the browsers' quota. */
 export const TASKS_SIZE_LIMIT = 4500000;
+/**
+ * The size limit of one group key's next value (`hw.mp_custom_themes_v1`, `mp.tiles`, `mp.settings`), in UTF-16 code units of its string
+ * (512 KiB): a file's theme keeps its unknown fields as parsed, so without a bound one import could fill the quota that `hw.tasks` needs
+ * (fix loop 1, FX5-9). A value that can't be printed counts as over it.
+ */
+export const GROUP_SIZE_LIMIT = 524288;
 
 const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
 const importString = (v, fallback) => (isNonEmptyString(v) ? v : fallback);
@@ -1904,6 +1910,29 @@ function sizeGuard(list, files, estimate) {
   return { tasksOk, filesOk };
 }
 
+/**
+ * The size guard of the group keys (fix loop 1, FX5-9): `{ themes, tiles, settings }` booleans, each true when the group's next value is
+ * `null` (nothing is written) or prints within `GROUP_SIZE_LIMIT`. `values` holds the next value of each key (`null` for none).
+ */
+function groupSizeGuard(values) {
+  const ok = (value) => {
+    if (value === null || value === undefined) return true;
+    const text = printable(value);
+    return text !== null && text.length <= GROUP_SIZE_LIMIT;
+  };
+  return { themes: ok(values.themes), tiles: ok(values.tiles), settings: ok(values.settings) };
+}
+
+/** The first group of a guard that is over the limit, in the order the groups are written, or `null`. */
+const overLimitGroup = (guard) => ['themes', 'tiles', 'settings'].find((name) => !guard[name]) ?? null;
+
+/** The next values of the import's group keys, for `groupSizeGuard`. */
+const importGroupValues = (groups) => ({
+  themes: groups.themes === null ? null : groups.themes.value,
+  tiles: groups.tiles === null ? null : groups.tiles.value,
+  settings: groups.settingsValue,
+});
+
 function freezeDeep(value) {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
   for (const key of Object.keys(value)) freezeDeep(value[key]);
@@ -1993,7 +2022,9 @@ async function previewImportIn(ctx, text) {
     const taskFiles = filesOfPrepared(tasks.needs);
     const all2 = uniqueFiles(taskFiles, groups.files);
     const guard = sizeGuard(tasks.list, all2, estimate);
-    return { files: { count: all2.length, bytes: bytesOf(all2) }, sizeOk: guard.tasksOk && guard.filesOk };
+    const groupsOk = groupSizeGuard(importGroupValues(groups));
+    // (`sizeOk` is what an apply with every box ticked would pass; `groupsOk` says which group key is over `GROUP_SIZE_LIMIT`)
+    return { files: { count: all2.length, bytes: bytesOf(all2) }, sizeOk: guard.tasksOk && guard.filesOk && overLimitGroup(groupsOk) === null, groupsOk };
   };
   const mergePart = merge === null ? null : { counts: merge.counts, ...modePreview(merge, mergeGroups) };
   const replaceMode = modePreview(replace, replaceGroups);
@@ -2113,6 +2144,8 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
     if (!guard.tasksOk) return { status: 'refused', reason: 'size', what: 'tasks' };
   }
   if (!sizeGuard(null, putFiles, estimate).filesOk) return { status: 'refused', reason: 'size', what: 'files' };
+  const overGroup = overLimitGroup(groupSizeGuard(importGroupValues(groups)));
+  if (overGroup !== null) return { status: 'refused', reason: 'size', what: overGroup };
 
   // The kept references are protected, then checked again, before the backup.
   if (plan.keptIds.length > 0) {
@@ -2602,6 +2635,15 @@ function decideRestoreGroups(plan, side, boxes) {
   return out;
 }
 
+/** The next values of the restore's group keys, for `groupSizeGuard` (`mp.settings` as `restoreInLock`'s write makes it). */
+function restoreGroupValues(groups, settingsNow) {
+  return {
+    themes: groups.themes === null ? null : groups.themes.value,
+    tiles: groups.tiles === null ? null : groups.tiles.value,
+    settings: groups.settingsPatch === null ? null : settingsAfter(settingsNow, groups.settingsPatch),
+  };
+}
+
 /** Item 19 (`previewRestore`) past the argument check. */
 async function previewRestoreIn(ctx, id) {
   const { store } = ctx;
@@ -2665,6 +2707,7 @@ async function previewRestoreIn(ctx, id) {
     if (count > 0) missingFiles.push({ index: i, id: typeof entry.id === 'string' ? entry.id : null, count });
   }
   const out = decideRestoreGroups(plan, side, { themes: true, tiles: true, settings: true });
+  const sizeOk = groupSizeGuard(restoreGroupValues(out, side.settings.state === 'malformed' ? {} : side.settings.value));
   const preview = freezeDeep({
     backup,
     tasks: {
@@ -2679,6 +2722,7 @@ async function previewRestoreIn(ctx, id) {
         replaced: out.themes === null ? 0 : out.themes.counts.replaced,
         added: out.themes === null ? 0 : out.themes.counts.added,
         activeTheme: out.activeTheme !== null,
+        sizeOk: sizeOk.themes,
       },
       tiles: {
         inBackup: groups.tiles.usable || groups.settings.usable,
@@ -2688,12 +2732,14 @@ async function previewRestoreIn(ctx, id) {
         iconsAdded: out.tiles === null ? 0 : out.tiles.counts.iconsAdded,
         kept: out.tiles === null ? [] : out.tiles.kept,
         defaults: out.defaults === null ? [] : out.defaults.changes,
+        sizeOk: sizeOk.tiles,
       },
       settings: {
         inBackup: groups.settings.usable,
         malformed: groups.settings.malformed,
         state: side.settings.state,
         changes: out.settings === null ? [] : out.settings.changes,
+        sizeOk: sizeOk.settings,
       },
     },
   });
@@ -2760,6 +2806,9 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
     || groups.tiles !== null && groups.tiles.value !== null
     || groups.settingsPatch !== null;
   if (!tasksChanged && !groupsChanged) return { status: 'noop', counts: tasks.counts };
+  // The size guard of the group keys (fix loop 1, FX5-9): each next value is printed here, in the hold, before anything is written.
+  const overGroup = overLimitGroup(groupSizeGuard(restoreGroupValues(groups, side.settings.value)));
+  if (overGroup !== null) return { status: 'refused', reason: 'size', what: overGroup };
 
   // Step 4: the prerestore backup (the hard gate).
   // `keep`: the prerestore's own retention (the newest 3) must never roll off the record this call restores (fix loop 1, FX5-1).

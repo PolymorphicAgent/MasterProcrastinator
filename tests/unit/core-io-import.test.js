@@ -970,6 +970,33 @@ describe('the size guard (item 17 step 7, item 18 step 3)', () => {
     assert.equal(small.preview.replace.sizeOk, true);
   });
 
+  // (fix loop 1, FX5-9) A theme keeps its unknown fields as parsed, so the groups have their own limit: GROUP_SIZE_LIMIT (512 KiB) on the next
+  // value of each group key, checked in the preview and again in the hold. Mutation: the apply's `overLimitGroup` return removed (the
+  // 600,000-character theme is written and the user's later saves have less room).
+  test('a theme with a 600,000-character unknown field: the preview says sizeOk false (groupsOk.themes), the apply refuses "size" (themes) with nothing written; with the box off the tasks import', async () => {
+    const w = world({});
+    const a = boot(w);
+    await a.load();
+    const text = exportText([item('t_ok', { title: 'fine' })], { themes: [{ id: 'custom_big', name: 'big', vars: { '--bg': '#101820' }, junk: 'J'.repeat(600000) }] });
+    const p = await preview(a, text);
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    for (const mode of ['merge', 'replace']) {
+      assert.equal(p.preview[mode].sizeOk, false, mode);
+      assert.deepEqual(p.preview[mode].groupsOk, { themes: false, tiles: true, settings: true }, mode);
+    }
+    const before = snapshot(w);
+    for (const mode of ['merge', 'replace']) {
+      const r = await apply(a, p.plan, { mode, tiles: false, themes: true });
+      assert.deepEqual({ status: r.status, reason: r.reason, what: r.what }, { status: 'refused', reason: 'size', what: 'themes' }, `${mode}: ${JSON.stringify(r)}`);
+      assert.deepEqual(snapshot(w), before, `${mode}: nothing written, no backup`);
+    }
+    const off = await apply(a, p.plan, { mode: 'merge', tiles: false, themes: false });
+    assert.equal(off.status, 'written', JSON.stringify(off));
+    assert.equal(w.read('hw.mp_custom_themes_v1'), null);
+    const small = await preview(a, exportText([item('t_ok2')], { themes: [{ id: 'custom_small', name: 'small', vars: { '--bg': '#101820' }, junk: 'J'.repeat(100000) }] }));
+    assert.equal(small.preview.merge.sizeOk, true, 'under the limit');
+  });
+
   test('a storage estimate that leaves less than the files\' bytes: refused "size" (files); an unavailable estimate skips the check', async () => {
     const text = exportText([{ id: 't_f', title: 'f', attachments: [{ name: 'a.txt', type: 'text/plain', dataURL: textURL('x'.repeat(500)) }] }]);
     const tight = { estimate: async () => ({ status: 'ok', usage: 1000, quota: 1100 }) };

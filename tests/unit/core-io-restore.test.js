@@ -119,7 +119,7 @@ describe('the themes group (item 20 step 7)', () => {
   test('with it on: merged by id (the backup\'s version wins, local-only themes stay) and the active theme restored when that theme exists', async () => {
     const { w, a } = await setup('bk');
     const p = await preview(a, BID());
-    assert.deepEqual(p.preview.groups.themes, { inBackup: true, malformed: false, state: 'ok', replaced: 1, added: 1, activeTheme: true });
+    assert.deepEqual(p.preview.groups.themes, { inBackup: true, malformed: false, state: 'ok', replaced: 1, added: 1, activeTheme: true, sizeOk: true });
     const r = await apply(a, p.plan, { themes: true });
     assert.equal(r.status, 'written', JSON.stringify(r));
     assert.deepEqual(readJSON(w, THEMES_KEY), [theme('cx', 'backup cx'), theme('lo', 'local only'), theme('bk', 'backup only')]);
@@ -178,6 +178,27 @@ describe('the themes group (item 20 step 7)', () => {
       assert.equal(r.mode, 'restore');
       assert.equal(r.groups.themes.activeTheme, 'not-restored');
     }
+  });
+
+  // (fix loop 1, FX5-9) Each group key's next value is printed in the preview and again in the hold, before anything is written; over
+  // GROUP_SIZE_LIMIT (512 KiB) the restore is refused 'size' with the group named. Mutation: the guard's `overLimitGroup` return removed.
+  test('a themes value over 512 KiB (a 600,000-character unknown field): the preview says sizeOk false, the apply refuses "size" (themes) with nothing written, and with the box off the tasks are restored', async () => {
+    const huge = { ...theme('bk', 'huge'), junk: 'J'.repeat(600000) };
+    const w = world(localKeys(), [], [backupWith({ 'hw.tasks': j(THEN_LIST), [THEMES_KEY]: j([huge]), [ACTIVE_KEY]: 'bk' })]);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, BID());
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    assert.equal(p.preview.groups.themes.sizeOk, false);
+    assert.equal(p.preview.groups.tiles.sizeOk, true);
+    assert.equal(p.preview.groups.settings.sizeOk, true);
+    const before = snapshot(w);
+    const r = await apply(a, p.plan, { themes: true });
+    assert.deepEqual({ status: r.status, reason: r.reason, what: r.what }, { status: 'refused', reason: 'size', what: 'themes' }, JSON.stringify(r));
+    assert.deepEqual(snapshot(w), before, 'nothing written, no prerestore backup');
+    const off = await apply(a, p.plan, {});
+    assert.equal(off.status, 'written', JSON.stringify(off));
+    assert.equal(w.read('hw.tasks'), j(THEN_LIST));
   });
 
   test('a backup active theme of 201 characters naming a backup theme of that id is not restored: no TypeError, the key byte for byte', async () => {

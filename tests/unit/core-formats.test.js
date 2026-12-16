@@ -24,7 +24,7 @@
 // tasks, tiles, defaults, themes, settings`; `iconId` beside `iconDataURL`; an attachment `{ name, type, dataURL }`), its name `todo-list-<local date>.json`, the same
 // file with "Include attachments" off (the markers), a backup's export name, a conflict copy (`id`, `title` with ' (imported)' and `importedFrom` in their
 // places), a theme copy's id and name, an imported attachment exactly `{"id":...,"name":...,"type":...}` with its stored type, and the constants `EXPORT_FORMAT`,
-// `EXPORT_VERSION`, `IMPORTED_SUFFIX`, `TASKS_SIZE_LIMIT`, `THEME_VALUE_MAX` and `STORAGE_DEADLINE_MS`. Each assertion's message names the format that moved.
+// `EXPORT_VERSION`, `IMPORTED_SUFFIX`, `TASKS_SIZE_LIMIT`, `GROUP_SIZE_LIMIT`, `THEME_VALUE_MAX` and `STORAGE_DEADLINE_MS`. Each assertion's message names the format that moved.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): add a field to a queue entry (v1.2.2);
 // a raw export written with a 4-space indent; `mp.sealBrokenHandled` written with a trimmed or parsed marker; a changed constant; a counter
@@ -46,7 +46,7 @@ import { BACKUP_KINDS, RETENTION, createBackup } from '../../src/core/backups.js
 import { openFileStore } from '../../src/core/db.js';
 import { DELETE_DELAY_MS, HOLDERS, protectFiles, queueFileDeletes } from '../../src/core/refs.js';
 import { moveInlineFiles } from '../../src/core/inline.js';
-import { EXPORT_FORMAT, EXPORT_VERSION, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
+import { EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
 import { STORAGE_DEADLINE_MS } from '../../src/core/storage.js';
 import { THEME_VALUE_MAX } from '../../src/core/themeschema.js';
 import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
@@ -715,6 +715,7 @@ describe('the export and import formats of v1.2.5 (roadmap section 4.13), writte
     assert.equal(EXPORT_VERSION, 2, 'EXPORT_VERSION');
     assert.equal(IMPORTED_SUFFIX, ' (imported)', 'IMPORTED_SUFFIX');
     assert.equal(TASKS_SIZE_LIMIT, 4_500_000, 'TASKS_SIZE_LIMIT');
+    assert.equal(GROUP_SIZE_LIMIT, 524_288, 'GROUP_SIZE_LIMIT (512 KiB, fix loop 1 FX5-9)');
     assert.equal(THEME_VALUE_MAX, 64, 'THEME_VALUE_MAX');
     assert.equal(STORAGE_DEADLINE_MS, 5000, 'STORAGE_DEADLINE_MS');
   });
