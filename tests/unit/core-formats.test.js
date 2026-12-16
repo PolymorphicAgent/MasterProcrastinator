@@ -13,22 +13,31 @@
 // marker's raw string byte for byte), the seal the store writes (equal to tests/helpers/seal.js's `sealOf`), the store's constants, and the
 // fresh-read guard's counter `mp.lockGen` (16 decimal digits) with the receipt lock `mp.tasks.gen:<those digits>`.
 //
+// v1.2.4 (brief item 25) adds the first-load formats, written out: after a switch-over load at `Date.UTC(2026, 11, 15, 12, 0)`, `hw.schema` is
+// exactly `'2'`, `mp.lastBackupBuild` and `mp.lastBackupVersion` are the build and app strings byte for byte, the `pre2` record's id is
+// `b_pre2_1797336000000` and its name `todo-backup-pre2-<local date>.json`; a roll-off writes `mp.lastRollOff` exactly
+// `{"build":"test-build","date":1797336000000}`; a moved attachment entry is exactly `{"id":"f_...","name":...,"type":...}` in that key order and
+// a moved icon leaves `iconId` and no `iconDataURL`, `iconName` or `iconType`; and `SCHEMA`, `FIRST_LOAD_KINDS` and `ROLL_OFF_KINDS` are written out.
+//
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): add a field to a queue entry (v1.2.2);
 // a raw export written with a 4-space indent; `mp.sealBrokenHandled` written with a trimmed or parsed marker; a changed constant; a counter
-// of 15 digits.
+// of 15 digits. v1.2.4's: `hw.schema` written as `'3'`, the roll-off record written with the `date` as a string, a moved attachment entry written
+// with its keys in another order (schema.js's normalizeAttachments), and `FIRST_LOAD_KINDS` with a fourth kind.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
-import { finish as worldFinish, item, settle, storeWorld } from '../helpers/store-world.js';
+import { finish as worldFinish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import {
   DB_LAYOUTS, FILES_DB, FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, PREVIEW_DB, createIdbAdapter, createLocalAdapter, withTasksLock,
 } from '../../src/core/adapters.js';
 import { BACKUP_KINDS, RETENTION, createBackup } from '../../src/core/backups.js';
 import { openFileStore } from '../../src/core/db.js';
 import { DELETE_DELAY_MS, HOLDERS, protectFiles, queueFileDeletes } from '../../src/core/refs.js';
+import { moveInlineFiles } from '../../src/core/inline.js';
+import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
 import { PLACE_IDS_MAX } from '../../src/core/schema.js';
 import {
   BUSY_AFTER_MS, FOREIGN_SEALS_MAX, GROUP_KEYS, INLINE_CAUSE_ORDER, LOCK_WAIT_MS, RAW_EXPORT_KEYS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf,
@@ -286,5 +295,102 @@ describe('the store\'s constants, written out (a change says why in its progress
     assert.deepEqual([...RAW_EXPORT_KEYS], ['hw.tasks', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles']);
     assert.deepEqual([...INLINE_CAUSE_ORDER], ['full', 'unavailable', 'unreadable']);
     for (const list of [GROUP_KEYS, RAW_EXPORT_KEYS, INLINE_CAUSE_ORDER]) assert.ok(Object.isFrozen(list));
+  });
+});
+
+describe('the first load\'s formats (v1.2.4, brief item 25), written out', () => {
+  // the instant of the brief: 2026-12-15 12:00 UTC
+  const AT = Date.UTC(2026, 11, 15, 12, 0);
+  const DAY = 24 * 3_600_000;
+  const LEGACY = JSON.stringify([
+    {
+      id: 't_fmt_inline', title: 'inline', due: '', description: '', color: '#6d28d9', iconDataURL: 'data:image/png;base64,iVBORw0KGgo=', iconName: 'dot.png',
+      iconType: 'image/png', attachments: [{ name: 'note.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,aGVsbG8=' }], completed: false, createdAt: 1757450000000,
+    },
+    item('t_fmt_plain', { title: 'plain' }),
+  ]);
+  const localDate = (ms) => {
+    const d = new Date(ms);
+    const two = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  };
+
+  const opened = [];
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: AT });
+  });
+  afterEach(async () => {
+    const closes = opened.splice(0).map((s) => s.close());
+    try {
+      await worldFinish(Promise.all(closes), 120000);
+    } catch {
+      // nothing more to wait for
+    }
+  });
+
+  function boot(w, build = 'test-build', app = '1.3.0') {
+    const t = w.tab('A', { app, build });
+    opened.push(t.store);
+    const fl = createFirstLoad({ app, build });
+    return { ...t, fl, load: async () => { const st = await worldFinish(t.store.load({ backups: fl.backups, migrate: fl.migrate }), 400); await worldFinish(t.store.idle(), 6000); return st; } };
+  }
+
+  test('the switch-over load: hw.schema, the build keys, and the pre2 record\'s id and name', async () => {
+    assert.equal(AT, 1797336000000, 'the instant is the one the formats are written for');
+    const w = storeWorld({ initial: { noFirstVisit: 'true', lastLoadedVersion: '"1.0"', ...sealedLocal(LEGACY) } });
+    const a = boot(w, 'build-fmt-1', '1.3.0-rc.1');
+    const st = await a.load();
+    assert.equal(st.phase, 'ready');
+    assert.equal(w.read('hw.schema'), '2');
+    assert.equal(w.read('mp.lastBackupBuild'), 'build-fmt-1');
+    assert.equal(w.read('mp.lastBackupVersion'), '1.3.0-rc.1');
+    const pre2 = w.records().filter(([k]) => k.startsWith('b_pre2_'));
+    assert.deepEqual(pre2.map(([k]) => k), ['b_pre2_1797336000000']);
+    assert.equal(pre2[0][1].name, `todo-backup-pre2-${localDate(AT)}.json`);
+    assert.match(pre2[0][1].name, /^todo-backup-pre2-\d{4}-\d{2}-\d{2}\.json$/);
+    assert.equal(pre2[0][1].kind, 'pre2');
+    assert.equal(pre2[0][1].createdAt, 1797336000000);
+  });
+
+  test('the roll-off writes mp.lastRollOff exactly {"build":"test-build","date":1797336000000}', async () => {
+    const dailies = [rawBackup('daily', AT - 10 * DAY), rawBackup('daily', AT - 9 * DAY)];
+    const w = storeWorld({
+      initial: { ...sealedLocal(JSON.stringify([item('t_a')])), noFirstVisit: 'true', 'hw.schema': '2', 'mp.lastBackupBuild': 'build-0', 'mp.lastBackupVersion': '1.3.0' },
+      backups: dailies,
+    });
+    let n = 0;
+    w.fake.onRequest = ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('b_prerelease_') && n++ < 1 ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const a = boot(w);
+    assert.equal((await a.load()).phase, 'ready');
+    assert.equal(a.fl.lastRun().backups.rollOff.recorded, true, 'a roll-off ran');
+    assert.equal(w.read('mp.lastRollOff'), '{"build":"test-build","date":1797336000000}');
+    assert.equal(typeof JSON.parse(w.read('mp.lastRollOff')).date, 'number');
+    assert.deepEqual(Object.keys(JSON.parse(w.read('mp.lastRollOff'))), ['build', 'date']);
+  });
+
+  test('a moved item: the attachment entry is exactly {id, name, type} in that order, the icon is iconId alone', async () => {
+    const w = storeWorld({ initial: { noFirstVisit: 'true', ...sealedLocal(LEGACY) } });
+    const a = boot(w);
+    assert.equal((await a.load()).phase, 'ready');
+    let n = 0;
+    const res = await worldFinish(moveInlineFiles(a.store, { newId: () => `f_fmtmv${++n}` }), 400);
+    await worldFinish(a.store.idle(), 6000);
+    assert.equal(res.status, 'done');
+    const stored = w.read('hw.tasks');
+    const list = JSON.parse(stored);
+    assert.equal(JSON.stringify(list[0].attachments), '[{"id":"f_fmtmv2","name":"note.txt","type":"text/plain"}]');
+    assert.deepEqual(Object.keys(list[0].attachments[0]), ['id', 'name', 'type']);
+    assert.equal(list[0].iconId, 'f_fmtmv1');
+    for (const gone of ['iconDataURL', 'iconName', 'iconType']) assert.equal(Object.hasOwn(list[0], gone), false, `${gone} is gone`);
+    assert.doesNotMatch(stored, /dataURL/i, 'no inline data is left');
+    assert.equal(JSON.stringify(list[1]), JSON.stringify(item('t_fmt_plain', { title: 'plain' })), 'the other item is untouched');
+  });
+
+  test('SCHEMA, FIRST_LOAD_KINDS and ROLL_OFF_KINDS, written out and frozen', () => {
+    assert.equal(SCHEMA, '2');
+    assert.deepEqual([...FIRST_LOAD_KINDS], ['pre2', 'prerelease', 'daily']);
+    assert.deepEqual([...ROLL_OFF_KINDS], ['prerelease', 'daily']);
+    assert.ok(Object.isFrozen(FIRST_LOAD_KINDS) && Object.isFrozen(ROLL_OFF_KINDS));
   });
 });
