@@ -481,6 +481,7 @@ export async function prepareImport(data, { recordExists, newTaskId = defaultNew
       }
     }
     const icons = [];
+    const iconKeys = new Set(); // the files made so far, by digest and stored type (fix loop 2, FX5-17: no scan of `icons`)
     let tileInvalid = 0;
     if (Array.isArray(data.tiles.icons)) {
       for (const u of data.tiles.icons) {
@@ -494,7 +495,8 @@ export async function prepareImport(data, { recordExists, newTaskId = defaultNew
           }
         }
         if (file === null) { tileInvalid++; continue; }
-        if (!icons.some((f) => f.sha === file.sha && f.type === file.type)) icons.push(file);
+        const key = fileKey(file);
+        if (!iconKeys.has(key)) { iconKeys.add(key); icons.push(file); }
       }
     }
     tiles = { colors, icons, invalid: tileInvalid };
@@ -651,6 +653,8 @@ export function preparedContent(prepared, records) {
   return { plain: prepared.plain, icon, attachments };
 }
 
+/** The identity of a file by its digest and stored type (`sha` and `type` are strings for a file made by `makeFile` and a readable record). */
+const fileKey = (f) => `${f.sha}\u0000${f.type}`;
 const entryOf = (d) => d.entry || { name: d.name, type: d.type };
 /**
  * Does an imported marker stand for this local descriptor's entry? The names are equal, and the types are equal or name one stored type
@@ -1141,13 +1145,20 @@ export function importTiles(localTiles, tiles, known, ids, taskFiles = []) {
   }
   const iconPlan = tileFieldPlan(localTiles, 'icons');
   const addedIcons = [];
-  const present = iconPlan.entries.map((id) => known.records.get(id)).filter((d) => d && !d.unreadable);
-  const writes = [];
+  // The three scans are indexed once (fix loop 2, FX5-17): the local tile icons' files, the files this loop writes, the first task file of a key.
+  const presentKeys = new Set();
+  for (const id of iconPlan.entries) {
+    const d = known.records.get(id);
+    if (d && !d.unreadable) presentKeys.add(fileKey(d));
+  }
+  const writeKeys = new Set();
+  const taskFileOf = new Map();
+  for (const f of taskFiles) if (!taskFileOf.has(fileKey(f))) taskFileOf.set(fileKey(f), f);
   for (const file of tiles.icons) {
-    if (present.some((d) => d.sha === file.sha && d.type === file.type)) continue;
-    if (writes.some((f) => f.sha === file.sha && f.type === file.type)) continue;
-    const reuse = taskFiles.find((f) => f.sha === file.sha && f.type === file.type);
-    writes.push(reuse || file);
+    const key = fileKey(file);
+    if (presentKeys.has(key) || writeKeys.has(key)) continue;
+    const reuse = taskFileOf.get(key);
+    writeKeys.add(key);
     addedIcons.push({ file, reuse });
   }
   if (addedIcons.length > 0) {

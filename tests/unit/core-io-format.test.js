@@ -1257,6 +1257,93 @@ describe('importTiles, importDefaults', () => {
     assert.throws(() => patchTiles({}, { icons: ['f_000000000001', 'f_000000000001'] }), { name: 'TypeError' }, 'the failure a shared placeholder would cause');
   });
 
+  // (fix loop 2, FX5-17) The three scans of the tile icons are indexed once. `oldImportTiles` is the function as it was (`present.some`,
+  // `writes.some` and `taskFiles.find` per file icon), the reference for the mixed small case; the large case has a time budget.
+  // Mutation: the index not updated (`writeKeys` never added to).
+  const oldImportTiles = (localTiles, tiles, kn, ids, taskFiles = []) => {
+    const view = tilesView(localTiles);
+    const files = [];
+    const patch = {};
+    const kept = [];
+    const counts = { colorsAdded: 0, iconsAdded: 0 };
+    const have = new Set(view.colors.map((c) => c.toLowerCase()));
+    const addedColors = [];
+    for (const c of tiles.colors) if (!have.has(c.toLowerCase())) { have.add(c.toLowerCase()); addedColors.push(c); }
+    if (addedColors.length > 0) {
+      if (!view.unknown.includes('colors')) { patch.colors = [...view.colors, ...addedColors]; counts.colorsAdded = addedColors.length; } else kept.push('colors');
+    }
+    const addedIcons = [];
+    const present = view.icons.map((id) => kn.records.get(id)).filter((d) => d && !d.unreadable);
+    const writes = [];
+    for (const file of tiles.icons) {
+      if (present.some((d) => d.sha === file.sha && d.type === file.type)) continue;
+      if (writes.some((f) => f.sha === file.sha && f.type === file.type)) continue;
+      const reuse = taskFiles.find((f) => f.sha === file.sha && f.type === file.type);
+      writes.push(reuse || file);
+      addedIcons.push({ file, reuse });
+    }
+    if (addedIcons.length > 0) {
+      if (!view.unknown.includes('icons')) {
+        const next = [...view.icons];
+        for (const { file, reuse } of addedIcons) {
+          next.push(ids.fileId(reuse || file));
+          if (!reuse) files.push(file);
+        }
+        patch.icons = next;
+        counts.iconsAdded = addedIcons.length;
+      } else kept.push('icons');
+    }
+    const value = Object.keys(patch).length > 0 ? patchTiles(localTiles, patch) : null;
+    return { value, files: value === null ? [] : files, counts, kept };
+  };
+
+  test('the indexed scans give the old function\'s output on a mixed case: local duplicates, repeats in the file, task files (the first wins), an unreadable record', () => {
+    const f = (n, type = 'image/png') => fileDesc(`i${n}`, type, `sha-${n}`);
+    const local = { colors: ['#6d28d9'], icons: ['f_loc000000001', 'f_loc000000002', 'f_loc000000003', 'f_loc000000004'] };
+    const kn = known({
+      f_loc000000001: { name: 'icon', type: 'image/png', sha: 'sha-1' },
+      f_loc000000002: { name: 'icon', type: 'image/gif', sha: 'sha-2' },
+      f_loc000000003: { unreadable: true },
+    });
+    const a = f(1); const b = f(2); const b2 = f(2, 'image/gif'); const c = f(3); const c2 = f(3); const d = f(4);
+    const icons = [a, b, b2, c, c2, d, f(4), f(5), f(5, 'image/gif')];
+    const taskFiles = [fileDesc('t', 'image/png', 'sha-4'), fileDesc('t2', 'image/png', 'sha-4'), fileDesc('u', 'image/gif', 'sha-5')];
+    const tiles = { colors: ['#112233'], icons, invalid: 0 };
+    const was = oldImportTiles(local, tiles, kn, idsOf(new Map()), taskFiles);
+    const now = importTiles(local, tiles, kn, idsOf(new Map()), taskFiles);
+    assert.deepEqual(now, was);
+    assert.deepEqual(now.counts, { colorsAdded: 1, iconsAdded: 5 }, 'b (png: sha-2 is local as gif only), c (unreadable record), d, 5, 5 gif');
+    assert.ok(now.files.includes(b) && !now.files.includes(b2), 'the png b is new; the gif b2 is the local one');
+  });
+
+  test('20,000 distinct tile icons, as many local ones and as many task files: under 2 s, and the counts are the exact ones', () => {
+    const N = 20000;
+    const mk = (i) => fileDesc(`i${i}`, 'image/png', `sha-${i}`);
+    const localIds = Array.from({ length: N }, (_, i) => `f_loc${String(i).padStart(8, '0')}`);
+    const records = Object.fromEntries(localIds.map((id, i) => [id, { name: 'icon', type: 'image/png', sha: `sha-${i}` }]));
+    // the file's icons: the first half are the local ones, the second half are new ones, twice each (repeats), half of those with a task file
+    const icons = [];
+    for (let i = 0; i < N / 2; i++) icons.push(mk(i));
+    for (let i = N; i < N + N / 2; i++) { icons.push(mk(i)); icons.push(mk(i)); }
+    const taskFiles = Array.from({ length: N }, (_, i) => mk(N + i));
+    const t0 = performance.now();
+    const r = importTiles({ icons: localIds }, { colors: [], icons, invalid: 0 }, known(records), idsOf(new Map()), taskFiles);
+    const ms = performance.now() - t0;
+    assert.equal(r.counts.iconsAdded, N / 2, 'the repeats and the local ones add nothing');
+    assert.equal(r.files.length, 0, 'every new icon reuses a task file');
+    assert.equal(r.value.icons.length, N + N / 2);
+    assert.ok(ms < 2000, `importTiles took ${ms} ms`);
+  });
+
+  test('prepareImport keeps one file for the tile icons of one digest and type, however they repeat', async () => {
+    const txt = (s, type = 'text/plain') => textURL(s, type);
+    const p = await prepareImport({ version: 1, tasks: [], tiles: { colors: [], icons: [PNG, txt('a'), txt('a'), PNG, txt('b'), txt('a', 'text/markdown'), txt('b')] } }, { recordExists: new Set(), newTaskId: freshCounter() });
+    // text/markdown is stored as application/octet-stream (not a safe type): the same bytes as the text/plain 'a' under another stored type
+    assert.deepEqual(p.tiles.icons.map((x) => x.type), ['image/png', 'text/plain', 'text/plain', 'application/octet-stream']);
+    assert.equal(p.tiles.icons.length, 4, 'png, a, b and the markdown a (another stored type); the repeats are dropped');
+    assert.equal(new Set(p.tiles.icons.map((x) => `${x.sha}|${x.type}`)).size, 4);
+  });
+
   test('importDefaults: a color when it differs (case-insensitively), an icon nothing when the local one has the same sha and type, else a reused record or a file to put; nulls leave the local alone', () => {
     const icon = fileDesc('icon', 'image/gif', 'sha-g');
     const settings = { defaultColor: '#6D28D9', defaultIconId: 'f_cur000000001' };
