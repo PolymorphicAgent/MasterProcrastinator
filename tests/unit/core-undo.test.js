@@ -5,6 +5,8 @@
 // without the compare-and-swap (the intervening title case); no `updatedAt` stamp; one write per result (the three-results case); `insertAt`
 // replaced by an append (the neighbour case); `completedAt` restored without `completed` (the pair case); results handled in forward order
 // (the twice-edited case).
+// Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
+// reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -470,5 +472,106 @@ describe('undoMoves', () => {
     const u = await finish(undoMoves(a.store, [{ status: 'written', id: 't_inline001', from: { before: [], after: [] } }]));
     assert.equal(u.status, 'noop');
     assert.deepEqual(u.skipped, ['t_inline001']);
+  });
+});
+
+describe('fix loop 1 (C4-3): the written defaults, an id the action gave, an unmoved item, a hostile throw, a refused write, a removed field', () => {
+  test('a classic-shaped item with no iconId, completed or description: the undo writes null, false and \'\' (not removals)', async () => {
+    const classicShaped = without(item('t_c', { title: 'c' }), 'iconId', 'completed', 'description');
+    const w = storeWorld({ initial: sealedLocal(listOf(classicShaped)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_c', { iconId: 'f_ic1', completed: true, description: 'new' }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual([...r.before.absent].sort(), ['completed', 'description', 'iconId']);
+    mock.timers.tick(1000);
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(u.skipped, []);
+    assert.deepEqual([...u.restored[0].fields].sort(), ['completed', 'completedAt', 'description', 'iconId']);
+    const t = readJSON(w, 'hw.tasks')[0];
+    assert.equal(Object.hasOwn(t, 'iconId') && t.iconId, null, 'iconId is null');
+    assert.equal(Object.hasOwn(t, 'completed') && t.completed, false, 'completed is false');
+    assert.equal(Object.hasOwn(t, 'description') && t.description, '', 'description is an empty string');
+    assert.equal(t.updatedAt, NOW + 1000);
+  });
+
+  test('an id-less item the action gave an id keeps it: the undo restores the title and never tries the id', async () => {
+    const idless = without(item('t_x', { title: 'plain' }), 'id');
+    const w = storeWorld({ initial: sealedLocal(listOf(idless)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem({ index: 0 }, { title: 'changed' }));
+    assert.equal(r.status, 'written');
+    assert.match(r.id, /^t_/);
+    assert.equal(r.before.absent.includes('id'), true, 'the action gave the item its id');
+    mock.timers.tick(1000);
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(u.restored, [{ id: r.id, fields: ['title'] }]);
+    assert.deepEqual(u.skipped, [], 'the id is not a field the undo skips either');
+    const t = readJSON(w, 'hw.tasks')[0];
+    assert.equal(t.id, r.id);
+    assert.equal(t.title, 'plain');
+  });
+
+  test('a field the action removed comes back while it is still absent, and stays skipped when another tab set it again', async () => {
+    const L = listOf(item('t_a', { color: '#111111' }), item('t_b', { color: '#222222' }));
+    const w = storeWorld({ initial: sealedLocal(L) });
+    const a = await openTab(w);
+    const r1 = await finish(a.store.updateItem('t_a', {}, { remove: ['color'] }));
+    const r2 = await finish(a.store.updateItem('t_b', {}, { remove: ['color'] }));
+    assert.equal(r1.status, 'written');
+    assert.deepEqual(r1.after.absent, ['color']);
+    const now = readJSON(w, 'hw.tasks');
+    otherTab(w, [now[0], { ...now[1], color: '#abcdef' }]);
+    await settle(400);
+    mock.timers.tick(1000);
+    const u = await finish(undoUpdates(a.store, [r1, r2]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(u.restored, [{ id: 't_a', fields: ['color'] }]);
+    assert.deepEqual(u.skipped, [{ id: 't_b', fields: [{ name: 'color', reason: 'changed' }] }]);
+    const stored = readJSON(w, 'hw.tasks');
+    assert.equal(stored[0].color, '#111111');
+    assert.equal(stored[1].color, '#abcdef', 'the other tab\'s later color stays');
+  });
+
+  test('undoMoves: an item already at its place is not moved, nothing is written and the result is a noop', async () => {
+    const L = listOf(item('t_a'), item('t_b'), item('t_c'), item('t_d'));
+    const w = storeWorld({ initial: sealedLocal(L) });
+    const a = await openTab(w);
+    const m = await finish(a.store.moveItem('t_a', { after: ['t_c'] }));
+    assert.equal(m.status, 'written');
+    otherTab(w, JSON.parse(L)); // another tab put the order back by itself
+    await settle(400);
+    const n = storeWrites(w).length;
+    const u = await finish(undoMoves(a.store, [m]));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual([u.moved, u.skipped, u.missing], [[], [], []]);
+    assert.equal(storeWrites(w).length, n, 'no write');
+  });
+
+  test('an error that is not a TypeError from patchItem is rethrown, not turned into a refusal', async () => {
+    // a stored item can't hold a throwing getter, so the store is a stand-in that hands the undo one
+    const hostile = { id: 't_h', title: 'a' };
+    Object.defineProperty(hostile, 'color', { enumerable: true, get() { throw new RangeError('hostile item'); } });
+    const standIn = { mutateTasks: async (apply) => { apply([hostile]); return { status: 'written' }; } };
+    const result = { status: 'written', id: 't_h', before: { values: { title: 'old' }, absent: [] }, after: { values: { title: 'a' }, absent: [] } };
+    await assert.rejects(undoUpdates(standIn, [result]), (err) => err instanceof RangeError && err.message === 'hostile item');
+  });
+
+  test('a refused or failed write reports nothing restored, skipped, moved or missing, though the apply ran', async () => {
+    const list = () => [{ id: 't_a', title: 'a' }, { id: 't_b', title: 'b' }, { id: 't_c', title: 'c' }];
+    const result = { status: 'written', id: 't_a', before: { values: { title: 'old' }, absent: [] }, after: { values: { title: 'a' }, absent: [] } };
+    const move = { status: 'written', id: 't_c', from: { before: ['t_a'], after: [] } };
+    for (const status of ['refused', 'failed']) {
+      let ran = 0;
+      const standIn = { mutateTasks: async (apply) => { ran += 1; assert.notEqual(apply(list()), null, 'the undo had something to write'); return { status, reason: 'x' }; } };
+      const upd = await undoUpdates(standIn, [result, { ...result, id: 't_zz' }]);
+      assert.equal(upd.status, status);
+      assert.deepEqual([upd.restored, upd.skipped, upd.missing], [[], [], []]);
+      const mov = await undoMoves(standIn, [move, { ...move, id: 't_zz' }]);
+      assert.equal(mov.status, status);
+      assert.deepEqual([mov.moved, mov.skipped, mov.missing], [[], [], []]);
+      assert.equal(ran, 2);
+    }
   });
 });
