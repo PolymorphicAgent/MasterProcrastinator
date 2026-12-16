@@ -201,6 +201,24 @@ describe('the themes group (item 20 step 7)', () => {
     assert.equal(w.read('hw.tasks'), j(THEN_LIST));
   });
 
+  // FX5-12 (c) (review C5-3). Mutation: the Undo's `tx.env.local.get(KEYS.activeTheme) !== t.written` check made `false` (the theme chosen
+  // after the restore is then overwritten with the one the restore replaced).
+  test('FX5-12 (c): the active theme chosen after a restore: the Undo leaves the key as it is and lists it { group, key, why: "changed" }; the rest still reverts', async () => {
+    const { w, a } = await setup('bk');
+    const tasksBefore = w.read('hw.tasks');
+    const { r } = await run(a, BID(), { themes: true });
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(w.read(ACTIVE_KEY), 'bk');
+    w.origin.write(ACTIVE_KEY, 'cx'); // another tab: the user picks a third theme
+    await settle(300);
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.equal(w.read(ACTIVE_KEY), 'cx', 'the later choice is not overwritten');
+    assert.deepEqual(u.kept.filter((k) => k.key === ACTIVE_KEY), [{ group: 'activeTheme', key: ACTIVE_KEY, why: 'changed' }]);
+    assert.equal(u.groups.activeTheme.status, 'noop');
+    assert.equal(w.read('hw.tasks'), tasksBefore, 'the tasks are back');
+  });
+
   test('a backup active theme of 201 characters naming a backup theme of that id is not restored: no TypeError, the key byte for byte', async () => {
     const long = 'x'.repeat(201);
     const w = world(localKeys(), [], [backupWith({ 'hw.tasks': j(THEN_LIST), [THEMES_KEY]: j([theme(long, 'long id')]), [ACTIVE_KEY]: long })]);
@@ -704,5 +722,81 @@ describe('a restore never rolls off its own target (fix loop 1, FX5-1: the prere
     // (the Undo releases the file the restored list used, so it is queued; the target's fileIds keep it protected, so it is never deleted)
     assert.ok(readJSON(w, 'mp.protectedFiles').includes(FILE), 'the target still protects its file');
     assert.ok(fKeys(w).includes(FILE), 'and the record exists');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('what only a restore does: the active theme alone, a malformed local group, and the tracked kinds (fix loop 1, FX5-13)', () => {
+  // Mutations (shown once in a scratch copy of io.js, never committed): `activeChanged` made `false` (the active-theme-only case is a
+  // noop); the restore's malformed-key `return { status: 'refused', reason: 'malformed', key }` made `if (false) return 0;` (the group's own
+  // refusal comes only after the tasks commit); `applyRestore` tracked as 'import', and the Undo tracked as 'import' instead of
+  // `record.kind`.
+  const LIST = [item('t_a', { title: 'same' })];
+  const THEMES = j([theme('lo', 'local'), theme('bk', 'backup')]);
+
+  test('a restore whose tasks and themes already match but whose backup active theme differs writes the active theme, after a prerestore', async () => {
+    const w = world({ ...sealedLocal(LIST), [THEMES_KEY]: THEMES, [ACTIVE_KEY]: 'lo' }, [], [backupWith({ 'hw.tasks': j(LIST), [THEMES_KEY]: THEMES, [ACTIVE_KEY]: 'bk' })]);
+    const a = boot(w);
+    await a.load();
+    const tasksBefore = w.read('hw.tasks');
+    assert.equal(keysOfKind(w, 'prerestore').length, 1, 'the seeded backup is the only prerestore');
+    const { p, r } = await run(a, BID(), { themes: true });
+    assert.equal(p.preview.groups.themes.activeTheme, true);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(r.groups.themes.activeTheme, 'written');
+    assert.equal(w.read(ACTIVE_KEY), 'bk');
+    assert.equal(w.read('hw.tasks'), tasksBefore, 'the tasks are as they were');
+    assert.equal(w.read(THEMES_KEY), THEMES);
+    assert.equal(keysOfKind(w, 'prerestore').length, 2, 'a prerestore was taken beside the seeded backup');
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.equal(w.read(ACTIVE_KEY), 'lo');
+  });
+
+  test('a local mp.tiles of "[1" with the tiles box ticked: refused "malformed" naming the key, nothing written, no prerestore, the tasks not restored', async () => {
+    const w = world({ ...sealedLocal(LIST), 'mp.tiles': '[1' }, [], [backupWith({ 'hw.tasks': j([item('t_a', { title: 'then' })]), 'mp.tiles': j({ colors: ['#abcdef'], icons: [] }) })]);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, BID());
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    const before = snapshot(w);
+    assert.equal(keysOfKind(w, 'prerestore').length, 1, 'the seeded backup is the only prerestore');
+    const r = await apply(a, p.plan, { tiles: true });
+    assert.deepEqual({ status: r.status, reason: r.reason, key: r.key }, { status: 'refused', reason: 'malformed', key: 'mp.tiles' }, JSON.stringify(r));
+    assert.deepEqual(snapshot(w), before, 'nothing written');
+    assert.equal(w.read('mp.tiles'), '[1');
+    assert.equal(keysOfKind(w, 'prerestore').length, 1, 'no prerestore was taken');
+  });
+
+  // (`pending()` counts a restore twice while it runs: once by io's `store.track(..., 'restore')` and once by the run's own pipeline of that
+  // kind. `idle()` and the v1.7.1 reload only need "more than none", so the test pins the kind, not the number; the double count is
+  // listed in the progress file's open questions.)
+  test('store.pending().restore is above 0 while a restore or its Undo is pending (and import stays 0); an import\'s Undo is counted as an import', async () => {
+    const w = world(sealedLocal([item('t_a', { title: 'now' })]), [], [backupWith({ 'hw.tasks': j([item('t_a', { title: 'then' })]) })]);
+    const a = boot(w);
+    await a.load();
+    const p = await preview(a, BID());
+    assert.equal(a.store.pending().restore, 0);
+    const pending = a.io.applyRestore(p.plan, {});
+    assert.ok(a.store.pending().restore >= 1, 'a restore is counted as a restore');
+    assert.equal(a.store.pending().import, 0);
+    const r = await finish(pending, 400);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.equal(a.store.pending().restore, 0);
+    const undoing = a.io.undo(r.undo);
+    assert.ok(a.store.pending().restore >= 1, 'a restore\'s Undo is counted as a restore');
+    assert.equal(a.store.pending().import, 0);
+    const u = await finish(undoing);
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.deepEqual([a.store.pending().restore, a.store.pending().import], [0, 0]);
+    // an import's Undo is an import
+    const text = JSON.stringify({ version: 1, exportedAt: '2026-12-01T00:00:00.000Z', tasks: [item('t_imp', { title: 'imported' })] });
+    const ip = await finish(a.io.previewImport(text));
+    const ir = await finish(a.io.applyImport(ip.plan, { mode: 'merge' }), 400);
+    assert.equal(ir.status, 'written', JSON.stringify(ir));
+    const iu = a.io.undo(ir.undo);
+    assert.ok(a.store.pending().import >= 1, 'an import\'s Undo is counted as an import');
+    assert.equal(a.store.pending().restore, 0);
+    await finish(iu);
   });
 });

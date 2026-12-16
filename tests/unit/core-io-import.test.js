@@ -798,6 +798,100 @@ describe('undo (item 21 for an import\'s record)', () => {
     assert.equal(a.store.tasks().raw, before);
   });
 
+  // FX5-12 (review C5-3). Mutations these cases must fail on (shown once in a scratch copy of io.js, never committed): (a) the replaced
+  // item's `printable(X) !== rep.after` compare-and-swap made `if (false)`; (c) `await tx.patchTasks(() => null)` in `undoReplacedTasks`
+  // (the Undo's read loop) replaced by a stub (the line in undoReplacedTasks only: the same text is in Replace and in the restore): case (d2),
+  // because `store.run` already runs one read loop before the callback, so only a write that lands between that read and the Undo's own
+  // (a storage write is another process's, so it can land between two synchronous reads) reaches the second loop.
+  test('FX5-12 (a): a Merge that replaced an item, the item edited after it: the Undo keeps the edit and lists it { id, why: "changed" }', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'merge' });
+    assert.equal(r.tasks.counts.updated, 1);
+    const replacedId = 't_ce_full_event';
+    const edited = await finish(a.store.updateItem(replacedId, { title: 'edited after the Merge' }));
+    assert.equal(edited.status, 'written');
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.deepEqual(u.kept.filter((k) => k.id === replacedId), [{ id: replacedId, why: 'changed' }]);
+    const stored = readJSON(w, 'hw.tasks');
+    assert.equal(stored.find((t) => t.id === replacedId).title, 'edited after the Merge', 'the edit stays: the item before the Merge is not put back over it');
+  });
+
+  test('FX5-12 (b): the active theme chosen after an import: the Undo never touches the key (an import writes none) and lists nothing for it', async () => {
+    const w = world({ ...CE_LOCAL, 'hw.mp_active_theme_v1': 'midnight' }, CE_IDS);
+    const a = boot(w);
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'merge' });
+    assert.equal(r.status, 'written');
+    assert.equal(r.undo.activeTheme, null);
+    w.origin.write('hw.mp_active_theme_v1', 'soft-light'); // another tab chooses a theme
+    await settle(300);
+    const u = await finish(a.io.undo(r.undo));
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    assert.equal(w.read('hw.mp_active_theme_v1'), 'soft-light', 'the key is untouched');
+    assert.equal(u.groups.activeTheme, undefined);
+    assert.deepEqual(u.kept.filter((k) => k.key === 'hw.mp_active_theme_v1'), []);
+  });
+
+  test('FX5-12 (d1): an old tab\'s unsealed write before the Undo of a Replace: the store\'s read loop takes its foreign backup first, then the Undo puts the list back whole', async () => {
+    const w = ceWorld();
+    const a = boot(w);
+    await a.load();
+    const before = w.read('hw.tasks');
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'replace' });
+    assert.equal(r.status, 'written');
+    const afterReplace = w.read('hw.tasks');
+    w.origin.delivery = 'hold'; // the old tab's storage event does not reach this tab: only the Undo's own read can find the write
+    const oldList = readJSON(w, 'hw.tasks');
+    oldList.push(item('t_from_old_tab'));
+    const oldRaw = JSON.stringify(oldList);
+    w.origin.write('hw.tasks', oldRaw); // no seal: classic 1.0
+    assert.equal(keysOfKind(w, 'foreign').length, 0);
+    const u = await finish(a.io.undo(r.undo), 1000);
+    assert.equal(u.status, 'written', JSON.stringify(u));
+    const foreign = keysOfKind(w, 'foreign');
+    assert.equal(foreign.length, 1, 'the foreign backup of the old tab\'s state was taken by the Undo\'s read loop');
+    assert.equal((await w.blobKeys(foreign[0]))['hw.tasks'], afterReplace, 'and it holds this tab\'s state before it adopted the old tab\'s write (the store\'s foreign rule)');
+    assert.notEqual(oldRaw, afterReplace);
+    assert.equal(w.read('hw.tasks'), before, 'then the list as it was before the Replace is back, whole');
+  });
+
+  test('FX5-12 (d2): an old tab\'s write that lands between the run\'s read and the Undo\'s own read loop: the loop finds it and takes the foreign backup before the list is replaced', async () => {
+    let armed = false;
+    let reads = 0;
+    let land = () => {};
+    const wrap = (storage) => new Proxy(storage, {
+      get(target, prop) {
+        if (prop === 'getItem') {
+          return (k) => {
+            if (armed && k === 'hw.tasks' && ++reads === 2) land();
+            return target.getItem(k);
+          };
+        }
+        const v = target[prop];
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const w = ceWorld({ delivery: 'hold' });
+    const a = boot(w, 'A', { tabOptions: { wrap } });
+    await a.load();
+    const { r } = await run(a, fixtureText('v2-classic11-export.json'), { mode: 'replace' });
+    assert.equal(r.status, 'written');
+    const afterReplace = w.read('hw.tasks');
+    const oldList = readJSON(w, 'hw.tasks');
+    oldList.push(item('t_from_old_tab'));
+    land = () => { land = () => {}; w.origin.write('hw.tasks', JSON.stringify(oldList)); }; // no seal: classic 1.0
+    armed = true;
+    const u = await finish(a.io.undo(r.undo), 1000);
+    armed = false;
+    assert.ok(reads >= 2, 'the write did land inside the Undo');
+    assert.equal(keysOfKind(w, 'foreign').length, 1, 'the Undo\'s read loop took the foreign backup of the state before it adopted the old tab\'s write');
+    assert.equal((await w.blobKeys(keysOfKind(w, 'foreign')[0]))['hw.tasks'], afterReplace);
+    assert.equal(u.status, 'written', JSON.stringify(u));
+  });
+
   test('a record that wrote nothing is not spent: a refused undo (a store closed meanwhile) can be tried again', async () => {
     const w = ceWorld();
     const a = boot(w);
