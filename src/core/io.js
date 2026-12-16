@@ -531,12 +531,22 @@ export async function prepareImport(data, { recordExists, newTaskId = defaultNew
 
 const valueKey = (v) => (v === undefined ? 'u' : canonicalJSON(v));
 
+/**
+ * `d` with the record's first 32 bytes as a non-enumerable `head` (a descriptor's shape stays `{ name, type, sha }`): `markerMatches`
+ * compares a marker's type with the entry's under the record's own bytes, since a label and its stored type name one file.
+ */
+function withHead(d, head) {
+  if (head !== undefined) Object.defineProperty(d, 'head', { value: head, enumerable: false });
+  return d;
+}
+
 /** The descriptor of a stored record `{ name, type, blob }`: its stored type and digest; `{ unreadable: true }` when its bytes can't be read. */
 export async function describeRecord(rec) {
   try {
     const head = await headOf(rec.blob);
     const label = isNonEmptyString(rec.type) ? rec.type : rec.blob.type;
-    return { name: isNonEmptyString(rec.name) ? rec.name : '', type: storedTypeOf(label, head), sha: await digestOf(rec.blob) };
+    const d = { name: isNonEmptyString(rec.name) ? rec.name : '', type: storedTypeOf(label, head), sha: await digestOf(rec.blob) };
+    return withHead(d, head);
   } catch (err) {
     if (err && err.name === 'NotSupportedError') throw err;
     return { unreadable: true };
@@ -599,7 +609,7 @@ export async function describeLocalFiles(item, readRecord, cache = new Map()) {
       const d = await recordDescriptor(a.id, readRecord, cache);
       if (d === null) attachments.push({ missing: true, name: a.name, type: a.type });
       else if (d.unreadable) attachments.push({ omitted: true, name: a.name, type: a.type });
-      else attachments.push({ ...d, name: d.name || 'file', entry: { name: a.name, type: a.type } });
+      else attachments.push(withHead({ ...d, name: d.name || 'file', entry: { name: a.name, type: a.type } }, d.head));
     }
   }
   return { icon, attachments };
@@ -632,9 +642,17 @@ export function preparedContent(prepared, records) {
 }
 
 const entryOf = (d) => d.entry || { name: d.name, type: d.type };
+/**
+ * Does an imported marker stand for this local descriptor's entry? The names are equal, and the types are equal or name one stored type
+ * under the local record's own bytes (fix loop 1, FX5-4): classic keeps a file's label (`application/msword`) and v2's import stores the
+ * sniffed type (`application/octet-stream`), so the marker of one profile must match the same file in the other.
+ */
 const markerMatches = (marker, local) => {
   const e = entryOf(local);
-  return valueKey(e.name) === valueKey(marker.name) && valueKey(e.type) === valueKey(marker.type);
+  if (valueKey(e.name) !== valueKey(marker.name)) return false;
+  if (valueKey(e.type) === valueKey(marker.type)) return true;
+  return local.head instanceof Uint8Array && typeof e.type === 'string' && typeof marker.type === 'string'
+    && storedTypeOf(marker.type, local.head) === storedTypeOf(e.type, local.head);
 };
 const sameFile = (a, b) => a.sha !== undefined && a.sha === b.sha && a.name === b.name && a.type === b.type;
 
@@ -648,40 +666,101 @@ function sameIcon(imp, loc) {
   return sameFile(imp, loc);
 }
 
+// The attachments are compared as an alignment of the two lists (fix loop 1, FX5-2): each imported entry is paired with a local one or
+// stands for nothing, in order, and so is each local one.
+//   - an imported file pairs with a local file equal to it (name, stored type, digest), never stands for nothing;
+//   - an imported marker pairs with a local entry of its name and type (`markerMatches`), or stands for nothing (item 9 drops it: its first
+//     import stored no file for it);
+//   - a local `missing` entry pairs with a marker of its name and type, or stands for nothing (a files-on export leaves it out);
+//   - a local marker (bytes that can't be read) pairs with a marker of its name and type only; an `unreadable` entry on either side pairs
+//     with nothing and makes the lists differ.
+// The lists are the same when an alignment pairs or skips every entry. Tables of the two lists' sizes are bounded (`ALIGN_CELL_LIMIT`): past
+// it the lists count as different content and a marker keeps no local file by alignment (`keptMarkers` falls back to places).
+const ALIGN_CELL_LIMIT = 1000000;
+const standsForNothing = (I) => I.omitted === true && I.unreadable !== true;
+const pairable = (I, L) => {
+  if (I.unreadable || L.unreadable) return false;
+  if (I.omitted === true) return markerMatches(I, L);
+  return L.missing !== true && L.omitted !== true && sameFile(I, L);
+};
+
+/** The strict table: `ok[i * (m + 1) + j]` says that `imp[i..]` and `loc[j..]` align (every entry paired or standing for nothing). */
+function strictTable(imp, loc) {
+  const n = imp.length;
+  const m = loc.length;
+  const w = m + 1;
+  const ok = new Uint8Array((n + 1) * w);
+  ok[n * w + m] = 1;
+  for (let i = n; i >= 0; i--) {
+    for (let j = m; j >= 0; j--) {
+      if (i === n && j === m) continue;
+      let v = 0;
+      if (i < n && j < m && ok[(i + 1) * w + j + 1] === 1 && pairable(imp[i], loc[j])) v = 1;
+      else if (i < n && ok[(i + 1) * w + j] === 1 && standsForNothing(imp[i])) v = 1;
+      else if (j < m && ok[i * w + j + 1] === 1 && loc[j].missing === true) v = 1;
+      ok[i * w + j] = v;
+    }
+  }
+  return ok;
+}
+
+const tooBig = (imp, loc) => (imp.length + 1) * (loc.length + 1) > ALIGN_CELL_LIMIT;
+
 function sameAttachments(imp, loc) {
+  let files = 0;
+  let present = 0;
+  for (const I of imp) {
+    if (I.unreadable) return false;
+    if (I.omitted !== true) files++;
+  }
+  for (const L of loc) {
+    if (L.unreadable) return false;
+    if (L.missing !== true) present++;
+  }
+  if (files > loc.length || present > imp.length) return false; // every imported file and every present local entry needs a partner
+  if (tooBig(imp, loc)) return false;
+  return strictTable(imp, loc)[0] === 1;
+}
+
+/**
+ * The pairs of the alignment of imported attachment descriptors `imp` with local ones `loc`, as a `Map` from an imported index to a local
+ * index: the strict alignment when the lists are the same content, else the one with the most pairs (an imported marker keeps its local
+ * file when the item is replaced by a newer one whose other entries differ). `null` past `ALIGN_CELL_LIMIT`.
+ */
+function alignPairs(imp, loc) {
+  if (tooBig(imp, loc)) return null;
+  const n = imp.length;
+  const m = loc.length;
+  const w = m + 1;
+  const pairs = new Map();
+  const strict = strictTable(imp, loc);
+  if (strict[0] === 1) {
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && strict[(i + 1) * w + j + 1] === 1 && pairable(imp[i], loc[j])) { pairs.set(i, j); i++; j++; }
+      else if (i < n && strict[(i + 1) * w + j] === 1 && standsForNothing(imp[i])) i++;
+      else j++;
+    }
+    return pairs;
+  }
+  const best = new Int32Array((n + 1) * w);
+  for (let i = n; i >= 0; i--) {
+    for (let j = m; j >= 0; j--) {
+      if (i === n || j === m) continue;
+      let v = Math.max(best[(i + 1) * w + j], best[i * w + j + 1]);
+      if (pairable(imp[i], loc[j])) v = Math.max(v, best[(i + 1) * w + j + 1] + 1);
+      best[i * w + j] = v;
+    }
+  }
   let i = 0;
   let j = 0;
-  while (i < imp.length || j < loc.length) {
-    const L = loc[j];
-    const I = imp[i];
-    if (L !== undefined && L.missing === true) {
-      if (I !== undefined && I.omitted === true) {
-        if (!markerMatches(I, L)) return false; // another name or type: not the file this reference stood for
-        i++; j++; continue;
-      }
-      j++; // a missing record stands for nothing: a files-on export leaves it out
-      continue;
-    }
-    if (I !== undefined && I.omitted === true && (L === undefined || (!L.unreadable && !markerMatches(I, L)))) {
-      i++; // a marker that matches nothing in its place stands for nothing (item 9 drops it, so its first import stored no file for it)
-      continue;
-    }
-    if (I !== undefined && I.omitted === true && L !== undefined && L.omitted !== true) {
-      const next = imp[i + 1];
-      // the local file is the one the next imported file stands for, not the marker's (a marker beside a file of its own name and type)
-      if (next !== undefined && next.omitted !== true && !next.unreadable && sameFile(next, L)) { i++; continue; }
-    }
-    if (I === undefined || L === undefined) return false;
-    if (I.unreadable || L.unreadable) return false;
-    if (I.omitted) {
-      if (!markerMatches(I, L)) return false;
-    } else if (L.omitted || !sameFile(I, L)) {
-      return false;
-    }
-    i++;
-    j++;
+  while (i < n && j < m) {
+    if (pairable(imp[i], loc[j]) && best[i * w + j] === best[(i + 1) * w + j + 1] + 1) { pairs.set(i, j); i++; j++; }
+    else if (best[i * w + j] === best[(i + 1) * w + j]) i++;
+    else j++;
   }
-  return true;
+  return pairs;
 }
 
 /**
@@ -689,7 +768,8 @@ function sameAttachments(imp, loc) {
  * equal file parts, where a marker of the imported side equals any local descriptor in its place whose item entry has the same
  * name and type (an `iconOmitted` equals any local stored icon, a missing one included, and nothing in its place: a marker carries no
  * file), and a local `missing` descriptor equals a marker in its place by that rule or else stands for nothing; a marker that matches
- * nothing in its place is skipped, as item 9 drops it; then the lists have the same length.
+ * nothing in its place is skipped, as item 9 drops it. The attachment lists are compared as an alignment (see `sameAttachments`), so
+ * a marker, a file and a missing entry may be skipped whatever their neighbours are.
  */
 export function sameContent(a, b) {
   if (!a || !b || typeof a.plain !== 'string' || typeof b.plain !== 'string') return false;
@@ -708,10 +788,13 @@ function checkKnown(fn, known) {
   if (!isObj(known) || !(known.items instanceof Map) || !(known.records instanceof Map)) throw fail(fn, 'known must be { items, records } maps');
 }
 
-/** The item a prepared item writes, in the file's key order. `local` (a local item or null) lets a marker slot keep its local file. */
-function writtenItem(prepared, ids, local, tally) {
+/**
+ * The item a prepared item writes, in the file's key order. `local` (a local item or null) lets a marker slot keep its local file;
+ * `kept` is a function giving, for an attachment marker's place, the local entry the alignment of item 10 paired it with (`keptMarkers`).
+ */
+function writtenItem(prepared, ids, local, tally, kept = null) {
   const out = {};
-  let markerAttachments = null;
+  let keptEntries = null;
   for (const [key, value] of prepared.entries) {
     if (value === SLOT_ICON) {
       defineData(out, key, ids.fileId(prepared.icon.file));
@@ -723,8 +806,6 @@ function writtenItem(prepared, ids, local, tally) {
         tally.filesDropped++;
       }
     } else if (value === SLOT_ATTACHMENTS) {
-      const placed = markerAttachments === null ? localPlaces(local) : markerAttachments;
-      markerAttachments = placed;
       const list = [];
       prepared.attachments.forEach((a, place) => {
         if (a.type === 'file') {
@@ -732,8 +813,9 @@ function writtenItem(prepared, ids, local, tally) {
         } else if (a.type === 'ref') {
           list.push({ id: a.ref.id, name: a.ref.name, type: a.ref.type });
         } else {
-          const l = placed[place];
-          if (l !== undefined && !isInlineAttachment(l) && isFileId(l.id) && valueKey(l.name) === valueKey(a.name) && valueKey(l.type) === valueKey(a.type)) {
+          if (keptEntries === null) keptEntries = kept === null ? new Map() : kept();
+          const l = keptEntries.get(place);
+          if (l !== undefined && !isInlineAttachment(l) && isFileId(l.id)) {
             list.push({ id: l.id, name: importString(l.name, 'file'), type: importString(l.type, '') });
             if (tally) tally.filesKept++;
           } else if (tally) {
@@ -747,6 +829,28 @@ function writtenItem(prepared, ids, local, tally) {
     }
   }
   return out;
+}
+
+/**
+ * The local entries the attachment markers of a prepared item stand for, as a `Map` from a marker's place to the local attachment entry:
+ * the alignment of item 10 between the item's content `F` and the local item `X`'s descriptors (`known.items`; an item the preview didn't
+ * describe is aligned by the names and types of its own entries, where no file can be equal). Past `ALIGN_CELL_LIMIT` a marker takes the
+ * local entry of its own place if that entry's name and type match.
+ */
+function keptMarkers(F, X, known) {
+  const places = localPlaces(X);
+  const described = known.items.get(X);
+  const descs = described && described.attachments.length === places.length
+    ? described.attachments
+    : places.map((a) => ({ entry: { name: a.name, type: a.type }, name: a.name, type: a.type }));
+  let pairs = alignPairs(F.attachments, descs);
+  if (pairs === null) {
+    pairs = new Map();
+    F.attachments.forEach((d, i) => { if (i < descs.length && d.omitted === true && markerMatches(d, descs[i])) pairs.set(i, i); });
+  }
+  const kept = new Map();
+  for (const [i, j] of pairs) if (F.attachments[i].omitted === true) kept.set(i, places[j]);
+  return kept;
 }
 
 /** The places of a local item's attachments as a files-off export writes them: each object entry with inline data or a truthy id. */
@@ -834,7 +938,7 @@ export function mergeList(local, prepared, known, ids) {
     const xu = stampOf(X.updatedAt);
     if (fu !== null && xu !== null && fu > xu) {
       const tally = { filesKept: 0, filesDropped: 0 };
-      const item = writtenItem(P, ids, X, tally);
+      const item = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known));
       out[out.indexOf(X)] = item;
       replaced.push({ id: X.id, before: jsonOf(X), after: jsonOf(item) });
       counts.updated++;
@@ -850,7 +954,7 @@ export function mergeList(local, prepared, known, ids) {
     const copyPlain = plainPartOf({ ...Object.fromEntries(P.entries.filter(([k]) => !NOT_PLAIN.has(k))), title });
     if (anyLocalMatches({ plain: copyPlain, icon: F.icon, attachments: F.attachments })) { counts.unchanged++; continue; }
     const tally = { filesKept: 0, filesDropped: 0 };
-    const base = writtenItem(P, ids, X, tally);
+    const base = writtenItem(P, ids, X, tally, () => keptMarkers(F, X, known));
     const copy = {};
     for (const key of Object.keys(base)) {
       if (key === 'id') defineData(copy, key, ids.taskId());
@@ -1682,9 +1786,11 @@ async function describeLocal(files, prep, list, tilesSide, settingsSide, keptIds
     wanted.add(P.plain);
     wanted.add(copyPlainOf(P));
   }
+  // (a local item with a prepared item's id is described too: a marker of the file item keeps the local file it stands for, by alignment)
+  const preparedIds = new Set(prep.items.filter((P) => !isFreshId(P)).map((P) => P.id));
   const items = new Map();
   for (const X of list ?? []) {
-    if (!isObj(X) || !wanted.has(plainPartOf(X))) continue;
+    if (!isObj(X) || !(wanted.has(plainPartOf(X)) || (typeof X.id === 'string' && preparedIds.has(X.id)))) continue;
     const json = printable(X);
     if (json === null || items.has(json)) continue;
     items.set(json, await describeLocalFiles(X, readRecord, cache));

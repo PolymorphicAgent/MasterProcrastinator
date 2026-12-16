@@ -348,6 +348,99 @@ describe('markers keep the local files (item 11)', () => {
     assert.deepEqual(f, [], 'no f_ record is put or deleted');
     assert.equal(r.cleanups.started, 0);
   });
+
+  // (fix loop 1, FX5-2) The marker is paired with the local entry by the alignment of item 10, never by the raw index: a dangling local
+  // entry (its record is gone) before it must not shift the places. Mutation: `keptMarkers` pairing marker place i with local place i.
+  test('a dangling local attachment before a marker does not shift it: the marker keeps the local file it names and its record is not queued', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [{ id: 'f_gone0001', name: 'A.txt', type: 'text/plain' }, { id: 'f_bfile001', name: 'B.txt', type: 'text/plain' }],
+    });
+    const w = world(sealedLocal([X]), ['f_bfile001']);
+    const a = boot(w);
+    await a.load();
+    // what a files-on export writes while B's bytes can't be read: A (missing) left out, B a marker
+    const F = { ...item('t_x', { title: 'new', updatedAt: 2000 }), attachments: [{ name: 'B.txt', type: 'text/plain', omitted: true }] };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.updated, 1);
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(p.preview.merge.counts.filesDropped, 0);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.deepEqual(readJSON(w, 'hw.tasks')[0].attachments, [{ id: 'f_bfile001', name: 'B.txt', type: 'text/plain' }]);
+    const queued = (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes')).map((e) => e.id);
+    assert.deepEqual(queued, ['f_gone0001'], 'only the dangling reference the item no longer holds is queued, never the kept file');
+  });
+
+  test('a marker that names the dangling entry takes that reference (its record need not exist), and the local file no marker names is replaced', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [{ id: 'f_gone0001', name: 'A.txt', type: 'text/plain' }, { id: 'f_bfile001', name: 'B.txt', type: 'text/plain' }],
+    });
+    const w = world(sealedLocal([X]), ['f_bfile001']);
+    const a = boot(w);
+    await a.load();
+    const F = { ...item('t_x', { title: 'new', updatedAt: 2000 }), attachments: [{ name: 'A.txt', type: 'text/plain', omitted: true }] };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    assert.deepEqual(readJSON(w, 'hw.tasks')[0].attachments, [{ id: 'f_gone0001', name: 'A.txt', type: 'text/plain' }]);
+  });
+
+  // (fix loop 1, FX5-4) A marker names a file by its label (classic keeps `image/svg+xml`, v2's import stores the sniffed
+  // `application/octet-stream`), so one profile's marker must match the same file in the other, in both directions. Mutation: the literal
+  // type compare in `markerMatches` (no stored-type comparison under the record's bytes).
+  for (const [localType, markerType, what] of [
+    ['application/octet-stream', 'image/svg+xml', 'a classic-labelled marker over a v2-stored entry'],
+    ['image/svg+xml', 'application/octet-stream', 'a v2-stored marker over a classic-labelled entry'],
+  ]) {
+    test(`${what}: a newer file item keeps the local file, and an equal-stamp Merge makes no copy`, async () => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+      const rec = { id: 'f_svg000001', blob: new Blob([svg], { type: localType }), name: 'logo.svg', type: localType };
+      const X = item('t_x', { title: 'old', updatedAt: 10, attachments: [{ id: 'f_svg000001', name: 'logo.svg', type: localType }] });
+      const w = storeWorld({ initial: sealedLocal([X]), backups: [rec] });
+      const a = boot(w);
+      await a.load();
+      const marked = { ...item('t_x', { title: 'new', updatedAt: 20 }), attachments: [{ name: 'logo.svg', type: markerType, omitted: true }] };
+      const { p, r } = await run(a, exportText([marked]), { mode: 'merge' });
+      assert.equal(p.preview.merge.counts.updated, 1);
+      assert.equal(p.preview.merge.counts.filesKept, 1);
+      assert.equal(p.preview.merge.counts.filesDropped, 0);
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.deepEqual(readJSON(w, 'hw.tasks')[0].attachments, [{ id: 'f_svg000001', name: 'logo.svg', type: localType }]);
+      assert.equal(w.read('mp.pendingDeletes'), null, 'the file is not queued');
+      // the same file again with an equal stamp (no usable newer side): the content is the same, so no conflict copy
+      const same = { ...marked, updatedAt: 20, title: 'new' };
+      const again = await preview(a, exportText([same]));
+      assert.deepEqual([again.preview.merge.counts.new, again.preview.merge.counts.updated, again.preview.merge.counts.conflicts], [0, 0, 0], JSON.stringify(again.preview.merge.counts));
+    });
+  }
+
+  // (fix loop 1, FX5-2) Two markers of one name before a file of that name: the first import stores [the file], and the second and third
+  // Merge find the same content (the old walk looked one entry ahead and made a conflict copy). Mutation: the greedy walk of 635634a.
+  test('a file with two markers of one name before a file of that name merged three times adds one item, and nothing after the first', async () => {
+    const w = world(sealedLocal([item('t_other')]), []);
+    const a = boot(w);
+    await a.load();
+    const text = exportText([{
+      ...item('t_x', { title: 'shots' }),
+      attachments: [
+        { name: 'image.png', type: 'image/png', omitted: true },
+        { name: 'image.png', type: 'image/png', omitted: true },
+        { name: 'image.png', type: 'image/png', dataURL: PNG },
+      ],
+    }]);
+    const first = await run(a, text, { mode: 'merge' });
+    assert.equal(first.r.status, 'written', JSON.stringify(first.r));
+    assert.equal(first.p.preview.merge.counts.new, 1);
+    for (const n of [2, 3]) {
+      const second = await preview(a, text);
+      const c = second.preview.merge.counts;
+      assert.deepEqual([c.new, c.updated, c.conflicts], [0, 0, 0], `merge ${n}: ${JSON.stringify(c)}`);
+      const r = await apply(a, second.plan, { mode: 'merge' });
+      assert.equal(r.status, 'noop', `merge ${n}: ${JSON.stringify(r)}`);
+      assert.equal(readJSON(w, 'hw.tasks').length, 2);
+    }
+  });
 });
 
 describe('themes, tiles, defaults and settings (item 12 through the apply)', () => {

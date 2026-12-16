@@ -582,11 +582,43 @@ describe('sameContent (item 10)', () => {
     const local = content(null, [missing('gone.txt', 'text/plain')]);
     assert.equal(sameContent(content(null, [marker('gone.txt', 'text/plain')]), local), true, 'a files-off export wrote a marker');
     assert.equal(sameContent(content(null, []), local), true, 'a files-on export left it out');
-    assert.equal(sameContent(content(null, [marker('other.txt', 'text/plain')]), local), false);
+    // Changes on purpose in v1.2.5 fix loop 1 (FX5-2): the lists are aligned, so a marker that names no local entry stands for nothing and a
+    // missing entry no marker names stands for nothing too (it was "differs"; the file's own entry is then left out as item 9 drops it).
+    assert.equal(sameContent(content(null, [marker('other.txt', 'text/plain')]), local), true);
     assert.equal(sameContent(content(null, [file('x', 'text/plain', 'h')]), local), false);
     const mixed = content(null, [missing('gone.txt', 'text/plain'), txt]);
     assert.equal(sameContent(content(null, [marker('gone.txt', 'text/plain'), { ...txt }]), mixed), true);
     assert.equal(sameContent(content(null, [{ ...txt }]), mixed), true);
+  });
+
+  // (fix loop 1, FX5-2) The attachment lists are aligned, not walked one entry ahead. Mutation: the greedy walk of 635634a (a marker is consumed
+  // unless the very next imported entry is the file its local entry stands for).
+  test('alignment: repeated markers before a file, a marker beside two equal local files, a dangling local entry before a marker', () => {
+    const S = { ...file('image.png', 'image/png', 'S') };
+    const localS = file('image.png', 'image/png', 'S', { name: 'image.png', type: 'image/png' });
+    const m = marker('image.png', 'image/png');
+    assert.equal(sameContent(content(null, [m, m, S]), content(null, [localS])), true, 'two markers and a file, against what the first import stored');
+    assert.equal(sameContent(content(null, [m, S]), content(null, [localS, localS])), true, 'the marker stands for the first local file');
+    assert.equal(sameContent(content(null, [m, m, S]), content(null, [localS, localS])), true, 'one marker for the first, one for nothing');
+    assert.equal(sameContent(content(null, [m, S]), content(null, [localS, localS, localS])), false, 'a local file nothing stands for');
+    assert.equal(sameContent(content(null, [S, S]), content(null, [localS])), false, 'a file with no local one');
+    const B = file('B.txt', 'text/plain', 'b', { name: 'B.txt', type: 'text/plain' });
+    assert.equal(sameContent(content(null, [marker('B.txt', 'text/plain')]), content(null, [missing('A.txt', 'text/plain'), B])), true, 'a missing entry no marker names stands for nothing');
+    assert.equal(sameContent(content(null, [marker('A.txt', 'text/plain')]), content(null, [missing('A.txt', 'text/plain'), B])), false, 'B has no partner');
+    assert.equal(sameContent(content(null, [marker('A.txt', 'text/plain'), marker('B.txt', 'text/plain')]), content(null, [missing('A.txt', 'text/plain'), B])), true);
+  });
+
+  test('alignment: a local marker (bytes that cannot be read) pairs with a marker of its name only; unreadable pairs with nothing; huge lists differ', () => {
+    const lost = { omitted: true, name: 'a.txt', type: 'text/plain' };
+    assert.equal(sameContent(content(null, [marker('a.txt', 'text/plain')]), content(null, [lost])), true);
+    assert.equal(sameContent(content(null, [marker('b.txt', 'text/plain')]), content(null, [lost])), false);
+    assert.equal(sameContent(content(null, []), content(null, [lost])), false);
+    assert.equal(sameContent(content(null, [{ unreadable: true }, marker('a.txt', 'text/plain')]), content(null, [txt])), false);
+    // past the table limit the lists count as different content (a conflict copy is the safe answer)
+    const many = Array.from({ length: 1100 }, () => ({ ...txt }));
+    assert.equal(sameContent(content(null, many), content(null, many.map((d) => ({ ...d })))), false);
+    const some = Array.from({ length: 900 }, () => ({ ...txt }));
+    assert.equal(sameContent(content(null, some), content(null, some.map((d) => ({ ...d })))), true);
   });
 
   test('lists have the same length after that; an unreadable inline file equals nothing; a non-object takes no place', () => {
@@ -900,6 +932,51 @@ describe('mergeList (item 11): every Merge case', () => {
       assert.deepEqual(copy.attachments.map((a) => a.name), ['a.txt', 'new.txt']);
       assert.equal(copy.attachments[0].id, 'f_att000000001');
       assert.equal(copy.importedFrom, 't_m');
+    });
+
+    // (fix loop 1, FX5-2) Mutation: `keptMarkers` pairing marker place i with local place i (the raw index).
+    test('a dangling local entry before the marker does not shift it; a marker repeated beside equal files pairs in order', async () => {
+      const lrecs = new Map([['f_att000000001', { name: 'a.txt', type: 'text/plain', blob: new Blob(['aaa'], { type: 'text/plain' }) }]]);
+      const L = {
+        id: 't_p', title: 'P', completed: false, updatedAt: 100,
+        attachments: [{ id: 'f_dang00000001', name: 'gone.txt', type: 'text/plain' }, { id: 'f_att000000001', name: 'a.txt', type: 'text/plain' }],
+      };
+      const r = await merge([L], [{ id: 't_p', title: 'P2', updatedAt: 200, attachments: [{ name: 'a.txt', type: 'text/plain', omitted: true }] }], { recs: lrecs });
+      assert.equal(r.counts.updated, 1);
+      assert.equal(r.counts.filesKept, 1);
+      assert.equal(r.counts.filesDropped, 0);
+      assert.deepEqual(r.list[0].attachments, [{ id: 'f_att000000001', name: 'a.txt', type: 'text/plain' }]);
+      // two markers of one name over two local entries of that name: the first takes the first, the second the second
+      const L2 = {
+        id: 't_q', title: 'Q', completed: false, updatedAt: 100,
+        attachments: [{ id: 'f_att000000001', name: 'a.txt', type: 'text/plain' }, { id: 'f_att000000002', name: 'a.txt', type: 'text/plain' }],
+      };
+      const lrecs2 = new Map([...lrecs, ['f_att000000002', { name: 'a.txt', type: 'text/plain', blob: new Blob(['bbb'], { type: 'text/plain' }) }]]);
+      const m = { name: 'a.txt', type: 'text/plain', omitted: true };
+      const r2 = await merge([L2], [{ id: 't_q', title: 'Q2', updatedAt: 200, attachments: [m, { ...m }] }], { recs: lrecs2 });
+      assert.deepEqual(r2.list[0].attachments.map((a) => a.id), ['f_att000000001', 'f_att000000002']);
+      assert.equal(r2.counts.filesKept, 2);
+    });
+
+    // (fix loop 1, FX5-4) Mutation: the literal type compare in `markerMatches`.
+    test('a marker of a label and an entry of the stored type of the same bytes name one file, both ways; another name or other bytes do not', async () => {
+      const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' });
+      const lrecs = new Map([['f_svg000000001', { name: 'logo.svg', type: 'application/octet-stream', blob: svg }]]);
+      const L = { id: 't_s', title: 'S', completed: false, updatedAt: 100, attachments: [{ id: 'f_svg000000001', name: 'logo.svg', type: 'application/octet-stream' }] };
+      const win = (name, type) => merge([L], [{ id: 't_s', title: 'S2', updatedAt: 200, attachments: [{ name, type, omitted: true }] }], { recs: lrecs });
+      const same = await win('logo.svg', 'image/svg+xml');
+      assert.equal(same.counts.filesKept, 1);
+      assert.deepEqual(same.list[0].attachments, [{ id: 'f_svg000000001', name: 'logo.svg', type: 'application/octet-stream' }]);
+      assert.equal((await win('logo.svg', 'application/octet-stream')).counts.filesKept, 1, 'the literal types are equal');
+      assert.equal((await win('other.svg', 'image/svg+xml')).counts.filesDropped, 1, 'another name');
+      assert.equal((await win('logo.svg', 'text/plain')).counts.filesDropped, 1, 'a label that names another stored type under these bytes');
+      // the other direction: the entry keeps classic's label, the marker has the stored type
+      const L2 = { ...L, attachments: [{ id: 'f_svg000000001', name: 'logo.svg', type: 'image/svg+xml' }] };
+      const back = await merge([L2], [{ id: 't_s', title: 'S2', updatedAt: 200, attachments: [{ name: 'logo.svg', type: 'application/octet-stream', omitted: true }] }], { recs: lrecs });
+      assert.equal(back.counts.filesKept, 1);
+      // and the plain comparison (identical content) agrees: the same file again with no newer side makes no copy
+      const twice = await merge([L], [{ id: 't_s', title: 'S', completed: false, updatedAt: 100, attachments: [{ name: 'logo.svg', type: 'image/svg+xml', omitted: true }] }], { recs: lrecs });
+      assert.equal(twice.counts.unchanged, 1);
     });
 
     test('an unmatched marker with nothing local is dropped on an insert as item 9 drops it', async () => {
