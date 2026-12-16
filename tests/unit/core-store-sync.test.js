@@ -940,8 +940,9 @@ describe('the options, the state and the way out of unreadable', () => {
     w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
     const a = await openTab(w);
     const st = a.store.state();
-    assert.deepEqual({ ...st.inline, causes: [...st.inline.causes] }, { count: 2, causes: ['unavailable'] });
-    assert.deepEqual({ ...st.notices.find((n) => n.id === 'inline') }, { id: 'inline', kind: 'inline', count: 2, causes: ['unavailable'] });
+    // Changes on purpose in v1.2.4: the inline state and notice carry `moving` (item 9).
+    assert.deepEqual({ ...st.inline, causes: [...st.inline.causes] }, { count: 2, causes: ['unavailable'], moving: false });
+    assert.deepEqual({ ...st.notices.find((n) => n.id === 'inline') }, { id: 'inline', kind: 'inline', count: 2, causes: ['unavailable'], moving: false });
     a.store.reportInlineFailure('full');
     assert.deepEqual([...a.store.state().inline.causes], ['full', 'unavailable']);
     assert.throws(() => a.store.reportInlineFailure('weird'), TypeError);

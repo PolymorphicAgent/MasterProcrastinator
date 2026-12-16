@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>migrate harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of tests/e2e/core/migrate.spec.js (v1.2.4). Served with the classic CSP, so the script is an external module file of the
+     same origin (script-src 'self'). The module imports src/core/{adapters,schema,db,backups,store,migrate,inline,undo}.js, puts the ones the spec
+     drives on window.__migrate and says "ready". The page WRITES storage (localStorage and IndexedDB of its own origin): it runs the store and
+     the first-load steps on the real adapters, in the same origin as classic, so a spec can look at what classic makes of what the move wrote. -->
+<script type="module" src="migrate.js"></script>
+</head>
+<body>
+<h1>migrate harness page</h1>
+<p id="status">loading</p>
+</body>
+</html>

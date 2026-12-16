@@ -752,6 +752,50 @@ can happen; two pages of one context may share a renderer process, where a read 
 are not Playwright's WebKit. The test times nothing: its waits hang on events (the lock queue's length, a settled
 promise), never on a delay.
 
+**Added in v1.2.4: the first load, the move and undo.** `core-migrate`, `core-rolloff`, `core-inline-move`, `core-store-move`,
+`core-undo` and `core-roundtrip` use `storeWorld` as above; what is new:
+- **`classicCommit(w, applySource)`** (`store-world.js`) is classic 1.1's own commit over the shared storage, for round trips:
+  `classicLoad(w)`, `state.loaded = true` in the vm, then `tasksCommit({ name: 'test', apply: <applySource> })` where
+  `applySource` is the **source text** of a function `(list) => list | null` that runs inside the vm on the freshly read list
+  and may call classic's `patchTaskItem`; the vm clock is advanced 250 ms and every successful `set` and `remove` classic
+  made is written into the origin as an outside writer, so every tab gets the events. It returns the classic context.
+  `core-roundtrip` runs every fixture through v2's load, the move, a `classicCommit` edit and a second v2 load.
+- **Failing one file's put:** a put's value carries its `name`, so
+  `w.fake.onRequest = ({ op, value }) => (op === 'put' && value?.name === 'blue.png' ? { kind: 'error', name: 'QuotaExceededError' } : undefined)`
+  fails the put of that file only (`core-inline-move`'s `quotaOn`; the same rule works on the harness page, below).
+  **One backup kind's put:** match the key, `({ op, key }) => (op === 'put' && key.startsWith('b_prerelease_') ? rule : undefined)`
+  (`core-rolloff`'s `putOf` and `deleteOf`, for the roll-off's retry and its deletes). Set the rule before the call and set
+  `w.fake.onRequest = undefined` (or `null`) once the request has been created.
+- **A put that commits after its deadline:** `{ kind: 'committing', afterMs: 12000 }` (the transaction is committing for that
+  long, so the adapter's `abort()` throws `InvalidStateError` at the 10 s deadline and the record lands later; `core-migrate`'s
+  `pre2` case: the clean-up delete is started in the deadline's own step and the record is gone when the second store lists) and
+  `{ kind: 'commitLate', afterMs: 12_000 }` (the request succeeds, the commit comes late; `core-inline-move`: the item stays
+  inline and the set of `f_` records is unchanged). A put that never settles is `{ kind: 'never' }`; a rule that must hit one
+  call only counts calls in the closure (`core-migrate`, `core-rolloff`). Advance the clock with `finish(promise, ms)` past the deadline.
+- **Dead tokens, per await.** `core-migrate` ends a lock hold while one scripted file-store call is pending and asserts the
+  result, that no later key was written and no later call was made; each `isHeld` check of `migrate.js` that an `await` can reach has
+  such a case, and the describe names the three that none can.
+- **The harness page: `tests/harness/migrate.html` and `migrate.js`** (dev-only, as `store.html`; it WRITES the page's own
+  `localStorage` and IndexedDB beside classic in the same origin). `window.__migrate` holds `adapters`, `schema`, `store`,
+  `migrate`, `inline`, `undo`, `raw` and `ready: true` (`#status` reads `ready`; a failed import is a console error the spec's
+  guard fails on). `raw`, written with the page's own storage (test code, outside the storage grep of `src/`):
+  - `reset()` (clears `localStorage`, deletes every database, forgets the preview's copy `window.__copy` and the put counts),
+    `records(dbName, store)` (each Blob as `{ size, type, text }`; `null` for a database that doesn't exist), `canStoreBlob()`
+    (false in Playwright's WebKit) and `holdStore(dbName, store)` (a readwrite transaction kept alive until the function it
+    returns is called: the real put that never completes inside the lock) are the helpers of the earlier harness pages, duplicated so that
+    those modules (which set `window.__files` and `window.__store`) are not imported;
+  - `failPutsNamed(name)` makes `IDBObjectStore.prototype.put` throw a `QuotaExceededError` synchronously for a record whose
+    `name` is `name` (`null` turns it off); `putAttempts(prefix)` counts the puts called for an id with that prefix since the
+    page loaded or the last `reset()`, whether or not they landed (one wrapper does both, installed when the module loads);
+    `fileIds(dbName)` lists the sorted `f_` keys of a database's `files` store;
+  - `make({ mode, app, build })` builds a store and `createFirstLoad({ app, build })` over the page's own storage (`'real'`) or,
+    for `'preview'`, over `createAdapters({ mode: 'preview' })` with `local` an adapter over a **page-lifetime copy** of the real
+    `hw.*` keys, `noFirstVisit` and `lastLoadedVersion` (taken at the first preview `make`, reused by the later ones, so a close
+    and a new `make` stand for a reload of the preview). The store is kept as `window.__s` and the first-load object as
+    `window.__fl`; it is not loaded, the spec calls `load({ backups: __fl.backups, migrate: __fl.migrate })`.
+  `tests/e2e/core/migrate.spec.js` seeds with `seed` and `sealedLocal`, opens classic beside the page for its fifth test, and
+  runs WebKit reduced with an `untestable` annotation (no Blob can be stored there; see CLAUDE.md's projects bullet).
+
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
 The tombstone (`server/lib/tombstone.mjs`) is tested end to end in `tests/e2e/sw/`, in the `sw` project (and the `@smoke` case in

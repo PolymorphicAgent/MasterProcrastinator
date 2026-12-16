@@ -5,7 +5,9 @@
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
 //     operations `addItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
-//     `resolveForeign`), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`.
+//     `resolveForeign`), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
+//     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
+//     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
 //   - The load (§4.4 "Nothing writes before the load has finished", §4.9 "Order on load", B23): `hw.tasks` is read before IndexedDB is
 //     opened (5 s), then, in one `mp.tasks` hold, the v1.2.4 hooks, the marker turned into one `foreign` backup, the seal's checks, the
 //     `shadow`, the migration hook. A failed or slow open never empties the shown list.
@@ -16,7 +18,9 @@
 //   - The pipeline (item 11): the gate, the wait with `busy` after 1 s and the 20 s lock-wait failure, the fresh-read guard's
 //     `StaleReadError` as a `stale` failure; `mutateTasks` (item 12's read loop, the freed files, writes only on change) and the operations
 //     built on it, each patching the freshly read list by target (an id, or `{ index }`), with the inline guard of item 13 for every tasks write
-//     (inline data is never edited, moved or dropped unseen) and the results an undo builds on (`before`, `removed`, `from`).
+//     (inline data is never edited, moved or dropped unseen; v1.2.4's `moveInlineItem` alone passes the guard the one pair it built from the
+//     fresh item) and the results an undo builds on (`before` and `after`, `removed`, `from`). A call waits for the lock with a deadline
+//     (`wait: 'deadline'`, the default) or, for background work, with none (`wait: 'background'`: the `lock-wait` notice after 20 s).
 //   - The group keys (item 15): `mutateKey` (a malformed key is never written; protection before a new holder; the queue and the recompute
 //     after), `resetGroup` (a `prerestore` backup, then the key removed). Write failures (item 16) are results and the `write-failed` notice.
 //   - `run` (item 21): the lower layer for v1.2.4's undo, inline move and `daily` check and v1.2.5's import and restore: the pipeline, the read
@@ -34,10 +38,11 @@
 // `setTimeout` and `clearTimeout`, looked up at call time.
 
 import { OPEN_TIMEOUT_MS, ReadOnlyError, StaleReadError, isHeld, sealOf, withTasksLock } from './adapters.js';
-import { copyBackup, createBackup, listBackups } from './backups.js';
+import { copyBackup, createBackup, deleteBackup as deleteBackupIn, listBackups } from './backups.js';
 import { createBus } from './bus.js';
 import { openFileStore } from './db.js';
 import { newTaskId } from './ids.js';
+import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
 import { KEYS, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { isVersion } from './semver.js';
@@ -200,6 +205,8 @@ export function createStore(options) {
   const groupInfo = Object.fromEntries(GROUP_KEYS.map((k) => [k, { raw: null, state: 'absent' }]));
   const reportedCauses = new Set();
   let inlineCount = 0;
+  let movingCount = 0;
+  const failureNoted = new Set();
   const notices = [];
 
   /** The memory: `{ raw, list }` of the last list this store adopted under a matching seal or wrote; null until the load's seal step. */
@@ -258,7 +265,7 @@ export function createStore(options) {
         filesCause,
         busy: busyNow,
         groups: Object.freeze(Object.fromEntries(GROUP_KEYS.map((k) => [k, groupInfo[k].state === 'unreadable' ? 'malformed' : 'ok']))),
-        inline: Object.freeze({ count: inlineCount, causes: Object.freeze(inlineCauseList()) }),
+        inline: Object.freeze({ count: inlineCount, causes: Object.freeze(inlineCauseList()), moving: movingCount > 0 }),
         pendingForeign: pending === null ? null : Object.freeze({ source: pending.source, cause: pending.cause }),
         notices: Object.freeze(notices.slice()),
       });
@@ -310,7 +317,7 @@ export function createStore(options) {
     const src = shownSource();
     const count = src === null ? 0 : src.list.filter((it) => isObj(it) && holdsInlineData(it)).length;
     inlineCount = count;
-    if (count > 0) setNotice('inline', 'inline', { count, causes: inlineCauseList() });
+    if (count > 0) setNotice('inline', 'inline', { count, causes: inlineCauseList(), moving: movingCount > 0 });
     else removeNotice('inline');
     mark();
   }
@@ -389,19 +396,24 @@ export function createStore(options) {
   /**
    * A call that waits for the lock: `busy` after BUSY_AFTER_MS, a deadline of LOCK_WAIT_MS (a mutation) or the `lock-wait` notice (the load).
    * `startWaiter` ends the deadline (or the notice) at the grant; `busy` stays on for a mutation until its call ends (a decision inside the
-   * lock is waiting too), and ends at the grant for the load.
+   * lock is waiting too), and ends at the grant for the load. A background wait (`busy: false`, v1.2.4: the inline move and the `daily`
+   * check) has no deadline and never shows `busy`, only the `lock-wait` notice after LOCK_WAIT_MS; it stays in `waiters` until its call
+   * ends (`keep`), so `close()` aborts it before and after the grant.
    */
-  function makeWaiter({ deadline }) {
-    const w = { on: false, ac: new AbortController(), busyTimer: null, deadlineTimer: null, granted: false, timedOut: false, keepBusy: deadline };
-    w.busyTimer = setTimeout(() => {
-      w.on = true;
-      refreshBusy();
-    }, BUSY_AFTER_MS);
+  function makeWaiter({ deadline, busy = true, keep = deadline }) {
+    const w = { on: false, ac: new AbortController(), busyTimer: null, deadlineTimer: null, granted: false, timedOut: false, keepBusy: keep, noticeShown: false };
+    if (busy) {
+      w.busyTimer = setTimeout(() => {
+        w.on = true;
+        refreshBusy();
+      }, BUSY_AFTER_MS);
+    }
     w.deadlineTimer = setTimeout(() => {
       if (deadline) {
         w.timedOut = true;
         w.ac.abort();
       } else {
+        w.noticeShown = true;
         setNotice('lock-wait', 'lock-wait', { since: Date.now() });
       }
     }, LOCK_WAIT_MS);
@@ -409,11 +421,19 @@ export function createStore(options) {
     return w;
   }
 
+  /** The `lock-wait` notice goes when the last waiter that shows it has been granted or has ended. */
+  function dropWaitNotice(w) {
+    if (!w.noticeShown) return;
+    w.noticeShown = false;
+    if (![...waiters].some((o) => o !== w && o.noticeShown)) removeNotice('lock-wait');
+  }
+
   function startWaiter(w) {
     w.granted = true;
     clearTimeout(w.deadlineTimer);
     w.deadlineTimer = null;
-    removeNotice('lock-wait');
+    w.noticeShown = false;
+    if (![...waiters].some((o) => o.noticeShown)) removeNotice('lock-wait');
     if (!w.keepBusy) endWaiter(w);
   }
 
@@ -423,6 +443,7 @@ export function createStore(options) {
     w.busyTimer = null;
     w.deadlineTimer = null;
     waiters.delete(w);
+    dropWaitNotice(w);
     refreshBusy();
   }
 
@@ -1023,6 +1044,35 @@ export function createStore(options) {
 
   const hookFailed = (res) => res === null || typeof res !== 'object' || res.ok === false;
 
+  /**
+   * `hw.schema` read again in the lock, in one synchronous step (§4.9: each condition is checked again inside the lock; §4.5: a build that
+   * finds a higher value opens read-only): `'newer'` (not absent, '' or '2'), `'failed'` (the read throws) or `'ok'`.
+   */
+  function schemaNewerNow() {
+    let schema;
+    try {
+      schema = local.get(KEYS.schema);
+    } catch {
+      return 'failed';
+    }
+    return schema !== null && schema !== '' && schema !== '2' ? 'newer' : 'ok';
+  }
+
+  /** A newer schema found in the lock: nothing was written in this hold; the store is read-only 'schema-newer'. */
+  function enterSchemaNewer() {
+    batch(() => {
+      loadStepsPending = false;
+      enterReadOnly('schema-newer');
+    });
+  }
+
+  /** A backup failure is shown once per store (§4.9: "shown once per load"), also after the notice was dismissed. */
+  function noteFailure(kind, cause) {
+    if (failureNoted.has(kind)) return;
+    failureNoted.add(kind);
+    setNotice(`backup-failed:${kind}`, 'backup-failed', { kind, cause });
+  }
+
   /** Item 7: the marker in the load's lock. `{ aborted?, ran, cleared }`; sets `ctx.baseline` and `ctx.loadMarker`. */
   async function markerStep(held, read, ctx) {
     const M = read.marker;
@@ -1102,10 +1152,14 @@ export function createStore(options) {
   }
 
   /**
-   * Sub-step 5.1 of item 6 (v1.2.4's `backups` hook): `{ ok: true }` (each of its `failures` is now a `backup-failed` notice), `{ ok: false,
-   * notice }` (a rejection counts as `{ ok: false }`) or `{ closed: true }`. No hook: `{ ok: true }`.
+   * Sub-step 5.1 of item 6 (v1.2.4's `backups` hook): `{ ok: true }` (each of its `failures` is now a `backup-failed` notice, shown once per
+   * store), `{ ok: false, notice }` (a rejection counts as `{ ok: false }`), `{ closed: true }`, or, before the hook is called, `{ newer: true }`
+   * (`hw.schema` is newer: no hook runs, nothing is written) or `{ readFailed: true }` (the read of `hw.schema` threw). No hook: `{ ok: true }`.
    */
   async function runBackupsHook(held) {
+    const schema = schemaNewerNow();
+    if (schema === 'newer') return { newer: true };
+    if (schema === 'failed') return { readFailed: true };
     if (typeof hooks.backups !== 'function') return { ok: true };
     let res;
     try {
@@ -1120,7 +1174,7 @@ export function createStore(options) {
     }
     if (Array.isArray(res.failures)) {
       for (const f of res.failures) {
-        if (isObj(f) && isNonEmpty(f.kind)) setNotice(`backup-failed:${f.kind}`, 'backup-failed', { kind: f.kind, cause: f.cause });
+        if (isObj(f) && isNonEmpty(f.kind)) noteFailure(f.kind, f.cause);
       }
     }
     return { ok: true };
@@ -1137,10 +1191,22 @@ export function createStore(options) {
       enterReadOnly('unreadable');
       return 'read-only';
     };
-    // 5.1 the backups hook (v1.2.4's pre2, prerelease, daily); a run that already ran it skips it
-    if (!skipBackups) {
+    // 5.1 the backups hook (v1.2.4's pre2, prerelease, daily); a run that already ran it skips it (and checks `hw.schema` itself)
+    if (skipBackups) {
+      const schema = schemaNewerNow();
+      if (schema === 'newer') {
+        enterSchemaNewer();
+        return 'read-only';
+      }
+      if (schema === 'failed') return unreadableNow();
+    } else {
       const hook = await runBackupsHook(held);
       if (hook.closed) return 'closed';
+      if (hook.newer) {
+        enterSchemaNewer();
+        return 'read-only';
+      }
+      if (hook.readFailed) return unreadableNow();
       if (hook.ok !== true) {
         loadStepsPending = false;
         enterReadOnly('first-load', hook.notice);
@@ -1247,9 +1313,12 @@ export function createStore(options) {
       .catch((err) => {
         if (!(err instanceof StaleReadError)) throwLater(err);
       })
-      .then(() => {
+      .then((outcome) => {
         restRunning = false;
         end();
+        // A sequence that ended read-only with its steps still pending (a read of `hw.schema` that throws, v1.2.4) waits for the next event or
+        // resync: checking again now would start it again at once, forever.
+        if (outcome === 'read-only' && loadStepsPending) return;
         // a StaleReadError, or an interrupted sequence: the next event or resync tries again
         afterSequence();
       });
@@ -1349,11 +1418,13 @@ export function createStore(options) {
   // ---------------------------------------------------------------------------------------------------------------------------------
 
   /** The synchronous gate: a refusal result, or null. */
-  function gate({ tasksWrite = true, needsFiles = false, allowUnreadable = false, resetGroup = false, resolving = false } = {}) {
+  function gate({ tasksWrite = true, needsFiles = false, allowUnreadable = false, resetGroup = false, resolving = false, backupDelete = false } = {}) {
     if (closed) return { status: 'refused', reason: 'closed', ctx: {} };
     if (phase === 'new' || phase === 'loading') return { status: 'refused', reason: 'not-loaded', ctx: {} };
     if (phase === 'read-only') {
-      const exempt = (readOnly === 'unreadable' && allowUnreadable) || (resetGroup && readOnly !== 'schema-newer' && readOnly !== 'first-load');
+      // a backup delete (§4.9: "Deleting backups stays possible in read-only mode") is exempt in every read-only state but 'schema-newer'
+      const exempt = (readOnly === 'unreadable' && allowUnreadable) || (resetGroup && readOnly !== 'schema-newer' && readOnly !== 'first-load')
+        || (backupDelete && readOnly !== 'schema-newer');
       if (!exempt) return { status: 'refused', reason: 'read-only', why: readOnly, ctx: {} };
     }
     if (tasksWrite && pending !== null && !resolving) return { status: 'refused', reason: 'foreign-pending', ctx: {} };
@@ -1363,14 +1434,16 @@ export function createStore(options) {
 
   /**
    * The lock, the busy state and the deadline around `work(held)` (item 11). `kind` is the counted kind. Resolves a refusal, `work`'s result,
-   * or a `failed` result (`lock-wait`, `stale`, `closed`); an error `work` throws rejects with it.
+   * or a `failed` result (`lock-wait`, `stale`, `closed`); an error `work` throws rejects with it. `wait` is `'deadline'` (the default: `busy`
+   * after BUSY_AFTER_MS, a `lock-wait` failure at LOCK_WAIT_MS) or `'background'` (v1.2.4, §4.4: no `busy`, no deadline, the `lock-wait` notice
+   * after LOCK_WAIT_MS, and a `closed` failure when `close()` ends the wait before the grant).
    */
-  async function pipeline(kind, gateOptions, work) {
+  async function pipeline(kind, gateOptions, work, { wait = 'deadline' } = {}) {
     const end = begin(kind);
     try {
       const refusal = gate(gateOptions);
       if (refusal !== null) return refusal;
-      const w = makeWaiter({ deadline: true });
+      const w = wait === 'background' ? makeWaiter({ deadline: false, busy: false, keep: true }) : makeWaiter({ deadline: true });
       try {
         // The grant ends the LOCK_WAIT_MS deadline before the guard's wait begins (onGranted), so a lagging counter fails 'stale' at
         // grant + FRESH_READ_MS, never 'lock-wait' (item 11 step 3).
@@ -1385,6 +1458,7 @@ export function createStore(options) {
         // `close()` after the grant (the guard's wait ends through the signal; onGranted has set `granted`): a failed result for a closed
         // store, as every other closed path gives, never the AbortError (fix loop 2, FX3-13). Before the grant it is a `lock-wait` failure.
         if (closed && w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'closed', ctx: {} };
+        if (wait === 'background' && !w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'closed', ctx: {} };
         if (!w.granted && w.ac.signal.aborted) return { status: 'failed', cause: 'lock-wait', ctx: {} };
         throw err;
       } finally {
@@ -1443,18 +1517,21 @@ export function createStore(options) {
   }
 
   /** The read loop and then item 12's synchronous part: `apply`, the guard, the string, the freed files, the write. */
-  async function patchTasksInLock(held, apply, { confirmedInline = [] } = {}) {
+  async function patchTasksInLock(held, apply, { confirmedInline = [], movedRef = null } = {}) {
     const loop = await readLoop(held);
     if (loop.result !== undefined) return loop.result;
-    return applyAndWrite(held, loop.R, apply, {}, confirmedInline);
+    return applyAndWrite(held, loop.R, apply, {}, confirmedInline, movedRef);
   }
 
   /**
    * Item 13 on the result of an `apply`: every inline item of the fresh list (`before`: object to its JSON, or `null` when it can't be
    * printed) must come out untouched or be removed with its id in `confirmedInline`; a new object holding inline data must be the reinsert of
    * a confirmed delete of this session (`deletedInline`). `{ ids, removed, readded }`, `ids` non-empty on a violation.
+   * `moved` (v1.2.4; `null`, or `{ from, to }` that only `moveInlineItem` builds, from the fresh item): the inline item `from` may be absent
+   * from `out` when `to` is in it exactly once, and `to` may hold inline data (a partial compare-and-swap leaves entries inline). No other
+   * item is excused.
    */
-  function inlineGuard(before, out, confirmedInline) {
+  function inlineGuard(before, out, confirmedInline, moved = null) {
     const counts = new Map();
     for (const e of out) if (isObj(e)) counts.set(e, (counts.get(e) ?? 0) + 1);
     const ids = [];
@@ -1465,8 +1542,10 @@ export function createStore(options) {
     };
     const removed = [];
     const readded = [];
+    const movedTo = moved !== null && counts.get(moved.to) === 1;
     for (const [obj, json] of before) {
       const n = counts.get(obj) ?? 0;
+      if (moved !== null && obj === moved.from && n === 0 && movedTo) continue;
       if (n === 1) {
         if (json === null || JSON.stringify(obj) !== json) note(obj);
       } else if (n === 0) {
@@ -1481,6 +1560,7 @@ export function createStore(options) {
     }
     for (const obj of counts.keys()) {
       if (before.has(obj) || !holdsInlineData(obj)) continue;
+      if (movedTo && obj === moved.to) continue;
       const json = JSON.stringify(obj);
       if (deletedInline.has(json)) readded.push(json);
       else note(obj);
@@ -1492,7 +1572,7 @@ export function createStore(options) {
    * The synchronous part of item 12: `apply` (an operation's gets a third argument, `extras`, whose keys join a `written` or `noop` result), the
    * inline guard, the string, the freed files, the write, the memory.
    */
-  function applyAndWrite(held, R, apply, ctx, confirmedInline = []) {
+  function applyAndWrite(held, R, apply, ctx, confirmedInline = [], movedRef = null) {
     const list = R.list;
     const candidates = taskFileIds(list);
     const extras = {};
@@ -1515,7 +1595,7 @@ export function createStore(options) {
     let raw;
     let guard;
     try {
-      guard = inlineGuard(inlineBefore, out, confirmedInline);
+      guard = inlineGuard(inlineBefore, out, confirmedInline, movedRef === null ? null : movedRef.pair);
       if (!guard.violated) raw = JSON.stringify(out);
     } catch (error) {
       writeFailed('stringify', KEYS.tasks);
@@ -1717,17 +1797,25 @@ export function createStore(options) {
       const out = patchItem(next, stamp);
       const values = {};
       const absent = [];
+      // `after` (v1.2.4): for the names `before` covers, what the written item holds (a parse copy) or that it has no such field
+      const afterValues = {};
+      const afterAbsent = [];
       for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
         const had = Object.hasOwn(item, name);
+        const has = Object.hasOwn(out, name);
         const was = had ? printable(item[name]) : null;
-        const printedOut = had && Object.hasOwn(out, name) ? printable(out[name]) : null;
-        if (had && (was === null || (Object.hasOwn(out, name) && printedOut === null))) return unprintable();
-        if (had && Object.hasOwn(out, name) && was === printedOut) continue;
+        const printedOut = has ? printable(out[name]) : null;
+        if (had && was === null) return unprintable();
+        if (has && printedOut === null) return unprintable();
+        if (had && has && was === printedOut) continue;
         if (had) values[name] = parseJSON(was);
         else absent.push(name);
+        if (has) afterValues[name] = parseJSON(printedOut);
+        else afterAbsent.push(name);
       }
       extras.id = out.id;
       extras.before = { values, absent };
+      extras.after = { values: afterValues, absent: afterAbsent };
       list[at] = out;
       return list;
     });
@@ -1879,6 +1967,112 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * The inline-data move's one write (v1.2.4, §4.4 "Inline files are never lost"): the compare-and-swap patch (`casPatch`) of one item, in the
+   * lock, for the files the caller has already put. `job` is `casPatch`'s (`icon`, `attachments`) plus `item`, the item as the move read it.
+   * The store, not the caller, applies `casPatch`, to the item the lock just read: the inline guard's exception is safe only for an item built
+   * here from the fresh one. Waits for the lock with no deadline (`wait: 'background'`). Every outcome carries `used` and `unused`, the job's
+   * file ids that the written list references and the rest: `unused` lists every id unless a `hw.tasks` write landed (a write that landed is
+   * reported as `written` even when the call ends in a failure afterwards, so the caller never deletes a record a stored list references).
+   */
+  async function moveInlineItem(job) {
+    let ids;
+    try {
+      ids = jobFileIds(job);
+    } catch (err) {
+      throw renamed('moveInlineItem', err);
+    }
+    if (!isObj(job.item)) throw fail('moveInlineItem', 'job.item must be an object');
+    const jobItem = job.item;
+    let landed = null;
+    const out = await pipeline('background', { tasksWrite: true }, async (held) => {
+      const movedRef = { pair: null };
+      const result = await patchTasksInLock(held, (list, ctx, extras) => {
+        const at = findAt(list, jobItem);
+        if (at === null) return unprintable();
+        if (at < 0) return early('missing');
+        const from = list[at];
+        let next = casPatch(from, job);
+        if (next === null) return null;
+        if (typeof next.id !== 'string') next = patchItem(next, { id: newTaskId() });
+        list[at] = next;
+        movedRef.pair = { from, to: next };
+        const referenced = new Set(taskFileIds(list));
+        extras.id = next.id;
+        extras.used = ids.filter((id) => referenced.has(id));
+        extras.unused = ids.filter((id) => !referenced.has(id));
+        return list;
+      }, { movedRef });
+      if (result.status === 'written') landed = result;
+      return result;
+    }, { wait: 'background' });
+    if (landed !== null) return landed;
+    return { ...out, used: [], unused: ids };
+  }
+
+  /**
+   * Counts the promise of a move as `'background'` work and makes `state().inline.moving` true until it settles (v1.2.4: the UI says "Moving
+   * files..." while it runs). Returns the same promise.
+   */
+  function trackInlineMove(promise) {
+    if (promise === null || typeof promise !== 'object' || typeof promise.then !== 'function') throw fail('trackInlineMove', 'promise must be a promise');
+    movingCount++;
+    refreshInline();
+    const done = () => {
+      movingCount--;
+      refreshInline();
+    };
+    promise.then(done, done);
+    return track(promise, 'background');
+  }
+
+  /** The backups in IndexedDB (§4.9; no lock, it only reads): `backups.js`'s `listBackups`, or an incomplete empty listing when there is no file store. */
+  async function listBackupsOp() {
+    if (files === null) return { complete: false, backups: [], unreadable: [] };
+    try {
+      return await listBackups(env());
+    } catch (err) {
+      if (err instanceof ReadOnlyError) throw err;
+      return { complete: false, backups: [], unreadable: [] };
+    }
+  }
+
+  /**
+   * Deletes one backup (§4.9: "Deleting backups stays possible in read-only mode"): in the lock, `backups.js`'s `deleteBackup` (the ids only that
+   * backup held are queued before its record goes, then `mp.protectedFiles` is recomputed). Allowed in every read-only state but
+   * `'schema-newer'` (a build that a newer schema has outrun may not know every holder of the newer one: also a value stored after the load, read
+   * again in the lock); refused `files` when the file store is
+   * not available. It reads no task list, so the foreign-pending state does not stop it.
+   */
+  async function deleteBackupOp(id) {
+    if (typeof id !== 'string' || !id.startsWith('b_')) throw fail('deleteBackup', 'id must be a b_ key');
+    return pipeline('save', { tasksWrite: false, needsFiles: true, backupDelete: true }, async (held) => {
+      if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx: {} };
+      // D31 (§4.5, §4.9): a newer `hw.schema` stored after the load refuses too: read again here, in the lock, in one synchronous step.
+      const schema = schemaNewerNow();
+      if (schema === 'newer') {
+        enterSchemaNewer();
+        return refusedFor('read-only', { why: 'schema-newer' });
+      }
+      if (schema === 'failed') return { status: 'failed', cause: 'unavailable', ctx: {} };
+      let res;
+      try {
+        res = await deleteBackupIn(held, env(), id);
+      } catch (err) {
+        if (err instanceof ReadOnlyError) throw err;
+        return { status: 'failed', cause: causeOf(err), error: err, ctx: {} };
+      }
+      return { ...res, ctx: {} };
+    });
+  }
+
+  /** The `daily` check's failure on the tick (§4.9: a persistent notice, shown once per load): `{ kind: 'prerelease' | 'daily', cause }`. */
+  function noteBackupFailure(failure) {
+    if (!isObj(failure) || !['prerelease', 'daily'].includes(failure.kind)) throw fail('noteBackupFailure', 'kind must be prerelease or daily');
+    if (!['full', 'timeout', 'unavailable'].includes(failure.cause)) throw fail('noteBackupFailure', 'cause must be full, timeout or unavailable');
+    noteFailure(failure.kind, failure.cause);
+  }
+
   // ---------------------------------------------------------------------------------------------------------------------------------
   // Groups (item 15)
   // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1983,6 +2177,11 @@ export function createStore(options) {
       // the hook first; a refusal writes nothing (D3-4).
       const hook = await runBackupsHook(held);
       if (hook.closed) return { status: 'failed', cause: deadCause(), ctx };
+      if (hook.newer) {
+        enterSchemaNewer();
+        return refusedFor('read-only', { why: 'schema-newer' });
+      }
+      if (hook.readFailed) return { status: 'failed', cause: 'unavailable', ctx };
       if (hook.ok !== true) return refusedFor('first-load', hook.notice === undefined ? {} : { notice: hook.notice });
     }
     let raw;
@@ -2113,6 +2312,11 @@ export function createStore(options) {
       if (R0.unreadable) {
         const hook = await runBackupsHook(held);
         if (hook.closed) return { status: 'failed', cause: 'closed', ctx: {} };
+        if (hook.newer) {
+          enterSchemaNewer();
+          return refusedFor('read-only', { why: 'schema-newer' });
+        }
+        if (hook.readFailed) return { status: 'failed', cause: 'unavailable', ctx: {} };
         if (hook.ok !== true) return refusedFor('first-load', hook.notice === undefined ? {} : { notice: hook.notice });
       } else {
         // the list became readable while the run waited: the whole sequence, hooks included
@@ -2137,12 +2341,13 @@ export function createStore(options) {
     if (typeof name !== 'string') throw fail('run', 'name must be a string');
     if (typeof fn !== 'function') throw fail('run', 'fn must be a function');
     checkOptionsObject('run', opts);
-    const { kind = 'save', needsFiles = false, allowUnreadable = false } = opts;
+    const { kind = 'save', needsFiles = false, allowUnreadable = false, wait = 'deadline' } = opts;
     checkKind('run', kind);
+    if (wait !== 'deadline' && wait !== 'background') throw fail('run', "options.wait must be 'deadline' or 'background'");
     if (typeof needsFiles !== 'boolean' || typeof allowUnreadable !== 'boolean') throw fail('run', 'needsFiles and allowUnreadable must be booleans');
     const st = { replaced: false, rest: false };
     try {
-      return await pipeline(kind, { tasksWrite: true, needsFiles, allowUnreadable }, (held) => runInLock(held, fn, allowUnreadable, st));
+      return await pipeline(kind, { tasksWrite: true, needsFiles, allowUnreadable }, (held) => runInLock(held, fn, allowUnreadable, st), { wait });
     } finally {
       if (st.rest) afterSequence();
     }
@@ -2362,6 +2567,11 @@ export function createStore(options) {
     resync,
     maintain,
     reportInlineFailure,
+    moveInlineItem,
+    trackInlineMove,
+    listBackups: listBackupsOp,
+    deleteBackup: deleteBackupOp,
+    noteBackupFailure,
     track,
     pending: pendingCounts,
     idle,

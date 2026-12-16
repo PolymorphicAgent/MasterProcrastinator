@@ -28,10 +28,18 @@
 //             fresh-read guard runs: a `local` inside the callback does not count).
 //   lock gen  (v1.2.3, item 24, item 22a) no file of src/ but adapters.js has a `.set(` or `.remove(` call whose arguments name `LOCK_GEN_KEY`
 //             or `'mp.lockGen'`: the counter is written only by the hold that wrote, last.
+//   first-load (v1.2.4, item 24) no file of src/ but src/core/migrate.js has a `.set(` or `.remove(` call whose arguments name `KEYS.schema`,
+//   keys      `KEYS.lastBackupBuild`, `KEYS.lastBackupVersion`, `KEYS.lastRollOff` or one of their literal key names: v1.2.4's migrate.js is the
+//             writer of `hw.schema` and the build keys (and of the roll-off's record). `local.get(KEYS.schema)` is a read and passes. Accepted
+//             limit: a key held in another name passes; review catches that.
+//   lock callers (v1.2.4, item 24) only adapters.js, refs.js and store.js call `withTasksLock` (the identifier followed by `(` in comment-stripped
+//             text): migrate.js, inline.js and undo.js work inside a hold that the store or refs.js took, and never take one. An import line and a
+//             comment pass.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
-// `local.set(LOCK_GEN_KEY, x)` in store.js (lock gen).
+// `local.set(LOCK_GEN_KEY, x)` in store.js (lock gen). v1.2.4's: a `local.set(KEYS.schema, '2')` in store.js (first-load keys) and a
+// `withTasksLock(` call in inline.js (lock callers).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -49,6 +57,9 @@ const IDS = 'src/core/ids.js';
 const REFS = 'src/core/refs.js';
 const DB = 'src/core/db.js';
 const STORE = 'src/core/store.js';
+const MIGRATE = 'src/core/migrate.js';
+const INLINE = 'src/core/inline.js';
+const UNDO = 'src/core/undo.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -261,12 +272,36 @@ function lockGenWrites(sources) {
   return found;
 }
 
+/** The first-load keys (item 24), as `KEYS.<name>` and as literal strings. */
+const FIRST_LOAD_KEY_NAMES = ['schema', 'lastBackupBuild', 'lastBackupVersion', 'lastRollOff'];
+const FIRST_LOAD_KEY_LITERALS = ['hw.schema', 'mp.lastBackupBuild', 'mp.lastBackupVersion', 'mp.lastRollOff'];
+const FIRST_LOAD_KEY_ARGS = new RegExp(
+  `\\bKEYS\\s*\\.\\s*(?:${FIRST_LOAD_KEY_NAMES.join('|')})\\b|(['"\`])(?:${FIRST_LOAD_KEY_LITERALS.map(escapeRe).join('|')})\\1`,
+);
+
+/** [{ file, text }] for every `.set(` or `.remove(` call outside migrate.js whose arguments name a first-load key. */
+function firstLoadKeyWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === MIGRATE) continue;
+    for (const call of writeCalls(stripComments(text))) if (FIRST_LOAD_KEY_ARGS.test(call.args)) found.push({ file, text: call.text + call.args });
+  }
+  return found;
+}
+
+/** The files that call `withTasksLock(` (the identifier followed by a parenthesis in comment-stripped text), as a sorted list. */
+const LOCK_CALLERS = [ADAPTERS, REFS, STORE];
+function lockCallers(sources) {
+  return Object.entries(sources).filter(([, text]) => /\bwithTasksLock\s*\(/.test(stripComments(text))).map(([file]) => file).sort();
+}
+
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
   test('src/ holds the modules of this version, adapters.js, ids.js and store.js among them', () => {
     const files = Object.keys(sources);
-    const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE, 'src/ui/raster.js'];
+    const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
+      MIGRATE, INLINE, UNDO, 'src/ui/raster.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -550,5 +585,65 @@ describe('lock gen: only adapters.js writes mp.lockGen (item 22a)', () => {
     assert.deepEqual(plant('// local.set(LOCK_GEN_KEY, x)\n/* local.remove("mp.lockGen") */'), []);
     assert.deepEqual(plant('const n = local.get(LOCK_GEN_KEY);'), []);
     assert.deepEqual(plant('local.set(LOCK_GEN_KEY, x);', ADAPTERS), []);
+  });
+});
+
+describe('first-load keys: only migrate.js writes hw.schema, mp.lastBackupBuild, mp.lastBackupVersion and mp.lastRollOff (item 24)', () => {
+  test('no other file of src/ writes or removes one', () => {
+    assert.deepEqual(firstLoadKeyWrites(readSources()), []);
+  });
+
+  test('migrate.js itself writes them (the rule is not vacuous)', () => {
+    const code = stripComments(readSources()[MIGRATE]);
+    for (const name of ['schema', 'lastRollOff']) assert.match(code, new RegExp(`\\.set\\(KEYS\\.${name}\\b`), name);
+    assert.ok(writeCalls(code).some((c) => /\bkey\b/.test(c.args)), 'the build keys are written through a variable key (writeBuildKeys)');
+  });
+
+  test('planted sources: every key as KEYS.<name> and as a literal fails in store.js, backups.js and inline.js', () => {
+    const plant = (text, file) => firstLoadKeyWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant("local.set(KEYS.schema, '2');", STORE), [STORE]);
+    assert.deepEqual(plant("env.local.set('mp.lastRollOff', x);", 'src/core/backups.js'), ['src/core/backups.js']);
+    assert.deepEqual(plant('local.remove(KEYS.lastBackupBuild);', INLINE), [INLINE]);
+    for (const name of FIRST_LOAD_KEY_NAMES) assert.deepEqual(plant(`local.set(KEYS.${name}, x);`, UNDO), [UNDO], name);
+    for (const name of FIRST_LOAD_KEY_NAMES) assert.deepEqual(plant(`local.remove(KEYS . ${name});`, REFS), [REFS], name);
+    for (const literal of FIRST_LOAD_KEY_LITERALS) {
+      assert.deepEqual(plant(`local.set('${literal}', x);`, STORE), [STORE], literal);
+      assert.deepEqual(plant(`local.remove("${literal}");`, STORE), [STORE], literal);
+      assert.deepEqual(plant(`env.local.set(\`${literal}\`, x);`, STORE), [STORE], literal);
+    }
+    assert.deepEqual(plant('local.set(\n  KEYS.lastBackupVersion,\n  app);', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant('local.set(wrap(KEYS.schema), x);', STORE), [STORE]);
+  });
+
+  test('planted sources pass: a comment, a read, other keys, a longer name, and migrate.js itself (not scanned)', () => {
+    const plant = (text, file = STORE) => firstLoadKeyWrites({ [file]: text });
+    assert.deepEqual(plant("// local.set(KEYS.schema, '2')\n/* env.local.remove('mp.lastRollOff') */"), []);
+    assert.deepEqual(plant('const s = local.get(KEYS.schema); const b = local.get(KEYS.lastBackupBuild);'), []);
+    assert.deepEqual(plant('local.set(KEYS.tasks, x); local.set(KEYS.protectedFiles, y);'), []);
+    assert.deepEqual(plant("local.set('hw.schemaOld', x); local.set(KEYS.schemaX, y); local.set('mp.lastRollOffs', z);"), []);
+    assert.deepEqual(plant("local.set(KEYS.schema, '2'); local.set('mp.lastRollOff', x);", MIGRATE), []);
+  });
+});
+
+describe('lock callers: only adapters.js, refs.js and store.js call withTasksLock (item 24)', () => {
+  test('the real tree: exactly those three, so the rule is not vacuous', () => {
+    assert.deepEqual(lockCallers(readSources()), LOCK_CALLERS);
+  });
+
+  test('planted sources: a call in inline.js, undo.js and migrate.js is found; an import line and a comment are not', () => {
+    for (const file of [INLINE, UNDO, MIGRATE]) {
+      assert.deepEqual(lockCallers({ [file]: 'await withTasksLock(fn, { local, mode });' }), [file], file);
+      assert.deepEqual(lockCallers({ [file]: 'await withTasksLock (fn, opts);' }), [file], file);
+    }
+    assert.deepEqual(lockCallers({ [INLINE]: "import { withTasksLock } from './adapters.js';" }), []);
+    assert.deepEqual(lockCallers({ [UNDO]: '// withTasksLock(fn, o)\n/* withTasksLock(fn) */' }), []);
+    assert.deepEqual(lockCallers({ [MIGRATE]: 'const withTasksLockNote = 1; assertHeld(held);' }), []);
+  });
+});
+
+describe('the header comment names v1.2.4\'s writer of the first-load keys', () => {
+  test('this file\'s own header says migrate.js is the writer of hw.schema and the build keys', () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 60).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /migrate\.js is the writer of `hw\.schema` and the build keys/);
   });
 });

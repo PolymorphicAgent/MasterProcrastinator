@@ -90,6 +90,9 @@ export const KEYS = Object.freeze({
   schema: 'hw.schema',
   classic: 'mp.classic',
   sealBrokenHandled: 'mp.sealBrokenHandled',
+  lastBackupBuild: 'mp.lastBackupBuild',
+  lastBackupVersion: 'mp.lastBackupVersion',
+  lastRollOff: 'mp.lastRollOff',
 });
 
 const row = (type, emptyString, onUnreadable) => Object.freeze({ type, emptyString, onUnreadable });
@@ -210,7 +213,7 @@ export const ITEM_FIELDS = Object.freeze({
 });
 
 /** The names `patchItem`'s `remove` may name: the legacy inline keys and the optional fields (own-name lookup, a Set). */
-export const REMOVABLE_FIELDS = Object.freeze([...LEGACY_INLINE, 'kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt']);
+export const REMOVABLE_FIELDS = Object.freeze([...LEGACY_INLINE, 'kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt', 'color']);
 const REMOVABLE = new Set(REMOVABLE_FIELDS);
 
 /**

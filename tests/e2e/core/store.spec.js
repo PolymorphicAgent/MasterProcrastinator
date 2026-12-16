@@ -74,8 +74,10 @@ test('the page loads every module with no console error, and window.__store, raw
     same: true,
     phase: 'new', // make() builds the store and does not load it
     names: [
-      'addItem', 'clearCompleted', 'close', 'deleteItems', 'dismissNotice', 'fileStore', 'group', 'idle', 'load', 'maintain', 'moveItem', 'mutateKey', 'mutateTasks', 'on', 'pending',
-      'rawExport', 'reinsertItems', 'reportInlineFailure', 'resetGroup', 'resolveForeign', 'resync', 'run', 'state', 'tasks', 'track', 'updateItem',
+      // Changes on purpose in v1.2.4: moveInlineItem, trackInlineMove, listBackups, deleteBackup and noteBackupFailure join the store's functions.
+      'addItem', 'clearCompleted', 'close', 'deleteBackup', 'deleteItems', 'dismissNotice', 'fileStore', 'group', 'idle', 'listBackups', 'load', 'maintain', 'moveInlineItem', 'moveItem',
+      'mutateKey', 'mutateTasks', 'noteBackupFailure', 'on', 'pending', 'rawExport', 'reinsertItems', 'reportInlineFailure', 'resetGroup', 'resolveForeign', 'resync', 'run', 'state',
+      'tasks', 'track', 'trackInlineMove', 'updateItem',
     ],
   });
 });

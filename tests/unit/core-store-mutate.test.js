@@ -472,7 +472,8 @@ describe('inline files (item 13, §7 test 9)', () => {
       const a = tabOf(w, 'A');
       await finish(a.store.load(), 6000);
       assert.equal(a.store.state().filesCause, cause);
-      assert.deepEqual({ ...a.store.state().inline, causes: [...a.store.state().inline.causes] }, { count: 2, causes: ['unavailable'] });
+      // Changes on purpose in v1.2.4: the inline state carries `moving` (item 9).
+      assert.deepEqual({ ...a.store.state().inline, causes: [...a.store.state().inline.causes] }, { count: 2, causes: ['unavailable'], moving: false });
       const e = await finish(a.store.updateItem('t_inline001', { title: 'x' }));
       assert.deepEqual([e.status, e.reason, e.ids], ['refused', 'inline', ['t_inline001']]);
       const m = await finish(a.store.moveItem('t_inline002', { before: ['t_inline003'] }));

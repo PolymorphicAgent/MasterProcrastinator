@@ -64,6 +64,7 @@ The owner's answers from the December 2026 kickoff. Agents: read this before pla
 | Q3 (v1.1.3): the question before an import replaces tasks whose files never moved into storage | Kept, 2026-12-08: "Keep it" (roadmap §4.4, D27). |
 | D28 (v1.1.4): the particle count's cap of 1,000,000, a planner's decision the owner was told of | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" (roadmap §9 D28, §4.5, §4.12, §7 v1.1.4). The same answer kept B31 and B32 planned for v1.1.4. |
 | D30 (v1.2.3): v2's "keep", reachable only when a `foreign` backup couldn't be written, writes `hw.tasksSealBroken` before it reseals, as classic's Keep does | Accepted, 2026-12-15: "accept D30" (roadmap §9 D30, §4.4, §4.12, §7 v1.2.3). |
+| D31 (v1.2.4): v2's first-load backups: no `pre2` for a profile with no key a backup would hold, no `daily` beside that day's first-load backup, no backup deletion while a newer `hw.schema` is stored | Accepted, 2026-12-15: "I accept D31 as written" (roadmap §9 D31, §4.9, §4.5, §7 v1.2.4). |
 
 ## UI direction (round 1 → round 2)
 
@@ -170,6 +171,7 @@ Finalize commit or on a `chore/*` or `docs/*` branch (like `docs/progress/state.
 | The e2e worker count | **Answered 2026-12-08:** configurable, sized per machine (`MP_WORKERS`, from v1.1.5; roadmap §6 Load). | Answered | Yes |
 | B30, the Blob check and the dead pill link, found in v1.1.2's Finalize | Planned in v1.1.3 (roadmap §10 and the brief, on v1.1.3's branch until it merges). | n/a | Yes, 2026-12-08 |
 | D30 (v1.2.3's planning): v2's "keep", reachable only when a `foreign` backup couldn't be written, writes `hw.tasksSealBroken` before it reseals, as classic's Keep does (D29) | **Accepted 2026-12-15:** "accept D30". Built as written in v1.2.3 (roadmap §9 D30, §4.4, §4.12). | Answered | Yes, 2026-12-15 |
+| D31 (v1.2.4's planning): v2's first-load backups: no `pre2` for a profile with no key a backup would hold (it gets `hw.schema` `'2'` at once); no `daily` on a day that already has a `pre2`, `prerelease` or `daily`; deleting a backup refused while a newer `hw.schema` is stored | **Accepted 2026-12-15:** "I accept D31 as written". Built as written in v1.2.4 (roadmap §9 D31, §4.9, §4.5). Extended in v1.2.4's fix loop by the parent, told 2026-12-16: an empty profile also takes no `prerelease` and no `daily` (nothing to back up; the build keys are still written). | Answered | Yes, 2026-12-15 and 2026-12-16 |
 | A tracked `.claude/settings.json` (allow and deny rules for subagents) | No file. Only if the owner asks. | Not yet | n/a |
 | v1.1.3's review findings (20, and the queue area's 3) | All in v1.1.3's fix list, fixed in its fix loops (`docs/progress/v1.1.3.findings.md`). | n/a | Yes, 2026-12-09 |
 | B31, B32 and D28 (the particle cap of 1,000,000), from v1.1.4's planning | Not overruled, 2026-12-09: "no vetoes from me. you may continue!" Planned in v1.1.4. | n/a | Yes, 2026-12-09 |

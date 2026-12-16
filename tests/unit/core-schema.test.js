@@ -101,6 +101,8 @@ describe('KEYS and KEY_RULES', () => {
       tasks: 'hw.tasks', seal: 'hw.tasksSeal', sealBroken: 'hw.tasksSealBroken', themes: 'hw.mp_custom_themes_v1',
       activeTheme: 'hw.mp_active_theme_v1', settings: 'mp.settings', tiles: 'mp.tiles', pendingDeletes: 'mp.pendingDeletes',
       protectedFiles: 'mp.protectedFiles', schema: 'hw.schema', classic: 'mp.classic', sealBrokenHandled: 'mp.sealBrokenHandled',
+      // Changes on purpose in v1.2.4: the first-load keys of §4.5 (written whole, in the lock, by migrate.js; none is read-modify-write)
+      lastBackupBuild: 'mp.lastBackupBuild', lastBackupVersion: 'mp.lastBackupVersion', lastRollOff: 'mp.lastRollOff',
     });
     assert.equal(Object.isFrozen(KEYS), true);
     assert.equal(Object.isFrozen(KEY_RULES), true);
@@ -640,14 +642,24 @@ describe('patchItem: restore', () => {
 
 describe('patchItem: remove', () => {
   test('it may name the legacy inline keys and the optional fields', () => {
-    const raw = { id: 'a', kind: 'event', dueTime: '09:00', endTime: '10:00', location: 'L', reminders: [1], importedFrom: 'x', completedAt: 5, iconId: 'f_i', iconDataURL: 'd', iconName: 'n', iconType: 't' };
-    const out = patchItem(raw, {}, { remove: ['kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt', 'iconDataURL', 'iconName', 'iconType'] });
+    // Changes on purpose in v1.2.4: 'color' is removable (the undo of "Set color" on an item that had none)
+    const raw = { id: 'a', kind: 'event', dueTime: '09:00', endTime: '10:00', location: 'L', reminders: [1], importedFrom: 'x', completedAt: 5, color: '#abc', iconId: 'f_i', iconDataURL: 'd', iconName: 'n', iconType: 't' };
+    const out = patchItem(raw, {}, { remove: ['kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'completedAt', 'color', 'iconDataURL', 'iconName', 'iconType'] });
     assert.deepEqual(Object.keys(out), ['id', 'iconId']);
     assert.equal(patchItem({ id: 'a' }, {}, { remove: ['kind'] }).kind, undefined);
   });
 
+  test('remove: ["color"] deletes the field, leaves every other field and key order, and is refused beside a patched color', () => {
+    const raw = { id: 'a', title: 't', color: '#6d28d9', future: 1 };
+    const out = patchItem(raw, {}, { remove: ['color'] });
+    assert.deepEqual(Object.keys(out), ['id', 'title', 'future']);
+    assert.equal(Object.hasOwn(out, 'color'), false);
+    assert.equal(patchItem({ id: 'a' }, {}, { remove: ['color'] }).color, undefined, 'an item with no color: nothing to remove, no error');
+    assert.throws(() => patchItem(raw, { color: '#abc' }, { remove: ['color'] }), /remove\.color/);
+  });
+
   test('id, attachments, completed, title, an unknown field and any other name are refused', () => {
-    for (const name of ['id', 'attachments', 'completed', 'title', 'description', 'color', 'due', 'iconId', 'createdAt', 'updatedAt', 'priority', 'future', '']) {
+    for (const name of ['id', 'attachments', 'completed', 'title', 'description', 'due', 'iconId', 'createdAt', 'updatedAt', 'priority', 'future', '']) {
       assert.throws(() => patchItem({ id: 'a', priority: 1, future: 2 }, {}, { remove: [name] }), { name: 'TypeError', message: /patchItem: remove/ }, name);
     }
     assert.throws(() => patchItem({}, {}, { remove: [5] }), TypeError);
