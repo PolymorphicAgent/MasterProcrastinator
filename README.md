@@ -43,6 +43,8 @@ MP_WORKERS=4 npm test                # unit, server and e2e; PowerShell: $env:MP
 
 `MP_WORKERS` is the number of Playwright workers; never pass `--workers`. `npm run doctor` checks the machine (Node, git, the Playwright browsers, free RAM and the path length) and suggests a worker count. [`docs/agents/new-machine.md`](docs/agents/new-machine.md) is the setup for a fresh clone, step by step, and [`deploy/README.md`](deploy/README.md) is how the production image is built and checked.
 
+Two commands are for Finalize only (the version files of the new app): `npm run stamp -- <X.Y.Z>` writes the version files of the new app (`src/version.js` and `version.json`) when its build changed, and `npm run check:stamp` checks that they match the files. Never run them by hand on a working branch. The dev server also answers `/real.html`: the new app in real mode on the dev origin's storage, for tests (the production server answers 404 there).
+
 ## Project layout
 
 | Path | What it is |
@@ -53,9 +55,13 @@ MP_WORKERS=4 npm test                # unit, server and e2e; PowerShell: $env:MP
 | `vendor/` | The bundled libraries and fonts, with a manifest of their sources and checksums |
 | `version-readmes/` | "What's new" notes shown once after an update |
 | `v1/` | A byte-for-byte copy of the classic app (1.1), served at `/v1/` with its own libraries, images and notes; it stays when the new app replaces the root |
+| `next.html` | The new app (2.0) while it is built, in preview mode: it works on a copy of your data in its own database and never changes your real tasks |
+| `src/` | The new app's modules: `core/` (storage, data, files, backups, import and export), `ui/`, `main.js`, `version.js` |
+| `styles/` | The new app's stylesheets |
+| `version.json` | The new app's version and build, written by `tools/stamp.mjs` |
 | `server/` | `mp-server.mjs`, the dependency-free static server for development and production, and its libraries |
 | `tests/` | Unit, server and Playwright tests, their helpers and fixtures |
-| `tools/` | Dev tools: `doctor`, `check-host`, `check-container` and `look` (the look check of a UI change) |
+| `tools/` | Dev tools: `doctor`, `check-host`, `check-container`, `stamp` (the new app's version files) and `look` (the look check of a UI change) |
 | `deploy/` | The Dockerfile, the compose file and the deploy guide for the production image |
 | `proposals/` | Design mockups for 2.0 (not part of the app) |
 | `docs/` | Planning: decisions, and the roadmap once the UI is approved |
