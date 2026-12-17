@@ -13,6 +13,9 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
+- **The timing pass alone** is `MP_E2E_PASS=timing npx playwright test [<files>] --output=<dir>` (the config makes it one worker; PowerShell:
+  `$env:MP_E2E_PASS='timing'`). `node tests/run-e2e.mjs` (`npm run test:e2e`) ignores that variable, because it sets and clears it itself,
+  and runs both passes, the normal one first; when that fails it does not start the timing pass, so run the timing pass alone as above.
 - **Ports.** The config picks one free port per run (or uses `MP_PORT`) and starts `mp-server --dev` on it. It never
   reuses a running server. Never bind 8080, 8090 or 8191 from a test. Specs use relative URLs (`baseURL` is set), never a
   port.
@@ -795,6 +798,39 @@ promise), never on a delay.
     `window.__fl`; it is not loaded, the spec calls `load({ backups: __fl.backups, migrate: __fl.migrate })`.
   `tests/e2e/core/migrate.spec.js` seeds with `seed` and `sealedLocal`, opens classic beside the page for its fifth test, and
   runs WebKit reduced with an `untestable` annotation (no Blob can be stored there; see CLAUDE.md's projects bullet).
+
+**Added in v1.2.5: import, export, restore and the Undo.** `core-io-export`, `core-io-import`, `core-io-restore` and `core-io-faults`
+use `storeWorld` as above (`core-io-import` seeds `v2-classic-edited.json`'s four records unless a case says "unseeded"); what is new:
+- **Failing every `localStorage` write that grows a key once `hw.tasks` was written** (`core-io-faults`' `armOnTasks`, `core-io-import`'s
+  put-failure case): arm the rule by the `hw.tasks` write itself and compare lengths, so the commit lands and every later group write fails:
+  `let armed = false; w.origin.failWrites(({ key, value, oldValue }) => { if (key === 'hw.tasks') { armed = true; return false; } return armed
+  && value.length > (oldValue ?? '').length; })`. `mp.lockGen`'s same-length write passes, so the lock still releases. `failWrites(null)` clears it.
+- **Holding a put while another tab writes** (the cases "another tab writes during the puts"): a rule can't wait for a signal, so use the
+  `late` fault on the nth `f_` put, `w.fake.onRequest = ({ op, key }) => (op === 'put' && key.startsWith('f_') && ++n === 2 ? { kind: 'late', afterMs: 3000 } : undefined)`
+  (match `value.name` to hold one named file). The test starts the apply, makes its own write (`classicCommit(w, ...)`, or an old tab's
+  unsealed `w.origin.write`) while that put is pending, then advances the mocked clock past `afterMs` with `finish`/`settle`; the apply then
+  decides on the fresh list (Merge keeps the other write, Replace and a restore are refused `'changed'`). A put held this way is also how a
+  test closes the store during a put (`close()` in the middle: a failed `'closed'` commit, nothing written, no record left).
+- **Counting what the module may not do**: `store.pending()` is exact (`{ total: 1, restore: 1 }` during a restore), so a test of
+  `counted: false` reads it at the call's start and inside `fn`.
+- **Each case names what it fails on.** `core-io-format` is the pure part (`recognizeFile`, `prepareImport`, the descriptors and the
+  alignment, `mergeList`, the group outcomes, `exportHold` against classic's `newExportHold` in a vm); the alignment's cases write their lists out
+  as descriptors (`[marker a, marker a, file a]`) and run `sameContent` and `mergeList` over them. `core-themeschema` and `core-storage` are pure
+  (the validators over written-out strings; `createStorageInfo` over fake `navigator.storage` objects under `mock.timers`).
+- **`tests/fixtures/v2-export-v2.json`** is an export v2 file (tasks with a stored icon, inline files, export markers, an SVG and an unknown kind;
+  tiles, defaults, themes with an invalid value, and settings), not seedable: a test imports its text. `core-fixtures` counts its items in
+  the total.
+- **The harness page: `tests/harness/io.html` and `io.js`** (dev-only, as `migrate.html`; it WRITES the page's own `localStorage` and
+  IndexedDB beside classic in the same origin). `window.__io` holds `adapters`, `schema`, `store`, `migrate`, `io` (the module, not an instance),
+  `storage`, `themeschema`, `raw` and `ready: true` (`#status` reads `ready`; a failed import is a console error the guard fails on). `raw`:
+  `reset()` (clears `localStorage` and deletes every database `indexedDB.databases()` lists, one by one, and never opens one: an open would
+  create `masterProcrastinator` without its `files` store, which the adapters never upgrade), `records()` (the sorted keys of the `files` store,
+  `null` when no database is listed), `fileIds()` (its `f_` keys), `recordBytes(id)` (a base64 text of a record's bytes, `null` for none),
+  `canStoreBlob()` (false in Playwright's WebKit), `make({ app, build })` (a real-mode store over the page's own storage, `createFirstLoad` and
+  `createIO` over it, kept as `window.__s`, `window.__fl` and `window.__io2`; not loaded) and `text(blob)`. **A test that makes a second store
+  first awaits `window.__s.close()`**: the first store's debounced shadow (5 s after a load or write) would otherwise write a `b_shadow` record
+  and `mp.protectedFiles` into the next profile. `tests/e2e/core/io.spec.js` seeds classic with `seed`, opens classic beside the page for the
+  restore tests, gates on `canStoreBlob()` and runs WebKit reduced with an `untestable` annotation (see CLAUDE.md's projects bullet).
 
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 

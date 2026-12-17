@@ -1057,10 +1057,20 @@ item's types, v1.2.5). File references follow §4.12.
   - numbers are clamped to their ranges; a particle max above the user's own max is ignored;
   - nothing that turns on a feature that sends data is ever imported.
 - **Merge, by id:**
-  - **Identical content** (every field except `updatedAt` and `importedFrom`; files compared by name, type and SHA-256
-    (an item's files as its export would write them; an export marker equals any file in its place with its name and
-    type, and nothing in its place (it carries no file, and its first import stored none); a stored file whose record is missing equals a marker in its place or nothing, as the export writes it either
-    way; files of one import with the same bytes, type and name are one record)): skipped.
+  - **Identical content** (every field except `updatedAt` and `importedFrom`; files compared by name, type and SHA-256,
+    an item's files as its export would write them; files of one import with the same bytes, type and name are one
+    record): skipped. The attachment lists are compared as an **alignment** (v1.2.5): each imported entry pairs with a
+    local one or stands for nothing, in order, and so does each local one, and the items are the same when every entry
+    does either. An imported file pairs only with a local file equal to it. An export marker carries no file and its
+    first import stored none, so it pairs with a local entry of its name and stored type (equal types, or both naming
+    one stored type under the local record's first 32 bytes: a file classic labels `application/msword` is stored as
+    `application/octet-stream` by v2) and otherwise stands for nothing, whatever its neighbours are; an `iconOmitted`
+    equals any local icon and none. A local entry whose record is missing pairs with a marker of its name and type or
+    stands for nothing (an export with files leaves it out, one without writes it as a marker); a local entry whose
+    bytes can't be read pairs with a marker of its name and type only, and an entry that can't be read at all (an
+    inline file that doesn't decode) makes the items differ. So `[marker a, marker a, file a]` equals `[file a]`, and a
+    marker against a local file of another name differs. A table of the two lists is bounded (1,000,000 cells, and 4,000,000 for all the comparisons of one
+    decision); past a bound the items count as different content, so a conflict copy is made, never a silent merge.
   - **Different content, and the imported `updatedAt` is strictly newer:** the imported item wins.
   - **Different content, and the local `updatedAt` is strictly newer:** the local item is kept, counted as "kept (yours
     is newer)".
@@ -1087,7 +1097,8 @@ item's types, v1.2.5). File references follow §4.12.
     (Replace, with a warning that changes made since the import are discarded), and themes, tiles and settings from the
     `preimport` backup.
 - **Size guard:** nothing is written, and the user is told why, if the new `hw.tasks` would pass about 4.5 MB or the
-  files would pass the storage estimate.
+  files would pass the storage estimate, or if the next value of a theme, tile or settings key would pass 512 KiB
+  (v1.2.5: a file's theme keeps its unknown fields, so without a bound one import could fill the quota).
 
 ## 5. Feature specifications that the mockup doesn't settle
 
@@ -2171,7 +2182,7 @@ chain. Merged after CP-1 sign-off, in order.
       `prerelease` on a later new build) and run the migration once;
     - unknown enum values in `mp.settings` and an unknown `kind` survive a load and an unrelated edit unchanged;
     - undo after an intervening change.
-- [ ] **v1.2.5 — Import, export, restore, storage** ★
+- [x] **v1.2.5 — Import, export, restore, storage** ★
   - `core/io.js`:
     - export v2 and import, exactly as in §4.13: preview, settings rules, Merge with conflict de-duplication, Replace,
       backups, Undo of every group, size guard, type normalization, file-reference rules, refusing other formats;
