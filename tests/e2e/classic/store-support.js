@@ -153,12 +153,12 @@ export const countQuestions = (page) => page.evaluate(() => {
 });
 export const questionsAsked = (page) => page.evaluate(() => window.__questions);
 
-/** Open classic 1.1 in a new page of the context, wait for its load. */
-export async function openClassic(context, { stale = false } = {}) {
+/** Open classic 1.1 in a new page of the context (at `base`: CLASSIC_URL, V1_URL or a characterized test's base), wait for its load. */
+export async function openClassic(context, { stale = false, base = CLASSIC_URL } = {}) {
   const page = await context.newPage();
   await noWebGL(page);
   if (stale) await holdStale(page);
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
   await waitForLoaded(page);
   return page;
 }
@@ -206,10 +206,11 @@ export async function openLive1(context, { spy = false, before = null, boot = tr
 /** A card of classic 1.1 (or 1.0) by its title. */
 export const cardOf = (page, title) => page.locator('.todo-item').filter({ has: page.locator('.title', { hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).first();
 
-/** Seed the sealed list and open tab A (classic 1.1, the page the test came with). */
+/** Seed the sealed list and open tab A (classic 1.1, the page the test came with); `options.base` is the URL (default CLASSIC_URL). */
 export async function bootA(page, list, options) {
-  await seedSealed(page, list, options);
-  await page.goto(CLASSIC_URL);
+  const { base = CLASSIC_URL, ...seedOptions } = options ?? {};
+  await seedSealed(page, list, seedOptions);
+  await page.goto(base);
   await waitForLoaded(page);
   await expect(page.locator('.todo-item')).toHaveCount(list.length);
 }

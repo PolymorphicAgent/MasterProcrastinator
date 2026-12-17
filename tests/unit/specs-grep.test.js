@@ -1,12 +1,18 @@
 // The grep test (roadmap §6). Over every JavaScript file under tests/:
 //   1. every `.goto(` and `window.open(` URL is a urls.js constant (optionally with a query or hash added by a helper),
-//      or starts with /__dev/ or /tests/harness/;
-//   2. no test reads index.html, js/ or css/ from disk except through paths.js (classicPath / CLASSIC_DIR). Caught: a read
+//      or starts with /__dev/ or /tests/harness/. Since v1.3.0 a name bound in the same file also counts as an entry URL
+//      (the scan is per file, not per scope), in one of two forms:
+//        (a) the first parameter of the function passed to `characterize(`: `characterize((base) =>`,
+//            `characterize((base, dir) =>`, `characterize(base =>`, `characterize(function (base`, each also `async`;
+//        (b) a parameter default or a `const`/`let`/`var` initializer that is exactly a URL string constant, optionally
+//            namespaced and not called or extended: `base = CLASSIC_URL`, `{ base = urls.V1_URL }`, `const entry = V1_URL;`;
+//   2. no test reads index.html, js/ or css/ from disk except through paths.js (classicPath / classicPathIn / CLASSIC_DIR).
+//      Caught: a read
 //      function called with such a literal (also under an alias: `import { readFileSync as rd }`, `const rd =
 //      fs.readFileSync`), a path built with path.join / path.resolve from a root constant and such literals (even when
 //      the read is on a later line), a shell read (`execSync('type index.html')`);
 //   3. the URL of `.request.get(...)` (and post, put, ...), `location = ...`, `location.href = ...` and
-//      `location.assign/replace(...)` follows rule 1, like .goto( does.
+//      `location.assign/replace(...)` follows rule 1 (bound names included), like .goto( does.
 // A deliberate exception carries a line comment `// paths-ok: <reason>` on its line or the line before.
 // Server tests that request URLs over HTTP are out of scope (they follow urls.js / paths.js by their own rule, R14).
 // The scanner is checked on in-memory sources (a planted page.goto('/'), a planted readFileSync('index.html')), so it
@@ -72,11 +78,34 @@ function callArguments(src, open) {
   return { args: src.slice(open + 1), first: src.slice(open + 1) };
 }
 
-const NAME = `(?:${URL_CONSTANTS.join('|')})`;
-const OK_EXPRESSION = new RegExp(`^(?:[A-Za-z_$][\\w$.]*\\s*\\(\\s*)?(?:[\\w$]+\\.)?${NAME}\\b`);
-const OK_TEMPLATE_START = new RegExp(`^\`(?:\\/__dev\\/|\\/tests\\/harness\\/|\\$\\{\\s*(?:[A-Za-z_$][\\w$.]*\\s*\\(\\s*)?(?:[\\w$]+\\.)?${NAME}\\b)`);
+const escapeRe = (name) => name.replaceAll('$', '\\$');
+const NAME_PATTERN = (names) => `(?:${names.map(escapeRe).join('|')})`;
+const IDENT = '[A-Za-z_$][\\w$]*';
+// What may follow a bound constant: it is the whole value (not called, extended, indexed or a member).
+const WHOLE_VALUE = '(?=[ \\t]*(?:[,)}\\];\\n]|$))';
 
-function urlProblem(first) {
+/**
+ * The names this file binds to an entry URL (v1.3.0): form (a), the first parameter of the function passed to `characterize(`,
+ * and form (b), a parameter default or a const/let/var initializer that is exactly a urls.js string constant.
+ */
+function boundNames(clean) {
+  const found = new Set();
+  const first = new RegExp(`(?<![\\w$.])characterize\\s*\\(\\s*(?:async\\s+)?(?:function\\s*(?:${IDENT})?\\s*\\(\\s*(${IDENT})|\\(\\s*(${IDENT})|(${IDENT})\\s*=>)`, 'g');
+  for (const m of clean.matchAll(first)) found.add(m[1] ?? m[2] ?? m[3]);
+  const constant = `(?:[\\w$]+\\.)?(?:${URL_CONSTANTS.map(escapeRe).join('|')})\\b${WHOLE_VALUE}`;
+  for (const m of clean.matchAll(new RegExp(`(?:[({,]\\s*|\\b(?:const|let|var)\\s+)(${IDENT})\\s*=(?![=>])\\s*${constant}`, 'g'))) found.add(m[1]);
+  return [...found];
+}
+
+function urlMatchers(extra) {
+  const NAME = NAME_PATTERN([...URL_CONSTANTS, ...extra]);
+  return {
+    expression: new RegExp(`^(?:[A-Za-z_$][\\w$.]*\\s*\\(\\s*)?(?:[\\w$]+\\.)?${NAME}\\b`),
+    template: new RegExp(`^\`(?:\\/__dev\\/|\\/tests\\/harness\\/|\\$\\{\\s*(?:[A-Za-z_$][\\w$.]*\\s*\\(\\s*)?(?:[\\w$]+\\.)?${NAME}\\b)`),
+  };
+}
+
+function urlProblem(first, matchers) {
   const a = first.trim().replace(/^await\s+/, '');
   if (a === '') return null; // .goto() of something empty is not an entry URL
   const q = a[0];
@@ -85,8 +114,8 @@ function urlProblem(first) {
     if (m && (m[1].startsWith('/__dev/') || m[1].startsWith('/tests/harness/'))) return null;
     return `a literal URL (${a}); use a urls.js constant`;
   }
-  if (q === '`') return OK_TEMPLATE_START.test(a) ? null : `a template URL (${a}) that doesn't start with a urls.js constant`;
-  return OK_EXPRESSION.test(a) ? null : `an expression (${a}) that doesn't start with a urls.js constant`;
+  if (q === '`') return matchers.template.test(a) ? null : `a template URL (${a}) that doesn't start with a urls.js constant`;
+  return matchers.expression.test(a) ? null : `an expression (${a}) that doesn't start with a urls.js constant`;
 }
 
 const SHELL_FUNCTIONS = ['execSync', 'exec', 'execFileSync', 'execFile', 'spawnSync', 'spawn'];
@@ -118,7 +147,7 @@ function readAliases(clean) {
 // A root constant in a path.join / path.resolve: the repository, not a throwaway folder (static.test.js builds its own site).
 const ROOT_IDENTIFIER = /(?<![\w$])(?:REPO_ROOT|ROOT|REPO|__dirname|__filename)\b|process\.cwd\s*\(|import\.meta/;
 const PATHS_OK = /\/\/\s*paths-ok:\s*\S/;
-const BUILT_BY_PATHS = /\bclassicPath\s*\(|\bCLASSIC_DIRS?\b/;
+const BUILT_BY_PATHS = /\bclassicPath(?:In)?\s*\(|\bCLASSIC_DIRS?\b/;
 const WINDOW_LIKE = '(?:(?:window|document|globalThis|self|top|parent)\\.)?';
 
 /** Problems in one source file: [{ line, message }]. */
@@ -126,6 +155,7 @@ export function scanSource(src) {
   const clean = stripCommentLines(src);
   const original = src.split(/\r?\n/);
   const problems = [];
+  const matchers = urlMatchers(boundNames(clean));
   const lineOf = (index) => clean.slice(0, index).split('\n').length;
   const add = (index, message) => {
     const line = lineOf(index);
@@ -135,7 +165,7 @@ export function scanSource(src) {
   const urlCall = (re) => {
     for (const m of clean.matchAll(re)) {
       const { first } = callArguments(clean, m.index + m[0].length - 1);
-      const p = urlProblem(first);
+      const p = urlProblem(first, matchers);
       if (p) add(m.index, `${m[0].trim()} with ${p}`);
     }
   };
@@ -147,7 +177,7 @@ export function scanSource(src) {
   for (const m of clean.matchAll(new RegExp(`(?<![\\w$.])${WINDOW_LIKE}location(?:\\.href)?\\s*=(?![=>])\\s*`, 'g'))) {
     if (/(?:const|let|var)\s+$/.test(clean.slice(0, m.index))) continue; // a variable that happens to be named location
     const rest = clean.slice(m.index + m[0].length);
-    const p = urlProblem(rest.slice(0, rest.search(/;|\n|$/)));
+    const p = urlProblem(rest.slice(0, rest.search(/;|\n|$/)), matchers);
     if (p) add(m.index, `a location assignment with ${p}`);
   }
 
@@ -263,6 +293,17 @@ describe('the scanner itself (planted sources)', () => {
     ['await page.evaluate(() => (location.href = `/${x}`));', /location assignment with a template URL/],
     ["await page.evaluate(() => location.assign('/'));", /location\.assign\( with a literal URL/],
     ["await page.evaluate(() => { window.location.replace('/'); });", /location\.replace\( with a literal URL/],
+    // v1.3.0: a name is an entry URL only where the file binds it (characterize's first parameter, a constant default)
+    ['await page.goto(base);', /expression/],
+    ["async function f(page, base = '/x') { await page.goto(base); }", /expression/],
+    ['const b = CHARACTERIZATION_URLS;\nawait page.goto(b);', /expression/],
+    ["for (const b of ['/v1/']) await page.goto(b);", /expression/],
+    ['characterize(() => page.goto(base));', /expression/],
+    ['characterize((base) => {});\nawait page.goto(entry);', /expression/], // another name than the bound one
+    ['const entry = withQuery(CLASSIC_URL, "a=1");\nawait page.goto(entry);', /expression/], // a call, not the constant itself
+    ['const entry = CLASSIC_URL + "x";\nawait page.goto(entry);', /expression/],
+    ['const entry = CLASSIC_URL.length;\nawait page.goto(entry);', /expression/],
+    ["fs.readFileSync(path.join(REPO_ROOT, 'v1', 'js', 'app.js'))", /reads "js"/],
   ];
   for (const [src, expected] of bad) {
     test(`flags: ${src}`, () => {
@@ -281,7 +322,26 @@ describe('the scanner itself (planted sources)', () => {
     'await page.goto(urls.CLASSIC_URL);',
     'await page.goto(SEED_URL);',
     "await page.goto('/__dev/ref/live1.0/');",
+    'await page.goto(V1_URL);',
+    'await page.goto(`${V1_URL}index.html`);',
     'await page.goto(`/__dev/ref/${name}/`);',
+    // v1.3.0: names bound by characterize() or by a constant default
+    'characterize((base) => { page.goto(base); });',
+    'characterize((base, dir) => { page.goto(base); });',
+    'characterize(base => page.goto(base));',
+    'characterize(async (base) => { await page.goto(withHash(base, "x")); });',
+    'characterize(function (base) { page.goto(base); });',
+    'characterize((b) => page.goto(withQuery(b, "a=1")));',
+    'characterize((b) => page.goto(`${b}index.html`));',
+    'characterize((b) => page.goto(`${withQuery(b, "a=1")}#x`));',
+    'async function f(page, base = CLASSIC_URL) { await page.goto(base); }',
+    'async function f(page, { base = urls.V1_URL } = {}) { await page.goto(base); }',
+    'const entry = V1_URL;\nawait page.goto(entry);',
+    'let entry = urls.CLASSIC_URL;\nawait page.goto(entry);',
+    'characterize((base) => { page.request.get(base); });',
+    'characterize((base) => page.evaluate(() => { location.href = base; }));',
+    "fs.readFileSync(classicPathIn('v1', 'js', 'app.js'))",
+    "readdirSync(classicPathIn(dir, 'css'))",
     "await page.goto('/tests/harness/core.html');",
     "await page.goto('/tests/harness/core.html?x=1');",
     "readFileSync(classicPath('index.html'), 'utf8')",
@@ -331,6 +391,20 @@ describe('the scanner itself (planted sources)', () => {
     assert.equal(scanSource("await page.goto('/'); // paths-ok:   ").length, 1);
     assert.equal(scanSource("// paths-ok: reason\n\nawait page.goto('/');").length, 1);
     assert.equal(scanSource("await page.goto('/'); // paths-ok: reason\n\nawait page.goto('/');").length, 1);
+  });
+
+  test('a bound name counts only in the file that binds it (each scan is per file)', () => {
+    assert.deepEqual(scanSource('characterize((base) => { page.goto(base); });'), []);
+    assert.equal(scanSource('await page.goto(base);').length, 1); // the next file, which binds nothing
+    assert.equal(scanSource('const entry = V1_URL;').length, 0);
+    assert.equal(scanSource('await page.goto(entry);').length, 1);
+  });
+
+  test('a bound name does not make a literal or another name an entry URL', () => {
+    const bound = 'characterize((base) => {\n';
+    assert.equal(scanSource(`${bound}  page.goto('/');\n});`).length, 1);
+    assert.equal(scanSource(`${bound}  page.goto(other);\n});`).length, 1);
+    assert.equal(scanSource(`${bound}  page.goto(\`/\${base}\`);\n});`).length, 1);
   });
 
   test('reports the line of the problem', () => {

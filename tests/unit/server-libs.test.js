@@ -11,8 +11,8 @@ import { mimeFor } from '../../server/lib/mime.mjs';
 import {
   NOT_FOUND_CODES, checkSegment, isInside, isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments, withFsRetry,
 } from '../../server/lib/paths.mjs';
-import { CLASSIC_URL, SEED_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
-import { CLASSIC_DIR, REPO_ROOT, classicPath } from '../helpers/paths.js';
+import { CHARACTERIZATION_URLS, CLASSIC_URL, SEED_URL, V1_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
+import { CLASSIC_DIR, CLASSIC_DIRS, REPO_ROOT, V1_DIR, classicPath, classicPathIn } from '../helpers/paths.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -507,12 +507,41 @@ describe('urls.js and paths.js', () => {
     assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'index.html'));
     assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'js', 'app.js'));
   });
+  // Changes on purpose at the switch-over: CLASSIC_URL becomes '/v1/', CHARACTERIZATION_URLS ['/v1/'], CLASSIC_DIR 'v1' and
+  // CLASSIC_DIRS ['v1'] (docs/progress/v1.3.0.md, "Pins that later versions change on purpose").
+  test('the snapshot constants (v1.3.0)', () => {
+    assert.equal(V1_URL, '/v1/');
+    assert.deepEqual(CHARACTERIZATION_URLS, ['/', '/v1/']);
+    assert.ok(Object.isFrozen(CHARACTERIZATION_URLS));
+    assert.equal(V1_DIR, 'v1');
+    assert.deepEqual(CLASSIC_DIRS, ['.', 'v1']);
+    assert.ok(Object.isFrozen(CLASSIC_DIRS));
+  });
+  test('classicPathIn reads only the folders of CLASSIC_DIRS, and classicPath is its CLASSIC_DIR form', () => {
+    assert.equal(classicPathIn('v1', 'js', 'app.js'), path.join(REPO_ROOT, 'v1', 'js', 'app.js'));
+    assert.equal(classicPathIn('.', 'index.html'), path.join(REPO_ROOT, 'index.html'));
+    assert.equal(classicPathIn('v1'), path.join(REPO_ROOT, 'v1'));
+    for (const dir of ['docs', '..', 'v10', 'v1/js', '', 'constructor', undefined, null, 1]) {
+      assert.throws(() => classicPathIn(dir, 'x'), TypeError, String(dir));
+    }
+    assert.throws(() => classicPathIn('docs'), /dir must be one of CLASSIC_DIRS/);
+    assert.equal(classicPath('css', 'styles.css'), classicPathIn(CLASSIC_DIR, 'css', 'styles.css'));
+  });
   test('classicUrl builds a URL inside the classic folder from CLASSIC_URL', () => {
     assert.equal(classicUrl(), CLASSIC_URL);
     assert.equal(classicUrl('index.html'), `${CLASSIC_URL}index.html`);
     assert.equal(classicUrl('/js/app.js?v=1'), `${CLASSIC_URL}js/app.js?v=1`);
     assert.equal(classicUrl('css/'), `${CLASSIC_URL}css/`);
     assert.equal(classicUrl('css'), `${CLASSIC_URL}css`);
+  });
+  test('classicUrl takes a base: CLASSIC_URL or V1_URL, nothing else (v1.3.0)', () => {
+    assert.equal(classicUrl('js/app.js', V1_URL), '/v1/js/app.js');
+    assert.equal(classicUrl('', V1_URL), '/v1/');
+    assert.equal(classicUrl('/css/', V1_URL), '/v1/css/');
+    assert.equal(classicUrl('js/app.js', CLASSIC_URL), classicUrl('js/app.js'));
+    for (const base of ['/v2/', '/v1', '', false, null, 'v1/']) {
+      assert.throws(() => classicUrl('x', base), { name: 'TypeError', message: 'classicUrl: base must be CLASSIC_URL or V1_URL' }, String(base));
+    }
   });
   test('withQuery and withHash', () => {
     assert.equal(withQuery(CLASSIC_URL, { a: 1, b: 'x y' }), '/?a=1&b=x+y');

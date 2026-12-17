@@ -1,16 +1,25 @@
 // Entry URLs. Every `page.goto` in a spec takes its URL from here (a unit test greps for violations), so that the
-// switch-over to the new app only edits this file (roadmap §6). Later versions add V1_URL, CHARACTERIZATION_URLS,
-// PREVIEW_URL and REAL_URL.
+// switch-over to the new app only edits this file (roadmap §6). v1.3.0 added V1_URL and CHARACTERIZATION_URLS; v1.3.1 adds
+// PREVIEW_URL and REAL_URL. A characterized spec gets its base (an entry of CHARACTERIZATION_URLS) from `characterize()`
+// (characterize.js), not from this file.
 
 /** Classic: the root until the switch-over. */
 export const CLASSIC_URL = '/';
 
+/** Classic's snapshot, from v1.3.0; the switch-over makes `CLASSIC_URL` equal to it. */
+export const V1_URL = '/v1/';
+
+/** The URLs the characterization run covers, one run each; the switch-over makes it `[V1_URL]`. */
+export const CHARACTERIZATION_URLS = Object.freeze([CLASSIC_URL, V1_URL]);
+
 /**
  * A URL inside classic's folder, for a test that requests classic's files over HTTP: classicUrl('js/app.js'), classicUrl('css/').
- * It follows CLASSIC_URL, so it moves to /v1/ at the switch-over together with it.
+ * `base` is CLASSIC_URL (the default, so it moves to /v1/ at the switch-over together with it) or V1_URL:
+ * classicUrl('js/app.js', V1_URL) is '/v1/js/app.js'. Any other base is a TypeError.
  */
-export function classicUrl(rel = '') {
-  return `${CLASSIC_URL.replace(/\/?$/, '/')}${String(rel).replace(/^\//, '')}`;
+export function classicUrl(rel = '', base = CLASSIC_URL) {
+  if (base !== CLASSIC_URL && base !== V1_URL) throw new TypeError('classicUrl: base must be CLASSIC_URL or V1_URL');
+  return `${base.replace(/\/?$/, '/')}${String(rel).replace(/^\//, '')}`;
 }
 
 /** A blank same-origin page that `seed()` (seed.js) serves through page.route, so storage can be seeded before the app boots. */

@@ -36,17 +36,17 @@ export async function waitForApp(page) {
   await waitForLoaded(page); // the first render and state.loaded (v1.1.2, ready.js)
 }
 
-/** Seed storage (known user by default), open classic, wait for its first render. */
-export async function boot(page, { tasks, local = {}, files = [], known = true } = {}) {
+/** Seed storage (known user by default), open classic at `base` (CLASSIC_URL, or a characterized test's base), wait for its first render. */
+export async function boot(page, { tasks, local = {}, files = [], known = true, base = CLASSIC_URL } = {}) {
   await seed(page, { local: { ...(known ? KNOWN : {}), ...(tasks ? { 'hw.tasks': tasks } : {}), ...local }, files });
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
   await waitForApp(page);
 }
 
 /** Boot on a { local, files } fixture such as v1-inline-legacy.json. */
-export async function bootInline(page, name) {
+export async function bootInline(page, name, base = CLASSIC_URL) {
   const fx = fixture(name);
-  await boot(page, { local: fx.local, files: fx.files ?? [] });
+  await boot(page, { local: fx.local, files: fx.files ?? [], base });
   return fx;
 }
 
