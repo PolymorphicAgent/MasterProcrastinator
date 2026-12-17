@@ -29,10 +29,11 @@ describe('the repository stores LF', () => {
     assert.deepEqual(eolViolations(entries), []);
   });
 
-  test('.gitattributes keeps `* text=auto eol=lf` and `vendor/** -text`', () => {
+  test('.gitattributes keeps `* text=auto eol=lf`, `vendor/** -text` and `v1/vendor/** -text`', () => {
     const lines = fs.readFileSync(path.join(REPO_ROOT, '.gitattributes'), 'utf8').split(/\r?\n/).map((l) => l.trim());
     assert.ok(lines.includes('* text=auto eol=lf'), 'the LF rule is gone');
     assert.ok(lines.includes('vendor/** -text'), 'vendor/ must stay as packed');
+    assert.ok(lines.includes('v1/vendor/** -text'), 'v1/vendor/ must stay as packed (a pattern with a slash is anchored at the root)');
   });
 });
 

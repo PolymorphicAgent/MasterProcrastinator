@@ -28,7 +28,7 @@ const ALLOWED = [
   { file: 'proposals/ui-proposals-r2.html', text: SCHOOL_ADDRESS, reason: 'a form placeholder in a design mockup' },
 ];
 
-const SKIPPED = (file) => file.startsWith('vendor/') || file.startsWith('tests/fixtures/');
+const SKIPPED = (file) => file.startsWith('vendor/') || file.startsWith('v1/vendor/') || file.startsWith('tests/fixtures/');
 
 describe('the tracked files hold no machine path and no e-mail address', () => {
   let scanned = 0;

@@ -1,5 +1,6 @@
 * text=auto eol=lf
 vendor/** -text
+v1/vendor/** -text
 *.png binary
 *.jpg binary
 *.jpeg binary

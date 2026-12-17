@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Master Procrastinator</title>
+  <script src="vendor/three/0.149.0/build/three.min.js?v=1.1"></script>
+  <script src="vendor/marked/15.0.12/marked.min.js?v=1.1"></script>
+  <link rel="stylesheet" href="css/todo.css?v=1.1"/>
+  <link rel="stylesheet" href="css/dialog.css?v=1.1"/>
+  <link rel="stylesheet" href="css/styles.css?v=1.1"/>
+  <link rel="stylesheet" href="css/buttons.css?v=1.1"/>
+  <link rel="stylesheet" href="css/checkBox.css?v=1.1"/>
+  <link rel="stylesheet" href="css/form-grid.css?v=1.1"/>
+  <link rel="stylesheet" href="css/readmeModal.css?v=1.1"/>
+  <link rel="stylesheet" href="css/themeSystem.css?v=1.1" />
+  <link rel="stylesheet" href="css/progress-bar.css?v=1.1"/>
+  <link rel="stylesheet" href="css/styledSlider.css?v=1.1"/>
+  <link rel="stylesheet" href="css/shadowPicker.css?v=1.1" />
+  <link rel="stylesheet" href="css/animatedTitle.css?v=1.1"/>
+  <link rel="stylesheet" href="css/backgroundCanvas.css?v=1.1"/>
+  <link rel="icon" href="img/favicon.ico" />
+  <link rel="stylesheet" href="vendor/fonts/2026-12-05/fonts.css?v=1.1"/>
+</head>
+<body>
+  <canvas id="three-canvas"></canvas>
+  <header class="app-header">
+    <div class="brand center-screen">
+      <img src="img/1920.png" alt="" class="logo" />
+      <div class="typing-title glitch" data-text="Master Procrastinator">Master Procrastinator</div>
+    </div>
+    <div class="header-actions">
+        <button id="newItemBtn" class="primary-btn">New Task</button>
+        <button id="themeToggle" class="ghost-btn" style="padding: 5px 5px;" title="Toggle light/dark">🌗</button>
+        <button id="settingsBtn" class="ghost-btn" style="padding: 5px 5px;" title="Open Settings">⚙️</button>
+      <div class="file-actions">
+        <button id="exportBtn" class="secondary-btn">⭳ Export</button>
+        <label class="file-label">
+          <input type="file" id="importFile" accept=".json" />
+          <button id="importBtn" class="secondary-btn">⭡ Import</button>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Progress UI -->
+  <div id="progressBarContainer" class="progress-bar-container" title="Progress">
+    <div id="progressBar" class="progress-bar"></div>
+  </div>
+
+  <main class="container">
+    <!-- The notice (v1.1.2): unreadable data, file storage unavailable, a broken seal on load. Filled and shown by js/utils.js. -->
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section class="list-panel">
+      <div class="panel-header">
+        <h2>Active Tasks</h2>
+        <div class="panel-tools">
+          <input id="searchInput" type="search" placeholder="Filter by title…" />
+          <select id="sortSelect" title="Sort">
+            <option value="manual">Manual</option>
+            <option value="dueAsc">Due date ↑</option>
+            <option value="dueDesc">Due date ↓</option>
+            <option value="title">Title A-Z</option>
+          </select>
+        </div>
+      </div>
+      <ul id="todoList" class="todo-list" aria-live="polite"></ul>
+    </section>
+
+    <section class="list-panel">
+      <div class="panel-header">
+        <h2>Completed</h2>
+        <button id="clearCompletedBtn" class="ghost-btn">Clear</button>
+      </div>
+      <ul id="completedList" class="todo-list completed"></ul>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <dialog id="settingsModal">
+    <form method="dialog" id="settingsItemForm">
+      <header class="dialog-header">
+        <h3>Settings</h3>
+        <button type="button" class="ghost-btn close-btn" id="closeSettingsBtn" aria-label="Close">✕</button>
+      </header>
+
+      <div class="form-grid">
+        <div class="span-2 section-header">
+            <h5>Functional</h5>
+        </div>
+        <fieldset class="span-2 field choice-field">
+          <legend>When the new version replaces this one:</legend>
+          <label><input type="radio" name="classicChoice" id="classicMove" checked> <span>Move me to the new version</span></label>
+          <label><input type="radio" name="classicChoice" id="classicStay"> <span>Stay on 1.1</span></label>
+          <p class="hint">The new version isn't out yet. This choice applies to this browser only, and you can change it at any time.</p>
+        </fieldset>
+        <div class="span-2 section-header">
+            <p></p>
+            <h5>Cosmetic</h5>
+        </div>
+        <section class="span-2 section">
+          <div class="section-header">
+            <h3>Particle Settings</h3>
+          </div>
+          <section class="particle-grid">
+            <div class="field" style="display: flex;flex-direction: column;align-items: center;" id="particleToggleField">
+              <span class="label-text">Background Particles</span>
+              <p id="particleSpacer" style="height: 0px; margin-top: 0;margin-bottom: 0.6rem;padding: 0px 0px;"></p>
+              <label class="styled-checkbox">
+                <input id="particlesToggle" type="checkbox">
+                <span class="box" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="field" id="particleOpts">
+              <span class="label-text">Particle Amount</span>
+              <input type="number" id="particleCount" min="0" step="1" max="10000" value="5000">
+              <span class="label-text">Max</span>
+              <input type="number" id="particleMax" min="0" step="1" max="1000000" value="10000">
+              <button type="button" id="particle-reset">reset</button>
+            </div>
+          </section>
+        </section>
+        <!-- <p style="height: 0px; margin-top: 0;margin-bottom: 0;padding: 0px 0px;"></p> -->
+
+        <!-- Preset themes section -->
+        <p class="span-2 hint fira-code" style="text-align: center;">EXPERIMENTAL THEME SYSTEM IS UNDER CONSTRUCTION!</p>
+        <div class="span-2 section">
+          <div class="section-header">
+            <h3>Preset themes</h3>
+            <small class="hint">Click a tile to apply a theme instantly!</small>
+          </div>
+          <div id="theme-presets" class="presets-grid" aria-label="Theme presets">
+            <!-- Preset theme tiles rendered by themeSystem.js -->
+          </div>
+        </div>
+        <!-- Theme editor (create / edit custom themes) -->
+        <section class="span-2 section">
+          <div class="section-header">
+            <h3>Theme editor</h3>
+            <small class="hint">Customize colors and save as a new theme. Changes preview live!</small>
+          </div>
+    
+          <div id="theme-editor">
+            <div class="editor-grid">
+              <!-- CSS variables we allow the user to edit -->
+              <label class="field" title="Background color of the entire app">
+                <span class="label-text">Background</span>
+                <input type="color" data-var="--bg" value="#0b1220">
+              </label>
+    
+              <label class="field" title="Main text color">
+                <span class="label-text">Text</span>
+                <input type="color" data-var="--text" value="#e6eef8">
+              </label>
+
+              <label class="field" title="Card and panel backgrounds">
+                <span class="label-text">Surface</span>
+                <input type="color" data-var="--surface" value="#151f32">
+              </label>
+
+              <label class="field" title="Secondary surface color">
+                <span class="label-text">Surface 2</span>
+                <input type="color" data-var="--surface-2" value="#1c2a42">
+              </label>
+              
+              <label class="field" title="Hyperlink color">
+                <span class="label-text">Links</span>
+                <input type="color" data-var="--link" value="#60a5fa">
+              </label>
+
+              <label class="field" title="Muted text and secondary elements">
+                <span class="label-text">Muted</span>
+                <input type="color" data-var="--muted" value="#8892a6">
+              </label>
+
+              <label class="field" title="Primary accent color (buttons, highlights)">
+                <span class="label-text">Primary</span>
+                <input type="color" data-var="--primary" value="#6d28d9">
+              </label>
+
+              <label class="field" title="Primary color hover state">
+                <span class="label-text">Primary 500</span>
+                <input type="color" data-var="--primary-500" value="#7c3aed">
+              </label>
+
+              <label class="field" title="Accent color for highlights and badges">
+                <span class="label-text">Accent</span>
+                <input type="color" data-var="--accent" value="#6ee7b7">
+              </label>
+
+              <label class="field" title="Focus ring color">
+                <span class="label-text">Ring</span>
+                <input type="color" data-var="--ring" value="#6d28d9">
+              </label>
+
+              <label class="field" title="Border color for cards and inputs">
+                <span class="label-text">Border</span>
+                <input type="color" data-var="--border" value="#2e3a50">
+              </label>
+    
+              <label class="field" title="Base color for background particles">
+                <span class="label-text">Particle Color</span>
+                <input type="color" data-var="PARTICLES" value="#1a365d">
+              </label>
+
+              <label class="field" title="Opacity of background particles">
+                <span class="label-text">Particle Opacity</span>
+                <div class="slider-wrapper">
+                    <div style="position: relative;">
+                        <input type="range" id="particleOpacitySlider" class="custom-slider" min="0" max="100" value="22">
+                        <div class="slider-value" id="particleOpacitySliderValue">22%</div>
+                    </div>
+                    <div class="slider-info">
+                        <span>0%</span>
+                        <span>100%</span>
+                    </div>
+                </div>
+              </label>
+
+              <label class="field" title="Shadow direction and distance">
+                <span class="label-text">Shadow Direction</span>
+                <div>
+                    <!-- SVG picker -->
+                    <div class="picker">
+                        <svg id="svg" viewBox="0 0 200 200" aria-label="Shadow direction picker">
+                            <defs>
+                            <!-- arrowhead marker (orient="auto" so it rotates with the line) -->
+                            <marker id="arrowMarker" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto">
+                                <path id="markerPath" d="M0,0 L10,5 L0,10 z" fill="var(--primary)"></path>
+                            </marker>
+                            </defs>
+
+                            <!-- circular boundary -->
+                            <circle cx="100" cy="100" r="96" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+
+                            <!-- center dot -->
+                            <circle id="centerDot" cx="100" cy="100" r="3" fill="var(--primary)" />
+
+                            <!-- shaft line center -> edge with arrowhead marker -->
+                            <line id="shaft" x1="100" y1="100" x2="190" y2="100" stroke="var(--primary)" stroke-width="2" marker-end="url(#arrowMarker)" stroke-linecap="round" />
+
+                            <!-- draggable dot (smaller) -->
+                            <circle id="dragDot" cx="100" cy="120" r="10" fill="var(--accent)" cursor="grab" />
+                        </svg>
+                    </div>
+                </div>
+              </label>
+
+              <label class="field" title="Color of card shadows">
+                <span class="label-text">Shadow Color</span>
+                <input id="shadowPicker" type="color" value="#000000">
+              </label>
+
+            </div>
+            <div class="editor-controls">
+            <input id="theme-name" type="text" autocomplete="off" placeholder="Enter a name for your custom theme..."/>
+            <div class="button-row">
+                <button id="save-theme" type="button" class="btn">Save as Custom Theme</button>
+                <button id="delete-theme" type="button" class="btn ghost">Reset to Current</button>
+            </div>
+
+            <div class="import-export">
+                <label class="file-label">
+                <input type="file" id="import-theme" accept=".json" />
+                <button id="import-theme-btn" type="button" class="primary-btn">Import Theme</button>
+                </label>
+                <button id="export-theme" type="button" class="primary-btn">Export Theme</button>
+                
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <p style="height: 0px; margin-top: 0;"></p>
+        <div class="span-2 settings-item" style="display: flex; align-items: center; flex-direction: column;">
+          <button type="button" id="settingsInfo">ℹ️ About&nbsp;</button>
+        </div>
+      </div>
+      <menu class="dialog-actions">
+        <button type="button" class="primary-btn" id="closeSettingsBottomBtn">Close</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- New/Edit Item Dialog -->
+  <dialog id="itemDialog">
+    <form method="dialog" id="itemForm">
+      <header class="dialog-header">
+        <h3 id="dialogTitle">New Task</h3>
+        <button type="button" class="ghost-btn close-btn" id="closeDialogBtn" aria-label="Close">✕</button>
+      </header>
+
+      <div class="form-grid">
+        <label>
+          <span>Title</span>
+          <input type="text" id="titleInput" required placeholder="eg. Calc homework 1" />
+        </label>
+
+        <label>
+          <span>Due date</span>
+          <input type="date" id="dueInput" />
+        </label>
+
+        <label class="span-2">
+          <span>Description</span>
+          <textarea id="descInput" rows="4" placeholder="What needs to be done?"></textarea>
+        </label>
+
+        <label>
+          <span>Accent color</span>
+          <input type="color" id="colorInput" value="#6d28d9" />
+        </label>
+
+        <label>
+          <span>Icon/thumbnail</span>
+          <input type="file" id="iconInput" accept="image/*" />
+        </label>
+
+        <label class="span-2">
+          <span>Attach files</span>
+          <input type="file" id="filesInput" multiple />
+        </label>
+      </div>
+
+      <div id="attachmentPreview" class="attachment-preview"></div>
+
+      <menu class="dialog-actions">
+        <button type="button" id="cancelItemBtn" value="cancel" class="secondary-btn">Cancel</button>
+        <button id="saveItemBtn" value="default" class="primary-btn">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- The Put back question (v1.1.2): another tab running an older version replaced the tasks. A dialog of the page, never a
+       browser confirm(), which Chrome answers by itself in a background tab. Esc doesn't answer it (js/app.js). The title takes
+       the first focus (tabindex and autofocus), so a key the user is already typing answers nothing. -->
+  <dialog id="putBackDialog" aria-labelledby="putBackTitle" aria-describedby="putBackText">
+    <header class="dialog-header">
+      <h3 id="putBackTitle" tabindex="-1" autofocus>Put back your tasks?</h3>
+    </header>
+    <p id="putBackText" class="dialog-text"></p>
+    <menu class="dialog-actions">
+      <button type="button" id="putBackKeepBtn" class="secondary-btn">Keep the other tab's list</button>
+      <button type="button" id="putBackPutBtn" class="primary-btn">Put back</button>
+    </menu>
+  </dialog>
+
+  <!-- README Modal: shows when info button is pressed, and when a user first accesses the site. -->
+  <dialog id="readmeModal">
+    <form method="dialog" id="readmeForm">
+      <header class="dialog-header">
+        <h3 id="readmeDialogTitle" style="display: flex; align-items: center;">ℹ️ About</h3>
+        <button type="button" class="ghost-btn close-btn" id="closeReadmeBtn" aria-label="Close">✕</button>
+      </header>
+      <div class="form-grid modal-content readme" style="display: inline-block">
+        <div id="readmeContent" class="markdown-body" style="display: inline-block">Loading...</div>
+      </div>
+    <p style="height: 0px; margin-top: 0;"></p> 
+    </form>
+  </dialog>
+
+  <template id="itemTemplate">
+    <li class="todo-item" draggable="true">
+      <div class="color-strip"></div>
+      <div class="drag-handle" title="Drag to reorder" aria-label="Drag">⋮⋮</div>
+      <input type="checkbox" class="check" title="Mark complete" />
+      <img class="icon" alt="" />
+      <div class="content">
+        <div class="row">
+          <h3 class="title"></h3>
+          <time class="due"></time>
+        </div>
+        <p class="desc"></p>
+        <div class="attachments"></div>
+        <div class="item-actions">
+          <button class="ghost-btn small edit-btn">Edit</button>
+          <button class="ghost-btn small duplicate-btn">Duplicate</button>
+          <button class="ghost-btn small delete-btn">Delete</button>
+        </div>
+      </div>
+    </li>
+  </template>
+
+  <footer class="app-footer">
+    <span>A sub-site of <a href="https://polimorph.dev" target="_blank" rel="noopener">polimorph.dev</a> • Static • Open source on <a href="https://github.com/PolymorphicAgent/MasterProcrastinator" target="_blank" rel="noopener">github</a> • <a href="https://github.com/PolymorphicAgent/MasterProcrastinator/issues" target="_blank" rel="noopener">Report a bug or request a feature</a></span>
+    <p style="height: 0px; margin-top: 0;"></p>
+  </footer>
+  
+  <script src="js/globals.js?v=1.1"></script>
+  <script src="js/store.js?v=1.1"></script>
+  <script src="js/untrusted.js?v=1.1"></script>
+  <script src="js/utils.js?v=1.1"></script>
+
+  <script src="js/slider.js?v=1.1"></script>
+  <script src="js/particles.js?v=1.1"></script>
+  <script src="js/themeSystem.js?v=1.1"></script>
+  <script src="js/shadowPicker.js?v=1.1"></script>
+  <script src="js/triggers.js?v=1.1"></script>
+  <script src="js/app.js?v=1.1"></script>
+</body>
+</html>
