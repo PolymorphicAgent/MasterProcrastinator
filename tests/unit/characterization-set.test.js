@@ -9,6 +9,9 @@
 //     test; a version that needs a context of its own adds a `watchEntries(context)` with its own failing case and relaxes this rule),
 //     and calls `guard(` at its top level, outside `characterize(` (specs-guard.test.js's `checkSpec` and `mask`, imported so that the
 //     two can't disagree: the guard must cover the file whatever the body does);
+//   - no `test(`, `test.describe(`, `test.beforeEach(`, `test.afterEach(` or `test.only(` at depth 0, outside characterize( (it would run
+//     once, at one URL, and never be entry-checked); `test.use(`, `test.setTimeout(` and `test.describe.configure(` stay allowed, and
+//     files-fixtures.spec.js's pure describe is allowed by name (TOP_LEVEL_ALLOWED, with its reason);
 //   - no other file under tests/e2e/ calls `characterize(`.
 // The planted sources show each rule can fail. They contain no `.goto(` (specs-grep.test.js scans every file of tests/ for it,
 // strings included), they navigate with gotoClassic(page, base) or not at all.
@@ -75,6 +78,29 @@ function hasTopLevelGuard(src) {
   return false;
 }
 
+/** The depth-0 `test(`, `test.describe(`, `test.beforeEach(`, `test.afterEach(` and `test.only(` calls of the source (strings and comments masked). */
+const TOP_LEVEL_TEST = /^test(?:\s*\(|\.(?:describe(?:\.(?!configure\b)\w+)?|beforeEach|afterEach|only)\s*\()/;
+function topLevelTests(src) {
+  const masked = mask(src);
+  const found = [];
+  let depth = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const c = masked[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (depth === 0 && c === 't' && !/[\w$.]/.test(masked[i - 1] ?? ' ')) {
+      const m = TOP_LEVEL_TEST.exec(masked.slice(i, i + 40));
+      if (m) found.push(m[0].replace(/\s*\($/, '('));
+    }
+  }
+  return found;
+}
+
+/** Files that may keep a depth-0 test, by name, with the reason: a test that is pure (no page, no classic URL) runs once. */
+const TOP_LEVEL_ALLOWED = Object.freeze({
+  'files-fixtures.spec.js': "its 'historical export shapes, imported' describe is pure (it reads fixture files, loads no page), so it runs once, not per URL",
+});
+
 /** The problems of one characterized spec's source: an array of messages (empty: fine). */
 export function characterizedProblems(src, file = 'spec') {
   const code = stripCommentLines(src);
@@ -85,6 +111,9 @@ export function characterizedProblems(src, file = 'spec') {
   if (/(?<![\w$])classicPath\s*\(/.test(code)) problems.push('calls classicPath( (read with classicPathIn(dir, ...), dir from characterize())');
   if (/\bnewContext\s*\(/.test(code)) problems.push('calls newContext( (the entry check watches the test\'s own context only)');
   if (!hasTopLevelGuard(src)) problems.push('has no guard( at its top level, outside characterize(');
+  if (!Object.hasOwn(TOP_LEVEL_ALLOWED, path.basename(file))) {
+    for (const call of new Set(topLevelTests(src))) problems.push(`has a ${call} outside characterize( (it would run once, at one URL, never entry-checked)`);
+  }
   for (const p of checkSpec(src, file)) problems.push(`specs-guard: ${p}`);
   return problems;
 }
@@ -215,6 +244,28 @@ describe('the rules themselves (planted sources)', () => {
     assert.deepEqual(characterizedProblems(withOptions), []);
     const inDescribe = GOOD.replace('guard();', "test.describe('d', () => { guard(); test('y', () => {}); });");
     assert.ok(characterizedProblems(inDescribe).includes('has no guard( at its top level, outside characterize('));
+  });
+
+  test('a depth-0 test( or test.describe( outside characterize( fails; test.use(, test.setTimeout( and describe.configure( do not', () => {
+    const bare = `${GOOD}test('y', async ({ page }) => { await boot(page); });\n`;
+    assert.match(characterizedProblems(bare).join('\n'), /has a test\( outside characterize\(/);
+    const desc = `${GOOD}test.describe('d', () => { test('y', async ({ page }) => { await boot(page); }); });\n`;
+    assert.match(characterizedProblems(desc).join('\n'), /has a test\.describe\( outside characterize\(/);
+    for (const hook of ['test.beforeEach(', 'test.afterEach(', 'test.only(']) {
+      const planted = `${GOOD}${hook}async () => {});\n`;
+      assert.match(characterizedProblems(planted).join('\n'), new RegExp(`has a ${hook.replace(/[.(]/g, '\\$&')} outside`), hook);
+    }
+    const allowedKinds = `${GOOD}test.use({ viewport: null });\ntest.setTimeout(60000);\ntest.describe.configure({ mode: 'serial' });\n`;
+    assert.deepEqual(characterizedProblems(allowedKinds), []);
+    // a name in a string or a comment is no call, and a call inside characterize( is the normal case
+    assert.deepEqual(characterizedProblems(`${GOOD}const s = "test('y', () => {})"; // test.describe('z', () => {});\n`), []);
+  });
+
+  test('the file that keeps a pure depth-0 describe is allowed by name, any other file is not', () => {
+    const pure = `${GOOD}test.describe('pure', () => { test('y', () => {}); });\n`;
+    assert.deepEqual(characterizedProblems(pure, 'tests/e2e/classic/files-fixtures.spec.js'), []);
+    assert.match(characterizedProblems(pure, 'tests/e2e/classic/files-other.spec.js').join('\n'), /outside characterize\(/);
+    assert.ok(Object.keys(TOP_LEVEL_ALLOWED).every((n) => characterized().includes(n)), 'an allowed name is a characterized file');
   });
 
   test('a file that is not listed and calls characterize( is found; a comment about it is not', () => {
