@@ -54,17 +54,17 @@ export async function waitForApp(page) {
   await waitForLoaded(page);
 }
 
-/** Seed storage (known user by default), open classic, wait for its first render. */
-export async function boot(page, { tasks, local = {}, files = [], known = true } = {}) {
+/** Seed storage (known user by default), open classic at `base` (CLASSIC_URL, or a characterized test's base), wait for its first render. */
+export async function boot(page, { tasks, local = {}, files = [], known = true, base = CLASSIC_URL } = {}) {
   await seed(page, { local: { ...(known ? KNOWN : {}), ...(tasks ? { 'hw.tasks': tasks } : {}), ...local }, files });
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
   await waitForApp(page);
 }
 
 /** Boot on a fixture file ({ local, files }). */
-export async function bootFixture(page, name, extraLocal = {}) {
+export async function bootFixture(page, name, extraLocal = {}, base = CLASSIC_URL) {
   const fx = fixture(name);
-  await boot(page, { local: { ...fx.local, ...extraLocal }, files: fx.files ?? [], known: false });
+  await boot(page, { local: { ...fx.local, ...extraLocal }, files: fx.files ?? [], known: false, base });
   return fx;
 }
 

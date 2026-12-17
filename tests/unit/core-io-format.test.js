@@ -24,7 +24,7 @@ import {
   ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, blobToDataURL, canonicalJSON, combineSettingsPatches, describeLocalFiles,
   describeRecord, digestOf, exportFileName, exportHold, exportItems, filesOfPrepared, headOf, importDefaults, importSettings, importThemes,
   importTiles, isFilesDown, isFreshId, mergeList, plainPartOf, prepareImport, preparedContent, readBlobText, recognizeFile, recordDescriptor,
-  replaceList, restoreDefaults, restoreSettings, restoreThemes, restoreTiles, sameContent, storedTypeOf, userParticleMax,
+  replaceList, resetWork, restoreDefaults, restoreSettings, restoreThemes, restoreTiles, sameContent, storedTypeOf, userParticleMax, WORK,
 } from '../../src/core/io.js';
 import { isObj, parseJSON, patchTiles, tilesView } from '../../src/core/schema.js';
 import { cleanImportedTheme } from '../../src/core/themeschema.js';
@@ -1049,13 +1049,14 @@ describe('one cell budget for a whole Merge decision (FX5-16)', () => {
   test('the first four comparisons of a decision align; the rest count as different content (a new item, never a silent merge)', async () => {
     assert.equal(ALIGN_BUDGET_CELLS, 4_000_000);
     const items = Array.from({ length: 6 }, () => ({ title: 'Big', completed: false, attachments: markers((i) => `other${i}.png`) }));
-    const t0 = performance.now();
+    resetWork();
     const r = await merge([L], items);
-    const ms = performance.now() - t0;
     assert.equal(r.counts.unchanged, 4, 'a marker that names no local entry stands for nothing: the lists align');
     assert.equal(r.counts.new, 2, 'past the budget the content is different: inserted, not merged away');
     assert.equal(r.list.length, 3);
-    assert.ok(ms < 4000, `six comparisons took ${ms} ms`);
+    // The work is counted, not timed (fix loop 1, FX0-2): six comparisons, a budget of four tables of 991 x 991 cells.
+    assert.equal(WORK.alignTables, 4, 'two comparisons were refused, not computed');
+    assert.ok(WORK.alignCells <= ALIGN_BUDGET_CELLS, `${WORK.alignCells} cells computed, over one budget of ${ALIGN_BUDGET_CELLS}`);
   });
 
   test('past the budget a marker keeps the local entry of its own place when name and type match, and no other', async () => {
@@ -1146,7 +1147,7 @@ describe('importThemes', () => {
   });
 
   // (fix loop 1, FX5-8) The list is indexed once. `oldImportThemes` is the function as it was (a scan of the growing list per file theme), the
-  // reference for the small case; the large one has a time budget. Mutation: the scans back (`list.find` and `list.some` of 635634a).
+  // reference for the small case; the large one counts the keys it makes. Mutation: the scans back (`list.find` and `list.some` of 635634a).
   const oldImportThemes = (local, themes, makeId) => {
     const withoutId = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'id'));
     const cleanKey = (t) => { const c = cleanImportedTheme(t); return c === null ? null : canonicalJSON(c); };
@@ -1187,16 +1188,23 @@ describe('importThemes', () => {
     assert.equal(now.value.length > local.length, true);
   });
 
-  test('5,000 file themes against 5,000 local ones finish within 2 s (no scan of the list per theme)', () => {
+  test('5,000 file themes against 5,000 local ones make a linear number of theme keys, and the index follows every push (no scan of the list per theme)', () => {
     const mk = (prefix, i) => cleanImportedTheme({ id: `${prefix}${i}`, name: `n${prefix}${i}`, vars: { '--bg': `#${(i % 4096).toString(16).padStart(3, '0')}` }, extra: `${prefix}${i}` });
     const local = Array.from({ length: 5000 }, (_, i) => mk('l', i));
     const file = Array.from({ length: 5000 }, (_, i) => (i % 2 === 0 ? mk('f', i) : mk('l', i)));
-    const t0 = process.hrtime.bigint();
+    // Then the repeats that only an index kept up with every push can see: 1,000 file themes met again by id (the first of them was pushed), and
+    // 500 with another id and the same content apart from it (the key was added to the index when its first was pushed).
+    for (let i = 0; i < 1000; i++) file.push(mk('f', i * 2));
+    for (let i = 0; i < 500; i++) {
+      file.push(cleanImportedTheme({ id: `g${i}`, name: `nf${i * 2}`, vars: { '--bg': `#${((i * 2) % 4096).toString(16).padStart(3, '0')}` }, extra: `f${i * 2}` }));
+    }
+    resetWork();
     const r = importThemes(local, file);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    // Counted, not timed (fix loop 1, FX0-2): the indexed import makes about 1.5 keys a theme (18,000 here); a scan of the list per theme makes 25 million.
+    assert.ok(WORK.themeKeys <= 2 * (local.length + file.length), `${WORK.themeKeys} theme keys made for ${local.length} local and ${file.length} file themes`);
     assert.equal(r.counts.added, 2500);
-    assert.equal(r.counts.unchanged, 2500);
-    assert.ok(ms < 2000, `took ${ms} ms`);
+    assert.equal(r.counts.unchanged, 2500 + 1000 + 500, 'a repeat is unchanged only when the index holds what an earlier push added');
+    assert.equal(r.value.length, 7500);
   });
 
   test('the default new id has classic\'s shape', () => {
@@ -1316,7 +1324,7 @@ describe('importTiles, importDefaults', () => {
     assert.ok(now.files.includes(b) && !now.files.includes(b2), 'the png b is new; the gif b2 is the local one');
   });
 
-  test('20,000 distinct tile icons, as many local ones and as many task files: under 2 s, and the counts are the exact ones', () => {
+  test('20,000 distinct tile icons, as many local ones and as many task files: a linear number of file keys, and the counts are the exact ones', () => {
     const N = 20000;
     const mk = (i) => fileDesc(`i${i}`, 'image/png', `sha-${i}`);
     const localIds = Array.from({ length: N }, (_, i) => `f_loc${String(i).padStart(8, '0')}`);
@@ -1326,13 +1334,13 @@ describe('importTiles, importDefaults', () => {
     for (let i = 0; i < N / 2; i++) icons.push(mk(i));
     for (let i = N; i < N + N / 2; i++) { icons.push(mk(i)); icons.push(mk(i)); }
     const taskFiles = Array.from({ length: N }, (_, i) => mk(N + i));
-    const t0 = performance.now();
+    resetWork();
     const r = importTiles({ icons: localIds }, { colors: [], icons, invalid: 0 }, known(records), idsOf(new Map()), taskFiles);
-    const ms = performance.now() - t0;
     assert.equal(r.counts.iconsAdded, N / 2, 'the repeats and the local ones add nothing');
     assert.equal(r.files.length, 0, 'every new icon reuses a task file');
     assert.equal(r.value.icons.length, N + N / 2);
-    assert.ok(ms < 2000, `importTiles took ${ms} ms`);
+    // Counted, not timed (fix loop 1, FX0-2): the three indexes make a few file keys per icon, local icon and task file; a scan makes N times N.
+    assert.ok(WORK.fileKeys <= 2 * (localIds.length + icons.length + taskFiles.length), `${WORK.fileKeys} file keys made`);
   });
 
   test('prepareImport keeps one file for the tile icons of one digest and type, however they repeat', async () => {

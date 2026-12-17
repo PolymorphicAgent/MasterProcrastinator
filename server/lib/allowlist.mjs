@@ -4,7 +4,8 @@
 // v1.1.6's agreement test, the stamp (v1.3.1) and v1.7.1's precacheFiles can import it.
 //
 // A version that adds served paths adds them here, to the Dockerfile and to .dockerignore in one commit (v1.1.6's
-// agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js is inside js/).
+// agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js is inside js/). v1.3.0 adds `v1/`, the classic
+// snapshot (served until it retires with classic, never dev-only).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,7 @@ export const SITE = Object.freeze([
   { path: 'img/', kind: 'dir' },
   { path: 'vendor/', kind: 'dir' },
   { path: 'version-readmes/', kind: 'dir' },
+  { path: 'v1/', kind: 'dir' },
 ].map((e) => Object.freeze(e)));
 
 /**

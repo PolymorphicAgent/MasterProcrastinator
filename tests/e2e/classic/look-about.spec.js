@@ -16,9 +16,9 @@ import fs from 'node:fs';
 import { guard } from '../../helpers/guard.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { classicVersion } from '../../helpers/classic-version.js';
-import { classicPath } from '../../helpers/paths.js';
+import { classicPathIn } from '../../helpers/paths.js';
 import { notesPath } from './version-notes-support.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { characterize } from '../../helpers/characterize.js';
 import { waitForLoaded } from './ready.js';
 
 guard({
@@ -29,196 +29,199 @@ guard({
   ],
 });
 
-// Changes on purpose in v1.1.6: the literal 1.0 follows VERSION (classicVersion()), so a release needs no edit here.
-const CURRENT_VERSION = classicVersion();
-const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: CURRENT_VERSION };
-
-// The file the dialog renders is classic's own ABOUT.md, so its heading comes from disk rather than from a copy here.
-const ABOUT_MD = fs.readFileSync(classicPath('ABOUT.md'), 'utf8');
-const ABOUT_H1 = /^# (.+)$/m.exec(ABOUT_MD)[1].trim();
-
-const dialog = (page) => page.locator('#readmeModal');
-
-async function boot(page, local) {
+/** Seed `local`, then open classic at `base` (a characterized test's base: no default, so a forgotten one fails at once). */
+async function boot(page, base, local) {
   await seed(page, { local });
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
 }
 
-test('first visit (noFirstVisit absent) opens the About dialog, renders ABOUT.md and marks the visit', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
-  const requests = [];
-  page.on('request', (r) => requests.push(new URL(r.url()).pathname));
-  await boot(page, {});
+characterize((base, dir) => {
+  // Changes on purpose in v1.1.6: the literal 1.0 follows VERSION (classicVersion()), so a release needs no edit here.
+  const CURRENT_VERSION = classicVersion(dir);
+  const RETURNING_USER = { noFirstVisit: 'true', lastLoadedVersion: CURRENT_VERSION };
 
-  await expect(dialog(page)).toBeVisible();
-  expect(await dialog(page).evaluate((d) => d.open)).toBe(true);
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
-  await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
-  expect(await page.locator('#readmeContent h2').count()).toBeGreaterThan(0);
-  expect(await page.locator('#readmeContent li').count()).toBeGreaterThan(0);
-  await expect(page.locator('#readmeContent')).not.toHaveText('Loading...');
+  // The file the dialog renders is classic's own ABOUT.md, so its heading comes from disk rather than from a copy here.
+  const ABOUT_MD = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');
+  const ABOUT_H1 = /^# (.+)$/m.exec(ABOUT_MD)[1].trim();
 
-  // it was ABOUT.md that was fetched, from the site root, and nothing from /version-readmes/
-  expect(requests.filter((p) => p === '/ABOUT.md')).toHaveLength(1);
-  expect(requests.some((p) => p.startsWith('/version-readmes/'))).toBe(false);
+  const dialog = (page) => page.locator('#readmeModal');
 
-  // the visit is recorded as the string 'true' (assigned through localStorage.noFirstVisit = true) and the version
-  const local = await readLocal(page);
-  expect(local.noFirstVisit).toBe('true');
-  expect(JSON.parse(local.lastLoadedVersion)).toEqual(CURRENT_VERSION);
-  expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION));
-});
+  test('first visit (noFirstVisit absent) opens the About dialog, renders ABOUT.md and marks the visit', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
+    const requests = [];
+    page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+    await boot(page, base, {});
 
-test('the visit is recorded as soon as About is requested, before ABOUT.md has loaded', async ({ page }) => {
-  let release;
-  const gate = new Promise((resolve) => (release = resolve));
-  await page.route('**/ABOUT.md', async (route) => {
-    await gate;
-    await route.continue();
+    await expect(dialog(page)).toBeVisible();
+    expect(await dialog(page).evaluate((d) => d.open)).toBe(true);
+    await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
+    await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+    expect(await page.locator('#readmeContent h2').count()).toBeGreaterThan(0);
+    expect(await page.locator('#readmeContent li').count()).toBeGreaterThan(0);
+    await expect(page.locator('#readmeContent')).not.toHaveText('Loading...');
+
+    // it was ABOUT.md that was fetched, from classic's own folder (base), and nothing from its version-readmes/
+    expect(requests.filter((p) => p === `${base}ABOUT.md`)).toHaveLength(1);
+    expect(requests.some((p) => p.startsWith(`${base}version-readmes/`))).toBe(false);
+
+    // the visit is recorded as the string 'true' (assigned through localStorage.noFirstVisit = true) and the version
+    const local = await readLocal(page);
+    expect(local.noFirstVisit).toBe('true');
+    expect(JSON.parse(local.lastLoadedVersion)).toEqual(CURRENT_VERSION);
+    expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION));
   });
-  await boot(page, {});
-  await page.waitForFunction(() => localStorage.getItem('noFirstVisit') === 'true');
-  expect(await dialog(page).evaluate((d) => d.open)).toBe(false); // nothing shown yet
-  expect(await page.locator('#readmeContent').textContent()).toBe('Loading...');
-  release();
-  await expect(dialog(page)).toBeVisible();
-  await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
-});
 
-test('the dialog closes with its X, and a reload does not show it again', async ({ page }) => {
-  await boot(page, {});
-  await expect(dialog(page)).toBeVisible();
-  await page.locator('#closeReadmeBtn').click();
-  await expect(dialog(page)).toBeHidden();
-  await page.reload();
-  await waitForLoaded(page);
-  await page.waitForTimeout(300); // About, if it were going to open, does so after one fetch
-  expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
-});
+  test('the visit is recorded as soon as About is requested, before ABOUT.md has loaded', async ({ page }) => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route('**/ABOUT.md', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await boot(page, base, {});
+    await page.waitForFunction(() => localStorage.getItem('noFirstVisit') === 'true');
+    expect(await dialog(page).evaluate((d) => d.open)).toBe(false); // nothing shown yet
+    expect(await page.locator('#readmeContent').textContent()).toBe('Loading...');
+    release();
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+  });
 
-test('Escape closes the dialog', async ({ page }) => {
-  await boot(page, {});
-  await expect(dialog(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog(page)).toBeHidden();
-});
+  test('the dialog closes with its X, and a reload does not show it again', async ({ page }) => {
+    await boot(page, base, {});
+    await expect(dialog(page)).toBeVisible();
+    await page.locator('#closeReadmeBtn').click();
+    await expect(dialog(page)).toBeHidden();
+    await page.reload();
+    await waitForLoaded(page);
+    await page.waitForTimeout(300); // About, if it were going to open, does so after one fetch
+    expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
+  });
 
-test('a returning user on the current version gets no dialog and no fetch of ABOUT.md', async ({ page }) => {
-  const requests = [];
-  page.on('request', (r) => requests.push(new URL(r.url()).pathname));
-  await boot(page, RETURNING_USER);
-  await waitForLoaded(page);
-  await page.waitForTimeout(300);
-  expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
-  expect(requests.filter((p) => p === '/ABOUT.md' || p.startsWith('/version-readmes/'))).toEqual([]);
-  const local = await readLocal(page);
-  expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION)); // untouched
-});
+  test('Escape closes the dialog', async ({ page }) => {
+    await boot(page, base, {});
+    await expect(dialog(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toBeHidden();
+  });
 
-test('Settings -> About opens the About dialog with the same content', async ({ page }) => {
-  await boot(page, RETURNING_USER);
-  await waitForLoaded(page);
-  await page.locator('#settingsBtn').click();
-  await expect(page.locator('#settingsModal')).toBeVisible();
-  await page.locator('#settingsInfo').click();
-  await expect(dialog(page)).toBeVisible();
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
-  await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
-  // Changes on purpose in v1.1.4 (B11): Settings is still open under About.
-  await expect(page.locator('#settingsModal')).toBeVisible();
-});
+  test('a returning user on the current version gets no dialog and no fetch of ABOUT.md', async ({ page }) => {
+    const requests = [];
+    page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+    await boot(page, base, RETURNING_USER);
+    await waitForLoaded(page);
+    await page.waitForTimeout(300);
+    expect(await dialog(page).evaluate((d) => d.open)).toBe(false);
+    expect(requests.filter((p) => p === `${base}ABOUT.md` || p.startsWith(`${base}version-readmes/`))).toEqual([]);
+    const local = await readLocal(page);
+    expect(local.lastLoadedVersion).toBe(JSON.stringify(CURRENT_VERSION)); // untouched
+  });
 
-// Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/<major>.<minor>.md` and the title is that path.
-// Changes on purpose in v1.1.6: that file name is the one of VERSION (1.1.md after the bump); notesPath() reads it, so no later bump touches the two pins.
-// Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
-test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
-  await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
-  await boot(page, {});
-  await expect(dialog(page)).toBeVisible();
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
-  await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ABOUT.md not found');
-  expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
-  // the visit was still recorded
-  expect((await readLocal(page)).noFirstVisit).toBe('true');
-});
+  test('Settings -> About opens the About dialog with the same content', async ({ page }) => {
+    await boot(page, base, RETURNING_USER);
+    await waitForLoaded(page);
+    await page.locator('#settingsBtn').click();
+    await expect(page.locator('#settingsModal')).toBeVisible();
+    await page.locator('#settingsInfo').click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator('#readmeDialogTitle')).toHaveText('ℹ️ About');
+    await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+    // Changes on purpose in v1.1.4 (B11): Settings is still open under About.
+    await expect(page.locator('#settingsModal')).toBeVisible();
+  });
 
-// Changes on purpose in v1.1.3 (item 11): the error is built with the DOM, so a message that holds markup is text. To get one, the
-// page's marked.parse throws an error whose message is markup (a missing file never has one: the messages are constants).
-const MARKUP_MESSAGE = '<img src=x id="injected-by-message"><b id="injected-b">bold</b>';
+  // Changes on purpose in v1.1.4 (B17): the notes' path is relative, so the error says `version-readmes/<major>.<minor>.md` and the title is that path.
+  // Changes on purpose in v1.1.6: that file name is the one of VERSION (1.1.md after the bump); notesPath() reads it, so no later bump touches the two pins.
+  // Changes on purpose in v1.1.3: error messages in the About and notes dialogs are shown as text, not as markup.
+  test('when ABOUT.md cannot be loaded the dialog still opens, with a red error and the title Error', async ({ page }) => {
+    await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
+    await boot(page, base, {});
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
+    await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ABOUT.md not found');
+    expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+    // the visit was still recorded
+    expect((await readLocal(page)).noFirstVisit).toBe('true');
+  });
 
-test('an error message with markup in it shows as text in the About dialog', async ({ page }) => {
-  await boot(page, RETURNING_USER);
-  await waitForLoaded(page);
-  await page.evaluate((message) => {
-    window.__realMarked = window.marked;
-    window.marked = { parse: () => { throw new Error(message); } };
-  }, MARKUP_MESSAGE);
-  await page.locator('#settingsBtn').click();
-  await page.locator('#settingsInfo').click();
-  await expect(dialog(page)).toBeVisible();
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
-  await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ' + MARKUP_MESSAGE); // the markup is the text
-  expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']); // no element came out of it
-  expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
-  expect(await page.locator('#readmeDialogTitle').evaluate((t) => t.style.color)).toBe('red');
-});
+  // Changes on purpose in v1.1.3 (item 11): the error is built with the DOM, so a message that holds markup is text. To get one, the
+  // page's marked.parse throws an error whose message is markup (a missing file never has one: the messages are constants).
+  const MARKUP_MESSAGE = '<img src=x id="injected-by-message"><b id="injected-b">bold</b>';
 
-test('the title is red after an error and as before after a later successful open, and its display stays flex', async ({ page }) => {
-  await boot(page, RETURNING_USER);
-  await waitForLoaded(page);
-  const title = page.locator('#readmeDialogTitle');
-  const style = () => title.evaluate((t) => ({ color: t.style.color, display: t.style.display, align: t.style.alignItems }));
-  // Changes on purpose in v1.1.4 (B11): About opens over Settings, which stays open when About closes, so Settings is closed too.
-  const open = async () => {
+  test('an error message with markup in it shows as text in the About dialog', async ({ page }) => {
+    await boot(page, base, RETURNING_USER);
+    await waitForLoaded(page);
+    await page.evaluate((message) => {
+      window.__realMarked = window.marked;
+      window.marked = { parse: () => { throw new Error(message); } };
+    }, MARKUP_MESSAGE);
     await page.locator('#settingsBtn').click();
     await page.locator('#settingsInfo').click();
     await expect(dialog(page)).toBeVisible();
-  };
-  const close = async () => {
-    await page.locator('#closeReadmeBtn').click();
-    await expect(dialog(page)).toBeHidden();
-    await page.locator('#closeSettingsBtn').click();
-    await expect(page.locator('#settingsModal')).toBeHidden();
-  };
-  expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' });
-
-  await page.evaluate(() => {
-    window.__realMarked = window.marked;
-    window.marked = { parse: () => { throw new Error('boom'); } };
+    await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
+    await expect(page.locator('#readmeContent')).toHaveText('Error loading About page: ' + MARKUP_MESSAGE); // the markup is the text
+    expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']); // no element came out of it
+    expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+    expect(await page.locator('#readmeDialogTitle').evaluate((t) => t.style.color)).toBe('red');
   });
-  await open();
-  await expect(title).toHaveText('Error');
-  expect(await style()).toEqual({ color: 'red', display: 'flex', align: 'center' }); // the inline display and align-items are not wiped
-  await close();
 
-  await page.evaluate(() => { window.marked = window.__realMarked; });
-  await open();
-  await expect(title).toHaveText('ℹ️ About');
-  await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
-  expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' }); // no longer red
-});
+  test('the title is red after an error and as before after a later successful open, and its display stays flex', async ({ page }) => {
+    await boot(page, base, RETURNING_USER);
+    await waitForLoaded(page);
+    const title = page.locator('#readmeDialogTitle');
+    const style = () => title.evaluate((t) => ({ color: t.style.color, display: t.style.display, align: t.style.alignItems }));
+    // Changes on purpose in v1.1.4 (B11): About opens over Settings, which stays open when About closes, so Settings is closed too.
+    const open = async () => {
+      await page.locator('#settingsBtn').click();
+      await page.locator('#settingsInfo').click();
+      await expect(dialog(page)).toBeVisible();
+    };
+    const close = async () => {
+      await page.locator('#closeReadmeBtn').click();
+      await expect(dialog(page)).toBeHidden();
+      await page.locator('#closeSettingsBtn').click();
+      await expect(page.locator('#settingsModal')).toBeHidden();
+    };
+    expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' });
 
-test('when the version notes cannot be loaded the error is the same red text, and a markup message is text too', async ({ page }) => {
-  await boot(page, RETURNING_USER);
-  await waitForLoaded(page);
-  await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
-  await page.evaluate(() => showVersionReadme());
-  await expect(dialog(page)).toBeVisible();
-  await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
-  await expect(page.locator('#readmeContent')).toHaveText(`Error loading Version README: Version README not found at ${notesPath()}`);
-  expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
-  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
-  await page.locator('#closeReadmeBtn').click();
+    await page.evaluate(() => {
+      window.__realMarked = window.marked;
+      window.marked = { parse: () => { throw new Error('boom'); } };
+    });
+    await open();
+    await expect(title).toHaveText('Error');
+    expect(await style()).toEqual({ color: 'red', display: 'flex', align: 'center' }); // the inline display and align-items are not wiped
+    await close();
 
-  await page.unroute('**/version-readmes/*.md');
-  await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
-  // a later successful open shows the title as it is, no longer red
-  await page.evaluate(() => showVersionReadme());
-  await expect(page.locator('#readmeDialogTitle')).toHaveText(notesPath());
-  await expect(page.locator('#readmeContent h1')).toHaveText('notes');
-  expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
-  await page.locator('#closeReadmeBtn').click();
-  await page.evaluate((message) => { window.marked = { parse: () => { throw new Error(message); } }; }, MARKUP_MESSAGE);
-  await page.evaluate(() => showVersionReadme());
-  await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: ' + MARKUP_MESSAGE);
-  expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']);
+    await page.evaluate(() => { window.marked = window.__realMarked; });
+    await open();
+    await expect(title).toHaveText('ℹ️ About');
+    await expect(page.locator('#readmeContent h1')).toHaveText(ABOUT_H1);
+    expect(await style()).toEqual({ color: '', display: 'flex', align: 'center' }); // no longer red
+  });
+
+  test('when the version notes cannot be loaded the error is the same red text, and a markup message is text too', async ({ page }) => {
+    await boot(page, base, RETURNING_USER);
+    await waitForLoaded(page);
+    await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'nope' }));
+    await page.evaluate(() => showVersionReadme());
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator('#readmeDialogTitle')).toHaveText('Error');
+    await expect(page.locator('#readmeContent')).toHaveText(`Error loading Version README: Version README not found at ${notesPath()}`);
+    expect(await page.locator('#readmeContent p').evaluate((p) => p.style.color)).toBe('red');
+    expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: 'red', display: 'flex' });
+    await page.locator('#closeReadmeBtn').click();
+
+    await page.unroute('**/version-readmes/*.md');
+    await page.route('**/version-readmes/*.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: '# notes' }));
+    // a later successful open shows the title as it is, no longer red
+    await page.evaluate(() => showVersionReadme());
+    await expect(page.locator('#readmeDialogTitle')).toHaveText(notesPath());
+    await expect(page.locator('#readmeContent h1')).toHaveText('notes');
+    expect(await page.locator('#readmeDialogTitle').evaluate((t) => ({ color: t.style.color, display: t.style.display }))).toEqual({ color: '', display: 'flex' });
+    await page.locator('#closeReadmeBtn').click();
+    await page.evaluate((message) => { window.marked = { parse: () => { throw new Error(message); } }; }, MARKUP_MESSAGE);
+    await page.evaluate(() => showVersionReadme());
+    await expect(page.locator('#readmeContent')).toHaveText('Error loading Version README: ' + MARKUP_MESSAGE);
+    expect(await page.locator('#readmeContent *').evaluateAll((els) => els.map((e) => e.localName))).toEqual(['p']);
+  });
 });

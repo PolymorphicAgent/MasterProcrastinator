@@ -14,7 +14,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { characterize } from '../../helpers/characterize.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { waitForLoaded } from './ready.js';
 
@@ -38,9 +38,9 @@ const PRESETS = [
 const byId = (id) => PRESETS.find((p) => p.id === id);
 
 /** Seed storage, load classic, and wait until its start-up (loadLocal) is done. */
-async function boot(page, local = {}) {
+async function boot(page, base, local = {}) {
   await seed(page, { local: { ...RETURNING_USER, ...local } });
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
   await waitForLoaded(page);
 }
 
@@ -76,124 +76,126 @@ function hexToRgbString(hex) {
 
 const noWebgl = (testInfo) => testInfo.project.name === 'nowebgl';
 
-test('with nothing stored, classic starts on Midnight and does not write the theme key', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
-  await boot(page);
-  const t = await readTheme(page);
-  const m = byId('midnight');
-  expect(t.vars).toMatchObject({ '--bg': m.bg, '--text': m.text, '--primary': m.primary, '--accent': m.accent });
-  expect(t.dataTheme).toBe('dark');
-  expect(t.stateTheme).toBe('dark');
-  expect(t.bodyBg).toBe(hexToRgbString(m.bg));
-  expect(t.activeId).toBe('midnight');
-  expect(t.stored).toBeNull(); // only picking a tile writes hw.mp_active_theme_v1
-  expect(t.activeTiles).toEqual(['midnight']);
-});
-
-test('the settings dialog lists the ten presets in order, with names and descriptions, none of them custom', async ({ page }) => {
-  await boot(page);
-  await openSettings(page);
-  const tiles = page.locator('#theme-presets .theme-tile');
-  await expect(tiles).toHaveCount(10);
-  await expect(page.locator('#theme-presets .theme-tile-name')).toHaveText(PRESETS.map((p) => p.name));
-  await expect(tiles.first()).toHaveAttribute('title', 'The default dark theme');
-  await expect(tile(page, 'high-contrast')).toHaveAttribute('title', 'Maximum readability');
-  await expect(page.locator('.theme-custom-badge')).toHaveCount(0);
-  await expect(page.locator('.theme-tile-delete')).toHaveCount(0); // presets cannot be deleted
-  await expect(tile(page, 'midnight')).toHaveClass(/\bactive\b/);
-  // each tile previews the theme's background
-  for (const p of PRESETS) {
-    const bg = await tile(page, p.id).locator('.theme-tile-preview').evaluate((el) => el.style.background);
-    expect(bg).toBe(hexToRgbString(p.bg));
-  }
-});
-
-for (const p of PRESETS) {
-  const tags = [];
-  if (p.light) tags.push('@forcedark');
-  if (['soft-light', 'cyberpunk'].includes(p.id)) tags.push('@nowebgl');
-  test(`picking ${p.name} applies its variables, data-theme and particle colours and stores the id`, { tag: tags }, async ({ page }, testInfo) => {
-    await boot(page);
-    await openSettings(page);
-    await tile(page, p.id).click();
-
+characterize((base) => {
+  test('with nothing stored, classic starts on Midnight and does not write the theme key', { tag: ['@forcedark', '@nowebgl'] }, async ({ page }) => {
+    await boot(page, base);
     const t = await readTheme(page);
-    expect(t.vars).toMatchObject({ '--bg': p.bg, '--text': p.text, '--primary': p.primary, '--accent': p.accent });
-    expect(Object.keys(t.vars)).toEqual(expect.arrayContaining(['--surface', '--surface-2', '--link', '--muted', '--primary-500', '--ring', '--border']));
-    expect(t.dataTheme).toBe(p.light ? 'light' : 'dark'); // decided by the luminance of --bg
-    expect(t.stateTheme).toBe(p.light ? 'light' : 'dark');
-    expect(t.bodyBg).toBe(hexToRgbString(p.bg));
-    expect(t.stored).toBe(p.id);
-    expect(t.activeId).toBe(p.id);
-    expect(t.activeTiles).toEqual([p.id]);
-    await expect(tile(page, p.id)).toHaveClass(/\bactive\b/);
-    await expect(page.locator('#settingsModal')).toBeVisible(); // a tile is not a submit button: the dialog stays open
+    const m = byId('midnight');
+    expect(t.vars).toMatchObject({ '--bg': m.bg, '--text': m.text, '--primary': m.primary, '--accent': m.accent });
+    expect(t.dataTheme).toBe('dark');
+    expect(t.stateTheme).toBe('dark');
+    expect(t.bodyBg).toBe(hexToRgbString(m.bg));
+    expect(t.activeId).toBe('midnight');
+    expect(t.stored).toBeNull(); // only picking a tile writes hw.mp_active_theme_v1
+    expect(t.activeTiles).toEqual(['midnight']);
+  });
 
-    if (!noWebgl(testInfo)) {
-      const key = p.light ? 'light' : 'dark';
-      const particles = await page.evaluate((k) => ({ colors: PARTICLE_COLORS[k], opacity: material.opacity }), key);
-      expect(particles.colors).toEqual(p.particles);
-      expect(particles.opacity).toBe(p.particles.opacity);
+  test('the settings dialog lists the ten presets in order, with names and descriptions, none of them custom', async ({ page }) => {
+    await boot(page, base);
+    await openSettings(page);
+    const tiles = page.locator('#theme-presets .theme-tile');
+    await expect(tiles).toHaveCount(10);
+    await expect(page.locator('#theme-presets .theme-tile-name')).toHaveText(PRESETS.map((p) => p.name));
+    await expect(tiles.first()).toHaveAttribute('title', 'The default dark theme');
+    await expect(tile(page, 'high-contrast')).toHaveAttribute('title', 'Maximum readability');
+    await expect(page.locator('.theme-custom-badge')).toHaveCount(0);
+    await expect(page.locator('.theme-tile-delete')).toHaveCount(0); // presets cannot be deleted
+    await expect(tile(page, 'midnight')).toHaveClass(/\bactive\b/);
+    // each tile previews the theme's background
+    for (const p of PRESETS) {
+      const bg = await tile(page, p.id).locator('.theme-tile-preview').evaluate((el) => el.style.background);
+      expect(bg).toBe(hexToRgbString(p.bg));
     }
   });
-}
 
-test('a picked preset survives a reload: variables, active tile and stored id', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
-  await boot(page);
-  await openSettings(page);
-  await tile(page, 'rose-garden').click();
-  await page.reload();
-  await waitForLoaded(page);
+  for (const p of PRESETS) {
+    const tags = [];
+    if (p.light) tags.push('@forcedark');
+    if (['soft-light', 'cyberpunk'].includes(p.id)) tags.push('@nowebgl');
+    test(`picking ${p.name} applies its variables, data-theme and particle colours and stores the id`, { tag: tags }, async ({ page }, testInfo) => {
+      await boot(page, base);
+      await openSettings(page);
+      await tile(page, p.id).click();
 
-  const p = byId('rose-garden');
-  const t = await readTheme(page);
-  expect(t.vars).toMatchObject({ '--bg': p.bg, '--primary': p.primary });
-  expect(t.dataTheme).toBe('dark');
-  expect(t.stored).toBe('rose-garden');
-  expect(t.activeTiles).toEqual(['rose-garden']);
-  if (!noWebgl(testInfo)) {
-    // A preset's particle settings only recolour a material that already exists, and on load that is a race in classic:
-    // initThemeSystem runs on DOMContentLoaded, while initApp creates the material after an async loadLocal. Usually the
-    // theme comes first, so the material starts from classic's built-in dark entry (opacity 0.22, not Rose Garden's 0.25).
-    // When loadLocal finishes first (seen under load), the preset recolours the new material (0.25). Both are classic's
-    // behaviour today, so the test accepts either and pins that nothing else is possible. (An earlier version pinned 0.22
-    // alone and failed once in a full run.)
-    await page.waitForFunction(() => typeof material !== 'undefined' && !!material); // created at the end of start-up
-    const opacity = await page.evaluate(() => material.opacity);
-    expect([0.22, 0.25]).toContain(opacity);
+      const t = await readTheme(page);
+      expect(t.vars).toMatchObject({ '--bg': p.bg, '--text': p.text, '--primary': p.primary, '--accent': p.accent });
+      expect(Object.keys(t.vars)).toEqual(expect.arrayContaining(['--surface', '--surface-2', '--link', '--muted', '--primary-500', '--ring', '--border']));
+      expect(t.dataTheme).toBe(p.light ? 'light' : 'dark'); // decided by the luminance of --bg
+      expect(t.stateTheme).toBe(p.light ? 'light' : 'dark');
+      expect(t.bodyBg).toBe(hexToRgbString(p.bg));
+      expect(t.stored).toBe(p.id);
+      expect(t.activeId).toBe(p.id);
+      expect(t.activeTiles).toEqual([p.id]);
+      await expect(tile(page, p.id)).toHaveClass(/\bactive\b/);
+      await expect(page.locator('#settingsModal')).toBeVisible(); // a tile is not a submit button: the dialog stays open
+
+      if (!noWebgl(testInfo)) {
+        const key = p.light ? 'light' : 'dark';
+        const particles = await page.evaluate((k) => ({ colors: PARTICLE_COLORS[k], opacity: material.opacity }), key);
+        expect(particles.colors).toEqual(p.particles);
+        expect(particles.opacity).toBe(p.particles.opacity);
+      }
+    });
   }
-});
 
-test('switching presets applies the last one in full', async ({ page }) => {
-  await boot(page);
-  await openSettings(page);
-  await tile(page, 'cyberpunk').click();
-  await tile(page, 'arctic-frost').click();
-  await tile(page, 'solar-warm').click();
-  const t = await readTheme(page);
-  const p = byId('solar-warm');
-  expect(t.vars).toMatchObject({ '--bg': p.bg, '--primary': p.primary, '--accent': p.accent, '--link': '#fbbf24', '--border': '#374151' });
-  expect(t.dataTheme).toBe('dark');
-  expect(t.stored).toBe('solar-warm');
-  expect(t.activeTiles).toEqual(['solar-warm']);
-});
+  test('a picked preset survives a reload: variables, active tile and stored id', { tag: '@nowebgl' }, async ({ page }, testInfo) => {
+    await boot(page, base);
+    await openSettings(page);
+    await tile(page, 'rose-garden').click();
+    await page.reload();
+    await waitForLoaded(page);
 
-test('a stored theme id that matches no theme shows Midnight, with no tile marked active', async ({ page }) => {
-  // getThemeById falls back to the first preset, but state keeps the unknown id, so renderThemeTiles marks nothing.
-  await boot(page, { 'hw.mp_active_theme_v1': 'does-not-exist' });
-  const t = await readTheme(page);
-  const m = byId('midnight');
-  expect(t.vars).toMatchObject({ '--bg': m.bg, '--primary': m.primary });
-  expect(t.dataTheme).toBe('dark');
-  expect(t.activeId).toBe('does-not-exist');
-  expect(t.stored).toBe('does-not-exist'); // untouched
-  expect(t.activeTiles).toEqual([]);
-});
+    const p = byId('rose-garden');
+    const t = await readTheme(page);
+    expect(t.vars).toMatchObject({ '--bg': p.bg, '--primary': p.primary });
+    expect(t.dataTheme).toBe('dark');
+    expect(t.stored).toBe('rose-garden');
+    expect(t.activeTiles).toEqual(['rose-garden']);
+    if (!noWebgl(testInfo)) {
+      // A preset's particle settings only recolour a material that already exists, and on load that is a race in classic:
+      // initThemeSystem runs on DOMContentLoaded, while initApp creates the material after an async loadLocal. Usually the
+      // theme comes first, so the material starts from classic's built-in dark entry (opacity 0.22, not Rose Garden's 0.25).
+      // When loadLocal finishes first (seen under load), the preset recolours the new material (0.25). Both are classic's
+      // behaviour today, so the test accepts either and pins that nothing else is possible. (An earlier version pinned 0.22
+      // alone and failed once in a full run.)
+      await page.waitForFunction(() => typeof material !== 'undefined' && !!material); // created at the end of start-up
+      const opacity = await page.evaluate(() => material.opacity);
+      expect([0.22, 0.25]).toContain(opacity);
+    }
+  });
 
-test('a stored id of a light preset is applied on load', { tag: '@forcedark' }, async ({ page }) => {
-  await boot(page, { 'hw.mp_active_theme_v1': 'arctic-frost' });
-  const t = await readTheme(page);
-  expect(t.vars).toMatchObject({ '--bg': '#f0f9ff', '--text': '#0c4a6e' });
-  expect(t.dataTheme).toBe('light');
-  expect(t.bodyBg).toBe(hexToRgbString('#f0f9ff'));
-  expect(t.activeTiles).toEqual(['arctic-frost']);
+  test('switching presets applies the last one in full', async ({ page }) => {
+    await boot(page, base);
+    await openSettings(page);
+    await tile(page, 'cyberpunk').click();
+    await tile(page, 'arctic-frost').click();
+    await tile(page, 'solar-warm').click();
+    const t = await readTheme(page);
+    const p = byId('solar-warm');
+    expect(t.vars).toMatchObject({ '--bg': p.bg, '--primary': p.primary, '--accent': p.accent, '--link': '#fbbf24', '--border': '#374151' });
+    expect(t.dataTheme).toBe('dark');
+    expect(t.stored).toBe('solar-warm');
+    expect(t.activeTiles).toEqual(['solar-warm']);
+  });
+
+  test('a stored theme id that matches no theme shows Midnight, with no tile marked active', async ({ page }) => {
+    // getThemeById falls back to the first preset, but state keeps the unknown id, so renderThemeTiles marks nothing.
+    await boot(page, base, { 'hw.mp_active_theme_v1': 'does-not-exist' });
+    const t = await readTheme(page);
+    const m = byId('midnight');
+    expect(t.vars).toMatchObject({ '--bg': m.bg, '--primary': m.primary });
+    expect(t.dataTheme).toBe('dark');
+    expect(t.activeId).toBe('does-not-exist');
+    expect(t.stored).toBe('does-not-exist'); // untouched
+    expect(t.activeTiles).toEqual([]);
+  });
+
+  test('a stored id of a light preset is applied on load', { tag: '@forcedark' }, async ({ page }) => {
+    await boot(page, base, { 'hw.mp_active_theme_v1': 'arctic-frost' });
+    const t = await readTheme(page);
+    expect(t.vars).toMatchObject({ '--bg': '#f0f9ff', '--text': '#0c4a6e' });
+    expect(t.dataTheme).toBe('light');
+    expect(t.bodyBg).toBe(hexToRgbString('#f0f9ff'));
+    expect(t.activeTiles).toEqual(['arctic-frost']);
+  });
 });

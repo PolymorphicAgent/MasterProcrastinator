@@ -1,0 +1,126 @@
+.form-grid {
+  display: grid; gap: 14px; padding: 16px;
+  grid-template-columns: 1fr 1fr;
+}
+.form-grid label { display: grid; gap: 6px; }
+.form-grid input[type="text"],
+.form-grid input[type="number"],
+.form-grid input[type="date"],
+.form-grid input[type="color"],
+.form-grid textarea {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+/* v1.1.4 (O4): the description's scrollbar is thin and in the theme's colours, as .presets-grid has it (themeSystem.css) */
+#descInput {
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--surface-2);
+}
+#descInput::-webkit-scrollbar { width: 6px; }
+#descInput::-webkit-scrollbar-track { background: var(--surface-2); border-radius: 3px; }
+#descInput::-webkit-scrollbar-thumb { background: var(--primary); border-radius: 3px; }
+
+.form-grid .section {
+  background: var(--surface-2);
+  box-shadow: var(--card-shadow);
+  padding: 6px 0;
+  color: var(--primary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.form-grid .section-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1rem;
+    margin-bottom: 0.6rem;
+}
+
+.form-grid .section-header h3 {
+  margin: 0 0 4px 0;
+  font-size: 1.5rem;
+}
+
+.form-grid .section-header h5 {
+  margin: 0 0 4px 0;
+  font-size: 1.5rem;
+  color: var(--accent);
+}
+
+.form-grid .section-header .hint {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.form-grid .label-text {
+    white-space:nowrap;
+}
+
+/* The particle settings' two columns (v1.1.4: the former inline style of the section, moved here so the narrow layout can change it) */
+.form-grid .particle-grid {
+  display: grid; gap: 14px; padding: 16px;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* editor grid */
+.form-grid .editor-grid {
+  display: grid; gap: 14px; padding: 16px;
+  grid-template-columns: repeat(3, 1fr);
+
+  margin-bottom: 14px;
+}
+
+.form-grid .field {
+  font-size: .95rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: var(--card-shadow);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.6rem;
+}
+
+/* v1.1.4: the particle amount and Max are two boxes of one card: the same width, whatever their max digits make of the intrinsic one */
+.form-grid #particleOpts input[type="number"] { box-sizing: border-box; width: 8rem; max-width: 100%; }
+
+/* v1.1.4 (A12): the version choice. A fieldset with its own layout (.form-grid label is a grid): theme variables only. */
+.form-grid .choice-field { margin: 0; min-width: 0; align-items: flex-start; }
+/* the question is the card's first line, inside its border: a floated legend is no longer drawn on the border, where a wrapped line would straddle it */
+.form-grid .choice-field legend { float: left; width: 100%; padding: 0; color: var(--text); }
+.form-grid .choice-field label { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+.form-grid .choice-field input[type="radio"] { accent-color: var(--primary); margin: 0; }
+.form-grid .choice-field .hint { margin: 0; font-size: 0.9rem; color: var(--muted); }
+
+.span-2 { grid-column: span 2; }
+
+.fira-code {
+    font-size: 1.2rem;
+    font-family: 'Fira Code', monospace;
+    color: var(--text);
+    margin: 1rem 0 1.75rem 0;
+}
+
+
+/* v1.1.4 (B26): on a phone the dialogs' forms are one column and their inputs shrink to it instead of widening the dialog. */
+@media (max-width: 600px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .span-2 { grid-column: 1 / -1; }
+  .form-grid .particle-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid .field { min-width: 0; }
+  .form-grid input, .form-grid textarea, .form-grid select { min-width: 0; max-width: 100%; }
+  .form-grid label { min-width: 0; }
+  .form-grid .label-text { white-space: normal; }
+  /* the About dialog's content is an inline-block that would be as wide as its longest line */
+  #readmeModal .form-grid.modal-content { max-width: 100%; }
+  #readmeContent { max-width: 100%; overflow-wrap: anywhere; }
+}

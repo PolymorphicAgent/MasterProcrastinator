@@ -1,6 +1,7 @@
 // The frozen-format test of classic's settings writers (roadmap §4.12; v1.1.4, items 10 and 12 to 13). Classic writes the shared
 // settings keys only through the settings write (`writeSetting` in js/utils.js) and only from the handlers the brief names; each
 // key gets only the values its frozen format allows. The scan reads the code of js/ with its comments blanked (tests/helpers/js-code.js).
+// Since v1.3.0 the rules run over every classic folder (CLASSIC_DIRS: the root and the snapshot v1/); the scanner's own test runs once.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,10 +9,13 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { stripComments } from '../helpers/js-code.js';
 import { loadStore } from '../helpers/store-vm.js';
-import { classicPath } from '../helpers/paths.js';
+import { CLASSIC_DIRS, classicPathIn } from '../helpers/paths.js';
 
-const dir = path.dirname(classicPath('js', 'store.js'));
-const sources = Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => [f, stripComments(fs.readFileSync(path.join(dir, f), 'utf8'))]));
+/** The code of every file of js/ in classic's folder `dir` (comments blanked), by file name. */
+function sourcesOf(dir) {
+  const jsDir = path.dirname(classicPathIn(dir, 'js', 'store.js'));
+  return Object.fromEntries(fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).map((f) => [f, stripComments(fs.readFileSync(path.join(jsDir, f), 'utf8'))]));
+}
 
 /** Every use of the key as a string literal in `code`: [{ file, kind: 'write' | 'read' | 'other', value, text }]. */
 export function usesOf(key, code, file = 'x.js') {
@@ -29,18 +33,7 @@ export function usesOf(key, code, file = 'x.js') {
   return out;
 }
 
-const all = (key) => Object.entries(sources).flatMap(([file, code]) => usesOf(key, code, file));
-
-describe('mp.classic (A12): the version choice', () => {
-  test('it is written only through the settings write, from js/triggers.js, and only as \'1\' or a removal', () => {
-    const uses = all('mp.classic');
-    assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], 'no write that bypasses writeSetting, no other use');
-    const writes = uses.filter((u) => u.kind === 'write');
-    assert.deepEqual(writes.map((u) => u.file), ['triggers.js', 'triggers.js']);
-    assert.deepEqual(writes.map((u) => u.value).sort(), ["'1'", 'null']);
-    assert.ok(uses.some((u) => u.kind === 'read' && u.file === 'triggers.js'), 'Settings reads it when it opens');
-  });
-
+describe('the scanner of the settings writes can fail', () => {
   test('the scanner can fail: a direct setItem, a wrong value and a write from another file are found', () => {
     assert.equal(usesOf('mp.classic', "localStorage.setItem('mp.classic', '1');").filter((u) => u.kind === 'other').length, 1);
     assert.equal(usesOf('mp.classic', "localStorage.removeItem(\"mp.classic\");").filter((u) => u.kind === 'other').length, 1);
@@ -51,87 +44,103 @@ describe('mp.classic (A12): the version choice', () => {
   });
 });
 
-describe('the settings write', () => {
-  test('writeSetting is the only function of js/ that sets or removes a settings key, and it catches', () => {
-    const code = sources['utils.js'];
-    const body = /function writeSetting\([^)]*\)\s*\{([\s\S]*?)\n\}/.exec(code)?.[1] ?? '';
-    assert.match(body, /try\s*\{[\s\S]*localStorage\.removeItem\(key\)[\s\S]*localStorage\.setItem\(key, String\(value\)\)[\s\S]*\}\s*catch/);
-    assert.match(body, /return true/);
-    assert.match(body, /return false/);
-    assert.doesNotMatch(body, /console\./, 'a failed write logs nothing');
-    // no other file writes a key that starts with hw.sort, hw.particles or mp. directly
-    for (const [file, text] of Object.entries(sources)) {
-      for (const m of text.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*(['"])(hw\.sort|hw\.particles\w*|mp\.\w+)\1/g)) {
-        assert.fail(`${file} writes ${m[2]} directly`);
+for (const dir of CLASSIC_DIRS) {
+  const sources = sourcesOf(dir);
+  const all = (key) => Object.entries(sources).flatMap(([file, code]) => usesOf(key, code, file));
+
+  describe(`classic in ${dir}: mp.classic (A12): the version choice`, () => {
+    test('it is written only through the settings write, from js/triggers.js, and only as \'1\' or a removal', () => {
+      const uses = all('mp.classic');
+      assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], 'no write that bypasses writeSetting, no other use');
+      const writes = uses.filter((u) => u.kind === 'write');
+      assert.deepEqual(writes.map((u) => u.file), ['triggers.js', 'triggers.js']);
+      assert.deepEqual(writes.map((u) => u.value).sort(), ["'1'", 'null']);
+      assert.ok(uses.some((u) => u.kind === 'read' && u.file === 'triggers.js'), 'Settings reads it when it opens');
+    });
+  });
+
+  describe(`classic in ${dir}: the settings write`, () => {
+    test('writeSetting is the only function of js/ that sets or removes a settings key, and it catches', () => {
+      const code = sources['utils.js'];
+      const body = /function writeSetting\([^)]*\)\s*\{([\s\S]*?)\n\}/.exec(code)?.[1] ?? '';
+      assert.match(body, /try\s*\{[\s\S]*localStorage\.removeItem\(key\)[\s\S]*localStorage\.setItem\(key, String\(value\)\)[\s\S]*\}\s*catch/);
+      assert.match(body, /return true/);
+      assert.match(body, /return false/);
+      assert.doesNotMatch(body, /console\./, 'a failed write logs nothing');
+      // no other file writes a key that starts with hw.sort, hw.particles or mp. directly
+      for (const [file, text] of Object.entries(sources)) {
+        for (const m of text.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*(['"])(hw\.sort|hw\.particles\w*|mp\.\w+)\1/g)) {
+          assert.fail(`${file} writes ${m[2]} directly`);
+        }
       }
-    }
-  });
-});
-
-describe('hw.particlesCount and hw.particlesMax (B14)', () => {
-  const settings = (rawCount, rawMax) => {
-    const s = loadStore();
-    return s.plain(s.run(`particleSettingsOf(${JSON.stringify(rawCount)}, ${JSON.stringify(rawMax)})`));
-  };
-
-  test('particleSettingsOf gives §4.5\'s values for absent, empty, text, a suffix, a fraction, a negative, zero, a big value, Max below the count and the cap', () => {
-    assert.deepEqual(settings(null, null), { count: 5000, max: 10000 }); // absent
-    assert.deepEqual(settings('', ''), { count: 5000, max: 10000 });
-    assert.deepEqual(settings('abc', 'abc'), { count: 5000, max: 10000 });
-    assert.deepEqual(settings('12abc', null), { count: 5000, max: 10000 }); // not a decimal integer string: the default, not parseInt's 12
-    assert.deepEqual(settings('2.7', null), { count: 5000, max: 10000 });
-    assert.deepEqual(settings('-5', null), { count: 5000, max: 10000 });
-    assert.deepEqual(settings(' 7', null), { count: 5000, max: 10000 });
-    assert.deepEqual(settings('1e3', null), { count: 5000, max: 10000 });
-    assert.deepEqual(settings('0', null), { count: 0, max: 10000 }); // 0 is a count (`|| 3500` made it the default)
-    assert.deepEqual(settings('007', null), { count: 7, max: 10000 });
-    assert.deepEqual(settings('20000', null), { count: 20000, max: 20000 }); // Max: the larger of 10,000 and the count
-    assert.deepEqual(settings('9999', null), { count: 9999, max: 10000 });
-    assert.deepEqual(settings('900', '400'), { count: 400, max: 400 }); // Max below the count: the count is clamped
-    assert.deepEqual(settings('300', '400'), { count: 300, max: 400 });
-    assert.deepEqual(settings(null, '300'), { count: 300, max: 300 }); // the default count 5,000 is clamped to a Max below it
-    assert.deepEqual(settings(null, '0'), { count: 0, max: 0 });
-    assert.deepEqual(settings('5000', '-1'), { count: 5000, max: 10000 }); // a Max that isn't one reads as absent
-    assert.deepEqual(settings('1000000', null), { count: 1000000, max: 1000000 });
-    assert.deepEqual(settings('1000001', null), { count: 1000000, max: 1000000 }); // above the cap: both are capped
-    assert.deepEqual(settings('99999999999999999999', null), { count: 1000000, max: 1000000 });
-    assert.deepEqual(settings('5000', '99999999999'), { count: 5000, max: 1000000 });
-    assert.deepEqual(settings('2000000', '3000000'), { count: 1000000, max: 1000000 });
+    });
   });
 
-  test('it reads no storage and writes none: the same values from the same strings, and no write in the log', () => {
-    const s = loadStore({ local: { 'hw.particlesCount': '123', 'hw.particlesMax': '456' } });
-    assert.deepEqual(s.plain(s.run("particleSettingsOf(null, null)")), { count: 5000, max: 10000 }); // it takes the strings it is given only
-    assert.deepEqual(s.log, []);
-  });
+  describe(`classic in ${dir}: hw.particlesCount and hw.particlesMax (B14)`, () => {
+    const settings = (rawCount, rawMax) => {
+      const s = loadStore({ dir });
+      return s.plain(s.run(`particleSettingsOf(${JSON.stringify(rawCount)}, ${JSON.stringify(rawMax)})`));
+    };
 
-  test('the two keys are written only through the settings write, from js/particles.js, and read only by js/utils.js\'s load', () => {
-    for (const key of ['hw.particlesCount', 'hw.particlesMax']) {
-      const uses = all(key);
-      assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], `${key}: no write that bypasses writeSetting`);
-      assert.ok(uses.filter((u) => u.kind === 'write').every((u) => u.file === 'particles.js'), `${key} is written from js/particles.js only`);
-      assert.deepEqual(uses.filter((u) => u.kind === 'read').map((u) => u.file), ['utils.js'], `${key} is read by the load only`);
-    }
-    // hw.particlesMax: one handler, writing the clamped Max; hw.particlesCount: setParticleCount (every count change and Reset) and the Max handler's clamp
-    assert.deepEqual(all('hw.particlesMax').filter((u) => u.kind === 'write').map((u) => u.value), ['max']);
-    assert.deepEqual(all('hw.particlesCount').filter((u) => u.kind === 'write').map((u) => u.value).sort(), ['max', 'next']);
-  });
+    test('particleSettingsOf gives §4.5\'s values for absent, empty, text, a suffix, a fraction, a negative, zero, a big value, Max below the count and the cap', () => {
+      assert.deepEqual(settings(null, null), { count: 5000, max: 10000 }); // absent
+      assert.deepEqual(settings('', ''), { count: 5000, max: 10000 });
+      assert.deepEqual(settings('abc', 'abc'), { count: 5000, max: 10000 });
+      assert.deepEqual(settings('12abc', null), { count: 5000, max: 10000 }); // not a decimal integer string: the default, not parseInt's 12
+      assert.deepEqual(settings('2.7', null), { count: 5000, max: 10000 });
+      assert.deepEqual(settings('-5', null), { count: 5000, max: 10000 });
+      assert.deepEqual(settings(' 7', null), { count: 5000, max: 10000 });
+      assert.deepEqual(settings('1e3', null), { count: 5000, max: 10000 });
+      assert.deepEqual(settings('0', null), { count: 0, max: 10000 }); // 0 is a count (`|| 3500` made it the default)
+      assert.deepEqual(settings('007', null), { count: 7, max: 10000 });
+      assert.deepEqual(settings('20000', null), { count: 20000, max: 20000 }); // Max: the larger of 10,000 and the count
+      assert.deepEqual(settings('9999', null), { count: 9999, max: 10000 });
+      assert.deepEqual(settings('900', '400'), { count: 400, max: 400 }); // Max below the count: the count is clamped
+      assert.deepEqual(settings('300', '400'), { count: 300, max: 400 });
+      assert.deepEqual(settings(null, '300'), { count: 300, max: 300 }); // the default count 5,000 is clamped to a Max below it
+      assert.deepEqual(settings(null, '0'), { count: 0, max: 0 });
+      assert.deepEqual(settings('5000', '-1'), { count: 5000, max: 10000 }); // a Max that isn't one reads as absent
+      assert.deepEqual(settings('1000000', null), { count: 1000000, max: 1000000 });
+      assert.deepEqual(settings('1000001', null), { count: 1000000, max: 1000000 }); // above the cap: both are capped
+      assert.deepEqual(settings('99999999999999999999', null), { count: 1000000, max: 1000000 });
+      assert.deepEqual(settings('5000', '99999999999'), { count: 5000, max: 1000000 });
+      assert.deepEqual(settings('2000000', '3000000'), { count: 1000000, max: 1000000 });
+    });
 
-  test('the load calls particleSettingsOf and no code parses the stored count with parseInt or `|| 3500`', () => {
-    assert.match(sources['utils.js'], /particleSettingsOf\(localStorage\.getItem\('hw\.particlesCount'\), localStorage\.getItem\('hw\.particlesMax'\)\)/);
-    for (const [file, code] of Object.entries(sources)) {
-      assert.doesNotMatch(code, /parseInt\([^)]*particles/, `${file}: no parseInt of the particle keys`);
-      assert.doesNotMatch(code, /\b3500\b/, `${file}: the old default is gone`);
-    }
-    assert.match(sources['globals.js'], /particlesCount: 5000,/);
-    assert.match(sources['globals.js'], /particlesMax: 10000,/);
-    assert.doesNotMatch(sources['globals.js'], /localStorage\.getItem\(["']hw\.particles/, 'globals.js reads no particle key: it runs before js/store.js');
-  });
+    test('it reads no storage and writes none: the same values from the same strings, and no write in the log', () => {
+      const s = loadStore({ local: { 'hw.particlesCount': '123', 'hw.particlesMax': '456' }, dir });
+      assert.deepEqual(s.plain(s.run("particleSettingsOf(null, null)")), { count: 5000, max: 10000 }); // it takes the strings it is given only
+      assert.deepEqual(s.log, []);
+    });
 
-  test('the markup: the count has min 0, step 1 and max, Max has min 0, step 1 and max 1,000,000, and no 3500 is left', () => {
-    const html = fs.readFileSync(classicPath('index.html'), 'utf8');
-    assert.match(html, /<input type="number" id="particleCount" min="0" step="1" max="10000" value="5000">/);
-    assert.match(html, /<input type="number" id="particleMax" min="0" step="1" max="1000000" value="10000">/);
-    assert.doesNotMatch(html, /3500/);
+    test('the two keys are written only through the settings write, from js/particles.js, and read only by js/utils.js\'s load', () => {
+      for (const key of ['hw.particlesCount', 'hw.particlesMax']) {
+        const uses = all(key);
+        assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], `${key}: no write that bypasses writeSetting`);
+        assert.ok(uses.filter((u) => u.kind === 'write').every((u) => u.file === 'particles.js'), `${key} is written from js/particles.js only`);
+        assert.deepEqual(uses.filter((u) => u.kind === 'read').map((u) => u.file), ['utils.js'], `${key} is read by the load only`);
+      }
+      // hw.particlesMax: one handler, writing the clamped Max; hw.particlesCount: setParticleCount (every count change and Reset) and the Max handler's clamp
+      assert.deepEqual(all('hw.particlesMax').filter((u) => u.kind === 'write').map((u) => u.value), ['max']);
+      assert.deepEqual(all('hw.particlesCount').filter((u) => u.kind === 'write').map((u) => u.value).sort(), ['max', 'next']);
+    });
+
+    test('the load calls particleSettingsOf and no code parses the stored count with parseInt or `|| 3500`', () => {
+      assert.match(sources['utils.js'], /particleSettingsOf\(localStorage\.getItem\('hw\.particlesCount'\), localStorage\.getItem\('hw\.particlesMax'\)\)/);
+      for (const [file, code] of Object.entries(sources)) {
+        assert.doesNotMatch(code, /parseInt\([^)]*particles/, `${file}: no parseInt of the particle keys`);
+        assert.doesNotMatch(code, /\b3500\b/, `${file}: the old default is gone`);
+      }
+      assert.match(sources['globals.js'], /particlesCount: 5000,/);
+      assert.match(sources['globals.js'], /particlesMax: 10000,/);
+      assert.doesNotMatch(sources['globals.js'], /localStorage\.getItem\(["']hw\.particles/, 'globals.js reads no particle key: it runs before js/store.js');
+    });
+
+    test('the markup: the count has min 0, step 1 and max, Max has min 0, step 1 and max 1,000,000, and no 3500 is left', () => {
+      const html = fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8');
+      assert.match(html, /<input type="number" id="particleCount" min="0" step="1" max="10000" value="5000">/);
+      assert.match(html, /<input type="number" id="particleMax" min="0" step="1" max="1000000" value="10000">/);
+      assert.doesNotMatch(html, /3500/);
+    });
   });
-});
+}

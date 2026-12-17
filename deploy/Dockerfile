@@ -27,6 +27,7 @@ COPY css /app/css
 COPY img /app/img
 COPY vendor /app/vendor
 COPY version-readmes /app/version-readmes
+COPY v1 /app/v1
 
 # The second RUN makes /app readable by everyone and writable by no one but root (a checkout made under a strict umask
 # would give uid 1000 unreadable files, and a loose one group or other write bits), then clears every setuid and setgid

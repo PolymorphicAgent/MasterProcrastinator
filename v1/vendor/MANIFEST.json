@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "@fontsource/inter/5.3.0/LICENSE",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "f0bb586459ce8f09b238285040f17e3e9e9538b2c5a7aae0775194e33c36c3c3",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "6c2a37f82a676bcd441b735e4e2cda4edb8873a059ab9c362a84f0711f257041",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "e84cb164b47aaad63db12da876c341c59f78b6b25f9069dcdea3c1f8ca8b8f9b",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-ext-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "ef572f9187a8be018d9d9c2c6b77c1f6cb2af4199f02fc16c292ea10ab25a2cc",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-ext-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "509fca9c59564f9a846fa69bc647f9b050fc11abf1c9f6f3da71fb2d5ed425bd",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-cyrillic-ext-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "5c3f504d068a53469514175401cb3fe4d210231f44df0ef15d3da5f32d9ff445",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "c15ddd00a9927b56f5c655a41f976f79bd848a20cce91fc14227751872a1cc27",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "9c5a897f9d9fcfe60d90631d766ae62b4bf1edd76633fa7a4b2f8c87e036789b",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "18a6a4a8e29310db74c01b9d85b30e708e0b1fd8d9a2d01a259b82fe4d112422",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-ext-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "eadedd9e13c2582430a9fb1519eb86152fdabb483a6f66d90f8d8a52e977a1b7",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-ext-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "399f94d75aa73403e40e2353e8c0cc75c38f7362a6ca263b3b02d9723157ffe5",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-greek-ext-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "33bc91a610e159df66b874231f4c8f0037ac947fdd1b270cc60a7ee658a2c21f",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "a7d0a50f15d389cad679238466bdb5fc9787aa0715719064ce25abaff042820d",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-ext-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "6744a7f509ebc6ab220a6cd4ea77e898adf014f03d88dcda5d45d8a9feefb4e9",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-ext-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "e4bdf67b0cd15ca9e184509275be95db942195d3cc2b17f6a0452f2adf75d0bf",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-latin-ext-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "eade55593308b9e4916dd7f47826929ce3e40cad85a2b338d56e5fd1e7bf8e5e",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-vietnamese-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "547ad9fdaeb0ae43487f4b8a02e47c36553c0c0cb73c8aa98f93b7b615f6b55d",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-vietnamese-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "1aeb94ae9db052a4a2fe6f3046f928cff1fdbd7abdf870a9a01c13cae6faeba5",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/inter/5.3.0/files/inter-vietnamese-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "37852ffd38e1064bd06a0b95aed12cbb4f248c6f0b5ffcf9c1a4ffc40500b22c",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/share-tech-mono/5.3.0/LICENSE",
+      "package": "@fontsource/share-tech-mono",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/share-tech-mono/-/share-tech-mono-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "9909bc951ab73dcf212a1675aab327ffafa853c2b8e8d11a066b1bcc57afeefb",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2",
+      "package": "@fontsource/share-tech-mono",
+      "version": "5.3.0",
+      "tarball": "https://registry.npmjs.org/@fontsource/share-tech-mono/-/share-tech-mono-5.3.0.tgz",
+      "license": "OFL-1.1",
+      "sha256": "41e6b9f297f7d9a2df2aaa274092f76d2f72711a15ca455f7f4f4f92caf16b72",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "fonts/2026-12-05/fonts.css",
+      "package": null,
+      "version": null,
+      "tarball": null,
+      "source": "tests/fixtures/vendor-sources/google-fonts/css2.css (Google Fonts CSS saved 2026-12-05), each src rewritten to the vendored woff2 file of the matching @fontsource rule",
+      "license": "generated stylesheet (the fonts it references are OFL-1.1)",
+      "sha256": "30c8d5a71c2a03ff26618b632dea623b6d444d1a5f2322a1fb68d381ab43a319",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "marked/15.0.12/LICENSE.md",
+      "package": "marked",
+      "version": "15.0.12",
+      "tarball": "https://registry.npmjs.org/marked/-/marked-15.0.12.tgz",
+      "license": "MIT",
+      "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "marked/15.0.12/lib/marked.esm.js",
+      "package": "marked",
+      "version": "15.0.12",
+      "tarball": "https://registry.npmjs.org/marked/-/marked-15.0.12.tgz",
+      "license": "MIT",
+      "sha256": "29e25cdf1a06075c90e9885af06ddd23fb22a5424ed23a61dda986c73a8af641",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "marked/15.0.12/marked.min.js",
+      "package": "marked",
+      "version": "15.0.12",
+      "tarball": "https://registry.npmjs.org/marked/-/marked-15.0.12.tgz",
+      "license": "MIT",
+      "sha256": "3e7e7d7feb3e5d58cb6c804f68ab5c24cc7e5eb6270fd6e5cbb9124739217d0c",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "three/0.149.0/LICENSE",
+      "package": "three",
+      "version": "0.149.0",
+      "tarball": "https://registry.npmjs.org/three/-/three-0.149.0.tgz",
+      "license": "MIT",
+      "sha256": "852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "three/0.149.0/build/three.min.js",
+      "package": "three",
+      "version": "0.149.0",
+      "tarball": "https://registry.npmjs.org/three/-/three-0.149.0.tgz",
+      "license": "MIT",
+      "sha256": "8a5f7249903b54d30f79f708699d2fed2d6a1d0741a4cd41377d1f01bb5a2271",
+      "date": "2026-12-06"
+    },
+    {
+      "path": "three/0.149.0/build/three.module.js",
+      "package": "three",
+      "version": "0.149.0",
+      "tarball": "https://registry.npmjs.org/three/-/three-0.149.0.tgz",
+      "license": "MIT",
+      "sha256": "450d60513f2a2148c9648d89418c5507908455458b191747be2492262791693c",
+      "date": "2026-12-06"
+    }
+  ]
+}

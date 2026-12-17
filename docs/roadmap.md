@@ -1297,12 +1297,18 @@ item's types, v1.2.5). File references follow §4.12.
 
   The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
 - **Entry URLs** come from `tests/helpers/urls.js`: `CLASSIC_URL` (`'/'`) from v1.1.0; `V1_URL` (`'/v1/'`) and
-  `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0; `PREVIEW_URL` and `REAL_URL` from v1.3.1. The
+  `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0. The characterization run is the specs that
+  `tests/unit/characterization-set.test.js` lists (`tasks-*`, `files-*`, `look-*` and four specs of how classic loads), each
+  wrapping its tests in `characterize()` (`tests/helpers/characterize.js`), which fails a test that loads classic at another
+  URL than its own. `PREVIEW_URL` and `REAL_URL` from v1.3.1. The
   switch-over changes `CLASSIC_URL` to `'/v1/'`, `REAL_URL` to `'/'` and `CHARACTERIZATION_URLS` to `[V1_URL]`, so
   every classic and real-mode test moves with those edits.
 - **Classic source paths** come from `tests/helpers/paths.js`: `CLASSIC_DIR` (`'.'`) from v1.1.0, and `CLASSIC_DIRS`
   (`['.', 'v1']`) from v1.3.0. Every test that reads classic's files from disk (the versioned-URL test of v1.1.1, the
-  mini-Markdown XSS corpus of v1.1.3, the frozen-format tests) uses them. The switch-over sets `CLASSIC_DIR` to `'v1'`
+  mini-Markdown XSS corpus of v1.1.3, the frozen-format tests) uses them. From v1.3.0 the tests whose subject is
+  classic's served files, the XSS corpus and the frozen-format describes loop over `CLASSIC_DIRS`; classic's other vm
+  behaviour tests read `CLASSIC_DIR`, since `tests/unit/v1-snapshot.test.js` keeps `v1/` byte-equal until the
+  switch-over. The switch-over sets `CLASSIC_DIR` to `'v1'`
   and `CLASSIC_DIRS` to `['v1']`.
 - **A unit test greps the specs:** every `page.goto` or new-page URL is a `urls.js` constant (optionally with a query
   or hash added by a helper) or starts with `/__dev/` or `/tests/harness/`; and no test reads `index.html`, `js/` or
@@ -2229,9 +2235,10 @@ table at the switch-over). The root stays classic until the switch-over.
   events, import, restore, backups, deferred deletion, classic side by side) runs on the dev-only `/real.html` with
   fixture data (§6). Preview tests cover the copy, Reset, the banner, the single-tab lock and isolation.
 
-- [ ] **v1.3.0 — Classic snapshot** (starts after CP-1 sign-off and any CP-1 fixes)
+- [x] **v1.3.0 — Classic snapshot** (starts after CP-1 sign-off and any CP-1 fixes)
   - Copy classic (with the 1.1 fixes) to `v1/` with its own `vendor/`, `img/`, `ABOUT.md` and version notes. Paths
-    become relative, and it is served with the classic CSP.
+    become relative (they already are since v1.1.4, B17, so the copy has no rewrites, and the equality test covers every
+    file of `v1/`), and it is served with the classic CSP.
   - The server answers `/v1` with a 301 to `/v1/`, tested.
   - A unit test, active until the switch-over, checks that `v1/js/*.js` and `v1/css/*.css` equal the root classic files
     byte for byte, apart from the documented path rewrites. Any classic fix before the switch-over then has to update both.

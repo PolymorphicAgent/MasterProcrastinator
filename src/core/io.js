@@ -68,6 +68,21 @@ export const TASKS_SIZE_LIMIT = 4500000;
  */
 export const GROUP_SIZE_LIMIT = 524288;
 
+/**
+ * A count of the work the indexed and bounded parts of an import do (parent ruling on a v1.2.5 test, v1.3.0 fix loop 1, FX0-2): a unit test
+ * asserts on these, never on the wall clock, which fails on a busy machine. Nothing in the module reads it. `alignTables` and `alignCells`
+ * are the tables of the attachment alignment actually computed (`strictTable`, and the weighted table of `alignPairs`) and their cells,
+ * `themeKeys` the theme keys `importThemes` made (`cleanKey`, `cleanKeyWithoutId`), `fileKeys` the file keys the tile and task-file
+ * indexes made. `resetWork()` zeroes it.
+ */
+export const WORK = { alignTables: 0, alignCells: 0, themeKeys: 0, fileKeys: 0 };
+export function resetWork() {
+  WORK.alignTables = 0;
+  WORK.alignCells = 0;
+  WORK.themeKeys = 0;
+  WORK.fileKeys = 0;
+}
+
 const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
 const importString = (v, fallback) => (isNonEmptyString(v) ? v : fallback);
 const isBlob = (v) => typeof Blob !== 'undefined' && v instanceof Blob;
@@ -654,7 +669,10 @@ export function preparedContent(prepared, records) {
 }
 
 /** The identity of a file by its digest and stored type (`sha` and `type` are strings for a file made by `makeFile` and a readable record). */
-const fileKey = (f) => `${f.sha}\u0000${f.type}`;
+const fileKey = (f) => {
+  WORK.fileKeys++;
+  return `${f.sha}\u0000${f.type}`;
+};
 const entryOf = (d) => d.entry || { name: d.name, type: d.type };
 /**
  * Does an imported marker stand for this local descriptor's entry? The names are equal, and the types are equal or name one stored type
@@ -715,6 +733,8 @@ function strictTable(imp, loc) {
   const n = imp.length;
   const m = loc.length;
   const w = m + 1;
+  WORK.alignTables++;
+  WORK.alignCells += (n + 1) * w;
   const ok = new Uint8Array((n + 1) * w);
   ok[n * w + m] = 1;
   for (let i = n; i >= 0; i--) {
@@ -778,6 +798,8 @@ function alignPairs(imp, loc, budget = null) {
   // The weight of pairing imp[i] with loc[j]: 0 (not made) for a file or an unpairable entry. The order is lexicographic (FX5-19): one
   // pair with a present entry (n + 1, n the imported entries) outweighs any number of pairs with missing ones (1 each, at most n in all).
   const weight = (i, j) => (imp[i].omitted === true && pairable(imp[i], loc[j]) ? (loc[j].missing === true ? 1 : n + 1) : 0);
+  WORK.alignTables++;
+  WORK.alignCells += (n + 1) * w;
   const best = new Int32Array((n + 1) * w);
   for (let i = n; i >= 0; i--) {
     for (let j = m; j >= 0; j--) {
@@ -1052,10 +1074,12 @@ const withoutId = (theme) => {
   return copy;
 };
 const cleanKey = (theme) => {
+  WORK.themeKeys++;
   const cleaned = cleanImportedTheme(theme);
   return cleaned === null ? null : canonicalJSON(cleaned);
 };
 const cleanKeyWithoutId = (theme) => {
+  WORK.themeKeys++;
   const cleaned = cleanImportedTheme(theme);
   return cleaned === null ? null : canonicalJSON(withoutId(cleaned));
 };

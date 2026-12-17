@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { CORPUS } from '../helpers/desc-corpus.js';
 import { MD_CORPUS_EXTRA } from '../helpers/md-corpus.js';
+import { CLASSIC_DIRS } from '../helpers/paths.js';
 import { loadUntrusted } from '../helpers/untrusted-vm.js';
 
 const u = loadUntrusted();
@@ -22,7 +23,7 @@ const decodeEntities = (s) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTI
  * Tokenize `html` like a browser and check it. Returns { text, links, tags } (text: the decoded text of the whole output, links:
  * [{ href, text }] in order, tags: every start tag name in order). Throws on anything the brief forbids.
  */
-function scan(html) {
+function scanWith(u, html) {
   let text = '';
   const links = [];
   const tags = [];
@@ -98,6 +99,7 @@ function scan(html) {
   return { text, links, tags };
 }
 
+const scan = (html) => scanWith(u, html);
 const anchor = (href, text, hrefAttr) => `<a href="${hrefAttr ?? href}" target="_blank" rel="noopener noreferrer">${text ?? href}</a>`;
 
 describe('escapeHTML', () => {
@@ -407,48 +409,55 @@ describe('renderDescription: $-patterns never reach a replacement string', () =>
   });
 });
 
-describe('renderDescription: the XSS corpus (OWASP filter evasion and more)', () => {
-  const corpus = [...CORPUS, ...MD_CORPUS_EXTRA]; // v1.2.0: the new app's extra strings go through classic's scanner too
+for (const dir of CLASSIC_DIRS) {
+  describe(`classic in ${dir}: renderDescription: the XSS corpus (OWASP filter evasion and more)`, () => {
+    // each folder's own js/untrusted.js (v1.3.0, CLASSIC_DIRS), scanned with its own isSafeLinkURL
+    const ud = loadUntrusted(dir);
+    const render = (text) => ud.renderDescription(text);
+    const scan = (html) => scanWith(ud, html);
 
-  test('every output passes the scanner: only the allowed elements and attributes, no < from the input, only safe hrefs', () => {
-    for (const typed of corpus) {
-      const html = render(typed);
-      try {
-        scan(html);
-      } catch (err) {
-        assert.fail(`${JSON.stringify(typed)} gave ${JSON.stringify(html)}: ${err.message}`);
+    const corpus = [...CORPUS, ...MD_CORPUS_EXTRA]; // v1.2.0: the new app's extra strings go through classic's scanner too
+
+    test('every output passes the scanner: only the allowed elements and attributes, no < from the input, only safe hrefs', () => {
+      for (const typed of corpus) {
+        const html = render(typed);
+        try {
+          scan(html);
+        } catch (err) {
+          assert.fail(`${JSON.stringify(typed)} gave ${JSON.stringify(html)}: ${err.message}`);
+        }
       }
-    }
-  });
+    });
 
-  test('text that is no link or Markdown shows as typed: the decoded text of the output equals the input', () => {
-    for (const typed of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '&lt;b&gt; &amp; &#106;', '"><b>x</b>', "it's 5 > 3 & 2 < 4", '<a href="javascript:alert(1)">click</a>']) {
-      assert.equal(scan(render(typed)).text, typed);
-      assert.deepEqual(scan(render(typed)).tags, []);
-    }
-  });
+    test('text that is no link or Markdown shows as typed: the decoded text of the output equals the input', () => {
+      for (const typed of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '&lt;b&gt; &amp; &#106;', '"><b>x</b>', "it's 5 > 3 & 2 < 4", '<a href="javascript:alert(1)">click</a>']) {
+        assert.equal(scan(render(typed)).text, typed);
+        assert.deepEqual(scan(render(typed)).tags, []);
+      }
+    });
 
-  test('the output of the pinned B6 description has no b or img element and shows its markup as text', () => {
-    const typed = 'before <b id="b06-injected">bold</b> <img id="b06-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onload="window.__b06 = 1"> after';
-    const scanned = scan(render(typed));
-    assert.deepEqual(scanned.tags, []);
-    assert.equal(scanned.text, typed);
-  });
+    test('the output of the pinned B6 description has no b or img element and shows its markup as text', () => {
+      const typed = 'before <b id="b06-injected">bold</b> <img id="b06-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onload="window.__b06 = 1"> after';
+      const scanned = scan(render(typed));
+      assert.deepEqual(scanned.tags, []);
+      assert.equal(scanned.text, typed);
+    });
 
-  test('the allowed elements come out of Markdown only, and with no attributes except on <a>', () => {
-    const typed = '# h1\n## h2\n### h3\n> quote\n**b** *i* `code`\n- item\n[l](https://a.com) https://b.com\n\n';
-    const scanned = scan(render(typed));
-    assert.deepEqual([...new Set(scanned.tags)].sort(), ['a', 'b', 'blockquote', 'br', 'code', 'h1', 'h2', 'h3', 'i', 'li', 'ul']);
-  });
+    test('the allowed elements come out of Markdown only, and with no attributes except on <a>', () => {
+      const typed = '# h1\n## h2\n### h3\n> quote\n**b** *i* `code`\n- item\n[l](https://a.com) https://b.com\n\n';
+      const scanned = scan(render(typed));
+      assert.deepEqual([...new Set(scanned.tags)].sort(), ['a', 'b', 'blockquote', 'br', 'code', 'h1', 'h2', 'h3', 'i', 'li', 'ul']);
+    });
 
-  test('a long run of unmatched markup stays linear', () => {
-    const start = Date.now();
-    render('[' .repeat(20000) + '](' + 'https://a.com/'.repeat(2000));
-    render('*'.repeat(20000));
-    render('https://' + 'a'.repeat(200000));
-    assert.ok(Date.now() - start < 3000, 'took too long');
+    test('a long run of unmatched markup stays linear', () => {
+      const start = Date.now();
+      render('[' .repeat(20000) + '](' + 'https://a.com/'.repeat(2000));
+      render('*'.repeat(20000));
+      render('https://' + 'a'.repeat(200000));
+      assert.ok(Date.now() - start < 3000, 'took too long');
+    });
   });
-});
+}
 
 describe('the list rule takes linear time and gives the older rule\'s output (v1.1.3, R8: LNK-1, OPS-1)', () => {
   const OLD_RULE = (s) => s.replace(/^\s*[-*] (.*$)/gim, '<ul><li>$1</li></ul>');

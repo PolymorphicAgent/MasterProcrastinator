@@ -52,6 +52,7 @@ MP_WORKERS=4 npm test                # unit, server and e2e; PowerShell: $env:MP
 | `css/` | One stylesheet per concern |
 | `vendor/` | The bundled libraries and fonts, with a manifest of their sources and checksums |
 | `version-readmes/` | "What's new" notes shown once after an update |
+| `v1/` | A byte-for-byte copy of the classic app (1.1), served at `/v1/` with its own libraries, images and notes; it stays when the new app replaces the root |
 | `server/` | `mp-server.mjs`, the dependency-free static server for development and production, and its libraries |
 | `tests/` | Unit, server and Playwright tests, their helpers and fixtures |
 | `tools/` | Dev tools: `doctor`, `check-host`, `check-container` and `look` (the look check of a UI change) |

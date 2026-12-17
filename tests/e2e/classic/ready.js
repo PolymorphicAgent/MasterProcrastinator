@@ -11,8 +11,11 @@ export async function waitForLoaded(page) {
   await page.waitForFunction(() => document.getElementById('progressBar')?.style.width !== '' && state.loaded === true);
 }
 
-/** page.goto(CLASSIC_URL), then wait until the app is loaded. (A test that needs a query or a hash goes there itself, then waitForLoaded.) */
-export async function gotoClassic(page) {
-  await page.goto(CLASSIC_URL);
+/**
+ * page.goto(base), then wait until the app is loaded; `base` is CLASSIC_URL, or the base a characterized test receives from
+ * characterize() (v1.3.0). (A test that needs a query or a hash goes there itself, then waitForLoaded.)
+ */
+export async function gotoClassic(page, base = CLASSIC_URL) {
+  await page.goto(base);
   await waitForLoaded(page);
 }

@@ -23,7 +23,7 @@ import { classicCommit, classicLoad, finish, item, settle, storeWorld } from '..
 import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
-import { TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
+import { ALIGN_BUDGET_CELLS, TASKS_SIZE_LIMIT, WORK, createIO, resetWork } from '../../src/core/io.js';
 import { createFirstLoad } from '../../src/core/migrate.js';
 import { isObj, parseJSON } from '../../src/core/schema.js';
 
@@ -518,7 +518,7 @@ describe('markers keep the local files (item 11)', () => {
   // each: every item has the local item's plain part, so each is compared with it. One cell budget serves the whole preview and again the whole
   // apply (`ALIGN_BUDGET_CELLS`: four tables of this size), so each finishes in a bounded time (the old cost was about 200 ms a comparison) and
   // the result is the documented one: four compare equal (unchanged), the other 36 count as different content (new items, never merged away).
-  // Mutation: the budget not spent.
+  // Mutation: the budget not spent (`spendCells` always true): 40 tables each, not 4. The work is counted (`WORK`), not timed.
   test('a local item with 990 attachments against 40 file items with 990 markers each: preview and apply are bounded and give the documented counts', async () => {
     const N = 990;
     const X = item('t_big', { title: 'Big', updatedAt: 100 });
@@ -529,20 +529,22 @@ describe('markers keep the local files (item 11)', () => {
     const markers = Array.from({ length: N }, (_, i) => ({ name: `other${i}.png`, type: 'image/png', omitted: true }));
     const { id: _id, updatedAt: _u, attachments: _a, ...samePlain } = X;
     const items = Array.from({ length: 40 }, () => ({ ...samePlain, attachments: markers }));
-    const t0 = performance.now();
+    resetWork();
     const p = await preview(a, exportText(items));
-    const previewMs = performance.now() - t0;
+    // The work is counted, not timed (fix loop 1, FX0-2): the preview is one decision, so one budget, four tables of 991 x 991 cells.
+    assert.equal(WORK.alignTables, 4, 'the budget buys four tables: the 36 other comparisons are refused, not computed');
+    assert.ok(WORK.alignCells <= ALIGN_BUDGET_CELLS, `the preview computed ${WORK.alignCells} cells, over one budget of ${ALIGN_BUDGET_CELLS}`);
     assert.equal(p.status, 'ok', JSON.stringify(p));
     assert.deepEqual([p.preview.merge.counts.unchanged, p.preview.merge.counts.new], [4, 36]);
-    assert.ok(previewMs < 4000, `the preview took ${previewMs} ms`);
-    const t1 = performance.now();
+    resetWork();
     const r = await apply(a, p.plan, { mode: 'merge' }, 600);
-    const applyMs = performance.now() - t1;
+    // The apply decides twice (the outcome for its counts, then inside the lock on the fresh list), each with a fresh budget of its own.
+    assert.equal(WORK.alignTables, 8, 'two decisions, four tables each');
+    assert.ok(WORK.alignCells <= 2 * ALIGN_BUDGET_CELLS, `the apply computed ${WORK.alignCells} cells, over two budgets`);
     assert.equal(r.status, 'written', JSON.stringify(r));
     assert.equal(r.tasks.counts.unchanged, 4);
     assert.equal(r.tasks.counts.new, 36);
     assert.equal(readJSON(w, 'hw.tasks').length, 37);
-    assert.ok(applyMs < 4000, `the apply took ${applyMs} ms`);
   });
 
   // (fix loop 1, FX5-4) A marker names a file by its label (classic keeps `image/svg+xml`, v2's import stores the sniffed
