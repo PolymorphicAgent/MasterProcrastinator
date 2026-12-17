@@ -327,7 +327,9 @@ describe('the IndexedDB adapter: constants and arguments', () => {
     assert.equal(db.readOnly, false);
     assert.deepEqual([...db.stores], ['files']);
     assert.equal(Object.isFrozen(db.stores), true);
-    for (const f of ['get', 'keys', 'put', 'delete', 'close']) assert.equal(typeof db[f], 'function', f);
+    // Changes on purpose in v1.3.1: the handle gains `batch` (brief item 9); v1.2.1 listed get, keys, put, delete and close.
+    for (const f of ['get', 'keys', 'put', 'delete', 'batch', 'close']) assert.equal(typeof db[f], 'function', f);
+    assert.deepEqual(Object.keys(db), ['name', 'readOnly', 'stores', 'get', 'keys', 'put', 'delete', 'batch', 'close']);
   });
 });
 
@@ -771,6 +773,204 @@ describe('the IndexedDB adapter: get, keys, delete', () => {
     await settle();
     assert.equal(t.state, 'resolved');
     assert.deepEqual(ctx.fake.records(FILES_DB, 'files'), []);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('the IndexedDB adapter: batch on mpPreview (v1.3.1, brief item 9)', () => {
+  const PREVIEW_LAYOUT = [{ name: 'kv', keyPath: 'key' }, { name: 'files', keyPath: 'id' }];
+  const kvRec = (key, value = 'v') => ({ key, value });
+
+  async function previewCtx(options = {}) {
+    const ctx = setupIdb({ names: [PREVIEW_DB], ...options });
+    ctx.fake.seed(PREVIEW_DB, 1, PREVIEW_LAYOUT, [['kv', kvRec('hw.a', '1')], ['kv', kvRec('hw.b', '2')], ['files', rec('f_old')]]);
+    const t = track(ctx.idb.open(PREVIEW_DB));
+    await settle();
+    assert.equal(t.state, 'resolved');
+    return { ...ctx, db: t.value };
+  }
+
+  const keysOf = (ctx, store) => ctx.fake.records(PREVIEW_DB, store).map(([k]) => k);
+
+  test('a clear, puts and deletes over kv and files land as ONE transaction (both stores, complete), in ops order', async () => {
+    const ctx = await previewCtx();
+    const before = ctx.fake.log.length;
+    const t = track(ctx.db.batch(['kv', 'files'], [
+      { op: 'clear', store: 'kv' },
+      { op: 'clear', store: 'files' },
+      { op: 'put', store: 'kv', record: kvRec('hw.x', 'X') },
+      { op: 'put', store: 'kv', record: kvRec('hw.y', 'Y') },
+      { op: 'put', store: 'files', record: rec('f_new') },
+      { op: 'delete', store: 'kv', key: 'hw.y' },
+    ]));
+    await settle();
+    assert.equal(t.state, 'resolved');
+    assert.equal(t.value, undefined);
+    assert.equal(ctx.fake.log.length, before + 1, 'exactly one transaction');
+    const entry = ctx.fake.log.at(-1);
+    assert.deepEqual(entry.store, ['kv', 'files']);
+    assert.equal(entry.mode, 'readwrite');
+    assert.equal(entry.outcome, 'complete');
+    assert.deepEqual(entry.ops, ['clear', 'clear', 'put', 'put', 'put', 'delete']);
+    assert.deepEqual(keysOf(ctx, 'kv'), ['hw.x']);
+    assert.deepEqual(keysOf(ctx, 'files'), ['f_new']);
+  });
+
+  test('the transaction exists when batch() returns (its synchronous step), before any promise continuation', async () => {
+    const ctx = await previewCtx();
+    const before = ctx.fake.log.length;
+    const p = ctx.db.batch(['kv'], [{ op: 'put', store: 'kv', record: kvRec('hw.s') }]);
+    assert.equal(ctx.fake.log.length, before + 1, 'created in the call, not in a later task');
+    assert.equal(ctx.fake.log.at(-1).outcome, 'pending');
+    await settle();
+    await p;
+  });
+
+  test('a request error (a fault on one put) aborts the whole batch: the clear is undone and the other records are unchanged', async () => {
+    const ctx = await previewCtx();
+    ctx.fake.onRequest = ({ op, key }) => (op === 'put' && key === 'hw.bad' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const t = track(ctx.db.batch(['kv', 'files'], [
+      { op: 'clear', store: 'kv' },
+      { op: 'put', store: 'kv', record: kvRec('hw.good') },
+      { op: 'put', store: 'kv', record: kvRec('hw.bad') },
+      { op: 'put', store: 'files', record: rec('f_new') },
+    ]));
+    ctx.fake.onRequest = null;
+    await settle();
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'QuotaExceededError', "the transaction's error, unchanged");
+    assert.equal(ctx.fake.log.at(-1).outcome, 'abort');
+    assert.deepEqual(keysOf(ctx, 'kv'), ['hw.a', 'hw.b'], 'the clear is undone, the good put never landed');
+    assert.deepEqual(keysOf(ctx, 'files'), ['f_old']);
+  });
+
+  test('the deadline aborts the transaction and rejects TimeoutError; nothing of the batch lands, and a request that was late is cancelled', async () => {
+    const ctx = await previewCtx();
+    ctx.fake.onRequest = ({ op, key }) => (op === 'put' && key === 'hw.late' ? { kind: 'late', afterMs: OP_DEADLINE_MS * 3 } : undefined);
+    const t = track(ctx.db.batch(['kv'], [
+      { op: 'clear', store: 'kv' },
+      { op: 'put', store: 'kv', record: kvRec('hw.first') },
+      { op: 'put', store: 'kv', record: kvRec('hw.late') },
+    ]));
+    ctx.fake.onRequest = null;
+    await settle(OP_DEADLINE_MS - 1);
+    assert.equal(t.state, 'pending');
+    await settle(1);
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'TimeoutError');
+    assert.ok(t.error instanceof DOMException);
+    await settle(OP_DEADLINE_MS * 4);
+    assert.equal(ctx.fake.log.at(-1).outcome, 'abort');
+    assert.deepEqual(keysOf(ctx, 'kv'), ['hw.a', 'hw.b']);
+    assert.equal(ctx.fake.log.filter((e) => e.mode === 'readwrite').length, 1, 'no clean-up transaction: an aborted batch leaves nothing');
+  });
+
+  test('deadlineMs overrides the deadline, and Infinity sets no timer', async () => {
+    const ctx = await previewCtx();
+    ctx.fake.onRequest = () => ({ kind: 'never' });
+    const short = track(ctx.db.batch(['kv'], [{ op: 'put', store: 'kv', record: kvRec('hw.s') }], { deadlineMs: 50 }));
+    ctx.fake.onRequest = null;
+    await settle(50);
+    assert.equal(short.state, 'rejected');
+    assert.equal(short.error.name, 'TimeoutError');
+    ctx.fake.onRequest = () => ({ kind: 'never' });
+    const forever = track(ctx.db.batch(['kv'], [{ op: 'put', store: 'kv', record: kvRec('hw.s') }], { deadlineMs: Infinity }));
+    ctx.fake.onRequest = null;
+    await settle(10 * OP_DEADLINE_MS);
+    assert.equal(forever.state, 'pending');
+  });
+
+  test('a request that cannot be made (a DataCloneError on the third op) aborts: the first two ops never land', async () => {
+    const ctx = await previewCtx();
+    const before = ctx.fake.log.length;
+    const t = track(ctx.db.batch(['kv'], [
+      { op: 'clear', store: 'kv' },
+      { op: 'put', store: 'kv', record: kvRec('hw.good') },
+      { op: 'put', store: 'kv', record: { key: 'hw.bad', value() {} } },
+    ]));
+    await settle();
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'DataCloneError');
+    assert.equal(ctx.fake.log.length, before + 1);
+    assert.equal(ctx.fake.log.at(-1).outcome, 'abort');
+    assert.deepEqual(keysOf(ctx, 'kv'), ['hw.a', 'hw.b']);
+  });
+
+  test('every other database refuses a batch with a TypeError before anything else, and the fake logs no transaction', async () => {
+    const ctx = setupIdb();
+    const real = await openFiles(ctx);
+    const before = ctx.fake.log.length;
+    const ops = [{ op: 'clear', store: 'files' }];
+    // `settle` first: a batch that was wrongly accepted would wait for the mock clock, and must fail the test, not hang it
+    const refused = async (promise, check, message) => {
+      const t = track(promise);
+      await settle();
+      assert.equal(t.state, 'rejected', message);
+      assert.ok(check(t.error), message);
+    };
+    await refused(real.batch(['files'], ops), (e) => e instanceof TypeError && /idb\.batch: only the preview database takes a batch/.test(e.message), 'refused with the TypeError');
+    await refused(real.batch('nonsense', 'nonsense'), (e) => e instanceof TypeError && /only the preview database/.test(e.message), 'the name check comes first');
+    assert.equal(ctx.fake.log.length, before, 'no transaction was made');
+    // a read-only handle of masterProcrastinator: still the TypeError, not a ReadOnlyError
+    const ro = setupIdb({ readOnly: true });
+    ro.fake.seed(FILES_DB, 1, LAYOUT, [['files', rec('f_a')]]);
+    const opened = track(ro.idb.open(FILES_DB));
+    await settle();
+    await refused(opened.value.batch(['files'], ops), (e) => e instanceof TypeError && !(e instanceof ReadOnlyError), 'a TypeError even when read-only');
+    assert.deepEqual(ro.fake.records(FILES_DB, 'files').map(([k]) => k), ['f_a']);
+    assert.deepEqual(ctx.fake.records(FILES_DB, 'files').length, 0);
+  });
+
+  test('a read-only mpPreview handle throws ReadOnlyError and makes no transaction', async () => {
+    const ctx = await previewCtx({ readOnly: true });
+    const before = ctx.fake.log.length;
+    await assert.rejects(ctx.db.batch(['kv'], [{ op: 'clear', store: 'kv' }]), (e) => e instanceof ReadOnlyError && /batch/.test(e.message));
+    assert.equal(ctx.fake.log.length, before);
+    assert.deepEqual(keysOf(ctx, 'kv'), ['hw.a', 'hw.b']);
+  });
+
+  test('an empty ops resolves undefined with no transaction', async () => {
+    const ctx = await previewCtx();
+    const before = ctx.fake.log.length;
+    assert.equal(await ctx.db.batch(['kv'], []), undefined);
+    assert.equal(ctx.fake.log.length, before);
+  });
+
+  test('each argument check is a TypeError naming idb.batch and the field, never a value, and makes no transaction', async () => {
+    const ctx = await previewCtx();
+    const before = ctx.fake.log.length;
+    const one = [{ op: 'clear', store: 'kv' }];
+    const bad = [
+      [[], one, {}, /stores/],
+      ['kv', one, {}, /stores/],
+      [[''], one, {}, /stores/],
+      [[5], one, {}, /stores/],
+      [['nope'], one, {}, /store/],
+      [['kv', 'kv'], one, {}, /repeat/],
+      [['kv'], 'x', {}, /ops/],
+      [['kv'], [null], {}, /op/],
+      [['kv'], [{ op: 'drop', store: 'kv' }], {}, /op\.op/],
+      [['kv'], [{ op: 'clear' }], {}, /op\.store/],
+      [['kv'], [{ op: 'clear', store: 'files' }], {}, /op\.store/],
+      [['kv'], [{ op: 'put', store: 'kv' }], {}, /op\.record/],
+      [['kv'], [{ op: 'put', store: 'kv', record: null }], {}, /op\.record/],
+      [['kv'], [{ op: 'put', store: 'kv', record: { id: 'x', value: 'SECRET' } }], {}, /op\.record\.key/],
+      [['kv'], [{ op: 'put', store: 'kv', record: { key: '', value: 'SECRET' } }], {}, /op\.record\.key/],
+      [['files'], [{ op: 'put', store: 'files', record: { key: 'x' } }], {}, /op\.record\.id/],
+      [['kv'], [{ op: 'delete', store: 'kv' }], {}, /key/],
+      [['kv'], [{ op: 'delete', store: 'kv', key: '' }], {}, /key/],
+      [['kv'], one, { deadlineMs: 0 }, /deadlineMs/],
+      [['kv'], one, { deadlineMs: -5 }, /deadlineMs/],
+      [['kv'], one, { deadlineMs: '10' }, /deadlineMs/],
+    ];
+    for (const [stores, ops, options, re] of bad) {
+      await assert.rejects(
+        ctx.db.batch(stores, ops, options),
+        (e) => e instanceof TypeError && /idb\.batch/.test(e.message) && re.test(e.message) && !/SECRET/.test(e.message),
+        JSON.stringify([stores, ops, options]),
+      );
+    }
+    assert.equal(ctx.fake.log.length, before, 'no transaction for any bad argument');
   });
 });
 
