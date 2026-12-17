@@ -9,14 +9,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
-import { REPO_ROOT, classicPath } from '../helpers/paths.js';
+import { CLASSIC_DIRS, REPO_ROOT, classicPathIn } from '../helpers/paths.js';
 import { caseProblems, cssUrls, htmlReferences, jsPathLiterals, localTarget, trackedFiles } from '../helpers/repo-lint.js';
 
 const read = (repoPath) => fs.readFileSync(path.join(REPO_ROOT, repoPath), 'utf8');
-/** Classic's folder as a repository path ('' while it is the root). */
-const CLASSIC = path.relative(REPO_ROOT, classicPath()).split(path.sep).join('/');
+/** Classic's folder `dir` as a repository path ('' for the root). */
+const classicRel = (dir) => path.relative(REPO_ROOT, classicPathIn(dir)).split(path.sep).join('/');
 
-describe('every local reference of the page matches a tracked path exactly', () => {
+// Since v1.3.0 the page's references run over every classic folder (CLASSIC_DIRS: the root and the snapshot v1/); the
+// stylesheet test already reads every tracked .css, v1/'s included.
+for (const dir of CLASSIC_DIRS) describe(`classic in ${dir}: every local reference of the page matches a tracked path exactly`, () => {
+  const CLASSIC = classicRel(dir);
   let files;
   before(async () => {
     files = await trackedFiles();
@@ -29,7 +32,7 @@ describe('every local reference of the page matches a tracked path exactly', () 
   }
 
   test("index.html's local src and href", () => {
-    const refs = htmlReferences(fs.readFileSync(classicPath('index.html'), 'utf8'))
+    const refs = htmlReferences(fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8'))
       .map((ref) => ({ from: 'index.html', ref, target: localTarget(ref, CLASSIC) }))
       .filter((r) => r.target !== null);
     assert.ok(refs.some((r) => r.target.endsWith('js/app.js')) && refs.some((r) => r.target.endsWith('css/todo.css')), 'it saw the scripts and the stylesheets');
@@ -47,7 +50,8 @@ describe('every local reference of the page matches a tracked path exactly', () 
   });
 
   test("every 'img/', 'css/' or 'vendor/' string literal of js/*.js", () => {
-    const scripts = files.filter((f) => /^js\/[^/]+\.js$/.test(f));
+    const prefix = CLASSIC === '' ? '' : `${CLASSIC}/`;
+    const scripts = files.filter((f) => f.startsWith(`${prefix}js/`) && /^js\/[^/]+\.js$/.test(f.slice(prefix.length)));
     assert.ok(scripts.length >= 8, `${scripts.length} scripts`);
     const refs = [];
     for (const script of scripts) {

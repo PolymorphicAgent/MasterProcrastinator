@@ -13,11 +13,12 @@
 // `s.sandbox.blocked` is what `storeUI.adoptBlocked()` answers (the dialog with unsaved input) and `s.sandbox.dragging` what `storeUI.dragging()` answers (a card is being dragged). Values that come out of the context are made of the
 // context's own Array and Object, so compare them through `s.plain(value)` (a JSON round trip) with `assert.deepEqual`.
 //
-// store.js is read through paths.js (classicPath), like every test that reads classic's files.
+// store.js is read through paths.js (classicPathIn), like every test that reads classic's files; `dir` (one of CLASSIC_DIRS,
+// default CLASSIC_DIR, v1.3.0) picks the folder and is not passed into the sandbox.
 
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { classicPath } from './paths.js';
+import { CLASSIC_DIR, classicPathIn } from './paths.js';
 
 export { sealOf, sealedLocal } from './seal.js'; // computed here, independently of store.js
 
@@ -46,7 +47,7 @@ export function fakeStorage(initial = {}) {
   return { map, log, api, failSetItem: (predicate) => { failing = predicate; } };
 }
 
-export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [], putBackAnswers = null, globals = {} } = {}) {
+export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptAnswers = [], putBackAnswers = null, globals = {}, dir = CLASSIC_DIR } = {}) {
   const storage = fakeStorage(local);
   const timers = [];
   let now = 0;
@@ -89,7 +90,7 @@ export function loadStore({ local = {}, state = {}, confirmAnswers = [], promptA
   const ctx = vm.createContext(sandbox);
   const init = { tasks: [], sort: 'manual', loaded: true, unreadable: false, ...state };
   vm.runInContext(`var state = ${JSON.stringify(init)}; var uid = (() => { let n = 0; return () => 't_new' + (++n); })();`, ctx);
-  vm.runInContext(fs.readFileSync(classicPath('js', 'store.js'), 'utf8'), ctx, { filename: 'js/store.js' });
+  vm.runInContext(fs.readFileSync(classicPathIn(dir, 'js', 'store.js'), 'utf8'), ctx, { filename: 'js/store.js' });
   vm.runInContext(`
     storeUI.render = () => events.push('render');
     storeUI.setBusy = (on) => events.push(on ? 'busy' : 'idle');

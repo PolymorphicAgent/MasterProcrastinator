@@ -8,19 +8,20 @@
 // Tests of the notes logic itself (look-about.spec.js) seed explicit versions instead.
 
 import fs from 'node:fs';
-import { classicPath } from './paths.js';
+import { CLASSIC_DIR, classicPathIn } from './paths.js';
 
-let cached;
+// One cached VERSION per classic folder (CLASSIC_DIRS): a single cache would give every later call the first folder's value.
+const cache = new Map();
 
-/** The VERSION object of classic's js/globals.js, e.g. { major: 1, minor: 0, ver: 1 } (a fresh copy each call). */
-export function classicVersion() {
-  if (!cached) {
-    const src = fs.readFileSync(classicPath('js', 'globals.js'), 'utf8');
+/** The VERSION object of the js/globals.js of classic's folder `dir` (CLASSIC_DIR by default), e.g. { major: 1, minor: 0, ver: 1 } (a fresh copy each call). */
+export function classicVersion(dir = CLASSIC_DIR) {
+  if (!cache.has(dir)) {
+    const src = fs.readFileSync(classicPathIn(dir, 'js', 'globals.js'), 'utf8');
     const m = /\bconst\s+VERSION\s*=\s*(\{[^}]*\})/.exec(src);
     if (!m) throw new Error('classic-version: no `const VERSION = {...}` in js/globals.js');
-    cached = JSON.parse(JSON.stringify(new Function(`return (${m[0].slice(m[0].indexOf('{'))});`)()));
+    cache.set(dir, JSON.parse(JSON.stringify(new Function(`return (${m[0].slice(m[0].indexOf('{'))});`)())));
   }
-  return { ...cached };
+  return { ...cache.get(dir) };
 }
 
 /** `local` entries of a known user at classic's current version: no About dialog, no version notes. */

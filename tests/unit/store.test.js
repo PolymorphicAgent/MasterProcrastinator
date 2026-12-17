@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
-import { classicPath } from '../helpers/paths.js';
+import { CLASSIC_DIRS, classicPath } from '../helpers/paths.js';
 import { loadStore, sealedLocal, sealOf as sealOfTest, t } from '../helpers/store-vm.js';
 
 const vectorsFile = fs.readFileSync(new URL('../fixtures/seal-vectors.json', import.meta.url), 'utf8');
@@ -31,10 +31,15 @@ describe('the seal (frozen: roadmap §4.1 item 2, §4.12)', () => {
     for (const v of vectors) assert.equal(sealOfTest(v.input), v.seal, JSON.stringify(v.input));
   });
 
-  test('sealOf gives every vector of tests/fixtures/seal-vectors.json (length, then FNV-1a over UTF-16 code units, 8 hex digits)', () => {
-    const s = loadStore();
-    for (const v of vectors) assert.equal(s.run(`sealOf(${JSON.stringify(v.input)})`), v.seal, JSON.stringify(v.input));
-  });
+  // The frozen seal of §4.1 runs over every classic folder (CLASSIC_DIRS, v1.3.0): the root and the snapshot v1/.
+  for (const dir of CLASSIC_DIRS) {
+    describe(`classic in ${dir}`, () => {
+      test('sealOf gives every vector of tests/fixtures/seal-vectors.json (length, then FNV-1a over UTF-16 code units, 8 hex digits)', () => {
+        const s = loadStore({ dir });
+        for (const v of vectors) assert.equal(s.run(`sealOf(${JSON.stringify(v.input)})`), v.seal, JSON.stringify(v.input));
+      });
+    });
+  }
 
   test('the length is the JavaScript string length (a surrogate pair counts 2, not the code point count)', () => {
     const s = loadStore();

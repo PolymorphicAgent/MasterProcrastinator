@@ -6,26 +6,29 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { CLASSIC_DIRS } from '../helpers/paths.js';
 import { loadStore, sealedLocal, sealOf, t } from '../helpers/store-vm.js';
 
 const Q = 'mp.pendingDeletes';
 const DAY = 24 * 60 * 60 * 1000;
 const call = (s, expr) => s.plain(s.run(expr));
 
-describe('isFileId (frozen: ^f_[a-z0-9]+$)', () => {
-  test('accepts f_ and one or more lowercase letters or digits', () => {
-    const s = loadStore();
-    for (const id of ['f_a', 'f_0', 'f_abc123', 'f_' + 'z'.repeat(200), 'f_9x9']) assert.equal(s.run(`isFileId(${JSON.stringify(id)})`), true, id);
-  });
+for (const dir of CLASSIC_DIRS) {
+  describe(`classic in ${dir}: isFileId (frozen: ^f_[a-z0-9]+$)`, () => {
+    test('accepts f_ and one or more lowercase letters or digits', () => {
+      const s = loadStore({ dir });
+      for (const id of ['f_a', 'f_0', 'f_abc123', 'f_' + 'z'.repeat(200), 'f_9x9']) assert.equal(s.run(`isFileId(${JSON.stringify(id)})`), true, id);
+    });
 
-  test('refuses every other shape: a backup, a second underscore, upper case, empty tail, whitespace, a newline, a non-string', () => {
-    const s = loadStore();
-    const refused = ['', 'f_', 'f', 'F_abc', 'f_ABC', 'f_UPPER', 'f_abc_def', 'f_known_ico', 'f_unk_ref', 'b_pre2_17000', 'b_pre2_x', '__proto__',
-      'toString', 'xf_abc', 'f_abc ', ' f_abc', 'f_abc\n', 'f_a-b', 'f_é', 'f_١'];
-    for (const id of refused) assert.equal(s.run(`isFileId(${JSON.stringify(id)})`), false, JSON.stringify(id));
-    for (const v of ['null', 'undefined', '0', '42', '{}', '[]', '["f_a"]', '{ toString() { return "f_a"; } }', 'true']) assert.equal(s.run(`isFileId(${v})`), false, v);
+    test('refuses every other shape: a backup, a second underscore, upper case, empty tail, whitespace, a newline, a non-string', () => {
+      const s = loadStore({ dir });
+      const refused = ['', 'f_', 'f', 'F_abc', 'f_ABC', 'f_UPPER', 'f_abc_def', 'f_known_ico', 'f_unk_ref', 'b_pre2_17000', 'b_pre2_x', '__proto__',
+        'toString', 'xf_abc', 'f_abc ', ' f_abc', 'f_abc\n', 'f_a-b', 'f_é', 'f_١'];
+      for (const id of refused) assert.equal(s.run(`isFileId(${JSON.stringify(id)})`), false, JSON.stringify(id));
+      for (const v of ['null', 'undefined', '0', '42', '{}', '[]', '["f_a"]', '{ toString() { return "f_a"; } }', 'true']) assert.equal(s.run(`isFileId(${v})`), false, v);
+    });
   });
-});
+}
 
 describe('generateFileId', () => {
   test('every id is a file id of 12 characters after f_, over many calls, and they differ', () => {
@@ -189,87 +192,89 @@ describe('listKeyCommit (read-modify-write of a list key)', () => {
   });
 });
 
-describe('the queue entry and the append (frozen: [{id, notBefore}], notBefore = now + 24 h)', () => {
-  test('an append adds {id, notBefore: now + 24 h} for each freed id, in the order given, with exactly those two fields', () => {
-    const s = loadStore();
-    s.run(`queueFileDeletes(['f_a', 'f_b'], 1000)`);
-    assert.equal(s.stored(Q), JSON.stringify([{ id: 'f_a', notBefore: 1000 + DAY }, { id: 'f_b', notBefore: 1000 + DAY }]));
-  });
+for (const dir of CLASSIC_DIRS) {
+  describe(`classic in ${dir}: the queue entry and the append (frozen: [{id, notBefore}], notBefore = now + 24 h)`, () => {
+    test('an append adds {id, notBefore: now + 24 h} for each freed id, in the order given, with exactly those two fields', () => {
+      const s = loadStore({ dir });
+      s.run(`queueFileDeletes(['f_a', 'f_b'], 1000)`);
+      assert.equal(s.stored(Q), JSON.stringify([{ id: 'f_a', notBefore: 1000 + DAY }, { id: 'f_b', notBefore: 1000 + DAY }]));
+    });
 
-  test('the default time is Date.now(): notBefore lies 24 h after the call', () => {
-    const s = loadStore();
-    const before = Date.now();
-    s.run(`queueFileDeletes(['f_a'])`);
-    const after = Date.now();
-    const [e] = JSON.parse(s.stored(Q));
-    assert.ok(e.notBefore >= before + DAY && e.notBefore <= after + DAY);
-  });
+    test('the default time is Date.now(): notBefore lies 24 h after the call', () => {
+      const s = loadStore({ dir });
+      const before = Date.now();
+      s.run(`queueFileDeletes(['f_a'])`);
+      const after = Date.now();
+      const [e] = JSON.parse(s.stored(Q));
+      assert.ok(e.notBefore >= before + DAY && e.notBefore <= after + DAY);
+    });
 
-  test('an id already queued is appended again (once per action), and the existing entries are never changed or removed', () => {
-    const existing = [{ id: 'f_a', notBefore: 5 }, { id: 'f_b', notBefore: 6 }];
-    const s = loadStore({ local: { [Q]: JSON.stringify(existing) } });
-    s.run(`queueFileDeletes(['f_a'], 100)`);
-    assert.deepEqual(JSON.parse(s.stored(Q)), [...existing, { id: 'f_a', notBefore: 100 + DAY }]);
-  });
+    test('an id already queued is appended again (once per action), and the existing entries are never changed or removed', () => {
+      const existing = [{ id: 'f_a', notBefore: 5 }, { id: 'f_b', notBefore: 6 }];
+      const s = loadStore({ dir, local: { [Q]: JSON.stringify(existing) } });
+      s.run(`queueFileDeletes(['f_a'], 100)`);
+      assert.deepEqual(JSON.parse(s.stored(Q)), [...existing, { id: 'f_a', notBefore: 100 + DAY }]);
+    });
 
-  test('one action queues each id once, even when it lists it twice; ids that are not file ids are never queued', () => {
-    const s = loadStore();
-    s.run(`queueFileDeletes(['f_a', 'f_a', 'b_pre2_1', 'f_UPPER', '', null, undefined, 7, 'f_a_b', 'f_c'], 1)`);
-    assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_a', 'f_c']);
-  });
+    test('one action queues each id once, even when it lists it twice; ids that are not file ids are never queued', () => {
+      const s = loadStore({ dir });
+      s.run(`queueFileDeletes(['f_a', 'f_a', 'b_pre2_1', 'f_UPPER', '', null, undefined, 7, 'f_a_b', 'f_c'], 1)`);
+      assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_a', 'f_c']);
+    });
 
-  test('nothing to queue writes nothing and does not create the key', () => {
-    const s = loadStore();
-    for (const ids of [[], ['b_x'], [null], new Set()]) assert.equal(s.plain(s.run(`queueFileDeletes(${JSON.stringify([...ids])}, 1)`)).status, 'noop');
-    assert.deepEqual(s.log, []);
-    assert.equal(s.stored(Q), null);
-  });
+    test('nothing to queue writes nothing and does not create the key', () => {
+      const s = loadStore({ dir });
+      for (const ids of [[], ['b_x'], [null], new Set()]) assert.equal(s.plain(s.run(`queueFileDeletes(${JSON.stringify([...ids])}, 1)`)).status, 'noop');
+      assert.deepEqual(s.log, []);
+      assert.equal(s.stored(Q), null);
+    });
 
-  test('a set of ids works as well as an array', () => {
-    const s = loadStore();
-    s.run(`queueFileDeletes(new Set(['f_a', 'f_b']), 1)`);
-    assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_a', 'f_b']);
-  });
+    test('a set of ids works as well as an array', () => {
+      const s = loadStore({ dir });
+      s.run(`queueFileDeletes(new Set(['f_a', 'f_b']), 1)`);
+      assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_a', 'f_b']);
+    });
 
-  test('a malformed queue is replaced by an array holding only the new entries, and it is logged (frozen: never blocks an action)', () => {
-    for (const bad of ['{broken', '{"id":"f_old","notBefore":1}', '"x"', '12']) {
-      const s = loadStore({ local: { [Q]: bad } });
+    test('a malformed queue is replaced by an array holding only the new entries, and it is logged (frozen: never blocks an action)', () => {
+      for (const bad of ['{broken', '{"id":"f_old","notBefore":1}', '"x"', '12']) {
+        const s = loadStore({ dir, local: { [Q]: bad } });
+        const r = s.plain(s.run(`queueFileDeletes(['f_a'], 1)`));
+        assert.equal(r.status, 'written', bad);
+        assert.deepEqual(JSON.parse(s.stored(Q)), [{ id: 'f_a', notBefore: 1 + DAY }], bad);
+        assert.equal(s.warns.length, 1, bad);
+        assert.match(String(s.warns[0][0]), /mp\.pendingDeletes/);
+      }
+    });
+
+    test('"" counts as an empty queue: it is filled without a warning', () => {
+      const s = loadStore({ dir, local: { [Q]: '' } });
+      s.run(`queueFileDeletes(['f_a'], 1)`);
+      assert.deepEqual(JSON.parse(s.stored(Q)), [{ id: 'f_a', notBefore: 1 + DAY }]);
+      assert.deepEqual(s.warns, []);
+    });
+
+    test('a failing write throws nothing, alerts nothing and only warns (the orphan is accepted)', () => {
+      const s = loadStore({ dir });
+      s.storage.failSetItem((key) => key === Q);
       const r = s.plain(s.run(`queueFileDeletes(['f_a'], 1)`));
-      assert.equal(r.status, 'written', bad);
-      assert.deepEqual(JSON.parse(s.stored(Q)), [{ id: 'f_a', notBefore: 1 + DAY }], bad);
-      assert.equal(s.warns.length, 1, bad);
-      assert.match(String(s.warns[0][0]), /mp\.pendingDeletes/);
-    }
-  });
+      assert.equal(r.status, 'failed');
+      assert.equal(s.warns.length, 1);
+      assert.deepEqual(s.alerts, []);
+      assert.deepEqual(s.confirms, []);
+      assert.equal(s.stored(Q), null);
+    });
 
-  test('"" counts as an empty queue: it is filled without a warning', () => {
-    const s = loadStore({ local: { [Q]: '' } });
-    s.run(`queueFileDeletes(['f_a'], 1)`);
-    assert.deepEqual(JSON.parse(s.stored(Q)), [{ id: 'f_a', notBefore: 1 + DAY }]);
-    assert.deepEqual(s.warns, []);
+    test('filesFreed: the candidates that the written list no longer references, file ids only; queueFreedFiles queues those', () => {
+      const s = loadStore({ dir });
+      const list = [t('t_1', 'one', { iconId: 'f_keep', attachments: [{ id: 'f_att', name: 'a', type: 'x' }] })];
+      assert.deepEqual(call(s, `filesFreed(['f_keep', 'f_gone', 'f_att', 'b_x', 'f_gone2', null], ${JSON.stringify(list)})`), ['f_gone', 'f_gone2']);
+      s.run(`queueFreedFiles(new Set(['f_keep', 'f_gone', 'f_att']), ${JSON.stringify(list)})`);
+      assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_gone']);
+      s.run(`queueFreedFiles(['f_keep'], ${JSON.stringify(list)})`);
+      assert.equal(JSON.parse(s.stored(Q)).length, 1); // nothing freed, nothing appended
+    });
   });
-
-  test('a failing write throws nothing, alerts nothing and only warns (the orphan is accepted)', () => {
-    const s = loadStore();
-    s.storage.failSetItem((key) => key === Q);
-    const r = s.plain(s.run(`queueFileDeletes(['f_a'], 1)`));
-    assert.equal(r.status, 'failed');
-    assert.equal(s.warns.length, 1);
-    assert.deepEqual(s.alerts, []);
-    assert.deepEqual(s.confirms, []);
-    assert.equal(s.stored(Q), null);
-  });
-
-  test('filesFreed: the candidates that the written list no longer references, file ids only; queueFreedFiles queues those', () => {
-    const s = loadStore();
-    const list = [t('t_1', 'one', { iconId: 'f_keep', attachments: [{ id: 'f_att', name: 'a', type: 'x' }] })];
-    assert.deepEqual(call(s, `filesFreed(['f_keep', 'f_gone', 'f_att', 'b_x', 'f_gone2', null], ${JSON.stringify(list)})`), ['f_gone', 'f_gone2']);
-    s.run(`queueFreedFiles(new Set(['f_keep', 'f_gone', 'f_att']), ${JSON.stringify(list)})`);
-    assert.deepEqual(JSON.parse(s.stored(Q)).map((e) => e.id), ['f_gone']);
-    s.run(`queueFreedFiles(['f_keep'], ${JSON.stringify(list)})`);
-    assert.equal(JSON.parse(s.stored(Q)).length, 1); // nothing freed, nothing appended
-  });
-});
+}
 
 describe('the processor\'s pure parts', () => {
   const NOW = 1_000_000;

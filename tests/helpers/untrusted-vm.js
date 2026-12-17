@@ -5,15 +5,16 @@
 //   u.renderDescription('see https://example.org.');   // a string made in the context
 //   u.sniffFileType(Uint8Array.of(0x89, 0x50, ...));   // a head built outside the context works too
 //
-// untrusted.js is read through paths.js (classicPath), like every test that reads classic's files.
+// untrusted.js is read through paths.js (classicPathIn), like every test that reads classic's files; `dir` is one of CLASSIC_DIRS
+// (v1.3.0: the root or the snapshot `v1`), and the file keeps its `js/untrusted.js` label either way.
 
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { classicPath } from './paths.js';
+import { CLASSIC_DIR, classicPathIn } from './paths.js';
 
-export function loadUntrusted() {
+export function loadUntrusted(dir = CLASSIC_DIR) {
   const ctx = vm.createContext({ URL });
-  vm.runInContext(fs.readFileSync(classicPath('js', 'untrusted.js'), 'utf8'), ctx, { filename: 'js/untrusted.js' });
+  vm.runInContext(fs.readFileSync(classicPathIn(dir, 'js', 'untrusted.js'), 'utf8'), ctx, { filename: 'js/untrusted.js' });
   const call = (name) => (...args) => {
     ctx.__args = args;
     return vm.runInContext(`${name}(...__args)`, ctx);

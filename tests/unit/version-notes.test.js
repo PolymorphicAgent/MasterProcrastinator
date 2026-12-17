@@ -3,12 +3,14 @@
 // missing or broken file would show the whole user base an error. This test checks, on the real files, that the file exists, that
 // it asks to reload first, that it holds the words of the version choice exactly as index.html has them, and that it is plain
 // Markdown with no HTML and no link to another origin. The readers run on planted text too, so a check that reads nothing fails.
+// Since v1.3.0 the real-file checks run over every classic folder (CLASSIC_DIRS: the root and the snapshot v1/), each against
+// that folder's own VERSION, version notes, index.html and ABOUT.md.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import { classicVersion } from '../helpers/classic-version.js';
-import { classicPath, REPO_ROOT } from '../helpers/paths.js';
+import { CLASSIC_DIRS, REPO_ROOT, classicPathIn } from '../helpers/paths.js';
 import path from 'node:path';
 
 /** The decoded text of an HTML fragment: the few entities the page's settings fieldset uses. */
@@ -55,45 +57,50 @@ export function notesProblems(notes, choice, heading) {
   return problems;
 }
 
-const v = classicVersion();
-const file = `version-readmes/${v.major}.${v.minor}.md`;
+for (const dir of CLASSIC_DIRS) {
+  const v = classicVersion(dir);
+  const file = `version-readmes/${v.major}.${v.minor}.md`;
 
-describe(`the notes of VERSION ${v.major}.${v.minor}`, () => {
-  const exists = fs.existsSync(path.join(REPO_ROOT, file));
+  describe(`classic in ${dir}: the notes of VERSION ${v.major}.${v.minor}`, () => {
+    const exists = fs.existsSync(classicPathIn(dir, file));
 
-  test(`${file} exists and is not empty`, () => {
-    assert.ok(exists, `${file} is missing: every user would see an error instead of the notes`);
-    assert.ok(fs.statSync(path.join(REPO_ROOT, file)).size > 500);
+    test(`${file} exists and is not empty`, () => {
+      assert.ok(exists, `${dir}/${file} is missing: every user would see an error instead of the notes`);
+      assert.ok(fs.statSync(classicPathIn(dir, file)).size > 500);
+    });
+
+    test('it asks first to reload, holds the version choice in the words of index.html, and is plain Markdown', () => {
+      const notes = fs.readFileSync(classicPathIn(dir, file), 'utf8');
+      const choice = versionChoiceOf(fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8'));
+      assert.equal(choice.labels.length, 2);
+      assert.ok(choice.labels.every((l) => l.length > 5), `read the labels: ${choice.labels.join(' | ')}`);
+      assert.deepEqual(notesProblems(notes, choice, `# Version ${v.major}.${v.minor}`), []);
+    });
+
+    test('the notes name the groups of what changed: safety, files and links, phones and layout, settings', () => {
+      const notes = fs.readFileSync(classicPathIn(dir, file), 'utf8');
+      for (const heading of [/^### Safety$/m, /^### Files and links$/m, /^### Phones and layout$/m, /^### Settings$/m]) assert.match(notes, heading);
+      for (const word of [/24 hours/, /Export raw data/, /\bMax\b/, /theme editor/i]) assert.match(notes, word);
+    });
+
+    test('what the notes and About promise is what classic does (FX-2, FX-3, FX-8)', () => {
+      const notes = fs.readFileSync(classicPathIn(dir, file), 'utf8');
+      const about = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');
+      // Classic 1.1 has no undo: the 24 h hold is for another open tab and the next version, so the notes never promise one.
+      assert.doesNotMatch(notes, /\bundo/i, 'classic has no undo');
+      assert.match(notes, /24 hours/);
+      // The Put back question puts this tab's own list back (index.html's dialog), never "the old tab's list".
+      assert.doesNotMatch(about, /old tab'?s list/i);
+      assert.match(about, /put your own list back/i);
+      // Reset sets the smaller of 5,000 and Max (js/particles.js), so About says so.
+      assert.match(about, /reset\*\* for the default of 5,000 \(or for Max, if Max is lower\)/);
+    });
   });
+}
 
-  test('it asks first to reload, holds the version choice in the words of index.html, and is plain Markdown', () => {
-    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-    const choice = versionChoiceOf(fs.readFileSync(classicPath('index.html'), 'utf8'));
-    assert.equal(choice.labels.length, 2);
-    assert.ok(choice.labels.every((l) => l.length > 5), `read the labels: ${choice.labels.join(' | ')}`);
-    assert.deepEqual(notesProblems(notes, choice, `# Version ${v.major}.${v.minor}`), []);
-  });
-
-  test('the notes name the groups of what changed: safety, files and links, phones and layout, settings', () => {
-    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-    for (const heading of [/^### Safety$/m, /^### Files and links$/m, /^### Phones and layout$/m, /^### Settings$/m]) assert.match(notes, heading);
-    for (const word of [/24 hours/, /Export raw data/, /\bMax\b/, /theme editor/i]) assert.match(notes, word);
-  });
-
-  test('what the notes and About promise is what classic does (FX-2, FX-3, FX-8)', () => {
-    const notes = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-    const about = fs.readFileSync(path.join(REPO_ROOT, 'ABOUT.md'), 'utf8');
-    // Classic 1.1 has no undo: the 24 h hold is for another open tab and the next version, so the notes never promise one.
-    assert.doesNotMatch(notes, /\bundo/i, 'classic has no undo');
-    assert.match(notes, /24 hours/);
-    // The Put back question puts this tab's own list back (index.html's dialog), never "the old tab's list".
-    assert.doesNotMatch(about, /old tab'?s list/i);
-    assert.match(about, /put your own list back/i);
-    // Reset sets the smaller of 5,000 and Max (js/particles.js), so About says so.
-    assert.match(about, /reset\*\* for the default of 5,000 \(or for Max, if Max is lower\)/);
-  });
-
-  test('the 2.0 notes stay (v2.0.0 rewrites them)', () => {
+// Root only: the old 2.0 draft is a root file that v2.0.0 rewrites; the snapshot's copy is held equal by v1-snapshot.test.js.
+describe('the 2.0 notes stay (v2.0.0 rewrites them)', () => {
+  test('version-readmes/2.0.md exists at the root', () => {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'version-readmes/2.0.md')));
   });
 });

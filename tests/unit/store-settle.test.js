@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { classicPath } from '../helpers/paths.js';
+import { CLASSIC_DIRS, classicPathIn } from '../helpers/paths.js';
 import { loadStore, sealedLocal, t } from '../helpers/store-vm.js';
 
 const KEY = 'hw.mp_custom_themes_v1';
@@ -355,14 +355,16 @@ describe('every dialog of js/ goes through storeDialog', () => {
     for (const src of ignored) assert.deepEqual(dialogCalls(src), [], src);
   });
 
-  test('no file in js/ calls confirm, alert or prompt, except the three browser calls in store.js\'s storeUI defaults', () => {
-    const dir = path.dirname(classicPath('js', 'store.js'));
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
-    assert.ok(files.includes('app.js') && files.includes('themeSystem.js') && files.includes('triggers.js') && files.includes('utils.js') && files.includes('store.js'));
-    const found = [];
-    for (const f of files) {
-      for (const c of dialogCalls(fs.readFileSync(path.join(dir, f), 'utf8'))) found.push(`${f}: ${c.call}`);
-    }
-    assert.deepEqual(found.sort(), ['store.js: globalThis.alert(', 'store.js: globalThis.confirm(', 'store.js: globalThis.prompt(', 'store.js: globalThis.prompt(']);
-  });
+  for (const classicDir of CLASSIC_DIRS) {
+    test(`no file in js/ of ${classicDir} calls confirm, alert or prompt, except the three browser calls in store.js's storeUI defaults`, () => {
+      const dir = path.dirname(classicPathIn(classicDir, 'js', 'store.js'));
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
+      assert.ok(files.includes('app.js') && files.includes('themeSystem.js') && files.includes('triggers.js') && files.includes('utils.js') && files.includes('store.js'));
+      const found = [];
+      for (const f of files) {
+        for (const c of dialogCalls(fs.readFileSync(path.join(dir, f), 'utf8'))) found.push(`${f}: ${c.call}`);
+      }
+      assert.deepEqual(found.sort(), ['store.js: globalThis.alert(', 'store.js: globalThis.confirm(', 'store.js: globalThis.prompt(', 'store.js: globalThis.prompt(']);
+    });
+  }
 });
