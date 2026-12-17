@@ -5,9 +5,13 @@
 !server
 !index.html
 !ABOUT.md
+!next.html
+!version.json
 !js
 !css
 !img
 !vendor
 !version-readmes
 !v1
+!src
+!styles

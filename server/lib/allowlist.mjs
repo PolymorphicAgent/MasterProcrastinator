@@ -5,7 +5,8 @@
 //
 // A version that adds served paths adds them here, to the Dockerfile and to .dockerignore in one commit (v1.1.6's
 // agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js is inside js/). v1.3.0 adds `v1/`, the classic
-// snapshot (served until it retires with classic, never dev-only).
+// snapshot (served until it retires with classic, never dev-only). v1.3.1 adds `next.html`, `version.json`, `src/` (dev-only
+// until then) and `styles/`, the new app (roadmap §7 v1.3.1).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,21 +16,21 @@ import { checkSegment } from './paths.mjs';
 export const SITE = Object.freeze([
   { path: 'index.html', kind: 'file' },
   { path: 'ABOUT.md', kind: 'file' },
+  { path: 'next.html', kind: 'file' },
+  { path: 'version.json', kind: 'file' },
   { path: 'js/', kind: 'dir' },
   { path: 'css/', kind: 'dir' },
   { path: 'img/', kind: 'dir' },
   { path: 'vendor/', kind: 'dir' },
   { path: 'version-readmes/', kind: 'dir' },
   { path: 'v1/', kind: 'dir' },
+  { path: 'src/', kind: 'dir' },
+  { path: 'styles/', kind: 'dir' },
 ].map((e) => Object.freeze(e)));
 
-/**
- * Added to SITE only with --dev: the test harness pages, and src/ (until v1.3.1 moves it into SITE, so the v1.2 harness
- * pages can import it without any v1.2 version editing a server file).
- */
+/** Added to SITE only with --dev: the test harness pages. */
 export const DEV_ONLY = Object.freeze([
   { path: 'tests/harness/', kind: 'dir' },
-  { path: 'src/', kind: 'dir' },
 ].map((e) => Object.freeze(e)));
 
 /** Windows and macOS file systems ignore case, so the allowlist must too there; Linux (the container) is exact. */

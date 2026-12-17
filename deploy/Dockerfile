@@ -21,13 +21,15 @@ RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /us
 # owned by root: no --chown and no --chmod, so the user the server runs as can read the files and can't change them.
 # Never `COPY . .`: the context is already cut down by .dockerignore, and this list is the second lock.
 COPY server /app/server
-COPY index.html ABOUT.md /app/
+COPY index.html ABOUT.md next.html version.json /app/
 COPY js /app/js
 COPY css /app/css
 COPY img /app/img
 COPY vendor /app/vendor
 COPY version-readmes /app/version-readmes
 COPY v1 /app/v1
+COPY src /app/src
+COPY styles /app/styles
 
 # The second RUN makes /app readable by everyone and writable by no one but root (a checkout made under a strict umask
 # would give uid 1000 unreadable files, and a loose one group or other write bits), then clears every setuid and setgid

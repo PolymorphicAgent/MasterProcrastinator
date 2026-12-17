@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en" data-mp-boot="booting">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="mp-mode" content="preview">
+  <title>Master Procrastinator (preview)</title>
+  <link rel="icon" href="img/favicon.ico" />
+  <link rel="stylesheet" href="vendor/fonts/2026-12-05/fonts.css" />
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/preview.css" />
+  <script type="module" src="src/main.js"></script>
+</head>
+<body>
+  <section id="preview-banner" class="preview-banner" aria-label="Preview">
+    <p class="preview-banner-text">Preview: changes here don't affect your real tasks</p>
+    <div class="preview-banner-actions">
+      <button type="button" id="preview-reset" class="preview-button" hidden>Reset from real data</button>
+      <a id="preview-real-link" class="preview-link" href="./">Open the real app</a>
+    </div>
+    <div id="preview-confirm" class="preview-confirm" hidden>
+      <p id="preview-confirm-text">Replace this preview with a fresh copy of your real tasks?</p>
+      <button type="button" id="preview-confirm-yes" class="preview-button">Reset</button>
+      <button type="button" id="preview-confirm-no" class="preview-button preview-button-secondary">Cancel</button>
+    </div>
+    <p id="preview-status" class="preview-status" role="status" aria-live="polite"></p>
+    <button type="button" id="preview-reload" class="preview-button" hidden>Reload</button>
+  </section>
+  <main id="app">
+    <p id="app-status" class="app-status"></p>
+  </main>
+  <div id="boot-fallback" class="boot-fallback">
+    <p>The new version is loading. If nothing happens, <a href="./">open the real app</a>.</p>
+    <noscript><p>The new version needs JavaScript.</p></noscript>
+  </div>
+</body>
+</html>

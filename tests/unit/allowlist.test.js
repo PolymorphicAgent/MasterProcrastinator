@@ -21,13 +21,16 @@ describe('SITE and DEV_ONLY', () => {
   test('SITE is exactly the files and directories of the brief, frozen, directories ending in "/"', () => {
     assert.deepEqual(
       SITE.map((e) => `${e.kind}:${e.path}`),
-      ['file:index.html', 'file:ABOUT.md', 'dir:js/', 'dir:css/', 'dir:img/', 'dir:vendor/', 'dir:version-readmes/', 'dir:v1/'],
+      [
+        'file:index.html', 'file:ABOUT.md', 'file:next.html', 'file:version.json', 'dir:js/', 'dir:css/', 'dir:img/', 'dir:vendor/',
+        'dir:version-readmes/', 'dir:v1/', 'dir:src/', 'dir:styles/',
+      ],
     );
     assert.ok(Object.isFrozen(SITE));
     for (const e of SITE) assert.ok(Object.isFrozen(e), e.path);
   });
-  test('DEV_ONLY is tests/harness/ and src/ (src/ until v1.3.1), frozen', () => {
-    assert.deepEqual(DEV_ONLY.map((e) => `${e.kind}:${e.path}`), ['dir:tests/harness/', 'dir:src/']);
+  test('DEV_ONLY is tests/harness/ only (v1.3.1 moved src/ into SITE), frozen', () => {
+    assert.deepEqual(DEV_ONLY.map((e) => `${e.kind}:${e.path}`), ['dir:tests/harness/']);
     assert.ok(Object.isFrozen(DEV_ONLY));
     for (const e of DEV_ONLY) assert.ok(Object.isFrozen(e), e.path);
   });
@@ -48,6 +51,7 @@ describe('isAllowed', () => {
         'index.html', 'ABOUT.md', 'js', 'js/', 'css', 'css/', 'img', 'img/', 'vendor', 'vendor/', 'version-readmes', 'version-readmes/',
         'js/app.js', 'js/sub/deep/x.js', 'css/styles.css', 'vendor/three/0.149.0/build/three.min.js', 'img/a.png', 'version-readmes/1.0.md',
         'v1', 'v1/', 'v1/index.html', 'v1/js/app.js', 'v1/vendor/three/0.149.0/build/three.min.js',
+        'next.html', 'version.json', 'src', 'src/', 'src/main.js', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
         'js/sub/', 'js/nonexistent-file', // existence is the file system's business, not the allowlist's
       ]) {
         assert.equal(isAllowed(p, o), true, `${label}: ${p}`);
@@ -60,7 +64,7 @@ describe('isAllowed', () => {
         'package.json', 'package-lock.json', 'server', 'server/', 'server/mp-server.mjs', 'deploy', 'deploy/.env', 'tests', 'tests/',
         'tests/unit/x.test.js', 'tests/harness', 'tests/harness/page.html', 'docs', 'docs/decisions.md', 'proposals/x.html', '.git',
         '.git/HEAD', 'node_modules', 'node_modules/x/y.js', 'latest.json', 'README.md', 'CLAUDE.md', 'playwright.config.js', '.env',
-        '.gitignore', 'src', 'src/main.js', 'sw.js', 'next.html', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest',
+        '.gitignore', 'sw.js', 'real.html', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest',
       ]) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p}`);
       }
@@ -100,21 +104,25 @@ describe('isAllowed', () => {
 
   test('DEV_ONLY paths are allowed only with dev', () =>
     both((o, label) => {
-      for (const p of ['tests/harness', 'tests/harness/', 'tests/harness/sw-page.html', 'src', 'src/', 'src/core/store.js']) {
+      for (const p of ['tests/harness', 'tests/harness/', 'tests/harness/sw-page.html']) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p} in production`);
         assert.equal(isAllowed(p, { ...o, dev: false }), false, `${label}: ${p} with dev false`);
         assert.equal(isAllowed(p, { ...o, dev: true }), true, `${label}: ${p} in dev`);
       }
-      // dev adds exactly those two directories: the rest of tests/ and everything else private stay private.
-      for (const p of ['tests', 'tests/unit/x.test.js', 'server/mp-server.mjs', 'docs/x.md', '.git/HEAD', 'package.json']) {
+      // dev adds exactly that directory: the rest of tests/ and everything else private stay private.
+      for (const p of ['tests', 'tests/unit/x.test.js', 'server/mp-server.mjs', 'docs/x.md', '.git/HEAD', 'package.json', 'real.html']) {
         assert.equal(isAllowed(p, { ...o, dev: true }), false, `${label}: ${p} in dev`);
       }
+      // src/ is in SITE since v1.3.1: allowed in both modes.
+      assert.equal(isAllowed('src/main.js', { ...o, dev: false }), true, `${label}: src/main.js in production`);
+      assert.equal(isAllowed('src/main.js', { ...o, dev: true }), true, `${label}: src/main.js in dev`);
     }));
 
   test('the dev-only case rule follows the same flag', () => {
     assert.equal(isAllowed('TESTS/Harness/x.html', { ...EXACT, dev: true }), false);
     assert.equal(isAllowed('TESTS/Harness/x.html', { ...FOLDED, dev: true }), true);
-    assert.equal(isAllowed('SRC/x.js', { ...FOLDED, dev: true }), true);
+    assert.equal(isAllowed('SRC/x.js', { ...FOLDED, dev: false }), true);
+    assert.equal(isAllowed('SRC/x.js', { ...EXACT, dev: false }), false);
   });
 
   test('it never trusts its input to be clean: dot-segments, empty segments, backslashes, control characters, non-strings', () =>
@@ -149,12 +157,13 @@ describe('listSiteFiles', () => {
     const base = tmp();
     for (const f of [
       'index.html', 'ABOUT.md', 'js/b.js', 'js/a.js', 'js/sub/deep/c.js', 'css/s.css', 'img/i.png', 'vendor/x/1.0.0/x.js',
-      'version-readmes/1.0.md',
+      'version-readmes/1.0.md', 'src/m.js', 'styles/a.css', 'next.html', 'version.json',
       // private or not listed: never in the list
-      'package.json', 'README.md', 'latest.json', 'server/mp-server.mjs', 'docs/a.md', 'tests/harness/p.html', 'src/m.js', '.env', 'node_modules/n/i.js', 'deploy/Dockerfile',
+      'package.json', 'README.md', 'latest.json', 'server/mp-server.mjs', 'docs/a.md', 'tests/harness/p.html', '.env', 'node_modules/n/i.js', 'deploy/Dockerfile',
     ]) put(base, f);
     assert.deepEqual(listSiteFiles(base), [
-      'ABOUT.md', 'css/s.css', 'img/i.png', 'index.html', 'js/a.js', 'js/b.js', 'js/sub/deep/c.js', 'vendor/x/1.0.0/x.js', 'version-readmes/1.0.md',
+      'ABOUT.md', 'css/s.css', 'img/i.png', 'index.html', 'js/a.js', 'js/b.js', 'js/sub/deep/c.js', 'next.html', 'src/m.js', 'styles/a.css',
+      'vendor/x/1.0.0/x.js', 'version-readmes/1.0.md', 'version.json',
     ]);
   });
 
@@ -193,12 +202,13 @@ describe('listSiteFiles', () => {
     assert.ok(list.some((f) => f.startsWith('version-readmes/')), 'version-readmes/');
     assert.ok(list.some((f) => f.startsWith('img/')), 'img/');
     assert.ok(list.includes('v1/index.html') && list.includes('v1/js/app.js'), 'v1/');
+    for (const f of ['src/main.js', 'next.html', 'version.json', 'styles/preview.css']) assert.ok(list.includes(f), f);
     for (const f of list) {
       assert.equal(isAllowed(f), true, `${f} is listed but not allowed`);
       assert.ok(!f.split('/').some((s) => s.startsWith('.')), f);
       assert.ok(fs.statSync(path.join(REPO_ROOT, ...f.split('/'))).isFile(), f);
     }
     for (const bad of ['package.json', 'README.md', 'CLAUDE.md', 'latest.json', 'playwright.config.js']) assert.ok(!list.includes(bad), bad);
-    assert.ok(!list.some((f) => /^(server|tests|docs|proposals|node_modules|deploy|src)\//.test(f)));
+    assert.ok(!list.some((f) => /^(server|tests|docs|proposals|node_modules|deploy)\//.test(f)));
   });
 });
