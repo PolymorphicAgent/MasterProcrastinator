@@ -27,6 +27,9 @@
 //     an AbortError error event at every unfinished request, and then onabort. abort() on a finished transaction, or on
 //     one that is committing, throws InvalidStateError.
 //   - Records are stored and returned as structuredClone copies. Keys are strings only (anything else is a DataError).
+//   - objectStore(name).clear() (v1.3.1) is a request with op 'clear' (key undefined): when it runs it tombstones, in the
+//     transaction's own overlay, every key the store holds at that moment (the committed records and the overlay's own puts),
+//     so a later put of the same transaction lands, and an abort drops the clear with everything else.
 //   - As in the browsers, tx.error is still null while a failing request's error event runs (request.onerror and
 //     tx.onerror); it is set when the abort happens, so a caller that wants the error of a failed put reads it from
 //     request.error there, or from tx.error in tx.onabort.
@@ -34,8 +37,8 @@
 // Rules of this fake that the brief leaves open:
 //   - A fault rule is read when the request (or open) is CREATED, so a test sets and clears fake.onRequest around the
 //     call it wants to fail. `fake.onOpen(name)` gets the open's name; `fake.onRequest` gets
-//     { db, store, op, key, value, mode } with op 'put' | 'get' | 'delete' | 'getAllKeys' (key is the record's key for
-//     a put, undefined for getAllKeys).
+//     { db, store, op, key, value, mode } with op 'put' | 'get' | 'delete' | 'getAllKeys' | 'clear' (key is the record's key
+//     for a put, undefined for getAllKeys and clear).
 //   - An open under `late` enters the per-name open queue only after its delay, and one under `never` is not queued at
 //     all, so neither blocks another open of the same database.
 //   - fake.log: one entry per transaction at its creation (the upgrade's 'versionchange' transaction too, with
@@ -209,6 +212,11 @@ class FakeStore {
     this._tx._assertOpen(false);
     return this._tx._addRequest(this, 'getAllKeys', undefined, undefined, undefined);
   }
+
+  clear() {
+    this._tx._assertOpen(true);
+    return this._tx._addRequest(this, 'clear', undefined, undefined, undefined);
+  }
 }
 
 class FakeTransaction {
@@ -352,6 +360,12 @@ class FakeTransaction {
           return v === TOMB ? undefined : structuredClone(v);
         }
         return state.records.has(req._key) ? structuredClone(state.records.get(req._key)) : undefined;
+      }
+      case 'clear': {
+        // Every key the store holds now (committed, or put earlier in this transaction) is deleted; a later put lands again.
+        for (const k of state.records.keys()) ov.set(k, TOMB);
+        for (const [k, v] of ov) if (v !== TOMB) ov.set(k, TOMB);
+        return undefined;
       }
       case 'getAllKeys': {
         const keys = new Set(state.records.keys());
