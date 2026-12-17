@@ -66,7 +66,7 @@ describe('copyEntriesOf', () => {
   const readOnlyLocal = (origin) => createLocalAdapter({ storage: origin.tab('page').storage, readOnly: true });
 
   test('copies every copied key byte for byte, sorted, frozen, and leaves mp.* and the rest out', () => {
-    const odd = '{"a":"  é 😀 \\u0000 "}  \n';
+    const odd = '{"a":"' + String.fromCharCode(0x2028) + ' \u00e9 \ud83d\ude00 \\u0000 "}  \n';
     const origin = createFakeOrigin({
       initial: {
         'hw.tasks': odd, 'hw.tasksSeal': '40:0123abcd', noFirstVisit: 'true', lastLoadedVersion: '1.1', 'hw.sort': 'manual',
