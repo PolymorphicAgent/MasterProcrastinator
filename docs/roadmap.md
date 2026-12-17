@@ -585,8 +585,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     - **The items that still hold unmoved inline data are read-only** (no edit, completion, duplication or move) until
       a move succeeds: while v2's move is still running, and for the rest of the load once it has failed for them. The
       rest of the list stays writable, since no writer can strip that data. Whole-list actions (Clear completed, bulk
-      actions) skip those items and say how many they skipped. Classic's replacing import doesn't skip them: it asks
-      its own question first (v1.1.3, D27). A notice names the cause, storage full or file storage unavailable, and
+      actions) skip those items, and so do v2's Replace import and restore, which keep them (v1.2.5), and say how many
+      they skipped. Classic's replacing import doesn't skip them: it asks its own question first (v1.1.3, D27). A notice names the cause, storage full or file storage unavailable, and
       offers Export; in v2 it also offers "Manage backups" and the storage readout (S1), since backups share the quota.
       The move is retried on the next load.
     - **Deleting such an item is allowed, after its own confirmation.** It says that the item's files were never moved
@@ -596,7 +596,10 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
       replacing import, after its own question (v1.1.3, D27): classic keeps no backups, so it asks instead of skipping
       the items.
     - Import and restore move inline data the same way, and write in a fixed order: every file put (tasks' and
-      tiles'), then `hw.tasks`, **the commit**, then v2's other groups (themes, `mp.tiles`, `mp.settings`).
+      tiles'), then `hw.tasks`, **the commit**, then v2's other groups (themes, `mp.tiles`, `mp.settings`). v2's import
+      and restore run their puts inside the same `mp.tasks` hold as their backup and commit (each put with its
+      deadline), so the backup holds exactly the state the commit replaces; another v2 tab's save waits and fails after
+      20 s with its reason (v1.2.5).
       - If they fail before the commit, at a put or at the `hw.tasks` write itself (a full `localStorage`), or end
         there without committing (the commit was refused, or the user cancelled at the import's question), they
         change nothing, in storage or on screen: the records written during that attempt are deleted at once (§4.8),
@@ -783,7 +786,8 @@ never deletes events.
   the key and patch by id. Overwriting a theme merges `vars` (`{...existing.vars, ...edited.vars}`) and keeps the other
   fields, so a classic re-save never strips what v2 added.
 - **Every theme value is validated before it is applied**, on load and on import:
-  - colors must parse as colors;
+  - colors must parse as colors (v2: hex with 3, 4, 6 or 8 digits, and `rgb()`/`rgba()` and `hsl()`/`hsla()` with
+    commas; no named colors and no space-separated syntax, v1.2.5);
   - shadows must match a strict pattern;
   - no `url(` or `image-set(`;
   - at most 64 characters.
@@ -916,17 +920,22 @@ never deletes events.
   | Group | Keys | How |
   |---|---|---|
   | Tasks (always) | `hw.tasks` | Replace, through the store's patch path, which writes the seal. Inline dataURLs (in a `pre2` from before classic's IndexedDB step) go through the same move to IndexedDB as an import. |
-  | Themes (checkbox, off) | `hw.mp_custom_themes_v1`; `hw.mp_active_theme_v1` | Custom themes merged by id. The active theme is restored only if that theme exists. |
+  | Themes (checkbox, off) | `hw.mp_custom_themes_v1`; `hw.mp_active_theme_v1` | Custom themes merged by id (the backup's theme replaces the local one with its id; local themes it lacks stay). The active theme is restored only if that theme exists. |
   | Tiles and defaults (checkbox, off) | `mp.tiles`; the default color and icon in `mp.settings` | Merged: tiles by value, defaults field by field. |
   | Settings (checkbox, off) | the other `mp.settings` fields | Validated by the `mp.settings` schema, field by field. |
   | Never | `hw.tasksSeal`, `hw.tasksSealBroken`, `hw.schema`, the classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax`, `hw.autosaveAttachments`), `noFirstVisit`, `lastLoadedVersion`, `mp.welcomed`, `mp.lastSeenVersion`, `mp.lastBackupBuild`, `mp.lastBackupVersion`, `mp.lastRollOff`, `mp.classic`, `mp.reminders*`, `mp.pendingDeletes`, `mp.protectedFiles`, `mp.cleanupCandidates`, `mp.sealBrokenHandled`, `mp.lockGen` | — |
 
   - **Safety net:** a `prerestore` backup first; a confirmation with counts for each group; one Undo that covers every
-    group written; and a list of the items whose files are missing.
+    group written; and a list of the items whose files are missing. The count of items changed since is by content
+    (an item the backup lacks or holds differently); an inline file that can't be decoded comes back inline (v1.2.5).
   - The confirmation also says how many items changed or were added since the backup was taken, and so will be
     reverted (e.g. "14 items changed since this copy will go back to how they were").
+  - A group key the backup holds as absent or unreadable is not in the backup for that group; the other groups still
+    restore (v1.2.5).
 - **Export** of a backup produces a standard export v2 (§4.13), with the files it holds inlined, named
   `todo-backup-<kind>-<YYYY-MM-DD>.json`. Import, and classic import for the tasks, can read it like any other export.
+  A backup whose `hw.tasks` doesn't parse exports as "Export raw data" of its keys (§4.12's format), so the unreadable
+  string it keeps can leave the browser (v1.2.5).
 - **Migration runs once:** "already migrated" means `hw.schema` is `'2'` **or** a `b_pre2` record exists. It gates only
   `pre2` and setting `hw.schema`. The inline-data move (§4.4) is not part of it: it runs on every load where a loaded
   item still holds inline data, as classic does, in the background after the first render, taking the `mp.tasks` lock
@@ -1013,7 +1022,10 @@ decision and a classic compatibility patch.
 
 **Export:** `{format: "master-procrastinator", version: 2, app: "<semver>", exportedAt, tasks, tiles, defaults, themes, settings}`.
 - Tiles have their icons inlined as dataURLs.
-- `settings` is `mp.settings` only: no `mp.reminders*`, nothing secret.
+- `settings` is `mp.settings` only: no `mp.reminders*`, nothing secret. `tiles` is `{colors, icons: [dataURL]}`;
+  `defaults` is `{color, icon: dataURL | null}` (the default color and icon, which `settings` leaves out); `themes`
+  holds the stored custom themes; a malformed group is left out; with "Include attachments" off, tile and default icons
+  are left out too, and inline data still passes through (§4.4) (v1.2.5).
 - Files are inlined as in v1 exports (`iconDataURL`, `attachments[].dataURL`).
 - With "Include attachments" off:
   - attachments become `{name, type, omitted: true}`, with no id;
@@ -1031,27 +1043,50 @@ decision and a classic compatibility patch.
 
 **Import (v2)** accepts every export shape ever made (one fixture per shape, §6), and nothing else. A file in any other
 format, including the internal `mp-backup` format (§4.9), is refused with an explanation, and import never writes raw
-keys. File types outside the safe lists (v1.1.3) are stored as `application/octet-stream`. File references follow
-§4.12.
+keys. File types outside the safe lists (v1.1.3) are stored as `application/octet-stream` (the record's type and its Blob's own type; a restore's move keeps a stored
+item's types, v1.2.5). File references follow §4.12.
 - **A preview comes before anything is written**, e.g. "12 new, 3 updated, 2 conflicts, 40 unchanged; tasks you deleted
   here come back if they're in the file". It also lists the settings that would change, and has checkboxes for tiles,
-  themes and settings (settings off by default).
+  themes and settings (settings off by default). The tiles box covers the default color and icon, as §4.9's restore
+  group does. An import that would change nothing writes nothing and takes no backup, and one whose ticked group is in
+  the file while that group's key is malformed is refused before anything is written; a group the file doesn't hold is
+  never checked (v1.2.5). A tile list that holds an entry the schema refuses is left as stored, and the import says
+  which (v1.2.5).
 - **Settings from a file:**
   - they are validated by the `mp.settings` schema;
   - numbers are clamped to their ranges; a particle max above the user's own max is ignored;
   - nothing that turns on a feature that sends data is ever imported.
 - **Merge, by id:**
-  - **Identical content** (every field except `updatedAt` and `importedFrom`; files compared by name, type and SHA-256): skipped.
+  - **Identical content** (every field except `updatedAt` and `importedFrom`; files compared by name, type and SHA-256,
+    an item's files as its export would write them; files of one import with the same bytes, type and name are one
+    record): skipped. The attachment lists are compared as an **alignment** (v1.2.5): each imported entry pairs with a
+    local one or stands for nothing, in order, and so does each local one, and the items are the same when every entry
+    does either. An imported file pairs only with a local file equal to it. An export marker carries no file and its
+    first import stored none, so it pairs with a local entry of its name and stored type (equal types, or both naming
+    one stored type under the local record's first 32 bytes: a file classic labels `application/msword` is stored as
+    `application/octet-stream` by v2) and otherwise stands for nothing, whatever its neighbours are; an `iconOmitted`
+    equals any local icon and none. A local entry whose record is missing pairs with a marker of its name and type or
+    stands for nothing (an export with files leaves it out, one without writes it as a marker); a local entry whose
+    bytes can't be read pairs with a marker of its name and type only, and an entry that can't be read at all (an
+    inline file that doesn't decode) makes the items differ. So `[marker a, marker a, file a]` equals `[file a]`, and a
+    marker against a local file of another name differs. A table of the two lists is bounded (1,000,000 cells, and 4,000,000 for all the comparisons of one
+    decision); past a bound the items count as different content, so a conflict copy is made, never a silent merge.
   - **Different content, and the imported `updatedAt` is strictly newer:** the imported item wins.
   - **Different content, and the local `updatedAt` is strictly newer:** the local item is kept, counted as "kept (yours
     is newer)".
   - **Different content, and the two `updatedAt` are equal or either is missing:** both are kept, unless some local item
     already has identical content. The imported copy gets a new id, `importedFrom` = the original id, and
     " (imported)" after its title, and is listed as a conflict. Importing the same file twice therefore adds nothing the second time.
+    A conflict copy is placed like an inserted item.
+  - When the imported item wins or is copied, an export marker keeps the local file in its place with its name and
+    type, so an export made with "Include attachments" off never strips the local files (v1.2.5).
+  - A file item with no usable id (absent, empty, not a string, or repeated in the file) gets a new id and is inserted
+    only when no local item has identical content, so the twice rule holds for it too (v1.2.5).
   - **Ids missing locally** are inserted: active items after the last active item, completed items at the end.
   - **Themes** (when ticked): identical ones are skipped; a theme whose id exists here with different content is added
     as a copy with a new id and " (imported)" after its name. **Tiles:** the union. **Settings:** the rules above.
-- **Replace:** replaces the whole list.
+- **Replace:** replaces the whole list, except the local items whose inline data never moved, which it keeps and counts
+  (§4.4) (v1.2.5).
 - **For both:**
   - a `preimport` backup first;
   - the writes follow §4.4's order: file puts, then `hw.tasks` (the commit), then themes, tiles and settings. A failure
@@ -1062,7 +1097,8 @@ keys. File types outside the safe lists (v1.1.3) are stored as `application/octe
     (Replace, with a warning that changes made since the import are discarded), and themes, tiles and settings from the
     `preimport` backup.
 - **Size guard:** nothing is written, and the user is told why, if the new `hw.tasks` would pass about 4.5 MB or the
-  files would pass the storage estimate.
+  files would pass the storage estimate, or if the next value of a theme, tile or settings key would pass 512 KiB
+  (v1.2.5: a file's theme keeps its unknown fields, so without a bound one import could fill the quota).
 
 ## 5. Feature specifications that the mockup doesn't settle
 
@@ -2146,7 +2182,7 @@ chain. Merged after CP-1 sign-off, in order.
       `prerelease` on a later new build) and run the migration once;
     - unknown enum values in `mp.settings` and an unknown `kind` survive a load and an unrelated edit unchanged;
     - undo after an intervening change.
-- [ ] **v1.2.5 — Import, export, restore, storage** ★
+- [x] **v1.2.5 — Import, export, restore, storage** ★
   - `core/io.js`:
     - export v2 and import, exactly as in §4.13: preview, settings rules, Merge with conflict de-duplication, Replace,
       backups, Undo of every group, size guard, type normalization, file-reference rules, refusing other formats;

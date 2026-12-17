@@ -12,14 +12,15 @@ import {
   ITEM_FIELDS, holdsInlineData, inlineIconOf, isInlineAttachment, isObj, itemView, parseJSON, patchItem, patchSettings, patchTiles,
   readVerdict, settingsView, tilesView,
 } from '../../src/core/schema.js';
+import { recognizeFile } from '../../src/core/io.js';
 import { sealOf } from '../helpers/seal.js';
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const T0 = 1797152400000;
 
-/** The seven files of this version: a new `v2-*.json` or a missing one fails the first test below. */
+/** The eight files (seven from v1.2.1, `v2-export-v2.json` from v1.2.5): a new `v2-*.json` or a missing one fails the first test below. */
 const V2_FILES = [
-  'v2-classic-edited.json', 'v2-classic11-export.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json',
+  'v2-classic-edited.json', 'v2-classic11-export.json', 'v2-export-v2.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json',
   'v2-perm-settings.json', 'v2-themes.json',
 ];
 /** The ones `seed()` takes: `{ description, local }`, no `files`. */
@@ -51,7 +52,7 @@ function withTitle(raw) {
 }
 
 describe('the v2 fixtures', () => {
-  test('the folder holds exactly the seven files of the brief', () => {
+  test('the folder holds exactly the eight files of the briefs', () => {
     const found = fs.readdirSync(FIXTURES).filter((f) => /^v2-.*\.json$/.test(f)).sort();
     assert.deepEqual(found, [...V2_FILES].sort());
   });
@@ -116,7 +117,8 @@ describe('the v2 fixtures', () => {
         items++;
       }
     }
-    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7, 'the items of the seven files: perm 148, edited 8, themes 1, future 2, future-values 3, export 7');
+    // Changes on purpose in v1.2.5: the eighth file adds its six tasks.
+    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7 + 6, 'the items of the eight files: perm 148, edited 8, themes 1, future 2, future-values 3, classic11 export 7, v2-export-v2 6');
   });
 });
 
@@ -475,5 +477,62 @@ describe('the permutation files hold exactly the rows of item 18\'s tables', () 
         for (const k of Object.keys(c.value)) if (k !== 'colors') assert.equal(JSON.stringify(out[k]), JSON.stringify(c.value[k]), `${c.name}: ${k} is kept`);
       }
     }
+  });
+});
+
+describe('v2-export-v2.json: an export v2 file (v1.2.5 item 22)', () => {
+  const data = load('v2-export-v2.json');
+
+  test('it is an export v2 as item 15 writes it: the members in that order, recognized as v2, not seedable', () => {
+    assert.deepEqual(Object.keys(data), ['description', 'format', 'version', 'app', 'exportedAt', 'tasks', 'tiles', 'defaults', 'themes', 'settings']);
+    assert.equal(data.format, 'master-procrastinator');
+    assert.equal(data.version, 2);
+    assert.equal(data.app, '1.3.0');
+    assert.equal(Object.hasOwn(data, 'local'), false);
+    const r = recognizeFile(text('v2-export-v2.json'));
+    assert.equal(r.ok, true);
+    assert.equal(r.shape, 'v2');
+  });
+
+  test('the tasks: the six shapes of the brief, and every object item passes itemView', () => {
+    assert.equal(data.tasks.length, 6);
+    const [icon, inline, marker, event, unknown, svg] = data.tasks;
+    assert.equal(typeof icon.iconDataURL, 'string');
+    assert.equal(typeof icon.iconId, 'string', 'a stale iconId beside the data');
+    assert.equal(inline.attachments.length, 2);
+    assert.equal(inline.attachments[1].dataURL, icon.iconDataURL, 'a PNG attachment with the icon\'s bytes');
+    assert.notEqual(inline.attachments[1].name, icon.iconName, 'another name, so two records');
+    assert.equal(marker.iconOmitted, true);
+    assert.deepEqual(marker.attachments, [{ name: 'gone.pdf', type: 'application/pdf', omitted: true }]);
+    assert.deepEqual([event.kind, event.dueTime, event.endTime, event.location, event.reminders], ['event', '14:00', '15:30', 'Room 12', [15, 60]]);
+    assert.equal(unknown.kind, 'note');
+    assert.ok(isObj(unknown.futureField));
+    assert.deepEqual(svg.attachments.map((a) => a.type), ['image/svg+xml', 'text/plain']);
+    assert.match(svg.attachments[0].dataURL, /^data:image\/svg\+xml;base64,/);
+    for (const raw of data.tasks) assert.ok(itemView(raw, 0));
+    const reused = ['t_ce_full_task', 't_ce_done_by_10', 't_ce_undone_by_10', 't_ce_title_by_10', 't_ce_full_event', 't_ce_undated_event', 't_ce_undismissed_event', 't_ce_done_event_undated'];
+    for (const raw of data.tasks) assert.equal(reused.includes(raw.id), false, `${raw.id} is not one of v2-classic-edited.json's ids`);
+  });
+
+  test('tiles, defaults, themes and settings: the cases of the brief against v2-classic-edited.json and v2-themes.json', () => {
+    const edited = load('v2-classic-edited.json').local;
+    const themes = load('v2-themes.json').local['hw.mp_custom_themes_v1'];
+    assert.equal(data.tiles.colors.some((c) => edited['mp.tiles'].colors.includes(c.toLowerCase()) && !edited['mp.tiles'].colors.includes(c)), true, 'a color equal to a local tile color in another letter case');
+    assert.equal(data.tiles.icons.length, 2);
+    assert.equal(data.tiles.icons[0], data.tasks[0].iconDataURL, 'the first tile icon equals the first task\'s icon');
+    assert.deepEqual(Object.keys(data.defaults), ['color', 'icon']);
+    assert.equal(data.defaults.color, '#10b981');
+    assert.match(data.defaults.icon, /^data:image\/gif;base64,/);
+    assert.equal(data.themes.length, 4);
+    assert.equal(data.themes[0].id, themes[0].id);
+    assert.notEqual(data.themes[0].vars['--bg'], themes[0].vars['--bg'], 'a copy: the same id with another --bg');
+    assert.equal(JSON.stringify(data.themes[1]), JSON.stringify(themes[2]), 'equal to the third theme: unchanged');
+    assert.match(data.themes[2].vars['--bg'], /^url\(/);
+    assert.equal(data.themes[2].vars['--future-ok'], '#123456');
+    assert.equal(typeof data.themes[2].shadow, 'string');
+    assert.ok(isObj(data.themes[2].v2));
+    assert.equal(data.themes[3].id, 'midnight');
+    assert.equal(edited['mp.settings'].view, 'calendar');
+    assert.deepEqual(data.settings, { view: 'list', sort: 'title', particles: { count: 2000000, max: 50000 }, toolbarSearch: 'yes', futureSetting: 'x' });
   });
 });

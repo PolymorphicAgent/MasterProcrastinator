@@ -19,10 +19,19 @@
 // `{"build":"test-build","date":1797336000000}`; a moved attachment entry is exactly `{"id":"f_...","name":...,"type":...}` in that key order and
 // a moved icon leaves `iconId` and no `iconDataURL`, `iconName` or `iconType`; and `SCHEMA`, `FIRST_LOAD_KINDS` and `ROLL_OFF_KINDS` are written out.
 //
+// v1.2.5 (brief item 24) adds the formats of src/core/io.js, written out at the same instant (`Date.UTC(2026, 11, 15, 12, 0)`; local dates through this
+// file's own helper): the export v2 file of a written-out profile byte for byte (2-space JSON; the members in the order `format, version, app, exportedAt,
+// tasks, tiles, defaults, themes, settings`; `iconId` beside `iconDataURL`; an attachment `{ name, type, dataURL }`), its name `todo-list-<local date>.json`, the same
+// file with "Include attachments" off (the markers), a backup's export name, a conflict copy (`id`, `title` with ' (imported)' and `importedFrom` in their
+// places), a theme copy's id and name, an imported attachment exactly `{"id":...,"name":...,"type":...}` with its stored type, and the constants `EXPORT_FORMAT`,
+// `EXPORT_VERSION`, `IMPORTED_SUFFIX`, `TASKS_SIZE_LIMIT`, `GROUP_SIZE_LIMIT`, `THEME_VALUE_MAX` and `STORAGE_DEADLINE_MS`. Each assertion's message names the format that moved.
+//
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): add a field to a queue entry (v1.2.2);
 // a raw export written with a 4-space indent; `mp.sealBrokenHandled` written with a trimmed or parsed marker; a changed constant; a counter
 // of 15 digits. v1.2.4's: `hw.schema` written as `'3'`, the roll-off record written with the `date` as a string, a moved attachment entry written
-// with its keys in another order (schema.js's normalizeAttachments), and `FIRST_LOAD_KINDS` with a fourth kind.
+// with its keys in another order (schema.js's normalizeAttachments), and `FIRST_LOAD_KINDS` with a fourth kind. v1.2.5's: the export's members in another
+// order (io.js's exportDataIn), and one field of each of the other formats changed (the conflict copy's `importedFrom` key, the theme copy's name suffix, the
+// imported attachment's key order).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -37,6 +46,9 @@ import { BACKUP_KINDS, RETENTION, createBackup } from '../../src/core/backups.js
 import { openFileStore } from '../../src/core/db.js';
 import { DELETE_DELAY_MS, HOLDERS, protectFiles, queueFileDeletes } from '../../src/core/refs.js';
 import { moveInlineFiles } from '../../src/core/inline.js';
+import { ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IMPORTED_SUFFIX, TASKS_SIZE_LIMIT, createIO } from '../../src/core/io.js';
+import { STORAGE_DEADLINE_MS } from '../../src/core/storage.js';
+import { THEME_VALUE_MAX } from '../../src/core/themeschema.js';
 import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
 import { PLACE_IDS_MAX } from '../../src/core/schema.js';
 import {
@@ -392,5 +404,320 @@ describe('the first load\'s formats (v1.2.4, brief item 25), written out', () =>
     assert.deepEqual([...FIRST_LOAD_KINDS], ['pre2', 'prerelease', 'daily']);
     assert.deepEqual([...ROLL_OFF_KINDS], ['prerelease', 'daily']);
     assert.ok(Object.isFrozen(FIRST_LOAD_KINDS) && Object.isFrozen(ROLL_OFF_KINDS));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.2.5: the formats of src/core/io.js (brief item 24)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+describe('the export and import formats of v1.2.5 (roadmap section 4.13), written out', () => {
+  // the instant of the brief: 2026-12-15 12:00 UTC
+  const AT = Date.UTC(2026, 11, 15, 12, 0);
+  const DAY = 24 * 3_600_000;
+  const localDateOf = (ms) => {
+    const d = new Date(ms);
+    const two = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  };
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const typed = (id, bytes, type, name) => ({ id, blob: new Blob([bytes], { type }), name, type });
+
+  const opened = [];
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: AT });
+  });
+  afterEach(async () => {
+    const closes = opened.splice(0).map((s) => s.close());
+    try {
+      await worldFinish(Promise.all(closes), 120000);
+    } catch {
+      // nothing more to wait for
+    }
+  });
+
+  // The written-out profile: one task with a stored icon and a stored attachment, one inline item, two tile colors and one tile icon,
+  // a default color, one custom theme and mp.settings with three fields (and the default color, which the export carries in `defaults`).
+  const THEME = {
+    id: 'custom_1797152400000_fmt001', name: 'Fmt theme', description: 'Custom theme', isPreset: false, vars: { '--bg': '#0a1a2a' },
+    particles: { h: 200, s: 0.5, l: 0.5, opacity: 0.6 },
+  };
+  const LIST = [
+    {
+      id: 't_fmt_files', title: 'With files', due: '2026-12-20', description: '', color: '#6d28d9', iconId: 'f_fmticon01',
+      attachments: [{ id: 'f_fmtfile01', name: 'note.txt', type: 'text/plain' }], completed: false, createdAt: 1797066000000, updatedAt: 1797066000001, completedAt: null,
+    },
+    {
+      id: 't_fmt_inline', title: 'Inline', due: '', description: '', color: '#10b981', iconId: null,
+      attachments: [{ name: 'old.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,aGVsbG8=' }], completed: false, createdAt: 1797066000002,
+    },
+  ];
+  const LOCAL = {
+    ...sealedLocal(LIST),
+    'mp.tiles': '{"colors":["#6d28d9","#10b981"],"icons":["f_fmttile01"]}',
+    'mp.settings': '{"view":"list","sort":"title","showCreated":true,"defaultColor":"#10b981"}',
+    'hw.mp_custom_themes_v1': JSON.stringify([THEME]),
+  };
+  const RECORDS = () => [
+    typed('f_fmticon01', 'icon-bytes', 'image/png', 'dot.png'),
+    typed('f_fmtfile01', 'note-bytes', 'text/plain', 'note.txt'),
+    typed('f_fmttile01', 'tile-bytes', 'image/png', 'tile.png'),
+  ];
+
+  async function boot(initial = LOCAL, records = RECORDS(), { backups = [], ioOptions = {} } = {}) {
+    const w = storeWorld({ initial, backups: [...records, ...backups] });
+    const t = w.tab('A', { app: '1.3.0', build: 'fmt-build' });
+    opened.push(t.store);
+    const io = createIO({ store: t.store, local: t.local, app: '1.3.0', build: 'fmt-build', ...ioOptions });
+    const st = await worldFinish(t.store.load({}), 400);
+    assert.equal(st.phase, 'ready');
+    return { w, io, store: t.store };
+  }
+
+  // the data URLs the export writes for the three records: the Blob's own type, then the bytes in base64
+  const ICON_URL = `data:image/png;base64,${'aWNvbi1ieXRlcw=='}`; // 'icon-bytes'
+  const FILE_URL = `data:text/plain;base64,${'bm90ZS1ieXRlcw=='}`; // 'note-bytes'
+  const TILE_URL = `data:image/png;base64,${'dGlsZS1ieXRlcw=='}`; // 'tile-bytes'
+
+  const EXPORT_ON = [
+    '{',
+    '  "format": "master-procrastinator",',
+    '  "version": 2,',
+    '  "app": "1.3.0",',
+    '  "exportedAt": "2026-12-15T12:00:00.000Z",',
+    '  "tasks": [',
+    '    {',
+    '      "id": "t_fmt_files",',
+    '      "title": "With files",',
+    '      "due": "2026-12-20",',
+    '      "description": "",',
+    '      "color": "#6d28d9",',
+    '      "iconId": "f_fmticon01",',
+    '      "attachments": [',
+    '        {',
+    '          "name": "note.txt",',
+    '          "type": "text/plain",',
+    `          "dataURL": "${FILE_URL}"`,
+    '        }',
+    '      ],',
+    '      "completed": false,',
+    '      "createdAt": 1797066000000,',
+    '      "updatedAt": 1797066000001,',
+    '      "completedAt": null,',
+    `      "iconDataURL": "${ICON_URL}",`,
+    '      "iconName": "dot.png",',
+    '      "iconType": "image/png"',
+    '    },',
+    '    {',
+    '      "id": "t_fmt_inline",',
+    '      "title": "Inline",',
+    '      "due": "",',
+    '      "description": "",',
+    '      "color": "#10b981",',
+    '      "iconId": null,',
+    '      "attachments": [',
+    '        {',
+    '          "name": "old.txt",',
+    '          "type": "text/plain",',
+    '          "dataURL": "data:text/plain;base64,aGVsbG8="',
+    '        }',
+    '      ],',
+    '      "completed": false,',
+    '      "createdAt": 1797066000002',
+    '    }',
+    '  ],',
+    '  "tiles": {',
+    '    "colors": [',
+    '      "#6d28d9",',
+    '      "#10b981"',
+    '    ],',
+    '    "icons": [',
+    `      "${TILE_URL}"`,
+    '    ]',
+    '  },',
+    '  "defaults": {',
+    '    "color": "#10b981",',
+    '    "icon": null',
+    '  },',
+    '  "themes": [',
+    '    {',
+    '      "id": "custom_1797152400000_fmt001",',
+    '      "name": "Fmt theme",',
+    '      "description": "Custom theme",',
+    '      "isPreset": false,',
+    '      "vars": {',
+    '        "--bg": "#0a1a2a"',
+    '      },',
+    '      "particles": {',
+    '        "h": 200,',
+    '        "s": 0.5,',
+    '        "l": 0.5,',
+    '        "opacity": 0.6',
+    '      }',
+    '    }',
+    '  ],',
+    '  "settings": {',
+    '    "view": "list",',
+    '    "sort": "title",',
+    '    "showCreated": true',
+    '  }',
+    '}',
+  ].join('\n');
+
+  test('export v2 of the written-out profile, files on: this text byte for byte, this name, application/json', async () => {
+    const { io } = await boot();
+    const r = await worldFinish(io.exportData({ includeAttachments: true, now: AT }));
+    assert.equal(r.status, 'ok');
+    assert.equal(r.name, `todo-list-${localDateOf(AT)}.json`, 'the export v2 file name is todo-list-<local date>.json');
+    assert.match(r.name, /^todo-list-\d{4}-\d{2}-\d{2}\.json$/);
+    assert.equal(r.blob.type, 'application/json');
+    const text = await r.blob.text();
+    assert.equal(text, EXPORT_ON, 'the export v2 file (members, key order, member shapes) changed: roadmap 4.13 and the pins of v1.2.5');
+    assert.deepEqual(Object.keys(JSON.parse(text)), ['format', 'version', 'app', 'exportedAt', 'tasks', 'tiles', 'defaults', 'themes', 'settings'], 'export v2 member order');
+  });
+
+  test('the same profile with "Include attachments" off: the same file with the markers, no tile icon, no default icon, the inline data still in', async () => {
+    const { io } = await boot();
+    const r = await worldFinish(io.exportData({ includeAttachments: false, now: AT }));
+    assert.equal(r.status, 'ok');
+    assert.equal(r.name, `todo-list-${localDateOf(AT)}.json`);
+    const text = await r.blob.text();
+    // the marker rows of classic's buildExportTasks (files down): iconId, iconDataURL, iconName and iconType gone, iconOmitted true; an attachment { name, type, omitted: true }
+    const expected = EXPORT_ON
+      .replace(`      "iconId": "f_fmticon01",\n`, '')
+      .replace(/        \{\n          "name": "note\.txt",\n          "type": "text\/plain",\n          "dataURL": "[^"]*"\n        \}/, '        {\n          "name": "note.txt",\n          "type": "text/plain",\n          "omitted": true\n        }')
+      .replace(`      "completedAt": null,\n      "iconDataURL": "${ICON_URL}",\n      "iconName": "dot.png",\n      "iconType": "image/png"\n`, '      "completedAt": null,\n      "iconOmitted": true\n')
+      .replace(`    "icons": [\n      "${TILE_URL}"\n    ]`, '    "icons": []');
+    assert.equal(text, expected, 'the export v2 file with the markers changed: roadmap 4.13 "Include attachments" off');
+    assert.match(text, /"iconOmitted": true/);
+    assert.match(text, /"omitted": true/);
+    assert.doesNotMatch(text, /f_fmt/, 'no file id leaves the profile');
+  });
+
+  test('a backup\'s export: its own dated name when it has one, else todo-backup-<kind>-<local date of createdAt>.json', async () => {
+    const keys = { 'hw.tasks': JSON.stringify(LIST), 'hw.tasksSeal': sealOf(JSON.stringify(LIST)) };
+    const named = rawBackup('daily', AT - 2 * DAY, { keys });
+    named.name = 'todo-backup-daily-2026-12-13.json';
+    const unnamed = rawBackup('preimport', AT - DAY, { keys }); // rawBackup's name has no date: todo-backup-preimport.json
+    const { io } = await boot(LOCAL, RECORDS(), { backups: [named, unnamed] });
+    const a = await worldFinish(io.exportBackup(named.id));
+    assert.equal(a.status, 'ok');
+    assert.equal(a.name, 'todo-backup-daily-2026-12-13.json', 'a record name of the form todo-backup-<kind>-<date>.json is kept');
+    const b = await worldFinish(io.exportBackup(unnamed.id));
+    assert.equal(b.status, 'ok');
+    assert.equal(b.name, `todo-backup-preimport-${localDateOf(AT - DAY)}.json`, 'the backup export name is todo-backup-<kind>-<local date>.json');
+    assert.equal(a.blob.type, 'application/json');
+    assert.deepEqual(Object.keys(JSON.parse(await b.blob.text())), ['format', 'version', 'app', 'exportedAt', 'tasks', 'tiles', 'defaults', 'themes', 'settings'], 'a backup exports as an export v2');
+  });
+
+  // ---- what an import writes ----
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const v1File = (tasks) => JSON.stringify({ version: 1, exportedAt: '2026-12-01T00:00:00.000Z', tasks });
+  const v2File = (members) => JSON.stringify({ format: 'master-procrastinator', version: 2, app: '1.3.0', exportedAt: '2026-12-01T00:00:00.000Z', ...members });
+  const sequence = (prefix) => {
+    let n = 0;
+    return () => `${prefix}${String(++n).padStart(4, '0')}`;
+  };
+  async function importFile(a, text, opts) {
+    const p = await worldFinish(a.io.previewImport(text));
+    assert.equal(p.status, 'ok', JSON.stringify(p));
+    const r = await worldFinish(a.io.applyImport(p.plan, opts), 400);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    return r;
+  }
+
+  test('a conflict copy: the new id in the id key\'s place, the title with " (imported)" in its place, importedFrom appended, or replaced in its place', async () => {
+    const stamp = 1797066000001;
+    const local = [item('t_fmt_a', { title: 'Local A', createdAt: 1797066000000, updatedAt: stamp }), item('t_fmt_b', { title: 'Local B', createdAt: 1797066000000, updatedAt: stamp })];
+    const a = await boot(sealedLocal(local), [], { ioOptions: { newTaskId: sequence('t_fmtcopy') } });
+    const fileItems = [
+      // no importedFrom: the copy gets one at the end
+      item('t_fmt_a', { title: 'File A', createdAt: 1797066000000, updatedAt: stamp }),
+      // an importedFrom already in the file item, between description and color: the copy keeps it in that place with the file item's id
+      { id: 't_fmt_b', title: 'File B', due: '', description: '', importedFrom: 't_fmt_old', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1797066000000, updatedAt: stamp, completedAt: null },
+    ];
+    const r = await importFile(a, v1File(fileItems), { mode: 'merge' });
+    assert.equal(r.tasks.counts.conflicts, 2);
+    const stored = JSON.parse(a.w.read('hw.tasks'));
+    assert.equal(stored.length, 4);
+    const copies = stored.filter((t) => typeof t.importedFrom === 'string');
+    assert.equal(copies.length, 2);
+    const byFrom = Object.fromEntries(copies.map((c) => [c.importedFrom, c]));
+    // the ids are the maker's, in the id key's place; the text of each copy is written out
+    assert.match(byFrom.t_fmt_a.id, /^t_fmtcopy\d{4}$/);
+    assert.match(byFrom.t_fmt_b.id, /^t_fmtcopy\d{4}$/);
+    assert.notEqual(byFrom.t_fmt_a.id, byFrom.t_fmt_b.id);
+    assert.equal(
+      JSON.stringify(byFrom.t_fmt_a),
+      `{"id":"${byFrom.t_fmt_a.id}","title":"File A (imported)","due":"","description":"","color":"#6d28d9","iconId":null,"attachments":[],"completed":false,"createdAt":1797066000000,"updatedAt":1797066000001,"completedAt":null,"importedFrom":"t_fmt_a"}`,
+      'a conflict copy (conflict copy format, roadmap 4.13): id and title in place, importedFrom appended',
+    );
+    assert.equal(
+      JSON.stringify(byFrom.t_fmt_b),
+      `{"id":"${byFrom.t_fmt_b.id}","title":"File B (imported)","due":"","description":"","importedFrom":"t_fmt_b","color":"#6d28d9","iconId":null,"attachments":[],"completed":false,"createdAt":1797066000000,"updatedAt":1797066000001,"completedAt":null}`,
+      'a conflict copy (conflict copy format): a carried importedFrom stays in its place and names the file item\'s id',
+    );
+    assert.equal(IMPORTED_SUFFIX, ' (imported)');
+  });
+
+  test('a theme copy: an id of classic\'s custom_<ms>_<6 base 36> form, the name with " (imported)", every other key as the file had it, in its place', async () => {
+    const a = await boot(LOCAL, RECORDS());
+    const changed = { ...THEME, vars: { '--bg': '#112233' } }; // the id of the local theme, other content
+    await importFile(a, v2File({ tasks: [], themes: [changed] }), { mode: 'merge', tiles: false, themes: true, settings: false });
+    const themes = JSON.parse(a.w.read('hw.mp_custom_themes_v1'));
+    assert.equal(themes.length, 2);
+    assert.equal(JSON.stringify(themes[0]), JSON.stringify(THEME), 'the local theme is as it was, byte for byte');
+    const copy = themes[1];
+    assert.match(copy.id, /^custom_\d+_[a-z0-9]{6}$/, 'a theme copy takes a new id of classic\'s format');
+    assert.notEqual(copy.id, THEME.id);
+    assert.equal(copy.name, 'Fmt theme (imported)', 'a theme copy\'s name is the file\'s name and " (imported)"');
+    assert.deepEqual(Object.keys(copy), ['id', 'name', 'description', 'isPreset', 'vars', 'particles'], 'the copy keeps the file theme\'s key order');
+    assert.equal(
+      JSON.stringify(copy),
+      `{"id":"${copy.id}","name":"Fmt theme (imported)","description":"Custom theme","isPreset":false,"vars":{"--bg":"#112233"},"particles":{"h":200,"s":0.5,"l":0.5,"opacity":0.6}}`,
+    );
+  });
+
+  test('an imported attachment is exactly {"id","name","type"} in that order with its stored type, on the record and on its Blob; the icon is iconId alone', async () => {
+    const a = await boot(sealedLocal([item('t_fmt_a', { title: 'Local A' })]), [], { ioOptions: { newFileId: sequence('f_fmtatt') } });
+    const svg = `data:image/svg+xml;base64,${b64('<svg xmlns="http://www.w3.org/2000/svg"/>')}`;
+    const fileItem = {
+      id: 't_fmt_new', title: 'New with files', due: '', description: '', color: '#6d28d9', iconDataURL: PNG, iconName: 'dot.png', iconType: 'image/png',
+      attachments: [
+        { name: 'pic.png', type: 'application/octet-stream', dataURL: PNG }, // the bytes say PNG: the label loses
+        { name: 'logo.svg', type: 'image/svg+xml', dataURL: svg }, // an SVG is never stored as one: a download in both apps
+        { name: 'read.txt', type: 'text/plain; charset=utf-8', dataURL: `data:text/plain;base64,${b64('hello')}` },
+      ],
+      completed: false, createdAt: 1797066000000,
+    };
+    await importFile(a, v1File([fileItem]), { mode: 'merge' });
+    const stored = JSON.parse(a.w.read('hw.tasks')).find((t) => t.id === 't_fmt_new');
+    const ids = stored.attachments.map((x) => x.id);
+    for (const id of [stored.iconId, ...ids]) assert.match(id, /^f_fmtatt\d{4}$/);
+    assert.equal(
+      JSON.stringify(stored.attachments),
+      `[{"id":"${ids[0]}","name":"pic.png","type":"image/png"},{"id":"${ids[1]}","name":"logo.svg","type":"application/octet-stream"},{"id":"${ids[2]}","name":"read.txt","type":"text/plain"}]`,
+      'an imported attachment ({ id, name, type }, key order, stored type: roadmap 4.12 and 4.13)',
+    );
+    assert.deepEqual(Object.keys(stored.attachments[0]), ['id', 'name', 'type']);
+    for (const gone of ['iconDataURL', 'iconName', 'iconType']) assert.equal(gone in stored, false, `${gone} is not stored`);
+    const expectedTypes = [[stored.iconId, 'image/png'], [ids[0], 'image/png'], [ids[1], 'application/octet-stream'], [ids[2], 'text/plain']];
+    for (const [id, type] of expectedTypes) {
+      const rec = a.w.record(id);
+      assert.equal(rec.type, type, `the record of ${id} is stored with type ${type}`);
+      assert.equal(rec.blob.type, type, 'and so is its Blob (the stored type of an imported file)');
+    }
+  });
+
+  test('the constants of v1.2.5, written out (a change says why in its progress file)', () => {
+    assert.equal(EXPORT_FORMAT, 'master-procrastinator', 'EXPORT_FORMAT');
+    assert.equal(EXPORT_VERSION, 2, 'EXPORT_VERSION');
+    assert.equal(IMPORTED_SUFFIX, ' (imported)', 'IMPORTED_SUFFIX');
+    assert.equal(TASKS_SIZE_LIMIT, 4_500_000, 'TASKS_SIZE_LIMIT');
+    assert.equal(GROUP_SIZE_LIMIT, 524_288, 'GROUP_SIZE_LIMIT (512 KiB, fix loop 1 FX5-9)');
+    assert.equal(ALIGN_BUDGET_CELLS, 4_000_000, 'ALIGN_BUDGET_CELLS (table cells of one Merge decision, fix loop 2 FX5-16)');
+    assert.equal(THEME_VALUE_MAX, 64, 'THEME_VALUE_MAX');
+    assert.equal(STORAGE_DEADLINE_MS, 5000, 'STORAGE_DEADLINE_MS');
   });
 });

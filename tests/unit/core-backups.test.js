@@ -15,7 +15,7 @@
 // other backups are read in `removeBackups`, remove the one before the recompute in `deleteBackup`; (FX2-8) an argument spread over a stored array
 // in `backupFileIds`, `removeBackups`' others or queued ids (`push(...x)`); (FX2-6) drop `source.type !== BACKUP_TYPE` from
 // `copyBackup`, (v1.2.3, item 22b) leave `EXCLUDED` as it was (without `LOCK_GEN_KEY`: the `isBackedUpKey`, the blob and the overrides cases fail), (FX2-10) remove the `Number.isSafeInteger(createdAt)` returns of `createBackup` and `copyBackup` (and, for the first, restore the
-// `if (err instanceof TypeError) throw err` of its step 3 catch), make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`.
+// `if (err instanceof TypeError) throw err` of its step 3 catch), make `backupName` use the UTC date (`toISOString().slice(0, 10)`) instead of `localDate`; (fix loop 1, FX5-1) drop `keep` from `createBackup`'s `retentionAfter` call.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -727,6 +727,22 @@ describe('the retention (roll-off)', () => {
     await assert.rejects(retention(a, { keep: 'b_daily_10' }), (e) => e instanceof TypeError && /applyRetention/.test(e.message));
     await assert.rejects(retention(a, { mayShrink: 1 }), (e) => e instanceof TypeError && /applyRetention/.test(e.message));
     assert.deepEqual(await retention(w.nullTab()).then((r) => r.status), 'failed');
+  });
+
+  test('createBackup\'s keep names a record its own retention never rolls off (fix loop 1, FX5-1); the default keeps none, and keep is checked', async () => {
+    const w = world();
+    const a = await w.tab();
+    const first = await create(a, 'shadow');
+    mock.timers.tick(1000);
+    const second = await create(a, 'shadow', { keep: [first.id] });
+    assert.deepEqual(second.retention.rolledOff, [], 'the kept shadow stays beside the new one');
+    assert.deepEqual(w.backupKeys(), [first.id, second.id].sort());
+    mock.timers.tick(1000);
+    const third = await create(a, 'shadow');
+    assert.deepEqual(third.retention.rolledOff, [first.id, second.id], 'a later create without keep rolls both off');
+    assert.deepEqual(w.backupKeys(), [third.id]);
+    await assert.rejects(create(a, 'shadow', { keep: 'b_shadow_1' }), (e) => e instanceof TypeError && /createBackup/.test(e.message));
+    await assert.rejects(create(a, 'shadow', { keep: [1] }), (e) => e instanceof TypeError && /createBackup/.test(e.message));
   });
 });
 

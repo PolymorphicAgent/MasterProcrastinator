@@ -9,7 +9,8 @@
 // item instead of the targets; `addItem` with `color: null`; drop `removeAttachmentIds` in `updateItem`; let `replaceTasks` write over a
 // mismatched readable list; write a malformed group with its patch; refuse a group write when `mp.protectedFiles` is unreadable; reset without the
 // `prerestore`; include `mp.pendingDeletes` in `RAW_EXPORT_KEYS`; stamp a reorder; count the busy timer from the grant; no `AbortSignal` on the
-// wait; a `close()` that leaves an in-lock wait unsettled.
+// wait; a `close()` that leaves an in-lock wait unsettled. Added in v1.2.5 (`tx.setActiveTheme`): no equality check; the write-failed notice
+// missing; `restore` ignored; no length rule; no shadow after the write.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../hel
 import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
 import { classicPath } from '../helpers/paths.js';
-import { LOCK_GEN_KEY, withTasksLock } from '../../src/core/adapters.js';
+import { LOCK_GEN_KEY, ReadOnlyError, withTasksLock } from '../../src/core/adapters.js';
 import { createBackup } from '../../src/core/backups.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf } from '../../src/core/store.js';
 import { holdsInlineData as holds, parseJSON } from '../../src/core/schema.js';
@@ -1364,6 +1365,161 @@ describe('groups and holders (item 15)', () => {
   });
 });
 
+describe('tx.setActiveTheme (v1.2.5, item 6): the one write of hw.mp_active_theme_v1', () => {
+  const ACTIVE = 'hw.mp_active_theme_v1';
+  const L201 = 'x'.repeat(201);
+  const L200 = 'y'.repeat(200);
+  const activeWrites = (w) => storeWrites(w).filter((e) => e.key === ACTIVE);
+  // a tab over a Storage whose getItem and setItem the test may replace (`hooks.getItem(key, real)`, `hooks.setItem(key, value, real)`)
+  async function tabOverriding(w, label, hooks) {
+    const t = tabOf(w, label, {
+      wrap: (storage) => new Proxy(storage, {
+        get(target, prop) {
+          if (prop === 'getItem' && hooks.getItem) return (k) => hooks.getItem(k, () => target.getItem(k));
+          if (prop === 'setItem' && hooks.setItem) return (k, v) => hooks.setItem(k, v, () => target.setItem(k, v));
+          const v = target[prop];
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      }),
+    });
+    await finish(t.store.load(), 400);
+    return t;
+  }
+
+  test('writes the key and returns the raw value before; an equal value is a noop and writes nothing; null removes the key (mutation: no equality check)', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    const res = await finish(a.store.run('theme', async (tx) => {
+      const r1 = tx.setActiveTheme('soft-light');
+      const same = tx.setActiveTheme('soft-light');
+      const r2 = tx.setActiveTheme(L200);
+      const gone = tx.setActiveTheme(null);
+      const none = tx.setActiveTheme(null);
+      return { r1, same, r2, gone, none };
+    }));
+    assert.deepEqual({ ...res.r1 }, { status: 'written', before: 'midnight', ctx: {} });
+    assert.deepEqual({ ...res.same }, { status: 'noop', ctx: {} });
+    assert.deepEqual({ ...res.r2 }, { status: 'written', before: 'soft-light', ctx: {} });
+    assert.deepEqual({ ...res.gone }, { status: 'written', before: L200, ctx: {} });
+    assert.deepEqual({ ...res.none }, { status: 'noop', ctx: {} });
+    assert.equal(w.read(ACTIVE), null);
+    assert.deepEqual(w.origin.log.filter((e) => e.tab !== null && e.key === ACTIVE).map((e) => [e.op, e.value]), [['set', 'soft-light'], ['set', L200], ['remove', null]], 'exactly three writes');
+    assert.equal(w.read('hw.tasks'), L0, 'nothing else changed');
+  });
+
+  test('a key that was absent gives before null; a stored empty string is not "absent" (null removes it)', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: '' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    const r = await finish(a.store.run('theme', async (tx) => [tx.setActiveTheme(null), tx.setActiveTheme('dark'), tx.setActiveTheme(null)]));
+    assert.deepEqual(r.map((x) => [x.status, x.before]), [['written', ''], ['written', null], ['written', 'dark']]);
+    assert.equal(w.read(ACTIVE), null);
+  });
+
+  test('a failed write: failed with the cause, the write-failed notice names the key, the value is unchanged; a throwing read is failed unavailable', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    w.origin.failWrites(({ key }) => key === ACTIVE);
+    const r = await finish(a.store.run('theme', async (tx) => tx.setActiveTheme('soft-light')));
+    assert.deepEqual([r.status, r.cause, r.error?.name], ['failed', 'full', 'QuotaExceededError']);
+    assert.deepEqual({ ...a.store.state().notices.find((n) => n.id === 'write-failed') }, { id: 'write-failed', kind: 'write-failed', cause: 'full', key: ACTIVE });
+    assert.equal(w.read(ACTIVE), 'midnight');
+    assert.equal(activeWrites(w).length, 0);
+    w.origin.failWrites(null);
+    const t = await tabOverriding(w, 'B', {
+      getItem: (k, real) => {
+        if (k === ACTIVE) throw new Error('boom');
+        return real();
+      },
+    });
+    const u = await finish(t.store.run('theme', async (tx) => tx.setActiveTheme('x')));
+    assert.deepEqual([u.status, u.cause, u.error?.message], ['failed', 'unavailable', 'boom']);
+    assert.equal(w.read(ACTIVE), 'midnight');
+    assert.equal(activeWrites(w).length, 0);
+  });
+
+  test('a dead token is failed (lock), nothing written', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const a = await openTab(w);
+    let kept;
+    await finish(a.store.run('theme', async (tx) => { kept = tx; return 1; }));
+    const n = storeWrites(w).length;
+    const d = kept.setActiveTheme('other');
+    assert.deepEqual([d.status, d.cause], ['failed', 'lock']);
+    assert.equal(storeWrites(w).length, n);
+    assert.equal(w.read(ACTIVE), 'midnight');
+  });
+
+  test('the argument rules: "", a 201-character string, a number and an object are TypeErrors naming setActiveTheme; 200 characters passes (mutation: no length rule)', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.run('theme', async (tx) => {
+      for (const bad of ['', L201, 5, {}, undefined, true]) {
+        assert.throws(() => tx.setActiveTheme(bad), (e) => e instanceof TypeError && /setActiveTheme/.test(e.message), `strict: ${typeof bad}`);
+      }
+      assert.equal(tx.setActiveTheme(L200).status, 'written');
+      for (const badOpts of [null, 'yes', []]) assert.throws(() => tx.setActiveTheme('a', badOpts), TypeError);
+    }));
+    assert.equal(w.read(ACTIVE), L200);
+  });
+
+  test('restore: true writes any string as given (201 characters, ""), null removes; 5 and a non-boolean restore are still TypeErrors (mutation: restore ignored)', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    await finish(a.store.run('theme', async (tx) => {
+      const r1 = tx.setActiveTheme(L201, { restore: true });
+      assert.deepEqual([r1.status, r1.before], ['written', 'midnight']);
+      assert.equal(w.read(ACTIVE), L201);
+      const r2 = tx.setActiveTheme('', { restore: true });
+      assert.deepEqual([r2.status, r2.before], ['written', L201]);
+      assert.equal(w.read(ACTIVE), '');
+      assert.equal(tx.setActiveTheme('', { restore: true }).status, 'noop');
+      const r3 = tx.setActiveTheme(null, { restore: true });
+      assert.deepEqual([r3.status, r3.before], ['written', '']);
+      assert.equal(w.read(ACTIVE), null);
+      assert.throws(() => tx.setActiveTheme(5, { restore: true }), /setActiveTheme/);
+      assert.throws(() => tx.setActiveTheme(undefined, { restore: true }), /setActiveTheme/);
+      for (const bad of ['yes', 1, null, {}]) assert.throws(() => tx.setActiveTheme('a', { restore: bad }), (e) => e instanceof TypeError && /setActiveTheme/.test(e.message));
+    }));
+  });
+
+  test('a write emits change with what: activeTheme and schedules the shadow (a new shadow after the debounce); a noop does neither', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const a = await openTab(w);
+    await a.store.idle();
+    const events = [];
+    a.store.on('change', (e) => events.push(e.what));
+    const first = shadowKeys(w)[0];
+    await finish(a.store.run('theme', async (tx) => tx.setActiveTheme('midnight')));
+    await settle(SHADOW_DEBOUNCE_MS + 200);
+    assert.deepEqual(events, []);
+    assert.equal(shadowKeys(w)[0], first, 'a noop schedules no shadow');
+    await finish(a.store.run('theme', async (tx) => tx.setActiveTheme('soft-light')));
+    assert.deepEqual(events, ['activeTheme']);
+    await settle(SHADOW_DEBOUNCE_MS + 200);
+    assert.notEqual(shadowKeys(w)[0], first, 'a shadow was taken after the write');
+    assert.equal(shadowKeys(w).length, 1);
+  });
+
+  test('a ReadOnlyError of the adapter passes through the run (a mistake, not a failed result) and shows no write-failed notice', async () => {
+    const w = storeWorld({ initial: { ...sealedLocal(L0), [ACTIVE]: 'midnight' } });
+    const t = await tabOverriding(w, 'R', {
+      setItem: (k, v, real) => {
+        if (k === ACTIVE) throw new ReadOnlyError('set', k);
+        return real();
+      },
+    });
+    await t.store.idle();
+    await assert.rejects(finish(t.store.run('theme', async (tx) => tx.setActiveTheme('soft-light'))), ReadOnlyError);
+    assert.equal(w.read(ACTIVE), 'midnight');
+    assert.equal(t.store.state().notices.some((n) => n.kind === 'write-failed'), false);
+  });
+});
+
 describe('"Export raw data" (item 18, §7 test 13)', () => {
   const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
 
@@ -1445,6 +1601,30 @@ describe('the lock wait, busy and idle (item 11, item 20) through the operations
     assert.equal(r.status, 'written');
     assert.equal(a.store.state().busy, false);
     assert.equal(JSON.parse(w.read('hw.tasks'))[0].title, 'late');
+  });
+
+  // (fix loop 2, FX5-18) `run`'s `counted: false`: the pipeline doesn't count a call its caller counts with `track`. Mutation: `counted` ignored.
+  test('run with counted: false is not counted by the pipeline (a waiting run, kind restore); counted by default; a non-boolean is a TypeError', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    await a.store.idle();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const held = withTasksLock(() => gate);
+    await settle(0);
+    const uncounted = a.store.run('x', async () => ({ status: 'noop', ctx: {} }), { kind: 'restore', counted: false });
+    const counted = a.store.run('y', async () => ({ status: 'noop', ctx: {} }), { kind: 'import' });
+    await settle(10);
+    try {
+      assert.deepEqual({ ...a.store.pending() }, { total: 1, save: 0, import: 1, restore: 0, export: 0, background: 0 });
+      await assert.rejects(a.store.run('z', async () => ({}), { counted: 'no' }), { name: 'TypeError' });
+    } finally {
+      release();
+    }
+    await finish(held);
+    await finish(uncounted);
+    await finish(counted);
+    assert.equal(a.store.pending().total, 0);
   });
 
   test('pending counts a waiting save and a tracked import, idle() resolves after both settle, at once with nothing running; a bad kind is a TypeError', async () => {

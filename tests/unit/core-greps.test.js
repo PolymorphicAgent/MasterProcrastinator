@@ -35,11 +35,26 @@
 //   lock callers (v1.2.4, item 24) only adapters.js, refs.js and store.js call `withTasksLock` (the identifier followed by `(` in comment-stripped
 //             text): migrate.js, inline.js and undo.js work inside a hold that the store or refs.js took, and never take one. An import line and a
 //             comment pass.
+//   active    (v1.2.5, item 23) the store-keys rule above also names `KEYS.activeTheme` and `'hw.mp_active_theme_v1'`: only store.js writes the active
+//   theme     theme (`tx.setActiveTheme`, v1.2.5 item 6); io.js's restore and its Undo go through it.
+//   nav.      (v1.2.5, item 23) `navigator.storage` appears only in src/core/storage.js (comment-stripped text, the dot, optional-chain and
+//   storage   bracket spellings): the one module that reads the storage estimate and the persistence promise.
+//   io.js     (v1.2.5, item 23) io.js writes no storage key itself: no `.set(` or `.remove(` call in it whose receiver (the identifier chain
+//   writes    before the dot) ends in `local` (`local`, `env.local`, `tx.env.local`) or whose arguments name a `KEYS.` member or a `'hw.'` /
+//             `'mp.'` string literal, and no `localStorage` (the storage rule above). It writes only through `tx`, `createBackup`, `protectFiles`
+//             and `putPlan`/`cleanUp`. A `Map` cache's `cache.set(id, d)` and `new Map().set(k, v)` pass: the rule targets storage writes.
+//             Accepted limit: a key or an adapter held under another name (`const k = KEYS.tasks; m.set(k, x)`) passes; review catches that.
+//   theme     (v1.2.5, item 23) src/core/themeschema.js imports nothing (no `import` line, no dynamic `import(`, no `export ... from`), so the
+//   schema    validators stay pure for the theme engine.
+//   Existing rules cover the three new files unchanged (io.js calls `files.putFile` only through `putPlan` and `files.delete` only through
+//   `cleanUp`, both in inline.js, so the records rule has nothing to add).
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
 // `local.set(LOCK_GEN_KEY, x)` in store.js (lock gen). v1.2.4's: a `local.set(KEYS.schema, '2')` in store.js (first-load keys) and a
-// `withTasksLock(` call in inline.js (lock callers).
+// `withTasksLock(` call in inline.js (lock callers). v1.2.5's: the store-keys rule without the two active-theme names (the planted io.js
+// write passes), the `navigator.storage` rule scanning only io.js, the io.js write rule matching every `.set(` (the planted `cache.set(id, d)`
+// fails), and the rule ignoring the receiver (the planted `tx.env.local.set('x', y)` passes).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -60,6 +75,9 @@ const STORE = 'src/core/store.js';
 const MIGRATE = 'src/core/migrate.js';
 const INLINE = 'src/core/inline.js';
 const UNDO = 'src/core/undo.js';
+const IO = 'src/core/io.js';
+const THEMESCHEMA = 'src/core/themeschema.js';
+const STORAGE_INFO = 'src/core/storage.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -178,8 +196,8 @@ function recordWrites(sources) {
 }
 
 /** The key names of the store's own keys, as `KEYS.<name>` and as literal strings (item 24). */
-const STORE_KEY_NAMES = ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'themes', 'settings', 'tiles'];
-const STORE_KEY_LITERALS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.sealBrokenHandled', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles'];
+const STORE_KEY_NAMES = ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'themes', 'settings', 'tiles', 'activeTheme'];
+const STORE_KEY_LITERALS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.sealBrokenHandled', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles', 'hw.mp_active_theme_v1'];
 const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STORE_KEY_ARGS = new RegExp(
   `\\bKEYS\\s*\\.\\s*(?:${STORE_KEY_NAMES.join('|')})\\b|(['"\`])(?:${STORE_KEY_LITERALS.map(escapeRe).join('|')})\\1`,
@@ -289,6 +307,56 @@ function firstLoadKeyWrites(sources) {
   return found;
 }
 
+/** [{ file, text }] for every `navigator.storage` outside src/core/storage.js (the dot, optional-chain and bracket spellings; strings count, comments do not). */
+const NAVIGATOR_STORAGE = /\bnavigator\s*(?:\?\.|\.)\s*storage\b|\bnavigator\s*(?:\?\.)?\s*\[\s*(['"`])storage\1\s*\]/;
+function navigatorStorageUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === STORAGE_INFO) continue;
+    const m = NAVIGATOR_STORAGE.exec(stripComments(text));
+    if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+/**
+ * The identifier chain before the dot of the `.set(` / `.remove(` call that starts at `index` in `code` (`tx.env.local` of `tx.env.local.set(`), or ''
+ * when the receiver is not a plain chain (a call, a bracket or a parenthesis: `new Map().set(`, `a[0].set(`).
+ */
+function receiverOf(code, index) {
+  let end = index;
+  while (end > 0 && /\s/.test(code[end - 1])) end--;
+  const m = /((?:[A-Za-z_$][\w$]*\s*(?:\?\.|\.)\s*)*[A-Za-z_$][\w$]*)$/.exec(code.slice(Math.max(0, end - 200), end));
+  return m === null ? '' : m[1];
+}
+
+/** [{ file, text }] for every storage write of io.js: a `.set(` / `.remove(` whose receiver ends in `local` or whose arguments name a key, and any `localStorage`. */
+function ioStorageWrites(sources) {
+  const found = [];
+  const text = sources[IO];
+  if (text === undefined) return found;
+  const code = stripComments(text);
+  const re = /\.\s*(?:set|remove)\s*\(/g;
+  for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+    const args = argumentText(code, m.index + m[0].length - 1);
+    const chain = receiverOf(code, m.index);
+    const last = chain.split(/\s*(?:\?\.|\.)\s*/).pop();
+    if (/local$/.test(last) || /\bKEYS\s*\.\s*[A-Za-z_$]|(['"`])(?:hw|mp)\./.test(args)) found.push({ file: IO, text: `${chain}${m[0]}${args}` });
+  }
+  if (/\blocalStorage\b/.test(code)) found.push({ file: IO, text: 'localStorage' });
+  return found;
+}
+
+/** [{ file, text }] for every import in themeschema.js: a static `import` line, a dynamic `import(` and an `export ... from`. */
+function themeschemaImports(sources) {
+  const found = [];
+  const text = sources[THEMESCHEMA];
+  if (text === undefined) return found;
+  const code = stripComments(text);
+  for (const m of code.matchAll(/^\s*import\b[^\n]*|\bimport\s*\(|^\s*export\b[^;]*?\bfrom\s*(['"`])[^'"`]*\1/gm)) found.push({ file: THEMESCHEMA, text: m[0].trim() });
+  return found;
+}
+
 /** The files that call `withTasksLock(` (the identifier followed by a parenthesis in comment-stripped text), as a sorted list. */
 const LOCK_CALLERS = [ADAPTERS, REFS, STORE];
 function lockCallers(sources) {
@@ -298,10 +366,10 @@ function lockCallers(sources) {
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js, ids.js and store.js among them', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them', () => {
     const files = Object.keys(sources);
     const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
-      MIGRATE, INLINE, UNDO, 'src/ui/raster.js'];
+      MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -485,14 +553,14 @@ describe('ids: src/core/ids.js has no Math.random', () => {
   });
 });
 
-describe('store keys: only store.js writes the list, its seal, the marker, mp.sealBrokenHandled and the three group keys', () => {
+describe('store keys: only store.js writes the list, its seal, the marker, mp.sealBrokenHandled, the three group keys and the active theme', () => {
   test('no other file of src/ writes or removes one', () => {
     assert.deepEqual(storeKeyWrites(readSources()), []);
   });
 
   test('store.js itself writes them (the rule is not vacuous)', () => {
     const code = stripComments(readSources()[STORE]);
-    for (const name of ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled']) assert.match(code, new RegExp(`\\.(?:set|remove)\\(KEYS\\.${name}\\b`), name);
+    for (const name of ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'activeTheme']) assert.match(code, new RegExp(`\\.(?:set|remove)\\(KEYS\\.${name}\\b`), name);
     assert.ok(writeCalls(code).some((c) => /\bkey\b/.test(c.args)), 'the group keys are written through a variable key (mutateKey, resetGroup)');
   });
 
@@ -510,6 +578,20 @@ describe('store keys: only store.js writes the list, its seal, the marker, mp.se
     }
     assert.deepEqual(plant('local.set(\n  KEYS.tasks,\n  raw);', REFS), [REFS]);
     assert.deepEqual(plant('local.set(wrap(KEYS.tiles), x);', REFS), [REFS]);
+  });
+
+  test('planted sources (v1.2.5): the active theme is the store\'s too; io.js and backups.js writing it fail, a read and a longer name pass', () => {
+    const plant = (text, file) => storeKeyWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('local.set(KEYS.activeTheme, id);', IO), [IO]);
+    assert.deepEqual(plant("env.local.remove('hw.mp_active_theme_v1');", 'src/core/backups.js'), ['src/core/backups.js']);
+    assert.deepEqual(plant('tx.env.local.remove(KEYS.activeTheme);', IO), [IO]);
+    assert.deepEqual(plant("local.set(\"hw.mp_active_theme_v1\", id);", 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant('const t = tx.env.local.get(KEYS.activeTheme); tx.setActiveTheme(X);', IO), []); // io.js reads it and writes through the store
+    assert.deepEqual(plant("local.set('hw.mp_active_theme_v10', x); local.set(KEYS.activeThemeId, y);", IO), []);
+    assert.deepEqual(plant('local.set(KEYS.activeTheme, id);', STORE), []);
+    // the real io.js reads the key (the rule has something to be wrong about) and writes only through the store
+    assert.match(stripComments(readSources()[IO]), /\.get\(KEYS\.activeTheme\)/);
+    assert.match(stripComments(readSources()[IO]), /\.setActiveTheme\(/);
   });
 
   test('planted sources pass: a comment, a read, other keys, a longer name, and store.js itself (not scanned)', () => {
@@ -641,9 +723,113 @@ describe('lock callers: only adapters.js, refs.js and store.js call withTasksLoc
   });
 });
 
+describe('navigator.storage: only src/core/storage.js reads it (item 23)', () => {
+  test('no other file of src/ does, io.js and store.js included', () => {
+    assert.deepEqual(navigatorStorageUses(readSources()), []);
+  });
+
+  test('storage.js itself does (the rule is not vacuous), and it names no other storage API', () => {
+    const code = stripComments(readSources()[STORAGE_INFO]);
+    assert.match(code, NAVIGATOR_STORAGE);
+    assert.deepEqual(storageUses({ [STORAGE_INFO]: readSources()[STORAGE_INFO] }), []);
+  });
+
+  test('planted sources: every spelling fails in io.js and in other files; a comment, a longer name and storage.js pass', () => {
+    const plant = (text, file) => navigatorStorageUses({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant('const e = await navigator.storage.estimate();', IO), [IO]);
+    assert.deepEqual(plant('navigator?.storage?.persist();', 'src/core/backups.js'), ['src/core/backups.js']);
+    assert.deepEqual(plant("globalThis.navigator['storage'].persisted();", STORE), [STORE]);
+    assert.deepEqual(plant('const s = navigator\n  .storage;', 'src/ui/raster.js'), ['src/ui/raster.js']);
+    assert.deepEqual(plant("const where = 'navigator.storage';", THEMESCHEMA), [THEMESCHEMA]);
+    assert.deepEqual(plant('// navigator.storage.estimate()\n/* navigator?.storage */', IO), []);
+    assert.deepEqual(plant('const x = mynavigator.storageArea; navigator.storageBuckets; navigator.locks;', IO), []);
+    assert.deepEqual(plant('const s = globalThis.navigator?.storage;', STORAGE_INFO), []);
+  });
+});
+
+describe('io.js writes no storage key itself (item 23): only through tx, createBackup, protectFiles and putPlan/cleanUp', () => {
+  test('the real io.js has none', () => {
+    assert.deepEqual(ioStorageWrites(readSources()), []);
+  });
+
+  test('io.js does use Map caches and reads of local keys (the rule is not vacuous: it must let those through and still look at every call)', () => {
+    const code = stripComments(readSources()[IO]);
+    assert.match(code, /\bcache\.set\(/);
+    assert.match(code, /\.local\.get\(KEYS\./);
+    assert.ok(writeCalls(code).length >= 5, 'io.js has several .set( calls to judge');
+  });
+
+  test('planted sources fail: a write on a local receiver, a KEYS. member or a key literal, and localStorage', () => {
+    const plant = (text) => ioStorageWrites({ [IO]: text }).length;
+    assert.equal(plant("tx.env.local.set('x', y);"), 1);
+    assert.equal(plant('local.remove(k);'), 1);
+    assert.equal(plant('env.local.set(k, v);'), 1);
+    assert.equal(plant('ctx.local.set(key, v);'), 1);
+    assert.equal(plant('this.local\n  .remove(key);'), 1);
+    assert.equal(plant('m.set(KEYS.tiles, v);'), 1);
+    assert.equal(plant('anything.remove(KEYS . activeTheme);'), 1);
+    assert.equal(plant("m.set('hw.tasks', v);"), 1);
+    assert.equal(plant('m.set("mp.settings", v);'), 1);
+    assert.equal(plant('m.set(`mp.tiles`, v);'), 1);
+    assert.equal(plant('m.set(wrap(KEYS.tasks), v);'), 1);
+    assert.equal(plant("const s = localStorage.getItem('x');"), 1);
+    assert.equal(plant("globalThis['localStorage'].clear();"), 1);
+    assert.equal(plant("local.set('a', 1); local.remove('b');"), 2);
+  });
+
+  test('planted sources pass: a Map cache, a new Map, a Set, a read, a comment and a name that only resembles local', () => {
+    const plant = (text) => ioStorageWrites({ [IO]: text });
+    assert.deepEqual(plant('cache.set(id, d);'), []);
+    assert.deepEqual(plant('new Map().set(k, v);'), []);
+    assert.deepEqual(plant('const byId = new Map(); byId.set(item.id, item); seen.add(id);'), []);
+    assert.deepEqual(plant('items.set(json, await describeLocalFiles(X, readRecord, cache));'), []);
+    assert.deepEqual(plant('const raw = tx.env.local.get(KEYS.activeTheme); const v = local.get(KEYS.tasks);'), []);
+    assert.deepEqual(plant("// tx.env.local.set('x', y)\n/* local.remove(k); m.set(KEYS.tiles, v) */"), []);
+    assert.deepEqual(plant('localCache.set(id, d); localised.remove(id); locals.set(a, b);'), []);
+    assert.deepEqual(plant("const note = 'the key hw.tasks'; map.set(note, 1);"), []);
+  });
+
+  test('only io.js is judged by this rule (another file may write through its own rules)', () => {
+    assert.deepEqual(ioStorageWrites({ [REFS]: "env.local.set('mp.protectedFiles', x);" }), []);
+  });
+});
+
+describe('themeschema.js imports nothing (item 23)', () => {
+  test('the real file has no import line, no dynamic import and no re-export', () => {
+    assert.deepEqual(themeschemaImports(readSources()), []);
+  });
+
+  test('the file does export validators (the rule is not vacuous)', () => {
+    assert.match(stripComments(readSources()[THEMESCHEMA]), /\bexport function isThemeColor\b/);
+  });
+
+  test('planted sources: a static, side-effect, namespace, dynamic and re-export fail; a comment and a word in a string pass', () => {
+    const plant = (text) => themeschemaImports({ [THEMESCHEMA]: text }).length;
+    assert.equal(plant("import { KEYS } from './schema.js';\nexport const x = 1;"), 1);
+    assert.equal(plant("import './schema.js';"), 1);
+    assert.equal(plant("import * as s from './schema.js';"), 1);
+    assert.equal(plant('const m = await import("./schema.js");'), 1);
+    assert.equal(plant("export { KEYS } from './schema.js';"), 1);
+    assert.equal(plant("export * from './schema.js';"), 1);
+    assert.equal(plant("// import { KEYS } from './schema.js';\n/* import x from 'y' */\nexport const x = 1;"), 0);
+    assert.equal(plant("export const note = 'we import files'; const important = 1; const reimport = 2;"), 0);
+    assert.equal(themeschemaImports({ [IO]: "import { KEYS } from './schema.js';" }).length, 0); // only themeschema.js is judged
+  });
+});
+
 describe('the header comment names v1.2.4\'s writer of the first-load keys', () => {
   test('this file\'s own header says migrate.js is the writer of hw.schema and the build keys', () => {
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 60).join('\n').replace(/\n\/\/\s*/g, ' ');
     assert.match(head, /migrate\.js is the writer of `hw\.schema` and the build keys/);
+  });
+});
+
+describe('the header comment names v1.2.5\'s rules', () => {
+  test('this file\'s own header names the active theme, navigator.storage, the io.js write rule and themeschema.js', () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 80).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /only store\.js writes the active theme/);
+    assert.match(head, /`navigator\.storage` appears only in src\/core\/storage\.js/);
+    assert.match(head, /io\.js writes no storage key itself/);
+    assert.match(head, /themeschema\.js imports nothing/);
   });
 });

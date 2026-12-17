@@ -1,0 +1,245 @@
+{
+  "description": "An export v2 file as roadmap 4.13 and v1.2.5 item 15 write it (format, version 2, app, exportedAt, tasks, tiles, defaults, themes, settings), built against v2-classic-edited.json and v2-themes.json as the local sides (v1.2.5 item 22). Not seedable (no `local`). tasks: a stored icon inlined with a stale iconId beside it, an inline text file and a PNG attachment whose bytes equal the icon's (another name, so two records), export markers (iconOmitted and an omitted attachment), an event, an unknown kind with an unknown field, an SVG attachment and a text file. tiles: two colors (one equals a local tile color in another letter case) and two icons (the first equals the first task's icon). defaults: a color and a GIF icon. themes: a copy of v2-themes.json's first theme with another --bg, a theme equal to its third, a new one with an invalid var (url(...)), an unknown var with a valid color, a shadow and a v2 object, and one with the preset id midnight. settings: view list, sort title, particles count 2000000 and max 50000, toolbarSearch 'yes' (invalid) and an unknown futureSetting.",
+  "format": "master-procrastinator",
+  "version": 2,
+  "app": "1.3.0",
+  "exportedAt": "2026-12-15T12:00:00.000Z",
+  "tasks": [
+    {
+      "id": "t_ev2_icon",
+      "title": "Stored icon inlined, with a stale iconId beside it",
+      "due": "2026-12-21",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": "f_ev2stale01",
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "iconDataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "iconName": "dot.png",
+      "iconType": "image/png",
+      "updatedAt": 1797066000000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ev2_inline",
+      "title": "An inline text file and a PNG that equals the icon's bytes",
+      "due": "2026-12-22",
+      "description": "Two records: the names differ.",
+      "color": "#10b981",
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "note.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,bm90ZSBib2R5Cg=="
+        },
+        {
+          "name": "dot-copy.png",
+          "type": "image/png",
+          "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        }
+      ],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "updatedAt": 1797066000000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ev2_marker",
+      "title": "Markers of a files-off export",
+      "due": "2026-12-23",
+      "description": "",
+      "color": "#f59e0b",
+      "attachments": [
+        {
+          "name": "gone.pdf",
+          "type": "application/pdf",
+          "omitted": true
+        }
+      ],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "iconOmitted": true,
+      "updatedAt": 1797066000000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ev2_event",
+      "title": "An event",
+      "due": "2026-12-24",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "event",
+      "dueTime": "14:00",
+      "endTime": "15:30",
+      "location": "Room 12",
+      "reminders": [
+        15,
+        60
+      ],
+      "updatedAt": 1797066000000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ev2_unknown",
+      "title": "An unknown kind and an unknown field",
+      "due": "",
+      "description": "",
+      "color": "#10b981",
+      "iconId": null,
+      "attachments": [],
+      "completed": false,
+      "createdAt": 1796634000000,
+      "kind": "note",
+      "futureField": {
+        "level": 2,
+        "tags": [
+          "a",
+          "b"
+        ]
+      },
+      "updatedAt": 1797066000000,
+      "completedAt": null
+    },
+    {
+      "id": "t_ev2_svg",
+      "title": "An SVG attachment and a text file",
+      "due": "2026-12-26",
+      "description": "",
+      "color": "#6d28d9",
+      "iconId": null,
+      "attachments": [
+        {
+          "name": "drawing.svg",
+          "type": "image/svg+xml",
+          "dataURL": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjNmQyOGQ5Ii8+PC9zdmc+"
+        },
+        {
+          "name": "readme.txt",
+          "type": "text/plain",
+          "dataURL": "data:text/plain;base64,cmVhZCBtZQo="
+        }
+      ],
+      "completed": true,
+      "createdAt": 1796634000000,
+      "kind": "task",
+      "updatedAt": 1797066000000,
+      "completedAt": 1797066000000
+    }
+  ],
+  "tiles": {
+    "colors": [
+      "#6D28D9",
+      "#ef4444"
+    ],
+    "icons": [
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+    ]
+  },
+  "defaults": {
+    "color": "#10b981",
+    "icon": "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+  },
+  "themes": [
+    {
+      "id": "custom_1797152400000_th1",
+      "name": "Classic only",
+      "description": "Custom theme",
+      "isPreset": false,
+      "vars": {
+        "--bg": "#0b1b2b",
+        "--text": "#e0f0ff",
+        "--surface": "#12283d",
+        "--surface-2": "#1a3a57",
+        "--link": "#7cc4ff",
+        "--muted": "#8fa8bf",
+        "--primary": "#1e88e5",
+        "--primary-500": "#42a5f5",
+        "--accent": "#26c6da",
+        "--ring": "#1e88e5",
+        "--border": "#2c4a66"
+      },
+      "particles": {
+        "h": 200,
+        "s": 0.8,
+        "l": 0.4,
+        "opacity": 0.3
+      }
+    },
+    {
+      "id": "custom_1797152400002_th3",
+      "name": "Unknown field and extra vars",
+      "description": "Custom theme",
+      "isPreset": false,
+      "vars": {
+        "--bg": "#0f1f0a",
+        "--text": "#eefbe6",
+        "--surface": "#1a2e12",
+        "--primary": "#4caf50",
+        "--accent": "#cddc39",
+        "--future-var": "#123456",
+        "--another-future": "12px"
+      },
+      "particles": {
+        "h": 100,
+        "s": 0.7,
+        "l": 0.35,
+        "opacity": 0.2
+      },
+      "futureTopLevel": {
+        "note": "a field a later build adds",
+        "n": 3
+      }
+    },
+    {
+      "id": "custom_1797200000000_new1",
+      "name": "New with an invalid var",
+      "description": "Custom theme",
+      "isPreset": false,
+      "vars": {
+        "--bg": "url(http://example.invalid/x.png)",
+        "--text": "#ffffff",
+        "--future-ok": "#123456"
+      },
+      "particles": {
+        "h": 120,
+        "s": 0.5,
+        "l": 0.4,
+        "opacity": 0.3
+      },
+      "shadow": "0 4px 12px #00000044",
+      "v2": {
+        "appearance": "dark"
+      }
+    },
+    {
+      "id": "midnight",
+      "name": "A custom theme with a preset id",
+      "description": "Custom theme",
+      "isPreset": false,
+      "vars": {
+        "--bg": "#101820",
+        "--text": "#eeeeee"
+      }
+    }
+  ],
+  "settings": {
+    "view": "list",
+    "sort": "title",
+    "particles": {
+      "count": 2000000,
+      "max": 50000
+    },
+    "toolbarSearch": "yes",
+    "futureSetting": "x"
+  }
+}
