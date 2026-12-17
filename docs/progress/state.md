@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-17 06:45, UTC** (v1.3.0's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-17 21:00, UTC** (v1.3.1's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -39,9 +39,21 @@ this file at the next Finalize.
   classic specs now run at `/` and at `/v1/` (`characterize()` and its entry check; the e2e first pass is about 18 minutes, up from about
   12), the source-subject unit tests loop over `CLASSIC_DIRS`, and nothing links to `/v1/` yet. Its fix loop 1 also made the v1.2.5 io tests
   count work (`WORK` in `src/core/io.js`) instead of timing it. `/v1/` first reaches users with CP-2a's deploy.
-- **Next step for a parent:** plan v1.3.1 (Preview and real-mode infrastructure, ★) from roadmap §7; it and every later version carry the
-  preview-isolation review dimension (§2.3), and it adds `next.html`, `src/`, `styles/` and `version.json` to the allowlist, the Dockerfile
-  and `.dockerignore` in one commit. Before CP-2a (v1.3.8, the first checkpoint that shows the new app:
+- **v1.3.1 (Preview and real-mode infrastructure, ★) is merged:** the new app's page `next.html` (preview mode: the banner, the fallback
+  block, the mode marker `<meta name="mp-mode">`) with `src/main.js` (the boot over the v1.2 store: the single-tab lock `mp.preview`, the
+  copy of the real profile in `mpPreview`'s `kv`, written back by `createCopyWriter`, Reset from real data, a page that gave the lock up
+  writes nothing more), `src/core/preview.js`, `src/ui/preview-banner.js`, `styles/`, and the dev-only **`/real.html`** (the same page in
+  real mode, for the real-mode e2e of every later version). `next.html`, `version.json`, `src/` and `styles/` joined the allowlist, the
+  Dockerfile and `.dockerignore` in one commit, under the new-app CSP with Trusted Types; **nothing links to the preview yet** (it first
+  reaches users with CP-2a's deploy). The isolation fixture (`tests/helpers/isolation.js`) judges every preview e2e test, and
+  `tools/stamp.mjs` with `npm run stamp -- <X.Y.Z>` and `npm run check:stamp` exists: **every Finalize from now on stamps its own ID**
+  (roadmap §2.7; implementers never stamp, and the stamp refuses a dirty tree). The committed stamp is `1.3.1`. Told, not asked (the row
+  in `docs/decisions.md`): Reset asks once in the banner and replaces the whole preview, the preview needs Web Locks and IndexedDB, the
+  new app's version starts at 1.3.1 with no What's new file (`version-readmes/1.3.md` comes with v1.3.3).
+- **Next step for a parent:** plan v1.3.2 (Shell and UI components) from roadmap §7. It takes over `styles/tokens.css` (F3's tokens,
+  Midnight and Soft Light), `next.html`'s markup and `#app`, and may move the banner's confirm step into its in-app confirm (v1.3.1's
+  Pins). **The preview-isolation review dimension (§2.3) applies to every version from now until the switch-over**, and every preview e2e
+  test uses the isolation fixture (`preview-isolation.test.js` enforces it). Before CP-2a (v1.3.8, the first checkpoint that shows the new app:
   the owner checks a real export, import and restore there, which v1.2.5 could not), roadmap §8's rules apply: the checkpoint message
   names the commit to deploy and the one to roll back to, and **one `npm test` run on the Windows side of the same machine comes
   before any checkpoint message** (roadmap §2.3 item 4, `docs/agents/new-machine.md` section 8), with the skip counts of that OS.
@@ -74,10 +86,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.2.4 migration and undo (★) | the merge after its Finalize commit | `src/core/migrate.js` (the `backups` and `migrate` hooks of the store's load: `pre2` as a hard gate, `prerelease` and `daily`, the pressure roll-off, `hw.schema`; `daily` and `dailyTick`), `inline.js` (classic's decoder, `casPatch`, `moveInlineFiles`: puts outside the lock, a compare-and-swap patch per item), `undo.js` (`undoUpdates` with a compare-and-swap per field, `undoRemoval`, `undoMoves`); the store gains `moveInlineItem` (the inline guard's one exception), `run`'s `wait`, `listBackups`, `deleteBackup`, `noteBackupFailure` and `hw.schema` checked again in the lock, `schema.js` the three first-load keys; `classicCommit` in `store-world.js`, the harness page `migrate.html` and `migrate.spec.js`; D31; no classic file changed |
 | v1.2.5 import, export, restore, storage (★) | the merge after its Finalize commit | `src/core/io.js` (`createIO`: export v2, import with its preview, Merge and Replace, selective restore, a backup's export and the Undo of each; identical content as an alignment of the attachment lists; the size guards; one `mp.tasks` hold for backup, puts, commit and groups), `themeschema.js` (§4.7's validators), `storage.js` (`estimate`, `persisted`, `persist`); the store gains `tx.setActiveTheme` (the one writer of `hw.mp_active_theme_v1`) and `run`'s `counted`, `createBackup` gains `keep`; the harness page `io.html`, `io.spec.js` and the fixture `v2-export-v2.json`; the owner's one-off exception to the fix-loop cap (FX5-19); no classic file changed |
 | v1.3.0 classic snapshot | the merge after its Finalize commit | `v1/` (classic 1.1 byte for byte, 66 files, served at `/v1/` with the classic CSP; `SITE`, the Dockerfile and `.dockerignore` in one commit), `tests/unit/v1-snapshot.test.js`, `V1_URL`, `CHARACTERIZATION_URLS`, `CLASSIC_DIRS` and `classicPathIn`, `characterize()` and the entry check (22 specs at `/` and `/v1/`), the unit tests over both folders, `tests/server/v1.test.js`, `v1-coexist.spec.js`, `sw/tombstone-v1.spec.js`; fix loop 1: a depth-0 rule for the set test and `WORK` in `io.js` (the io tests count work, not time); no root classic file changed |
+| v1.3.1 preview and real-mode infrastructure (★) | the merge after its Finalize commit | `next.html`, `src/main.js` (the boot: statuses `ready`, `second-tab`, `unsupported`, `failed`; the 20-minute tick; Reset), `src/core/preview.js` (the copy, the memory storage with its quota, the write-back), `src/ui/preview-banner.js`, `styles/`; `adapters.js`'s `batch` (`mpPreview` only), `db.js`'s `kv.entries`, `kv.write` and `replacePreview`; the dev-only `/real.html` (`realpage.mjs`, step 7b) and the new-app CSP for both pages; `SITE`, the Dockerfile and `.dockerignore` gain `next.html`, `version.json`, `src/`, `styles/` (`src/` leaves `DEV_ONLY`); the isolation fixture, `tests/e2e/app/`, `PREVIEW_URL` and `REAL_URL`; the §3 source greps and `newapp-imports.test.js`; `tools/stamp.mjs`, `src/version.js`, `version.json` (stamped `1.3.1`); no classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.3.1 onward, in §7's order.
+1. v1.3.2 onward, in §7's order.
 
 ## Time gates
 
@@ -108,6 +121,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.2.4's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.4 0f87e9d | 2656 | 421 | 2939 passed, 105 skipped, 1 load failure (webkit `store-putback-events:62`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 12.7 min (e2e normal pass; timing pass 3.0 min) |
 | New machine, v1.2.5's one-off fix | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.5 b1c25fe (code at 7d35929) | 3023 | 421 | 2966 passed, 108 skipped, 1 load failure (webkit `infra/guard:125`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 11.8 min (e2e first pass) |
 | New machine, v1.3.0's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.0 4207437 (code at f97b418) | 3197 | 436 | 3793 passed, 108 skipped, 1 load failure (webkit `store-settle.spec.js:62`, 3 of 3 alone); timing pass 27 passed, 2 skipped (run alone) | e2e first pass about 18 to 19 min (integrate's run: 18.5 min, whole `npm test` 22 min 21 s; timing pass 3.3 min) |
+| New machine, v1.3.1's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.1 1eabe8f (code at f6bb263) | 3396 | 457 | 3917 passed, 110 skipped, 0 failed; timing pass 27 passed, 2 skipped | 16.4 min (e2e first pass; timing pass 3.2 min) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -210,6 +224,7 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   first pass failing stopped the timing pass, which was run alone and passed. **v1.2.5's `core-io-import` wall-clock budget failures under load**
   (`< 4000` and `< 2000` ms; seen in four of v1.3.0's part runs at load averages of 37 to 88, so load-related) **are fixed** in v1.3.0 by FX0-2: the
   io tests count work (`WORK`) and no longer read the clock.
+- **v1.3.1 (integrate run 1), at 14 workers:** `[webkit] tests/e2e/classic/bugs-b21.spec.js:342` ("an octet-stream URL gives a download", a wait for a download) seen once under a full load, passing 3 of 3 alone (12 of 12 tests each time); that run stopped before the timing pass, so `npm test` was run again whole and passed. Fix loop 1's and loop 2's full runs were clean. The same spec failed in v1.1.6's (`bugs-b21:427`) and v1.2.2's (`bugs-b21:258`) entries above.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.
