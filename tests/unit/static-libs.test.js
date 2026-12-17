@@ -70,6 +70,11 @@ describe('isVersionedVendorPath', () => {
     'js/three/0.149.0/x.js',
     'index.html',
     'tests/vendor/three/0.149.0/x.js',
+    // PIN (v1.3.0, brief item 2 "Decided" and item 12): the snapshot's own copies at /v1/vendor/ are not versioned vendor paths
+    // (the rule is anchored at the root vendor/), so they are served no-cache with their ETag (tests/server/v1.test.js). A
+    // version that makes them immutable changes isVersionedVendorPath, these two rows and that server case together.
+    'v1/vendor/three/0.149.0/build/three.min.js',
+    'v1/vendor/fonts/2026-12-05/fonts.css',
     '',
   ];
   for (const p of yes) test(`${p} is versioned`, () => assert.equal(isVersionedVendorPath(p), true));

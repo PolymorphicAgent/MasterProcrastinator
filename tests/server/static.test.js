@@ -107,7 +107,8 @@ describe('mp-server --dev on this checkout', () => {
 
   test('a vendor/ file with the version query is served as the file, with its MIME type (v1.1.1)', async () => {
     // vendor/ is at the repository root, a sibling of classic's folder, not inside it (so no classicUrl()): classic's
-    // index.html reaches it as `vendor/…?v=1.0` today and as `../vendor/…` from /v1/ later.
+    // index.html reaches it as `vendor/…?v=<major>.<minor>` (the cases' `?v=1.0` stays: any query is ignored); the snapshot at
+    // /v1/ has its own copy, `v1/vendor/` (v1.3.0), served `no-cache` (tests/server/v1.test.js).
     const cases = [
       ['/vendor/three/0.149.0/build/three.min.js?v=1.0', 'text/javascript; charset=utf-8', 'three/0.149.0/build/three.min.js'],
       ['/vendor/marked/15.0.12/marked.min.js?v=1.0', 'text/javascript; charset=utf-8', 'marked/15.0.12/marked.min.js'],
