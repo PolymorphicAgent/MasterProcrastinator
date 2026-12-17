@@ -946,6 +946,7 @@ describe('the IndexedDB adapter: batch on mpPreview (v1.3.1, brief item 9)', () 
       [[''], one, {}, /stores/],
       [[5], one, {}, /stores/],
       [['nope'], one, {}, /store/],
+      [['nope'], [{ op: 'clear', store: 'nope' }], {}, /layout/], // only the layout check can reject it: the op's store is in `stores`
       [['kv', 'kv'], one, {}, /repeat/],
       [['kv'], 'x', {}, /ops/],
       [['kv'], [null], {}, /op/],
