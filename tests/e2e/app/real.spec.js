@@ -10,7 +10,7 @@
 //   2   take `mp.preview` in real mode too (B is not ready)
 //   3   cspKindFor back to classic for real.html (the assignment succeeds in Chromium)
 //   4   drop the `pageshow` listener (the count stays)
-//   5   drop the setInterval (the record stays)
+//   5   drop the setInterval (the record stays); drop the dailyTick line of the interval (no b_daily_ record); drop its store.maintain line (the orphan stays)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -141,19 +141,27 @@ test('4. a page that comes back from the back/forward cache looks at the stored 
   await expect(B.locator('#app')).toHaveAttribute('data-count', String(base + 1));
 });
 
-test('5. the 20-minute tick runs the file maintenance', async ({ page, browserName }) => {
+test('5. the 20-minute tick runs both halves: the daily backup (dailyTick) and the file maintenance (store.maintain)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
-  const notBefore = Date.now() + 10 * 60 * 1000;
+  // The page's clock starts at 23:50 local time, so the tick at 00:10 is on another local day (a `daily` is due only on a day that has no
+  // `pre2`, `prerelease` or `daily` yet, and the load's `pre2` is today's).
+  const start = new Date();
+  start.setHours(23, 50, 0, 0);
+  const notBefore = start.getTime() + 5 * 60 * 1000;
   await seedApp(page, 'v1-classic-shared-files', {
     files: [{ id: 'f_orphan01', text: 'orphan' }],
     local: { 'mp.pendingDeletes': JSON.stringify([{ id: 'f_orphan01', notBefore }]) },
   });
-  await page.clock.install();
+  await page.clock.install({ time: start });
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
-  expect(await realRecordIds(page)).toContain('f_orphan01'); // the load's own maintenance ran before the entry was due
+  const before = await realRecordIds(page);
+  expect(before).toContain('f_orphan01'); // the load's own maintenance ran before the entry was due
+  expect(before.some((id) => id.startsWith('b_pre2_'))).toBe(true); // the load took today's pre2
+  expect(before.some((id) => id.startsWith('b_daily_'))).toBe(false); // and, on that day, no daily
   await page.clock.runFor(20 * 60 * 1000);
-  await expect.poll(() => realRecordIds(page)).not.toContain('f_orphan01');
+  await expect.poll(() => realRecordIds(page)).not.toContain('f_orphan01'); // store.maintain
+  await expect.poll(async () => (await realRecordIds(page)).some((id) => id.startsWith('b_daily_'))).toBe(true); // dailyTick
   const queue = JSON.parse((await readLocal(page, ['mp.pendingDeletes']))['mp.pendingDeletes'] ?? '[]');
   expect(queue.map((e) => e.id)).not.toContain('f_orphan01');
 });
