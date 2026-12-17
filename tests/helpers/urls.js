@@ -22,6 +22,12 @@ export function classicUrl(rel = '', base = CLASSIC_URL) {
   return `${base.replace(/\/?$/, '/')}${String(rel).replace(/^\//, '')}`;
 }
 
+/** The new app in preview mode (v1.3.1 until the switch-over, which retires it). */
+export const PREVIEW_URL = '/next.html';
+
+/** The new app in real mode, dev-only (v1.3.1); the switch-over makes it `'/'`. */
+export const REAL_URL = '/real.html';
+
 /** A blank same-origin page that `seed()` (seed.js) serves through page.route, so storage can be seeded before the app boots. */
 export const SEED_URL = '/__mp_seed__';
 

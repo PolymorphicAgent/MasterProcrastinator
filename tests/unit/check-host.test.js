@@ -186,13 +186,16 @@ describe('the cache expectation, the bytes diagnosis and the probe builder', () 
     const paths = probes.map((p) => p.path);
     const harness = fs.readdirSync(path.join(REPO_ROOT, 'tests', 'harness')).sort()[0];
     assert.ok(paths.includes(`/tests/harness/${harness}`), 'the first harness file on disk');
-    assert.ok(paths.includes('/tests/harness/') && paths.includes('/src/') && paths.includes('/node_modules/') && paths.includes('/docs/'));
+    assert.ok(paths.includes('/tests/harness/') && paths.includes('/node_modules/') && paths.includes('/docs/'));
+    // v1.3.1: src/ is served (in SITE), so it is no private probe; /real.html is a fixed one; tools/ is a private directory with a file probe.
+    assert.ok(!paths.includes('/src/'), 'src/ is no probe');
+    assert.ok(paths.includes('/real.html'), '/real.html is a fixed probe');
+    assert.ok(paths.includes('/tools/'), '/tools/ is a probe');
+    assert.ok(paths.some((p) => p.startsWith('/tools/') && p !== '/tools/'), 'one probe is a file under /tools/');
     for (const fixed of ['/package.json', '/deploy/.env', '/.git/HEAD', '/__dev/fault', '/..%2fpackage.json', '/%2e%2e/package.json', '/js%5capp.js', '/index.html%00']) {
       assert.ok(paths.includes(fixed), fixed);
     }
-    const srcDir = fs.existsSync(path.join(REPO_ROOT, 'src'));
-    const note = probes.find((p) => p.path === '/src/')?.note;
-    assert.equal(note === undefined, srcDir, 'src/ has a skip note exactly when it has no file on disk');
+    assert.equal(probes.find((p) => p.path === '/tools/')?.note, undefined, 'tools/ has files on disk, so no skip note');
     // a scratch repo: one dir with a file deep inside (the first sorted file), one without any file
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-probes-'));
     try {
@@ -203,7 +206,7 @@ describe('the cache expectation, the bytes diagnosis and the probe builder', () 
       const own = buildPrivateProbes(tmp, mods.allowlist.DEV_ONLY);
       assert.ok(own.some((p) => p.path === '/tests/harness/b/z.html'), 'sorted, depth first: b/ before c.html');
       assert.ok(!own.some((p) => p.path.includes('.hidden')));
-      assert.match(own.find((p) => p.path === '/src/').note, /no file under src\/ on disk/);
+      assert.match(own.find((p) => p.path === '/tools/').note, /no file under tools\/ on disk/);
       assert.match(own.find((p) => p.path === '/docs/').note, /no file under docs\//);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

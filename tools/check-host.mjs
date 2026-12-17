@@ -18,6 +18,10 @@
 // rule (Content-Type, Cache-Control, HSTS), cut to 100 printable characters. Never a body, a cookie, the X-MP-Root value
 // (a --dev server's folder), a CSP's text (only the names of the directives that differ), or an absolute path.
 //
+// `private-paths` probes the fixed private files, the encoded spellings, /__dev/ and /real.html (the dev server's real-mode
+// page, a 404 in production since v1.3.1), then each private directory (tests/, docs/, proposals/, tools/, node_modules/) and
+// each DEV_ONLY entry with a directory probe and the first file under it.
+//
 // Importing this file prints nothing and starts nothing.
 
 import fs from 'node:fs';
@@ -319,10 +323,10 @@ export function probesFromHtml(html) {
 
 const FIXED_PRIVATE = [
   '/package.json', '/package-lock.json', '/server/mp-server.mjs', '/deploy/.env', '/.git/HEAD', '/latest.json', '/.env',
-  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/',
+  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/', '/real.html',
   '/..%2fpackage.json', '/%2e%2e/package.json', '/js/..%2f..%2fpackage.json', '/js%5capp.js', '/index.html%00',
 ];
-const FIXED_PRIVATE_DIRS = ['tests/', 'docs/', 'proposals/', 'node_modules/'];
+const FIXED_PRIVATE_DIRS = ['tests/', 'docs/', 'proposals/', 'tools/', 'node_modules/'];
 
 /** The first regular file, in sorted order, under a directory of the repository (a path relative to `repo`, "/"-separated), or null. */
 export function firstFileUnder(repo, dir, depth = 0) {

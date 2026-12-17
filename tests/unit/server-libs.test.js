@@ -11,7 +11,7 @@ import { mimeFor } from '../../server/lib/mime.mjs';
 import {
   NOT_FOUND_CODES, checkSegment, isInside, isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments, withFsRetry,
 } from '../../server/lib/paths.mjs';
-import { CHARACTERIZATION_URLS, CLASSIC_URL, SEED_URL, V1_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
+import { CHARACTERIZATION_URLS, CLASSIC_URL, PREVIEW_URL, REAL_URL, SEED_URL, V1_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
 import { CLASSIC_DIR, CLASSIC_DIRS, REPO_ROOT, V1_DIR, classicPath, classicPathIn } from '../helpers/paths.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -130,6 +130,12 @@ describe('headers', () => {
     for (const p of ['/NEXT.HTML', '/Next.html', '/next.HTML', 'NEXT.html', '/Sub/Next.Html']) assert.equal(cspKindFor(p), 'newapp', p);
     assert.equal(cspKindFor('/NEXT.HTML', { isRefCopy: true }), null);
     assert.equal(cspKindFor('/INDEX.HTML'), 'classic');
+  });
+  test('real.html (the dev server\'s real-mode page, v1.3.1) is a new-app document at any depth, in any case; nothing like it is', () => {
+    for (const p of ['real.html', '/REAL.HTML', 'sub/real.html', '/Real.Html']) assert.equal(cspKindFor(p), 'newapp', p);
+    for (const p of ['xreal.html', 'real.html.bak', 'real.htm', '/real.html/x.html', 'unreal.html']) assert.equal(cspKindFor(p), 'classic', p);
+    assert.equal(cspKindFor('real.html', { isRefCopy: true }), null);
+    assert.equal(cspKindFor('next.html', { isRefCopy: true }), null);
   });
   test('the CSP is defined (roadmap §3) and on from v1.1.1', () => {
     assert.equal(CSP_ENABLED, true);
@@ -506,6 +512,17 @@ describe('urls.js and paths.js', () => {
     assert.equal(CLASSIC_DIR, '.');
     assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'index.html'));
     assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'js', 'app.js'));
+  });
+  // Changes on purpose at the switch-over: PREVIEW_URL is retired with the preview and REAL_URL becomes '/' (docs/progress/v1.3.1.md, Pins).
+  test('the new app\'s entry URLs (v1.3.1)', () => {
+    assert.equal(PREVIEW_URL, '/next.html');
+    assert.equal(REAL_URL, '/real.html');
+    for (const u of [PREVIEW_URL, REAL_URL]) {
+      assert.notEqual(u, CLASSIC_URL);
+      assert.notEqual(u, V1_URL);
+    }
+    assert.notEqual(PREVIEW_URL, REAL_URL);
+    assert.equal(withQuery(PREVIEW_URL, { a: 1 }), '/next.html?a=1');
   });
   // Changes on purpose at the switch-over: CLASSIC_URL becomes '/v1/', CHARACTERIZATION_URLS ['/v1/'], CLASSIC_DIR 'v1' and
   // CLASSIC_DIRS ['v1'] (docs/progress/v1.3.0.md, "Pins that later versions change on purpose").

@@ -87,7 +87,7 @@ describe('the start lines', () => {
         `root: ${prodRoot}`,
         `port: ${srv.port}`,
         `url: http://127.0.0.1:${srv.port}/`,
-        'dev-only features on: X-MP-Root header, tests/harness/, src/, /__dev/ref/<name>/, /__dev/fault',
+        'dev-only features on: X-MP-Root header, tests/harness/, /real.html, /__dev/ref/<name>/, /__dev/fault',
         '',
       ]);
     } finally {
@@ -165,10 +165,10 @@ describe('production mode refuses every dev-only feature', () => {
   });
   after(() => srv.stop());
 
-  test('no X-MP-Root, no tests/harness/, no src/, no /__dev/ref/, no /__dev/fault, no Host check', async () => {
+  test('no X-MP-Root, no tests/harness/, no /real.html, no /__dev/ref/, no /__dev/fault, no Host check', async () => {
     const missing = await request(srv, '/js/nothing-here');
     assert.equal(missing.status, 404);
-    for (const p of ['/tests/harness/page.html', '/tests/harness/', '/src/main.js', '/src/', '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/']) {
+    for (const p of ['/tests/harness/page.html', '/tests/harness/', '/real.html', '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/']) {
       const r = await request(srv, p);
       assert.equal(r.status, 404, p);
       assert.equal(r.text, missing.text, p);

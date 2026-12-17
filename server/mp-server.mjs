@@ -10,9 +10,10 @@
 // (default and "enforce": the enforced policy) is the emergency switch that sends the Content-Security-Policy as
 // Report-Only; any other non-empty value refuses to start (exit 2). The command line is parsed by lib/cli.mjs.
 //
-// --dev turns on the dev-only features (the X-MP-Root header, tests/harness/, src/, /__dev/ref/<name>/) and the dev
-// guards: it refuses to start unless HOST is a loopback address, and it answers only requests whose Host header is
-// localhost, 127.0.0.1 or [::1] with the server's own port (DNS rebinding). Without --dev none of those features exist.
+// --dev turns on the dev-only features (the X-MP-Root header, tests/harness/, /real.html, /__dev/ref/<name>/,
+// /__dev/fault) and the dev guards: it refuses to start unless HOST is a loopback address, and it answers only requests
+// whose Host header is localhost, 127.0.0.1 or [::1] with the server's own port (DNS rebinding). Without --dev none of
+// those features exist.
 //
 // An optional module, server/routes/reminders.mjs (v1.8), is mounted before the server listens if the file exists, found
 // from this file's own location (lib/modules.mjs). SIGTERM and SIGINT shut down in order (lib/lifecycle.mjs) and print
@@ -104,7 +105,7 @@ async function main() {
     console.log(`root: ${mp.root}`);
     console.log(`port: ${port}`);
     console.log(`url: http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
-    if (opts.dev) console.log('dev-only features on: X-MP-Root header, tests/harness/, src/, /__dev/ref/<name>/, /__dev/fault');
+    if (opts.dev) console.log('dev-only features on: X-MP-Root header, tests/harness/, /real.html, /__dev/ref/<name>/, /__dev/fault');
   });
 
   installShutdown({ server, closers });

@@ -112,6 +112,8 @@ describe('CSP_MODE', () => {
     assert.deepEqual(cspHeaders('index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' }), { 'Content-Security-Policy': CLASSIC_CSP });
     assert.deepEqual(cspHeaders('index.html', 'text/html; charset=utf-8', { cspMode: 'report-only' }), { 'Content-Security-Policy-Report-Only': CLASSIC_CSP });
     assert.deepEqual(cspHeaders('js/next.html', 'text/html; charset=utf-8', { cspMode: 'report-only' }), { 'Content-Security-Policy-Report-Only': NEWAPP_CSP });
+    assert.deepEqual(cspHeaders('real.html', 'text/html; charset=utf-8', { cspMode: 'report-only' }), { 'Content-Security-Policy-Report-Only': NEWAPP_CSP });
+    assert.deepEqual(cspHeaders('real.html', 'text/html; charset=utf-8'), { 'Content-Security-Policy': NEWAPP_CSP });
     assert.ok(NEWAPP_CSP.includes("require-trusted-types-for 'script'"), 'Trusted Types stay in the report-only policy');
     assert.doesNotMatch(NEWAPP_CSP, /report-(uri|to)/);
     assert.deepEqual(cspHeaders('index.html', 'text/html; charset=utf-8', { isRefCopy: true }), {});

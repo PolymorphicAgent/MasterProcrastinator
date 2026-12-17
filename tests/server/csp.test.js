@@ -34,6 +34,17 @@ for (const dev of [true, false]) {
       assert.equal(head.headers[CSP], CLASSIC, 'HEAD');
     });
 
+    test('next.html gets exactly the new-app CSP (v1.3.1), GET and HEAD, whichever way it is asked for', async () => {
+      for (const p of ['/next.html', '/next.html?x=1']) {
+        const r = await request(srv, p);
+        assert.equal(r.status, 200, p);
+        assert.equal(r.headers[CSP], NEWAPP, p);
+      }
+      const head = await request(srv, '/next.html', { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers[CSP], NEWAPP, 'HEAD');
+    });
+
     test('files that are not documents carry no CSP (it is a document header)', async () => {
       for (const p of [
         classicUrl('js/app.js'),
@@ -52,11 +63,10 @@ for (const dev of [true, false]) {
   });
 }
 
-// next.html is not on the allowlist until v1.3.1 adds it, so the new-app cases live under js/ (the allowlist serves anything
-// under it). The kind comes from the file's path (cspKindFor matches (^|/)next\.html$), wherever the file sits.
-// PIN (v1.3.1): the root-level spellings these replace (/next.html, /sub/next.html, /sub/, /xnext.html, /next.html.bak) are
-// 404 until v1.3.1 adds next.html to the allowlist; v1.3.1 restores them as server-level cases.
-describe('the CSP on a --root folder with new-app documents under js/', () => {
+// The kind comes from the file's path (cspKindFor matches (^|/)(next|real)\.html$), wherever the file sits: the cases under js/
+// (which the allowlist serves at any depth) pin that. Since v1.3.1 next.html is on the allowlist at the root, so the root-level
+// spellings are real server cases too (changed on purpose in v1.3.1: v1.1.5's test said they were 404 until then).
+describe('the CSP on a --root folder with new-app documents at the root and under js/', () => {
   let base;
   let dev;
   let prod;
@@ -64,7 +74,10 @@ describe('the CSP on a --root folder with new-app documents under js/', () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-csp-'));
     fs.mkdirSync(path.join(base, 'js', 'sub'), { recursive: true });
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
-    for (const f of ['next.html', 'sub/next.html', 'sub/index.html', 'next.html.bak', 'xnext.html', 'plain.html']) {
+    fs.writeFileSync(path.join(base, 'next.html'), '<!doctype html><title>x</title>');
+    fs.mkdirSync(path.join(base, 'sub'));
+    for (const f of ['sub/next.html', 'xnext.html', 'next.html.bak']) fs.writeFileSync(path.join(base, ...f.split('/')), '<!doctype html><title>x</title>');
+    for (const f of ['next.html', 'sub/next.html', 'sub/index.html', 'next.html.bak', 'xnext.html', 'plain.html', 'real.html']) {
       fs.writeFileSync(path.join(base, 'js', ...f.split('/')), '<!doctype html><title>x</title>');
     }
     // A link inside an allowed folder to a folder that holds a next.html.
@@ -81,7 +94,7 @@ describe('the CSP on a --root folder with new-app documents under js/', () => {
   test('next.html documents get the new-app CSP, everything else html the classic one, in both modes', async () => {
     for (const srv of [dev, prod]) {
       const mode = srv === dev ? 'dev' : 'production';
-      for (const p of ['/js/next.html', '/js/sub/next.html', '/js/next.html?v=1', '/js/dirlink/next.html']) {
+      for (const p of ['/next.html', '/next.html?v=1', '/js/next.html', '/js/sub/next.html', '/js/next.html?v=1', '/js/dirlink/next.html', '/js/real.html']) {
         assert.equal((await request(srv, p)).headers[CSP], NEWAPP, `${mode} ${p}`);
       }
       for (const p of ['/', '/index.html', '/js/sub/', '/js/sub/index.html', '/js/dirlink/', '/js/xnext.html', '/js/plain.html']) {
@@ -94,9 +107,9 @@ describe('the CSP on a --root folder with new-app documents under js/', () => {
     }
   });
 
-  test('the root-level spellings are 404 until v1.3.1 puts next.html on the allowlist', async () => {
+  test('at the root only next.html is served: the other spellings are outside the allowlist (404), in both modes', async () => {
     for (const srv of [dev, prod]) {
-      for (const p of ['/next.html', '/sub/next.html', '/sub/', '/xnext.html', '/next.html.bak']) {
+      for (const p of ['/sub/next.html', '/sub/', '/xnext.html', '/next.html.bak']) {
         assert.equal((await request(srv, p)).status, 404, `${srv === dev ? 'dev' : 'production'} ${p}`);
       }
     }
@@ -185,6 +198,7 @@ describe('CSP_MODE', () => {
     fs.mkdirSync(path.join(base, 'js'), { recursive: true });
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
     fs.writeFileSync(path.join(base, 'js', 'next.html'), '<!doctype html><title>x</title>');
+    fs.writeFileSync(path.join(base, 'next.html'), '<!doctype html><title>x</title>');
     fs.writeFileSync(path.join(base, 'js', 'app.js'), 'let a;');
   });
   after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -194,7 +208,7 @@ describe('CSP_MODE', () => {
     test(`report-only (${mode}): the same policy per document kind in the Report-Only header, no enforced header, no report-uri`, async () => {
       const srv = await startServer({ dev, root: base, env: { CSP_MODE: 'report-only' } });
       try {
-        for (const [p, policy] of [['/', CLASSIC], ['/index.html', CLASSIC], ['/js/next.html', NEWAPP]]) {
+        for (const [p, policy] of [['/', CLASSIC], ['/index.html', CLASSIC], ['/js/next.html', NEWAPP], ['/next.html', NEWAPP]]) {
           for (const method of ['GET', 'HEAD']) {
             const r = await request(srv, p, { method });
             assert.equal(r.status, 200, p);
@@ -228,6 +242,7 @@ describe('CSP_MODE', () => {
           assert.equal(r.headers[CSP], CLASSIC);
           assert.equal(r.headers[REPORT_ONLY], undefined);
           assert.equal((await request(srv, '/js/next.html')).headers[CSP], NEWAPP);
+          assert.equal((await request(srv, '/next.html')).headers[CSP], NEWAPP);
         } finally {
           await srv.stop();
         }
