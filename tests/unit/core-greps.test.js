@@ -450,6 +450,17 @@ function urlLiteralProblem(text) {
   return null;
 }
 
+/**
+ * Why the static text before an interpolation does not pin a same-origin path (null when it does). What an interpolation adds can finish a
+ * scheme (`https` + `://x.test/`) or an authority (`/` + `/x.test/`), so the prefix must hold a `/`, `?` or `#` (after which the rest can only
+ * be a path, a query or a fragment) and must not be a lone `/`.
+ */
+function interpolationProblem(prefix) {
+  if (prefix === '/') return 'a lone "/" before an interpolation (it can become //host)';
+  if (!/[/?#]/.test(prefix)) return 'a static prefix with no "/", "?" or "#" before an interpolation (it can become a scheme or a host)';
+  return null;
+}
+
 /** [{ file, text, why }] for every `fetch(` call whose first argument is not a string or template literal holding a same-origin path. */
 function fetchProblems(sources) {
   const found = [];
@@ -466,7 +477,8 @@ function fetchProblems(sources) {
       } else if (first.startsWith('`') && first.endsWith('`') && first.length >= 2) {
         const body = first.slice(1, -1);
         const cut = body.indexOf('${');
-        why = urlLiteralProblem(cut === -1 ? body : body.slice(0, cut));
+        const prefix = cut === -1 ? body : body.slice(0, cut);
+        why = urlLiteralProblem(prefix) ?? (cut === -1 ? null : interpolationProblem(prefix));
       } else {
         why = 'a first argument that is not a string or template literal';
       }
@@ -1101,6 +1113,17 @@ describe('fetch: a string or template literal with a same-origin path; no other 
     assert.equal(plant("fetch('/" + String.fromCharCode(127) + "x');"), 1);
   });
 
+  test('planted sources fail: a template whose static prefix an interpolation can turn into another origin (a lone /, the start of a scheme)', () => {
+    const plant = (text) => fetchProblems({ 'src/ui/a.js': text }).length;
+    assert.equal(plant('fetch(`/${p}`);'), 1, 'p = "/evil.test/" makes //evil.test/');
+    assert.equal(plant('fetch(`https${rest}`);'), 1, 'rest = "://evil.test/" makes https://evil.test/');
+    assert.equal(plant('fetch(`h${x}`);'), 1);
+    assert.equal(plant('fetch(`a${x}/b`);'), 1, 'the first interpolation ends the static prefix');
+    assert.equal(plant('fetch(`version${v}.json`);'), 1, 'no / before the interpolation');
+    assert.equal(plant('fetch(`/${p}/${q}`);'), 1);
+    assert.equal(plant('fetch(`//${p}`);'), 1);
+  });
+
   test('planted sources pass: a relative file, a template with a static prefix, an absolute path and the other quote kinds', () => {
     const plant = (text) => fetchProblems({ 'src/ui/a.js': text });
     assert.deepEqual(plant("fetch('version.json');"), []);
@@ -1111,6 +1134,10 @@ describe('fetch: a string or template literal with a same-origin path; no other 
     assert.deepEqual(plant('prefetch(x); const fetcher = 1; refetch(y); fetchAll(z); myfetch(w);'), []);
     assert.deepEqual(plant("// fetch(url)\n/* fetch('https://x.test') */"), []);
     assert.deepEqual(plant('fetch(`/api/${kind}/${id}`);'), []);
+    assert.deepEqual(plant('fetch(`./${name}.json`);'), [], 'a "./" prefix pins a relative path');
+    assert.deepEqual(plant('fetch(`/v/${name}`);'), [], '"/" and a fixed segment');
+    assert.deepEqual(plant('fetch(`?q=${q}`);'), [], 'a query only');
+    assert.deepEqual(plant('fetch(`/`);'), [], 'a template with no interpolation is a plain string');
   });
 
   test('the other network APIs fail anywhere in src/: new WebSocket(, XMLHttpRequest, sendBeacon, EventSource, importScripts; a comment passes', () => {
