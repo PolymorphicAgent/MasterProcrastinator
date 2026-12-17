@@ -372,6 +372,26 @@ describe('the clean-tree check (a git fixture)', () => {
     });
   });
 
+  test('a --root nested inside another git work tree is not that tree\'s top level: the check is skipped with the warn line, and the stamp is written', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      // the scratch copy of a build step: a folder inside a work tree, untracked there, so `ls-files` from it would flag every shipped file
+      const nested = path.join(fx.dir, 'scratch', 'copy');
+      writeFiles(nested, fixtureFiles());
+      assert.equal(fx.git(['rev-parse', '--show-toplevel'], nested).trim().length > 0, true, 'the folder is inside the work tree');
+      const lines = [];
+      const r = await stamp(nested, '1.3.1', { warn: (l) => lines.push(l) });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.deepEqual(lines, ['stamp: not a git work tree; the clean-tree check was skipped']);
+      const cli = await fx.cli(['1.3.2'], { root: nested });
+      assert.equal(cli.code, 0, cli.stderr);
+      assert.match(cli.stderr, /not a git work tree/);
+      // the work tree's own top level is still checked: the untracked scratch folder under src/ would refuse it
+      fx.write('src/extra.js', 'export {};\n');
+      const top = await fx.cli(['1.3.2']);
+      assert.equal(top.code, 1, top.stderr);
+    });
+  });
+
   test('a committed tree whose only change is the two stamped files is stamped, and then passes the check', async () => {
     await withFixture({ git: true }, async (fx) => {
       const first = await fx.cli(['1.3.1']);
