@@ -5,7 +5,8 @@
 // process-level `unhandledRejection` spy proves that every rejection is swallowed.
 //
 // The tombstone is frozen into every checkpoint commit from CP-1 on (a rollback deploys an old commit as it is), so every branch
-// of it is covered here. The /v1/ rule lives here, since /v1/ is not served until v1.3.0. Real browsers: tests/e2e/sw/.
+// of it is covered here. The /v1/ rule's branches live here; tests/e2e/sw/tombstone-v1.spec.js checks it in Chromium on a real
+// /v1/ page (v1.3.0). The other real-browser cases are in tests/e2e/sw/ too.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
