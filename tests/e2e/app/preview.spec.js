@@ -20,6 +20,10 @@
 //   10  (fix loop 1, FX1-1) a boot or a Reset that goes on after the persisted pagehide (no `S.left` check after the awaits of startPreview, start and
 //       reset: 10a boots ready with a live writer, 10b replaces the copy)
 //   11  (FX1-2) a Reset that ignores `flush()`'s failure (it stops the writer, and the text says "unchanged")
+//   13  (FX1-11) an `onWriterState` that never shows the save-failed text, or never clears it
+//   14  (FX1-11) a Reset with no 'Resetting…' or with its buttons on; no Reload button on a failed Reset; a failed Reset's text
+//   14b (FX1-11) a Reset that never calls `banner.setBusy(true)` (the buttons stay on while it runs) or never `setBusy(false)` when it fails
+//   15  (FX1-11) a render without the ' Read-only (<reason>).' suffix
 //   12  (FX1-3) an `onWriterState` that doesn't stand down on a failed page (the text is blanked when the in-flight write lands)
 
 import { guard } from '../../helpers/guard.js';
@@ -587,6 +591,118 @@ test('12. a failed page keeps its "couldn\'t start" text when a write lands late
   await readPreview(page);
   await p.evaluate(() => new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0)));
   await expect(p.locator('#preview-status')).toHaveText("The preview couldn't start.");
+});
+
+/** From now on every readwrite transaction of mpPreview fails in `page` (a full disk, say); `window.__tx` is the original. */
+function failWrites(page) {
+  return page.evaluate(() => {
+    const tx = IDBDatabase.prototype.transaction;
+    window.__tx = tx;
+    IDBDatabase.prototype.transaction = function refused(stores, mode, ...rest) {
+      if (this.name === 'mpPreview' && mode === 'readwrite') throw new DOMException('full', 'QuotaExceededError');
+      return tx.call(this, stores, mode, ...rest);
+    };
+  });
+}
+const allowWrites = (page) => page.evaluate(() => { IDBDatabase.prototype.transaction = window.__tx; });
+
+test('13. a write-back that fails says so on the banner, and the text clears when a later write lands (item 14) @smoke', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await openPreview(context);
+  expect((await bootOf(p)).status).toBe('ready');
+  await quiet(p);
+  await expect(p.locator('#preview-status')).toHaveText('');
+
+  await failWrites(p);
+  expect(await addItem(p, 'edit while the disk is full')).toBe('written');
+  expect(await flushPreview(p)).toBe('failed');
+  await expect(p.locator('#preview-status')).toHaveText("Couldn't save the preview's changes. They will be lost when this tab closes.");
+  expect((await previewState(p)).failed).toBe('full');
+
+  await allowWrites(p);
+  expect(await flushPreview(p)).toBe('written');
+  await expect(p.locator('#preview-status')).toHaveText('');
+  expect(JSON.parse((await readPreview(page)).kv['hw.tasks']).map((t) => t.title)).toContain('edit while the disk is full');
+});
+
+test('14. a Reset that fails shows "Resetting…" with its buttons off, then "Reset failed", the Reload button, and the copy unchanged (item 15) @smoke', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await openPreview(context);
+  expect((await bootOf(p)).status).toBe('ready');
+  await quiet(p);
+  const before = await readPreview(page);
+  const count = await p.locator('#app').getAttribute('data-count');
+  await expect(p.locator('#preview-reload')).toBeHidden();
+
+  // Record every text the status line takes, and the state of the confirm button when it takes it.
+  await p.evaluate(() => {
+    window.__seen = [];
+    const status = document.getElementById('preview-status');
+    new MutationObserver(() => window.__seen.push({ text: status.textContent, yesDisabled: document.getElementById('preview-confirm-yes').disabled }))
+      .observe(status, { childList: true, characterData: true, subtree: true });
+  });
+  await failWrites(p); // nothing is dirty, so the flush writes nothing; the replace of the copy is what fails
+  await p.locator('#preview-reset').click();
+  await p.locator('#preview-confirm-yes').click();
+
+  await expect(p.locator('#preview-status')).toHaveText('Reset failed. Your preview is unchanged.');
+  const seen = await p.evaluate(() => window.__seen);
+  expect(seen[0]).toEqual({ text: 'Resetting…', yesDisabled: true });
+  expect(seen.at(-1).text).toBe('Reset failed. Your preview is unchanged.');
+  await expect(p.locator('#preview-reload')).toBeVisible();
+  await expect(p.locator('#preview-reload')).toBeEnabled();
+  await expect(p.locator('#preview-reset')).toBeHidden();
+  await expect(p.locator('#preview-confirm')).toBeHidden();
+  expect(await readPreview(page)).toEqual(before); // the copy, its date and its backups are as they were
+
+  // Reload gives the page back on the unchanged copy.
+  await allowWrites(p);
+  await p.locator('#preview-reload').click();
+  expect(await waitBooted(p)).toBe('ready');
+  await expect(p.locator('#app-status')).toHaveText(items(Number(count)));
+  await expect(p.locator('#preview-reload')).toBeHidden();
+  expect((await readPreview(page)).kv['preview.copiedAt']).toBe(before.kv['preview.copiedAt']);
+});
+
+test('14b. Reset turns the banner\'s buttons off itself while it runs, whoever asked for it (item 15)', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await openPreview(context);
+  expect((await bootOf(p)).status).toBe('ready');
+  await quiet(p);
+  await failWrites(p);
+  // Asked for through the page's own function, not the banner's confirm button: the banner has not set its busy state, so only Reset's own does.
+  const r = await p.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    const reset = document.getElementById('preview-reset');
+    const yes = document.getElementById('preview-confirm-yes');
+    const seen = [];
+    const status = document.getElementById('preview-status');
+    new MutationObserver(() => seen.push({ text: status.textContent, resetDisabled: reset.disabled, yesDisabled: yes.disabled }))
+      .observe(status, { childList: true, characterData: true, subtree: true });
+    const result = await b.preview.reset();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { result, seen, after: { resetDisabled: reset.disabled, yesDisabled: yes.disabled } };
+  });
+  expect(r.result).toEqual({ status: 'failed', cause: 'storage' });
+  expect(r.seen[0]).toEqual({ text: 'Resetting…', resetDisabled: true, yesDisabled: true });
+  expect(r.seen.at(-1).text).toBe('Reset failed. Your preview is unchanged.');
+  expect(r.after).toEqual({ resetDisabled: false, yesDisabled: false }); // the buttons come back when it ends
+});
+
+test('15. a store that opens read-only says why on the status line, in every engine (item 13) @smoke', async ({ page, context, isolation }) => {
+  // A newer schema opens the store read-only ('schema-newer') whatever the engine can store, so this reaches the suffix in Chromium and Firefox too.
+  const { list } = await seedApp(page, 'v1-classic-shared-files', { local: { 'hw.schema': '3' } });
+  await isolation.begin(page);
+  const p = await openPreview(context);
+  expect((await bootOf(p)).status).toBe('ready');
+  await expect(p.locator('#app-status')).toHaveText(`${items(objectItems(list).length)} Read-only (schema-newer).`);
 });
 
 test('9. a page without the exact marker boots in preview @smoke', async ({ page, context, isolation }, testInfo) => {
