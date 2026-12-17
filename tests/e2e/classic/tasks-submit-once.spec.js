@@ -7,7 +7,7 @@
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { characterize } from '../../helpers/characterize.js';
 import { knownUser } from '../../helpers/classic-version.js';
 import { settle } from './bugs1-support.js';
 import { storedFiles } from './files-support.js';
@@ -15,10 +15,10 @@ import { storedTitles, waitForLoaded } from './store-support.js';
 
 guard();
 
-/** Open New Task with a title and one chosen file, ready to Save. */
-async function prepare(page) {
+/** Open classic at `base`, then New Task with a title and one chosen file, ready to Save. */
+async function prepare(page, base) {
   await seed(page, { local: { ...knownUser() } });
-  await page.goto(CLASSIC_URL);
+  await page.goto(base);
   await waitForLoaded(page);
   await page.locator('#newItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeVisible();
@@ -35,31 +35,33 @@ async function expectOneTask(page) {
   await expect(page.locator('.todo-item')).toHaveCount(1);
 }
 
-test('R13: two dispatched submit events of the form, with a chosen file, make one task', async ({ page }) => {
-  await prepare(page);
-  await page.locator('#itemForm').evaluate((form) => {
-    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
-    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+characterize((base) => {
+  test('R13: two dispatched submit events of the form, with a chosen file, make one task', async ({ page }) => {
+    await prepare(page, base);
+    await page.locator('#itemForm').evaluate((form) => {
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    });
+    await expectOneTask(page);
   });
-  await expectOneTask(page);
-});
 
-test('R13: requestSubmit() twice, with a chosen file, makes one task', async ({ page }) => {
-  await prepare(page);
-  await page.locator('#itemForm').evaluate((form) => {
-    form.requestSubmit();
-    form.requestSubmit();
+  test('R13: requestSubmit() twice, with a chosen file, makes one task', async ({ page }) => {
+    await prepare(page, base);
+    await page.locator('#itemForm').evaluate((form) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expectOneTask(page);
   });
-  await expectOneTask(page);
-});
 
-test('R13: Enter in the title, then a click on Save before the first save has finished, makes one task', async ({ page }) => {
-  await prepare(page);
-  // in one step, so that the second action comes before the first save has stored its file: Enter is classic's keypress
-  // handler (it clicks Save), then the click is a second one on the disabled button
-  await page.locator('#titleInput').evaluate((input) => {
-    input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', bubbles: true, cancelable: true }));
-    document.getElementById('saveItemBtn').click();
+  test('R13: Enter in the title, then a click on Save before the first save has finished, makes one task', async ({ page }) => {
+    await prepare(page, base);
+    // in one step, so that the second action comes before the first save has stored its file: Enter is classic's keypress
+    // handler (it clicks Save), then the click is a second one on the disabled button
+    await page.locator('#titleInput').evaluate((input) => {
+      input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', bubbles: true, cancelable: true }));
+      document.getElementById('saveItemBtn').click();
+    });
+    await expectOneTask(page);
   });
-  await expectOneTask(page);
 });
