@@ -15,7 +15,7 @@
 //   5a  a db.js that puts into the real database in preview mode (the fixture fails); 5b a `get` without the real fallback
 //   6   `cspKindFor` back to classic for next.html (the assignment succeeds in Chromium)
 //   7   hide the fallback in the markup (both fail)
-//   8   treat a `local` lock kind as supported (8a boots ready); release `mp.preview` on `failed` (8b's second page boots ready)
+//   8   treat a `local` lock kind as supported (8a boots ready); leave the fallback visible in the unsupported state (8a); release `mp.preview` on `failed` (8b's second page boots ready)
 //   9   default to real when the meta is missing; compare the content case-insensitively or trimmed (the REAL and `real ` variants boot real)
 //   10  (fix loop 1, FX1-1) a boot or a Reset that goes on after the persisted pagehide (no `S.left` check after the awaits of startPreview, start and
 //       reset: 10a boots ready with a live writer, 10b replaces the copy)
@@ -379,6 +379,8 @@ test.describe('unsupported and failed', () => {
     expect(b.status).toBe('unsupported');
     await expect(p.locator('#preview-status')).toHaveText("This browser can't run the preview.");
     await expect(p.locator('#preview-reset')).toBeHidden();
+    await expect(p.locator('#boot-fallback')).toBeHidden(); // the status text says it all: the fallback link is not left beside it
+    expect(await p.evaluate(() => document.documentElement.dataset.mpBoot)).toBe('unsupported');
     expect(await databaseNames(page)).not.toContain('mpPreview');
   });
 
