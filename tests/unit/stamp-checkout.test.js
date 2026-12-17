@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeFixture } from '../helpers/stamp-fixture.js';
+import { makeFixture, fixtureFiles } from '../helpers/stamp-fixture.js';
 import { describeGitFailure } from '../helpers/repo-lint.js';
 
 function git(fx, args, cwd) {
@@ -18,9 +18,15 @@ function git(fx, args, cwd) {
   }
 }
 
+// The first tree is written with LF (as a developer's checkout on Linux), the fresh checkout gets CRLF from .gitattributes: the same
+// build must come out of both, which only a build over LF-normalized text gives.
+const lfFiles = () =>
+  Object.fromEntries(Object.entries(fixtureFiles()).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll('\r\n', '\n') : v]));
+
 test('a stamped, committed tree checked out into a fresh git worktree with CRLF text files passes check:stamp, and an edit there fails it', async () => {
-  const fx = makeFixture({ gitattributes: '* text=auto eol=crlf\n*.png binary\n' });
+  const fx = makeFixture({ files: lfFiles(), gitattributes: '* text=auto eol=crlf\n*.png binary\n' });
   try {
+    assert.ok(!fx.read('src/main.js').includes(Buffer.from('\r\n')), 'the first tree holds LF');
     git(fx, ['init', '-q']);
     git(fx, ['add', '--', '.']);
     git(fx, ['commit', '-q', '-m', 'fixture']);
