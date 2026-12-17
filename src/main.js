@@ -25,6 +25,8 @@ export const PERIOD_MS = 20 * 60 * 1000;
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
+const RESET_UNSAVED_TEXT = "Reset didn't run, and the preview's latest changes couldn't be saved. They will be lost when this tab closes.";
+const RESET_SAVED_LATER_TEXT = "Reset didn't run. The preview's latest changes are saved now. Reload to go on.";
 
 const html = document.documentElement;
 const mode = modeOf(document.querySelector('meta[name="mp-mode"]')?.content);
@@ -41,8 +43,13 @@ const banner = wirePreviewBanner(document, { onReset: () => reset() });
 if (mode === 'real') banner.hide(); // the real app has no preview banner
 
 // What the page holds. `dead` turns every listener and timer into a no-op (a failed page, or one that left for the back/forward cache).
+// `left` is set only by a persisted `pagehide`: the page has released `mp.preview`, so it must create no transaction, store or writer
+// from then on, whichever await of the boot or of a Reset it was in (a frozen page runs its continuations after the restore).
+// `resetUnsaved` is set when a Reset stopped because the last flush failed: the writer is still retrying, and its state is the status line.
 const S = {
   dead: false,
+  left: false,
+  resetUnsaved: false,
   adapters: null,
   store: null,
   fl: null,
@@ -88,6 +95,20 @@ function stopWriting() {
   }
   if (S.store !== null) S.store.close().catch(throwLater);
   if (S.files !== null) S.files.close(); // IndexedDB closes it after the pending transactions
+}
+
+/**
+ * The page left for the back/forward cache while a step of the boot (or a Reset) was awaiting: the pagehide handler released `mp.preview`.
+ * Close what this step opened (a second close is harmless), give the lock up if its grant came after the handler ran, write nothing and
+ * resolve a final status that is not `ready`; a restored page reloads on `pageshow` and boots again.
+ */
+function leave() {
+  S.releaseLock();
+  if (S.writer !== null) S.writer.stop();
+  if (S.store !== null) S.store.close().catch(throwLater);
+  if (S.files !== null) S.files.close();
+  setBootStatus('failed');
+  return result('failed', { cause: 'hidden' });
 }
 
 function failed(cause, err) {
@@ -140,7 +161,11 @@ function takePreviewLock(adapters) {
 }
 
 function onWriterState(state) {
-  if (S.resetting) return;
+  if (S.resetUnsaved) {
+    banner.showStatus(state.failed !== null ? RESET_UNSAVED_TEXT : RESET_SAVED_LATER_TEXT);
+    return;
+  }
+  if (S.resetting || S.dead) return; // a failed page's "couldn't start" and a Reset's own words are never overwritten
   banner.showStatus(state.failed !== null ? SAVE_FAILED_TEXT : '');
 }
 
@@ -152,6 +177,7 @@ async function startPreview(adapters) {
     return { done: result('unsupported') };
   }
   const granted = await takePreviewLock(adapters);
+  if (granted && S.left) return { done: leave() }; // the page left before the grant came: it gives the lock back at once
   if (!granted) {
     banner.showSecondTab();
     hideFallback();
@@ -163,25 +189,31 @@ async function startPreview(adapters) {
   try {
     files = await openFileStore(adapters);
   } catch {
+    if (S.left) return { done: leave() };
     return { done: failed('open') };
   }
   S.files = files;
+  if (S.left) return { done: leave() };
 
   let copy;
   try {
     copy = copyFromKv(await files.kv.entries());
   } catch {
+    if (S.left) return { done: leave() };
     return { done: failed('read') };
   }
+  if (S.left) return { done: leave() };
   let entries = copy.entries;
   if (copy.copiedAt === null) {
-    // The first open: the copy of the real profile, written in one transaction.
+    // The first open: the copy of the real profile, written in one transaction (never after the lock is given up).
     try {
       entries = copyEntriesOf(adapters.local);
       await files.replacePreview(entries, { copiedAt: Date.now() });
     } catch {
+      if (S.left) return { done: leave() };
       return { done: failed('copy') };
     }
+    if (S.left) return { done: leave() };
   }
 
   const mem = createMemoryStorage(entries, { onWrite: (key) => S.writer.note(key) });
@@ -193,13 +225,33 @@ async function startPreview(adapters) {
 
 /** Reset from real data (the banner's confirmed step): the copy replaced whole, then a reload. Resolves { status, cause? }, never rejects. */
 async function reset() {
+  if (S.dead) return Object.freeze({ status: 'failed', cause: S.left ? 'hidden' : 'dead' }); // nothing runs on in a dead page
   S.resetting = true;
   banner.setBusy(true);
   banner.showStatus('Resetting…');
+  const gone = () => Object.freeze({ status: 'failed', cause: 'hidden' }); // pagehide(persisted) gave `mp.preview` up: write no more
   try {
     await S.store.close(); // its last writes reach the memory storage and are noted
-    await S.writer.flush(); // and the old copy, so a failed Reset leaves the preview unchanged
+    if (S.left) return gone();
+    const flushed = await S.writer.flush(); // and the old copy, so a failed Reset leaves the preview unchanged
+    if (S.left) return gone();
+    if (flushed.status === 'failed') {
+      // The latest changes never reached the copy: Reset does not run, and the writer is left retrying (never stopped here). The store is
+      // closed, so the page runs on no more; the status line follows the writer from now on.
+      S.dead = true;
+      S.resetting = false;
+      S.resetUnsaved = true;
+      if (S.interval !== null) {
+        clearInterval(S.interval);
+        S.interval = null;
+      }
+      banner.showStatus(RESET_UNSAVED_TEXT);
+      banner.showReload();
+      banner.setBusy(false);
+      return Object.freeze({ status: 'failed', cause: 'unsaved' });
+    }
     await S.writer.stop(); // no queued flush can write after this
+    if (S.left) return gone();
     const entries = copyEntriesOf(S.adapters.local);
     await S.files.replacePreview(entries, { copiedAt: Date.now() });
   } catch (err) {
@@ -215,6 +267,7 @@ async function reset() {
     if (mistake) throwLater(err);
     return Object.freeze({ status: 'failed', cause: mistake ? 'unexpected' : 'storage' });
   }
+  if (S.left) return gone(); // the replace landed while the lock was held; the restored page reloads on pageshow
   reloadPage();
   return Object.freeze({ status: 'reloading' });
 }
@@ -244,6 +297,7 @@ async function start() {
   const fl = createFirstLoad({ app: version, build });
   S.fl = fl;
   await store.load({ backups: fl.backups, migrate: fl.migrate });
+  if (S.left) return leave(); // the handler closed the store and gave the lock up: no render, never `ready`, no writer or timer
 
   store.on('change', render);
   store.on('state', render);
@@ -302,6 +356,7 @@ window.addEventListener('pagehide', (e) => {
   if (S.writer !== null) S.writer.flush(); // its transaction is made in this step when no write is in flight
   if (!e.persisted) return;
   S.dead = true;
+  S.left = true;
   if (S.interval !== null) {
     clearInterval(S.interval);
     S.interval = null;

@@ -17,6 +17,10 @@
 //   7   hide the fallback in the markup (both fail)
 //   8   treat a `local` lock kind as supported (8a boots ready); release `mp.preview` on `failed` (8b's second page boots ready)
 //   9   default to real when the meta is missing; compare the content case-insensitively or trimmed (the REAL and `real ` variants boot real)
+//   10  (fix loop 1, FX1-1) a boot or a Reset that goes on after the persisted pagehide (no `S.left` check after the awaits of startPreview, start and
+//       reset: 10a boots ready with a live writer, 10b replaces the copy)
+//   11  (FX1-2) a Reset that ignores `flush()`'s failure (it stops the writer, and the text says "unchanged")
+//   12  (FX1-3) an `onWriterState` that doesn't stand down on a failed page (the text is blanked when the in-flight write lands)
 
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '../../helpers/isolation.js';
@@ -56,6 +60,9 @@ guard({
   allow: (testInfo) => {
     if (testInfo.title.startsWith('6. ')) {
       return [{ match: /require-trusted-types-for|TrustedHTML|injection sink/, kind: ['console.error', 'csp violation'], reason: 'test 6 plants a Trusted Types sink on purpose' }];
+    }
+    if (testInfo.title.startsWith('12. ')) {
+      return [{ match: /planted failure after the load/, reason: 'test 12 plants an unexpected error after the load, which the boot rethrows from a timer' }];
     }
     if (testInfo.title.startsWith('7a. ')) {
       return [{ match: /^Failed to load resource: net::ERR_FAILED$/, kind: 'console.error', reason: 'test 7a blocks the module on purpose' }];
@@ -393,6 +400,191 @@ test.describe('unsupported and failed', () => {
     const q = await openPreview(context);
     expect((await bootOf(q)).status).toBe('second-tab');
   });
+});
+
+test.describe('a persisted pagehide releases mp.preview for good (fix loop 1, FX1-1)', () => {
+  // The page leaves at one step of the boot: `at` is 'open' (the first IndexedDB open, right after the lock's grant), 'read' (the first
+  // transaction on mpPreview, the read of the copy) or 'copy' (the first readwrite transaction on mpPreview, the first open's copy).
+  // Runs in the page, as a string (support.js's `init` is passed to addInitScript as it is): it counts the readwrite transactions made after.
+  function leaveAt(at) {
+    const open = IDBFactory.prototype.open;
+    const transaction = IDBDatabase.prototype.transaction;
+    let left = false;
+    window.__after = 0; // readwrite transactions on mpPreview made after the page left
+    const leave = () => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      left = true;
+    };
+    IDBFactory.prototype.open = function opened(...args) {
+      if (at === 'open' && !left) leave();
+      return open.apply(this, args);
+    };
+    IDBDatabase.prototype.transaction = function counted(stores, mode, ...rest) {
+      const tx = transaction.call(this, stores, mode, ...rest);
+      if (this.name === 'mpPreview') {
+        if (left && mode === 'readwrite') window.__after += 1;
+        else if (!left && ((at === 'read' && mode === 'readonly') || (at === 'copy' && mode === 'readwrite'))) leave();
+      }
+      return tx;
+    };
+  }
+
+  for (const at of ['open', 'read', 'copy']) {
+    test(`10a. during the boot, at ${at}: never ready, no writer, no write; another tab takes the lock and its copy is unchanged`, async ({ page, context, isolation, browserName }) => {
+      test.skip(browserName === 'webkit', NO_BLOB);
+      await seedApp(page, 'v1-classic-shared-files');
+      await isolation.begin(page);
+
+      const A = await openPreview(context, { init: `(${leaveAt.toString()})(${JSON.stringify(at)})` });
+      const a = await A.evaluate(async () => {
+        const { boot } = await import('/src/main.js');
+        const b = await boot;
+        return { status: b.status, cause: b.cause, store: b.store, preview: b.preview, held: (await navigator.locks.query()).held.map((l) => l.name), after: window.__after };
+      });
+      expect(a).toEqual({ status: 'failed', cause: 'hidden', store: null, preview: null, held: [], after: 0 });
+      await expect(A.locator('#app-status')).not.toHaveText(/^Loaded /);
+
+      // B is the lock holder now; whatever A did, B's copy is the one it finds and A adds nothing to it.
+      const B = await openPreview(context);
+      expect((await bootOf(B)).status).toBe('ready');
+      await quiet(B);
+      const before = await readPreview(page);
+      await quiet(B);
+      expect(await readPreview(page)).toEqual(before);
+      expect(await titlesOf(B)).toEqual(JSON.parse(before.kv['hw.tasks']).filter((t) => t !== null && typeof t === 'object').map((t) => t.title));
+    });
+  }
+
+  test('10c. during the load: never ready, no render, no timer', async ({ page, context, isolation, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    await seedApp(page, 'v1-classic-shared-files');
+    await isolation.begin(page);
+
+    // At the second readwrite transaction on mpPreview (the copy's was the first: the store's first-load backup is the second) the page
+    // leaves; the load goes on in the closed store and ends after the handler ran.
+    const A = await openPreview(context, {
+      init: () => {
+        const transaction = IDBDatabase.prototype.transaction;
+        let writes = 0;
+        IDBDatabase.prototype.transaction = function counted(stores, mode, ...rest) {
+          const tx = transaction.call(this, stores, mode, ...rest);
+          if (window.__left && this.name === 'mpPreview' && mode === 'readwrite') window.__after += 1;
+          if (this.name === 'mpPreview' && mode === 'readwrite' && ++writes === 2) {
+            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+            window.__left = true;
+          }
+          return tx;
+        };
+        window.__after = 0; // readwrite transactions on mpPreview made after the page left
+      },
+    });
+    const a = await A.evaluate(async () => {
+      const { boot } = await import('/src/main.js');
+      const b = await boot;
+      return { status: b.status, cause: b.cause, store: b.store, preview: b.preview, held: (await navigator.locks.query()).held.map((l) => l.name), after: window.__after };
+    });
+    expect(a).toEqual({ status: 'failed', cause: 'hidden', store: null, preview: null, held: [], after: 0 });
+    await expect(A.locator('#app-status')).not.toHaveText(/^Loaded /);
+  });
+
+  test('10b. during a Reset: it never replaces the copy, and another tab takes the lock', async ({ page, context, isolation, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    await seedApp(page, 'v1-classic-shared-files');
+    await isolation.begin(page);
+    const A = await openPreview(context);
+    expect((await bootOf(A)).status).toBe('ready');
+    await quiet(A);
+    const before = await readPreview(page);
+
+    // Reset runs up to its first await (the store's close); the page then goes to the back/forward cache, and Reset carries on after it.
+    const r = await A.evaluate(async () => {
+      const { boot } = await import('/src/main.js');
+      const b = await boot;
+      const pending = b.preview.reset();
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      const result = await pending;
+      return { result, held: (await navigator.locks.query()).held.map((l) => l.name) };
+    });
+    expect(r).toEqual({ result: { status: 'failed', cause: 'hidden' }, held: [] });
+    expect(await readPreview(page)).toEqual(before); // no replacePreview: the copy, its date and its backups are as they were
+
+    const B = await openPreview(context);
+    expect((await bootOf(B)).status).toBe('ready');
+    await quiet(B);
+    expect((await readPreview(page)).kv['preview.copiedAt']).toBe(before.kv['preview.copiedAt']);
+    // A Reset asked of the page that left does nothing at all
+    expect(await A.evaluate(async () => {
+      const { boot } = await import('/src/main.js');
+      return (await boot).preview.reset();
+    })).toEqual({ status: 'failed', cause: 'hidden' });
+    await quiet(B);
+    expect((await readPreview(page)).kv['preview.copiedAt']).toBe(before.kv['preview.copiedAt']);
+  });
+});
+
+test('11. a Reset whose last flush fails does not run, says so, and keeps the writer retrying (FX1-2)', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await openPreview(context);
+  expect((await bootOf(p)).status).toBe('ready');
+  await quiet(p);
+  const before = await readPreview(page);
+
+  const r = await p.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    // From now on every readwrite transaction of mpPreview fails (a full disk, say).
+    const tx = IDBDatabase.prototype.transaction;
+    window.__tx = tx;
+    IDBDatabase.prototype.transaction = function refused(stores, mode, ...rest) {
+      if (this.name === 'mpPreview' && mode === 'readwrite') throw new DOMException('full', 'QuotaExceededError');
+      return tx.call(this, stores, mode, ...rest);
+    };
+    const add = await b.store.addItem({ title: 'unsaved edit' });
+    const result = await b.preview.reset();
+    return { add: add.status, result, status: document.getElementById('preview-status').textContent, writer: b.preview.state() };
+  });
+  expect(r.add).toBe('written');
+  expect(r.result).toEqual({ status: 'failed', cause: 'unsaved' });
+  expect(r.status).toMatch(/^Reset didn't run, and the preview's latest changes couldn't be saved\./);
+  expect(r.status).not.toMatch(/unchanged/);
+  expect(r.writer.failed).toBe('full');
+  expect(r.writer.dirty).toBeGreaterThan(0);
+  await expect(p.locator('#preview-reload')).toBeVisible();
+  expect((await readPreview(page)).kv['preview.copiedAt']).toBe(before.kv['preview.copiedAt']);
+
+  // The disk recovers: the writer was never stopped, so its next flush writes the edit, and the line follows.
+  await p.evaluate(() => { IDBDatabase.prototype.transaction = window.__tx; });
+  expect(await flushPreview(p)).toBe('written');
+  await expect(p.locator('#preview-status')).toHaveText("Reset didn't run. The preview's latest changes are saved now. Reload to go on.");
+  expect(JSON.parse((await readPreview(page)).kv['hw.tasks']).map((t) => t.title)).toContain('unsaved edit');
+});
+
+test('12. a failed page keeps its "couldn\'t start" text when a write lands later (FX1-3)', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await context.newPage();
+  await p.route('**/src/main.js', async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers() };
+    for (const h of ['content-encoding', 'content-length', 'etag']) delete headers[h];
+    const body = await response.text();
+    const at = 'await store.load({ backups: fl.backups, migrate: fl.migrate });';
+    expect(body, 'main.js has the load line').toContain(at);
+    await route.fulfill({ status: response.status(), headers, body: body.replace(at, `${at} throw new TypeError('planted failure after the load');`) });
+  });
+  await p.goto(PREVIEW_URL);
+  expect(await waitBooted(p)).toBe('failed');
+  expect((await bootOf(p)).cause).toBe('unexpected');
+  await expect(p.locator('#preview-status')).toHaveText("The preview couldn't start.");
+  await expect(p.locator('#boot-fallback')).toBeVisible();
+  // The first-load writes were dirty when the page failed: its last flush is in flight. A read made now runs after that write, and the
+  // writer's state change comes in the tasks that follow.
+  await readPreview(page);
+  await p.evaluate(() => new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0)));
+  await expect(p.locator('#preview-status')).toHaveText("The preview couldn't start.");
 });
 
 test('9. a page without the exact marker boots in preview @smoke', async ({ page, context, isolation }, testInfo) => {
