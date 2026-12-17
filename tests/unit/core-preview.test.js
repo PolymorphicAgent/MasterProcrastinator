@@ -252,6 +252,19 @@ describe('createMemoryStorage', () => {
       assert.throws(() => mem.setItem('hw.big', 'x'.repeat(51)), (e) => e.name === 'QuotaExceededError');
     });
 
+    test('removeItem frees its key and value, so a growth that fits only because of the freed room lands; a missing key frees nothing', () => {
+      const mem = createMemoryStorage([['big', 'x'.repeat(30)], ['small', 'y']], { quota: 40 }); // 33 + 6 = 39 units
+      assert.throws(() => mem.setItem('next', 'z'.repeat(20)), (e) => e.name === 'QuotaExceededError', 'no room yet');
+      mem.removeItem('missing'); // frees nothing, and leaves the total as it was
+      assert.throws(() => mem.setItem('k', 'zz'), (e) => e.name === 'QuotaExceededError', 'a missing key freed no room (39 + 3 > 40)');
+      mem.removeItem('big'); // frees 3 + 30: the total is 6
+      mem.setItem('next', 'z'.repeat(20)); // 6 + 24 = 30: fits only because the key and the value were both freed
+      assert.equal(mem.getItem('next'), 'z'.repeat(20));
+      mem.setItem('more', 'w'.repeat(6)); // 30 + 10 = 40: the exact limit, so the total after the removal was exact
+      assert.equal(mem.getItem('more'), 'w'.repeat(6));
+      assert.throws(() => mem.setItem('x', ''), (e) => e.name === 'QuotaExceededError');
+    });
+
     test('the default quota is COPY_QUOTA; the store sees the refusal as local.set throwing the browser error', () => {
       const mem = createMemoryStorage([]);
       const local = adapterOf(mem);
