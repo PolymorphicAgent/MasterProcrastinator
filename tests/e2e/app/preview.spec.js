@@ -19,6 +19,8 @@
 //   9   default to real when the meta is missing; compare the content case-insensitively or trimmed (the REAL and `real ` variants boot real)
 //   10  (fix loop 1, FX1-1) a boot or a Reset that goes on after the persisted pagehide (no `S.left` check after the awaits of startPreview, start and
 //       reset: 10a boots ready with a live writer, 10b replaces the copy)
+//   10d/10e  (FX1-12) a pagehide (or leave()) that doesn't close the store's own file-store connection (`closeConnections`): a b_pre2_ record
+//       lands after the pagehide at the backups hook's listing (10d), a b_daily_ record after the tick's first transaction (10e)
 //   11  (FX1-2) a Reset that ignores `flush()`'s failure (it stops the writer, and the text says "unchanged")
 //   13  (FX1-11) an `onWriterState` that never shows the save-failed text, or never clears it
 //   14  (FX1-11) a Reset with no 'Resetting…' or with its buttons on; no Reload button on a failed Reset; a failed Reset's text
@@ -491,6 +493,88 @@ test.describe('a persisted pagehide releases mp.preview for good (fix loop 1, FX
     });
     expect(a).toEqual({ status: 'failed', cause: 'hidden', store: null, preview: null, held: [], after: 0 });
     await expect(A.locator('#app-status')).not.toHaveText(/^Loaded /);
+  });
+
+  // FX1-12: the store opens its own connection to mpPreview, which `store.close()` closes only once the store is idle. A persisted pagehide
+  // during the first-load steps (the backups hook's listing, in the lock) or during the 20-minute tick (`dailyTick`'s listing) must close it
+  // at once, or the put that follows lands over a database that another tab holds by then.
+  for (const nth of [1, 2]) {
+    test(`10d. during the load, at the ${nth === 1 ? 'first' : 'second'} listing of the backups hook: no readwrite transaction after the pagehide, no backup record added`, async ({ page, context, isolation, browserName }) => {
+      test.skip(browserName === 'webkit', NO_BLOB);
+      await seedApp(page, 'v1-classic-shared-files');
+      await isolation.begin(page);
+
+      // The copy's write is the first readwrite on mpPreview; the nth readonly transaction after it is the backups hook's listing.
+      function leaveAtListing(which) {
+        const transaction = IDBDatabase.prototype.transaction;
+        let writes = 0;
+        let reads = 0;
+        window.__left = false;
+        window.__after = 0; // readwrite transactions on mpPreview made after the page left
+        IDBDatabase.prototype.transaction = function counted(stores, mode, ...rest) {
+          const tx = transaction.call(this, stores, mode, ...rest);
+          if (this.name !== 'mpPreview') return tx;
+          if (window.__left && mode === 'readwrite') window.__after += 1;
+          if (mode === 'readwrite') writes += 1;
+          else if (writes >= 1 && !window.__left && ++reads === which) {
+            window.__left = true;
+            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+          }
+          return tx;
+        };
+      }
+      const A = await openPreview(context, { init: `(${leaveAtListing.toString()})(${nth})` });
+      const a = await A.evaluate(async () => {
+        const { boot } = await import('/src/main.js');
+        const b = await boot;
+        await new Promise((resolve) => setTimeout(resolve, 500)); // what a late put would need to land
+        return { status: b.status, cause: b.cause, left: window.__left, held: (await navigator.locks.query()).held.map((l) => l.name), after: window.__after };
+      });
+      expect(a).toEqual({ status: 'failed', cause: 'hidden', left: true, held: [], after: 0 });
+      expect((await readPreview(page)).files.filter((f) => f.id.startsWith('b_'))).toEqual([]);
+    });
+  }
+
+  test('10e. after ready, a pagehide at the 20-minute tick\'s first mpPreview transaction writes no b_daily_ record', async ({ page, context, isolation, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    await seedApp(page, 'v1-classic-shared-files');
+    await isolation.begin(page);
+    // The page's clock starts at 23:50 local time, so the tick at 00:10 is on another local day and a `daily` is due.
+    const start = new Date();
+    start.setHours(23, 50, 0, 0);
+    const A = await openApp(context, async (p) => {
+      await p.clock.install({ time: start });
+      await p.goto(PREVIEW_URL);
+    }, {
+      init: () => {
+        const transaction = IDBDatabase.prototype.transaction;
+        window.__armed = false;
+        window.__left = false;
+        window.__after = 0; // readwrite transactions on mpPreview made after the page left
+        IDBDatabase.prototype.transaction = function counted(stores, mode, ...rest) {
+          const tx = transaction.call(this, stores, mode, ...rest);
+          if (this.name !== 'mpPreview') return tx;
+          if (window.__left && mode === 'readwrite') window.__after += 1;
+          if (window.__armed && !window.__left && mode !== 'readwrite') {
+            window.__left = true;
+            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+          }
+          return tx;
+        };
+      },
+    });
+    expect((await bootOf(A)).status).toBe('ready');
+    await quiet(A);
+    const before = (await readPreview(page)).files.map((f) => f.id);
+    expect(before.some((id) => id.startsWith('b_pre2_'))).toBe(true);
+    expect(before.some((id) => id.startsWith('b_daily_'))).toBe(false);
+    await A.evaluate(() => { window.__armed = true; });
+    await A.clock.runFor(20 * 60 * 1000 + 1000);
+    await expect.poll(() => A.evaluate(() => window.__left)).toBe(true); // the tick reached mpPreview
+    await A.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500))); // what a late put would need to land (the page clock still runs)
+    await A.clock.runFor(1000);
+    expect(await A.evaluate(() => window.__after)).toBe(0);
+    expect((await readPreview(page)).files.map((f) => f.id)).toEqual(before);
   });
 
   test('10b. during a Reset: it never replaces the copy, and another tab takes the lock', async ({ page, context, isolation, browserName }) => {

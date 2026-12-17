@@ -98,6 +98,16 @@ function stopWriting() {
 }
 
 /**
+ * Close, in this step, every connection that can write `mpPreview`: this page's own and the store's (`store.close()` closes that one only
+ * after the store is idle, and a backups-hook put or a tick's `b_daily_` put inside the lock would land in that wait, over a database that
+ * another tab may hold by then). A transaction on a closed connection rejects, which the file layer and the store give as a failed result.
+ */
+function closeConnections() {
+  if (S.store !== null) S.store.fileStore()?.close();
+  if (S.files !== null) S.files.close();
+}
+
+/**
  * The page left for the back/forward cache while a step of the boot (or a Reset) was awaiting: the pagehide handler released `mp.preview`.
  * Close what this step opened (a second close is harmless), give the lock up if its grant came after the handler ran, write nothing and
  * resolve a final status that is not `ready`; a restored page reloads on `pageshow` and boots again.
@@ -106,7 +116,7 @@ function leave() {
   S.releaseLock();
   if (S.writer !== null) S.writer.stop();
   if (S.store !== null) S.store.close().catch(throwLater);
-  if (S.files !== null) S.files.close();
+  closeConnections();
   setBootStatus('failed');
   return result('failed', { cause: 'hidden' });
 }
@@ -364,7 +374,7 @@ window.addEventListener('pagehide', (e) => {
   if (S.writer !== null) S.writer.stop();
   if (S.store !== null) S.store.close().catch(throwLater);
   S.releaseLock();
-  if (S.files !== null) S.files.close();
+  closeConnections();
 });
 
 window.addEventListener('pageshow', (e) => {
