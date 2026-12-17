@@ -1,0 +1,427 @@
+// The new app in preview mode (v1.3.1, roadmap section 4.10): /next.html works on a copy of the real profile and writes only its own database
+// `mpPreview`. Every test runs under the isolation fixture (tests/helpers/isolation.js): real storage is snapshotted before and after, and a call
+// spy reports any real write or lock that a preview page even tries. In every test `page` is the seed and snapshot page and stays at SEED_URL;
+// each preview page and each classic page is another page of the context (`context.newPage()`).
+//
+// Playwright's WebKit cannot store a Blob in IndexedDB, so the copy's first-load `pre2` fails there and the store opens read-only
+// (`first-load`): tests 1, 1b and 9 run reduced with an `untestable` annotation; tests 2, 3 and 5 are skipped there with that reason.
+//
+// Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   1   build the store with `adapters.local` (a page error at the first-load write); copy `mp.*` keys too (the `kv` assertion)
+//   1b/1c   in adapters.js, `const mayCreate = create === true` (masterProcrastinator appears and the fixture fails)
+//   2   a writer that never flushes (the `kv` assertion); a boot that always recopies (the date changes and the item is gone)
+//   3   `replacePreview` without the `files` clear (the b_pre2 id is the recorded one); Reset without the reload (the page keeps the old copy)
+//   4   request `mp.preview` without `ifAvailable` (B waits: the status assertion times out); a `pagehide` that doesn't release the lock
+//   5a  a db.js that puts into the real database in preview mode (the fixture fails); 5b a `get` without the real fallback
+//   6   `cspKindFor` back to classic for next.html (the assignment succeeds in Chromium)
+//   7   hide the fallback in the markup (both fail)
+//   8   treat a `local` lock kind as supported (8a boots ready); release `mp.preview` on `failed` (8b's second page boots ready)
+//   9   default to real when the meta is missing; compare the content case-insensitively or trimmed (the REAL and `real ` variants boot real)
+
+import { guard } from '../../helpers/guard.js';
+import { test, expect } from '../../helpers/isolation.js';
+import { PREVIEW_URL, CLASSIC_URL } from '../../helpers/urls.js';
+import { readLocal } from '../../helpers/seed.js';
+import { addTask } from '../classic/tasks-support.js';
+import { noWebGL, waitForLoaded } from '../classic/store-support.js';
+import {
+  NEWAPP_CSP, addItem, bootOf, canStoreBlob, databaseNames, flushPreview, openApp, previewState, readPreview, realRecordIds, seedApp,
+  seedLocalOnly, sealOf, stampOf, statusLine, titlesOf, untestable, waitBooted, waitPreviewLockFree,
+} from './support.js';
+
+const items = (n) => `Loaded ${n} ${n === 1 ? 'item' : 'items'}.`;
+const READ_ONLY_FIRST_LOAD = ' Read-only (first-load).';
+const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the copy's pre2 fails and the store is read-only (first-load)";
+const COPIED = ['hw.tasks', 'hw.tasksSeal', 'noFirstVisit', 'lastLoadedVersion'];
+const QUIET = { dirty: 0, writing: false, failed: null };
+const SECOND_TAB = 'The preview is already open in another tab. Use that tab, or close it and reload this one.';
+const objectItems = (list) => list.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
+
+/** Wait until the page's store has nothing in flight and the writer has nothing dirty or writing. */
+async function quiet(page) {
+  await expect.poll(() => page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    await b.store.idle();
+    await b.preview.flush();
+    return b.preview.state();
+  })).toEqual(QUIET);
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------
+// Nothing is allowed, but for the two things that tests 6 and 7a do on purpose (a guard registered inside a describe block would not remove
+// the file-level one, so the allowances are chosen by test).
+guard({
+  allow: (testInfo) => {
+    if (testInfo.title.startsWith('6. ')) {
+      return [{ match: /require-trusted-types-for|TrustedHTML|injection sink/, kind: ['console.error', 'csp violation'], reason: 'test 6 plants a Trusted Types sink on purpose' }];
+    }
+    if (testInfo.title.startsWith('7a. ')) {
+      return [{ match: /^Failed to load resource: net::ERR_FAILED$/, kind: 'console.error', reason: 'test 7a blocks the module on purpose' }];
+    }
+    return [];
+  },
+});
+
+test.describe('first open', () => {
+  test('1. the copy is made, the page boots ready, the banner says so @smoke', async ({ page, context, isolation }, testInfo) => {
+    const { blobs, list } = await seedApp(page, 'v1-classic-shared-files', { local: { 'mp.classic': '1', 'mp.settings': '{}' } });
+    const seeded = await readLocal(page);
+    await isolation.begin(page);
+
+    const p = await context.newPage();
+    const response = await p.goto(PREVIEW_URL);
+    expect(response.headers()['content-security-policy']).toBe(NEWAPP_CSP);
+    expect(await waitBooted(p)).toBe('ready');
+    const stamp = stampOf();
+    expect(await bootOf(p)).toEqual({ status: 'ready', mode: 'preview', cause: null, version: stamp.version, build: stamp.build });
+
+    await expect(p.locator('#preview-banner')).toBeVisible();
+    await expect(p.locator('.preview-banner-text')).toHaveText("Preview: changes here don't affect your real tasks");
+    await expect(p.locator('#preview-reset')).toBeVisible();
+    await expect(p.locator('#preview-reset')).toHaveText('Reset from real data');
+    await expect(p.locator('#preview-real-link')).toBeVisible();
+    expect(await p.locator('#preview-real-link').evaluate((a) => new URL(a.href).pathname)).toBe('/');
+    await expect(p.locator('#boot-fallback')).toBeHidden();
+
+    const count = objectItems(list).length;
+    if (blobs) await expect(p.locator('#app-status')).toHaveText(items(count));
+    else {
+      await expect(p.locator('#app-status')).toHaveText(`${items(count)}${READ_ONLY_FIRST_LOAD}`);
+      untestable(testInfo, NO_BLOB);
+    }
+
+    await flushPreview(p);
+    const stored = await readPreview(p);
+    for (const key of COPIED) expect(stored.kv[key], key).toBe(seeded[key]);
+    expect(stored.kv['mp.classic']).toBeUndefined();
+    expect(stored.kv['mp.settings']).toBeUndefined();
+    expect(stored.kv['preview.copiedAt']).toMatch(/^[1-9][0-9]+$/);
+    if (blobs) {
+      expect(stored.kv['hw.schema']).toBe('2');
+      expect(stored.files.filter((f) => f.id.startsWith('b_pre2_'))).toHaveLength(1);
+      expect((await realRecordIds(page)).filter((id) => id.startsWith('b_'))).toEqual([]);
+    }
+  });
+
+  test('1b. first open on a profile without masterProcrastinator @smoke', async ({ page, context, isolation }, testInfo) => {
+    const { list } = await seedLocalOnly(page, 'v1-classic-long-urls');
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL);
+    const b = await bootOf(p);
+    expect([b.status, b.mode]).toEqual(['ready', 'preview']);
+    const blobs = await canStoreBlob(page);
+    await expect(p.locator('#app-status')).toHaveText(blobs ? items(objectItems(list).length) : `${items(objectItems(list).length)}${READ_ONLY_FIRST_LOAD}`);
+    if (!blobs) untestable(testInfo, NO_BLOB);
+    const names = await databaseNames(page);
+    expect(names).toContain('mpPreview');
+    expect(names).not.toContain('masterProcrastinator');
+  });
+
+  test('1c. a fresh profile @smoke', async ({ page, context, isolation }) => {
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL);
+    expect((await bootOf(p)).status).toBe('ready');
+    await expect(p.locator('#app-status')).toHaveText(items(0));
+    await flushPreview(p);
+    const stored = await readPreview(p);
+    // The load's own shadow backup may exist (an empty profile still takes one); pre2, prerelease and daily are not taken (D31).
+    expect(stored.files.filter((f) => /^b_(pre2|prerelease|daily)_/.test(f.id))).toEqual([]);
+    expect(await databaseNames(page)).not.toContain('masterProcrastinator');
+  });
+});
+
+test('2. the write-back and a reload', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const { list } = await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const p = await openApp(context, PREVIEW_URL);
+  const base = objectItems(list).length;
+  await expect(p.locator('#app-status')).toHaveText(items(base));
+  const before = (await readPreview(p)).kv['preview.copiedAt'];
+
+  expect(await addItem(p, 'preview only')).toBe('written');
+  expect(['written', 'idle']).toContain(await flushPreview(p)); // 'idle' only if the writer's own timer got there first
+  const stored = await readPreview(p);
+  expect(JSON.parse(stored.kv['hw.tasks']).map((t) => t.title)).toContain('preview only');
+  expect(stored.kv['hw.tasksSeal']).toBe(sealOf(stored.kv['hw.tasks']));
+
+  await p.reload();
+  expect(await waitBooted(p)).toBe('ready');
+  await expect(p.locator('#app-status')).toHaveText(items(base + 1));
+  expect((await readPreview(p)).kv['preview.copiedAt']).toBe(before); // read back, not made again
+
+  const c = await context.newPage();
+  await noWebGL(c);
+  await c.goto(CLASSIC_URL);
+  await waitForLoaded(c);
+  await expect(c.locator('#todoList .todo-item')).toHaveCount(base);
+  await expect(c.locator('.todo-item .title', { hasText: 'preview only' })).toHaveCount(0);
+});
+
+test('3. Reset from real data replaces the copy and the preview\'s own backups', async ({ page, context, isolation, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+
+  // phase 1: a change in the preview
+  const p1 = await openApp(context, PREVIEW_URL);
+  expect(await addItem(p1, 'preview item')).toBe('written');
+  expect(['written', 'idle']).toContain(await flushPreview(p1));
+  expect(JSON.parse((await readPreview(p1)).kv['hw.tasks']).map((t) => t.title)).toContain('preview item');
+  await p1.close();
+  await waitPreviewLockFree(page);
+
+  // a change in real storage, on purpose, with no preview page alive
+  await isolation.pause(page);
+  const c = await context.newPage();
+  await noWebGL(c);
+  await c.goto(CLASSIC_URL);
+  await waitForLoaded(c);
+  await addTask(c, { title: 'classic task' });
+  await expect(c.locator('.todo-item .title', { hasText: 'classic task' })).toHaveCount(1);
+  await c.close();
+  await isolation.begin(page); // the new baseline holds the classic task
+
+  // phase 2: the preview still has its own copy; Reset brings the classic task in
+  const p2 = await openApp(context, PREVIEW_URL);
+  const old = await titlesOf(p2);
+  expect(old).toContain('preview item');
+  expect(old).not.toContain('classic task');
+  await flushPreview(p2);
+  const recorded = await readPreview(p2);
+  const oldPre2 = recorded.files.filter((f) => f.id.startsWith('b_pre2_')).map((f) => f.id);
+  expect(oldPre2).toHaveLength(1);
+
+  // the keyboard path: Tab to Reset, Enter, focus on Cancel, Esc returns to Reset
+  for (let i = 0; i < 6; i++) {
+    if (await p2.evaluate(() => document.activeElement?.id === 'preview-reset')) break;
+    await p2.keyboard.press('Tab');
+  }
+  await expect(p2.locator('#preview-reset')).toBeFocused();
+  await p2.keyboard.press('Enter');
+  await expect(p2.locator('#preview-confirm')).toBeVisible();
+  await expect(p2.locator('#preview-reset')).toBeHidden();
+  await expect(p2.locator('#preview-confirm-no')).toBeFocused();
+  await p2.keyboard.press('Escape');
+  await expect(p2.locator('#preview-confirm')).toBeHidden();
+  await expect(p2.locator('#preview-reset')).toBeFocused();
+  // and Cancel by the mouse
+  await p2.locator('#preview-reset').click();
+  await p2.locator('#preview-confirm-no').click();
+  await expect(p2.locator('#preview-confirm')).toBeHidden();
+  expect((await readPreview(p2)).kv['preview.copiedAt']).toBe(recorded.kv['preview.copiedAt']); // asking changed nothing
+
+  // the mouse path: Reset, then the confirm
+  const clickedAt = await p2.evaluate(() => Date.now());
+  await p2.locator('#preview-reset').click();
+  await expect(p2.locator('#preview-confirm-text')).toBeVisible();
+  await Promise.all([p2.waitForEvent('load'), p2.locator('#preview-confirm-yes').click()]);
+  expect(await waitBooted(p2)).toBe('ready');
+
+  const after = await titlesOf(p2);
+  expect(after).toContain('classic task');
+  expect(after).not.toContain('preview item');
+  await flushPreview(p2);
+  const reset = await readPreview(p2);
+  expect(Number(reset.kv['preview.copiedAt'])).toBeGreaterThan(Number(recorded.kv['preview.copiedAt']));
+  const newPre2 = reset.files.filter((f) => f.id.startsWith('b_pre2_'));
+  expect(newPre2).toHaveLength(1);
+  expect(oldPre2).not.toContain(newPre2[0].id);
+  expect(newPre2[0].createdAt).toBeGreaterThanOrEqual(clickedAt);
+});
+
+test('4. one preview tab at a time @smoke', async ({ page, context, isolation }) => {
+  await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+
+  const A = await openApp(context, PREVIEW_URL);
+  expect((await bootOf(A)).status).toBe('ready');
+  await quiet(A); // A's first-load writes reach kv up to 2 s after the boot
+  const before = (await readPreview(page)).kv;
+
+  const B = await openApp(context, PREVIEW_URL, {
+    init: () => {
+      window.__opens = 0;
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function opened(...args) {
+        window.__opens += 1;
+        return open.apply(this, args);
+      };
+    },
+  });
+  expect((await bootOf(B)).status).toBe('second-tab');
+  await expect(B.locator('#preview-status')).toHaveText(SECOND_TAB);
+  await expect(B.locator('#preview-reset')).toBeHidden();
+  await expect(B.locator('#boot-fallback')).toBeHidden();
+  expect(await B.evaluate(() => window.__opens)).toBe(0); // B opened no database at all
+  expect(await previewState(A)).toEqual(QUIET);
+  expect((await readPreview(page)).kv).toEqual(before); // so any change would be B's
+
+  // A goes to the back/forward cache: it lets go of the lock, and B (reloaded) takes it
+  await A.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await waitPreviewLockFree(page);
+  await B.reload();
+  expect(await waitBooted(B)).toBe('ready');
+  // A comes back: it reloads and finds B holding the lock
+  await Promise.all([A.waitForEvent('load'), A.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))]);
+  expect(await waitBooted(A)).toBe('second-tab');
+});
+
+test.describe('real files, preview writes', () => {
+  test('5a. the inline move writes mpPreview, never the real database', async ({ page, context, isolation, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    await seedApp(page, 'v1-classic-legacy-inline');
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL);
+    await expect.poll(() => p.evaluate(async () => {
+      const { boot } = await import('/src/main.js');
+      const b = await boot;
+      const s = b.store.state();
+      return s.inline.count === 0 && !s.inline.moving;
+    })).toBe(true);
+    await quiet(p);
+    const stored = await readPreview(p);
+    const moved = stored.files.filter((f) => f.id.startsWith('f_')).map((f) => f.id);
+    expect(moved.length).toBeGreaterThan(0);
+    const referenced = [];
+    for (const item of JSON.parse(stored.kv['hw.tasks'])) {
+      if (typeof item.iconId === 'string' && item.iconId.startsWith('f_')) referenced.push(item.iconId);
+      for (const a of item.attachments ?? []) if (typeof a.id === 'string') referenced.push(a.id);
+    }
+    expect(referenced.length).toBeGreaterThan(0);
+    for (const id of referenced) expect(moved).toContain(id);
+  });
+
+  test('5b. a preview reads a real file through the fallback and holds no copy of it', async ({ page, context, isolation, browserName }) => {
+    test.skip(browserName === 'webkit', NO_BLOB);
+    const { files } = await seedApp(page, 'v1-classic-shared-files');
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL);
+    const wanted = files.find((f) => f.id === 'f_sharedico');
+    const record = await p.evaluate(async () => {
+      const { boot } = await import('/src/main.js');
+      const b = await boot;
+      const rec = await b.store.fileStore().get('f_sharedico');
+      return rec === undefined ? null : { name: rec.name, type: rec.type };
+    });
+    expect(record).toEqual({ name: wanted.name, type: wanted.type });
+    expect((await readPreview(p)).files.filter((f) => f.id.startsWith('f_'))).toEqual([]);
+  });
+});
+
+test.describe('Trusted Types are enforced', () => {
+  // The assignment below is a Trusted Types sink on purpose: the policy blocks it, and the guard's allowance for test 6 takes that violation.
+  test('6. innerHTML cannot be assigned on a booted preview page @smoke', async ({ page, context, isolation }, testInfo) => {
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL);
+    const outcome = await p.evaluate(() => {
+      try {
+        document.body.innerHTML = '<b>x</b>';
+        return 'assigned';
+      } catch (e) {
+        return e.name;
+      }
+    });
+    if (outcome === 'assigned') {
+      const header = (await p.request.get(PREVIEW_URL)).headers()['content-security-policy'];
+      expect(header).toContain("require-trusted-types-for 'script'");
+      untestable(testInfo, 'this engine does not enforce Trusted Types: only the header is checked');
+    } else {
+      expect(outcome).toBe('TypeError');
+    }
+  });
+});
+
+test.describe('the fallback', () => {
+  test.describe('module blocked', () => {
+    test('7a. the page stays booting and shows its fallback @smoke', async ({ page, context, isolation }) => {
+      await isolation.begin(page);
+      const p = await context.newPage();
+      await p.route('**/src/main.js', (route) => route.abort());
+      await p.goto(PREVIEW_URL);
+      await expect(p.locator('#boot-fallback')).toBeVisible();
+      expect(await p.evaluate(() => document.documentElement.dataset.mpBoot)).toBe('booting');
+      expect(await p.locator('#boot-fallback a').evaluate((a) => new URL(a.href).pathname)).toBe('/');
+      await expect(p.locator('.preview-banner-text')).toBeVisible();
+    });
+  });
+
+  test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+
+    test('7b. the noscript text, the fallback link and the banner message are visible @smoke', async ({ context }) => {
+      // No script runs, so the isolation fixture judges nothing here (it uses the test's own context).
+      const p = await context.newPage();
+      await p.goto(PREVIEW_URL);
+      // (Playwright's text matching skips <noscript> content, so the paragraph inside it is addressed by its element.)
+      await expect(p.locator('noscript p')).toBeVisible();
+      await expect(p.locator('noscript p')).toHaveText('The new version needs JavaScript.');
+      await expect(p.locator('#boot-fallback a')).toBeVisible();
+      await expect(p.locator('.preview-banner-text')).toBeVisible();
+    });
+  });
+});
+
+test.describe('unsupported and failed', () => {
+  test('8a. no Web Locks: the preview says so and opens nothing', async ({ page, context, isolation }) => {
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL, { init: () => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }) });
+    const b = await bootOf(p);
+    expect(b.status).toBe('unsupported');
+    await expect(p.locator('#preview-status')).toHaveText("This browser can't run the preview.");
+    await expect(p.locator('#preview-reset')).toBeHidden();
+    expect(await databaseNames(page)).not.toContain('mpPreview');
+  });
+
+  test('8b. a failed open keeps the lock: the failed page says so and a second page finds it taken', async ({ page, context, isolation }) => {
+    await isolation.begin(page);
+    const p = await openApp(context, PREVIEW_URL, {
+      init: () => {
+        IDBFactory.prototype.open = function refused() {
+          throw new DOMException('test', 'SecurityError');
+        };
+      },
+    });
+    const b = await bootOf(p);
+    expect([b.status, b.cause]).toEqual(['failed', 'open']);
+    await expect(p.locator('#preview-status')).toHaveText("The preview couldn't start.");
+    await expect(p.locator('#boot-fallback')).toBeVisible();
+    expect(await p.evaluate(() => document.documentElement.dataset.mpBoot)).toBe('failed');
+
+    const q = await openApp(context, PREVIEW_URL);
+    expect((await bootOf(q)).status).toBe('second-tab');
+  });
+});
+
+test('9. a page without the exact marker boots in preview @smoke', async ({ page, context, isolation }, testInfo) => {
+  const { blobs, list } = await seedApp(page, 'v1-classic-shared-files');
+  await isolation.begin(page);
+  const meta = /<meta name="mp-mode" content="[^"]*">/;
+  const variants = {
+    removed: '',
+    REAL: '<meta name="mp-mode" content="REAL">',
+    'real ': '<meta name="mp-mode" content="real ">',
+    empty: '<meta name="mp-mode" content="">',
+  };
+  const count = objectItems(list).length;
+  for (const [name, replacement] of Object.entries(variants)) {
+    const p = await context.newPage();
+    await p.route(`**${PREVIEW_URL}`, async (route) => {
+      const response = await route.fetch();
+      const headers = { ...response.headers() };
+      for (const h of ['content-encoding', 'content-length', 'etag']) delete headers[h];
+      const body = await response.text();
+      expect(body, 'the page has the one marker').toMatch(meta);
+      await route.fulfill({ status: response.status(), headers, body: body.replace(meta, replacement) });
+    });
+    await p.goto(PREVIEW_URL);
+    expect(await waitBooted(p), name).toBe('ready');
+    expect(await p.evaluate(() => document.documentElement.dataset.mpMode), name).toBe('preview');
+    expect((await bootOf(p)).mode, name).toBe('preview');
+    await expect(p.locator('#app-status'), name).toHaveText(blobs ? items(count) : `${items(count)}${READ_ONLY_FIRST_LOAD}`);
+    await p.close();
+    await waitPreviewLockFree(page);
+  }
+  if (!blobs) untestable(testInfo, NO_BLOB);
+});
