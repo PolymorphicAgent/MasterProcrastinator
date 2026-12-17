@@ -57,9 +57,12 @@
 //   fetch     a `fetch(` call (`/\bfetch\s*\(/`: `window.fetch(` counts, `prefetch(` does not) takes a string or template literal whose source text (for a
 //             template, its static text before the first `${`, which must be non-empty) has no backslash, no ASCII whitespace and no control
 //             character (the URL parser strips a tab or a line feed anywhere and trims leading spaces and C0 controls, and reads `\` as `/`),
-//             is not a scheme (`/^[a-z][a-z0-9+.-]*:/i`) and does not start with `//`: so it is a same-origin path. Any other first argument (an
-//             identifier, a call, a template that starts with `${`) fails. No `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource` or
-//             `importScripts` anywhere in src/. Accepted limit: a literal that is later rewritten through a variable passes; review catches that.
+//             is not a scheme (`/^[a-z][a-z0-9+.-]*:/i`) and does not start with `//`: so it is a same-origin path. A template literal with an
+//             interpolation also needs a static prefix that holds a `/`, `?` or `#` and is not a lone `/` (what an interpolation adds can finish a
+//             scheme, `https` + `://x.test/`, or an authority, `/` + `/x.test/`): `version-readmes/${v}.md`, `/api/${kind}/${id}`, `./${name}.json` and
+//             `?q=${q}` pass, `/${p}`, `https${rest}` and `version${v}.json` fail. Any other first argument (an identifier, a call, a template that
+//             starts with `${`) fails. No `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource` or `importScripts` anywhere in src/. Accepted
+//             limit: a literal that is later rewritten through a variable passes; review catches that.
 //   static    no dynamic import in src/ (`/\bimport\s*\(/` on comment-stripped text, so `import ('./x.js')` fails; `import.meta` passes). Where a static import
 //   imports   may point is v1.3.1's tests/unit/newapp-imports.test.js.
 //   batch     no file of src/ but db.js and adapters.js has a `.batch(` call: every multi-record write of the preview database is db.js's.
