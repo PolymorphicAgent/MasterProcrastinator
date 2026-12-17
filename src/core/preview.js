@@ -250,11 +250,9 @@ export function createCopyWriter({
   }
 
   async function flush() {
-    while (inflight !== null) {
-      await inflight;
-      if (stopped) return { status: 'stopped' };
-    }
     if (stopped) return { status: 'stopped' };
+    while (inflight !== null) await inflight; // the write settles inside `inflight`, which never rejects
+    if (stopped) return { status: 'stopped' }; // a stop() while this flush waited
     clearTimers();
     if (dirty.size === 0) return { status: 'idle' };
     // One synchronous step from here to the call of `write`.
