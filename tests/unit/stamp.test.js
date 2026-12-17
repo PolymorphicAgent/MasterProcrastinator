@@ -9,7 +9,7 @@ import {
   STAMPED, PLACEHOLDER_BUILD, TEXT_EXTENSIONS, shippedFiles, computeBuild, renderStamp, stampedFiles, readStamp, stamp, checkStamp, UsageError,
 } from '../../tools/stamp.mjs';
 import { listSiteFiles } from '../../server/lib/allowlist.mjs';
-import { makeFixture, fixtureFiles, writeFiles } from '../helpers/stamp-fixture.js';
+import { makeFixture, fixtureFiles, writeFiles, STAMP_CLI } from '../helpers/stamp-fixture.js';
 
 /** Run `fn(fx)` with a fresh fixture, and remove it after. */
 async function withFixture(options, fn) {
@@ -435,6 +435,36 @@ describe('the command line', () => {
       assert.match(d.stderr, /^stamp: build differs: stamped [0-9a-f]{16}, files give [0-9a-f]{16}\n$/);
     });
   });
+
+  // Node resolves a symlink in the main module's URL and leaves process.argv[1] as typed; the CLI must still run, or `--check` would
+  // print nothing and exit 0 (a pass without a check). POSIX only: a symlink on Windows needs a privilege the tests don't assume.
+  const viaLinks = process.platform === 'win32' ? { skip: 'symlinks need a privilege on Windows' } : {};
+  for (const kind of ['the script file', 'the tools folder']) {
+    test(`run through a symlink to ${kind}, --check still checks and the stamp still writes`, viaLinks, async () => {
+      await withFixture({}, async (fx) => {
+        const links = fs.mkdtempSync(path.join(fx.base, 'links-'));
+        const script = path.join(links, 'stamp-link.mjs');
+        const real = path.resolve(STAMP_CLI);
+        let via;
+        if (kind === 'the script file') {
+          fs.symlinkSync(real, script);
+          via = script;
+        } else {
+          fs.symlinkSync(path.dirname(real), path.join(links, 'tools'), 'dir');
+          via = path.join(links, 'tools', path.basename(real));
+        }
+        const p = await fx.cli(['--check'], { script: via });
+        assert.equal(p.code, 1, 'the placeholder fails the check');
+        assert.match(p.stderr, /^stamp: not stamped/m);
+        const w = await fx.cli(['1.3.1'], { script: via });
+        assert.equal(w.code, 0, w.stderr);
+        assert.match(w.stdout, /^stamp: written 1\.3\.1 [0-9a-f]{16}\n$/);
+        const c = await fx.cli(['--check'], { script: via });
+        assert.equal(c.code, 0, c.stderr);
+        assert.match(c.stdout, /^stamp: ok 1\.3\.1 /);
+      });
+    });
+  }
 
   test('a lower version and disagreeing files exit 1 with "stamp: refused: ..."', async () => {
     await withFixture({}, async (fx) => {

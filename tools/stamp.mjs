@@ -284,6 +284,21 @@ export async function main(argv, deps = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/**
+ * Is this module the script node was started with? Node resolves a symlink in the main module's URL but leaves `process.argv[1]` as typed,
+ * so the two are compared by real path: run through a symlinked path the CLI must still run (`--check` that printed nothing and exited 0
+ * would be a pass without a check).
+ */
+function isMainModule() {
+  const entry = process.argv[1];
+  if (entry === undefined || entry === '') return false;
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return import.meta.url === pathToFileURL(entry).href;
+  }
+}
+
+if (isMainModule()) {
   process.exitCode = await main(process.argv.slice(2));
 }

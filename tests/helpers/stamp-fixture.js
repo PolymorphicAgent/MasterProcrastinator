@@ -66,10 +66,10 @@ export function makeFixture({ git = false, files = fixtureFiles(), gitattributes
     env,
     /** Run git in `cwd` (default: the tree). */
     git: (args, cwd = dir) => run(cwd, args),
-    /** Run the stamp CLI as a child: { code, stdout, stderr }. */
-    cli: (args, { root = dir, withRoot = true } = {}) =>
+    /** Run the stamp CLI as a child (`script` is the path it is started through, a symlink in a test): { code, stdout, stderr }. */
+    cli: (args, { root = dir, withRoot = true, script = STAMP_CLI } = {}) =>
       new Promise((resolve) => {
-        execFile(process.execPath, [STAMP_CLI, ...args, ...(withRoot ? ['--root', root] : [])], { env, timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
+        execFile(process.execPath, [script, ...args, ...(withRoot ? ['--root', root] : [])], { env, timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
           resolve({ code: err ? err.code : 0, stdout, stderr });
         });
       }),
