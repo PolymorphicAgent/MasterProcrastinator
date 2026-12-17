@@ -5,7 +5,7 @@
 // HOST=127.0.0.1 and PORT=0 (the image's own HOST would be 0.0.0.0), in production mode.
 //
 // It checks that the tree serves everything the page needs (every local URL of index.html, every CSS url(), ABOUT.md, the
-// version notes, /sw.js's tombstone), that what it must not serve is a 404 (src/, package.json), that the compose file's
+// version notes, /sw.js's tombstone), that the new app's page and files are served (next.html under the new-app CSP, version.json, src/, styles/) and what it must not serve is a 404 (/real.html, package.json), that the compose file's
 // healthcheck command, run against it, says healthy and then unhealthy once it is stopped, and that a real SIGTERM ends it
 // with `mp-server: stopped` and exit 0 in time. POSIX only: a SIGTERM to a child on Windows ends it without running its
 // handlers, and the modes the test sets don't exist there. The real checks are the owner's pre-checks on the homelab.
@@ -27,6 +27,10 @@ import {
   readDockerignore,
 } from '../helpers/deploy-parse.js';
 import { REPO_ROOT, childEnv, request } from '../helpers/mpserver.js';
+
+// Spelled out on purpose: the test must not follow a mistake in server/lib/headers.mjs.
+const CLASSIC_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 import { classicPath } from '../helpers/paths.js';
 
 const POSIX = process.platform !== 'win32';
@@ -227,10 +231,45 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
     assert.match(sw.headers['content-type'], /^text\/javascript/);
   });
 
-  test('/src/ and /package.json answer 404, and so do the other private paths', async () => {
-    for (const p of ['/src/', '/src/x.js', '/package.json', '/package-lock.json', '/tests/harness/sw-page.html', '/docs/', '/deploy/Dockerfile', '/.dockerignore', '/server/mp-server.mjs', '/__dev/fault']) {
+  test('/package.json and /real.html answer 404, and so do the other private paths', async () => {
+    for (const p of ['/real.html', '/package.json', '/package-lock.json', '/tests/harness/sw-page.html', '/docs/', '/deploy/Dockerfile', '/.dockerignore', '/server/mp-server.mjs', '/__dev/fault']) {
       const res = await request(srv, p);
       assert.equal(res.status, 404, p);
+    }
+  });
+
+  test('the new app (v1.3.1): /next.html under the new-app CSP, /version.json, /src/main.js and /styles/preview.css answer 200; /real.html does not exist', async () => {
+    const page = await request(srv, '/next.html');
+    assert.equal(page.status, 200);
+    assert.match(page.headers['content-type'], /^text\/html; charset=utf-8$/);
+    assert.equal(
+      page.headers['content-security-policy'],
+      `${CLASSIC_CSP}; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`,
+    );
+    assert.ok(page.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'next.html'))));
+    const version = await request(srv, '/version.json');
+    assert.equal(version.status, 200);
+    assert.equal(version.headers['content-type'], 'application/json; charset=utf-8');
+    const main = await request(srv, '/src/main.js');
+    assert.equal(main.status, 200);
+    assert.equal(main.headers['content-type'], 'text/javascript; charset=utf-8');
+    assert.equal((await request(srv, '/styles/preview.css')).status, 200);
+    assert.equal((await request(srv, '/real.html')).status, 404, 'a dev-only route is no route in production');
+  });
+
+  test('every local URL of next.html and every url() of styles/*.css answer 200 with the file\'s own bytes', async () => {
+    const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
+    const urls = localUrls(html).filter((u) => u !== './');
+    assert.ok(urls.length >= 5 && urls.includes('src/main.js') && urls.includes('styles/preview.css'), `read ${urls.length} URLs of next.html`);
+    for (const u of urls) {
+      const res = await request(srv, `/${u}`);
+      assert.equal(res.status, 200, `GET /${u}`);
+      assert.ok(res.body.equals(fs.readFileSync(path.join(REPO_ROOT, u.replace(/\?.*$/, '')))), `/${u} is not the file's bytes`);
+    }
+    for (const sheet of fs.readdirSync(path.join(REPO_ROOT, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`)) {
+      for (const u of cssUrls(fs.readFileSync(path.join(REPO_ROOT, sheet), 'utf8'), sheet)) {
+        assert.equal((await request(srv, `/${u}`)).status, 200, `${sheet} refers to /${u}`);
+      }
     }
   });
 

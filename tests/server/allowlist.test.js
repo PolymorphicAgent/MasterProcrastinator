@@ -38,7 +38,7 @@ const LINK_KIND = process.platform === 'win32' ? 'junction' : 'dir';
 const CASE_FOLDS = process.platform === 'win32' || process.platform === 'darwin';
 const PRIVATE_DIRS = ['server', 'docs', 'tests', 'deploy', 'proposals', '.git', 'node_modules'];
 const PRIVATE_FILES = ['package.json', 'package-lock.json', 'latest.json', 'README.md', 'CLAUDE.md', 'playwright.config.js', '.env', '.gitignore'];
-const DEV_FILES = ['tests/harness/p.html', 'src/m.js'];
+const DEV_FILES = ['tests/harness/p.html']; // src/ is in SITE since v1.3.1: its files are public, in both modes
 
 const put = (root, rel, body) => {
   const f = path.join(root, ...rel.split('/'));
@@ -68,6 +68,7 @@ function buildSite() {
   }
   for (const f of PRIVATE_FILES) put(root, f, `PRIVATE:${f}`);
   for (const f of DEV_FILES) put(root, f, `DEVONLY:${f}`);
+  put(root, 'src/m.js', 'PUBLIC:src/m.js');
   put(root, 'js/.hidden.js', 'PRIVATE:js/.hidden.js');
   put(root, 'tests/harness/index.html', 'DEVONLY:tests/harness/index.html');
   const links = [];
@@ -195,7 +196,8 @@ for (const dev of [false, true]) {
       assert.ok(site.links.length >= 10 * SITE.filter((e) => e.kind === 'dir').length);
       for (const link of site.links) {
         const name = link.split('/').pop();
-        if (dev && (name === 'to-harness' || name === 'to-src')) continue; // dev serves tests/harness/ and src/, by link too
+        // dev serves tests/harness/ by link too; src/ is public in both modes since v1.3.1 (a link to it follows the public rule)
+        if ((dev && name === 'to-harness') || name === 'to-src') continue;
         // a link to the root reaches the root: its own directory forms and index.html are the root's, and allowed
         const allowedHere = name === 'to-root' ? new Set([`/${link}`, `/${link}/`, `/${link}/index.html`]) : new Set();
         const probes = [`/${link}`, `/${link}/`, `/${link}/x.txt`, `/${link}/sub/y.txt`, `/${link}/secret.txt`, `/${link}/index.html`, `/${link}/sub`, `/${link}/server/x.txt`, `/${link}/package.json`];
@@ -229,7 +231,7 @@ for (const dev of [false, true]) {
       }
     });
 
-    test('dev-only paths: src/ and tests/harness/ are served in dev and 404 in production', async () => {
+    test('dev-only paths: tests/harness/ is served in dev and 404 in production; src/ is public in both modes (v1.3.1)', async () => {
       for (const rel of DEV_FILES) {
         const r = await get(`/${rel}`);
         if (dev) {
@@ -242,10 +244,14 @@ for (const dev of [false, true]) {
       }
       assert.equal((await get('/tests/harness/')).status, dev ? 200 : 404, 'tests/harness/index.html');
       assert.equal((await get('/tests/harness')).status, dev ? 301 : 404);
-      assert.equal((await get('/src')).status, dev ? 301 : 404);
+      // Changes on purpose in v1.3.1: src/ moved from DEV_ONLY into SITE, so it is the same in both modes.
+      const m = await get('/src/m.js');
+      assert.equal(m.status, 200, 'src/m.js');
+      assert.equal(m.text, 'PUBLIC:src/m.js');
+      assert.equal((await get('/src')).status, 301, 'src is a listed directory');
       assert.equal((await get('/src/')).status, 404, 'no src/index.html: no listing');
       assert.equal((await get('/src/m.js/')).status, 404);
-      // whatever a dev server adds, it adds only these two directories
+      // whatever a dev server adds, it adds only tests/harness/
       await expect404('/tests/x.txt');
       await expect404('/tests/sub/y.txt');
       await expect404('/tests/unit/a.test.js');
