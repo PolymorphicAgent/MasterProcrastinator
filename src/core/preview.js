@@ -4,11 +4,11 @@
 // What it holds:
 //   - modeOf(content): the page's mode from the `mp-mode` meta element's content. `'real'` only for that exact string; anything else is
 //     `'preview'`, the mode that can't touch real data (the safety default, as a function Node can test: main.js runs on import).
-//   - isCopiedKey and copyEntriesOf: which `localStorage` keys the copy takes (`hw.*`, `noFirstVisit`, `lastLoadedVersion`) and the
+//   - isCopiedKey and copyEntriesOf: which keys of the page's local key-value storage the copy takes (`hw.*`, `noFirstVisit`, `lastLoadedVersion`) and the
 //     copy itself, read through a (read-only) local adapter, byte for byte.
 //   - copyFromKv: the copy read back from the preview database's `kv` records (`files.kv.entries()`), with its date.
-//   - createMemoryStorage: a Storage-like object over a Map, seeded from the copy, that the preview's store uses as its `localStorage`
-//     (through createLocalAdapter), with the quota rule of a real `localStorage` and a hook for every write.
+//   - createMemoryStorage: a Storage-like object over a Map, seeded from the copy, that the preview's store uses as its local storage
+//     (through createLocalAdapter), with the quota rule of the real one and a hook for every write.
 //   - createCopyWriter: the write-back, the memory storage's changes written to `kv` in one transaction per flush.
 //
 // It is pure: no DOM, no clock of its own (the caller passes any date), and storage only through what it is given, so a unit test drives
@@ -98,7 +98,7 @@ function quotaError() {
 
 /**
  * A Storage-like object over a Map, seeded from `entries` (`[key, value]` pairs): getItem, setItem, removeItem, key and length, the
- * members createLocalAdapter uses. Keys and values are coerced with String() as localStorage does. A key that starts with
+ * members createLocalAdapter uses. Keys and values are coerced with String() as a browser's storage does. A key that starts with
  * PREVIEW_META_PREFIX is refused by setItem and removeItem (and in the seed) with a TypeError: the copy never holds or removes a meta key.
  *
  * Quota (the real one's rule, so the preview never builds a value the real app could not store): setItem throws a QuotaExceededError
