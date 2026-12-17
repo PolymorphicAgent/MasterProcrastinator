@@ -14,12 +14,12 @@
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
-import { REAL_URL, CLASSIC_URL } from '../../helpers/urls.js';
+import { REAL_URL } from '../../helpers/urls.js';
 import { readLocal, readFiles } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
-import { countQuestions, holdStale, noWebGL, openClassic, questionsAsked, untilTasksInclude } from '../classic/store-support.js';
+import { countQuestions, holdStale, openClassic, questionsAsked, untilTasksInclude } from '../classic/store-support.js';
 import {
-  NEWAPP_CSP, addItem, bootOf, canStoreBlob, databaseNames, idsOf, openApp, realRecordIds, seedApp, stampOf, titlesOf, untestable, waitBooted,
+  NEWAPP_CSP, addItem, bootOf, databaseNames, idsOf, openApp, realRecordIds, seedApp, stampOf, titlesOf, untestable, waitBooted,
 } from './support.js';
 
 guard({
@@ -30,6 +30,7 @@ guard({
 
 const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the pre2 fails and the store is read-only (first-load)";
 const objectItems = (list) => list.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
+const openReal = (context, options) => openApp(context, (p) => p.goto(REAL_URL), options);
 const countOf = (page) => page.locator('#app').getAttribute('data-count');
 
 test('1. /real.html reads and writes fixture data through the store @smoke', async ({ page, context }, testInfo) => {
@@ -93,8 +94,8 @@ test('1. /real.html reads and writes fixture data through the store @smoke', asy
 test('2. two real-mode pages are both ready and share the list', async ({ page, context, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await seedApp(page, 'v1-classic-shared-files');
-  const A = await openApp(context, REAL_URL);
-  const B = await openApp(context, REAL_URL);
+  const A = await openReal(context);
+  const B = await openReal(context);
   expect((await bootOf(A)).status).toBe('ready');
   expect((await bootOf(B)).status).toBe('ready'); // no single-tab lock in real mode
   const base = objectItems(list).length;
@@ -126,7 +127,7 @@ test('3. Trusted Types are enforced on /real.html @smoke', async ({ page }, test
 test('4. a page that comes back from the back/forward cache looks at the stored list again', async ({ page, context, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await seedApp(page, 'v1-classic-shared-files');
-  const A = await openApp(context, REAL_URL);
+  const A = await openReal(context);
   const B = await context.newPage();
   await holdStale(B); // B never hears a `storage` event
   await B.goto(REAL_URL);

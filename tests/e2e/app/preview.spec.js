@@ -26,7 +26,7 @@ import { addTask } from '../classic/tasks-support.js';
 import { noWebGL, waitForLoaded } from '../classic/store-support.js';
 import {
   NEWAPP_CSP, addItem, bootOf, canStoreBlob, databaseNames, flushPreview, openApp, previewState, readPreview, realRecordIds, seedApp,
-  seedLocalOnly, sealOf, stampOf, statusLine, titlesOf, untestable, waitBooted, waitPreviewLockFree,
+  seedLocalOnly, sealOf, stampOf, titlesOf, untestable, waitBooted, waitPreviewLockFree,
 } from './support.js';
 
 const items = (n) => `Loaded ${n} ${n === 1 ? 'item' : 'items'}.`;
@@ -35,6 +35,7 @@ const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the copy'
 const COPIED = ['hw.tasks', 'hw.tasksSeal', 'noFirstVisit', 'lastLoadedVersion'];
 const QUIET = { dirty: 0, writing: false, failed: null };
 const SECOND_TAB = 'The preview is already open in another tab. Use that tab, or close it and reload this one.';
+const openPreview = (context, options) => openApp(context, (p) => p.goto(PREVIEW_URL), options);
 const objectItems = (list) => list.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
 
 /** Wait until the page's store has nothing in flight and the writer has nothing dirty or writing. */
@@ -107,7 +108,7 @@ test.describe('first open', () => {
   test('1b. first open on a profile without masterProcrastinator @smoke', async ({ page, context, isolation }, testInfo) => {
     const { list } = await seedLocalOnly(page, 'v1-classic-long-urls');
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL);
+    const p = await openPreview(context);
     const b = await bootOf(p);
     expect([b.status, b.mode]).toEqual(['ready', 'preview']);
     const blobs = await canStoreBlob(page);
@@ -120,7 +121,7 @@ test.describe('first open', () => {
 
   test('1c. a fresh profile @smoke', async ({ page, context, isolation }) => {
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL);
+    const p = await openPreview(context);
     expect((await bootOf(p)).status).toBe('ready');
     await expect(p.locator('#app-status')).toHaveText(items(0));
     await flushPreview(p);
@@ -135,7 +136,7 @@ test('2. the write-back and a reload', async ({ page, context, isolation, browse
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await seedApp(page, 'v1-classic-shared-files');
   await isolation.begin(page);
-  const p = await openApp(context, PREVIEW_URL);
+  const p = await openPreview(context);
   const base = objectItems(list).length;
   await expect(p.locator('#app-status')).toHaveText(items(base));
   const before = (await readPreview(p)).kv['preview.copiedAt'];
@@ -165,7 +166,7 @@ test('3. Reset from real data replaces the copy and the preview\'s own backups',
   await isolation.begin(page);
 
   // phase 1: a change in the preview
-  const p1 = await openApp(context, PREVIEW_URL);
+  const p1 = await openPreview(context);
   expect(await addItem(p1, 'preview item')).toBe('written');
   expect(['written', 'idle']).toContain(await flushPreview(p1));
   expect(JSON.parse((await readPreview(p1)).kv['hw.tasks']).map((t) => t.title)).toContain('preview item');
@@ -184,7 +185,7 @@ test('3. Reset from real data replaces the copy and the preview\'s own backups',
   await isolation.begin(page); // the new baseline holds the classic task
 
   // phase 2: the preview still has its own copy; Reset brings the classic task in
-  const p2 = await openApp(context, PREVIEW_URL);
+  const p2 = await openPreview(context);
   const old = await titlesOf(p2);
   expect(old).toContain('preview item');
   expect(old).not.toContain('classic task');
@@ -235,12 +236,12 @@ test('4. one preview tab at a time @smoke', async ({ page, context, isolation })
   await seedApp(page, 'v1-classic-shared-files');
   await isolation.begin(page);
 
-  const A = await openApp(context, PREVIEW_URL);
+  const A = await openPreview(context);
   expect((await bootOf(A)).status).toBe('ready');
   await quiet(A); // A's first-load writes reach kv up to 2 s after the boot
   const before = (await readPreview(page)).kv;
 
-  const B = await openApp(context, PREVIEW_URL, {
+  const B = await openPreview(context, {
     init: () => {
       window.__opens = 0;
       const open = IDBFactory.prototype.open;
@@ -273,7 +274,7 @@ test.describe('real files, preview writes', () => {
     test.skip(browserName === 'webkit', NO_BLOB);
     await seedApp(page, 'v1-classic-legacy-inline');
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL);
+    const p = await openPreview(context);
     await expect.poll(() => p.evaluate(async () => {
       const { boot } = await import('/src/main.js');
       const b = await boot;
@@ -297,7 +298,7 @@ test.describe('real files, preview writes', () => {
     test.skip(browserName === 'webkit', NO_BLOB);
     const { files } = await seedApp(page, 'v1-classic-shared-files');
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL);
+    const p = await openPreview(context);
     const wanted = files.find((f) => f.id === 'f_sharedico');
     const record = await p.evaluate(async () => {
       const { boot } = await import('/src/main.js');
@@ -314,7 +315,7 @@ test.describe('Trusted Types are enforced', () => {
   // The assignment below is a Trusted Types sink on purpose: the policy blocks it, and the guard's allowance for test 6 takes that violation.
   test('6. innerHTML cannot be assigned on a booted preview page @smoke', async ({ page, context, isolation }, testInfo) => {
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL);
+    const p = await openPreview(context);
     const outcome = await p.evaluate(() => {
       try {
         document.body.innerHTML = '<b>x</b>';
@@ -366,7 +367,7 @@ test.describe('the fallback', () => {
 test.describe('unsupported and failed', () => {
   test('8a. no Web Locks: the preview says so and opens nothing', async ({ page, context, isolation }) => {
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL, { init: () => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }) });
+    const p = await openPreview(context, { init: () => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }) });
     const b = await bootOf(p);
     expect(b.status).toBe('unsupported');
     await expect(p.locator('#preview-status')).toHaveText("This browser can't run the preview.");
@@ -376,7 +377,7 @@ test.describe('unsupported and failed', () => {
 
   test('8b. a failed open keeps the lock: the failed page says so and a second page finds it taken', async ({ page, context, isolation }) => {
     await isolation.begin(page);
-    const p = await openApp(context, PREVIEW_URL, {
+    const p = await openPreview(context, {
       init: () => {
         IDBFactory.prototype.open = function refused() {
           throw new DOMException('test', 'SecurityError');
@@ -389,7 +390,7 @@ test.describe('unsupported and failed', () => {
     await expect(p.locator('#boot-fallback')).toBeVisible();
     expect(await p.evaluate(() => document.documentElement.dataset.mpBoot)).toBe('failed');
 
-    const q = await openApp(context, PREVIEW_URL);
+    const q = await openPreview(context);
     expect((await bootOf(q)).status).toBe('second-tab');
   });
 });

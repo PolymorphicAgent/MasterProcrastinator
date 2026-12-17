@@ -104,11 +104,14 @@ export async function seedLocalOnly(page, fixtureName, { local = {} } = {}) {
   return { list: fx.list };
 }
 
-/** A new page of the test's context, optionally with an init script, at `url`, once its boot has left `booting`. */
-export async function openApp(context, url, { init } = {}) {
+/**
+ * A new page of the test's context, optionally with an init script, sent where `go(page)` sends it (the spec names its own entry URL:
+ * `(p) => p.goto(PREVIEW_URL)`), once its boot has left `booting`.
+ */
+export async function openApp(context, go, { init } = {}) {
   const page = await context.newPage();
   if (init) await page.addInitScript(init);
-  await page.goto(url);
+  await go(page);
   await waitBooted(page);
   return page;
 }
