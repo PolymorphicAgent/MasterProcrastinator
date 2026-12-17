@@ -441,6 +441,79 @@ describe('markers keep the local files (item 11)', () => {
     assert.deepEqual(queued, ['f_afile001'], 'only the replaced A is queued');
   });
 
+  // (fix loop 2, FX5-19) The fallback alignment is lexicographic: one marker paired with a present local entry outweighs any number of
+  // markers paired with dangling ones. Local [A (no record), B (no record), A (record)], the newer file item [file q, marker A, marker B]:
+  // the A marker keeps the present A (the B marker crosses it and is given up; the dangling A and B pairs would tie with it at weights 1 and 2),
+  // so the present file is not unlinked.
+  // Mutation: weights present 2 and missing 1 (the recheck's tie: the dangling A and B win and the present file is queued).
+  test('two dangling marker pairs never outweigh one present pair: the marker keeps the present local file and it is not queued', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [
+        { id: 'f_gonea001', name: 'A.txt', type: 'text/plain' },
+        { id: 'f_goneb001', name: 'B.txt', type: 'text/plain' },
+        { id: 'f_afile001', name: 'A.txt', type: 'text/plain' },
+      ],
+    });
+    const w = world(sealedLocal([X]), ['f_afile001']);
+    const a = boot(w);
+    await a.load();
+    const F = {
+      ...item('t_x', { title: 'new', updatedAt: 2000 }),
+      attachments: [
+        { name: 'q.txt', type: 'text/plain', dataURL: textURL('q') },
+        { name: 'A.txt', type: 'text/plain', omitted: true },
+        { name: 'B.txt', type: 'text/plain', omitted: true },
+      ],
+    };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.updated, 1);
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(p.preview.merge.counts.filesDropped, 1);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    const atts = readJSON(w, 'hw.tasks')[0].attachments;
+    assert.deepEqual(atts.map((x) => x.name), ['q.txt', 'A.txt']);
+    assert.equal(atts[1].id, 'f_afile001', 'the A marker keeps the present file');
+    const queued = (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes')).map((e) => e.id);
+    assert.deepEqual(queued, ['f_gonea001', 'f_goneb001'], 'only the two dangling references are queued (B crosses A), never the present file');
+  });
+
+  // (fix loop 2, FX5-19) File pairs weigh 0 and are never made. The file list [marker B, file A1, file A2, file q] against the local [A1, A2, B (no
+  // record)]: the two file pairs would cross the marker's pair with the dangling B; if they weighed 1 each they would win (2 against 1) and the
+  // marker would be given up (filesDropped 1). Mutation: file pairs weigh 1.
+  test('file pairs weigh nothing: a marker keeps its dangling reference when two file entries of the list cross it', async () => {
+    const X = item('t_x', {
+      title: 'old', updatedAt: 1000,
+      attachments: [
+        { id: 'f_a1file001', name: 'A1.txt', type: 'text/plain' },
+        { id: 'f_a2file001', name: 'A2.txt', type: 'text/plain' },
+        { id: 'f_gonebb001', name: 'B.txt', type: 'text/plain' },
+      ],
+    });
+    const rec = (id, name, text) => ({ id, blob: new Blob([text], { type: 'text/plain' }), name, type: 'text/plain' });
+    const w = storeWorld({ initial: sealedLocal([X]), backups: [rec('f_a1file001', 'A1.txt', 'A1'), rec('f_a2file001', 'A2.txt', 'A2')] });
+    const a = boot(w);
+    await a.load();
+    const F = {
+      ...item('t_x', { title: 'new', updatedAt: 2000 }),
+      attachments: [
+        { name: 'B.txt', type: 'text/plain', omitted: true },
+        { name: 'A1.txt', type: 'text/plain', dataURL: textURL('A1') },
+        { name: 'A2.txt', type: 'text/plain', dataURL: textURL('A2') },
+        { name: 'q.txt', type: 'text/plain', dataURL: textURL('q') }, // a file with no partner: the lists are not the same content
+      ],
+    };
+    const { p, r } = await run(a, exportText([F]), { mode: 'merge' });
+    assert.equal(p.preview.merge.counts.updated, 1);
+    assert.equal(p.preview.merge.counts.filesKept, 1);
+    assert.equal(p.preview.merge.counts.filesDropped, 0);
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    const atts = readJSON(w, 'hw.tasks')[0].attachments;
+    assert.equal(atts[0].id, 'f_gonebb001', 'the marker keeps the reference it names');
+    const queued = (w.read('mp.pendingDeletes') === null ? [] : readJSON(w, 'mp.pendingDeletes')).map((e) => e.id);
+    assert.deepEqual(queued, ['f_a1file001', 'f_a2file001'], 'the replaced A files are queued, the kept reference is not');
+  });
+
   // (fix loop 2, FX5-16) One local item with 990 attachments (dangling references: no record to read) and a file of 40 items with 990 markers
   // each: every item has the local item's plain part, so each is compared with it. One cell budget serves the whole preview and again the whole
   // apply (`ALIGN_BUDGET_CELLS`: four tables of this size), so each finishes in a bounded time (the old cost was about 200 ms a comparison) and

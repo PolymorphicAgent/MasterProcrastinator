@@ -752,8 +752,9 @@ function sameAttachments(imp, loc, budget = null) {
  * The pairs of the alignment of imported attachment descriptors `imp` with local ones `loc`, as a `Map` from an imported index to a local
  * index: the strict alignment when the lists are the same content, else the one that keeps the most local files for the markers (an
  * imported marker keeps its local file when the item is replaced by a newer one whose other entries differ). The fallback scores marker
- * pairs only (fix loop 2, FX5-15): a marker paired with a local entry whose record is present weighs 2, with a missing entry 1, so a
- * dangling reference never wins a marker over a present file of the same name and type; file pairs weigh 0 and are not made. `null` past
+ * pairs only (fix loop 2, FX5-15) and in lexicographic order (FX5-19): a marker paired with a local entry whose record is present weighs
+ * n + 1 (n the imported entries), with a missing entry 1, so no number of dangling pairs outweighs one present pair and a dangling
+ * reference never wins a marker over a present file of the same name and type; file pairs weigh 0 and are not made. `null` past
  * `ALIGN_CELL_LIMIT` or the decision's `budget`.
  */
 function alignPairs(imp, loc, budget = null) {
@@ -774,8 +775,9 @@ function alignPairs(imp, loc, budget = null) {
     return pairs;
   }
   if (!spendCells(budget, imp, loc)) return null;
-  // The weight of pairing imp[i] with loc[j]: 0 (not made) for a file or an unpairable entry.
-  const weight = (i, j) => (imp[i].omitted === true && pairable(imp[i], loc[j]) ? (loc[j].missing === true ? 1 : 2) : 0);
+  // The weight of pairing imp[i] with loc[j]: 0 (not made) for a file or an unpairable entry. The order is lexicographic (FX5-19): one
+  // pair with a present entry (n + 1, n the imported entries) outweighs any number of pairs with missing ones (1 each, at most n in all).
+  const weight = (i, j) => (imp[i].omitted === true && pairable(imp[i], loc[j]) ? (loc[j].missing === true ? 1 : n + 1) : 0);
   const best = new Int32Array((n + 1) * w);
   for (let i = n; i >= 0; i--) {
     for (let j = m; j >= 0; j--) {
