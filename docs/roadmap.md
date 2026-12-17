@@ -2235,7 +2235,7 @@ table at the switch-over). The root stays classic until the switch-over.
   events, import, restore, backups, deferred deletion, classic side by side) runs on the dev-only `/real.html` with
   fixture data (§6). Preview tests cover the copy, Reset, the banner, the single-tab lock and isolation.
 
-- [ ] **v1.3.0 — Classic snapshot** (starts after CP-1 sign-off and any CP-1 fixes)
+- [x] **v1.3.0 — Classic snapshot** (starts after CP-1 sign-off and any CP-1 fixes)
   - Copy classic (with the 1.1 fixes) to `v1/` with its own `vendor/`, `img/`, `ABOUT.md` and version notes. Paths
     become relative (they already are since v1.1.4, B17, so the copy has no rewrites, and the equality test covers every
     file of `v1/`), and it is served with the classic CSP.

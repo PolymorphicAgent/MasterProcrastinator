@@ -448,7 +448,7 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 
 ## Descriptions and untrusted files (v1.1.3, items 9 to 11)
 
-- **`renderDescription` in a vm.** `tests/helpers/untrusted-vm.js` loads classic's `js/untrusted.js` (through `classicPath`) into a vm context that has `URL` and
+- **`renderDescription` in a vm.** `tests/helpers/untrusted-vm.js` loads classic's `js/untrusted.js` (through `classicPathIn(dir, ...)`; `loadUntrusted(dir = CLASSIC_DIR)`, v1.3.0: the XSS corpus loops over `CLASSIC_DIRS`, as `loadStore({ dir })` does for the seal vectors and the frozen-format describes) into a vm context that has `URL` and
   nothing else: `const u = loadUntrusted(); u.renderDescription(text)`, and `u.isSafeLinkURL`, `u.escapeHTML`, `u.sniffFileType`, `u.fileKind`, `u.isSafeImageKind`,
   `u.pillBlobType`, `u.markdownListItems` (the list rule's named step: R8's tests time it on 200,000 line breaks and compare it with the older regex). A reference the file would make to anything else (a DOM name, `window`) fails the test with a ReferenceError, which is what keeps it pure.
   `tests/unit/untrusted.test.js` has the corpus tests, with a scanner that tokenizes like HTML (whitespace and `/` separate attributes, unquoted values count) and
@@ -817,6 +817,12 @@ use `storeWorld` as above (`core-io-import` seeds `v2-classic-edited.json`'s fou
   alignment, `mergeList`, the group outcomes, `exportHold` against classic's `newExportHold` in a vm); the alignment's cases write their lists out
   as descriptors (`[marker a, marker a, file a]`) and run `sameContent` and `mergeList` over them. `core-themeschema` and `core-storage` are pure
   (the validators over written-out strings; `createStorageInfo` over fake `navigator.storage` objects under `mock.timers`).
+- **A performance claim of `io.js` is a count of work, never a wall-clock budget** (v1.3.0, fix loop 1: the `< 4000` and `< 2000` ms asserts
+  failed on a busy machine). `WORK` (`alignTables`, `alignCells`, `themeKeys`, `fileKeys`) and `resetWork()` are exported from `io.js` for the
+  tests, and nothing in the module reads them: call `resetWork()`, run the call, assert on `WORK`. The cell budget buys four tables a decision,
+  so a preview computes four and an apply (it decides twice) eight, and `alignCells` stays within `ALIGN_BUDGET_CELLS` per decision; the
+  5,000-theme and 20,000-icon cases assert that `themeKeys` and `fileKeys` stay linear in the input, and the theme case adds repeats that only
+  an index updated on every push can see. A counter assertion also fails when the work is skipped, so pair it with the exact result counts.
 - **`tests/fixtures/v2-export-v2.json`** is an export v2 file (tasks with a stored icon, inline files, export markers, an SVG and an unknown kind;
   tiles, defaults, themes with an invalid value, and settings), not seedable: a test imports its text. `core-fixtures` counts its items in
   the total.
@@ -924,20 +930,105 @@ See `docs/agents/new-machine.md` (setup, downloads asked once and run by the par
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
 - `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and
-  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out.
+  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out. Since v1.3.0 `urls.js` also
+  exports `V1_URL` (`'/v1/'`, classic's snapshot; the switch-over makes `CLASSIC_URL` equal to it) and `CHARACTERIZATION_URLS`
+  (`Object.freeze([CLASSIC_URL, V1_URL])`, the URLs the characterization run covers; the switch-over makes it `[V1_URL]`). A spec
+  outside the characterized set keeps `CLASSIC_URL` and runs once.
 - A test that requests classic's files over HTTP (`page.request.get`, a fetch of a script or stylesheet) takes the URL from
-  `classicUrl(rel)` in `urls.js`: `classicUrl('js/app.js')`, `classicUrl('css/')`. It is a URL inside classic's folder and
-  follows `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it.
+  `classicUrl(rel, base = CLASSIC_URL)` in `urls.js`: `classicUrl('js/app.js')`, `classicUrl('css/')`, and
+  `classicUrl('js/app.js', V1_URL)` for `'/v1/js/app.js'`. It is a URL inside classic's folder and its default follows
+  `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it; a `base` other than `CLASSIC_URL` or `V1_URL` is a `TypeError`.
 - `SEED_URL` (`urls.js`) is the blank same-origin page that `seed()` serves through `page.route`; a spec has no reason to
   navigate to it itself.
 - To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
   Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root) and
   `CLASSIC_DIR` (the folder holding classic, relative to it) are exported from `paths.js` too, for a helper that needs them.
+  Since v1.3.0 `paths.js` also has `V1_DIR` (`'v1'`), `CLASSIC_DIRS` (`Object.freeze(['.', 'v1'])`: every folder that holds a copy of
+  classic; the switch-over makes it `['v1']`) and `classicPathIn(dir, ...parts)`, the same as `classicPath` for a `dir` of
+  `CLASSIC_DIRS` (a `TypeError` for any other, so it can't read another folder); `classicPath(...)` is `classicPathIn(CLASSIC_DIR, ...)`.
+  A test whose subject is classic's served files loops `for (const dir of CLASSIC_DIRS)` (a `describe` per folder) and reads through
+  `classicPathIn(dir, ...)`; the helpers `loadUntrusted(dir)`, `loadStore({ ..., dir })` and `classicVersion(dir)` take the folder
+  (the version cache is a `Map` keyed by it). A behaviour test that loads classic into a vm keeps `classicPath`, since
+  `tests/unit/v1-snapshot.test.js` keeps `v1/` equal to the root until the switch-over.
 - `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line. It also catches a classic
   path built first and read later (`path.join(ROOT, 'js', 'app.js')`, `new URL('../js/x.js', import.meta.url)`), a read through
   an alias (`import { readFileSync as rd }`), a shell read (`execSync('type index.html')`), and a literal URL in
   `page.request.get(...)` or a `location` assignment. A deliberate exception carries a line comment
-  `// paths-ok: <reason>` on its line or the line before.
+  `// paths-ok: <reason>` on its line or the line before. A name is accepted as an entry URL only where it is bound: as the first
+  parameter of the function passed to `characterize(`, or by a parameter default or a `const`/`let` initializer that is exactly a URL
+  constant (`base = CLASSIC_URL`, `{ base = urls.V1_URL }`); each scan is per file, so a binding in one file doesn't cover another.
+  `classicPathIn(` is accepted as a path builder like `classicPath(`.
+
+## Characterized specs (v1.3.0)
+
+`tests/e2e/classic/`'s `tasks-*`, `files-*` and `look-*` specs and `smoke-engines`, `versioned-urls`, `blocked-network` and
+`version-notes` (22 files, listed by `tests/unit/characterization-set.test.js`) run once at `/` and once at `/v1/`. Each wraps its
+tests in `characterize` (`tests/helpers/characterize.js`):
+
+```js
+import fs from 'node:fs';
+import { test } from '@playwright/test';
+import { characterize } from '../../helpers/characterize.js';
+import { classicPathIn } from '../../helpers/paths.js';
+import { guard } from '../../helpers/guard.js';
+import { boot } from './tasks-support.js';
+
+guard();                                      // at file level, outside characterize( (the set test checks it)
+
+characterize((base, dir) => {                 // once per entry of CHARACTERIZATION_URLS: describe 'at /' and 'at /v1/'
+  test('a task survives a reload', async ({ page }) => {
+    await boot(page, { tasks: [...], base }); // every navigation passes base
+    await page.reload();
+    ...
+  });
+  test('about is the file of this folder', async () => {
+    const about = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');   // dir: '.' or 'v1'
+    ...
+  });
+});
+```
+
+- **Titles** are `at / > ...` and `at /v1/ > ...`. A `test.fail()` title still starts with its B-id; the describe is only a prefix.
+- **`base` goes to every navigation**: `page.goto(base)` or `page.goto(withQuery(base, ...))`, `gotoClassic(page, base)` (`ready.js`),
+  `boot(page, { ..., base })` and `bootFixture(page, name, extraLocal, base)` (`tasks-support.js`), `boot(page, { ..., base })` and
+  `bootInline(page, name, base)` (`files-support.js`), `openClassic(context, { stale, base })` and `bootA(page, list, { ..., base })`
+  (`store-support.js`). Each defaults to `CLASSIC_URL`, so a spec outside the set is unchanged. A file-local helper that navigates
+  takes a **required** parameter named `base` with no default, so a call that forgets it fails at once. A URL that classic itself
+  requests follows the base too: `${base}ABOUT.md`, `${base}version-readmes/`, and a font pathname regex built with
+  `escapeRegExp(base)`. `page.reload()` needs nothing.
+- **`classicDirOf(base)`** (`entry-check.js`, re-exported by `characterize.js`) is the folder of that classic: `V1_DIR` for `V1_URL`,
+  `CLASSIC_DIR` for `CLASSIC_URL`, else a `TypeError`; it is the `dir` that `characterize` passes. After the switch-over both
+  constants give `'v1'`.
+- **The entry check** (`entry-check.js`, pure, unit-tested by `tests/unit/entry-check.test.js`; `characterize.js` collects the
+  main-frame navigations of every page of the test's context in a `beforeEach` and judges them in an `afterEach`, only for a test that
+  passed and was expected to: a skipped, failed or `test.fail()` test is not judged again). `entryProblems(navigations, base, origin)`
+  looks at same-origin `http(s)` navigations whose pathname is a classic entry document (`/`, `/index.html`, `/v1/`,
+  `/v1/index.html`; `/v1` is not one, since the browser reports `/v1/` after the 301) and fails the test with
+  `the entry check failed:` and one line per problem. **`loaded classic at /, not at /v1/`** means a navigation reached the other
+  entry (a helper went to `CLASSIC_URL`, or a `base` was not passed); **`never loaded classic at /v1/`** means the test never
+  loaded classic at its own base (a forgotten `base` in a helper, or a test that doesn't load classic at all and belongs outside
+  `characterize`, as `files-fixtures.spec.js`'s pure describe does). A test that loads only the other entry gets both lines. A message
+  names a pathname only, never a query, a hash or content.
+- **No `watchEntries` yet.** None of the 22 specs opens a context of its own, so a helper for one would have no caller and no failing
+  case; `characterization-set.test.js` fails a characterized file that calls `newContext(`. The version that needs one adds
+  `watchEntries(context)` with a test (a second page opened in a fresh context that goes to `/` in the `/v1/` describe must fail) and
+  relaxes that rule.
+- **What the set test enforces** for each of the 22 files: it imports and calls `characterize`, never names `CLASSIC_URL` (a
+  `base = CLASSIC_URL` default included) or calls `classicPath(`, never calls `newContext(`, calls `guard(` at its top level, and has
+  no `test(`, `test.describe(`, `test.beforeEach(`, `test.afterEach(` or `test.only(` at depth 0 outside `characterize(` (it would run once,
+  at one URL, never entry-checked; `test.use(`, `test.setTimeout(` and `test.describe.configure(` stay allowed, and `TOP_LEVEL_ALLOWED`
+  names `files-fixtures.spec.js`'s pure describe with its reason). It doesn't name `test.skip(`, `test.fixme(`, `test.beforeAll(` or
+  `test.afterAll(` at depth 0 (Deferred in `docs/progress/v1.3.0.md`). No other file under `tests/e2e/` calls `characterize(`. A new
+  `tasks-*`, `files-*` or `look-*` spec joins the set by its name and must be converted.
+- **A guard in a characterized spec**: `guard()` once at file level (`tasks-persistence.spec.js` has one, not ten); `specs-guard.test.js`
+  sees only top-level calls.
+- **`tests/e2e/classic/v1-coexist.spec.js`** is not characterized (it imports `CLASSIC_URL` and `V1_URL` directly): classic at `/v1/` is
+  self-contained (a request recorder attached after `seed()` sees only `/v1/` paths), two tabs at `/` and `/v1/` share one list
+  (`openClassic(context, { base })`, no Put back question), the version notes show once across both paths, and a file stored at the root
+  shows at `/v1/`. Tests 2 to 4 begin with `expect(CLASSIC_URL).not.toBe(V1_URL)` because they need two paths.
+  **`tests/e2e/sw/tombstone-v1.spec.js`** (`@timing`, the `sw` project) opens a real `/v1/` page under a registered worker and checks
+  that the tombstone neither navigates nor messages it.
+
 - A seed meant as "a known user, no version notes" takes classic's VERSION from `classic-version.js`
   (`knownUser()`, `classicVersion()`, and `withCurrentVersion(fixture)` for fixtures), never from a literal: v1.1.6 bumps VERSION.
 

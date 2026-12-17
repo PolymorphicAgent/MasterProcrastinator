@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-17, UTC** (v1.2.5's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-17 06:45, UTC** (v1.3.0's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -33,8 +33,15 @@ this file at the next Finalize.
   Replace and restore keep the items whose files never moved; a theme color is hex or comma `rgb()`/`hsl()`; an import or restore holds
   other new-app tabs' saves), and the owner allowed **one exception to the two-loop fix cap, for v1.2.5's FX5-19 only** (the cap stays 2
   for every other version; `docs/decisions.md`).
-- **Next step for a parent:** plan v1.3.0 (Classic snapshot) from roadmap §7: it starts after CP-1's sign-off, which has happened. Then
-  v1.3.1 onward carries the preview-isolation review dimension (§2.3). Before CP-2a (v1.3.8, the first checkpoint that shows the new app:
+- **v1.3.0 (Classic snapshot) is merged:** `v1/` is a byte-for-byte copy of classic 1.1, served at `/v1/` with the classic CSP (one `SITE`
+  entry, one Dockerfile line, one `.dockerignore` line; `/v1/vendor/` is `no-cache`, not immutable) beside the unchanged root classic.
+  `tests/unit/v1-snapshot.test.js` keeps the two equal until the switch-over, so **a classic fix edits both copies in one commit**. 22
+  classic specs now run at `/` and at `/v1/` (`characterize()` and its entry check; the e2e first pass is about 18 minutes, up from about
+  12), the source-subject unit tests loop over `CLASSIC_DIRS`, and nothing links to `/v1/` yet. Its fix loop 1 also made the v1.2.5 io tests
+  count work (`WORK` in `src/core/io.js`) instead of timing it. `/v1/` first reaches users with CP-2a's deploy.
+- **Next step for a parent:** plan v1.3.1 (Preview and real-mode infrastructure, ★) from roadmap §7; it and every later version carry the
+  preview-isolation review dimension (§2.3), and it adds `next.html`, `src/`, `styles/` and `version.json` to the allowlist, the Dockerfile
+  and `.dockerignore` in one commit. Before CP-2a (v1.3.8, the first checkpoint that shows the new app:
   the owner checks a real export, import and restore there, which v1.2.5 could not), roadmap §8's rules apply: the checkpoint message
   names the commit to deploy and the one to roll back to, and **one `npm test` run on the Windows side of the same machine comes
   before any checkpoint message** (roadmap §2.3 item 4, `docs/agents/new-machine.md` section 8), with the skip counts of that OS.
@@ -66,10 +73,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.2.3 store (★) | the merge after its Finalize commit | `src/core/store.js` (the one writer of `hw.tasks`, the seal, the marker, `mp.sealBrokenHandled` and the group keys: the load, the pair rule, `foreign` backups and `pendingForeign` with D30, the pipeline, the operations, the inline guard, `run`/`tx`, "Export raw data"), the list positions in `schema.js`, and **the fresh-read guard** in `adapters.js` (`withTasksLock(fn, { local })`: `mp.lockGen` and the receipt locks `mp.tasks.gen:<n>`, `StaleReadError`; `refs.js` and `backups.js` follow it) after §7's check found stale reads right after the lock's grant in Firefox and WebKit; `store-world.js`, the harness page `store.html`, `stale-read.spec.js` and `store.spec.js`; no classic file changed |
 | v1.2.4 migration and undo (★) | the merge after its Finalize commit | `src/core/migrate.js` (the `backups` and `migrate` hooks of the store's load: `pre2` as a hard gate, `prerelease` and `daily`, the pressure roll-off, `hw.schema`; `daily` and `dailyTick`), `inline.js` (classic's decoder, `casPatch`, `moveInlineFiles`: puts outside the lock, a compare-and-swap patch per item), `undo.js` (`undoUpdates` with a compare-and-swap per field, `undoRemoval`, `undoMoves`); the store gains `moveInlineItem` (the inline guard's one exception), `run`'s `wait`, `listBackups`, `deleteBackup`, `noteBackupFailure` and `hw.schema` checked again in the lock, `schema.js` the three first-load keys; `classicCommit` in `store-world.js`, the harness page `migrate.html` and `migrate.spec.js`; D31; no classic file changed |
 | v1.2.5 import, export, restore, storage (★) | the merge after its Finalize commit | `src/core/io.js` (`createIO`: export v2, import with its preview, Merge and Replace, selective restore, a backup's export and the Undo of each; identical content as an alignment of the attachment lists; the size guards; one `mp.tasks` hold for backup, puts, commit and groups), `themeschema.js` (§4.7's validators), `storage.js` (`estimate`, `persisted`, `persist`); the store gains `tx.setActiveTheme` (the one writer of `hw.mp_active_theme_v1`) and `run`'s `counted`, `createBackup` gains `keep`; the harness page `io.html`, `io.spec.js` and the fixture `v2-export-v2.json`; the owner's one-off exception to the fix-loop cap (FX5-19); no classic file changed |
+| v1.3.0 classic snapshot | the merge after its Finalize commit | `v1/` (classic 1.1 byte for byte, 66 files, served at `/v1/` with the classic CSP; `SITE`, the Dockerfile and `.dockerignore` in one commit), `tests/unit/v1-snapshot.test.js`, `V1_URL`, `CHARACTERIZATION_URLS`, `CLASSIC_DIRS` and `classicPathIn`, `characterize()` and the entry check (22 specs at `/` and `/v1/`), the unit tests over both folders, `tests/server/v1.test.js`, `v1-coexist.spec.js`, `sw/tombstone-v1.spec.js`; fix loop 1: a depth-0 rule for the set test and `WORK` in `io.js` (the io tests count work, not time); no root classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.3.0 onward, in §7's order.
+1. v1.3.1 onward, in §7's order.
 
 ## Time gates
 
@@ -99,6 +107,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.2.3's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.3 f6cfa4f | 2352 | 421 | 2920 passed, 104 skipped, 1 load failure (`bugs-b21:677`, 3 of 3 alone); timing pass 21 passed, 2 skipped | not recorded (the integrate run at 9a1d9bc: e2e 11.0 min) |
 | New machine, v1.2.4's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.4 0f87e9d | 2656 | 421 | 2939 passed, 105 skipped, 1 load failure (webkit `store-putback-events:62`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 12.7 min (e2e normal pass; timing pass 3.0 min) |
 | New machine, v1.2.5's one-off fix | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.5 b1c25fe (code at 7d35929) | 3023 | 421 | 2966 passed, 108 skipped, 1 load failure (webkit `infra/guard:125`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 11.8 min (e2e first pass) |
+| New machine, v1.3.0's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.0 4207437 (code at f97b418) | 3197 | 436 | 3793 passed, 108 skipped, 1 load failure (webkit `store-settle.spec.js:62`, 3 of 3 alone); timing pass 27 passed, 2 skipped (run alone) | e2e first pass about 18 to 19 min (integrate's run: 18.5 min, whole `npm test` 22 min 21 s; timing pass 3.3 min) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -119,6 +128,9 @@ never copied from this row. **Two full runs
 at once are too many for this machine:** when two rechecks of v1.1.3's fix run each ran `npm test` (8 workers each),
 Playwright workers exited with Windows error 0xC0000142 and pages crashed ("Target crashed", 152 failures). Run full
 suites there one at a time; CLAUDE.md's "at most 2 e2e suites at once" assumes fewer workers each.
+
+The e2e first pass grew from about 12 to about 18 to 19 minutes at v1.3.0, because the characterization run puts 22 specs at `/v1/` as well
+(1,629 characterized tests against 816 before, 3902 listed against 3075).
 
 **The new machine (WSL 2):** 14 workers is its number (min(floor(28 / 2), floor((free GB - 2) / 2.5)) = 14; three clean
 runs at 14 on 2026-12-12 and 2026-12-13, free RAM never under 48 GB, at most 182 browser processes, no load-class
@@ -194,6 +206,10 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   alone; its sibling cases C4 and C9 had the same kind in v1.1.4's and v1.1.6's entries above. The first pass failing stopped the
   timing pass, which was then run alone and passed.
 - **v1.2.5 (fix loop 1 and the one-off fix), at 14 workers:** `[desktop] bugs-b21:677` (seen in v1.2.2's and v1.2.3's entries too) and `[tablet] sync-load:146`, each seen once under fix loop 1's full load and 3 of 3 alone; `[webkit] infra/guard:125` seen once in the one-off fix's full run, 3 of 3 alone. Integrate's run and fix loop 2's were clean. A failed first pass stops `npm run test:e2e` before the timing pass, which is then run alone (`MP_E2E_PASS=timing npx playwright test --output=<dir>`; `tests/run-e2e.mjs` sets and clears that variable itself and always runs both passes in order, so the shell variable does nothing there).
+- **v1.3.0 (fix loop 1), at 14 workers:** `[webkit] store-settle.spec.js:62` (a 60 s `page.goto` timeout) seen once under a full load, 3 of 3 alone; the
+  first pass failing stopped the timing pass, which was run alone and passed. **v1.2.5's `core-io-import` wall-clock budget failures under load**
+  (`< 4000` and `< 2000` ms; seen in four of v1.3.0's part runs at load averages of 37 to 88, so load-related) **are fixed** in v1.3.0 by FX0-2: the
+  io tests count work (`WORK`) and no longer read the clock.
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.
