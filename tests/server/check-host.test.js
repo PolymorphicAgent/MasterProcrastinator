@@ -49,7 +49,7 @@ async function check(startOptions) {
 }
 
 // The probes of `private-paths`, built the way the tool builds them (it reads the repository it is given, which is REPO_ROOT here), so a
-// branch that adds a file that sorts first under tests/harness, src or tests changes the probes and not these tests: the paths and the
+// branch that adds a file that sorts first under tests/harness, tools or tests changes the probes and not these tests: the paths and the
 // copied files below come from the same functions. The first file under a directory is the tool's own pick (firstFileUnder).
 const PROBES = buildPrivateProbes(REPO_ROOT, DEV_ONLY);
 const probeOf = (dir) => {
@@ -59,7 +59,7 @@ const probeOf = (dir) => {
   return { file, urlPath: urlPathOf(file) };
 };
 const HARNESS_PROBE = probeOf('tests/harness');
-const SRC_PROBE = probeOf('src');
+const TOOLS_PROBE = probeOf('tools');
 const TESTS_PROBE = probeOf('tests');
 /** The `extra` of makeCopy for some probed files: each gets a line of text (the bytes do not matter, only that the path is served). */
 const copyOf = (...probes) => Object.fromEntries(probes.map((pr) => [pr.file, pr.file.endsWith('.html') ? '<!doctype html><title>h</title>' : '// probe file\n']));
@@ -137,27 +137,27 @@ describe('check-host --origin on a production server over the repository', () =>
 describe('check-host --origin: each negative case fails exactly its ids', () => {
   test('a --dev server over the repository: hsts, security-headers, private-paths', async () => {
     const { results: r, problems } = await checkProbes({ dev: true }, {
-      [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ and src/
-      [SRC_PROBE.urlPath]: 200,
+      [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ (src/ is in SITE since v1.3.1, so it is no probe)
       '/__dev/fault': 405,
       '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
+      '/real.html': 200, // v1.3.1: the dev server's real-mode page
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
-    assert.equal(problems.length, 4, 'the two probed files, /__dev/fault and the copy of 1.0');
+    assert.equal(problems.length, 4, 'the probed harness file, /__dev/fault, the copy of 1.0 and /real.html');
     assert.ok(!detail(r, 'security-headers').includes(REPO_ROOT), 'the folder X-MP-Root names is never printed');
   });
 
   test('a --dev server over a copy that is not a repository: the same ids, through the probed files and /__dev/fault, without git', async () => {
-    // The probed files of tests/harness and src (whichever sort first today) are copied in, so each is a 200 probe.
-    const { script } = makeCopy(copyOf(HARNESS_PROBE, SRC_PROBE));
+    // The probed file of tests/harness (whichever sorts first today) is copied in, so it is a 200 probe; the copy holds next.html, so /real.html is one too.
+    const { script } = makeCopy(copyOf(HARNESS_PROBE));
     const { results: r, problems } = await checkProbes({ dev: true, script }, {
       [HARNESS_PROBE.urlPath]: 200,
-      [SRC_PROBE.urlPath]: 200,
       '/__dev/fault': 405,
+      '/real.html': 200,
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
-    assert.equal(problems.length, 3, 'the two probed files and /__dev/fault: no git history in the copy, so the probe of 1.0 is a 404');
+    assert.equal(problems.length, 3, 'the probed file, /__dev/fault and /real.html: no git history in the copy, so the probe of 1.0 is a 404');
     namedInDetail(r, problems);
   });
 
@@ -168,6 +168,15 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     const { results: r, problems } = await checkProbes({ dev: false, script }, { [TESTS_PROBE.urlPath]: 200, [HARNESS_PROBE.urlPath]: 200 });
     assert.deepEqual(failing(r), ['private-paths']);
     assert.equal(problems.length, new Set([TESTS_PROBE.urlPath, HARNESS_PROBE.urlPath]).size);
+    namedInDetail(r, problems);
+  });
+
+  test('a production copy whose allowlist serves tools/ (v1.3.1): only private-paths, for the probed file under tools/', async () => {
+    const { script } = makeCopy(copyOf(TOOLS_PROBE), (dest) =>
+      editFile(dest, 'server/lib/allowlist.mjs', replaceText("{ path: 'index.html', kind: 'file' },", "{ path: 'index.html', kind: 'file' },\n  { path: 'tools/', kind: 'dir' },")));
+    const { results: r, problems } = await checkProbes({ dev: false, script }, { [TOOLS_PROBE.urlPath]: 200 });
+    assert.deepEqual(failing(r), ['private-paths']);
+    assert.deepEqual(problems, [TOOLS_PROBE.urlPath]);
     namedInDetail(r, problems);
   });
 

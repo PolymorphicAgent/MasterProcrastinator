@@ -1,0 +1,89 @@
+/* The preview page's own look: the body, the banner and the two status lines (roadmap §7 v1.3.1). Theme variables only:
+   every color comes from tokens.css. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+.preview-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.preview-banner-text {
+  margin: 0;
+}
+
+.preview-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.preview-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+}
+
+.preview-confirm p {
+  margin: 0;
+}
+
+.preview-button {
+  padding: 6px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.preview-button:focus-visible,
+.preview-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.preview-button-secondary {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.preview-link {
+  color: var(--link);
+}
+
+.preview-status {
+  margin: 0;
+  color: var(--muted);
+}
+
+.app-status,
+.boot-fallback {
+  margin: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.boot-fallback a {
+  color: var(--link);
+}

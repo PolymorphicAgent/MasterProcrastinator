@@ -1,0 +1,15 @@
+/* Midnight, from classic's preset, until v1.3.2 replaces this file with F3's tokens (Midnight and Soft Light). */
+:root {
+  color-scheme: dark;
+  --bg: #0b1220;
+  --text: #e6eef8;
+  --surface: #151f32;
+  --surface-2: #1c2a42;
+  --link: #60a5fa;
+  --muted: #8892a6;
+  --primary: #6d28d9;
+  --primary-500: #7c3aed;
+  --accent: #6ee7b7;
+  --ring: #6d28d9;
+  --border: #2e3a50;
+}

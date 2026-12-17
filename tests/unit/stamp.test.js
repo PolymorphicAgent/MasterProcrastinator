@@ -1,0 +1,539 @@
+// tools/stamp.mjs (v1.3.1, brief items 20 and 22; roadmap section 2.7): the build, the rules of the stamp, the check and the command
+// line, on fixture trees in the temporary folder. Never on this repository. The git cases are the repository's first tests that
+// run `git commit`, so every git command runs with the isolated configuration of tests/helpers/stamp-fixture.js.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  STAMPED, PLACEHOLDER_BUILD, TEXT_EXTENSIONS, shippedFiles, computeBuild, renderStamp, stampedFiles, readStamp, stamp, checkStamp, UsageError,
+} from '../../tools/stamp.mjs';
+import { listSiteFiles } from '../../server/lib/allowlist.mjs';
+import { makeFixture, fixtureFiles, writeFiles, STAMP_CLI } from '../helpers/stamp-fixture.js';
+
+/** Run `fn(fx)` with a fresh fixture, and remove it after. */
+async function withFixture(options, fn) {
+  const fx = makeFixture(options);
+  try {
+    return await fn(fx);
+  } finally {
+    fx.cleanup();
+  }
+}
+
+const mtimes = (fx) => STAMPED.map((f) => fs.statSync(path.join(fx.dir, ...f.split('/'))).mtimeMs);
+const bytesOf = (fx) => STAMPED.map((f) => fx.read(f));
+
+describe('the constants and the pure pieces', () => {
+  test('STAMPED, PLACEHOLDER_BUILD and TEXT_EXTENSIONS are what the brief says, and frozen', () => {
+    assert.deepEqual([...STAMPED], ['src/version.js', 'version.json']);
+    assert.equal(PLACEHOLDER_BUILD, '0000000000000000');
+    assert.deepEqual([...TEXT_EXTENSIONS], ['.html', '.js', '.mjs', '.css', '.md', '.json', '.txt', '.svg', '.webmanifest']);
+    assert.ok(Object.isFrozen(STAMPED) && Object.isFrozen(TEXT_EXTENSIONS));
+  });
+
+  test('renderStamp writes the exact texts of the two files', () => {
+    const r = renderStamp({ version: '1.3.1', build: 'abcdef0123456789' });
+    assert.deepEqual(Object.keys(r), ['src/version.js', 'version.json']);
+    assert.equal(
+      r['src/version.js'],
+      "// Written by tools/stamp.mjs (npm run stamp -- <X.Y.Z>, roadmap §2.7). Never edit it by hand.\nexport const version = '1.3.1';\nexport const build = 'abcdef0123456789';\n",
+    );
+    assert.equal(r['version.json'], '{\n  "version": "1.3.1",\n  "build": "abcdef0123456789"\n}\n');
+  });
+
+  test('stampedFiles gives renderStamp of the computed build, and shippedFiles is the allowlist without the stamped files', async () => {
+    await withFixture({}, (fx) => {
+      assert.deepEqual(stampedFiles(fx.dir, '1.2.3'), renderStamp({ version: '1.2.3', build: computeBuild(fx.dir) }));
+      assert.deepEqual(shippedFiles(fx.dir), listSiteFiles(fx.dir).filter((p) => !STAMPED.includes(p)));
+      assert.ok(listSiteFiles(fx.dir).includes('version.json') && !shippedFiles(fx.dir).includes('version.json'));
+      assert.match(computeBuild(fx.dir), /^[0-9a-f]{16}$/);
+    });
+  });
+});
+
+describe('the build', () => {
+  test('the two stamped files do not enter it (editing them changes nothing)', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('version.json', '{\n  "version": "9.9.9",\n  "build": "ffffffffffffffff"\n}\n');
+      fx.write('src/version.js', 'anything\n');
+      assert.equal(computeBuild(fx.dir), before);
+    });
+  });
+
+  test('a text file gives the same build in its CRLF and its LF form', async () => {
+    await withFixture({}, (fx) => {
+      const crlf = computeBuild(fx.dir);
+      fx.write('index.html', '<!doctype html>\n<title>classic</title>\n');
+      fx.write('styles/a.css', 'body {\n  margin: 0;\n}\n');
+      fx.write('js/a.js', 'export const a = 1;\n// two lines\n');
+      assert.equal(computeBuild(fx.dir), crlf);
+    });
+  });
+
+  test('a lone CR in a text file stays, so it changes the build', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('js/a.js', 'export const a = 1;\r// two lines\r\n');
+      assert.notEqual(computeBuild(fx.dir), before);
+    });
+  });
+
+  test('the PNG is hashed as it is: its CRLF bytes give another build than their LF form', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      const raw = fx.read('img/a.png');
+      assert.ok(raw.includes(Buffer.from([0x0d, 0x0a])));
+      fx.write('img/a.png', Buffer.from(raw.toString('latin1').replaceAll('\r\n', '\n'), 'latin1'));
+      assert.notEqual(computeBuild(fx.dir), before);
+    });
+  });
+
+  test('an extension is told in lower case: a.HTML is text, a.dat is not', async () => {
+    await withFixture({}, (fx) => {
+      fx.write('src/x.HTML', 'a\r\nb\r\n');
+      fx.write('src/y.dat', 'a\r\nb\r\n');
+      const crlf = computeBuild(fx.dir);
+      fx.write('src/x.HTML', 'a\nb\n');
+      assert.equal(computeBuild(fx.dir), crlf, 'upper-case .HTML is normalized');
+      fx.write('src/y.dat', 'a\nb\n');
+      assert.notEqual(computeBuild(fx.dir), crlf, '.dat is raw bytes');
+    });
+  });
+
+  test('a file added under styles/ changes it; a file outside SITE (docs/, tests/) does not', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('docs/x.md', 'notes\n');
+      fx.write('tests/x.js', 'export {};\n');
+      fx.write('server/y.mjs', 'export {};\n');
+      assert.equal(computeBuild(fx.dir), before);
+      fx.write('styles/b.css', 'p { margin: 0; }\n');
+      assert.notEqual(computeBuild(fx.dir), before);
+    });
+  });
+
+  test('a changed file changes it, and the path is part of it (the same bytes under another name give another build)', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('src/main.js', 'export const main = 2;\r\n');
+      const edited = computeBuild(fx.dir);
+      assert.notEqual(edited, before);
+      fs.renameSync(path.join(fx.dir, 'src', 'main.js'), path.join(fx.dir, 'src', 'other.js'));
+      assert.notEqual(computeBuild(fx.dir), edited);
+    });
+  });
+
+  test('the length enters it as the bytes hashed: a text file whose CRLF form is longer gives the LF form\'s digest', async () => {
+    // The digest of a known tree, worked out by hand here: one text file `index.html` holding "a\r\nb\r\n" is hashed as
+    // "index.html\n4\n" then "a\nb\n" (4 bytes after the replacement, not the raw 6).
+    const base = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'mp-stamp-len-'));
+    try {
+      writeFiles(base, { 'index.html': 'a\r\nb\r\n' });
+      const { createHash } = await import('node:crypto');
+      const want = createHash('sha256').update('index.html\n4\n').update('a\nb\n').digest('hex').slice(0, 16);
+      assert.equal(computeBuild(base), want);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('stamp(): the rules of section 2.7', () => {
+  test('a changed build is written: both files hold the new version and build', async () => {
+    await withFixture({}, async (fx) => {
+      const r = await stamp(fx.dir, '1.3.1');
+      assert.equal(r.status, 'written');
+      assert.equal(r.version, '1.3.1');
+      assert.equal(r.build, computeBuild(fx.dir));
+      assert.notEqual(r.build, PLACEHOLDER_BUILD);
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.1', build: r.build });
+      assert.equal(fx.read('src/version.js').toString(), stampedFiles(fx.dir, '1.3.1')['src/version.js']);
+      assert.equal(fx.read('version.json').toString(), stampedFiles(fx.dir, '1.3.1')['version.json']);
+      // an edited main.js is a changed build again
+      fx.write('src/main.js', 'export const main = 2;\r\n');
+      const r2 = await stamp(fx.dir, '1.3.2');
+      assert.equal(r2.status, 'written');
+      assert.notEqual(r2.build, r.build);
+      assert.deepEqual(readStamp(fx.dir), { version: '1.3.2', build: r2.build });
+    });
+  });
+
+  test('an unchanged build writes nothing: the bytes and the times stay, and the version stays', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1');
+      const bytes = bytesOf(fx);
+      const times = mtimes(fx);
+      await new Promise((r) => setTimeout(r, 30));
+      const r = await stamp(fx.dir, '1.3.2');
+      assert.equal(r.status, 'unchanged');
+      assert.equal(r.version, '1.3.1', 'the version it kept');
+      assert.deepEqual(bytesOf(fx), bytes);
+      assert.deepEqual(mtimes(fx), times);
+    });
+  });
+
+  test('--release writes an X.0.0 even over an unchanged build, and the version moves', async () => {
+    await withFixture({}, async (fx) => {
+      const first = await stamp(fx.dir, '1.9.0');
+      const r = await stamp(fx.dir, '2.0.0', { release: true });
+      assert.equal(r.status, 'written');
+      assert.equal(r.build, first.build, 'the build did not change');
+      assert.deepEqual(readStamp(fx.dir), { version: '2.0.0', build: first.build });
+    });
+  });
+
+  test('--release for a version that is not X.0.0 is a usage error and changes nothing', async () => {
+    await withFixture({}, async (fx) => {
+      const bytes = bytesOf(fx);
+      for (const v of ['1.9.2', '2.1.0', '2.0.1']) {
+        await assert.rejects(stamp(fx.dir, v, { release: true }), UsageError, v);
+      }
+      assert.deepEqual(bytesOf(fx), bytes);
+    });
+  });
+
+  test('a malformed version is a usage error', async () => {
+    await withFixture({}, async (fx) => {
+      for (const v of ['', '1.3', '1.3.1-rc1', 'v1.3.1', '01.3.1', '1.3.1 ', '1.3.x', undefined, 5]) {
+        await assert.rejects(stamp(fx.dir, v), UsageError, String(v));
+      }
+    });
+  });
+
+  test('a lower version is refused (1.3.0 after 1.3.1), and an equal one is allowed with a changed build', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1');
+      const bytes = bytesOf(fx);
+      const low = await stamp(fx.dir, '1.3.0');
+      assert.equal(low.status, 'refused');
+      assert.match(low.reason, /lower/);
+      assert.deepEqual(bytesOf(fx), bytes);
+      // the numbers compare as numbers: 1.3.10 is above 1.3.9
+      fx.write('src/main.js', 'export const main = 3;\r\n');
+      assert.equal((await stamp(fx.dir, '1.3.10')).status, 'written');
+      assert.equal((await stamp(fx.dir, '1.3.9')).status, 'refused');
+      // an equal version with a changed build is written (v2.0.0's fix branches)
+      fx.write('src/main.js', 'export const main = 4;\r\n');
+      const eq = await stamp(fx.dir, '1.3.10');
+      assert.equal(eq.status, 'written');
+      assert.equal(readStamp(fx.dir).version, '1.3.10');
+    });
+  });
+
+  test('two files that disagree are refused, and so is a hand-edited or missing one', async () => {
+    await withFixture({}, async (fx) => {
+      fx.write('version.json', '{\n  "version": "0.0.0",\n  "build": "1111111111111111"\n}\n');
+      const r = await stamp(fx.dir, '1.3.1');
+      assert.equal(r.status, 'refused');
+      assert.match(r.reason, /disagree/);
+      fx.write('version.json', '{"version":"0.0.0","build":"0000000000000000"}');
+      assert.equal((await stamp(fx.dir, '1.3.1')).status, 'refused');
+      fs.rmSync(path.join(fx.dir, 'version.json'));
+      assert.equal((await stamp(fx.dir, '1.3.1')).status, 'refused');
+    });
+  });
+
+  test('a tree that is not a git work tree is stamped, and the skipped check is announced once through warn', async () => {
+    await withFixture({}, async (fx) => {
+      const lines = [];
+      const r = await stamp(fx.dir, '1.3.1', { warn: (l) => lines.push(l) });
+      assert.equal(r.status, 'written');
+      assert.deepEqual(lines, ['stamp: not a git work tree; the clean-tree check was skipped']);
+    });
+  });
+});
+
+describe('checkStamp()', () => {
+  test('the placeholder fails, by name', async () => {
+    await withFixture({}, (fx) => {
+      const r = checkStamp(fx.dir);
+      assert.equal(r.ok, false);
+      assert.match(r.problems.join('\n'), /not stamped/);
+    });
+  });
+
+  test('a stamped tree passes; a changed file, a changed stamped build and a hand-reformatted version.json fail', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1');
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+      const stamped = bytesOf(fx);
+
+      fx.write('src/main.js', 'export const main = 9;\r\n');
+      const changed = checkStamp(fx.dir);
+      assert.equal(changed.ok, false);
+      assert.match(changed.problems.join('\n'), /build differs: stamped [0-9a-f]{16}, files give [0-9a-f]{16}/);
+      fx.write('src/main.js', 'export const main = 1;\r\n');
+      assert.equal(checkStamp(fx.dir).ok, true);
+
+      fx.write('version.json', JSON.stringify(JSON.parse(stamped[1].toString())) + '\n');
+      const reformatted = checkStamp(fx.dir);
+      assert.equal(reformatted.ok, false);
+      assert.match(reformatted.problems.join('\n'), /format/);
+      fx.write('version.json', stamped[1]);
+
+      fx.write('src/version.js', stamped[0].toString().replace('// Written by', '// Edited by'));
+      assert.equal(checkStamp(fx.dir).ok, false, 'an edited comment is a hand edit');
+      fx.write('src/version.js', stamped[0].toString().replace(/\n$/, ''));
+      assert.equal(checkStamp(fx.dir).ok, false, 'a missing final line feed is a hand edit');
+      fx.write('src/version.js', stamped[0]);
+      assert.equal(checkStamp(fx.dir).ok, true);
+
+      const other = stamped[1].toString().replace(/"build": "[0-9a-f]{16}"/, '"build": "1111111111111111"');
+      fx.write('version.json', other);
+      assert.match(checkStamp(fx.dir).problems.join('\n'), /disagree/);
+    });
+  });
+
+  test('a stamped tree whose stamped files and text files are rewritten with CRLF passes (same version, same build)', async () => {
+    await withFixture({}, async (fx) => {
+      await stamp(fx.dir, '1.3.1');
+      const stamped = readStamp(fx.dir);
+      for (const rel of ['src/version.js', 'version.json', 'index.html', 'js/a.js', 'next.html', 'src/main.js', 'styles/a.css']) {
+        const text = fx.read(rel).toString('latin1').replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
+        fx.write(rel, Buffer.from(text, 'latin1'));
+      }
+      assert.ok(fx.read('version.json').includes(Buffer.from('\r\n')), 'the stamped file really holds CRLF now');
+      assert.deepEqual(readStamp(fx.dir), stamped);
+      assert.deepEqual(checkStamp(fx.dir), { ok: true, problems: [] });
+    });
+  });
+
+  test('readStamp tells a problem for a missing file and never reads a stale module cache', async () => {
+    await withFixture({}, async (fx) => {
+      assert.deepEqual(readStamp(fx.dir), { version: '0.0.0', build: PLACEHOLDER_BUILD });
+      await stamp(fx.dir, '1.3.1');
+      assert.equal(readStamp(fx.dir).version, '1.3.1', 'the same process sees what was written');
+      fs.rmSync(path.join(fx.dir, 'src', 'version.js'));
+      assert.match(readStamp(fx.dir).problem, /src\/version\.js is missing/);
+    });
+  });
+});
+
+describe('the clean-tree check (a git fixture)', () => {
+  test('an untracked file under a SITE folder is refused, and nothing is written', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      fx.write('src/extra.js', 'export {};\n');
+      const bytes = bytesOf(fx);
+      const r = await fx.cli(['1.3.1']);
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /^stamp: refused: .*src\/extra\.js/m);
+      assert.equal(r.stdout, '');
+      assert.deepEqual(bytesOf(fx), bytes);
+    });
+  });
+
+  test('an ignored file that listSiteFiles would hash (src/main.js~ under *~) is refused, naming that file', async () => {
+    await withFixture({ git: true, files: { ...fixtureFiles(), '.gitignore': '*~\n' } }, async (fx) => {
+      fx.write('src/main.js~', 'a backup\n');
+      assert.ok(shippedFiles(fx.dir).includes('src/main.js~'), 'the build would hash it');
+      assert.equal(fx.git(['status', '--porcelain=v1', '--untracked-files=all']).trim(), '', 'git status never lists an ignored file');
+      const r = await fx.cli(['1.3.1']);
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /src\/main\.js~/);
+    });
+  });
+
+  test('a committed tree with a modified shipped file is refused', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      fx.write('src/main.js', 'export const main = 7;\r\n');
+      const r = await fx.cli(['1.3.1']);
+      assert.equal(r.code, 1, r.stderr);
+      assert.match(r.stderr, /src\/main\.js/);
+    });
+  });
+
+  test('a staged change, a deleted file and a renamed file are refused too', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      fx.write('js/a.js', 'export const a = 2;\n');
+      fx.git(['add', '--', 'js/a.js']);
+      assert.equal((await fx.cli(['1.3.1'])).code, 1, 'staged');
+      fx.git(['reset', '-q', '--hard']);
+      fs.rmSync(path.join(fx.dir, 'styles', 'a.css'));
+      const del = await fx.cli(['1.3.1']);
+      assert.equal(del.code, 1, 'deleted');
+      assert.match(del.stderr, /styles\/a\.css/);
+      fx.git(['reset', '-q', '--hard']);
+      fx.git(['mv', 'js/a.js', 'js/b.js']);
+      const mv = await fx.cli(['1.3.1']);
+      assert.equal(mv.code, 1, 'renamed');
+      assert.match(mv.stderr, /js\/(a|b)\.js/);
+    });
+  });
+
+  test('the refusal names the first three paths and counts the rest', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      for (const n of ['a', 'b', 'c', 'd', 'e']) fx.write(`src/${n}.js`, 'export {};\n');
+      const r = await fx.cli(['1.3.1']);
+      assert.equal(r.code, 1);
+      assert.match(r.stderr, /src\/a\.js, src\/b\.js, src\/c\.js \(and 2 more\)/);
+      assert.doesNotMatch(r.stderr, /src\/d\.js/);
+    });
+  });
+
+  test('a --root nested inside another git work tree is not that tree\'s top level: the check is skipped with the warn line, and the stamp is written', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      // the scratch copy of a build step: a folder inside a work tree, untracked there, so `ls-files` from it would flag every shipped file
+      const nested = path.join(fx.dir, 'scratch', 'copy');
+      writeFiles(nested, fixtureFiles());
+      assert.equal(fx.git(['rev-parse', '--show-toplevel'], nested).trim().length > 0, true, 'the folder is inside the work tree');
+      const lines = [];
+      const r = await stamp(nested, '1.3.1', { warn: (l) => lines.push(l) });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.deepEqual(lines, ['stamp: not a git work tree; the clean-tree check was skipped']);
+      const cli = await fx.cli(['1.3.2'], { root: nested });
+      assert.equal(cli.code, 0, cli.stderr);
+      assert.match(cli.stderr, /not a git work tree/);
+      // the work tree's own top level is still checked: the untracked scratch folder under src/ would refuse it
+      fx.write('src/extra.js', 'export {};\n');
+      const top = await fx.cli(['1.3.2']);
+      assert.equal(top.code, 1, top.stderr);
+    });
+  });
+
+  test('a committed tree whose only change is the two stamped files is stamped, and then passes the check', async () => {
+    await withFixture({ git: true }, async (fx) => {
+      const first = await fx.cli(['1.3.1']);
+      assert.equal(first.code, 0, first.stderr);
+      assert.match(first.stdout, /^stamp: written 1\.3\.1 [0-9a-f]{16}\n$/);
+      assert.equal(first.stderr, '', 'a work tree is checked, so no skipped line');
+      assert.equal(fx.git(['status', '--porcelain=v1']).split('\n').filter(Boolean).length, 2, 'only the two stamped files changed');
+      fx.git(['add', '--', '.']);
+      fx.git(['commit', '-q', '-m', 'stamp']);
+      const check = await fx.cli(['--check']);
+      assert.equal(check.code, 0, check.stderr);
+      assert.match(check.stdout, /^stamp: ok 1\.3\.1 [0-9a-f]{16}\n$/);
+      // stamping again, with the stamped files committed and nothing else changed, finds the build unchanged
+      const again = await fx.cli(['1.3.2']);
+      assert.equal(again.code, 0, again.stderr);
+      assert.match(again.stdout, /^stamp: unchanged 1\.3\.1 /);
+    });
+  });
+});
+
+describe('the command line', () => {
+  test('--help exits 0 with a first line that starts "usage: "', async () => {
+    await withFixture({}, async (fx) => {
+      const r = await fx.cli(['--help'], { withRoot: false });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout.split('\n')[0], /^usage: /);
+    });
+  });
+
+  test('written, unchanged and ok: one line each, exit 0, and nothing on stderr but the skipped-check line', async () => {
+    await withFixture({}, async (fx) => {
+      const w = await fx.cli(['1.3.1']);
+      assert.equal(w.code, 0, w.stderr);
+      assert.match(w.stdout, /^stamp: written 1\.3\.1 [0-9a-f]{16}\n$/);
+      assert.equal(w.stderr, 'stamp: not a git work tree; the clean-tree check was skipped\n');
+      const u = await fx.cli(['1.3.2']);
+      assert.equal(u.code, 0);
+      assert.match(u.stdout, /^stamp: unchanged 1\.3\.1 [0-9a-f]{16}\n$/);
+      const c = await fx.cli(['--check']);
+      assert.equal(c.code, 0);
+      assert.match(c.stdout, /^stamp: ok 1\.3\.1 [0-9a-f]{16}\n$/);
+      assert.equal(c.stderr, '');
+      const rel = await fx.cli(['2.0.0', '--release']);
+      assert.equal(rel.code, 0, rel.stderr);
+      assert.match(rel.stdout, /^stamp: written 2\.0\.0 /);
+      const rootEq = await fx.cli([`--root=${fx.dir}`, '--check'], { withRoot: false });
+      assert.equal(rootEq.code, 0, '--root=<dir> is accepted');
+    });
+  });
+
+  test('the placeholder and a changed file exit 1 with one line per problem on stderr', async () => {
+    await withFixture({}, async (fx) => {
+      const p = await fx.cli(['--check']);
+      assert.equal(p.code, 1);
+      assert.match(p.stderr, /^stamp: not stamped/m);
+      assert.equal(p.stdout, '');
+      await fx.cli(['1.3.1']);
+      fx.write('src/main.js', 'export const main = 5;\r\n');
+      const d = await fx.cli(['--check']);
+      assert.equal(d.code, 1);
+      assert.match(d.stderr, /^stamp: build differs: stamped [0-9a-f]{16}, files give [0-9a-f]{16}\n$/);
+    });
+  });
+
+  // Node resolves a symlink in the main module's URL and leaves process.argv[1] as typed; the CLI must still run, or `--check` would
+  // print nothing and exit 0 (a pass without a check). POSIX only: a symlink on Windows needs a privilege the tests don't assume.
+  const viaLinks = process.platform === 'win32' ? { skip: 'symlinks need a privilege on Windows' } : {};
+  for (const kind of ['the script file', 'the tools folder']) {
+    test(`run through a symlink to ${kind}, --check still checks and the stamp still writes`, viaLinks, async () => {
+      await withFixture({}, async (fx) => {
+        const links = fs.mkdtempSync(path.join(fx.base, 'links-'));
+        const script = path.join(links, 'stamp-link.mjs');
+        const real = path.resolve(STAMP_CLI);
+        let via;
+        if (kind === 'the script file') {
+          fs.symlinkSync(real, script);
+          via = script;
+        } else {
+          fs.symlinkSync(path.dirname(real), path.join(links, 'tools'), 'dir');
+          via = path.join(links, 'tools', path.basename(real));
+        }
+        const p = await fx.cli(['--check'], { script: via });
+        assert.equal(p.code, 1, 'the placeholder fails the check');
+        assert.match(p.stderr, /^stamp: not stamped/m);
+        const w = await fx.cli(['1.3.1'], { script: via });
+        assert.equal(w.code, 0, w.stderr);
+        assert.match(w.stdout, /^stamp: written 1\.3\.1 [0-9a-f]{16}\n$/);
+        const c = await fx.cli(['--check'], { script: via });
+        assert.equal(c.code, 0, c.stderr);
+        assert.match(c.stdout, /^stamp: ok 1\.3\.1 /);
+      });
+    });
+  }
+
+  test('a lower version and disagreeing files exit 1 with "stamp: refused: ..."', async () => {
+    await withFixture({}, async (fx) => {
+      await fx.cli(['1.3.1']);
+      const low = await fx.cli(['1.3.0']);
+      assert.equal(low.code, 1);
+      assert.match(low.stderr, /^stamp: refused: 1\.3\.0 is lower than the current 1\.3\.1$/m);
+      fx.write('version.json', '{\n  "version": "1.3.1",\n  "build": "1111111111111111"\n}\n');
+      const dis = await fx.cli(['1.3.2']);
+      assert.equal(dis.code, 1);
+      assert.match(dis.stderr, /^stamp: refused: src\/version\.js and version\.json disagree$/m);
+    });
+  });
+
+  test('usage errors exit 2 and print the usage: no version, a malformed one, an unknown flag, --release on 1.9.2, --check with a version', async () => {
+    await withFixture({}, async (fx) => {
+      const bytes = bytesOf(fx);
+      const cases = [
+        [[], /a version X\.Y\.Z or --check is required/],
+        [['1.3'], /the version must be X\.Y\.Z/],
+        [['v1.3.1'], /the version must be X\.Y\.Z/],
+        [['1.3.1', '--bogus'], /unknown argument --bogus/],
+        [['1.9.2', '--release'], /--release is allowed only for a version X\.0\.0/],
+        [['--check', '1.3.1'], /--check takes no version/],
+        [['--check', '--release'], /--check takes no --release/],
+        [['1.3.1', '1.3.2'], /only one version/],
+        [['1.3.1', '--root'], /--root needs a folder/],
+      ];
+      for (const [args, message] of cases) {
+        const r = await fx.cli(args, { withRoot: !args.includes('--root') });
+        assert.equal(r.code, 2, `${args.join(' ')}: exit ${r.code}\n${r.stderr}`);
+        assert.match(r.stderr, message, args.join(' '));
+        assert.match(r.stderr, /usage: node tools\/stamp\.mjs/);
+        assert.equal(r.stdout, '');
+      }
+      assert.deepEqual(bytesOf(fx), bytes, 'a usage error writes nothing');
+    });
+  });
+
+  test('a line holds no machine path and no file content', async () => {
+    await withFixture({}, async (fx) => {
+      const lines = [];
+      for (const args of [['1.3.1'], ['1.3.2'], ['--check'], ['1.3.0'], ['--check', 'x']]) {
+        const r = await fx.cli(args);
+        lines.push(r.stdout, r.stderr);
+      }
+      const text = lines.join('\n');
+      assert.ok(!text.includes(fx.base), 'the temporary folder is not named');
+      assert.doesNotMatch(text, /export const|<title>/);
+    });
+  });
+});

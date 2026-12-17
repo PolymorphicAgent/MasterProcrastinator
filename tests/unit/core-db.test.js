@@ -2,13 +2,15 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): `fresh: false` in putFile; `fresh: true`
 // on a kv put; `addedAt` left out; a preview putFile into masterProcrastinator; `abortOnDeadline: true` for a clean-up delete; Math.ceil in
-// putDeadlineMs.
+// putDeadlineMs. v1.3.1 (brief item 10): `replacePreview` without the `files` clear (the b_ record stays); `kv.write` as one transaction per key
+// (the atomic case fails).
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import { FILES_DB, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB, createIdbAdapter } from '../../src/core/adapters.js';
 import { FILE_PUT_STEP_BYTES, openFileStore, putDeadlineMs } from '../../src/core/db.js';
+import { COPIED_AT_KEY } from '../../src/core/preview.js';
 
 const NOW = 1_800_000_000_000;
 const MIB = 1024 * 1024;
@@ -93,7 +95,9 @@ describe('openFileStore', () => {
     assert.equal(files.mode, 'real');
     assert.equal(files.kv, null);
     assert.equal(Object.isFrozen(files), true);
-    assert.deepEqual(Object.keys(files), ['mode', 'get', 'putFile', 'putBackup', 'delete', 'listBackupIds', 'kv', 'close']);
+    // Changes on purpose in v1.3.1: `replacePreview` joins the members (null in real mode, like `kv`); v1.2.2 listed `kv` and `close` only.
+    assert.deepEqual(Object.keys(files), ['mode', 'get', 'putFile', 'putBackup', 'delete', 'listBackupIds', 'kv', 'replacePreview', 'close']);
+    assert.equal(files.replacePreview, null);
     assert.equal(fake.connections(FILES_DB).length, 1);
   });
 
@@ -105,7 +109,9 @@ describe('openFileStore', () => {
     assert.equal(files.mode, 'preview');
     assert.equal(Object.isFrozen(files), true);
     assert.equal(Object.isFrozen(files.kv), true);
-    assert.deepEqual(Object.keys(files.kv), ['get', 'put', 'delete', 'keys']);
+    // Changes on purpose in v1.3.1: `kv` gains `entries` and `write` (the copy's read and its write-back); v1.2.2 listed get, put, delete, keys.
+    assert.deepEqual(Object.keys(files.kv), ['get', 'put', 'delete', 'keys', 'entries', 'write']);
+    assert.equal(typeof files.replacePreview, 'function');
     assert.equal(writesOn(fake, FILES_DB).length, 0);
   });
 
@@ -627,6 +633,219 @@ describe('kv (preview mode only)', () => {
     }
     for (const value of [5, null, undefined, {}, ['a']]) await assert.rejects(files.kv.put('k', value), (e) => e instanceof TypeError && /files\.kv\.put/.test(e.message));
     assert.equal(fake.log.length, before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('the copy: kv.entries, kv.write and replacePreview (v1.3.1, brief item 10)', () => {
+  const PREVIEW_LAYOUT = [{ name: 'kv', keyPath: 'key' }, { name: 'files', keyPath: 'id' }];
+  const kvIds = (fake) => fake.records(PREVIEW_DB, 'kv').map(([k, v]) => [k, v.value]);
+
+  async function seeded(kvRecords = [], fileRecords = [], extra = {}) {
+    const fake = createFakeIndexedDB();
+    fake.seed(PREVIEW_DB, 1, PREVIEW_LAYOUT, [...kvRecords.map((r) => ['kv', r]), ...fileRecords.map((r) => ['files', r])]);
+    return setup('preview', { fake, ...extra });
+  }
+
+  test('in real mode replacePreview and kv are null', async () => {
+    const { files } = await setup('real');
+    assert.equal(files.replacePreview, null);
+    assert.equal(files.kv, null);
+  });
+
+  test('entries: every record as a frozen array of frozen { key, value }, sorted by code unit, a record whose value is not a string left out', async () => {
+    const { files } = await seeded([
+      { key: 'hw.b', value: '2' }, { key: 'hw.a', value: '1' }, { key: 'hw.bad', value: 5 }, { key: 'hw.none' }, { key: 'Z', value: 'upper' }, { key: 'preview.copiedAt', value: '7' },
+    ]);
+    const got = await done(files.kv.entries());
+    assert.deepEqual(got, [
+      { key: 'Z', value: 'upper' }, { key: 'hw.a', value: '1' }, { key: 'hw.b', value: '2' }, { key: 'preview.copiedAt', value: '7' },
+    ]);
+    assert.equal(Object.isFrozen(got), true);
+    assert.equal(got.every((r) => Object.isFrozen(r)), true);
+    assert.deepEqual(await done((await setup('preview')).files.kv.entries()), [], 'an empty store gives an empty array');
+  });
+
+  test('entries: a key removed between the listing and its read is left out', async () => {
+    const fake = createFakeIndexedDB();
+    fake.seed(PREVIEW_DB, 1, PREVIEW_LAYOUT, [['kv', { key: 'a', value: '1' }], ['kv', { key: 'b', value: '2' }]]);
+    const { files } = await setup('preview', { fake });
+    const other = await done(openFileStore(adaptersOf(fake, 'preview'))); // another tab: its delete is created after the listing, before the reads
+    const t = track(files.kv.entries());
+    other.kv.delete('a');
+    await settle();
+    assert.equal(t.state, 'resolved');
+    assert.deepEqual(t.value, [{ key: 'b', value: '2' }]);
+  });
+
+  test('entries: a read that never settles rejects TimeoutError at the deadline (default 10 s, deadlineMs overrides)', async () => {
+    const { fake, files } = await seeded([{ key: 'a', value: '1' }]);
+    fake.onRequest = ({ op }) => (op === 'get' ? { kind: 'never' } : undefined);
+    const t = track(files.kv.entries());
+    const s = track(files.kv.entries({ deadlineMs: 100 }));
+    await settle(); // the listings are done, the reads (made later, under the fault rule) are pending: their deadlines start here
+    fake.onRequest = null;
+    await settle(100);
+    assert.equal(s.error?.name, 'TimeoutError');
+    assert.equal(t.state, 'pending');
+    await settle(OP_DEADLINE_MS - 100);
+    assert.equal(t.error.name, 'TimeoutError');
+  });
+
+  test('write: puts and deletes land as ONE transaction on kv, created in the call\'s synchronous step; empty lists make none', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.a', value: '1' }, { key: 'hw.b', value: '2' }, { key: 'hw.c', value: '3' }]);
+    const before = fake.log.length;
+    const p = files.kv.write({ puts: [['hw.a', 'A'], ['hw.new', 'N']], deletes: ['hw.b'] });
+    assert.equal(fake.log.length, before + 1, 'the transaction exists when write() returns');
+    assert.equal(await done(p), undefined);
+    assert.equal(fake.log.length, before + 1);
+    const entry = fake.log.at(-1);
+    assert.deepEqual([entry.db, entry.store, entry.mode, entry.outcome], [PREVIEW_DB, 'kv', 'readwrite', 'complete']);
+    assert.deepEqual(entry.ops, ['put', 'put', 'delete']);
+    assert.deepEqual(kvIds(fake), [['hw.a', 'A'], ['hw.c', '3'], ['hw.new', 'N']]);
+    const n = fake.log.length;
+    assert.equal(await done(files.kv.write({})), undefined);
+    assert.equal(await done(files.kv.write({ puts: [], deletes: [] })), undefined);
+    assert.equal(await done(files.kv.write()), undefined);
+    assert.equal(fake.log.length, n, 'no transaction for empty lists');
+  });
+
+  test('write is atomic: a fault on its second put leaves the first unwritten and the delete undone', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.a', value: '1' }, { key: 'hw.gone', value: 'g' }]);
+    fake.onRequest = ({ op, key }) => (op === 'put' && key === 'hw.second' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const t = track(files.kv.write({ puts: [['hw.first', 'F'], ['hw.second', 'S']], deletes: ['hw.gone'] }));
+    fake.onRequest = null;
+    await settle();
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'QuotaExceededError', "the browser's error, unchanged");
+    assert.deepEqual(kvIds(fake), [['hw.a', '1'], ['hw.gone', 'g']]);
+  });
+
+  test('write: the deadline is putDeadlineMs of twice the keys and values (10 s for a small write, 1 s more per whole 10 MiB), deadlineMs overrides', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.a', value: '1' }]);
+    fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'never' } : undefined);
+    const small = track(files.kv.write({ puts: [['hw.small', 'x']] }));
+    const big = track(files.kv.write({ puts: [['hw.big', 'x'.repeat(6 * MIB)]] })); // 2 x 6 MiB = 12 MiB of bytes: 11 s
+    const short = track(files.kv.write({ puts: [['hw.short', 'x']] }, { deadlineMs: 50 }));
+    fake.onRequest = null;
+    await settle(50);
+    assert.equal(short.error?.name, 'TimeoutError');
+    await settle(OP_DEADLINE_MS - 50 - 1);
+    assert.equal(small.state, 'pending');
+    await settle(1);
+    assert.equal(small.error?.name, 'TimeoutError');
+    assert.equal(big.state, 'pending', 'still pending at 10 s');
+    await settle(999);
+    assert.equal(big.state, 'pending');
+    await settle(1);
+    assert.equal(big.error?.name, 'TimeoutError', 'rejected at 11 s');
+    assert.deepEqual(kvIds(fake), [['hw.a', '1']]);
+  });
+
+  test('write: a meta key, a duplicate across both lists, a non-string and every malformed shape are TypeErrors naming files.kv.write, with no transaction', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.a', value: '1' }]);
+    const before = fake.log.length;
+    const bad = [
+      [{ puts: [['preview.copiedAt', '1']] }, /meta/],
+      [{ puts: [['preview.x', '1']] }, /meta/],
+      [{ deletes: ['preview.copiedAt'] }, /meta/],
+      [{ puts: [['hw.a', '1'], ['hw.a', '2']] }, /twice/],
+      [{ puts: [['hw.a', '1']], deletes: ['hw.a'] }, /twice/],
+      [{ deletes: ['hw.a', 'hw.a'] }, /twice/],
+      [{ puts: [['hw.a', 5]] }, /value/],
+      [{ puts: [['hw.a', null]] }, /value/],
+      [{ puts: [['', 'v']] }, /key/],
+      [{ puts: [[5, 'v']] }, /key/],
+      [{ deletes: [''] }, /key/],
+      [{ deletes: [7] }, /key/],
+      [{ puts: ['hw.a'] }, /pair/],
+      [{ puts: [['hw.a']] }, /pair/],
+      [{ puts: 'x' }, /puts/],
+      [{ deletes: 'x' }, /deletes/],
+    ];
+    for (const [arg, re] of bad) {
+      await assert.rejects(files.kv.write(arg), (e) => e instanceof TypeError && /files\.kv\.write/.test(e.message) && re.test(e.message), JSON.stringify(arg));
+    }
+    await assert.rejects(files.kv.write({ puts: [['hw.a', 'v']] }, null), TypeError);
+    assert.equal(fake.log.length, before, 'no transaction for any of them');
+  });
+
+  test('replacePreview replaces everything: kv, an f_ record and a b_ record of mpPreview are gone, copiedAt is stored, masterProcrastinator is untouched', async () => {
+    const { fake, files } = await seeded(
+      [{ key: 'hw.old', value: 'o' }, { key: 'mp.settings', value: '{}' }, { key: COPIED_AT_KEY, value: '5' }],
+      [{ id: 'f_ownold', name: 'x' }, { id: 'b_pre2_100', name: 'old backup' }],
+      { seedReal: [{ id: 'f_real', name: 'real' }, { id: 'b_pre2_9', name: 'a real b_ record' }] },
+    );
+    const realBefore = JSON.stringify(fake.records(FILES_DB, 'files'));
+    const before = fake.log.length;
+    const p = files.replacePreview([['hw.tasks', '[]'], ['noFirstVisit', 'true']], { copiedAt: 1234567 });
+    assert.equal(fake.log.length, before + 1, 'created in the call\'s synchronous step');
+    assert.equal(await done(p), undefined);
+    assert.equal(fake.log.length, before + 1, 'one transaction');
+    const entry = fake.log.at(-1);
+    assert.deepEqual([entry.db, entry.store, entry.mode, entry.outcome], [PREVIEW_DB, ['kv', 'files'], 'readwrite', 'complete']);
+    assert.deepEqual(entry.ops, ['clear', 'clear', 'put', 'put', 'put']);
+    assert.deepEqual(kvIds(fake), [['hw.tasks', '[]'], ['noFirstVisit', 'true'], [COPIED_AT_KEY, '1234567']]);
+    assert.deepEqual(recordIds(fake, PREVIEW_DB), [], 'the preview\'s f_ and b_ records went with the old copy');
+    assert.equal(JSON.stringify(fake.records(FILES_DB, 'files')), realBefore, 'masterProcrastinator is untouched');
+    assert.equal(writesOn(fake, FILES_DB).length, 0);
+    // and an empty copy is a copy: just the date
+    assert.equal(await done(files.replacePreview([], { copiedAt: 0 })), undefined);
+    assert.deepEqual(kvIds(fake), [[COPIED_AT_KEY, '0']]);
+  });
+
+  test('a fault in the middle of replacePreview leaves the old copy whole', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.old', value: 'o' }, { key: COPIED_AT_KEY, value: '5' }], [{ id: 'f_ownold', name: 'x' }, { id: 'b_pre2_100', name: 'b' }]);
+    fake.onRequest = ({ op, key }) => (op === 'put' && key === 'hw.two' ? { kind: 'error', name: 'QuotaExceededError' } : undefined);
+    const t = track(files.replacePreview([['hw.one', '1'], ['hw.two', '2'], ['hw.three', '3']], { copiedAt: 99 }));
+    fake.onRequest = null;
+    await settle();
+    assert.equal(t.error?.name, 'QuotaExceededError');
+    assert.deepEqual(kvIds(fake), [['hw.old', 'o'], [COPIED_AT_KEY, '5']]);
+    assert.deepEqual(recordIds(fake, PREVIEW_DB), ['b_pre2_100', 'f_ownold']);
+  });
+
+  test('a replacePreview that passes its deadline leaves the old copy whole (default 10 s, deadlineMs overrides)', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.old', value: 'o' }, { key: COPIED_AT_KEY, value: '5' }], [{ id: 'b_pre2_100', name: 'b' }]);
+    fake.onRequest = ({ op, key }) => (op === 'put' && key === 'hw.one' ? { kind: 'late', afterMs: 60000 } : undefined);
+    const t = track(files.replacePreview([['hw.one', '1']], { copiedAt: 99 }));
+    const s = track(files.replacePreview([['hw.one', '1']], { copiedAt: 99, deadlineMs: 20 }));
+    fake.onRequest = null;
+    await settle(20);
+    assert.equal(s.error?.name, 'TimeoutError');
+    await settle(OP_DEADLINE_MS - 20 - 1);
+    assert.equal(t.state, 'pending');
+    await settle(1);
+    assert.equal(t.error?.name, 'TimeoutError');
+    await settle(70000);
+    assert.deepEqual(kvIds(fake), [['hw.old', 'o'], [COPIED_AT_KEY, '5']]);
+    assert.deepEqual(recordIds(fake, PREVIEW_DB), ['b_pre2_100']);
+  });
+
+  test('replacePreview: entries and copiedAt are checked first (a TypeError naming files.replacePreview, no transaction)', async () => {
+    const { fake, files } = await seeded([{ key: 'hw.old', value: 'o' }]);
+    const before = fake.log.length;
+    const ok = { copiedAt: 1 };
+    const bad = [
+      ['x', ok, /entries/],
+      [[['mp.settings', '{}']], ok, /copied key/],
+      [[['preview.copiedAt', '1']], ok, /copied key/],
+      [[['hw.a', '1'], ['hw.a', '2']], ok, /twice/],
+      [[['hw.a', 5]], ok, /value/],
+      [[['hw.a']], ok, /pair/],
+      [['hw.a'], ok, /pair/],
+      [[], {}, /copiedAt/],
+      [[], { copiedAt: -1 }, /copiedAt/],
+      [[], { copiedAt: 1.5 }, /copiedAt/],
+      [[], { copiedAt: '5' }, /copiedAt/],
+      [[], { copiedAt: Number.MAX_SAFE_INTEGER + 1 }, /copiedAt/],
+    ];
+    for (const [entries, options, re] of bad) {
+      await assert.rejects(files.replacePreview(entries, options), (e) => e instanceof TypeError && /files\.replacePreview/.test(e.message) && re.test(e.message), JSON.stringify([entries, options]));
+    }
+    await assert.rejects(files.replacePreview([]), (e) => e instanceof TypeError && /copiedAt/.test(e.message), 'no options at all');
+    assert.equal(fake.log.length, before);
+    assert.deepEqual(kvIds(fake), [['hw.old', 'o']]);
   });
 });
 

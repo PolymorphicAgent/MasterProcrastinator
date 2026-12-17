@@ -940,6 +940,10 @@ See `docs/agents/new-machine.md` (setup, downloads asked once and run by the par
   `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it; a `base` other than `CLASSIC_URL` or `V1_URL` is a `TypeError`.
 - `SEED_URL` (`urls.js`) is the blank same-origin page that `seed()` serves through `page.route`; a spec has no reason to
   navigate to it itself.
+- Since v1.3.1 `urls.js` also exports `PREVIEW_URL` (`'/next.html'`: the new app in preview mode, retired by the switch-over) and
+  `REAL_URL` (`'/real.html'`: the new app in real mode, **dev server only**; the switch-over makes it `'/'`). They are string
+  exports, so `specs-grep.test.js` accepts them as `.goto` arguments; a spec never writes `/next.html` or `/real.html` out. See
+  "The new app's pages" below.
 - To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
   Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root) and
   `CLASSIC_DIR` (the folder holding classic, relative to it) are exported from `paths.js` too, for a helper that needs them.
@@ -1031,6 +1035,83 @@ characterize((base, dir) => {                 // once per entry of CHARACTERIZAT
 
 - A seed meant as "a known user, no version notes" takes classic's VERSION from `classic-version.js`
   (`knownUser()`, `classicVersion()`, and `withCurrentVersion(fixture)` for fixtures), never from a literal: v1.1.6 bumps VERSION.
+
+## The new app's pages (v1.3.1)
+
+`tests/e2e/app/` opens `PREVIEW_URL` (preview mode: a copy of the real profile in `mpPreview`) and `REAL_URL` (the same page in real
+mode, on the dev server only: `/real.html` is `next.html` with its one `<meta name="mp-mode" content="preview">` swapped for `real`).
+Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Types.
+
+- **The isolation fixture** (`tests/helpers/isolation.js`). A spec that names `PREVIEW_URL` imports `test` and `expect` from it, never
+  `test` from `@playwright/test`, and calls `isolation.begin(page)`; `tests/unit/preview-isolation.test.js` fails otherwise (it also
+  refuses `newContext(`, `browser.newPage(`, `launchPersistentContext(`, `connectOverCDP(`, the three `.launch` and `rawchrome.js` in such a
+  spec, and `PREVIEW_URL` in a helper but `urls.js` and `isolation.js`: a helper takes the URL from its caller). The fixture is
+  `{ auto: true }`, so every test of the spec is watched, whether or not it names `isolation`.
+
+  ```js
+  import { test, expect } from '../../helpers/isolation.js';
+  import { PREVIEW_URL } from '../../helpers/urls.js';
+
+  test('...', async ({ page, context, isolation }) => {
+    await seedApp(page, 'v1-classic-shared-files');   // real storage; `page` stays at SEED_URL for the whole test
+    await isolation.begin(page);                      // the "before" snapshot, after seeding and before the first preview page
+    const p = await context.newPage();                // a preview (or classic) page is another page of the same context
+    await p.goto(PREVIEW_URL);
+    ...
+  });                                                 // teardown: every page closed, the "after" snapshot compared
+  ```
+
+  `begin` and `pause` always snapshot from a page at `SEED_URL` (a page elsewhere is sent there the way `seed()` does), so `page` is never an
+  app page. The snapshot is every `localStorage` entry, the names of the databases but `mpPreview`, and `masterProcrastinator`'s version, stores
+  and records (a Blob as its size, type and SHA-256); it **never creates a database** (it opens `masterProcrastinator` only when
+  `indexedDB.databases()` lists it, with no version). The teardown fails on: a preview navigation before `begin`, or with no `begin` at all,
+  or while paused; any call the **spy** reported; and any `isolationDiff` line after the test (`tests/helpers/isolation-diff.js`, pure: one
+  line per difference, naming the key, record id, database or `version`, **never a value**). The spy is one init script on every page of the
+  context that acts only on a page whose path ends in `/next.html`: it wraps `Storage.prototype.setItem`, `removeItem` and `clear`,
+  `LockManager.prototype.request` for any name but `mp.preview`, `deleteDatabase`, `open` of `masterProcrastinator` with a version other than 1,
+  and a `readwrite` transaction on a `masterProcrastinator` connection, and reports the kind and the name (never a value) through an
+  `exposeBinding`. A test's own init script that replaces a wrapper (test 8b's broken `open`) never adds an allowance.
+- **`isolation.pause(page)`** brackets a real write a test makes on purpose between two preview phases (preview test 3's classic edit): close
+  every preview page first, `pause` (it checks that nothing real changed so far), make the real write in another page and close it, then
+  `begin` again for the new baseline. A preview navigation while paused fails the test.
+- **One context per test.** Use the test's own `context` (`context.newPage()` for a second tab); the fixture watches one context. A context
+  option comes from `test.use` in a `test.describe` (preview test 7b's `javaScriptEnabled: false`, which the fixture does not judge: no
+  script runs, so nothing can write).
+- **`seedApp(page, fixtureName, { local, files })`** (`tests/e2e/app/support.js`) seeds a fixture as a known classic user's profile: its list
+  **sealed** (`sealedLocal`), `noFirstVisit`, and classic's own `lastLoadedVersion` (`LOADED` of `store-support.js`), so classic opened later in
+  the same test loads it and writes nothing (the `v2-fixtures.spec.js` precedent; the fixtures themselves carry version 1.0 and no seal, which
+  classic would write over). Its files go in **only where a Blob can be stored** (`canStoreBlob`; Playwright's WebKit cannot, so the test says
+  `untestable` or is skipped there with its reason). `seedLocalOnly` sets the same keys without opening IndexedDB at all (a profile with no
+  `masterProcrastinator`: `seed()` would create it).
+- **Reading the boot.** `html[data-mp-boot]` leaves `booting` for `ready`, `second-tab`, `unsupported` or `failed` (`waitBooted`);
+  `bootOf(page)` is `import('/src/main.js')` in `page.evaluate` (the page's own module instance) and its `boot` promise: `status`, `mode`,
+  `cause`, `version`, `build`. The same import gives `store` (`store.addItem(...)`, `store.tasks()`, `store.state()`, `store.idle()`) and
+  `preview` (`{ flush, reset, state }`) of a `ready` page. `#app-status` (`Loaded N items.`, plus ` Read-only (<reason>).`) and `#app`'s
+  `data-count` are what the page shows.
+- **Never wait for the write-back's timer** (500 ms after a change, at most 2 s after the first of a burst): call `preview.flush()` through
+  the page (`flushPreview`), expect `written` or `idle`, and read the result. Quiet a page (`store.idle()`, `flush`, `preview.state()` is
+  `{ dirty: 0, writing: false, failed: null }`) before comparing `mpPreview` across a step.
+- **The raw readers** (`support.js`): `readPreview(page)` is `mpPreview`'s `kv` (key to value) and `files` (id, name, type, `createdAt`, size), opened
+  only when `indexedDB.databases()` lists it; `realRecordIds(page)` the real `files` store's ids, never creating it; `databaseNames`;
+  `waitPreviewLockFree` (`navigator.locks.query()` shows no held `mp.preview`: wait for it before opening the next preview page after a
+  `pagehide`).
+- **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
+  (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
+  `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
+  counting the `readwrite` transactions made after) and expects `failed` with cause `hidden`, nothing written after it and the next tab
+  `ready`; that init script is a string (`addInitScript` of a function's `toString()`), because the page runs it before any module.
+- **Real-mode tests** open `REAL_URL` with `test` from `@playwright/test` (no preview page, no isolation fixture): the first-load steps run
+  on real fixture data, and classic opened in a second page shows what the store wrote. WebKit's `pre2` fails (no Blob), so its store is
+  read-only `first-load`, which real test 1 asserts instead; `mp.protectedFiles` and `mp.lockGen` may be written there. Two `REAL_URL` pages
+  of one context share the `mp.tasks` lock and the `storage` events; `holdStale(page)` (`store-support.js`) installed before the `goto` stops
+  a page's `storage` events, so `pageshow` with `persisted` can be shown to `resync`; `page.clock.install()` drives the 20-minute tick.
+- **`tests/helpers/stamp-fixture.js`** (v1.3.1; Node only) is behind `stamp.test.js`, `stamp-agreement.test.js` and `stamp-checkout.test.js`:
+  `makeFixture({ git, files, gitattributes })` builds a small site-shaped tree in a temporary folder (`index.html`, `js/a.js`, `next.html`,
+  `src/main.js`, `src/version.js`, `version.json`, `styles/a.css`, `img/a.png` holding CR LF bytes) with the stamp CLI and git run as
+  `fx.cli()` and `fx.git()`. **Every git command and every stamp child runs with `GIT_CONFIG_NOSYSTEM=1`, an empty `GIT_CONFIG_GLOBAL` in the
+  fixture's own folder, and an author and committer whose address has no dot**, so no user or system setting (`commit.gpgsign`,
+  `core.hooksPath`, `init.templateDir`, `core.autocrlf`) applies. A test that runs git on a fixture uses `gitEnvFor`, never the process's
+  own environment, and removes its folder with `fx.cleanup()`.
 
 ## Fixtures (`tests/fixtures/`)
 

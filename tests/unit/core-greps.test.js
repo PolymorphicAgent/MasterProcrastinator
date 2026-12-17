@@ -48,19 +48,42 @@
 //   schema    validators stay pure for the theme engine.
 //   Existing rules cover the three new files unchanged (io.js calls `files.putFile` only through `putPlan` and `files.delete` only through
 //   `cleanUp`, both in inline.js, so the records rule has nothing to add).
+//   html sinks (v1.3.1, item 12; roadmap section 3, Trusted Types) `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `document.writeln`,
+//             `createContextualFragment`, `setHTMLUnsafe`, `parseHTMLUnsafe` (also `Document.parseHTMLUnsafe`), `parseFromString` and `srcdoc`,
+//             each a whole word in comment-stripped text (so the string spelling `el['innerHTML']` counts too), appear only in a file that creates
+//             the policy `'mp-md'` (none today, so nowhere); `eval(` and `new Function` appear nowhere (`retrieval(` passes, `window.eval(` fails).
+//   policies  every `createPolicy(` call's first argument is the string literal `'mp-md'` or `'mp-sw'`, each name is created in at most one file, and
+//             at most two files call `createPolicy(` at all. The rule is by content, not by file name: v1.3.3 and v1.7.1 create the two policies.
+//   fetch     a `fetch(` call (`/\bfetch\s*\(/`: `window.fetch(` counts, `prefetch(` does not) takes a string or template literal whose source text (for a
+//             template, its static text before the first `${`, which must be non-empty) has no backslash, no ASCII whitespace and no control
+//             character (the URL parser strips a tab or a line feed anywhere and trims leading spaces and C0 controls, and reads `\` as `/`),
+//             is not a scheme (`/^[a-z][a-z0-9+.-]*:/i`) and does not start with `//`: so it is a same-origin path. A template literal with an
+//             interpolation also needs a static prefix that holds a `/`, `?` or `#` and is not a lone `/` (what an interpolation adds can finish a
+//             scheme, `https` + `://x.test/`, or an authority, `/` + `/x.test/`): `version-readmes/${v}.md`, `/api/${kind}/${id}`, `./${name}.json` and
+//             `?q=${q}` pass, `/${p}`, `https${rest}` and `version${v}.json` fail. Any other first argument (an identifier, a call, a template that
+//             starts with `${`) fails. No `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource` or `importScripts` anywhere in src/. Accepted
+//             limit: a literal that is later rewritten through a variable passes; review catches that.
+//   static    no dynamic import in src/ (`/\bimport\s*\(/` on comment-stripped text, so `import ('./x.js')` fails; `import.meta` passes). Where a static import
+//   imports   may point is v1.3.1's tests/unit/newapp-imports.test.js.
+//   batch     no file of src/ but db.js and adapters.js has a `.batch(` call: every multi-record write of the preview database is db.js's.
+//   preview   (v1.3.1, brief acceptance) src/main.js, src/ui/preview-banner.js and src/core/preview.js, read raw (comments included), hold none of
+//   files     `localStorage`, `indexedDB` or `navigator.locks`.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
 // `local.set(LOCK_GEN_KEY, x)` in store.js (lock gen). v1.2.4's: a `local.set(KEYS.schema, '2')` in store.js (first-load keys) and a
 // `withTasksLock(` call in inline.js (lock callers). v1.2.5's: the store-keys rule without the two active-theme names (the planted io.js
 // write passes), the `navigator.storage` rule scanning only io.js, the io.js write rule matching every `.set(` (the planted `cache.set(id, d)`
-// fails), and the rule ignoring the receiver (the planted `tx.env.local.set('x', y)` passes).
+// fails), and the rule ignoring the receiver (the planted `tx.env.local.set('x', y)` passes). v1.3.1's: the sink rule ignoring `outerHTML` (its
+// planted case passes), the fetch rule accepting an identifier, and the fetch rule accepting a backslash after the first slash (the planted
+// `'/\\x.test/'` passes).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -361,6 +384,146 @@ function themeschemaImports(sources) {
 const LOCK_CALLERS = [ADAPTERS, REFS, STORE];
 function lockCallers(sources) {
   return Object.entries(sources).filter(([, text]) => /\bwithTasksLock\s*\(/.test(stripComments(text))).map(([file]) => file).sort();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.3.1 (item 12): the Trusted Types, fetch, import and batch rules (roadmap section 3).
+
+const SINK_NAMES = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'createContextualFragment', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'parseFromString', 'srcdoc'];
+const SINK_PATTERNS = [
+  ...SINK_NAMES.map((name) => [name, new RegExp(`\\b${name}\\b`)]),
+  ['document.write', /\bdocument\s*(?:\.\s*write\b|\[\s*(['"`])write\1\s*\])/],
+  ['document.writeln', /\bdocument\s*(?:\.\s*writeln\b|\[\s*(['"`])writeln\1\s*\])/],
+];
+const POLICY_CALL = /\bcreatePolicy\s*\(/g;
+const POLICY_NAMES = ['mp-md', 'mp-sw'];
+
+/** The names of the policies a file creates, from the first argument of each `createPolicy(` call (null for an argument that is no allowed literal). */
+function policyCalls(text) {
+  const code = stripComments(text);
+  const out = [];
+  for (let m = POLICY_CALL.exec(code); m !== null; m = POLICY_CALL.exec(code)) {
+    const first = splitArguments(argumentText(code, m.index + m[0].length - 1))[0] ?? '';
+    const lit = /^(['"])([^'"\\]*)\1$/.exec(first);
+    out.push(lit !== null && POLICY_NAMES.includes(lit[2]) ? lit[2] : null);
+  }
+  return out;
+}
+
+/** [{ file, rule }] for every html sink outside a file that creates the policy 'mp-md', and every eval or new Function anywhere. */
+function sinkUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    if (!policyCalls(text).includes('mp-md')) {
+      for (const [rule, re] of SINK_PATTERNS) if (re.test(code)) found.push({ file, rule });
+    }
+    if (/\beval\s*\(/.test(code)) found.push({ file, rule: 'eval' });
+    if (/\bnew\s+Function\b/.test(code)) found.push({ file, rule: 'new Function' });
+  }
+  return found;
+}
+
+/** The problems of the policy rule over `sources`: [] when every createPolicy call names mp-md or mp-sw, each in one file, and at most two files call it. */
+function policyProblems(sources) {
+  const problems = [];
+  const created = new Map(); // name -> files
+  const callers = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const names = policyCalls(text);
+    if (names.length === 0) continue;
+    callers.push(file);
+    for (const name of names) {
+      if (name === null) problems.push(`${file}: a createPolicy( call whose first argument is not the literal 'mp-md' or 'mp-sw'`);
+      else created.set(name, [...new Set([...(created.get(name) ?? []), file])]);
+    }
+  }
+  for (const [name, files] of created) if (files.length > 1) problems.push(`'${name}' is created in ${files.length} files`);
+  if (callers.length > 2) problems.push(`${callers.length} files call createPolicy(, at most 2 may`);
+  return problems;
+}
+
+/** Why a URL literal's source text is not a plain same-origin path (null when it is one). `text` is the source text between the quotes. */
+function urlLiteralProblem(text) {
+  if (text === '') return 'an empty static text';
+  if (/\\/.test(text)) return 'a backslash';
+  if (/[\u0000-\u0020\u007f]/.test(text)) return 'ASCII whitespace or a control character';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return 'a scheme';
+  if (text.startsWith('//')) return 'a protocol-relative start';
+  return null;
+}
+
+/**
+ * Why the static text before an interpolation does not pin a same-origin path (null when it does). What an interpolation adds can finish a
+ * scheme (`https` + `://x.test/`) or an authority (`/` + `/x.test/`), so the prefix must hold a `/`, `?` or `#` (after which the rest can only
+ * be a path, a query or a fragment) and must not be a lone `/`.
+ */
+function interpolationProblem(prefix) {
+  if (prefix === '/') return 'a lone "/" before an interpolation (it can become //host)';
+  if (!/[/?#]/.test(prefix)) return 'a static prefix with no "/", "?" or "#" before an interpolation (it can become a scheme or a host)';
+  return null;
+}
+
+/** [{ file, text, why }] for every `fetch(` call whose first argument is not a string or template literal holding a same-origin path. */
+function fetchProblems(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    const re = /\bfetch\s*\(/g;
+    for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+      const first = splitArguments(argumentText(code, m.index + m[0].length - 1))[0] ?? '';
+      let why;
+      const str = /^(['"])((?:[^'"\\\n]|\\[\s\S])*)\1$/.exec(first);
+      if (str !== null && str[1] === first[0]) {
+        // a quote of the other kind inside is fine; the same kind unescaped would have ended the literal
+        why = urlLiteralProblem(str[2]);
+      } else if (first.startsWith('`') && first.endsWith('`') && first.length >= 2) {
+        const body = first.slice(1, -1);
+        const cut = body.indexOf('${');
+        const prefix = cut === -1 ? body : body.slice(0, cut);
+        why = urlLiteralProblem(prefix) ?? (cut === -1 ? null : interpolationProblem(prefix));
+      } else {
+        why = 'a first argument that is not a string or template literal';
+      }
+      if (why !== null) found.push({ file, text: first, why });
+    }
+  }
+  return found;
+}
+
+const NETWORK_NAMES = /\b(?:XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts)\b/;
+function networkUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    const m = NETWORK_NAMES.exec(stripComments(text));
+    if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+/** [{ file }] for every dynamic `import(` in src/ (the spelling `import ('./x.js')` included; `import.meta` is not one). */
+function dynamicImports(sources) {
+  return Object.entries(sources).filter(([, text]) => /\bimport\s*\(/.test(stripComments(text))).map(([file]) => ({ file }));
+}
+
+/** [{ file }] for every file but db.js and adapters.js with a `.batch(` call. */
+function batchCalls(sources) {
+  return Object.entries(sources)
+    .filter(([file, text]) => file !== DB && file !== ADAPTERS && /\.\s*batch\s*\(/.test(stripComments(text)))
+    .map(([file]) => ({ file }));
+}
+
+/** The three files of the preview page, read raw: [{ file, text }] for each one that names a storage API (comments included). */
+const PREVIEW_FILES = ['src/main.js', 'src/ui/preview-banner.js', 'src/core/preview.js'];
+function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
+  const found = [];
+  for (const file of PREVIEW_FILES) {
+    const full = path.join(root, file);
+    if (!fs.existsSync(full)) continue;
+    const m = /localStorage|indexedDB|navigator\.locks/.exec(fs.readFileSync(full, 'utf8'));
+    if (m) found.push({ file, text: m[0] });
+  }
+  return found;
 }
 
 describe('the source tree is what the greps read', () => {
@@ -831,5 +994,229 @@ describe('the header comment names v1.2.5\'s rules', () => {
     assert.match(head, /`navigator\.storage` appears only in src\/core\/storage\.js/);
     assert.match(head, /io\.js writes no storage key itself/);
     assert.match(head, /themeschema\.js imports nothing/);
+  });
+});
+
+describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
+  test('the real tree has none (no file creates the policy mp-md yet, so no file may hold a sink)', () => {
+    assert.deepEqual(sinkUses(readSources()), []);
+  });
+
+  test('planted sources: each sink, in code or as a string key, fails in a file that creates no policy', () => {
+    const plant = (text, file = 'src/ui/a.js') => sinkUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant('el.innerHTML = x;'), ['innerHTML']);
+    assert.deepEqual(plant('el.outerHTML = x;'), ['outerHTML']);
+    assert.deepEqual(plant("el.insertAdjacentHTML('beforeend', x);"), ['insertAdjacentHTML']);
+    assert.deepEqual(plant('document.write(x);'), ['document.write']);
+    assert.deepEqual(plant('document.writeln(x);'), ['document.writeln']);
+    assert.deepEqual(plant("document['write'](x);"), ['document.write']);
+    assert.deepEqual(plant('frame.srcdoc = x;'), ['srcdoc']);
+    assert.deepEqual(plant('Document.parseHTMLUnsafe(x);'), ['parseHTMLUnsafe']);
+    assert.deepEqual(plant('el.setHTMLUnsafe(x);'), ['setHTMLUnsafe']);
+    assert.deepEqual(plant('range.createContextualFragment(x);'), ['createContextualFragment']);
+    assert.deepEqual(plant('new DOMParser().parseFromString(x, "text/html");'), ['parseFromString']);
+    assert.deepEqual(plant("el['innerHTML'] = x;"), ['innerHTML']);
+    assert.deepEqual(plant("el['outerHTML'] = x;"), ['outerHTML']);
+    assert.deepEqual(plant('el.innerHTML = a; el.outerHTML = b;'), ['innerHTML', 'outerHTML']);
+  });
+
+  test('planted sources pass: the same sinks in a file that creates the policy mp-md; a policy of another name does not excuse them', () => {
+    const policy = "const policy = trustedTypes.createPolicy('mp-md', { createHTML: (s) => s });\n";
+    for (const sink of ['el.innerHTML = x;', 'el.outerHTML = x;', "el.insertAdjacentHTML('beforeend', x);", 'document.write(x);', 'frame.srcdoc = x;', 'Document.parseHTMLUnsafe(x);']) {
+      assert.deepEqual(sinkUses({ 'src/ui/md.js': policy + sink }), [], sink);
+    }
+    assert.equal(sinkUses({ 'src/ui/sw.js': "trustedTypes.createPolicy('mp-sw', {});\nel.innerHTML = x;" }).length, 1);
+    assert.equal(sinkUses({ 'src/ui/o.js': "trustedTypes.createPolicy('other', {});\nel.innerHTML = x;" }).length, 1);
+  });
+
+  test('planted sources pass: a comment, a longer name and an unrelated word', () => {
+    const plant = (text) => sinkUses({ 'src/ui/b.js': text });
+    assert.deepEqual(plant('// el.innerHTML = x\n/* document.write(x) */'), []);
+    assert.deepEqual(plant('const innerHTMLLength = 1; const myouterHTML = 2; const srcdocs = []; el.textContent = x;'), []);
+    assert.deepEqual(plant('document.writer(x); document.writes = 1;'), []);
+    assert.deepEqual(plant('reparseFromStrings(x);'), []);
+  });
+
+  test('eval( and new Function fail anywhere, window.eval( too; retrieval( and a longer name pass', () => {
+    const plant = (text, file = 'src/ui/b.js') => sinkUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant('eval(x);'), ['eval']);
+    assert.deepEqual(plant('window.eval(x);'), ['eval']);
+    assert.deepEqual(plant('globalThis.eval (x);'), ['eval']);
+    assert.deepEqual(plant('const f = new Function("return 1");'), ['new Function']);
+    assert.deepEqual(plant('const f = new   Function(a, b);'), ['new Function']);
+    assert.deepEqual(plant("trustedTypes.createPolicy('mp-md', {});\neval(x);", 'src/ui/md.js'), ['eval'], 'the policy file is no excuse for eval');
+    assert.deepEqual(plant('retrieval(x); const evaluate = 1; evaluate(x); const newFunction = 1; // eval(x)'), []);
+  });
+});
+
+describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at most two files (v1.3.1, item 12)', () => {
+  test('the real tree creates none', () => {
+    assert.deepEqual(policyProblems(readSources()), []);
+    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0), []);
+  });
+
+  test('planted sources pass: mp-md in one file and mp-sw in another, a comment, and a longer name', () => {
+    assert.deepEqual(policyProblems({ 'src/ui/md.js': "trustedTypes.createPolicy('mp-md', {});", 'src/ui/sw.js': 'window.trustedTypes.createPolicy("mp-sw", {});' }), []);
+    assert.deepEqual(policyProblems({ 'src/ui/md.js': "trustedTypes.createPolicy('mp-md', {});" }), []);
+    assert.deepEqual(policyProblems({ 'src/ui/a.js': "// trustedTypes.createPolicy('other', {});\n/* createPolicy(x) */ const createPolicyNote = 1; recreatePolicy('x');" }), []);
+  });
+
+  test("planted sources fail: another name, a variable name, a template name and no argument", () => {
+    assert.equal(policyProblems({ 'src/ui/a.js': "trustedTypes.createPolicy('other', {});" }).length, 1);
+    assert.equal(policyProblems({ 'src/ui/a.js': 'trustedTypes.createPolicy(name, {});' }).length, 1);
+    assert.equal(policyProblems({ 'src/ui/a.js': 'trustedTypes.createPolicy(`mp-md`, {});' }).length, 1);
+    assert.equal(policyProblems({ 'src/ui/a.js': "trustedTypes.createPolicy('mp-md' + x, {});" }).length, 1);
+    assert.equal(policyProblems({ 'src/ui/a.js': 'trustedTypes.createPolicy();' }).length, 1);
+  });
+
+  test("planted sources fail: 'mp-md' created in two files, and three files calling createPolicy( at all", () => {
+    const problems = policyProblems({ 'src/ui/a.js': "trustedTypes.createPolicy('mp-md', {});", 'src/ui/b.js': "trustedTypes.createPolicy('mp-md', {});" });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /'mp-md' is created in 2 files/);
+    assert.equal(policyProblems({ 'src/ui/a.js': "createPolicy('mp-md', {});", 'src/ui/b.js': "createPolicy('mp-sw', {});", 'src/ui/c.js': "createPolicy('mp-sw', {});" }).length, 2, 'mp-sw twice, and three callers');
+    const three = policyProblems({ 'src/ui/a.js': "createPolicy('mp-md', {});", 'src/ui/b.js': "createPolicy('mp-sw', {});", 'src/ui/c.js': "createPolicy('other', {});" });
+    assert.ok(three.some((p) => /3 files call createPolicy/.test(p)));
+  });
+});
+
+describe('fetch: a string or template literal with a same-origin path; no other network API (v1.3.1, item 12)', () => {
+  test('the real tree has no fetch call and no other network API', () => {
+    assert.deepEqual(fetchProblems(readSources()), []);
+    assert.deepEqual(networkUses(readSources()), []);
+  });
+
+  test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {
+    const plant = (text) => fetchProblems({ 'src/ui/a.js': text }).length;
+    assert.equal(plant("fetch('https://x.test/');"), 1);
+    assert.equal(plant("fetch('http://x.test/');"), 1);
+    assert.equal(plant("fetch('HTTPS://x.test/');"), 1);
+    assert.equal(plant("fetch('data:text/plain,x');"), 1);
+    assert.equal(plant("fetch('//x');"), 1);
+    assert.equal(plant('fetch(url);'), 1);
+    assert.equal(plant('fetch(makeUrl());'), 1);
+    assert.equal(plant("fetch('a' + b);"), 1);
+    assert.equal(plant('fetch(`${u}/x`);'), 1);
+    assert.equal(plant('fetch();'), 1);
+    assert.equal(plant("window.fetch('//x');"), 1);
+    assert.equal(plant("globalThis.fetch ('https://x.test');"), 1);
+    assert.equal(plant('fetch(`https://${host}/x`);'), 1);
+    assert.equal(plant("fetch('');"), 1);
+  });
+
+  test('planted sources fail: a backslash, a leading space and a tab or a line feed between the slashes (the URL parser reads each as protocol-relative)', () => {
+    const plant = (text) => fetchProblems({ 'src/ui/a.js': text }).length;
+    assert.equal(plant("fetch('/\\\\x.test/');"), 1, 'the source text is /\\x.test/');
+    assert.equal(plant("fetch('\\\\\\\\x.test/');"), 1);
+    assert.equal(plant("fetch(' //x.test/');"), 1);
+    assert.equal(plant("fetch('/" + String.fromCharCode(9) + "/x.test/');"), 1, 'a literal tab between the slashes');
+    assert.equal(plant("fetch('/\\n/x.test/');"), 1, 'an escaped line feed has a backslash');
+    assert.equal(plant('fetch(`/' + String.fromCharCode(9) + '/x.test/`);'), 1);
+    assert.equal(plant('fetch(`/\\\\x.test/${a}`);'), 1);
+    assert.equal(plant("fetch('/" + String.fromCharCode(0) + "x');"), 1, 'a control character');
+    assert.equal(plant("fetch('/" + String.fromCharCode(127) + "x');"), 1);
+  });
+
+  test('planted sources fail: a template whose static prefix an interpolation can turn into another origin (a lone /, the start of a scheme)', () => {
+    const plant = (text) => fetchProblems({ 'src/ui/a.js': text }).length;
+    assert.equal(plant('fetch(`/${p}`);'), 1, 'p = "/evil.test/" makes //evil.test/');
+    assert.equal(plant('fetch(`https${rest}`);'), 1, 'rest = "://evil.test/" makes https://evil.test/');
+    assert.equal(plant('fetch(`h${x}`);'), 1);
+    assert.equal(plant('fetch(`a${x}/b`);'), 1, 'the first interpolation ends the static prefix');
+    assert.equal(plant('fetch(`version${v}.json`);'), 1, 'no / before the interpolation');
+    assert.equal(plant('fetch(`/${p}/${q}`);'), 1);
+    assert.equal(plant('fetch(`//${p}`);'), 1);
+  });
+
+  test('planted sources pass: a relative file, a template with a static prefix, an absolute path and the other quote kinds', () => {
+    const plant = (text) => fetchProblems({ 'src/ui/a.js': text });
+    assert.deepEqual(plant("fetch('version.json');"), []);
+    assert.deepEqual(plant('fetch(`version-readmes/${v}.md`);'), []);
+    assert.deepEqual(plant("fetch('/api/health');"), []);
+    assert.deepEqual(plant('fetch("./about.md", { cache: "no-store" });'), []);
+    assert.deepEqual(plant("fetch('a/b.json', { method: 'GET' }).then((r) => r.json());"), []);
+    assert.deepEqual(plant('prefetch(x); const fetcher = 1; refetch(y); fetchAll(z); myfetch(w);'), []);
+    assert.deepEqual(plant("// fetch(url)\n/* fetch('https://x.test') */"), []);
+    assert.deepEqual(plant('fetch(`/api/${kind}/${id}`);'), []);
+    assert.deepEqual(plant('fetch(`./${name}.json`);'), [], 'a "./" prefix pins a relative path');
+    assert.deepEqual(plant('fetch(`/v/${name}`);'), [], '"/" and a fixed segment');
+    assert.deepEqual(plant('fetch(`?q=${q}`);'), [], 'a query only');
+    assert.deepEqual(plant('fetch(`/`);'), [], 'a template with no interpolation is a plain string');
+  });
+
+  test('the other network APIs fail anywhere in src/: new WebSocket(, XMLHttpRequest, sendBeacon, EventSource, importScripts; a comment passes', () => {
+    const plant = (text) => networkUses({ 'src/ui/a.js': text }).length;
+    assert.equal(plant("const s = new WebSocket('wss://x.test');"), 1);
+    assert.equal(plant('new XMLHttpRequest();'), 1);
+    assert.equal(plant('navigator.sendBeacon(url, data);'), 1);
+    assert.equal(plant("new EventSource('/events');"), 1);
+    assert.equal(plant("importScripts('x.js');"), 1);
+    assert.equal(plant('// new WebSocket(x)\n/* sendBeacon */ const WebSockets = 1; const MyEventSourceLike = 2;'), 0);
+  });
+});
+
+describe('static imports only: no dynamic import( in src/ (v1.3.1, item 12)', () => {
+  test('the real tree has none', () => {
+    assert.deepEqual(dynamicImports(readSources()), []);
+  });
+
+  test("planted sources fail: import('./x.js'), import ('./x.js') and an await import; import.meta.url, an import line, a comment and a longer name pass", () => {
+    const plant = (text) => dynamicImports({ 'src/ui/a.js': text }).length;
+    assert.equal(plant("import('./x.js');"), 1);
+    assert.equal(plant("import ('./x.js');"), 1);
+    assert.equal(plant("const m = await import(`./${name}.js`);"), 1);
+    assert.equal(plant("const m = import\n('./x.js');"), 1);
+    assert.equal(plant('const here = import.meta.url;'), 0);
+    assert.equal(plant("import { a } from './x.js';\nexport { b } from './y.js';"), 0);
+    assert.equal(plant("// import('./x.js')\n/* import ('./y.js') */"), 0);
+    assert.equal(plant('const reimport = 1; myimport(x); important(y);'), 0);
+  });
+});
+
+describe('batch: only db.js and adapters.js call .batch( (v1.3.1, item 12)', () => {
+  test('no other file of src/ does', () => {
+    assert.deepEqual(batchCalls(readSources()), []);
+  });
+
+  test('db.js itself calls it (the rule is not vacuous)', () => {
+    assert.match(stripComments(readSources()[DB]), /\.batch\(/);
+  });
+
+  test('planted sources: x.batch( in src/main.js and src/core/store.js fails, db.js and adapters.js and a comment pass', () => {
+    assert.deepEqual(batchCalls({ 'src/main.js': "files.batch(['kv'], ops);" }), [{ file: 'src/main.js' }]);
+    assert.deepEqual(batchCalls({ [STORE]: 'own\n  .batch(x, y);' }), [{ file: STORE }]);
+    assert.deepEqual(batchCalls({ [DB]: 'own.batch(x, y);', [ADAPTERS]: 'handle.batch(x, y);' }), []);
+    assert.deepEqual(batchCalls({ 'src/main.js': '// files.batch(x)\n/* a.batch(y) */ const batchSize = 1; runBatch(x);' }), []);
+  });
+});
+
+describe('the preview page\'s own files name no storage API, comments included (v1.3.1, acceptance)', () => {
+  test('main.js, ui/preview-banner.js and core/preview.js hold none of localStorage, indexedDB or navigator.locks', () => {
+    assert.deepEqual(previewFileStorageWords(), []);
+  });
+
+  test('core/preview.js exists (the rule is not vacuous), and a planted file that names one is found', () => {
+    assert.ok(fs.existsSync(fileURLToPath(new URL('../../src/core/preview.js', import.meta.url))));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src/ui'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/ui/preview-banner.js'), '// the banner never touches localStorage\n');
+      fs.mkdirSync(path.join(root, 'src/core'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/core/preview.js'), 'export const a = 1;\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/ui/preview-banner.js', text: 'localStorage' }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the header comment names v1.3.1\'s rules', () => {
+  test('this file\'s own header names the html sinks, the policies, fetch, static imports, batch and the preview files', () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 120).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /html sinks \(v1\.3\.1, item 12/);
+    assert.match(head, /policies {2}every `createPolicy\(` call's first argument/);
+    assert.match(head, /fetch {5}a `fetch\(` call/);
+    assert.match(head, /no dynamic import in src\//);
+    assert.match(head, /no file of src\/ but db\.js and adapters\.js has a `\.batch\(` call/);
+    assert.match(head, /src\/main\.js, src\/ui\/preview-banner\.js and src\/core\/preview\.js, read raw/);
   });
 });

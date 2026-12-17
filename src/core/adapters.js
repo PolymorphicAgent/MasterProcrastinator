@@ -1,10 +1,13 @@
-// src/core/adapters.js (v1.2.1; v1.2.2 adds mpPreview and the lock token; v1.2.3 the fresh-read guard; roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2
+// src/core/adapters.js (v1.2.1; v1.2.2 adds mpPreview and the lock token; v1.2.3 the fresh-read guard; v1.3.1 the preview's batch; roadmap §3, §4.1, §4.4, §4.10): the ONLY module of v2
 // that touches browser storage.
 //
 // What it holds:
 //   - createLocalAdapter: the `localStorage` adapter (get, set, remove, keys, onChange) and its `storage` event filter.
 //   - createIdbAdapter: the IndexedDB adapter over classic's `masterProcrastinator` database (open, then get, keys, put,
-//     delete, close; every call has a deadline, a write that timed out never lingers).
+//     delete, close; every call has a deadline, a write that timed out never lingers), and on a handle of `mpPreview` only (v1.3.1) `batch`:
+//     several puts, deletes and clears over its stores in ONE transaction (the copy of the real profile, and Reset, are written whole or not
+//     at all, §4.10). Any other database refuses it with a TypeError, a read-only handle with a ReadOnlyError, so no code path can clear, or
+//     write several records of, classic's `masterProcrastinator`.
 //   - ReadOnlyError and the `readOnly` form of both adapters (preview mode refuses every write before the browser).
 //   - createAdapters({ mode }): the real adapters, or the read-only ones over the same browser objects plus the preview's own
 //     writable adapter over `mpPreview` (v1.2.2, §4.10).
@@ -332,6 +335,78 @@ function makeHandle(db, name, readOnly) {
     });
   }
 
+  // v1.3.1 (§4.10): several writes of the preview's own database in ONE transaction. `stores` names the stores of the transaction, `ops` is
+  // an array of { op: 'put', store, record } | { op: 'delete', store, key } | { op: 'clear', store }, requested in order. The transaction is
+  // created in this call's synchronous step (a `pagehide` flush relies on it existing when the handler returns). It resolves at `complete`,
+  // rejects with the transaction's error at `abort` (nothing of the batch lands) and at the deadline aborts it and rejects TimeoutError.
+  function batch(stores, ops, { deadlineMs = OP_DEADLINE_MS } = {}) {
+    return new Promise((resolve, reject) => {
+      if (name !== PREVIEW_DB) throw fail('idb.batch', 'only the preview database takes a batch');
+      if (readOnly) throw new ReadOnlyError('batch', name);
+      if (!Array.isArray(stores) || stores.length === 0) throw fail('idb.batch', 'stores must be a non-empty array');
+      for (let i = 0; i < stores.length; i++) {
+        const s = stores[i];
+        if (typeof s !== 'string' || s === '') throw fail('idb.batch', 'stores must hold non-empty strings');
+        if (keyPathOf(name, s) === undefined) throw fail('idb.batch', 'a store is not in the database layout');
+        if (stores.indexOf(s) !== i) throw fail('idb.batch', 'stores must not repeat a name');
+      }
+      checkDeadline('idb.batch', deadlineMs);
+      if (!Array.isArray(ops)) throw fail('idb.batch', 'ops must be an array');
+      for (const o of ops) {
+        if (o === null || typeof o !== 'object') throw fail('idb.batch', 'an op must be an object');
+        if (o.op !== 'put' && o.op !== 'delete' && o.op !== 'clear') throw fail('idb.batch', "op.op must be 'put', 'delete' or 'clear'");
+        if (typeof o.store !== 'string' || !stores.includes(o.store)) throw fail('idb.batch', 'op.store must be one of stores');
+        if (o.op === 'put') {
+          if (o.record === null || typeof o.record !== 'object') throw fail('idb.batch', 'op.record must be an object');
+          const keyPath = keyPathOf(name, o.store);
+          const id = o.record[keyPath];
+          if (typeof id !== 'string' || id === '') throw fail('idb.batch', `op.record.${keyPath} must be a non-empty string`);
+        } else if (o.op === 'delete') {
+          checkKey('idb.batch', o.key);
+        }
+      }
+      if (ops.length === 0) {
+        resolve(undefined);
+        return;
+      }
+      run({
+        mode: 'readwrite', store: [...stores], deadlineMs, resolve, reject,
+        // No clean-up: an aborted transaction leaves nothing of the batch.
+        onDeadline(tx, rejectNow) {
+          try {
+            tx.abort();
+          } catch {
+            // InvalidStateError: the transaction is already committing, or finished
+          }
+          rejectNow(timeoutError('idb.batch'));
+        },
+        start(tx, end) {
+          tx.oncomplete = () => end(resolve, undefined); // durable at `complete`, not at a request's success
+          const handles = new Map();
+          const storeOf = (n) => {
+            if (!handles.has(n)) handles.set(n, tx.objectStore(n));
+            return handles.get(n);
+          };
+          try {
+            for (const o of ops) {
+              if (o.op === 'put') storeOf(o.store).put(o.record);
+              else if (o.op === 'delete') storeOf(o.store).delete(o.key);
+              else storeOf(o.store).clear();
+            }
+          } catch (err) {
+            // A request that cannot even be made (a DataCloneError): abort, so the requests made so far don't commit as a partial batch.
+            try {
+              tx.abort();
+            } catch {
+              // already finished
+            }
+            throw err;
+          }
+        },
+      });
+    });
+  }
+
   function close() {
     try {
       db.close();
@@ -340,7 +415,7 @@ function makeHandle(db, name, readOnly) {
     }
   }
 
-  return Object.freeze({ name, readOnly, stores, get, keys, put, delete: del, close });
+  return Object.freeze({ name, readOnly, stores, get, keys, put, delete: del, batch, close });
 }
 
 // A read's deadline: abort its transaction (inside try/catch), then reject.

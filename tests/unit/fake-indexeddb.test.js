@@ -757,3 +757,72 @@ describe('inspection: names, versionChange, connections, the log', () => {
     assert.deepEqual(trail, ['A put', 'B get slow'], "B's later transaction waited for A's and saw its record");
   });
 });
+
+describe('clear (v1.3.1)', () => {
+  async function ready() {
+    const fake = createFakeIndexedDB();
+    fake.seed(DB, 1, LAYOUT, [['files', { id: 'f_old', v: 1 }], ['files', { id: 'f_old2', v: 2 }]]);
+    const q = openRequest(fake.factory(), DB, 1);
+    await settle();
+    return { fake, db: await q.settled };
+  }
+
+  test('a clear then a put in one transaction leaves only the put', async () => {
+    const { fake, db } = await ready();
+    const tx = db.transaction('files', 'readwrite');
+    const done = ended(tx);
+    const s = tx.objectStore('files');
+    s.put({ id: 'f_before' }); // an earlier put of the same transaction is cleared too
+    s.clear();
+    s.put({ id: 'f_new' });
+    const seen = asPromise(s.getAllKeys());
+    await settle();
+    assert.equal((await done).outcome, 'complete');
+    assert.deepEqual(await seen, ['f_new'], 'the transaction sees the clear and its own later put');
+    assert.deepEqual(fake.records(DB, 'files').map(([k]) => k), ['f_new']);
+    assert.deepEqual(fake.log.at(-1).ops, ['put', 'clear', 'put', 'getAllKeys']);
+    assert.deepEqual(fake.log.at(-1).keys, ['f_before', null, 'f_new', null], 'a clear has key null in the log');
+  });
+
+  test('a clear in an aborted transaction leaves every record', async () => {
+    const { fake, db } = await ready();
+    const tx = db.transaction('files', 'readwrite');
+    const done = ended(tx);
+    const cleared = [];
+    const req = tx.objectStore('files').clear();
+    req.onsuccess = () => {
+      cleared.push('cleared'); // the clear has run: the overlay holds its tombstones
+      tx.abort();
+    };
+    await settle();
+    assert.deepEqual(cleared, ['cleared']);
+    assert.equal((await done).outcome, 'abort');
+    assert.deepEqual(fake.records(DB, 'files').map(([k]) => k), ['f_old', 'f_old2']);
+  });
+
+  test('an error fault on the clear aborts the transaction and sees { op: clear, key: undefined }', async () => {
+    const { fake, db } = await ready();
+    const seen = [];
+    fake.onRequest = ({ op, key, store }) => {
+      seen.push([op, key, store]);
+      return op === 'clear' ? { kind: 'error', name: 'UnknownError' } : undefined;
+    };
+    const tx = db.transaction('files', 'readwrite');
+    const done = ended(tx);
+    const s = tx.objectStore('files');
+    s.put({ id: 'f_new' });
+    s.clear();
+    fake.onRequest = null;
+    await settle();
+    const r = await done;
+    assert.equal(r.outcome, 'abort');
+    assert.equal(r.error.name, 'UnknownError');
+    assert.deepEqual(seen, [['put', 'f_new', 'files'], ['clear', undefined, 'files']]);
+    assert.deepEqual(fake.records(DB, 'files').map(([k]) => k), ['f_old', 'f_old2']);
+  });
+
+  test('clear is a write: a readonly transaction refuses it', async () => {
+    const { db } = await ready();
+    assert.throws(() => db.transaction('files').objectStore('files').clear(), { name: 'ReadOnlyError' });
+  });
+});

@@ -4,12 +4,19 @@
 //
 // What it holds:
 //   - openFileStore(adapters, { timeoutMs }): the open, with the 5 s timeout (a rejection is a failure the caller turns into
-//     `files: null`), and the frozen store it resolves with: { mode, get, putFile, putBackup, delete, listBackupIds, kv, close }.
+//     `files: null`), and the frozen store it resolves with:
+//     { mode, get, putFile, putBackup, delete, listBackupIds, kv, replacePreview, close }.
 //   - putFile and putBackup write one record each, with `addedAt` (§4.12), always as a fresh put: a put that passes its deadline is
 //     aborted and the adapter starts a clean-up delete of its id in the same synchronous step (§4.4, "A write that timed out never
 //     lingers"). `delete` is aborted at its deadline unless it is a clean-up, which has no deadline and is never aborted.
 //   - `kv` (preview mode only): the preview's copy of the localStorage keys as `{ key, value }`; a `kv` put is never fresh (the
-//     previous value stays when it times out).
+//     previous value stays when it times out). Since v1.3.1 `kv.entries` reads every record, and `kv.write` writes several keys in ONE
+//     transaction (the write-back of the copy, §4.10).
+//   - `replacePreview(entries, { copiedAt })` (preview mode only, v1.3.1): the first open's copy and Reset. One transaction clears `kv` and
+//     the preview's own `files` (its `f_` records and `b_` backups, so a stale `b_pre2` of the old copy can't make the new copy skip its own)
+//     and puts the new entries and `preview.copiedAt`: the preview database holds the old copy whole or the new one whole, never a mix.
+//     It needs `mpPreview`'s `batch`, which no other database has, so nothing here can clear `masterProcrastinator`. In real mode `kv`
+//     and `replacePreview` are `null`.
 //   - putDeadlineMs(size): the deadline of a put of a Blob of `size` bytes.
 //
 // It is the one module that puts and deletes records (the grep of tests/unit/core-greps.test.js), through the adapters of adapters.js:
@@ -24,6 +31,7 @@
 
 import { FILES_DB, FILES_STORE, KV_STORE, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB } from './adapters.js';
 import { isFileId, parseBackupId } from './ids.js';
+import { COPIED_AT_KEY, PREVIEW_META_PREFIX, isCopiedKey } from './preview.js';
 
 export const FILE_PUT_STEP_BYTES = 10 * 1024 * 1024;
 
@@ -205,12 +213,78 @@ export async function openFileStore(adapters, { timeoutMs = OPEN_TIMEOUT_MS } = 
       async keys(options = {}) {
         return own.keys(KV_STORE, { deadlineMs: limit(options, OP_DEADLINE_MS) });
       },
+      // Every record as a frozen array of frozen { key, value }, sorted by key (code units); a record whose value isn't a string, or
+      // one removed between the key listing and its read, is left out.
+      async entries(options = {}) {
+        const deadlineMs = limit(options, OP_DEADLINE_MS);
+        const keys = await own.keys(KV_STORE, { deadlineMs });
+        const records = await Promise.all(keys.map((key) => own.get(KV_STORE, key, { deadlineMs })));
+        const out = [];
+        for (const record of records) {
+          if (record !== null && typeof record === 'object' && typeof record.key === 'string' && typeof record.value === 'string') {
+            out.push(Object.freeze({ key: record.key, value: record.value }));
+          }
+        }
+        out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        return Object.freeze(out);
+      },
+      // The write-back: `puts` [key, value] pairs and `deletes` keys in ONE transaction, made in this call's synchronous step. A meta key
+      // is never written here (replacePreview writes preview.copiedAt).
+      async write({ puts = [], deletes = [] } = {}, options = {}) {
+        if (!Array.isArray(puts)) throw fail('files.kv.write', 'puts must be an array');
+        if (!Array.isArray(deletes)) throw fail('files.kv.write', 'deletes must be an array');
+        const seen = new Set();
+        let units = 0;
+        const checkKey = (key) => {
+          if (typeof key !== 'string' || key === '') throw fail('files.kv.write', 'a key must be a non-empty string');
+          if (key.startsWith(PREVIEW_META_PREFIX)) throw fail('files.kv.write', 'a meta key is never written here');
+          if (seen.has(key)) throw fail('files.kv.write', 'a key must not appear twice');
+          seen.add(key);
+          units += key.length;
+        };
+        for (const pair of puts) {
+          if (!Array.isArray(pair) || pair.length !== 2) throw fail('files.kv.write', 'a put must be a [key, value] pair');
+          checkKey(pair[0]);
+          if (typeof pair[1] !== 'string') throw fail('files.kv.write', 'a value must be a string');
+          units += pair[1].length;
+        }
+        for (const key of deletes) checkKey(key);
+        const o = optionsOf('files.kv.write', options);
+        if (puts.length === 0 && deletes.length === 0) return;
+        const ops = [];
+        for (const [key, value] of puts) ops.push({ op: 'put', store: KV_STORE, record: { key, value } });
+        for (const key of deletes) ops.push({ op: 'delete', store: KV_STORE, key });
+        await own.batch([KV_STORE], ops, { deadlineMs: o.deadlineMs === undefined ? putDeadlineMs(2 * units) : o.deadlineMs });
+      },
     })
+    : null;
+
+  // The copy of the real profile, replaced whole (the first open, Reset): see the header. `entries` are [key, value] pairs of copied keys.
+  const replacePreview = mode === 'preview'
+    ? async function replacePreview(entries, options = {}) {
+      if (!Array.isArray(entries)) throw fail('files.replacePreview', 'entries must be an array');
+      const o = optionsOf('files.replacePreview', options);
+      if (!Number.isSafeInteger(o.copiedAt) || o.copiedAt < 0) throw fail('files.replacePreview', 'copiedAt must be a non-negative safe integer');
+      const seen = new Set();
+      let units = COPIED_AT_KEY.length + String(o.copiedAt).length;
+      for (const pair of entries) {
+        if (!Array.isArray(pair) || pair.length !== 2) throw fail('files.replacePreview', 'an entry must be a [key, value] pair');
+        if (!isCopiedKey(pair[0])) throw fail('files.replacePreview', 'an entry key must be a copied key');
+        if (typeof pair[1] !== 'string') throw fail('files.replacePreview', 'an entry value must be a string');
+        if (seen.has(pair[0])) throw fail('files.replacePreview', 'an entry key must not appear twice');
+        seen.add(pair[0]);
+        units += pair[0].length + pair[1].length;
+      }
+      const ops = [{ op: 'clear', store: KV_STORE }, { op: 'clear', store: FILES_STORE }];
+      for (const [key, value] of entries) ops.push({ op: 'put', store: KV_STORE, record: { key, value } });
+      ops.push({ op: 'put', store: KV_STORE, record: { key: COPIED_AT_KEY, value: String(o.copiedAt) } });
+      await own.batch([KV_STORE, FILES_STORE], ops, { deadlineMs: o.deadlineMs === undefined ? putDeadlineMs(2 * units) : o.deadlineMs });
+    }
     : null;
 
   function close() {
     for (const h of handles) h.close();
   }
 
-  return Object.freeze({ mode, get, putFile, putBackup, delete: del, listBackupIds, kv, close });
+  return Object.freeze({ mode, get, putFile, putBackup, delete: del, listBackupIds, kv, replacePreview, close });
 }

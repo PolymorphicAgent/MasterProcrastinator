@@ -74,14 +74,16 @@ export function securityHeaders({ production }) {
 }
 
 /**
- * Which CSP a document gets: 'classic', 'newapp', or null (none).
+ * Which CSP a document gets: 'classic', 'newapp', or null (none). The new app's documents are `next.html` and `real.html`
+ * (the dev server's real-mode page, server/lib/realpage.mjs), at any depth; the switch-over adds the root `index.html` and
+ * retires `real.html`. Every other HTML file is classic's.
  * `pathname` should be the path of the file that was served (the server passes the resolved file's path relative to the
  * root), not the spelling of the request: the match ignores case because Windows and macOS file systems do.
  * `isRefCopy` is a /__dev/ref/ copy of an old commit: those run as they did live, without a CSP.
  */
 export function cspKindFor(pathname, { isRefCopy = false } = {}) {
   if (isRefCopy) return null;
-  return /(^|\/)next\.html$/.test(String(pathname).toLowerCase()) ? 'newapp' : 'classic';
+  return /(^|\/)(next|real)\.html$/.test(String(pathname).toLowerCase()) ? 'newapp' : 'classic';
 }
 
 /** The CSP value for a kind, or undefined while CSP_ENABLED is false (or for no kind). */

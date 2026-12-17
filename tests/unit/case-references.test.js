@@ -62,6 +62,20 @@ for (const dir of CLASSIC_DIRS) describe(`classic in ${dir}: every local referen
   });
 });
 
+// v1.3.1: the new app's page, beside classic's index.html. It sits at the root and is not one of CLASSIC_DIRS.
+describe("next.html: every local reference of the page matches a tracked path exactly (v1.3.1)", () => {
+  test("next.html's local src and href", async () => {
+    const files = await trackedFiles();
+    const refs = htmlReferences(fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8'))
+      .map((ref) => ({ from: 'next.html', ref, target: localTarget(ref, '') }))
+      .filter((r) => r.target !== null)
+      .map((r) => (r.target === '.' || r.target === './' ? { ...r, target: '' } : r));
+    assert.ok(refs.some((r) => r.target === 'src/main.js') && refs.some((r) => r.target === 'styles/preview.css'), 'it saw the script and the stylesheet');
+    assert.ok(refs.length >= 6, `read ${refs.length} references`);
+    assert.deepEqual(caseProblems(refs, files), []);
+  });
+});
+
 describe('the readers and the verdict, on planted input', () => {
   const files = ['index.html', 'css/todo.css', 'img/Circle.png', 'img/1920.png', 'js/app.js', 'vendor/fonts/2026-12-05/fonts.css', 'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2'];
 
