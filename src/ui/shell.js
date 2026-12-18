@@ -1,0 +1,43 @@
+// The shell (roadmap section 3, `ui/shell`; v1.3.2): the header, the progress, the toolbar row and the footer are static markup in the page (so
+// nothing is inserted above the toolbar after the first paint, U7); this module fills their text and wires their handlers. 🌗 works from the start;
+// "+ New", the settings button and ⋯ answer only after `ready` (on a page that never gets ready the banner says why, and a button that opened a
+// feature of a store that isn't there would mislead). No DOM at import; reads the store's item views only and touches no storage.
+
+import { countsOf, renderProgress, startToday } from './progress.js';
+import { wireHeader } from './header.js';
+import { wireToolbar } from './toolbar.js';
+
+const SHELL_IDS = Object.freeze([
+  'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
+  'active-count', 'more-button', 'toasts',
+]);
+
+/**
+ * Check that the page holds every id of the shell (a TypeError naming the first missing one), wire the header, the toolbar and the date, and return
+ * frozen { render(views), ready({ onNew, onSettings, onMore }) }.
+ */
+export function createShell(doc, { onToggleTheme } = {}) {
+  for (const id of SHELL_IDS) {
+    if (doc.getElementById(id) === null) throw new TypeError(`createShell: the page has no #${id}`);
+  }
+  const header = wireHeader(doc, { onToggleTheme });
+  const toolbar = wireToolbar(doc);
+  startToday(doc);
+  let isReady = false;
+  return Object.freeze({
+    render(views) {
+      const counts = countsOf(views);
+      renderProgress(doc, counts);
+      toolbar.render(counts);
+    },
+    ready({ onNew, onSettings, onMore } = {}) {
+      if (isReady) throw new TypeError('ready: the shell is ready already');
+      for (const [name, value] of [['onNew', onNew], ['onSettings', onSettings], ['onMore', onMore]]) {
+        if (value !== undefined && typeof value !== 'function') throw new TypeError(`ready: ${name} must be a function or undefined`);
+      }
+      isReady = true;
+      header.setHandlers({ onNew, onSettings });
+      toolbar.setHandlers({ onMore });
+    },
+  });
+}

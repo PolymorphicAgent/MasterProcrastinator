@@ -1,0 +1,431 @@
+// Unit tests of the new app's shell (v1.3.2, brief items 8 to 11): the counts of x / y and Active, the strip's texts, the date's timer, the theme
+// mode and the shell's own checks, in Node with no browser. The functions that need a page run over small fake documents.
+//
+// `msToNextLocalMidnight` is switched between zones through `process.env.TZ` in a describe's before() hook (never in a describe body: node:test runs
+// the bodies while it collects the tests) with a self-check that FAILS when the zone did not take effect, as time-dst.test.js does; UTC is checked only
+// after another zone has passed. The file's tests stay sequential.
+//
+// Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   - events counted in `tasks` (the fixture cases fail)
+//   - completed items counted in `active`
+//   - `msToNextLocalMidnight` as `86400000 - ms % 86400000` (the New York cases fail)
+//   - a top-level `document.getElementById` in shell.js (the import case fails)
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { before, describe, mock, test } from 'node:test';
+import { listView } from '../../src/core/schema.js';
+import { REPO_ROOT } from '../helpers/paths.js';
+import { THEME_MODES, applyThemeMode, colorSchemeOf } from '../../src/theme/forcedark.js';
+import {
+  countsOf, msToNextLocalMidnight, progressText, progressValueText, renderProgress, startToday,
+} from '../../src/ui/progress.js';
+import { createShell } from '../../src/ui/shell.js';
+import { wireHeader } from '../../src/ui/header.js';
+import { wireToolbar } from '../../src/ui/toolbar.js';
+
+const HOUR = 3600000;
+
+function viewsOf(fixture) {
+  const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', `${fixture}.json`), 'utf8'));
+  return listView(fx.local['hw.tasks']);
+}
+
+// ---- the counts --------------------------------------------------------------------------------------------------------------
+
+describe('countsOf', () => {
+  test('v2-classic-edited: 8 items, 4 tasks of which 2 completed, 4 events of which 1 completed', () => {
+    assert.deepEqual(countsOf(viewsOf('v2-classic-edited')), { items: 8, active: 5, tasks: 4, done: 2, percent: 50 });
+  });
+
+  test('v1-classic-events: an unknown or missing kind is a task, as the views give it', () => {
+    const views = viewsOf('v1-classic-events');
+    assert.equal(views.length, 7);
+    // items: [null,true] [task,true] [event,true] [event,false] [note,true] [null,true] [null,false]: five tasks (four done), two events
+    assert.deepEqual(countsOf(views), { items: 7, active: 2, tasks: 5, done: 4, percent: 80 });
+  });
+
+  test('an empty list is all zero and the percent is 0', () => {
+    assert.deepEqual(countsOf([]), { items: 0, active: 0, tasks: 0, done: 0, percent: 0 });
+  });
+
+  test('hand-made views: only kind task counts in x / y; every non-completed view is active', () => {
+    const counts = countsOf([
+      { kind: 'task', completed: true },
+      { kind: 'task', completed: false },
+      { kind: 'task', completed: false },
+      { kind: 'event', completed: true },
+      { kind: 'event', completed: false },
+    ]);
+    assert.deepEqual(counts, { items: 5, active: 3, tasks: 3, done: 1, percent: (1 / 3) * 100 });
+    assert.ok(counts.percent > 33.33 && counts.percent < 33.34, 'not rounded');
+  });
+
+  test('an event completed in classic never counts in done', () => {
+    assert.deepEqual(countsOf([{ kind: 'event', completed: true }]), { items: 1, active: 0, tasks: 0, done: 0, percent: 0 });
+  });
+
+  test('completed is true only for the boolean true', () => {
+    const counts = countsOf([{ kind: 'task', completed: 'true' }, { kind: 'task', completed: 1 }, { kind: 'task' }]);
+    assert.deepEqual(counts, { items: 3, active: 3, tasks: 3, done: 0, percent: 0 });
+  });
+
+  test('the result is frozen', () => {
+    assert.ok(Object.isFrozen(countsOf([])));
+  });
+
+  test('a non-array is a TypeError naming the function and the argument', () => {
+    for (const bad of [undefined, null, {}, 'x', 3, new Set()]) {
+      assert.throws(() => countsOf(bad), (e) => e instanceof TypeError && /countsOf/.test(e.message) && /views/.test(e.message));
+    }
+  });
+});
+
+describe('the strip texts', () => {
+  test('progressText and progressValueText', () => {
+    assert.equal(progressText({ done: 2, tasks: 4 }), '2 / 4 done');
+    assert.equal(progressText({ done: 0, tasks: 0 }), '0 / 0 done');
+    assert.equal(progressValueText({ done: 2, tasks: 4 }), '2 of 4 tasks done');
+    assert.equal(progressValueText({ done: 0, tasks: 0 }), '0 of 0 tasks done');
+  });
+});
+
+// ---- fake pages --------------------------------------------------------------------------------------------------------------
+
+/** An element with the few members the shell's modules use; every write is counted. */
+function fakeElement() {
+  const listeners = new Map();
+  const el = {
+    _text: '',
+    writes: { text: 0, width: 0, attr: 0 },
+    attrs: new Map(),
+    style: {
+      _width: '',
+      get width() { return this._width; },
+      set width(v) { el.writes.width += 1; this._width = v; },
+    },
+    get textContent() { return el._text; },
+    set textContent(v) { el.writes.text += 1; el._text = v; },
+    getAttribute: (n) => (el.attrs.has(n) ? el.attrs.get(n) : null),
+    setAttribute: (n, v) => { el.writes.attr += 1; el.attrs.set(n, String(v)); },
+    addEventListener: (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+    removeEventListener: (type, fn) => { listeners.set(type, (listeners.get(type) ?? []).filter((x) => x !== fn)); },
+    fire: (type, event = {}) => { for (const fn of listeners.get(type) ?? []) fn(event); },
+    listenerCount: (type) => (listeners.get(type) ?? []).length,
+  };
+  return el;
+}
+
+const SHELL_IDS = [
+  'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
+  'active-count', 'more-button', 'toasts',
+];
+
+function fakeDoc(ids = SHELL_IDS) {
+  const els = new Map(ids.map((id) => [id, fakeElement()]));
+  const doc = fakeElement();
+  doc.getElementById = (id) => els.get(id) ?? null;
+  doc.els = els;
+  doc.visibilityState = 'visible';
+  return doc;
+}
+
+describe('renderProgress', () => {
+  test('writes the text, both widths and the progressbar values; a second identical draw writes nothing', () => {
+    const doc = fakeDoc();
+    const counts = countsOf([{ kind: 'task', completed: true }, { kind: 'task', completed: false }, { kind: 'task', completed: false }]);
+    renderProgress(doc, counts);
+    assert.equal(doc.els.get('progress-text').textContent, '1 / 3 done');
+    assert.equal(doc.els.get('progress-fill').style.width, `${counts.percent}%`);
+    assert.equal(doc.els.get('top-progress-fill').style.width, `${counts.percent}%`);
+    assert.equal(doc.els.get('progress-bar').getAttribute('aria-valuenow'), '33');
+    assert.equal(doc.els.get('progress-bar').getAttribute('aria-valuetext'), '1 of 3 tasks done');
+    const before = [...doc.els.values()].map((e) => JSON.stringify(e.writes));
+    renderProgress(doc, counts);
+    assert.deepEqual([...doc.els.values()].map((e) => JSON.stringify(e.writes)), before);
+  });
+
+  test('a page without an id and a bad counts argument are TypeErrors', () => {
+    assert.throws(() => renderProgress(fakeDoc(['progress-text']), countsOf([])), (e) => e instanceof TypeError && /progress-bar/.test(e.message));
+    assert.throws(() => renderProgress(fakeDoc(), null), TypeError);
+    assert.throws(() => renderProgress(fakeDoc(), { done: 'x', tasks: 1 }), TypeError);
+  });
+});
+
+describe('startToday', () => {
+  test('sets the date, sets it again a second after local midnight and re-arms; stop() clears the timer and the listener', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 23, 59, 0).getTime() });
+    try {
+      const doc = fakeDoc();
+      const today = doc.els.get('today');
+      const handle = startToday(doc);
+      assert.equal(today.textContent, 'Fri, Dec 4');
+      assert.equal(doc.listenerCount('visibilitychange'), 1);
+      mock.timers.tick(60 * 1000); // 00:00:00
+      assert.equal(today.textContent, 'Fri, Dec 4', 'the timer is for one second after midnight');
+      mock.timers.tick(1000);
+      assert.equal(today.textContent, 'Sat, Dec 5');
+      mock.timers.tick(24 * HOUR);
+      assert.equal(today.textContent, 'Sun, Dec 6', 'the timer re-armed itself');
+      handle.stop();
+      assert.equal(doc.listenerCount('visibilitychange'), 0);
+      mock.timers.tick(48 * HOUR);
+      assert.equal(today.textContent, 'Sun, Dec 6', 'stop() cleared the timer');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a visibilitychange to visible sets the date again; hidden does not', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12, 0, 0).getTime() });
+    try {
+      const doc = fakeDoc();
+      const today = doc.els.get('today');
+      const handle = startToday(doc);
+      mock.timers.setTime(new Date(2026, 11, 7, 12, 0, 0).getTime());
+      doc.visibilityState = 'hidden';
+      doc.fire('visibilitychange');
+      assert.equal(today.textContent, 'Fri, Dec 4');
+      doc.visibilityState = 'visible';
+      doc.fire('visibilitychange');
+      assert.equal(today.textContent, 'Mon, Dec 7');
+      handle.stop();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a page without #today is a TypeError', () => {
+    assert.throws(() => startToday(fakeDoc([])), (e) => e instanceof TypeError && /today/.test(e.message));
+  });
+});
+
+// ---- the next local midnight, in zones ---------------------------------------------------------------------------------------
+
+let nonUtcZonePassed = false;
+
+function zoneHook(tz, checks) {
+  return () => {
+    process.env.TZ = tz;
+    for (const [y, m, d, offset] of checks) {
+      assert.equal(new Date(y, m, d, 12).getTimezoneOffset(), offset, `the zone ${tz} did not take effect (offset on ${y}-${m + 1}-${d})`);
+    }
+    if (tz === 'UTC') assert.equal(nonUtcZonePassed, true, 'UTC is checked only after another zone has passed its self-check');
+    else nonUtcZonePassed = true;
+  };
+}
+
+describe('msToNextLocalMidnight in America/New_York', () => {
+  before(zoneHook('America/New_York', [[2026, 0, 15, 300], [2026, 6, 15, 240]]));
+
+  test('a spring-forward day has 23 hours, a fall-back day 25', () => {
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 2, 8, 5)), 23 * HOUR, '2026-03-08 00:00 EST');
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 10, 1, 4)), 25 * HOUR, '2026-11-01 00:00 EDT');
+  });
+
+  test('inside those days it is the rest of the day', () => {
+    // 2026-03-08 12:00 EDT (16:00Z): 12 hours to midnight; 2026-11-01 12:00 EST (17:00Z): 12 hours
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 2, 8, 16)), 12 * HOUR);
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 10, 1, 17)), 12 * HOUR);
+    // 2026-11-01 01:30 EDT (05:30Z), the first of the two 01:30s: midnight EST is 05:00Z the next day, 23.5 hours later
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 10, 1, 5, 30)), 23.5 * HOUR);
+  });
+
+  test('half a second before midnight and an ordinary day', () => {
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 11, 5, 4, 59, 59, 500)), 500, '2026-12-04 23:59:59.500 EST');
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 11, 4, 5)), 24 * HOUR);
+  });
+});
+
+describe('msToNextLocalMidnight in UTC', () => {
+  before(zoneHook('UTC', [[2026, 0, 15, 0], [2026, 6, 15, 0]]));
+
+  test('every day has 24 hours', () => {
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 2, 8)), 24 * HOUR);
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 10, 1, 12)), 12 * HOUR);
+    assert.equal(msToNextLocalMidnight(Date.UTC(2026, 11, 4, 23, 59, 59, 500)), 500);
+  });
+
+  test('a non-finite argument is a TypeError', () => {
+    for (const bad of [NaN, Infinity, undefined, '5']) assert.throws(() => msToNextLocalMidnight(bad), (e) => e instanceof TypeError && /msToNextLocalMidnight/.test(e.message));
+  });
+});
+
+// ---- the theme mode ----------------------------------------------------------------------------------------------------------
+
+function fakeThemePage({ meta = true } = {}) {
+  const metaEl = { content: 'dark' };
+  return {
+    documentElement: { dataset: { theme: 'dark' } },
+    querySelector: (sel) => (meta && sel === 'meta[name="color-scheme"]' ? metaEl : null),
+    metaEl,
+  };
+}
+
+describe('the theme mode', () => {
+  test('THEME_MODES is frozen and colorSchemeOf maps the two modes', () => {
+    assert.deepEqual([...THEME_MODES], ['dark', 'light']);
+    assert.ok(Object.isFrozen(THEME_MODES));
+    assert.equal(colorSchemeOf('dark'), 'dark');
+    assert.equal(colorSchemeOf('light'), 'only light');
+  });
+
+  test('applyThemeMode sets data-theme and the meta for both modes and returns undefined', () => {
+    const page = fakeThemePage();
+    assert.equal(applyThemeMode(page, 'light'), undefined);
+    assert.equal(page.documentElement.dataset.theme, 'light');
+    assert.equal(page.metaEl.content, 'only light');
+    applyThemeMode(page, 'dark');
+    assert.equal(page.documentElement.dataset.theme, 'dark');
+    assert.equal(page.metaEl.content, 'dark');
+  });
+
+  test('a mode outside the two and a page without the meta are TypeErrors, and nothing is changed', () => {
+    for (const bad of ['Light', 'midnight', 'DARK', '', undefined, null, 1, {}]) {
+      const page = fakeThemePage();
+      assert.throws(() => applyThemeMode(page, bad), (e) => e instanceof TypeError && /applyThemeMode/.test(e.message));
+      assert.throws(() => colorSchemeOf(bad), (e) => e instanceof TypeError && /colorSchemeOf/.test(e.message));
+      assert.equal(page.documentElement.dataset.theme, 'dark');
+      assert.equal(page.metaEl.content, 'dark');
+    }
+    const page = fakeThemePage({ meta: false });
+    assert.throws(() => applyThemeMode(page, 'light'), (e) => e instanceof TypeError && /color-scheme/.test(e.message));
+    assert.equal(page.documentElement.dataset.theme, 'dark', 'the root is untouched when the meta is missing');
+  });
+
+  test('a message never holds the value it was given', () => {
+    assert.throws(() => applyThemeMode(fakeThemePage(), 'SECRET'), (e) => e instanceof TypeError && !e.message.includes('SECRET'));
+  });
+});
+
+// ---- the header, the toolbar and the shell -----------------------------------------------------------------------------------
+
+describe('wireHeader', () => {
+  test('🌗 answers at once; New and settings only after setHandlers; a click with no handler does nothing', () => {
+    const doc = fakeDoc();
+    const calls = [];
+    const header = wireHeader(doc, { onToggleTheme: () => calls.push('theme') });
+    doc.els.get('theme-button').fire('click');
+    doc.els.get('new-button').fire('click');
+    doc.els.get('settings-button').fire('click');
+    assert.deepEqual(calls, ['theme']);
+    header.setHandlers({ onNew: (...args) => calls.push(['new', args.length]), onSettings: () => calls.push('settings') });
+    doc.els.get('new-button').fire('click');
+    doc.els.get('settings-button').fire('click');
+    assert.deepEqual(calls, ['theme', ['new', 0], 'settings']);
+    header.setHandlers({ onNew: undefined });
+    doc.els.get('new-button').fire('click');
+    doc.els.get('settings-button').fire('click');
+    assert.deepEqual(calls, ['theme', ['new', 0], 'settings']);
+    assert.ok(Object.isFrozen(header));
+  });
+
+  test('argument checks', () => {
+    assert.throws(() => wireHeader(fakeDoc(), {}), (e) => e instanceof TypeError && /onToggleTheme/.test(e.message));
+    assert.throws(() => wireHeader(fakeDoc([]), { onToggleTheme: () => {} }), TypeError);
+    const header = wireHeader(fakeDoc(), { onToggleTheme: () => {} });
+    assert.throws(() => header.setHandlers({ onNew: 'x' }), (e) => e instanceof TypeError && /onNew/.test(e.message));
+  });
+});
+
+describe('wireToolbar', () => {
+  test('render sets the Active count; the ⋯ button follows the menu-button keys', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    toolbar.render(countsOf([{ kind: 'task', completed: false }, { kind: 'event', completed: true }]));
+    assert.equal(doc.els.get('active-count').textContent, '1');
+    const more = doc.els.get('more-button');
+    const calls = [];
+    const key = (k) => {
+      let prevented = false;
+      more.fire('keydown', { key: k, preventDefault: () => { prevented = true; } });
+      return prevented;
+    };
+    more.fire('click');
+    assert.equal(key('ArrowDown'), false, 'with no handler nothing happens and the key is not taken');
+    assert.deepEqual(calls, []);
+    toolbar.setHandlers({ onMore: (anchor, opts) => calls.push([anchor === more, opts.focus]) });
+    more.fire('click');
+    assert.equal(key('ArrowDown'), true);
+    assert.equal(key('ArrowUp'), true);
+    assert.equal(key('Enter'), false);
+    assert.equal(key('ArrowLeft'), false);
+    assert.deepEqual(calls, [[true, 'first'], [true, 'first'], [true, 'last']]);
+  });
+
+  test('argument checks', () => {
+    assert.throws(() => wireToolbar(fakeDoc(['more-button'])), (e) => e instanceof TypeError && /active-count/.test(e.message));
+    assert.throws(() => wireToolbar(fakeDoc(['active-count'])), (e) => e instanceof TypeError && /more-button/.test(e.message));
+    const toolbar = wireToolbar(fakeDoc());
+    assert.throws(() => toolbar.setHandlers({ onMore: 3 }), TypeError);
+    assert.throws(() => toolbar.render({}), TypeError);
+  });
+});
+
+describe('createShell', () => {
+  test('names the first missing id, in the brief\'s order', () => {
+    for (const [i, id] of SHELL_IDS.entries()) {
+      const without = SHELL_IDS.filter((x) => x !== id);
+      assert.throws(() => createShell(fakeDoc(without), { onToggleTheme: () => {} }), (e) => e instanceof TypeError && e.message.includes(`#${id}`), `missing #${id} (${i})`);
+    }
+    assert.throws(() => createShell(fakeDoc([]), { onToggleTheme: () => {} }), (e) => e instanceof TypeError && e.message.includes('#new-button'));
+  });
+
+  test('render draws the counts; ready installs the handlers once; only 🌗 answers before it', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
+    try {
+      const doc = fakeDoc();
+      const calls = [];
+      const shell = createShell(doc, { onToggleTheme: () => calls.push('theme') });
+      assert.ok(Object.isFrozen(shell));
+      assert.equal(doc.els.get('today').textContent, 'Fri, Dec 4');
+      shell.render(viewsOf('v2-classic-edited'));
+      assert.equal(doc.els.get('progress-text').textContent, '2 / 4 done');
+      assert.equal(doc.els.get('active-count').textContent, '5');
+      for (const id of ['theme-button', 'new-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
+      assert.deepEqual(calls, ['theme']);
+      shell.ready({ onNew: () => calls.push('new'), onSettings: () => calls.push('settings'), onMore: (a, o) => calls.push(`more ${o.focus}`) });
+      for (const id of ['theme-button', 'new-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
+      assert.deepEqual(calls, ['theme', 'theme', 'new', 'settings', 'more first']);
+      assert.throws(() => shell.ready({}), (e) => e instanceof TypeError && /ready/.test(e.message));
+      assert.throws(() => shell.render('x'), TypeError);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('ready checks its handlers before it changes anything, and takes no argument at all', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
+    try {
+      const doc = fakeDoc();
+      const shell = createShell(doc, { onToggleTheme: () => {} });
+      assert.throws(() => shell.ready({ onNew: 'x' }), (e) => e instanceof TypeError && /onNew/.test(e.message));
+      shell.ready(); // a failed call did not use the one call
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('onToggleTheme must be a function', () => {
+    assert.throws(() => createShell(fakeDoc(), {}), (e) => e instanceof TypeError && /onToggleTheme/.test(e.message));
+  });
+});
+
+describe('importing the shell modules touches no global', () => {
+  test('no document or window exists, and each module imports with its named exports being functions', async () => {
+    assert.equal(typeof document, 'undefined');
+    assert.equal(typeof window, 'undefined');
+    const expected = {
+      'src/theme/forcedark.js': ['colorSchemeOf', 'applyThemeMode'],
+      'src/ui/progress.js': ['countsOf', 'progressText', 'progressValueText', 'renderProgress', 'msToNextLocalMidnight', 'startToday'],
+      'src/ui/header.js': ['wireHeader'],
+      'src/ui/toolbar.js': ['wireToolbar'],
+      'src/ui/shell.js': ['createShell'],
+    };
+    for (const [file, names] of Object.entries(expected)) {
+      const mod = await import(`../../${file}`);
+      for (const name of names) assert.equal(typeof mod[name], 'function', `${file} exports ${name}`);
+    }
+  });
+});
