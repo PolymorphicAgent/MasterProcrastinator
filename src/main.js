@@ -5,7 +5,7 @@
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
 // preview database; real mode (the dev-only /real.html until the switch-over) works on the real storage through the store.
 //
-// Order: the mode; in preview mode the single-tab lock and the copy; the store and the first-load steps (`load`); one render; `ready`;
+// Order: the mode; the banner; the theme mode and the shell; in preview mode the single-tab lock and the copy; the store and the first-load steps (`load`); one render; `ready`;
 // the inline move (once); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
@@ -19,9 +19,17 @@ import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
+import { createShell } from './ui/shell.js';
+import { showToast } from './ui/toasts.js';
+import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
+import { applyThemeMode } from './theme/forcedark.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
+
+// What "+ New", the settings button and the menu's Settings say until the versions that build them (v1.3.7 the task dialog, v1.3.3 Settings).
+export const NOT_YET_NEW = 'Adding tasks comes in a later version.';
+export const NOT_YET_SETTINGS = 'Settings come in a later version.';
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
@@ -41,6 +49,17 @@ function throwLater(err) {
 
 const banner = wirePreviewBanner(document, { onReset: () => reset() });
 if (mode === 'real') banner.hide(); // the real app has no preview banner
+
+// The theme mode: Midnight at every load; the 🌗 button switches Midnight and Soft Light for this page only and stores nothing (v1.3.3's theme
+// engine makes it the last-used light and dark theme). The shell's header, strip and toolbar are static markup that this fills and wires.
+let themeMode = 'dark';
+applyThemeMode(document, themeMode);
+const shell = createShell(document, {
+  onToggleTheme: () => {
+    themeMode = themeMode === 'dark' ? 'light' : 'dark';
+    applyThemeMode(document, themeMode);
+  },
+});
 
 // What the page holds. `dead` turns every listener and timer into a no-op (a failed page, or one that left for the back/forward cache).
 // `left` is set only by a persisted `pagehide`: the page has released `mp.preview`, so it must create no transaction, store or writer
@@ -130,7 +149,7 @@ function failed(cause, err) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------
-// The render: one status line
+// The render: the status line and the shell
 // ------------------------------------------------------------------------------------------------------------------------------------
 
 function render() {
@@ -143,6 +162,7 @@ function render() {
   if (status !== null && status.textContent !== text) status.textContent = text;
   const app = document.getElementById('app');
   if (app !== null && app.dataset.count !== String(n)) app.dataset.count = String(n);
+  shell.render(store.tasks().views);
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------
@@ -315,6 +335,14 @@ async function start() {
   hideFallback();
   setBootStatus('ready');
   if (mode === 'preview') banner.showReset();
+  // "+ New", settings and the menu button answer only from here, and each says its feature comes in a later version (no store is touched).
+  shell.ready({
+    onNew: () => showToast(document, { text: NOT_YET_NEW }),
+    onSettings: () => showToast(document, { text: NOT_YET_SETTINGS }),
+    onMore: (anchor, { focus }) => (isMenuOpen(anchor)
+      ? closeMenu()
+      : openMenu(document, anchor, [{ label: 'Settings', onSelect: () => showToast(document, { text: NOT_YET_SETTINGS }) }], { focus })),
+  });
 
   const preview = mode === 'preview'
     ? Object.freeze({

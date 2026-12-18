@@ -1,17 +1,5 @@
-/* The preview page's own look: the body, the banner and the two status lines (roadmap §7 v1.3.1). Theme variables only:
-   every color comes from tokens.css. */
-[hidden] {
-  display: none !important;
-}
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: 'Inter', system-ui, sans-serif;
-  line-height: 1.5;
-}
-
+/* The preview banner's rules (roadmap §7 v1.3.1): the banner is preview-only; the shell's rules are in the other sheets
+   (base, layout, header). Theme variables only: every color comes from tokens.css. */
 .preview-banner {
   display: flex;
   flex-wrap: wrap;
@@ -29,6 +17,7 @@ body {
 }
 
 .preview-banner-actions {
+  min-height: calc(1.5em + 14px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -52,18 +41,19 @@ body {
   border: 1px solid var(--primary);
   border-radius: 8px;
   background: var(--primary);
-  color: var(--text);
+  color: var(--on-primary);
   font: inherit;
   cursor: pointer;
 }
 
 .preview-button:focus-visible,
 .preview-link:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 .preview-button-secondary {
+  color: var(--text);
   background: var(--surface);
   border-color: var(--border);
 }
@@ -77,13 +67,8 @@ body {
   color: var(--muted);
 }
 
-.app-status,
-.boot-fallback {
-  margin: 24px 16px;
-  text-align: center;
-  color: var(--muted);
-}
-
-.boot-fallback a {
-  color: var(--link);
+/* The real-mode page (/real.html: the same bytes with the marker swapped) never paints the banner; main.js hides it only
+   when the module runs, which would pull the shell up after the first paint. A browser without :has() falls back to that. */
+:root:has(meta[name="mp-mode"][content="real"]) .preview-banner {
+  display: none;
 }

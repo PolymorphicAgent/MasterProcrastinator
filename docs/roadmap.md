@@ -1128,7 +1128,9 @@ item's types, v1.2.5). File references follow §4.12.
 - **Theme toggle 🌗 (B12):** switches between the last-used light theme and the last-used dark theme, so a picked theme isn't lost.
 - **Force Dark (U6), as Folio does it:**
   - light themes declare `color-scheme: only light`, and dark themes `dark`, on `:root` and in the meta tag;
-  - under detected forcing, the app falls back to a dark theme and paints user-chosen colors pre-inverted (v1.6.1).
+  - under detected forcing, the app falls back to a dark theme and paints user-chosen colors pre-inverted (v1.6.1). v1.3.2's probe
+    found that Chromium's forced dark (`WebContentsForceDark`) darkens a page that declares `only light`: the declaration
+    protects the dark themes, and v1.6.1's probe and fallback protect the light ones.
 - **Search, filter and sort (O26):** they live in the ⋯ menu.
   - Sort: manual (the default), due date ascending or descending, title.
   - Filter by text, plus a type filter (All, Tasks, Events) from v1.4.0.
@@ -2264,9 +2266,10 @@ table at the switch-over). The root stays classic until the switch-over.
   - `src/version.js` (`{version, build}`), `version.json` and `tools/stamp.mjs`, with the agreement, `check:stamp` and
     fresh-checkout tests (§2.7).
   - Unit tests: the source greps (§3).
-- [ ] **v1.3.2 — Shell and UI components**
+- [x] **v1.3.2 — Shell and UI components**
   - **Looks:** design tokens and base styles from F3 (Midnight and Soft Light here; every preset in v1.3.3), solid buttons, thin scrollbars.
-  - **Header:** logo, the typing + glitch title with reserved width so nothing moves, "+ New" with an `N` hint, 🌗, settings.
+  - **Header:** logo, the typing + glitch title with reserved width so nothing moves, "+ New" with an `N` hint, 🌗, settings (until v1.3.3's engine, 🌗 switches Midnight and Soft Light for the page and
+    stores nothing; "＋ New" and settings say they come in a later version).
   - **Progress:** the thin accent bar and the labelled strip with **x / y** (tasks only; O12).
   - **Toolbar row (U7):** Active (n) and ⋯ for now. List | Calendar, Select and + Event appear with their features (v1.5.0, v1.4.3, v1.4.0).
     - An e2e test records the toolbar controls' boxes during the whole typing + glitch animation, at 1440 / 1024 / 390,
@@ -2397,6 +2400,9 @@ table at the switch-over). The root stays classic until the switch-over.
   - **Unreadable data (§4.4):** the read-only notice for `hw.tasks` with "Export raw data", Restore and Replace import;
     for a malformed themes key, `mp.settings` or `mp.tiles`, the refused action's error with "Export raw data" and
     "Reset this group to defaults" (after a `prerestore` backup). E2E on the corrupt fixtures.
+  - **The old-tab question (`pendingForeign`, §4.4):** when a `foreign` backup can't be written, an in-app dialog (v1.3.2's,
+    not dismissible, the focus on its title) offers "Put back the tasks shown here", keep, and Export (a `closes: false`
+    action, so the question stays open); real-mode e2e with a failing backup.
   - **The preview copy after the switch-over (§4.10)**, built here and active only in real mode:
     - detection without creating the database;
     - the deletion date in `mpPreview`'s `kv`, and automatic deletion 30 days later;
@@ -3392,7 +3398,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
 | U2 | Month and week views, remembered | v1.5.0, v1.5.1 |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
-| U4 | Solid buttons in presets | v1.3.3 |
+| U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement) |

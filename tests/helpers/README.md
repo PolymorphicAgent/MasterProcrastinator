@@ -1112,6 +1112,33 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   fixture's own folder, and an author and committer whose address has no dot**, so no user or system setting (`commit.gpgsign`,
   `core.hooksPath`, `init.templateDir`, `core.autocrlf`) applies. A test that runs git on a fixture uses `gitEnvFor`, never the process's
   own environment, and removes its folder with `fx.cleanup()`.
+- **The shell and the components (v1.3.2).** `shell.spec.js`, `components.spec.js` and `no-movement.spec.js` open `REAL_URL` on a fresh or
+  seeded profile (real-mode tests: `guard()` with no allowance, no isolation fixture); `shell-preview.spec.js` opens `PREVIEW_URL` under the
+  fixture. **A component is tested on `/real.html` through `import('/src/ui/x.js')` in `page.evaluate`**: the import gives the page's own module
+  instances (one `current` toast, one open menu, one dialog stack), under the new-app CSP with Trusted Types, so a component that reached for
+  `innerHTML` fails the page. A handle a later step needs (a dialog's `result`, a toast's `closed`) is kept on `window.__t` and read back in the
+  next `evaluate`; input is real (`page.keyboard`, `locator.click()`). **A toast test installs `page.clock` before the `goto` and pauses it
+  after ready** (`openReady(page, { clock: true })`), so time moves only by `runFor` and `fastForward`, never a sleep. WebKit's Tab may skip buttons and its closed `<select>` may not change on ArrowDown: those steps run reduced with `untestable`.
+- **`recordMoves(page, { holdMs })` and `movesOf(page)`** (`tests/e2e/app/support.js`; the no-movement test, U7). `recordMoves` goes **before
+  the `goto`**: an init script starts a `requestAnimationFrame` loop at document start and, from the first frame in which `.b-toolbar` exists,
+  pushes one sample per frame, `{ t, mode, boot, title, boxes }` (`boxes` are `getBoundingClientRect()` of `RECORDED_BOXES`: `.app-header`,
+  every button in it, `.b-strip`, `.b-toolbar` and every button in it; `mode` is `<html data-mp-mode>` or `null`, `boot` is `data-mp-boot`);
+  it also routes `**/src/main.js` and holds it back `holdMs` (500) before it is served, so frames are painted **before the module ran** and the
+  samples with `mode === null` exist. `movesOf` waits on the page's own clock for an event the page recorded (the title's `typing` animation
+  finished, plus 1000 ms, and at least 5500 ms since navigation: two half-cycles of the 2.5 s glitch), never a sleep, then stops the loop and
+  returns the samples. The test asserts the recorder saw frames before the module, while booting and after ready, and that every sample holds
+  the first sample's boxes within 0.01 px, the message naming the box and the frame. It is `@timing` (one worker, real time) at desktop, tablet
+  and mobile; its header lists the mutations it must fail on.
+- **`pixelAt(context, png, x, y)`** (`support.js`) is the painted pixel `[r, g, b]` of a PNG screenshot, decoded in a `setContent` page of the
+  same context (which has no CSP, so `fetch` of a `data:` URL works there) that is closed again. A screenshot shows what the browser painted,
+  so a forced dark mode is in it: `shell.spec.js` test 7 (`@forcedark`, the project of Chromium Force Dark) reads the corner's pixel in
+  Midnight and in Soft Light.
+- **The unit judges of the shell's files.** `next-html.test.js` judges the page (its judge runs on planted pages too); `newapp-css.test.js`
+  the sheets, and `newapp-contrast.test.js` computes the WCAG ratio of every text pair and the focus ring from `styles/tokens.css` (Midnight,
+  and Soft Light as the light rule over it), reading the menu's tinted background from `overlays.css`: a token change that drops a pair under
+  4.5:1 (text) or 3:1 (the ring) fails and names the pair. `ui-shell.test.js` and `ui-components.test.js` load the modules in Node with no
+  `document` or `window` (a module that touches one at import fails), over a small fake document, with `mock.timers` for the date and the
+  toast timer.
 
 ## Fixtures (`tests/fixtures/`)
 

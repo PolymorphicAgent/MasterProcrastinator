@@ -68,6 +68,12 @@
 //   batch     no file of src/ but db.js and adapters.js has a `.batch(` call: every multi-record write of the preview database is db.js's.
 //   preview   (v1.3.1, brief acceptance) src/main.js, src/ui/preview-banner.js and src/core/preview.js, read raw (comments included), hold none of
 //   files     `localStorage`, `indexedDB` or `navigator.locks`.
+//             v1.3.2 adds the new modules to the list: src/theme/forcedark.js and
+//             src/ui/{shell,header,progress,toolbar,dialogs,toasts,menus,select}.js (a file that does not exist yet is skipped).
+//   colors    (v1.3.2, item 18; CLAUDE.md: "Never hard-code colors in new UI") no string or template literal in `src/ui/**`, `src/theme/**` or
+//             `src/main.js` (comment-stripped) whose whole text is a CSS color: a hex color (3, 4, 6 or 8 digits) or a text that starts with
+//             `rgb(`, `rgba(`, `hsl(`, `hsla(`, `hwb(`, `lab(`, `lch(`, `oklab(`, `oklch(` or `color(`. An id selector such as '#today' is not a hex
+//             color. Accepted limit: a color built from pieces (`'#' + hex`) passes; review catches that.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -76,7 +82,7 @@
 // write passes), the `navigator.storage` rule scanning only io.js, the io.js write rule matching every `.set(` (the planted `cache.set(id, d)`
 // fails), and the rule ignoring the receiver (the planted `tx.env.local.set('x', y)` passes). v1.3.1's: the sink rule ignoring `outerHTML` (its
 // planted case passes), the fetch rule accepting an identifier, and the fetch rule accepting a backslash after the first slash (the planted
-// `'/\\x.test/'` passes).
+// `'/\\x.test/'` passes). v1.3.2's: the colors rule scanning only src/ui/ (the planted src/theme/ case passes).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -514,7 +520,11 @@ function batchCalls(sources) {
 }
 
 /** The three files of the preview page, read raw: [{ file, text }] for each one that names a storage API (comments included). */
-const PREVIEW_FILES = ['src/main.js', 'src/ui/preview-banner.js', 'src/core/preview.js'];
+const PREVIEW_FILES = [
+  'src/main.js', 'src/ui/preview-banner.js', 'src/core/preview.js',
+  'src/theme/forcedark.js', 'src/ui/shell.js', 'src/ui/header.js', 'src/ui/progress.js', 'src/ui/toolbar.js',
+  'src/ui/dialogs.js', 'src/ui/toasts.js', 'src/ui/menus.js', 'src/ui/select.js',
+];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
   for (const file of PREVIEW_FILES) {
@@ -522,6 +532,33 @@ function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.m
     if (!fs.existsSync(full)) continue;
     const m = /localStorage|indexedDB|navigator\.locks/.exec(fs.readFileSync(full, 'utf8'));
     if (m) found.push({ file, text: m[0] });
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.3.2 (item 18): the colors rule.
+
+const COLOR_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const COLOR_FUNCTION = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/;
+const colorFile = (file) => file === 'src/main.js' || file.startsWith('src/ui/') || file.startsWith('src/theme/');
+
+/** The texts of the string and template literals of comment-stripped code (a template's text keeps its `${ }` parts). */
+function literalTexts(code) {
+  const out = [];
+  const re = /'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\[\s\S]|[^`\\])*)`/g;
+  for (let m = re.exec(code); m !== null; m = re.exec(code)) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+/** [{ file, text }] for every literal in the new UI's files whose whole text is a CSS color. */
+function colorLiterals(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (!colorFile(file)) continue;
+    for (const lit of literalTexts(stripComments(text))) {
+      if (COLOR_HEX.test(lit) || COLOR_FUNCTION.test(lit)) found.push({ file, text: lit });
+    }
   }
   return found;
 }
@@ -1209,6 +1246,60 @@ describe('the preview page\'s own files name no storage API, comments included (
   });
 });
 
+describe('colors: no CSS color literal in the new UI (v1.3.2, item 18)', () => {
+  test('the real tree has none, and the rule reads real files (src/ui/dialogs.js, src/main.js)', () => {
+    const sources = readSources();
+    assert.ok(Object.keys(sources).filter(colorFile).length >= 5);
+    assert.ok(sources['src/main.js'] !== undefined && sources['src/ui/dialogs.js'] !== undefined);
+    assert.deepEqual(colorLiterals(sources), []);
+  });
+
+  test('planted sources fail: a hex in a string, rgb( and the others, in src/ui/, src/theme/ and src/main.js', () => {
+    const plant = (text, file = 'src/ui/a.js') => colorLiterals({ [file]: text }).map((u) => u.text);
+    assert.deepEqual(plant("el.style.color = '#fff';"), ['#fff']);
+    assert.deepEqual(plant('el.style.color = "rgb(0, 0, 0)";'), ['rgb(0, 0, 0)']);
+    assert.deepEqual(plant("const bg = '#0b1220';", 'src/theme/b.js'), ['#0b1220']);
+    assert.deepEqual(plant("x = '#0b122080';", 'src/main.js'), ['#0b122080']);
+    assert.deepEqual(plant("x = '#abcd';"), ['#abcd']);
+    assert.deepEqual(plant("x = '#ABCDEF';"), ['#ABCDEF']);
+    for (const fn of ['rgba(1, 2, 3, .5)', 'hsl(10 20% 30%)', 'hsla(1, 2%, 3%, 1)', 'hwb(1 2% 3%)', 'lab(1 2 3)', 'lch(1 2 3)', 'oklab(1 2 3)', 'oklch(1 2 3)', 'color(srgb 1 1 1)']) {
+      assert.deepEqual(plant(`x = "${fn}";`), [fn], fn);
+    }
+    assert.deepEqual(plant('x = `#fff`;'), ['#fff']);
+    assert.deepEqual(plant('x = `rgb(${r}, ${g}, ${b})`;'), ['rgb(${r}, ${g}, ${b})']);
+  });
+
+  test('planted sources pass: id selectors that are not hex, longer texts, comments, other files and a color word', () => {
+    const plant = (text, file = 'src/ui/a.js') => colorLiterals({ [file]: text });
+    assert.deepEqual(plant("q('#app-status'); q('#toasts'); q('#today'); q('#more-button'); q('#progress-text');"), []);
+    assert.deepEqual(plant("x = '#fffff'; y = '#ff'; z = '#fff fff'; w = 'a #fff';"), []);
+    assert.deepEqual(plant("// el.style.color = '#fff'\n/* 'rgb(0, 0, 0)' */ x = 1;"), []);
+    assert.deepEqual(plant("x = '#fff';", 'src/core/a.js'), []);
+    assert.deepEqual(plant("x = 'var(--text)'; y = 'color-mix(in oklab, red, blue)'; z = 'red';"), []);
+  });
+});
+
+describe('the preview page\'s file list holds v1.3.2\'s modules (item 18)', () => {
+  test('every module of this version is in it, and the four components exist on disk (the rule is not vacuous for them)', () => {
+    for (const f of ['src/theme/forcedark.js', 'src/ui/shell.js', 'src/ui/header.js', 'src/ui/progress.js', 'src/ui/toolbar.js',
+      'src/ui/dialogs.js', 'src/ui/toasts.js', 'src/ui/menus.js', 'src/ui/select.js']) assert.ok(PREVIEW_FILES.includes(f), f);
+    for (const f of ['dialogs', 'toasts', 'menus', 'select']) assert.ok(fs.existsSync(fileURLToPath(new URL(`../../src/ui/${f}.js`, import.meta.url))), f);
+  });
+
+  test('a planted component that names a storage API (a comment included) is found', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src/ui'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/ui/toasts.js'), 'const x = navigator.locks;\n');
+      fs.writeFileSync(path.join(root, 'src/ui/menus.js'), '// no indexedDB here\n');
+      fs.writeFileSync(path.join(root, 'src/ui/select.js'), 'export const a = 1;\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/ui/menus.js', text: 'indexedDB' }, { file: 'src/ui/toasts.js', text: 'navigator.locks' }].sort((a, b) => PREVIEW_FILES.indexOf(a.file) - PREVIEW_FILES.indexOf(b.file)));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the header comment names v1.3.1\'s rules', () => {
   test('this file\'s own header names the html sinks, the policies, fetch, static imports, batch and the preview files', () => {
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 120).join('\n').replace(/\n\/\/\s*/g, ' ');
@@ -1218,5 +1309,13 @@ describe('the header comment names v1.3.1\'s rules', () => {
     assert.match(head, /no dynamic import in src\//);
     assert.match(head, /no file of src\/ but db\.js and adapters\.js has a `\.batch\(` call/);
     assert.match(head, /src\/main\.js, src\/ui\/preview-banner\.js and src\/core\/preview\.js, read raw/);
+  });
+});
+
+describe('the header comment names v1.3.2\'s rules', () => {
+  test('this file\'s own header names the colors rule and the new preview files', () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 120).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /colors {4}\(v1\.3\.2, item 18/);
+    assert.match(head, /src\/ui\/\{shell,header,progress,toolbar,dialogs,toasts,menus,select\}\.js/);
   });
 });

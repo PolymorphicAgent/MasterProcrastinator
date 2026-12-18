@@ -1,6 +1,9 @@
-// next.html (v1.3.1, item 1 and item 4's page test): the new app's page. It is markup only: one module script, no inline
-// script or handler, nothing from another origin, every reference relative and served, the one mode marker, the banner's and the
+// next.html (v1.3.1, item 1 and item 4's page test; v1.3.2, item 1 and item 20): the new app's page. It is markup only: one module script, no
+// inline script or handler, nothing from another origin, every reference relative and served, the one mode marker, the banner's, the shell's and the
 // fallback's ids and texts. The expectations are spelled out here on purpose.
+//
+// Changes on purpose in v1.3.2: the page is the shell (header, progress, toolbar, layout, footer, #toasts) with v1.3.1's banner and fallback kept;
+// the one absolute-URL exception is the footer's first <span>, which must equal classic's byte for byte and which every other check runs without.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,14 +11,25 @@ import path from 'node:path';
 import { before, describe, test } from 'node:test';
 import { isAllowed } from '../../server/lib/allowlist.mjs';
 import { PREVIEW_MARKER, REAL_MARKER } from '../../server/lib/realpage.mjs';
-import { REPO_ROOT } from '../helpers/paths.js';
+import { REPO_ROOT, classicPath } from '../helpers/paths.js';
 import { htmlReferences, localTarget, trackedFiles } from '../helpers/repo-lint.js';
 
 const read = () => fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
 
+/** The first <span>...</span> of classic's footer in index.html: the page's one text with absolute URLs, copied byte for byte. */
+const classicFooterSpan = () => {
+  const m = fs.readFileSync(classicPath('index.html'), 'utf8').match(/<footer class="app-footer">\s*(<span>[\s\S]*?<\/span>)/);
+  assert.ok(m, "index.html's footer span");
+  return m[1];
+};
+const htmlElementOk = (html) => html.includes('<html lang="en" data-mp-boot="booting" data-theme="dark">');
+const count = (text, part) => text.split(part).length - 1;
+
 /** The problems of one page's text, as strings (so the test can be run on planted pages: it must be able to fail). */
-function pageProblems(html, { files = [], marker = true } = {}) {
+function pageProblems(page, { files = [], marker = true, footer = classicFooterSpan() } = {}) {
   const out = [];
+  if (count(page, footer) !== 1) out.push(`the classic footer span occurs ${count(page, footer)} times`);
+  const html = page.split(footer).join(''); // every other check runs on the page without that exact text
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   if ((html.match(/<script\b/gi) || []).length !== 1 || scripts.length !== 1) out.push('not exactly one <script>');
   else {
@@ -40,9 +54,8 @@ function pageProblems(html, { files = [], marker = true } = {}) {
     if (!isAllowed(bare, { dev: false, caseInsensitive: false })) out.push(`${ref} is not served`);
     else if (bare !== '' && files.length && !files.includes(bare)) out.push(`${ref} is no tracked file (exact case)`);
   }
-  const count = (m) => html.split(m).length - 1;
-  if (marker && count(PREVIEW_MARKER) !== 1) out.push(`the preview marker occurs ${count(PREVIEW_MARKER)} times`);
-  if (count(REAL_MARKER) !== 0) out.push('the real marker is present');
+  if (marker && count(html, PREVIEW_MARKER) !== 1) out.push(`the preview marker occurs ${count(html, PREVIEW_MARKER)} times`);
+  if (count(html, REAL_MARKER) !== 0) out.push('the real marker is present');
   if ((html.match(/<meta\s+name="mp-mode"/g) || []).length !== 1) out.push('not exactly one mp-mode meta');
   return out;
 }
@@ -53,20 +66,37 @@ describe('next.html', () => {
     files = await trackedFiles();
   });
 
-  test('has no problems: one module script, no inline script or handler, no foreign URL, every reference relative, served and tracked', () => {
+  test('has no problems: one module script, no inline script or handler, no foreign URL outside the footer span, every reference relative, served and tracked', () => {
     assert.deepEqual(pageProblems(read(), { files }), []);
   });
 
   test('it references the files the brief names, and they exist', () => {
-    const refs = htmlReferences(read());
-    for (const r of ['img/favicon.ico', 'vendor/fonts/2026-12-05/fonts.css', 'styles/tokens.css', 'styles/preview.css', 'src/main.js', './']) {
+    const html = read().split(classicFooterSpan()).join('');
+    const refs = htmlReferences(html);
+    for (const r of [
+      'img/favicon.ico', 'img/1920.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/main.js', './',
+      'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
+      'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
+      'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
+      ...['tokens', 'base', 'layout', 'header', 'forms', 'overlays', 'preview'].map((n) => `styles/${n}.css`),
+    ]) {
       assert.ok(refs.includes(r), r);
     }
     for (const r of refs) {
       const t = localTarget(r, '');
-      if (t === '.' || t === './' || t === '') continue;
+      if (t === null || t === '.' || t === './' || t === '') continue;
       assert.ok(fs.statSync(path.join(REPO_ROOT, ...t.split('/'))).isFile(), r);
     }
+  });
+
+  test('the three preloads are fonts, woff2, crossorigin, and come before the stylesheets', () => {
+    const html = read();
+    const preloads = [...html.matchAll(/<link rel="preload"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(preloads.length, 3);
+    for (const l of preloads) {
+      assert.match(l, /as="font" type="font\/woff2" crossorigin \/>$/, l);
+    }
+    assert.ok(html.indexOf(preloads[2]) < html.indexOf('<link rel="stylesheet"'));
   });
 
   test('the ids exist exactly once each', () => {
@@ -74,6 +104,8 @@ describe('next.html', () => {
     for (const id of [
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
+      'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
+      'toolbar', 'active-count', 'more-button', 'toasts',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
@@ -87,15 +119,23 @@ describe('next.html', () => {
     assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 3);
   });
 
-  test('every button has type="button"', () => {
+  test('every button has type="button": the four of the banner and the four of the shell', () => {
     const buttons = [...read().matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
-    assert.equal(buttons.length, 4);
+    assert.equal(buttons.length, 8);
     for (const b of buttons) assert.match(b, /\stype="button"/, b);
+    const shell = buttons.map((b) => /\sid="([^"]+)"/.exec(b)[1]).filter((id) => !id.startsWith('preview-'));
+    assert.deepEqual(shell, ['new-button', 'theme-button', 'settings-button', 'more-button']);
   });
 
-  test('the html element, the banner text, the link texts and the fallback', () => {
+  test('the html element, the theme mode and the color-scheme meta', () => {
     const html = read();
-    assert.match(html, /<html lang="en" data-mp-boot="booting">/);
+    assert.ok(htmlElementOk(html), 'the html element');
+    assert.equal(count(html, '<meta name="color-scheme" content="dark">'), 1);
+    assert.equal((html.match(/<meta\s+name="color-scheme"/g) || []).length, 1);
+  });
+
+  test('the banner text, the link texts and the fallback', () => {
+    const html = read();
     assert.match(html, /<p class="preview-banner-text">Preview: changes here don't affect your real tasks<\/p>/);
     assert.match(html, /<a id="preview-real-link" class="preview-link" href="\.\/">Open the real app<\/a>/);
     assert.match(html, />Reset from real data<\/button>/);
@@ -104,6 +144,39 @@ describe('next.html', () => {
     assert.match(fallback, /<noscript>[\s\S]*The new version needs JavaScript\.[\s\S]*<\/noscript>/);
     assert.match(fallback, /<a href="\.\/">open the real app<\/a>/);
     assert.match(html, /<p id="preview-status" class="preview-status" role="status" aria-live="polite"><\/p>/);
+  });
+
+  test('the shell: the title is an <h1> with an aria-hidden, untranslated glitch span; the logo has its size and an empty alt', () => {
+    const html = read();
+    assert.match(
+      html,
+      /<h1 class="typing-title">Master Procrastinator<span class="glitch-layer" aria-hidden="true" translate="no">Master Procrastinator<\/span><\/h1>/,
+    );
+    assert.match(html, /<img class="logo" src="img\/1920\.png" alt="" width="70" height="70" \/>/);
+    assert.match(html, /<button type="button" id="new-button" class="primary-btn" aria-label="New task">＋ New <kbd>N<\/kbd><\/button>/);
+    assert.match(html, /<aside class="rail rail-wide" aria-label="Upcoming events"><\/aside>/);
+    assert.match(html, /<div id="app" class="app" data-view="list">/);
+  });
+
+  test('the top bar is aria-hidden and the strip holds the one progressbar', () => {
+    const html = read();
+    assert.match(html, /<div class="topprog" aria-hidden="true"><div id="top-progress-fill" class="prog-fill"><\/div><\/div>/);
+    assert.equal((html.match(/role="progressbar"/g) || []).length, 1);
+    assert.match(html, /<div id="progress-bar" class="b-bar" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/);
+  });
+
+  test("the footer: classic's first span byte for byte, once, and the shortcut hints", () => {
+    const html = read();
+    assert.equal(count(html, classicFooterSpan()), 1);
+    assert.match(html, /<span class="sub"><kbd>N<\/kbd> new task • <kbd>Esc<\/kbd> close<\/span>\s*<\/footer>/);
+  });
+
+  test('#boot-fallback is inside <main class="f-main">, after #app-status', () => {
+    const html = read();
+    const main = html.match(/<main class="f-main">([\s\S]*?)<\/main>/)[1];
+    assert.ok(main.indexOf('id="app-status"') !== -1);
+    assert.ok(main.indexOf('id="boot-fallback"') > main.indexOf('id="app-status"'));
+    assert.equal(count(html, '<main'), 1);
   });
 
   test('exactly the mode marker of the brief, once', () => {
@@ -121,9 +194,13 @@ describe('next.html', () => {
 
 describe('the page judge, on planted pages (it can fail)', () => {
   const good = read();
-  const swap = (a, b) => good.replace(a, b);
+  const swap = (a, b) => {
+    assert.ok(good.includes(a), `the page has ${a}`);
+    return good.replace(a, b);
+  };
+  const known = [...new Set(htmlReferences(good.split(classicFooterSpan()).join('')).map((r) => localTarget(r, '')).filter((t) => t))];
   const cases = [
-    ['an inline onclick', swap('<main id="app">', '<main id="app" onclick="x()">'), /inline event handler/],
+    ['an inline onclick', swap('<div id="app" class="app" data-view="list">', '<div id="app" class="app" data-view="list" onclick="x()">'), /inline event handler/],
     ['href="/" on the real-app link', swap('href="./">Open the real app', 'href="/">Open the real app'), /non-relative reference \//],
     ['a second mode marker', swap('</head>', `${PREVIEW_MARKER}\n</head>`), /marker occurs 2 times/],
     ["the marker spelled content='preview'", swap(PREVIEW_MARKER, "<meta name=\"mp-mode\" content='preview'>"), /marker occurs 0 times/],
@@ -131,17 +208,27 @@ describe('the page judge, on planted pages (it can fail)', () => {
     ['an inline script', swap('</body>', '<script type="module">1</script></body>'), /not exactly one <script>/],
     ['an iframe', swap('</body>', '<iframe src="x.html"></iframe></body>'), /<iframe/],
     ['a foreign URL', swap('href="img/favicon.ico"', 'href="https://x.test/f.ico"'), /http\(s\) URL/],
+    ['an https link outside the footer span', swap('<p id="app-status" class="app-status"></p>', '<p id="app-status" class="app-status"><a href="https://x.test/">x</a></p>'), /http\(s\) URL|non-relative/],
+    ['a changed character in the footer span', swap('Static', 'Statik'), /footer span occurs 0 times|http\(s\) URL/],
     ['a reference outside the allowlist', swap('href="img/favicon.ico"', 'href="docs/x.png"'), /not served/],
     ['the real marker', swap(PREVIEW_MARKER, REAL_MARKER), /real marker is present|occurs 0 times/],
   ];
   for (const [name, html, re] of cases) {
     test(name, () => {
-      const problems = pageProblems(html, { files: ['img/favicon.ico', 'src/main.js', 'styles/tokens.css', 'styles/preview.css', 'vendor/fonts/2026-12-05/fonts.css'] });
+      const problems = pageProblems(html, { files: known });
       assert.ok(problems.some((p) => re.test(p)), `${name}: ${JSON.stringify(problems)}`);
     });
   }
+  test('a changed footer span is a problem by itself, even where every URL in it is fine', () => {
+    const problems = pageProblems(swap('Static', 'Statik'), { files: known });
+    assert.ok(problems.some((p) => /footer span occurs 0 times/.test(p)), JSON.stringify(problems));
+  });
+  test('<html> without data-theme fails the html element check', () => {
+    assert.ok(htmlElementOk(good));
+    assert.ok(!htmlElementOk(swap(' data-theme="dark"', '')));
+  });
   test('a case-only mismatch of a file is caught (exact case against the tracked list)', () => {
-    const problems = pageProblems(swap('styles/tokens.css', 'Styles/tokens.css'), { files: ['styles/tokens.css'] });
+    const problems = pageProblems(swap('styles/tokens.css', 'Styles/tokens.css'), { files: known });
     assert.ok(problems.length > 0);
   });
 });

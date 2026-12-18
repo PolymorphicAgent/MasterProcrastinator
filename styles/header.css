@@ -1,0 +1,260 @@
+/* The header, the typing and glitch title in its reserved slot, the progress (top bar and strip) and the toolbar row (F3,
+   roadmap §7 v1.3.2). Theme variables only; the title's cursor is a gradient of a token, never a url(). */
+/* The title needs 21 advances and the 3 px cursor inside the slot (100vw - 110px); Chromium rounds each advance by up to
+   0.5 px: 21 * (0.54 * size + 0.5) + 3 <= 100vw - 124px (the logo and the padding), so size <= (100vw - 124px) / 11.34. That
+   bound holds at every width, so a larger root font size (a user's text scale) shrinks the title instead of pushing it out of
+   its slot (WCAG 1.4.4); the typing keyframe and the reduced-motion rule follow the slot, so a capped slot clips and never
+   overflows. */
+:root {
+  --title-size: min(clamp(1.35rem, 2.6vw + .6rem, 2.4rem), calc((100vw - 124px) / 11.34));
+}
+
+@media (max-width: 1100px) {
+  :root {
+    --title-size: min(clamp(1.35rem, 2.2vw + .8rem, 1.9rem), calc((100vw - 124px) / 11.34));
+  }
+}
+
+/* From 369 px up the 1.35rem size fits at a 16 px root; below it the bound wins, with a floor of 12 px. */
+@media (max-width: 380px) {
+  :root {
+    --title-size: clamp(12px, calc((100vw - 124px) / 11.34), 1.35rem);
+  }
+}
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  min-height: 90px;
+  padding: 10px 20px;
+  background: color-mix(in oklab, var(--bg) 30%, transparent);
+  backdrop-filter: saturate(140%) blur(6px);
+  -webkit-backdrop-filter: saturate(140%) blur(6px);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.logo {
+  width: 70px;
+  height: 70px;
+  flex: none;
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 700px) {
+  .logo {
+    width: 48px;
+    height: 48px;
+  }
+
+  .app-header {
+    padding: 8px 12px;
+    min-height: 0;
+  }
+
+  .header-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+/* The reserved slot: the title's final width is held from the first paint, so typing moves nothing. */
+.title-slot {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--title-size);
+  width: calc(21ch + 3px);
+  height: 1.25em;
+  line-height: 1.25;
+  max-width: calc(100vw - 110px);
+}
+
+.typing-title {
+  margin: 0;
+  font: inherit;
+  font-weight: 400;
+  color: var(--text);
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  box-sizing: content-box;
+  width: 0;
+  max-width: none;
+  padding-right: 3px;
+  background: linear-gradient(var(--title-cursor), var(--title-cursor)) no-repeat right center / 3px 100%;
+  animation: typing 3s steps(21, end) forwards, blink .75s step-end infinite;
+}
+
+@keyframes typing {
+  from { width: 0; }
+  to { width: calc(100% - 3px); }
+}
+
+@keyframes blink {
+  50% { background-size: 0 100%; }
+}
+
+.glitch-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  color: var(--glitch-fill);
+  text-shadow: var(--glitch-shadow);
+  mix-blend-mode: var(--glitch-blend);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: glitch-color 2.5s infinite ease-in-out alternate;
+}
+
+@keyframes glitch-color {
+  0% { transform: translate(0, 0); opacity: 1; }
+  20% { transform: translate(-1px, 1px); }
+  40% { transform: translate(1px, -1px); }
+  60% { transform: translate(.5px, 1.5px); }
+  80% { transform: translate(-1.5px, -.5px); }
+  100% { transform: translate(0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-title {
+    animation: none;
+    width: calc(100% - 3px);
+  }
+
+  .glitch-layer {
+    animation: none;
+  }
+
+  .prog-fill {
+    transition: none;
+  }
+}
+
+/* The progress: the thin bar on the header's lower edge and the labelled strip. */
+.topprog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+}
+
+.prog-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width .45s ease;
+  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 60%, transparent);
+}
+
+.b-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 21px;
+}
+
+.b-prog {
+  font: 600 14px/1.5 var(--sans);
+  white-space: nowrap;
+}
+
+.b-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--surface-2) 80%, transparent);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.b-bar .prog-fill {
+  border-radius: 99px;
+}
+
+.b-date {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .b-date {
+    display: none;
+  }
+}
+
+/* Windows High Contrast replaces background colors with the system background: keep the fills their token colors. */
+@media (forced-colors: active) {
+  .b-bar,
+  .prog-fill {
+    forced-color-adjust: none;
+  }
+}
+
+/* The toolbar row. */
+.b-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 38px;
+}
+
+.b-toolbar h2 {
+  margin: 0 auto 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.b-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.count {
+  font: 12px var(--mono);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 1px 8px;
+  color: var(--muted);
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.count:empty {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .b-toolbar h2 {
+    width: 100%;
+  }
+}
