@@ -1013,6 +1013,8 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | `hw.particlesMax` | a decimal integer string from 0 to 1,000,000; `hw.particlesCount` is read with the same cap (D28) | classic (v2 once, to seed) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
+| `mp.welcomed` | `'1'` or absent; per browser, never seeded, exported, imported or restored (§4.5) | v2 | v2 (`tx.markSeen`, v1.3.3) |
+| `mp.lastSeenVersion` | the version string as `src/version.js` holds it; only moves up; per browser, never seeded, exported, imported or restored (§4.5) | v2 | v2 (`tx.markSeen`, v1.3.3) |
 | Deferred deletion | deletes only ids matching `^f_[a-z0-9]+$`; any other entry is dropped; a due entry deletes nothing while the queue holds another entry for the same id whose `notBefore` is still in the future (§4.8) | both | both |
 | File references on import | a bare id (no dataURL) is kept only if it is an `f_` id whose record exists; otherwise it is dropped. The export markers `iconOmitted` and `attachments[].omitted` are dropped and never stored | both | both |
 | File holders | `hw.tasks`, the icon tiles, the default icon, the `b_` records through their `fileIds` (§4.8, §4.9); a new holder needs a §9 decision | both | — |
