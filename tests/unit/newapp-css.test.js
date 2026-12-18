@@ -185,7 +185,10 @@ describe('styles/', () => {
     assert.match(css, /\.title-slot\s*\{[^}]*width:\s*calc\(21ch \+ 3px\)/);
     for (const k of ['typing', 'blink', 'glitch-color']) assert.match(css, new RegExp(`@keyframes ${k}\\b`), k);
     const reduced = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?\n\})\s*\n/)[1];
-    assert.match(reduced, /\.typing-title\s*\{[^}]*animation:\s*none[^}]*width:\s*21ch/);
+    assert.match(reduced, /\.typing-title\s*\{[^}]*animation:\s*none[^}]*width:\s*calc\(100% - 3px\)/);
+    assert.match(css, /@keyframes typing\s*\{\s*from\s*\{[^}]*\}\s*to\s*\{\s*width:\s*calc\(100% - 3px\);/);
+    assert.doesNotMatch(css, /\bwidth:\s*21ch\b/);
+    assert.match(css, /:root\s*\{\s*--title-size:\s*min\(clamp\([^;]*calc\(\(100vw - 124px\) \/ 11\.34\)\);/);
     assert.match(reduced, /\.glitch-layer\s*\{[^}]*animation:\s*none/);
     assert.match(css, /@media \(max-width: 380px\)\s*\{\s*:root\s*\{\s*--title-size:\s*clamp\(12px, calc\(\(100vw - 124px\) \/ 11\.34\), 1\.35rem\)/);
     assert.match(css, /@media \(forced-colors: active\)\s*\{[^}]*\.b-bar,[^}]*\.prog-fill\s*\{[^}]*forced-color-adjust:\s*none/);

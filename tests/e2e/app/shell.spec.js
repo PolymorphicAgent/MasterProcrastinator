@@ -7,6 +7,8 @@
 //   2   events counted in x / y; completed items counted in Active; `render` not wired to the store's change event
 //   3   `--col: 760px` (mobile overflows); `.rail { display: block; }`; the 380 px title rule removed (320 px overflows)
 //   4   `.title-slot { width: 15ch; }`
+//   4b  the viewport bound dropped from --title-size (the title is wider than its slot at 150%)
+//   4c  the keyframe's `to { width: 21ch; }` back (Firefox and WebKit: the title is wider than the slot)
 //   5   the reduced-motion block dropped
 //   6   the meta not updated; the light rule's `color-scheme: light`
 //   7   `:root`'s `color-scheme: normal`
@@ -188,6 +190,9 @@ async function finishTyping(page) {
 
 async function titleMetrics(page) {
   return page.evaluate(() => {
+    // The glitch layer's transform (up to 1.5 px) counts in the title's scrollWidth, so a measure taken mid-glitch is 1 px wider on a loaded
+    // machine: hold the layer at the first keyframe (translate(0, 0)).
+    document.getAnimations().filter((a) => a.animationName === 'glitch-color').forEach((a) => { a.pause(); a.currentTime = 0; });
     const el = document.querySelector('.typing-title');
     const slot = document.querySelector('.title-slot').getBoundingClientRect();
     const box = el.getBoundingClientRect();
@@ -227,6 +232,37 @@ test('4. the title is whole once typed', async ({ page }, testInfo) => {
       expectTitleWhole(await titleMetrics(page), `${width} px`);
     }
   }
+});
+
+test('4b. a raised root font size shrinks the title into its slot and the page does not scroll sideways (FX2-3)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openReady(page);
+  await finishTyping(page);
+  for (const percent of [100, 125, 150, 200]) {
+    await page.evaluate((p) => { document.documentElement.style.fontSize = `${p}%`; }, percent);
+    await finishTyping(page);
+    const t = await titleMetrics(page);
+    expectTitleWhole(t, `${percent}% root font size`);
+    const doc = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+    expect(doc.scroll, `${percent}%: the page scrolls sideways`).toBeLessThanOrEqual(doc.inner);
+  }
+});
+
+test('4c. a late title font still ends the typing at the slot\'s width: the cursor sits at the last letter (FX2-4) @smoke', async ({ page }) => {
+  // Firefox and WebKit resolve a `ch` in a keyframe once, with the fallback font, while the slot's own `ch` follows the font that swaps in
+  // (the review's repro: the woff2 delayed 600 ms, then the typing run to its end by itself). The delay is the network's, in the route.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.route('**/share-tech-mono-latin-400-normal.woff2', async (route) => {
+    await new Promise((resolve) => { setTimeout(resolve, 800); });
+    await route.continue();
+  });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await page.waitForFunction(() => document.fonts.check('16px "Share Tech Mono"'));
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.animationName === 'typing').map((a) => a.finished)));
+  const t = await titleMetrics(page);
+  expect(Math.abs(t.right - t.slotRight), 'the typed title ends at the slot\'s right edge').toBeLessThanOrEqual(0.5);
+  expectTitleWhole(t, 'late font');
 });
 
 test.describe('reduced motion', () => {
