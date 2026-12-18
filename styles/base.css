@@ -1,0 +1,136 @@
+/* Base rules of the new app (F3 "BASE" and "buttons", roadmap §7 v1.3.2): the page, thin scrollbars, solid buttons (U4),
+   the focus ring. Theme variables only: every color comes from tokens.css. */
+[hidden] {
+  display: none !important;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ring) transparent;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  font: 16px/1.5 var(--sans);
+  color: var(--text);
+  background: var(--bg);
+  min-height: 100vh;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--ring);
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+a {
+  color: var(--link);
+}
+
+h1,
+h2,
+h3,
+b,
+strong {
+  font-weight: 600;
+}
+
+kbd {
+  font: 12px var(--mono);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+button {
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--button-bg);
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform .06s, box-shadow .2s, background .2s, border-color .2s, filter .2s;
+}
+
+button:hover {
+  border-color: color-mix(in oklab, var(--primary-500) 70%, var(--border));
+  filter: brightness(1.1);
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.primary-btn {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.primary-btn:hover {
+  background: var(--primary-500);
+  color: var(--on-primary-500);
+  filter: none;
+}
+
+.primary-btn kbd {
+  background: var(--kbd-on-primary);
+  color: inherit;
+  border-color: currentColor;
+  margin-left: 4px;
+  font-size: 11px;
+}
+
+.ghost-btn {
+  background: transparent;
+  box-shadow: none;
+}
+
+.ghost-btn:hover {
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
+}
+
+.danger-btn {
+  color: var(--danger);
+}
+
+.small {
+  padding: 5px 10px;
+  font-size: 13px;
+  border-radius: 12px;
+}
+
+.icon-btn {
+  padding: 6px 9px;
+  line-height: 1;
+}
+
+:is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--primary-500);
+  outline-offset: 2px;
+}
