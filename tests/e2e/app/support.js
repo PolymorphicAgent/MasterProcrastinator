@@ -25,6 +25,20 @@ export function stampOf() {
   };
 }
 
+/**
+ * The two seen keys of a profile that has dismissed the first-load dialogs (v1.3.3): `mp.welcomed` and `mp.lastSeenVersion` at the stamped version.
+ * `seedApp`, `seedLocalOnly`, `seedKeys` and `seedFixtureLocal` add them by default, so no spec that isn't about the dialogs finds one open; a spec
+ * of the dialogs passes `seen: false` or its own values.
+ */
+export function seenLocal() {
+  return { 'mp.welcomed': '1', 'mp.lastSeenVersion': stampOf().version };
+}
+
+/** `local` with the entries whose value is `null` or `undefined` dropped (`seed()`'s rule: such a key is absent, never the string `'null'`). */
+function withoutNulls(local) {
+  return Object.fromEntries(Object.entries(local).filter(([, v]) => v !== null && v !== undefined));
+}
+
 /** A fixture's `hw.tasks` list and its files (the fixtures are data: tests/fixtures/<name>.json). */
 function readFixture(name) {
   const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', `${name}.json`), 'utf8'));
@@ -72,24 +86,26 @@ export async function canStoreBlob(page) {
 /**
  * Seed a fixture as a known classic user's profile: its list sealed, `noFirstVisit` and classic's own `lastLoadedVersion`, so classic opened later in
  * the same test loads it and writes nothing (the `v2-fixtures.spec.js` precedent). The fixture's files go in only where a Blob can be stored.
- * `local` adds or overrides keys, `files` adds records (in `seed()`'s file form). Leaves `page` at SEED_URL. Returns `{ blobs, list, files }`.
+ * `local` adds or overrides keys (a `null` omits one), `files` adds records (in `seed()`'s file form), `seen` (default true) adds the seen keys
+ * (`seenLocal`; a key of `local` wins). Leaves `page` at SEED_URL. Returns `{ blobs, list, files }`.
  */
-export async function seedApp(page, fixtureName, { local = {}, files: extra = [] } = {}) {
+export async function seedApp(page, fixtureName, { local = {}, files: extra = [], seen = true } = {}) {
   const fx = readFixture(fixtureName);
   await seed(page, { local: {} });
   const blobs = await canStoreBlob(page);
   const files = blobs ? [...fx.files, ...extra] : [];
-  await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, ...sealedLocal(fx.list), ...local }, files });
+  await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, ...(seen ? seenLocal() : {}), ...sealedLocal(fx.list), ...local }, files });
   return { blobs, list: fx.list, files };
 }
 
 /**
  * The same `localStorage` keys as seedApp, without touching IndexedDB (`seed()` always opens and creates `masterProcrastinator`): `page` goes to
- * SEED_URL the way `seed()` does and the keys are set there. For a boot on a profile that has no `masterProcrastinator`.
+ * SEED_URL the way `seed()` does and the keys are set there. For a boot on a profile that has no `masterProcrastinator`. A `null` or `undefined` value
+ * omits its key, as in `seed()` (this function calls `localStorage.setItem` itself, which would store the string `'null'`); `seen` as in `seedApp`.
  */
-export async function seedLocalOnly(page, fixtureName, { local = {} } = {}) {
+export async function seedLocalOnly(page, fixtureName, { local = {}, seen = true } = {}) {
   const fx = readFixture(fixtureName);
-  const entries = { noFirstVisit: 'true', lastLoadedVersion: JSON.stringify(LOADED), ...sealedLocal(fx.list), ...local };
+  const entries = withoutNulls({ noFirstVisit: 'true', lastLoadedVersion: JSON.stringify(LOADED), ...(seen ? seenLocal() : {}), ...sealedLocal(fx.list), ...local });
   const pattern = `**${SEED_URL}`;
   await page.route(pattern, (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><title>seed</title>' }));
   try {
@@ -102,6 +118,25 @@ export async function seedLocalOnly(page, fixtureName, { local = {} } = {}) {
     await page.unroute(pattern);
   }
   return { list: fx.list };
+}
+
+/** Add the seen keys to a profile that is already seeded (`clear: false`, so everything else stays). Leaves `page` at SEED_URL. */
+export function seedSeen(page) {
+  return seed(page, { local: seenLocal(), clear: false });
+}
+
+/** Seed `local` keys with the seen keys (`seen`, default true; a key of `local` wins and a `null` omits it). Leaves `page` at SEED_URL. */
+export function seedKeys(page, local, { seen = true } = {}) {
+  return seed(page, { local: { ...(seen ? seenLocal() : {}), ...local } });
+}
+
+/**
+ * Every key of a fixture's `local` (the `v2-themes` shape: tests/fixtures/<name>.json) with the seen keys, the values as the fixture holds them (a
+ * non-string is stored as JSON, `seed()`'s rule). `local` adds or overrides keys. Leaves `page` at SEED_URL.
+ */
+export function seedFixtureLocal(page, name, { seen = true, local = {} } = {}) {
+  const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', `${name}.json`), 'utf8'));
+  return seed(page, { local: { ...(seen ? seenLocal() : {}), ...fx.local, ...local } });
 }
 
 /**
@@ -128,6 +163,48 @@ export function bootOf(page) {
     const m = await import('/src/main.js');
     const b = await m.boot;
     return { status: b.status, mode: b.mode, cause: b.cause, version: b.version, build: b.build };
+  });
+}
+
+/**
+ * The page's theme as plain data: `{ id, source, mode, scheme, meta, props }` from `boot.theme.current()` and `<html>`: `mode` is `data-theme`,
+ * `scheme` the computed `color-scheme`, `meta` the `color-scheme` meta's content and `props` every managed property that `<html>` carries inline
+ * (`ENGINE_PROPS`: name to value, an absent one is `null`).
+ */
+export function themeState(page) {
+  return page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    const { ENGINE_PROPS } = await import('/src/theme/engine.js');
+    const cur = b.theme.current();
+    const root = document.documentElement;
+    const props = {};
+    for (const name of ENGINE_PROPS) {
+      const v = root.style.getPropertyValue(name);
+      props[name] = v === '' ? null : v;
+    }
+    return {
+      id: cur.theme.id,
+      source: cur.source,
+      mode: root.dataset.theme ?? null,
+      scheme: getComputedStyle(root).colorScheme,
+      meta: document.querySelector('meta[name="color-scheme"]')?.content ?? null,
+      props,
+    };
+  });
+}
+
+/**
+ * The first-load dialogs' result as plain data (`{ shown, why, saved }`), or `null` for a page that never got ready. The promise settles when the
+ * dialog it opened has closed (the keys are written then), so a test that sees a dialog closes it first and then asks.
+ */
+export function firstLoadOf(page) {
+  return page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    if (b.firstLoad === null) return null;
+    const r = await b.firstLoad;
+    return { shown: r.shown, why: r.why, saved: r.saved };
   });
 }
 

@@ -93,6 +93,8 @@ export const KEYS = Object.freeze({
   lastBackupBuild: 'mp.lastBackupBuild',
   lastBackupVersion: 'mp.lastBackupVersion',
   lastRollOff: 'mp.lastRollOff',
+  welcomed: 'mp.welcomed',
+  lastSeenVersion: 'mp.lastSeenVersion',
 });
 
 const row = (type, emptyString, onUnreadable) => Object.freeze({ type, emptyString, onUnreadable });

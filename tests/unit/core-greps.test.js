@@ -51,7 +51,7 @@
 //   html sinks (v1.3.1, item 12; roadmap section 3, Trusted Types) `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `document.writeln`,
 //             `createContextualFragment`, `setHTMLUnsafe`, `parseHTMLUnsafe` (also `Document.parseHTMLUnsafe`), `parseFromString` and `srcdoc`,
 //             each a whole word in comment-stripped text (so the string spelling `el['innerHTML']` counts too), appear only in a file that creates
-//             the policy `'mp-md'` (none today, so nowhere); `eval(` and `new Function` appear nowhere (`retrieval(` passes, `window.eval(` fails).
+//             the policy `'mp-md'` (v1.3.3: only src/ui/project-md.js); `eval(` and `new Function` appear nowhere (`retrieval(` passes, `window.eval(` fails).
 //   policies  every `createPolicy(` call's first argument is the string literal `'mp-md'` or `'mp-sw'`, each name is created in at most one file, and
 //             at most two files call `createPolicy(` at all. The rule is by content, not by file name: v1.3.3 and v1.7.1 create the two policies.
 //   fetch     a `fetch(` call (`/\bfetch\s*\(/`: `window.fetch(` counts, `prefetch(` does not) takes a string or template literal whose source text (for a
@@ -83,6 +83,9 @@
 // fails), and the rule ignoring the receiver (the planted `tx.env.local.set('x', y)` passes). v1.3.1's: the sink rule ignoring `outerHTML` (its
 // planted case passes), the fetch rule accepting an identifier, and the fetch rule accepting a backslash after the first slash (the planted
 // `'/\\x.test/'` passes). v1.3.2's: the colors rule scanning only src/ui/ (the planted src/theme/ case passes).
+// v1.3.3's skeleton: the colors rule exempting src/theme/ whole (the planted engine.js case passes), and the store-keys rule without `welcomed` (a planted
+// `local.set(KEYS.welcomed, '1')` in src/ui/firstload.js passes). The colors rule exempts exactly src/theme/presets.js (item 7: the ten presets are data);
+// the store-keys rule holds `mp.welcomed` and `mp.lastSeenVersion`, written only by store.js; the preview-files rule lists the new files of this version.
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -225,8 +228,8 @@ function recordWrites(sources) {
 }
 
 /** The key names of the store's own keys, as `KEYS.<name>` and as literal strings (item 24). */
-const STORE_KEY_NAMES = ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'themes', 'settings', 'tiles', 'activeTheme'];
-const STORE_KEY_LITERALS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.sealBrokenHandled', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles', 'hw.mp_active_theme_v1'];
+const STORE_KEY_NAMES = ['tasks', 'seal', 'sealBroken', 'sealBrokenHandled', 'themes', 'settings', 'tiles', 'activeTheme', 'welcomed', 'lastSeenVersion'];
+const STORE_KEY_LITERALS = ['hw.tasks', 'hw.tasksSeal', 'hw.tasksSealBroken', 'mp.sealBrokenHandled', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles', 'hw.mp_active_theme_v1', 'mp.welcomed', 'mp.lastSeenVersion'];
 const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STORE_KEY_ARGS = new RegExp(
   `\\bKEYS\\s*\\.\\s*(?:${STORE_KEY_NAMES.join('|')})\\b|(['"\`])(?:${STORE_KEY_LITERALS.map(escapeRe).join('|')})\\1`,
@@ -524,6 +527,9 @@ const PREVIEW_FILES = [
   'src/main.js', 'src/ui/preview-banner.js', 'src/core/preview.js',
   'src/theme/forcedark.js', 'src/ui/shell.js', 'src/ui/header.js', 'src/ui/progress.js', 'src/ui/toolbar.js',
   'src/ui/dialogs.js', 'src/ui/toasts.js', 'src/ui/menus.js', 'src/ui/select.js',
+  // v1.3.3 (item 17 of the tests; a file that does not exist yet is skipped by the scan below)
+  'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
+  'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -541,7 +547,9 @@ function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.m
 
 const COLOR_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const COLOR_FUNCTION = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/;
-const colorFile = (file) => file === 'src/main.js' || file.startsWith('src/ui/') || file.startsWith('src/theme/');
+/** The one file the colors rule exempts (v1.3.3, item 7): the ten presets are data, their values are colors. An exact path, not a prefix. */
+const COLOR_EXEMPT = 'src/theme/presets.js';
+const colorFile = (file) => file !== COLOR_EXEMPT && (file === 'src/main.js' || file.startsWith('src/ui/') || file.startsWith('src/theme/'));
 
 /** The texts of the string and template literals of comment-stripped code (a template's text keeps its `${ }` parts). */
 function literalTexts(code) {
@@ -566,10 +574,12 @@ function colorLiterals(sources) {
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js)', () => {
     const files = Object.keys(sources);
     const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
-      MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js'];
+      MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js',
+      'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
+      'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -1035,8 +1045,12 @@ describe('the header comment names v1.2.5\'s rules', () => {
 });
 
 describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
-  test('the real tree has none (no file creates the policy mp-md yet, so no file may hold a sink)', () => {
-    assert.deepEqual(sinkUses(readSources()), []);
+  test('the real tree: exactly one file creates the policy mp-md (src/ui/project-md.js) and the sinks appear only there', () => {
+    const sources = readSources();
+    assert.deepEqual(sinkUses(sources), []);
+    assert.deepEqual(Object.entries(sources).filter(([, t]) => policyCalls(t).includes('mp-md')).map(([f]) => f), ['src/ui/project-md.js']);
+    const holders = Object.entries(sources).filter(([, t]) => SINK_PATTERNS.some(([, re]) => re.test(stripComments(t)))).map(([f]) => f);
+    assert.deepEqual(holders, ['src/ui/project-md.js'], 'the sink rule is not vacuous: the one policy file holds one');
   });
 
   test('planted sources: each sink, in code or as a string key, fails in a file that creates no policy', () => {
@@ -1087,9 +1101,9 @@ describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
 });
 
 describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at most two files (v1.3.1, item 12)', () => {
-  test('the real tree creates none', () => {
+  test('the real tree: exactly one file creates a policy, mp-md, in src/ui/project-md.js (mp-sw arrives with v1.7.1)', () => {
     assert.deepEqual(policyProblems(readSources()), []);
-    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0), []);
+    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0).map(([f, t]) => [f, policyCalls(t)]), [['src/ui/project-md.js', ['mp-md']]]);
   });
 
   test('planted sources pass: mp-md in one file and mp-sw in another, a comment, and a longer name', () => {
@@ -1117,9 +1131,13 @@ describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at mo
 });
 
 describe('fetch: a string or template literal with a same-origin path; no other network API (v1.3.1, item 12)', () => {
-  test('the real tree has no fetch call and no other network API', () => {
-    assert.deepEqual(fetchProblems(readSources()), []);
-    assert.deepEqual(networkUses(readSources()), []);
+  test('the real tree: fetch is called only in src/ui/project-md.js, twice, with a same-origin literal each; no other network API', () => {
+    const sources = readSources();
+    assert.deepEqual(fetchProblems(sources), []);
+    assert.deepEqual(networkUses(sources), []);
+    const callers = Object.entries(sources).filter(([, t]) => /\bfetch\s*\(/.test(stripComments(t)));
+    assert.deepEqual(callers.map(([f]) => f), ['src/ui/project-md.js']);
+    assert.equal((stripComments(callers[0][1]).match(/\bfetch\s*\(/g) || []).length, 2);
   });
 
   test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {
@@ -1277,6 +1295,16 @@ describe('colors: no CSS color literal in the new UI (v1.3.2, item 18)', () => {
     assert.deepEqual(plant("x = '#fff';", 'src/core/a.js'), []);
     assert.deepEqual(plant("x = 'var(--text)'; y = 'color-mix(in oklab, red, blue)'; z = 'red';"), []);
   });
+
+  test('v1.3.3: exactly src/theme/presets.js is exempt: a color literal passes there and fails in engine.js, presets2.js and a nested file', () => {
+    const plant = (text, file) => colorLiterals({ [file]: text }).map((u) => u.text);
+    const src = "const bg = '#0b1220'; const f = 'rgb(1, 2, 3)';";
+    assert.deepEqual(plant(src, 'src/theme/presets.js'), []);
+    assert.deepEqual(plant(src, 'src/theme/engine.js'), ['#0b1220', 'rgb(1, 2, 3)']);
+    assert.deepEqual(plant(src, 'src/theme/presets2.js'), ['#0b1220', 'rgb(1, 2, 3)']);
+    assert.deepEqual(plant(src, 'src/theme/sub/presets.js'), ['#0b1220', 'rgb(1, 2, 3)']);
+    assert.deepEqual(plant(src, 'src/ui/presets.js'), ['#0b1220', 'rgb(1, 2, 3)']);
+  });
 });
 
 describe('the preview page\'s file list holds v1.3.2\'s modules (item 18)', () => {
@@ -1309,6 +1337,33 @@ describe('the header comment names v1.3.1\'s rules', () => {
     assert.match(head, /no dynamic import in src\//);
     assert.match(head, /no file of src\/ but db\.js and adapters\.js has a `\.batch\(` call/);
     assert.match(head, /src\/main\.js, src\/ui\/preview-banner\.js and src\/core\/preview\.js, read raw/);
+  });
+});
+
+describe('the seen keys and the v1.3.3 files are in the rules (skeleton)', () => {
+  test('the store-keys rule holds mp.welcomed and mp.lastSeenVersion: a write anywhere but store.js fails, a read and a longer name pass', () => {
+    const plant = (text, file) => storeKeyWrites({ [file]: text }).map((u) => u.file);
+    const FIRSTLOAD = 'src/ui/firstload.js';
+    assert.deepEqual(plant("local.set(KEYS.welcomed, '1');", FIRSTLOAD), [FIRSTLOAD]);
+    assert.deepEqual(plant('local.set(KEYS.lastSeenVersion, v);', FIRSTLOAD), [FIRSTLOAD]);
+    assert.deepEqual(plant("env.local.remove('mp.welcomed');", FIRSTLOAD), [FIRSTLOAD]);
+    assert.deepEqual(plant('local.set("mp.lastSeenVersion", v);', FIRSTLOAD), [FIRSTLOAD]);
+    assert.deepEqual(plant("const a = local.get(KEYS.welcomed); const b = local.get('mp.lastSeenVersion');", FIRSTLOAD), []);
+    assert.deepEqual(plant("local.set('mp.welcomedX', x); local.set(KEYS.lastSeenVersions, y);", FIRSTLOAD), []);
+  });
+
+  test('PREVIEW_FILES holds every new src/ file of v1.3.3 (skipped while missing); a planted one that names a storage API is found', () => {
+    for (const f of ['src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
+      'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js']) assert.ok(PREVIEW_FILES.includes(f), f);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src/ui/settings'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/ui/settings/about.js'), '// reads localStorage\n');
+      fs.writeFileSync(path.join(root, 'src/ui/tabs.js'), 'export const a = 1;\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/ui/settings/about.js', text: 'localStorage' }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

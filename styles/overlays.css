@@ -42,6 +42,11 @@ dialog.mp-dialog::backdrop {
   font-weight: 600;
 }
 
+/* The title holds the first focus of some dialogs (tabindex="-1"): a heading is not a control, so no ring around it. */
+.dlg-head h2[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 .dlg-body {
   overflow: auto;
   padding: 16px 24px 22px;

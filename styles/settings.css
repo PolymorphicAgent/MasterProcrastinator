@@ -1,0 +1,358 @@
+/* The Settings dialog, About and the project's Markdown (F3 "settings tabs", "presets", "about", roadmap section 7 v1.3.3). Theme variables only.
+   The frame is F3's: the tab column is outside the panel that scrolls, so it never scrolls away, and the dialog keeps one height on every tab.
+   Three places depart from F3 for contrast and focus (the brief's Open questions): the pressed theme tile is a 2px ring inside the tile with a
+   check mark and no tint; the selected tab's tint is 20% (the menu's tint, which newapp-contrast.test.js checks); the panels scroll inside a
+   fixed height. */
+
+/* The frame: the `dialog.` prefix makes (0,1,1), later than overlays.css's `dialog.mp-dialog` width, so this wins. */
+dialog.mp-settings {
+  width: min(880px, 94vw);
+}
+
+/* `.dlg-body` is a non-scrolling frame here; each `.spanel` is the scroller. */
+dialog.mp-settings .dlg-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* A fixed height, not a min-height: the dialog is as high on every tab, and flex-shrink with min-height 0 lets the 92dvh cap win on a short screen. */
+.settings-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  height: min(520px, 70dvh);
+  min-width: 0;
+  min-height: 0;
+}
+
+.stabs {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 180px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  gap: 6px;
+  border-right: 1px solid var(--border);
+}
+
+.stabs [role="tab"] {
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 10px;
+  box-shadow: none;
+  color: var(--muted);
+  text-align: left;
+  padding: 8px 12px;
+}
+
+.stabs [role="tab"]:hover {
+  color: var(--text);
+  filter: none;
+}
+
+.stabs [role="tab"][aria-selected="true"] {
+  color: var(--text);
+  background: color-mix(in oklab, var(--primary) 20%, transparent);
+  border-left-color: var(--accent);
+}
+
+.spanel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 24px 22px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+/* The author `display` above would beat the user agent's `[hidden]`. */
+.spanel[hidden] {
+  display: none;
+}
+
+/* The ring inside the scroller, not clipped by it. */
+.spanel:focus-visible {
+  outline-offset: -2px;
+}
+
+.appearance,
+.about {
+  display: grid;
+  gap: 14px;
+}
+
+.hint-line {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.sec-title {
+  margin: 6px 0 -4px;
+  font-size: 12px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* A heading that looks like F3's div.sec-title. */
+h3.sec-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The theme tiles. No tint at rest, pressed or hovered: F3's tints take --muted below 4.5:1 in Soft Light and, hovered, in three dark presets. */
+.presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.theme-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-content: start;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  min-width: 0;
+}
+
+/* A custom theme's name is any string: one long word wraps inside the tile and never widens it. */
+.theme-tile b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.theme-tile .sw4,
+.theme-tile small {
+  grid-column: 1 / -1;
+}
+
+.theme-tile small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.theme-tile .tick {
+  display: none;
+}
+
+/* The pressed tile: a 2px ring inside the tile (the 1px border and a 1px inset shadow), with no outline, so base.css's focus ring (2px, offset 2px)
+   still shows on top of it when the pressed tile has the keyboard focus. */
+.theme-tile[aria-pressed="true"] {
+  border-color: var(--focus);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+.theme-tile[aria-pressed="true"] .tick {
+  display: inline;
+}
+
+/* base.css's button:hover brightness is cancelled. */
+.theme-tile:not([aria-pressed="true"]):hover {
+  border-color: var(--primary-500);
+  filter: none;
+}
+
+.theme-tile[aria-pressed="true"]:hover {
+  filter: none;
+}
+
+.sw4 {
+  display: flex;
+  height: 34px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.sw4 i {
+  flex: 1;
+}
+
+.cbadge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+
+/* About. */
+.about-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.pill {
+  font: 12px var(--mono);
+  border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--border));
+  color: var(--text);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  border-radius: 99px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.whatsnew {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 14px;
+  background: color-mix(in oklab, var(--surface-2) 50%, transparent);
+}
+
+.whatsnew summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.classic {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  background: color-mix(in oklab, var(--surface-2) 50%, transparent);
+}
+
+.classic p {
+  margin: 0;
+}
+
+/* base.css's button look styles `button`, not `a`. */
+.button-link {
+  display: inline-block;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--button-bg);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.button-link:hover {
+  border-color: color-mix(in oklab, var(--primary-500) 70%, var(--border));
+}
+
+/* The project's Markdown (project-md.js). */
+.md-doc {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.md-doc > * {
+  margin: 0;
+}
+
+.md-doc h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.md-doc h4 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.md-doc ul,
+.md-doc ol {
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.whatsnew .md-doc {
+  margin-top: 8px;
+}
+
+.md-doc code,
+.classic code,
+.hint-line code {
+  font: 13px var(--mono);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.md-doc a {
+  color: var(--link);
+}
+
+/* The About and What's new dialogs' body is a keyboard-reachable scroller (firstload.js): its ring goes inside. */
+.mp-about .dlg-body:focus-visible,
+.mp-whatsnew .dlg-body:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (max-width: 640px) {
+  .settings-wrap {
+    flex-direction: column;
+  }
+
+  .stabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .stabs [role="tab"] {
+    border-left: 0;
+    border-bottom: 2px solid transparent;
+  }
+
+  .stabs [role="tab"][aria-selected="true"] {
+    border-bottom-color: var(--accent);
+  }
+
+  .spanel {
+    padding: 14px 16px 18px;
+  }
+}
+
+/* Forced colors: the swatches keep their colors, and the selected tab stays marked where the tint is forced away and every transparent border is repainted. */
+@media (forced-colors: active) {
+  .sw4 {
+    forced-color-adjust: none;
+  }
+
+  .stabs [role="tab"] {
+    border-left-color: Canvas;
+  }
+
+  .stabs [role="tab"][aria-selected="true"] {
+    border-left-color: Highlight;
+  }
+}
+
+@media (forced-colors: active) and (max-width: 640px) {
+  .stabs [role="tab"] {
+    border-bottom-color: Canvas;
+  }
+
+  .stabs [role="tab"][aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+}

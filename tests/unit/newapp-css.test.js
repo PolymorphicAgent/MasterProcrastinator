@@ -7,6 +7,10 @@
 // (`--muted` #9aa4b8 in Midnight) and the derived tokens; styles/ holds seven sheets; the [hidden] rule and the body rule moved to base.css.
 // Changes on purpose in fix loop 1 of v1.3.2: the focus ring is the new `--focus` token (Midnight #a78bfa, Soft Light #7c3aed), not
 // `--primary-500`, and the banner's ring too; the contrast of every pair is judged in newapp-contrast.test.js.
+// Changes on purpose in v1.3.3: styles/ holds eight sheets (`settings.css`, linked right after `overlays.css`), and the rules of `settings.css` the
+// brief's item 17 fixes are asserted below: the selected tab's tint is the menu's (read from `overlays.css`), no tile tint, the pressed tile's
+// ring without an `outline`, the box tints `newapp-contrast.test.js` judges, the dialog width, the unselected tab's transparent background and
+// the forced-colors block.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -16,9 +20,9 @@ import { describe, test } from 'node:test';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'overlays.css', 'preview.css', 'tokens.css'];
+const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'overlays.css', 'preview.css', 'settings.css', 'tokens.css'];
 /** The order next.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'overlays.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'overlays.css', 'settings.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -111,7 +115,7 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the seven sheets, and next.html links them in order after the vendored fonts', () => {
+  test('holds exactly the eight sheets, and next.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -207,6 +211,93 @@ describe('styles/', () => {
     assert.match(css, /\.preview-banner-actions\s*\{[^}]*min-height:\s*calc\(1\.5em \+ 14px\)/);
     assert.match(css, /:root:has\(meta\[name="mp-mode"\]\[content="real"\]\) \.preview-banner\s*\{[^}]*display:\s*none/);
     assert.doesNotMatch(css, /gradient/);
+  });
+});
+
+/** The tint percentage of the menu's hover and focus rule in overlays.css (`color-mix(in oklab, var(--primary) N%, transparent)`), or null. */
+function menuTintOf(overlays) {
+  const rule = rulesOf(overlays).find((r) => /^\.menu button:hover,\s*\.menu button:focus-visible$/.test(r.selector));
+  const m = rule && /background:\s*color-mix\(in oklab,\s*var\(--primary\)\s+(\d+)%,\s*transparent\)/.exec(rule.body);
+  return m ? Number(m[1]) : null;
+}
+
+/** The rules of styles/settings.css that the brief's item 17 fixes: [] when all hold. `menuTint` is the number the selected tab must equal. */
+function settingsProblems(css, menuTint) {
+  const out = [];
+  const rules = rulesOf(css);
+  const bodyOf = (selector) => rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const tab = /background:\s*color-mix\(in oklab,\s*var\(--primary\)\s+(\d+)%,\s*transparent\)/.exec(bodyOf('.stabs [role="tab"][aria-selected="true"]'));
+  if (!tab) out.push('the selected tab has no primary tint');
+  else if (Number(tab[1]) !== menuTint) out.push(`the selected tab's tint is ${tab[1]}%, the menu's is ${menuTint}%`);
+  if (!/background:\s*transparent/.test(bodyOf('.stabs [role="tab"]'))) out.push('an unselected tab is not background: transparent');
+  for (const r of rules) {
+    if (/\.theme-tile/.test(r.selector) && /background[^;]*color-mix/.test(r.body)) out.push(`a tile tint in ${squash(r.selector)}`);
+  }
+  if (/outline/.test(bodyOf('.theme-tile[aria-pressed="true"]'))) out.push('the pressed tile rule declares an outline');
+  const pressed = bodyOf('.theme-tile[aria-pressed="true"]');
+  if (!/border-color:\s*var\(--focus\)/.test(pressed) || !/box-shadow:\s*inset 0 0 0 1px var\(--focus\)/.test(pressed)) out.push('the pressed tile is not the --focus border and inset ring');
+  const box = 'background: color-mix(in oklab, var(--surface-2) 50%, transparent)';
+  for (const sel of ['.whatsnew', '.classic']) if (!bodyOf(sel).includes(box)) out.push(`${sel} background is not 50% --surface-2`);
+  if (!bodyOf('.pill').includes('background: color-mix(in oklab, var(--accent) 12%, transparent)')) out.push('the pill is not 12% --accent');
+  if (!/(^|\n)\s*dialog\.mp-settings\s*\{[^}]*width:\s*min\(880px, 94vw\)/.test(css)) out.push('dialog.mp-settings does not hold the width');
+  const forced = /@media \(forced-colors: active\)\s*\{([\s\S]*?\n\})\s*\n/.exec(css);
+  if (!forced || !/\.sw4\s*\{[^}]*forced-color-adjust:\s*none/.test(forced[1]) || !/aria-selected="true"\]\s*\{[^}]*border-left-color:\s*Highlight/.test(forced[1])) {
+    out.push('the forced-colors block is missing or incomplete');
+  }
+  return out;
+}
+
+describe('styles/settings.css (v1.3.3, item 17)', () => {
+  const overlays = readSheet('overlays.css');
+  const css = readSheet('settings.css');
+
+  test("the menu's tint is the number the selected tab must equal (20)", () => {
+    assert.equal(menuTintOf(overlays), 20);
+  });
+
+  test('the rules of item 17 hold: tab tint, no tile tint, the pressed ring with no outline, the box and pill tints, the width, forced colors', () => {
+    assert.deepEqual(settingsProblems(css, menuTintOf(overlays)), []);
+  });
+
+  test('the frame, the tabs and the 640 px layout of item 17', () => {
+    assert.match(css, /dialog\.mp-settings \.dlg-body\s*\{[^}]*padding:\s*0;[^}]*overflow:\s*hidden;[^}]*display:\s*flex;[^}]*flex-direction:\s*column/);
+    assert.match(css, /\.settings-wrap\s*\{[^}]*height:\s*min\(520px, 70dvh\)/);
+    assert.doesNotMatch(css, /\.settings-wrap\s*\{[^}]*min-height:\s*min\(/);
+    assert.match(css, /\.stabs\s*\{[^}]*width:\s*180px;[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.spanel\s*\{[^}]*overflow:\s*auto/);
+    assert.match(css, /\.spanel\[hidden\]\s*\{[^}]*display:\s*none/);
+    assert.match(css, /\.spanel:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
+    const narrow = /@media \(max-width: 640px\)\s*\{([\s\S]*?\n\})\s*\n/.exec(css)[1];
+    assert.match(narrow, /\.settings-wrap\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(narrow, /\.stabs\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*wrap/);
+    assert.match(narrow, /aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--accent\)/);
+  });
+
+  test('the tiles: a 140px grid, no tick but on the pressed tile, hover cancels the brightness', () => {
+    assert.match(css, /\.presets\s*\{[^}]*repeat\(auto-fill, minmax\(140px, 1fr\)\)/);
+    assert.match(css, /\.theme-tile \.tick\s*\{[^}]*display:\s*none/);
+    assert.match(css, /\.theme-tile\[aria-pressed="true"\] \.tick\s*\{[^}]*display:\s*inline/);
+    assert.match(css, /\.theme-tile:not\(\[aria-pressed="true"\]\):hover\s*\{[^}]*filter:\s*none/);
+  });
+
+  test('the focusable bodies of the About and What\'s new dialogs have their ring inside', () => {
+    assert.match(css, /\.mp-about \.dlg-body:focus-visible,\s*\.mp-whatsnew \.dlg-body:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
+  });
+});
+
+describe('the settings judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('settings.css');
+  const problems = (css) => settingsProblems(css, 20);
+  test('the real sheet passes', () => {
+    assert.deepEqual(problems(good), []);
+  });
+  test('a 22% tab tint, a 16% tile tint, an outline on the pressed tile, a dropped forced-colors block, the bare .mp-settings width', () => {
+    assert.ok(problems(good.replace('var(--primary) 20%, transparent', 'var(--primary) 22%, transparent'))[0].startsWith("the selected tab's tint is 22%"));
+    assert.ok(problems(`${good}\n.theme-tile[aria-pressed="true"]:hover { background: color-mix(in oklab, var(--primary) 16%, var(--surface-2)); }`).includes('a tile tint in .theme-tile[aria-pressed="true"]:hover'));
+    assert.ok(problems(good.replace('box-shadow: inset 0 0 0 1px var(--focus);', 'box-shadow: inset 0 0 0 1px var(--focus);\n  outline: 2px solid var(--focus);')).includes('the pressed tile rule declares an outline'));
+    assert.ok(problems(good.replace('forced-color-adjust: none', 'forced-color-adjust: auto')).includes('the forced-colors block is missing or incomplete'));
+    assert.ok(problems(good.replace('dialog.mp-settings {', '.mp-settings {')).includes('dialog.mp-settings does not hold the width'));
+    assert.ok(problems(good.replace('background: transparent;\n  border: 0;', 'background: var(--surface);\n  border: 0;')).includes('an unselected tab is not background: transparent'));
   });
 });
 

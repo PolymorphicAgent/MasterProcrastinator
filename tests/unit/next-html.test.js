@@ -78,7 +78,7 @@ describe('next.html', () => {
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
-      ...['tokens', 'base', 'layout', 'header', 'forms', 'overlays', 'preview'].map((n) => `styles/${n}.css`),
+      ...['tokens', 'base', 'layout', 'header', 'forms', 'overlays', 'settings', 'preview'].map((n) => `styles/${n}.css`),
     ]) {
       assert.ok(refs.includes(r), r);
     }

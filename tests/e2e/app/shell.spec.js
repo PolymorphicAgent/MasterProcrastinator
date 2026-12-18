@@ -10,11 +10,15 @@
 //   4b  the viewport bound dropped from --title-size (the title is wider than its slot at 150%)
 //   4c  the keyframe's `to { width: 21ch; }` back (Firefox and WebKit: the title is wider than the slot)
 //   5   the reduced-motion block dropped
-//   6   the meta not updated; the light rule's `color-scheme: light`
+//   every test (v1.3.3): `seedSeen` dropped from `openReady`, 4c or 8 (the first-load plan is About, not `seen`, and a dialog opens)
+//   6   the meta not updated; the light rule's `color-scheme: light`; a toggle that also writes `mp.theme` (v1.3.3: the stored-keys comparison fails);
+//       a toggle that stores nothing, or that stores the other id (the poll for `hw.mp_active_theme_v1` fails); `mp.settings` without the two
+//       remembered ids
 //   7   `:root`'s `color-scheme: normal`
 //   8   `startToday` without the re-arm at midnight (the last step stays Sat, Dec 5)
-//   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` showing no toast; `onSettings` showing the
-//       wrong text; the menu's Settings item showing no toast
+//   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` showing no toast; `onSettings` opening nothing
+//       (v1.3.3: the dialog's role and name fail); the menu's Settings item opening nothing; the dialog not closed by Esc; the focus not back on
+//       the opener
 
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
@@ -22,7 +26,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { RECORDED_BOXES, addItem, pixelAt, seedApp, untestable, waitBooted } from './support.js';
+import { RECORDED_BOXES, addItem, firstLoadOf, pixelAt, seedApp, seedSeen, untestable, waitBooted } from './support.js';
 
 guard();
 
@@ -30,10 +34,21 @@ const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the pre2 
 const MIDNIGHT = [11, 18, 32];
 const SOFT_LIGHT = [246, 247, 251];
 
-/** A fresh profile (the test's own empty context), opened on /real.html and waited until ready. */
+/**
+ * A fresh profile (the test's own empty context) with the seen keys (no first-load dialog opens, v1.3.3), opened on /real.html and waited until
+ * ready. `clear: false`: a test that seeded its profile first (test 2's `seedApp`) keeps it.
+ */
 async function openReady(page) {
+  await seedSeen(page);
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
+  await expectNoFirstLoadDialog(page);
+}
+
+/** The seen keys keep the first-load dialogs away: the plan says `seen` and nothing is open (a shown dialog would hold this promise until it closed). */
+async function expectNoFirstLoadDialog(page) {
+  expect(await firstLoadOf(page), 'no first-load dialog').toEqual({ shown: null, why: 'seen', saved: null });
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
 }
 
 /** Classic's footer span, from index.html: its HTML and its text. */
@@ -256,8 +271,10 @@ test('4c. a late title font still ends the typing at the slot\'s width: the curs
     await new Promise((resolve) => { setTimeout(resolve, 800); });
     await route.continue();
   });
+  await seedSeen(page);
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
+  await expectNoFirstLoadDialog(page);
   await page.waitForFunction(() => document.fonts.check('16px "Share Tech Mono"'));
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.animationName === 'typing').map((a) => a.finished)));
   const t = await titleMetrics(page);
@@ -281,7 +298,7 @@ test.describe('reduced motion', () => {
   });
 });
 
-test('6. 🌗 switches the theme mode and color-scheme follows it @smoke', async ({ page }) => {
+test('6. 🌗 switches the theme mode, color-scheme follows it, and the pick is stored (B12) @smoke', async ({ page }) => {
   await openReady(page);
   const state = () => page.evaluate(() => ({
     theme: document.documentElement.dataset.theme,
@@ -289,19 +306,31 @@ test('6. 🌗 switches the theme mode and color-scheme follows it @smoke', async
     meta: document.querySelector('meta[name="color-scheme"]').content,
     background: getComputedStyle(document.body).backgroundColor,
   }));
+  /** Every stored key but `mp.lockGen` (the hold's receipt, adapters.js: it changes with every v2 write, as real.spec.js test 1 notes). */
+  const stored = async () => {
+    const { 'mp.lockGen': lockGen, ...rest } = await readLocal(page);
+    void lockGen;
+    return rest;
+  };
   expect(await state()).toEqual({ theme: 'dark', scheme: 'dark', meta: 'dark', background: 'rgb(11, 18, 32)' });
-  const before = await readLocal(page);
+  const before = await stored();
   const toggle = page.getByRole('button', { name: 'Toggle light or dark theme', exact: true });
+  const remembered = JSON.stringify({ lastLightTheme: 'soft-light', lastDarkTheme: 'midnight' });
 
   await toggle.click();
-  // all three engines serialize `only light` as `light only`
+  // the page changes at once (the pick applies first, then it is stored); all three engines serialize `only light` as `light only`
   expect(await state()).toEqual({ theme: 'light', scheme: 'light only', meta: 'only light', background: 'rgb(246, 247, 251)' });
   const primary = await page.locator('#new-button').evaluate((el) => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor }));
   expect(primary).toEqual({ color: 'rgb(255, 255, 255)', background: 'rgb(109, 40, 217)' });
+  // B12: the pick is the active theme and both modes' last theme are remembered; nothing else is written
+  await expect.poll(async () => (await stored())['hw.mp_active_theme_v1'], 'the first 🌗 stores the pick').toBe('soft-light');
+  expect(await stored()).toEqual({ ...before, 'hw.mp_active_theme_v1': 'soft-light', 'mp.settings': remembered });
 
   await toggle.click();
   expect(await state()).toEqual({ theme: 'dark', scheme: 'dark', meta: 'dark', background: 'rgb(11, 18, 32)' });
-  expect(await readLocal(page), 'the toggle stores nothing').toEqual(before);
+  await expect.poll(async () => (await stored())['hw.mp_active_theme_v1'], 'the second 🌗 stores the pick').toBe('midnight');
+  expect(await stored()).toEqual({ ...before, 'hw.mp_active_theme_v1': 'midnight', 'mp.settings': remembered });
+  await expect(page.locator('.toast'), 'a stored pick says nothing').toHaveCount(0);
 });
 
 test('7. Force Dark, basic: Midnight is painted as declared, Soft Light is pinned @forcedark', async ({ page, context }, testInfo) => {
@@ -329,9 +358,11 @@ test.describe('the date in the strip', () => {
   test.use({ timezoneId: 'America/New_York' });
 
   test('8. #today follows local midnight, twice', async ({ page }, testInfo) => {
+    await seedSeen(page); // before the clock is installed: the seed page runs on the real clock
     await page.clock.install({ time: '2026-12-04T23:59:00-05:00' });
     await page.goto(REAL_URL);
     expect(await waitBooted(page)).toBe('ready');
+    await expectNoFirstLoadDialog(page);
     const today = page.locator('#today');
     await expect(today).toHaveText('Fri, Dec 4');
     await page.clock.runFor(120_000);
@@ -343,30 +374,31 @@ test.describe('the date in the strip', () => {
   });
 });
 
-test('10. the not-yet toasts and the menu of the toolbar @smoke', async ({ page }) => {
+test('10. "New task" says it is not built yet; the settings button and the menu open Settings @smoke', async ({ page }) => {
   await openReady(page);
   const words = await page.evaluate(async () => {
-    const { NOT_YET_NEW, NOT_YET_SETTINGS } = await import('/src/main.js');
-    return { NOT_YET_NEW, NOT_YET_SETTINGS };
+    const { NOT_YET_NEW } = await import('/src/main.js');
+    return { NOT_YET_NEW };
   });
-  expect(words.NOT_YET_NEW).not.toBe(words.NOT_YET_SETTINGS);
   const toasts = page.locator('.toast');
   const menu = page.locator('.menu');
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
   const more = page.getByRole('button', { name: 'More options', exact: true });
+  const settingsButton = page.getByRole('button', { name: 'Open settings', exact: true });
   const settingsItem = page.getByRole('menuitem', { name: 'Settings', exact: true });
   const newButton = page.getByRole('button', { name: 'New task', exact: true });
 
-  // "New task" and the settings button each show one toast in #toasts, the second replacing the first
+  // "New task" shows one toast in #toasts, and the settings button opens the dialog instead of a toast
   await newButton.click();
   await expect(toasts).toHaveCount(1);
   await expect(page.locator('#toasts .toast')).toHaveText(words.NOT_YET_NEW);
-  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
-  await expect(toasts).toHaveCount(1);
-  await expect(page.locator('#toasts .toast')).toHaveText(words.NOT_YET_SETTINGS);
+  await settingsButton.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(settingsButton, 'the focus is back on the opener').toBeFocused();
 
-  // the menu button, by keyboard: the one item, Settings, has the focus; Enter closes the menu, the focus is back on the button, the toast says so
-  await newButton.click(); // the toast now says NOT_YET_NEW, so the next one shows that Settings was chosen
-  await expect(toasts).toHaveText(words.NOT_YET_NEW);
+  // the menu button, by keyboard: the one item, Settings, has the focus; Enter closes the menu, the focus is back on the button, then Settings opens
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
@@ -376,13 +408,12 @@ test('10. the not-yet toasts and the menu of the toolbar @smoke', async ({ page 
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await expect(more).toBeFocused();
-  await expect(toasts).toHaveCount(1);
-  await expect(toasts).toHaveText(words.NOT_YET_SETTINGS);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(more, 'the focus is back on the menu button').toBeFocused();
 
-  // reopened by keyboard, Space on Settings: after the key is released the menu is gone and exactly one toast is shown (the keyup did not click the button again)
-  await newButton.click();
-  await expect(toasts).toHaveText(words.NOT_YET_NEW);
+  // reopened by keyboard, Space on Settings: after the key is released the menu is gone and exactly one dialog is open (the keyup did not click the button again)
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(settingsItem).toBeFocused();
@@ -390,11 +421,13 @@ test('10. the not-yet toasts and the menu of the toolbar @smoke', async ({ page 
   await page.keyboard.up('Space');
   await expect(menu).toHaveCount(0);
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await expect(toasts).toHaveCount(1);
-  await expect(toasts).toHaveText(words.NOT_YET_SETTINGS);
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
 
-  // Esc closes it with the focus on the button
+  // Esc closes the menu with the focus on the button
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
   await page.keyboard.press('Escape');
@@ -409,6 +442,13 @@ test('10. the not-yet toasts and the menu of the toolbar @smoke', async ({ page 
   await more.click();
   await expect(menu).toHaveCount(0);
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  // the menu item by click opens the dialog too
+  await more.click();
+  await settingsItem.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 
   // ArrowUp on the button opens it with the last item focused
   await more.focus();

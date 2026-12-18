@@ -5,8 +5,9 @@
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
 // preview database; real mode (the dev-only /real.html until the switch-over) works on the real storage through the store.
 //
-// Order: the mode; the banner; the theme mode and the shell; in preview mode the single-tab lock and the copy; the store and the first-load steps (`load`); one render; `ready`;
-// the inline move (once); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
+// the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
+// the first-load dialogs of real mode); the inline move (once); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -22,14 +23,15 @@ import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createShell } from './ui/shell.js';
 import { showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
-import { applyThemeMode } from './theme/forcedark.js';
+import { createThemeEngine, THEME_NOT_SAVED } from './theme/engine.js';
+import { openSettings } from './ui/settings/dialog.js';
+import { runFirstLoad } from './ui/firstload.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
 
-// What "+ New", the settings button and the menu's Settings say until the versions that build them (v1.3.7 the task dialog, v1.3.3 Settings).
+// What "+ New" says until v1.3.7 builds the task dialog.
 export const NOT_YET_NEW = 'Adding tasks comes in a later version.';
-export const NOT_YET_SETTINGS = 'Settings come in a later version.';
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
@@ -50,16 +52,17 @@ function throwLater(err) {
 const banner = wirePreviewBanner(document, { onReset: () => reset() });
 if (mode === 'real') banner.hide(); // the real app has no preview banner
 
-// The theme mode: Midnight at every load; the 🌗 button switches Midnight and Soft Light for this page only and stores nothing (v1.3.3's theme
-// engine makes it the last-used light and dark theme). The shell's header, strip and toolbar are static markup that this fills and wires.
-let themeMode = 'dark';
-applyThemeMode(document, themeMode);
-const shell = createShell(document, {
-  onToggleTheme: () => {
-    themeMode = themeMode === 'dark' ? 'light' : 'dark';
-    applyThemeMode(document, themeMode);
-  },
-});
+// The theme engine (v1.3.3): the page shows `tokens.css`'s Midnight until `attach` reads the stored theme; only a user's pick (🌗 or a tile in
+// Settings) writes a theme key, through the store once it is connected (before that, or in a page that never gets ready, 🌗 applies to the page
+// only). The shell's header, strip and toolbar are static markup that this fills and wires.
+const theme = createThemeEngine(document);
+
+/** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing). */
+function showFailure(res) {
+  if (res.status === 'failed') showToast(document, { text: THEME_NOT_SAVED, kind: 'error' });
+}
+
+const shell = createShell(document, { onToggleTheme: () => theme.toggle().then(showFailure) });
 
 // What the page holds. `dead` turns every listener and timer into a no-op (a failed page, or one that left for the back/forward cache).
 // `left` is set only by a persisted `pagehide`: the page has released `mp.preview`, so it must create no transaction, store or writer
@@ -97,6 +100,8 @@ function result(status, extra = {}) {
     build,
     store: extra.store ?? null,
     preview: extra.preview ?? null,
+    theme,
+    firstLoad: extra.firstLoad ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -321,6 +326,8 @@ async function start() {
     if (prepared.done !== undefined) return prepared.done; // unsupported, second-tab or failed
     local = prepared.local;
   }
+  // The theme shows before the list loads. The mode's own storage: real, or the preview's copy (never the real adapter in preview mode).
+  theme.attach(local);
 
   const store = createStore({ adapters, local, app: version, build });
   S.store = store;
@@ -335,14 +342,19 @@ async function start() {
   hideFallback();
   setBootStatus('ready');
   if (mode === 'preview') banner.showReset();
-  // "+ New", settings and the menu button answer only from here, and each says its feature comes in a later version (no store is touched).
+  // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" says its
+  // feature comes in a later version (no store is touched), Settings opens the dialog.
+  theme.connect(store);
+  const settings = () => openSettings(document, { theme, version, mode });
   shell.ready({
     onNew: () => showToast(document, { text: NOT_YET_NEW }),
-    onSettings: () => showToast(document, { text: NOT_YET_SETTINGS }),
+    onSettings: settings,
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
-      : openMenu(document, anchor, [{ label: 'Settings', onSelect: () => showToast(document, { text: NOT_YET_SETTINGS }) }], { focus })),
+      : openMenu(document, anchor, [{ label: 'Settings', onSelect: settings }], { focus })),
   });
+  // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
+  const firstLoad = runFirstLoad(document, { mode, store, local, version });
 
   const preview = mode === 'preview'
     ? Object.freeze({
@@ -362,7 +374,7 @@ async function start() {
     store.maintain().catch(throwLater);
   }, PERIOD_MS);
 
-  return result('ready', { store, preview });
+  return result('ready', { store, preview, firstLoad });
 }
 
 async function run() {

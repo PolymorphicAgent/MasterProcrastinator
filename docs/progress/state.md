@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-18 07:10, UTC** (v1.3.2's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-18 13:02, UTC** (v1.3.3's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -62,14 +62,32 @@ this file at the next Finalize.
   storage key, stored shape, server or deploy file changed, and the page still reaches users only with CP-2a's deploy. Review: 11
   findings, 9 confirmed, all fixed in one loop. The no-movement test (`@timing`) records the shell's boxes through the title's animation at
   1440, 1024 and 390 px. The owner's look at the new shell, in both themes and on a real phone, is at CP-2a. Committed stamp `1.3.2`.
-- **Next step for a parent:** plan v1.3.3 (Settings shell and themes) from roadmap §7: the Settings dialog with tabs (built on v1.3.2's
-  `openDialog`, with no button that closes it by accident and no Enter that closes it, B11), `theme/presets.js` and `theme/engine.js`
-  (the ten presets with solid buttons, B12's last-used light and dark themes, which makes 🌗 store them: `shell.spec.js` test 6 changes), the
-  first-load dialogs (real mode only) and `version-readmes/1.3.md`. It takes over `src/main.js`'s theme mode, the not-yet toasts for
-  settings and the ⋯ menu's Settings item, and `styles/tokens.css` (the engine writes the eleven theme variables inline; **`--focus` is not
-  one of them**). **The preview-isolation review dimension (§2.3) applies to every version from now until the switch-over**, and every
-  preview e2e test uses the isolation fixture (`preview-isolation.test.js` enforces it): v1.3.3's "picking a theme in preview leaves the
-  real key unchanged" is that dimension's own test. Before CP-2a (v1.3.8, the first checkpoint that shows the new app: the owner checks a
+- **v1.3.3 (Settings, themes and first-load dialogs on the new app) is merged:** the Settings dialog (`src/ui/settings/`: General, Appearance,
+  Notifications, Data and About, five tabs with the tab column outside the scrolling panel, no `<form>`, B11), the theme engine (`src/theme/engine.js`,
+  `presets.js`: the ten presets with solid buttons and F3's contrast nudges, a classic user's custom themes validated by `themeschema.js`, an unknown
+  or invalid active id shows Midnight and leaves the key; **a pick is the only theme write**, through the store, and it records B12's last light and
+  last dark theme in `mp.settings` for 🌗), About with "What's new in 1.3" and the links to `/v1/`, and the three first-load dialogs (About, Welcome,
+  What's new: real mode only, on a writable store, marked when they close) with `firstLoadPlan` (`src/core/whatsnew.js`) and the store's
+  **`tx.markSeen`**, the one writer of the new keys `mp.welcomed` and `mp.lastSeenVersion` (both frozen in §4.12; `isEmptyProfile` ignores them).
+  `src/ui/project-md.js` is the one module with the `mp-md` Trusted Types policy and an HTML sink (the project's own Markdown through `marked`,
+  checked first). `version-readmes/1.3.md` and `src/ABOUT.md` are the new app's notes and About text (the root `ABOUT.md` stays classic's until the
+  switch-over); `v1-snapshot.test.js` was narrowed for the notes. **The screenshot matrix** exists (`npm run test:matrix`, `@matrix`,
+  `tests/helpers/passes.js`, `tests/run-matrix.mjs`: 10 presets x 6 scenes x 3 widths = 180 PNGs in the parent's look review; `npm test` never runs it).
+  `next.html` gains `settings.css` (eight sheets); `tokens.css` is unchanged. Review: 2 minor findings, both confirmed and fixed (the §4.12 rows; a
+  long custom theme name); fix loop 1 fixed the long name in the tile and the focus ring that showed around a dialog title holding the first focus (a
+  finding of the parent's look check).
+  Told, not asked (the row in `docs/decisions.md`): thirteen fills, among them the pressed tile as a `--focus` ring with a check and no tint, the
+  selected tab's 20% tint, fixed-height panels, `--danger` `#fca5a5` in Solar Warm and High Contrast, and **a light-theme user sees a short Midnight
+  frame before the module applies the stored theme** (accepted; looked at again at CP-2a). No server or deploy file changed, and the page still reaches
+  users only with CP-2a's deploy. The owner's look at the Settings dialog, the ten presets and the first-load dialogs is at CP-2a. Committed stamp `1.3.3`.
+- **Next step for a parent:** plan v1.3.4 (Particles) from roadmap §7: `fx/particles.js` per §5 (U1, U10), seeded as in §4.5 (`hw.particles`,
+  `hw.particlesCount` and `hw.particlesMax` into `mp.settings`' `particles`: the seeding is per field, and v1.3.3's `mp.settings` holds only
+  `lastLightTheme` and `lastDarkTheme`), the renderer created only after a WebGL context could be made (classic's B5 fix), a static field under
+  reduced motion, and Appearance › Particles (on/off, the Amount bar, the Max field, Reset to 5,000). It reads `boot.theme.current().theme.particles`
+  (the engine's per-theme particle colors) and adds a section to the Appearance panel that v1.3.3 built. **The preview-isolation review dimension
+  (§2.3) applies to every version from now until the switch-over**, and every preview e2e test uses the isolation fixture
+  (`preview-isolation.test.js` enforces it). A UI version also adds its scenes to `matrix.spec.js` and the parent runs `npm run test:matrix` in
+  Finalize (roadmap §2.4). Before CP-2a (v1.3.8, the first checkpoint that shows the new app: the owner checks a
   real export, import and restore there, which v1.2.5 could not), roadmap §8's rules apply: the checkpoint message names the commit to deploy
   and the one to roll back to, and **one `npm test` run on the Windows side of the same machine comes before any checkpoint message**
   (roadmap §2.3 item 4, `docs/agents/new-machine.md` section 8), with the skip counts of that OS.
@@ -104,10 +122,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.3.0 classic snapshot | the merge after its Finalize commit | `v1/` (classic 1.1 byte for byte, 66 files, served at `/v1/` with the classic CSP; `SITE`, the Dockerfile and `.dockerignore` in one commit), `tests/unit/v1-snapshot.test.js`, `V1_URL`, `CHARACTERIZATION_URLS`, `CLASSIC_DIRS` and `classicPathIn`, `characterize()` and the entry check (22 specs at `/` and `/v1/`), the unit tests over both folders, `tests/server/v1.test.js`, `v1-coexist.spec.js`, `sw/tombstone-v1.spec.js`; fix loop 1: a depth-0 rule for the set test and `WORK` in `io.js` (the io tests count work, not time); no root classic file changed |
 | v1.3.1 preview and real-mode infrastructure (★) | the merge after its Finalize commit | `next.html`, `src/main.js` (the boot: statuses `ready`, `second-tab`, `unsupported`, `failed`; the 20-minute tick; Reset), `src/core/preview.js` (the copy, the memory storage with its quota, the write-back), `src/ui/preview-banner.js`, `styles/`; `adapters.js`'s `batch` (`mpPreview` only), `db.js`'s `kv.entries`, `kv.write` and `replacePreview`; the dev-only `/real.html` (`realpage.mjs`, step 7b) and the new-app CSP for both pages; `SITE`, the Dockerfile and `.dockerignore` gain `next.html`, `version.json`, `src/`, `styles/` (`src/` leaves `DEV_ONLY`); the isolation fixture, `tests/e2e/app/`, `PREVIEW_URL` and `REAL_URL`; the §3 source greps and `newapp-imports.test.js`; `tools/stamp.mjs`, `src/version.js`, `version.json` (stamped `1.3.1`); no classic file changed |
 | v1.3.2 shell and UI components | the merge after its Finalize commit | `next.html`'s shell (header, typing title in its slot, progress, toolbar, grid, footer, toast host), the seven sheets of `styles/` (`tokens.css`: Midnight, Soft Light, `--focus`), `src/theme/forcedark.js`, `src/ui/{shell,header,progress,toolbar}.js`, the components `src/ui/{dialogs,toasts,menus,select}.js`, `main.js`'s theme mode, shell and not-yet toasts; `shell`, `components`, `shell-preview` and `no-movement` specs, `ui-shell`, `ui-components`, `newapp-contrast` and the colors rule of `core-greps`; stamp `1.3.2`; no storage, server or deploy change |
+| v1.3.3 settings shell and themes | the merge after its Finalize commit | `src/ui/settings/` (the Settings dialog: five tabs, Appearance's tiles, About), `src/ui/tabs.js`, `project-md.js` (the `mp-md` policy and the one HTML sink), `firstload.js`, `src/theme/presets.js` and `engine.js` (ten presets, custom themes, B12's 🌗, a pick the only theme write), `src/core/whatsnew.js` (`firstLoadPlan`, `NOTES_MINORS`), `tx.markSeen` and the keys `mp.welcomed` and `mp.lastSeenVersion` (§4.12 rows), `isEmptyProfile` ignoring them, `styles/settings.css`, `version-readmes/1.3.md`, `src/ABOUT.md`, `tests/helpers/passes.js` and `tests/run-matrix.mjs` (`npm run test:matrix`, `@matrix`), the seen-key seeding of `tests/e2e/app/support.js`, five new specs (`themes`, `settings`, `firstload`, `themes-preview`, `matrix`), seven new unit files; stamp `1.3.3`; no server, deploy or classic file changed |
 
 ## Merge order (roadmap §7)
 
-1. v1.3.3 onward, in §7's order.
+1. v1.3.4 onward, in §7's order.
 
 ## Time gates
 
@@ -140,6 +159,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.3.0's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.0 4207437 (code at f97b418) | 3197 | 436 | 3793 passed, 108 skipped, 1 load failure (webkit `store-settle.spec.js:62`, 3 of 3 alone); timing pass 27 passed, 2 skipped (run alone) | e2e first pass about 18 to 19 min (integrate's run: 18.5 min, whole `npm test` 22 min 21 s; timing pass 3.3 min) |
 | New machine, v1.3.1's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.1 1eabe8f (code at f6bb263) | 3396 | 457 | 3917 passed, 110 skipped, 0 failed; timing pass 27 passed, 2 skipped | 16.4 min (e2e first pass; timing pass 3.2 min) |
 | New machine, v1.3.2's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.2 c35ccec (code at 6d1460d) | 3475 | 457 | 4074 passed, 110 skipped, 0 failed; timing pass 33 passed, 2 skipped | 16.9 min (e2e first pass; timing pass 4.2 min) |
+| New machine, v1.3.3's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.3 3fb8c43 (code at 26852c5) | 3686 | 457 | 4279 passed, 110 skipped, 3 load failures (`[desktop] bugs-b21.spec.js:677`, `[webkit] bugs-b21.spec.js:258`, `[webkit] store-putback.spec.js:112`, each 3 of 3 alone); the matrix (`npm run test:matrix`, outside `npm test`) 30 passed, 180 PNGs | not recorded |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
@@ -243,6 +263,7 @@ logged here as load-related and no test is loosened (`docs/agents/rules.md`).
   (`< 4000` and `< 2000` ms; seen in four of v1.3.0's part runs at load averages of 37 to 88, so load-related) **are fixed** in v1.3.0 by FX0-2: the
   io tests count work (`WORK`) and no longer read the clock.
 - **v1.3.1 (integrate run 1), at 14 workers:** `[webkit] tests/e2e/classic/bugs-b21.spec.js:342` ("an octet-stream URL gives a download", a wait for a download) seen once under a full load, passing 3 of 3 alone (12 of 12 tests each time); that run stopped before the timing pass, so `npm test` was run again whole and passed. Fix loop 1's and loop 2's full runs were clean. The same spec failed in v1.1.6's (`bugs-b21:427`) and v1.2.2's (`bugs-b21:258`) entries above.
+- **v1.3.3 (integrate and fix loop 1), at 14 workers:** integrate's full run had `[webkit] themes-preview.spec.js` P1 (a 60 s `page.goto` timeout, 3 of 3 alone in 2.1 to 2.4 s); fix loop 1's had `[desktop] bugs-b21.spec.js:677` (seen in v1.2.2's, v1.2.3's and v1.2.5's entries too), `[webkit] bugs-b21.spec.js:258` (v1.2.2's entry) and `[webkit] store-putback.spec.js:112` (the `store-putback-events` family of v1.1.4's, v1.1.6's and v1.2.4's entries, here the question's own spec), each 3 of 3 alone in desktop and webkit. Classic specs v1.3.3 does not touch. The first pass failing stops `npm run test:e2e` before the timing pass. (`migrate.spec.js` test 1 failing in five projects in integrate's run was a real failure, the pinned export list of `migrate.js` lacking `NOT_COUNTED_KEYS`, fixed.)
 - The load-class failure strings to grep a log for: `ERR_BLOB_OUT_OF_MEMORY`, `NotReadableError`, `UNKNOWN: unknown error`,
   `Close context`, `Target crashed`, `0xC0000142`, `ERR_NETWORK_CHANGED`, `download.path: canceled`, `Unexpected end of
   JSON input`, and 60 s timeouts.

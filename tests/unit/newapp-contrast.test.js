@@ -4,11 +4,16 @@
 // background is read from styles/overlays.css (`color-mix(in oklab, var(--primary) N%, transparent)` is --primary at alpha N% over the
 // menu's --surface), and the placeholder rule from styles/forms.css (--muted, and no `opacity` that would weaken it). The judges run on
 // planted values too, so they can fail.
+//
+// v1.3.3 (item 18): the same pairs are judged for each of the ten presets (its `vars`, its button text and its tokens over its mode's rule of
+// tokens.css, as the theme engine puts them on the page), plus the Settings dialog's pairs. The settings tints are written here, not read from
+// styles/settings.css (which Part 3 of v1.3.3 adds): newapp-css.test.js holds that sheet to these numbers. `--button-bg` is a true oklab mix.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
+import { PRESETS } from '../../src/theme/presets.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
@@ -104,6 +109,89 @@ export function failuresOf(themes, tint) {
   return out;
 }
 
+// ---------- v1.3.3: the ten presets and the Settings dialog's pairs ----------
+
+/** The Settings dialog's tints, as fractions of --primary, --accent and --surface-2 over the surface (item 17; newapp-css.test.js holds the sheet to them). */
+export const SETTINGS_TINTS = Object.freeze({ selectedTab: 0.2, pill: 0.12, box: 0.5 });
+
+/** Every preset as a token table: its mode's rule of tokens.css (Midnight's or Soft Light's), then what the engine sets over it. */
+export function presetThemesOf(tokensCss, presets = PRESETS) {
+  const base = themesOf(tokensCss);
+  const out = {};
+  for (const p of presets) {
+    const rule = p.mode === 'light' ? base['Soft Light'] : base.Midnight;
+    out[p.name] = { ...rule, ...p.vars, '--on-primary': p.onPrimary, '--on-primary-500': p.onPrimary500, ...p.tokens };
+  }
+  return out;
+}
+
+// oklab (Bjorn Ottosson's), for `color-mix(in oklab, A a%, B b%)` of two opaque colors
+const toLinear = (v) => linear(v);
+const fromLinear = (x) => 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
+function toOklab([r, g, b]) {
+  const [lr, lg, lb] = [r, g, b].map(toLinear);
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+function fromOklab([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  return rgb.map((x) => Math.min(255, Math.max(0, fromLinear(Math.min(1, Math.max(0, x))))));
+}
+/** `a` at `pa` (a fraction) mixed with `b` in oklab, both opaque. */
+export function mixOklab(a, pa, b) {
+  const [x, y] = [toOklab(a), toOklab(b)];
+  return fromOklab(x.map((v, i) => v * pa + y[i] * (1 - pa)));
+}
+
+/** The weights of `--button-bg` in a mode's rule: `color-mix(in oklab, var(--surface) S%, var(--primary) P%)`, as [S, P] fractions. */
+export function buttonMixOf(rule) {
+  const m = /^color-mix\(in oklab, var\(--surface\) (\d+)%, var\(--primary\) (\d+)%\)$/.exec(rule['--button-bg'] ?? '');
+  if (m === null) throw new Error('--button-bg is not color-mix(in oklab, var(--surface) S%, var(--primary) P%)');
+  return [Number(m[1]) / 100, Number(m[2]) / 100];
+}
+
+/** The Settings dialog's pairs for one theme (`mix` is that mode's --button-bg weights): [label, ratio needed, foreground, background]. */
+export function settingsPairsOf(theme, mix, tints = SETTINGS_TINTS) {
+  const c = (name) => colorOf(theme, name);
+  const tab = over(c('--primary'), tints.selectedTab, c('--surface'));
+  const pill = over(c('--accent'), tints.pill, c('--surface'));
+  const box = over(c('--surface-2'), tints.box, c('--surface'));
+  const button = mixOklab(c('--surface'), mix[0], c('--primary'));
+  return [
+    ['tile text (--text) on --surface-2', 4.5, c('--text'), c('--surface-2')],
+    ["tile small text (--muted) on --surface-2", 4.5, c('--muted'), c('--surface-2')],
+    [`the pill (--text) on --accent ${tints.pill * 100}% over --surface`, 4.5, c('--text'), pill],
+    ['the "Custom" badge (--accent) on --surface-2', 4.5, c('--accent'), c('--surface-2')],
+    [`--text on the selected tab (--primary ${tints.selectedTab * 100}% over --surface)`, 4.5, c('--text'), tab],
+    [`--muted on --surface (an unselected tab, a hint line)`, 4.5, c('--muted'), c('--surface')],
+    [`--text on the What's new and Classic boxes (--surface-2 ${tints.box * 100}% over --surface)`, 4.5, c('--text'), box],
+    [`--link on the What's new and Classic boxes`, 4.5, c('--link'), box],
+    [`--focus ring on the What's new and Classic boxes`, 3, c('--focus'), box],
+    ['--text on --button-bg ("Open classic version")', 4.5, c('--text'), button],
+  ];
+}
+
+/** The pairs of the presets that miss their ratio: the token pairs of the menu and the page, then the Settings dialog's. */
+export function presetFailuresOf(themes, tokensCss, tint, tints = SETTINGS_TINTS) {
+  const dark = declarationsOf(tokensCss, ':root');
+  const light = { ...dark, ...declarationsOf(tokensCss, ':root[data-theme="light"]') };
+  const out = failuresOf(themes, tint);
+  for (const preset of PRESETS) {
+    const theme = themes[preset.name];
+    if (theme === undefined) continue;
+    for (const [label, need, fg, bg] of settingsPairsOf(theme, buttonMixOf(preset.mode === 'light' ? light : dark), tints)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${preset.name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
 describe('the contrast of the token pairs', () => {
   const tokens = readSheet('tokens.css');
   const themes = themesOf(tokens);
@@ -143,3 +231,73 @@ describe('the contrast of the token pairs', () => {
     assert.ok(f3.some((l) => l.startsWith('Soft Light: the placeholder (--muted) on --surface-2')), f3.join('\n'));
   });
 });
+
+describe('the ten presets (v1.3.3, item 18)', () => {
+  const tokens = readSheet('tokens.css');
+  const themes = presetThemesOf(tokens);
+  const tint = menuTint(readSheet('overlays.css'));
+
+  test('all ten presets are judged, in order, and each is its mode over the mode rule', () => {
+    assert.deepEqual(Object.keys(themes), PRESETS.map((p) => p.name));
+    assert.equal(Object.keys(themes).length, 10);
+    assert.equal(themes['Soft Light']['--bg'], '#f6f7fb');
+    assert.equal(themes['Arctic Frost']['--focus'], themes['Soft Light']['--focus'], 'a light preset keeps Soft Light\'s ring');
+    assert.equal(themes.Cyberpunk['--focus'], themes.Midnight['--focus']);
+    assert.equal(themes['Solar Warm']['--danger'], '#fca5a5');
+    assert.equal(themes.Midnight['--danger'], '#f87171');
+  });
+
+  test('every text pair is at least 4.5:1 and every ring at least 3:1 in all ten presets, and the Settings dialog\'s pairs too', () => {
+    assert.deepEqual(presetFailuresOf(themes, tokens, tint), []);
+  });
+
+  test("planted: without its lighter --danger Solar Warm and High Contrast fail the destructive menu item, as the planner's facts say", () => {
+    const old = { ...themes };
+    old['Solar Warm'] = { ...old['Solar Warm'], '--danger': '#f87171' };
+    old['High Contrast'] = { ...old['High Contrast'], '--danger': '#f87171' };
+    const f = failuresOf(old, tint);
+    assert.deepEqual(f.map((l) => l.replace(/ is .*/, '')), [
+      "Solar Warm: the menu's .danger item on a hovered menu item",
+      "High Contrast: the menu's .danger item on a hovered menu item",
+    ]);
+    assert.ok(f[0].includes('is 3.93:1') && f[1].includes('is 3.87:1'), f.join('\n'));
+  });
+
+  test("planted: F3's 16% tile tint over --surface-2 takes --muted under 4.5:1 in Soft Light (4.27:1), which is why the tile has no tint", () => {
+    const soft = themes['Soft Light'];
+    const tinted = over(colorOf(soft, '--primary'), 0.16, colorOf(soft, '--surface-2'));
+    assert.equal(contrast(colorOf(soft, '--muted'), tinted).toFixed(2), '4.27');
+    assert.ok(contrast(colorOf(soft, '--muted'), colorOf(soft, '--surface-2')) >= 4.5, 'the untinted tile passes');
+  });
+
+  test('planted: a heavy tint on the selected tab or the pill fails its pair by name, and the label carries the percentage', () => {
+    const tab = presetFailuresOf(themes, tokens, tint, { ...SETTINGS_TINTS, selectedTab: 0.5 });
+    assert.equal(tab.length, 2, tab.join('\n'));
+    assert.ok(tab.every((l) => l.includes('--text on the selected tab (--primary 50% over --surface)')), tab.join('\n'));
+    const pill = presetFailuresOf(themes, tokens, tint, { ...SETTINGS_TINTS, pill: 0.4 });
+    assert.equal(pill.length, 1, pill.join('\n'));
+    assert.ok(pill[0].includes('the pill (--text) on --accent 40% over --surface'), pill[0]);
+    assert.deepEqual(presetFailuresOf(themes, tokens, tint, { ...SETTINGS_TINTS, selectedTab: 0.22 }), [], "F3's 22% would pass too: the brief's 20% is the menu's tint, not a pass/fail line");
+    assert.deepEqual(SETTINGS_TINTS, { selectedTab: 0.2, pill: 0.12, box: 0.5 });
+  });
+
+  test('planted: a muted value that is too dim fails the new pairs by name', () => {
+    const dim = { ...themes, Cyberpunk: { ...themes.Cyberpunk, '--muted': '#6a6a78' } };
+    const f = presetFailuresOf(dim, tokens, tint);
+    assert.ok(f.some((l) => l.startsWith('Cyberpunk: tile small text (--muted) on --surface-2')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Cyberpunk: --muted on --surface (an unselected tab')), f.join('\n'));
+    const link = presetFailuresOf({ ...themes, 'Arctic Frost': { ...themes['Arctic Frost'], '--link': '#5ab4e0' } }, tokens, tint);
+    assert.ok(link.some((l) => l.startsWith("Arctic Frost: --link on the What's new and Classic boxes")), link.join('\n'));
+  });
+
+  test('the oklab mix: 0% and 100% are the endpoints, and --button-bg of each mode is read from tokens.css', () => {
+    const a = [10, 20, 30];
+    const b = [200, 100, 50];
+    for (const [got, want] of [[mixOklab(a, 1, b), a], [mixOklab(a, 0, b), b]]) got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.01, `${got} vs ${want}`));
+    const base = themesOf(tokens);
+    assert.deepEqual(buttonMixOf(base.Midnight), [0.7, 0.3]);
+    assert.deepEqual(buttonMixOf(base['Soft Light']), [0.86, 0.14]);
+    assert.throws(() => buttonMixOf({ '--button-bg': '#ffffff' }), /button-bg/);
+  });
+});
+
