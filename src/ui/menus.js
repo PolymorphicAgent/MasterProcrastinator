@@ -110,14 +110,16 @@ export function openMenu(doc, anchor, items, options = {}) {
     b.setAttribute('role', checkable ? 'menuitemcheckbox' : 'menuitem');
     if (checkable) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
     if (it.danger === true) b.className = 'danger';
-    if (checkable && it.checked) {
+    const label = doc.createElement('span');
+    if (checkable) {
+      // The mark is inside the label (F3), and an unchecked item has the same mark hidden, so the labels of a checkable menu line up.
       const mark = doc.createElement('span');
+      mark.className = it.checked ? 'check-mark' : 'check-mark off';
       mark.setAttribute('aria-hidden', 'true');
       mark.textContent = '✓ ';
-      b.append(mark);
+      label.append(mark);
     }
-    const label = doc.createElement('span');
-    label.textContent = it.label;
+    label.append(doc.createTextNode(it.label));
     b.append(label);
     if (typeof it.hint === 'string') {
       const hint = doc.createElement('span');

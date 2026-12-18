@@ -111,6 +111,10 @@ dialog.mp-dialog::backdrop {
   opacity: 0.5;
 }
 
+.menu .check-mark.off {
+  visibility: hidden;
+}
+
 .menu hr {
   border: 0;
   border-top: 1px solid var(--border);

@@ -21,6 +21,7 @@
 //   T7  `width: max-content` dropped from .toast (the toast is 195 px wide at 390 px)
 //   M1  the arrows skipping disabled items; the reason span inside the button; preventDefault on Tab; Space activating on keydown; onSelect
 //       before the anchor's focus; Esc without preventDefault (M4 fails)
+//   M5  the mark back as a flex sibling of the label span (Beta's label moves right); the unchecked mark not kept (labels differ)
 //   M3  closing on every scroll (End closes it)
 //   M4  the trap handling a Tab inside the menu (the focus goes to the dialog's first element)
 //   S1  `appearance: none` dropped
@@ -747,6 +748,37 @@ test.describe('menus', () => {
     await page.evaluate(() => window.scrollTo(0, 200));
     await expect(menu).toHaveCount(0);
     expect(await page.evaluate(() => window.__t.reasons.at(-1))).toBe('scroll');
+  });
+
+  test('M5 a checkable menu: the label stays where an unchecked one is, the mark is not part of the name (FX2-7) @smoke', async ({ page }) => {
+    await openReady(page);
+    await addAnchors(page);
+    await page.evaluate(async () => {
+      const { openMenu } = await import('/src/ui/menus.js');
+      openMenu(document, document.querySelector('#anchor'), [
+        { label: 'Alpha', checked: false, onSelect() {} },
+        { label: 'Beta', checked: true, onSelect() {} },
+        { label: 'Gamma', checked: false, hint: 'G', onSelect() {} },
+        { label: 'Plain', onSelect() {} },
+      ]);
+    });
+    const names = ['Alpha', 'Beta', 'Gamma'];
+    const labelX = (name) => page.getByRole('menuitemcheckbox', { name: new RegExp(`^${name}\\b`) }).locator('span').filter({ hasText: name }).first().evaluate((el) => el.getBoundingClientRect().x);
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Beta', exact: true })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Alpha', exact: true })).toHaveAttribute('aria-checked', 'false');
+    const xs = [];
+    for (const name of names) xs.push(await labelX(name));
+    expect(xs[1], `checked ${xs[1]} against unchecked ${xs[0]}`).toBeCloseTo(xs[0], 0);
+    expect(xs[2], `with a hint ${xs[2]} against ${xs[0]}`).toBeCloseTo(xs[0], 0);
+    // The label starts at the item's left padding, not at the right edge; the hint stays at the right.
+    const box = await page.getByRole('menuitemcheckbox', { name: 'Beta', exact: true }).boundingBox();
+    expect(xs[1] - box.x).toBeLessThan(40);
+    const hint = await page.locator('.menu .hint').boundingBox();
+    expect(hint.x + hint.width).toBeGreaterThan(box.x + box.width - 20);
+    // Only the checked item shows its mark.
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.menu .check-mark')].map((m) => getComputedStyle(m).visibility));
+    expect(shown).toEqual(['hidden', 'visible', 'hidden']);
+    await page.keyboard.press('Escape');
   });
 
   test('M4 in a dialog: the menu is inside it, Esc closes only the menu, Tab moves on to the dialog\'s next element', async ({ page, browserName }, testInfo) => {
