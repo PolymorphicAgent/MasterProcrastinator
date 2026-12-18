@@ -117,7 +117,7 @@ h3.sec-title {
 
 .theme-tile {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-content: start;
   align-items: center;
@@ -128,6 +128,13 @@ h3.sec-title {
   background: var(--surface-2);
   color: var(--text);
   text-align: left;
+  min-width: 0;
+}
+
+/* A custom theme's name is any string: one long word wraps inside the tile and never widens it. */
+.theme-tile b {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .theme-tile .sw4,

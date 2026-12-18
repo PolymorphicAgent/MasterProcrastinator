@@ -8,6 +8,8 @@
 //   S3   the panels inside a `<form method="dialog">` (the input's Enter closes the dialog)
 //   S4   the pressed tile rule given `outline: 2px solid var(--focus)` (its focused offset is not 2 px and it keeps an outline once unfocused);
 //        the tiles rebuilt on every apply (the node identity check fails)
+//   S4b  `min-width: 0` and `overflow-wrap: anywhere` dropped from the theme tile and its name, and the tile's `1fr` track (the panel scrolls
+//        sideways and the name leaves the tile)
 //   S5   the notes rendered at `headingOffset: 2` (an h2, then an h4)
 //   S6   a rejected About fetch left unhandled (a page error)
 //   S7   the tabs put inside a scrolling `.dlg-body` (the tablist scrolls away); `.mp-settings` without the `dialog.` prefix (780 px);
@@ -270,6 +272,37 @@ test('S4. Appearance: the ten presets then the custom themes, the D16 note, anot
   const unfocused = await ring('midnight');
   expect(unfocused.style, 'the unfocused pressed tile has no outline').toBe('none');
   expect(unfocused.shadow, 'it keeps its inset ring').not.toBe('none');
+});
+
+// ----- S4b -----
+
+const LONG_NAME = 'Averyveryveryveryverylongcustomthemenamewithoutanyspaces_abcdefghijklmnopqrstuvwxyz0123456789';
+
+test('S4b. a custom theme\'s long name with no spaces stays inside its tile: the panel has no sideways scroll at 1440 and 390 px', async ({ page }) => {
+  expect(LONG_NAME.length).toBe(93);
+  const theme = { id: 'custom_long', name: LONG_NAME, vars: { '--bg': '#101018', '--primary': '#8b5cf6' } };
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await seedKeys(page, { 'hw.mp_custom_themes_v1': JSON.stringify([theme]) });
+    await page.goto(REAL_URL);
+    expect(await waitBooted(page)).toBe('ready');
+    const dialog = await openSettings(page);
+    await tab(page, 'Appearance').click();
+    const tile = dialog.locator('.theme-tile', { hasText: LONG_NAME });
+    await expect(tile).toBeVisible();
+    // the full name is still the tile's accessible name
+    await expect(tile).toHaveAccessibleName(new RegExp(`^${LONG_NAME}`));
+    const m = await page.evaluate(() => {
+      const panel = document.querySelector('#settings-panel-appearance');
+      const t = [...document.querySelectorAll('.theme-tile')].find((e) => e.textContent.includes('Averyvery'));
+      const r = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, bottom: b.bottom }; };
+      return { scroll: panel.scrollWidth, client: panel.clientWidth, tile: r(t), name: r(t.querySelector('b')), sw: r(t.querySelector('.sw4')) };
+    });
+    expect(m.scroll, `the panel does not scroll sideways at ${width}`).toBe(m.client);
+    expect(m.name.left).toBeGreaterThanOrEqual(m.tile.left - 0.5);
+    expect(m.name.right, `the name is inside the tile at ${width}`).toBeLessThanOrEqual(m.tile.right + 0.5);
+    expect(m.sw.right, `the swatch strip is inside the tile at ${width}`).toBeLessThanOrEqual(m.tile.right + 0.5);
+  }
 });
 
 // ----- S5 -----
