@@ -23,11 +23,8 @@ const APP_DIR = fileURLToPath(new URL('../e2e/app/', import.meta.url));
 
 /** The specs that keep WebGL. */
 const KEEPS_WEBGL = ['particles.spec.js', 'settings.spec.js', 'no-movement.spec.js', 'matrix.spec.js'];
-/**
- * Listed names that may be missing from the folder for now: `particles.spec.js` is v1.3.4's last part (Part 5). Part 5 empties this list, so that
- * from then on a listed file that does not exist fails.
- */
-const NOT_BUILT_YET = ['particles.spec.js'];
+/** Listed names that may be missing from the folder: none. A listed file that does not exist fails (the planted case below passes its own list). */
+const NOT_BUILT_YET = [];
 
 const REASON = 'a fake clock steps a running particle field once per frame (and software WebGL makes a multi-page spec ten times slower): '
   + 'add `test.beforeEach(async ({ context }) => { await noWebGL(context); });` (noWebGL from ./support.js), or, for a spec about the field, list it in KEEPS_WEBGL';
@@ -74,7 +71,7 @@ test('x', async () => {});
 `;
 
 describe('the app specs run without WebGL unless they are about the field', () => {
-  test('every spec of tests/e2e/app/ but the four has the file-level beforeEach, and the four that keep WebGL exist (or are not built yet)', () => {
+  test('every spec of tests/e2e/app/ but the four has the file-level beforeEach, and the four that keep WebGL exist', () => {
     const files = readFolder();
     assert.deepEqual(folderProblems(files, KEEPS_WEBGL, NOT_BUILT_YET), [], REASON);
   });
@@ -110,7 +107,7 @@ describe('the app specs run without WebGL unless they are about the field', () =
     assert.ok(specProblems('a.spec.js', noImport).some((p) => /does not import noWebGL/.test(p)));
   });
 
-  test('planted: a folder with a spec that lacks the call fails, naming it; a listed file that does not exist fails unless it is not built yet', () => {
+  test('planted: a folder with a spec that lacks the call fails, naming it; a listed file that does not exist fails unless the list given says it may be missing', () => {
     const bad = GOOD.replace('  await noWebGL(context);\n', '');
     const problems = folderProblems({ 'good.spec.js': GOOD, 'bad.spec.js': bad, 'particles.spec.js': 'test("x", () => {});' }, ['particles.spec.js'], []);
     assert.equal(problems.length, 1);
