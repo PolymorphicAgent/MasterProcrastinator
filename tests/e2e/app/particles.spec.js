@@ -150,6 +150,9 @@ async function expectNoWebGLPage(page, { reason = 'webgl' } = {}) {
 // ----- Q1 -----
 
 test('Q1. the field at load: shown, behind the page, running, ripples on a click, nothing written @smoke', async ({ page }, testInfo) => {
+  // The page's clock is Playwright's (it also fakes requestAnimationFrame, 16 ms a frame): the ripple's 89 frames below are stepped with
+  // `runFor`, not waited for, so the test does not depend on how many software-WebGL frames a loaded machine draws a second.
+  await page.clock.install();
   await openReal(page);
   const first = await particlesState(page);
   if (!first.available) {
@@ -187,11 +190,13 @@ test('Q1. the field at load: shown, behind the page, running, ripples on a click
   await expect(page.getByRole('menu')).toHaveCount(0);
 
   // A click on an empty part of the page adds a ripple, which lives 89 steps (0.9 a frame past 80). (The click on ⋯ made one too: let it end.)
-  await expect.poll(async () => (await particlesState(page)).ripples).toBe(0);
+  await page.clock.runFor(2000); // 125 frames: more than the 89 of a ripple
+  expect((await particlesState(page)).ripples).toBe(0);
   const before = (await particlesState(page)).frames;
   await page.mouse.click(6, 400);
   expect((await particlesState(page)).ripples).toBe(1);
-  await expect.poll(async () => (await particlesState(page)).ripples).toBe(0);
+  await page.clock.runFor(2000);
+  expect((await particlesState(page)).ripples).toBe(0);
   expect((await particlesState(page)).frames - before).toBeGreaterThanOrEqual(89);
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
@@ -493,6 +498,7 @@ test('Q7. reduced motion: a static field, no loop, no ripples; a change renders 
 // ----- Q8 -----
 
 test('Q8a. the field wears the active theme: a preset from the first frame, a pick in Settings, no reset of the drift', async ({ page, context }) => {
+  await page.clock.install(); // the frames after the other page's write are stepped with `runFor`, not waited for (a loaded machine draws few real ones)
   await openReal(page, { 'hw.mp_active_theme_v1': 'cyberpunk' });
   await expect.poll(async () => (await particlesState(page)).material?.opacity).toBe(0.35);
   expect(await particlesState(page)).toMatchObject({ colors: { h: 290, s: 1, l: 0.2, opacity: 0.35 } });
@@ -513,6 +519,7 @@ test('Q8a. the field wears the active theme: a preset from the first frame, a pi
   // The control hears the write and shows what storage holds (5,000 again, source stored): make that frame cheap too, then wait.
   await expect.poll(async () => (await particlesState(page)).source, 'the control heard the write').toBe('stored');
   await lightField(page);
+  await page.clock.runFor(1000); // 62 frames of fake time
   await expect.poll(async () => (await particlesState(page)).frames, 'frames after the write').toBeGreaterThan(first.frames + 40);
   const later = await particlesState(page);
   expect(later.colors).toEqual({ h: 200, s: 0.6, l: 0.7, opacity: 0.5 });
