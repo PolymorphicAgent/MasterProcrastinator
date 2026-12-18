@@ -51,7 +51,7 @@
 //   html sinks (v1.3.1, item 12; roadmap section 3, Trusted Types) `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `document.writeln`,
 //             `createContextualFragment`, `setHTMLUnsafe`, `parseHTMLUnsafe` (also `Document.parseHTMLUnsafe`), `parseFromString` and `srcdoc`,
 //             each a whole word in comment-stripped text (so the string spelling `el['innerHTML']` counts too), appear only in a file that creates
-//             the policy `'mp-md'` (none today, so nowhere); `eval(` and `new Function` appear nowhere (`retrieval(` passes, `window.eval(` fails).
+//             the policy `'mp-md'` (v1.3.3: only src/ui/project-md.js); `eval(` and `new Function` appear nowhere (`retrieval(` passes, `window.eval(` fails).
 //   policies  every `createPolicy(` call's first argument is the string literal `'mp-md'` or `'mp-sw'`, each name is created in at most one file, and
 //             at most two files call `createPolicy(` at all. The rule is by content, not by file name: v1.3.3 and v1.7.1 create the two policies.
 //   fetch     a `fetch(` call (`/\bfetch\s*\(/`: `window.fetch(` counts, `prefetch(` does not) takes a string or template literal whose source text (for a
@@ -574,10 +574,12 @@ function colorLiterals(sources) {
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js)', () => {
     const files = Object.keys(sources);
     const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
-      MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js'];
+      MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js',
+      'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
+      'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -1043,8 +1045,12 @@ describe('the header comment names v1.2.5\'s rules', () => {
 });
 
 describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
-  test('the real tree has none (no file creates the policy mp-md yet, so no file may hold a sink)', () => {
-    assert.deepEqual(sinkUses(readSources()), []);
+  test('the real tree: exactly one file creates the policy mp-md (src/ui/project-md.js) and the sinks appear only there', () => {
+    const sources = readSources();
+    assert.deepEqual(sinkUses(sources), []);
+    assert.deepEqual(Object.entries(sources).filter(([, t]) => policyCalls(t).includes('mp-md')).map(([f]) => f), ['src/ui/project-md.js']);
+    const holders = Object.entries(sources).filter(([, t]) => SINK_PATTERNS.some(([, re]) => re.test(stripComments(t)))).map(([f]) => f);
+    assert.deepEqual(holders, ['src/ui/project-md.js'], 'the sink rule is not vacuous: the one policy file holds one');
   });
 
   test('planted sources: each sink, in code or as a string key, fails in a file that creates no policy', () => {
@@ -1095,9 +1101,9 @@ describe('html sinks, eval and new Function (v1.3.1, item 12)', () => {
 });
 
 describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at most two files (v1.3.1, item 12)', () => {
-  test('the real tree creates none', () => {
+  test('the real tree: exactly one file creates a policy, mp-md, in src/ui/project-md.js (mp-sw arrives with v1.7.1)', () => {
     assert.deepEqual(policyProblems(readSources()), []);
-    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0), []);
+    assert.deepEqual(Object.entries(readSources()).filter(([, t]) => policyCalls(t).length > 0).map(([f, t]) => [f, policyCalls(t)]), [['src/ui/project-md.js', ['mp-md']]]);
   });
 
   test('planted sources pass: mp-md in one file and mp-sw in another, a comment, and a longer name', () => {
@@ -1125,9 +1131,13 @@ describe('policies: createPolicy(\'mp-md\' | \'mp-sw\'), each in one file, at mo
 });
 
 describe('fetch: a string or template literal with a same-origin path; no other network API (v1.3.1, item 12)', () => {
-  test('the real tree has no fetch call and no other network API', () => {
-    assert.deepEqual(fetchProblems(readSources()), []);
-    assert.deepEqual(networkUses(readSources()), []);
+  test('the real tree: fetch is called only in src/ui/project-md.js, twice, with a same-origin literal each; no other network API', () => {
+    const sources = readSources();
+    assert.deepEqual(fetchProblems(sources), []);
+    assert.deepEqual(networkUses(sources), []);
+    const callers = Object.entries(sources).filter(([, t]) => /\bfetch\s*\(/.test(stripComments(t)));
+    assert.deepEqual(callers.map(([f]) => f), ['src/ui/project-md.js']);
+    assert.equal((stripComments(callers[0][1]).match(/\bfetch\s*\(/g) || []).length, 2);
   });
 
   test('planted sources fail: a scheme, a protocol-relative start, an identifier, a call and a template that starts with ${', () => {

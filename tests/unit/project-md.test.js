@@ -1,0 +1,219 @@
+// src/ui/project-md.js (v1.3.3, the brief's item 12): the project's own Markdown through the vendored `marked`, and the one check that guards it.
+//
+//   - `checkProjectMarkdown`: a `<`, an image, a link destination that is not http, https or a relative path (`javascript:`, `mailto:`, `data:`,
+//     a hidden scheme by entity, a reference-style definition), and a clean text;
+//   - `projectMarkdownToHTML`: the heading offset (capped at 6), `dropTitle` (only a first depth-1 heading), and the exact output of
+//     `# T\n\n## S` at offset 2 with `dropTitle` (`<h4>S</h4>\n`);
+//   - the real files: every root new-app notes file of `NOTES_MINORS` and `src/ABOUT.md` pass the check, start with `# `, and render with no
+//     `<script`, `<img` or `on...=` (moved here from whatsnew.test.js: the function is this module's);
+//   - `renderProjectMarkdown` refuses a text with a problem without naming it; `fetchNotes` takes only a minor of `NOTES_MINORS`; a fetched text is
+//     cached and a failure is not.
+//
+// Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the offset ignored (the `h3`
+// and `h6` cases), `dropTitle` dropping a `##` (the "only a depth-1 heading" case), and `lexer()` then `parser()` used without `walkTokens` (the offset
+// cases fail).
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, test } from 'node:test';
+import { NOTES_MINORS } from '../../src/core/whatsnew.js';
+import {
+  POLICY_NAME, checkProjectMarkdown, fetchAbout, fetchNotes, forgetFetched, projectMarkdownToHTML, renderProjectMarkdown,
+} from '../../src/ui/project-md.js';
+import { REPO_ROOT } from '../helpers/paths.js';
+
+const read = (...parts) => fs.readFileSync(path.join(REPO_ROOT, ...parts), 'utf8');
+
+describe('checkProjectMarkdown', () => {
+  test('a clean text, http and https links, a relative link and plain punctuation give no problem', () => {
+    assert.deepEqual(checkProjectMarkdown('# T\n\nText with **bold**, `code`, a list:\n- one\n- two → three\n'), []);
+    assert.deepEqual(checkProjectMarkdown('[a](https://example.test/x) and [b](http://example.test/) and [c](v1/) and [d](./x.md#h) and [e](?q=1)'), []);
+    assert.deepEqual(checkProjectMarkdown('Open an issue on [GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues).'), []);
+  });
+
+  test('a "<" anywhere is a problem (raw HTML, an autolink, a comparison)', () => {
+    assert.equal(checkProjectMarkdown('<b>x</b>').length, 1);
+    assert.equal(checkProjectMarkdown('<https://example.test/>').length, 1);
+    assert.equal(checkProjectMarkdown('1 < 2').length, 1);
+    assert.equal(checkProjectMarkdown('<!-- note -->').length, 1);
+  });
+
+  test('an image is a problem', () => {
+    assert.ok(checkProjectMarkdown('![alt](img/x.png)').some((p) => /image/.test(p)));
+    assert.ok(checkProjectMarkdown('text ![](https://example.test/x.png)').some((p) => /image/.test(p)));
+  });
+
+  test('a link destination with another scheme, a scheme hidden by an entity and a reference-style definition are problems', () => {
+    for (const text of [
+      '[a](javascript:alert(1))',
+      '[a](JavaScript:alert(1))',
+      '[a](mailto:someone@example.test)',
+      '[a](data:text/html,x)',
+      '[a](vbscript:x)',
+      '[a](java&#115;cript:alert(1))',
+      '[a](blob:https://example.test/x)',
+      '[a][r]\n\n[r]: javascript:alert(1)',
+      '[a](\\\\host\\share)',
+    ]) {
+      assert.ok(checkProjectMarkdown(text).some((p) => /link destination/.test(p)), text);
+    }
+  });
+
+  test('a problem never holds the text it found', () => {
+    for (const p of checkProjectMarkdown('<SECRET> ![SECRET](x) [SECRET](javascript:SECRET)')) assert.doesNotMatch(p, /SECRET/);
+  });
+
+  test('a non-string is a TypeError naming the function', () => {
+    assert.throws(() => checkProjectMarkdown(null), { name: 'TypeError', message: /checkProjectMarkdown: text/ });
+  });
+});
+
+describe('projectMarkdownToHTML', () => {
+  test('headings move down by the offset and stop at 6', () => {
+    assert.equal(projectMarkdownToHTML('# T', { headingOffset: 0 }), '<h1>T</h1>\n');
+    assert.equal(projectMarkdownToHTML('# T', { headingOffset: 2 }), '<h3>T</h3>\n');
+    assert.equal(projectMarkdownToHTML('## S', { headingOffset: 2 }), '<h4>S</h4>\n');
+    assert.equal(projectMarkdownToHTML('### S\n\n###### Z', { headingOffset: 3 }), '<h6>S</h6>\n<h6>Z</h6>\n');
+    assert.equal(projectMarkdownToHTML('## S'), '<h2>S</h2>\n');
+  });
+
+  test('dropTitle drops only a first depth-1 heading', () => {
+    assert.equal(projectMarkdownToHTML('# T\n\ntext', { dropTitle: true }), '<p>text</p>\n');
+    assert.equal(projectMarkdownToHTML('\n\n# T\n\ntext', { dropTitle: true }), '<p>text</p>\n');
+    assert.equal(projectMarkdownToHTML('## S\n\ntext', { dropTitle: true }), '<h2>S</h2>\n<p>text</p>\n');
+    assert.equal(projectMarkdownToHTML('text\n\n# T', { dropTitle: true }), '<p>text</p>\n<h1>T</h1>\n');
+    assert.equal(projectMarkdownToHTML('# T\n\n# U', { dropTitle: true }), '<h1>U</h1>\n');
+    assert.equal(projectMarkdownToHTML('# T', { dropTitle: false }), '<h1>T</h1>\n');
+  });
+
+  test('"# T\\n\\n## S" at offset 2 with dropTitle is exactly "<h4>S</h4>\\n" (the title is dropped at its source depth, before the offset)', () => {
+    assert.equal(projectMarkdownToHTML('# T\n\n## S', { headingOffset: 2, dropTitle: true }), '<h4>S</h4>\n');
+  });
+
+  test('lists, bold and code render as the project writes them; a link keeps its destination', () => {
+    assert.equal(projectMarkdownToHTML('- **a** `b`\n- [c](v1/)'), '<ul>\n<li><strong>a</strong> <code>b</code></li>\n<li><a href="v1/">c</a></li>\n</ul>\n');
+  });
+
+  test('a bad argument is a TypeError naming the function', () => {
+    assert.throws(() => projectMarkdownToHTML(1), { name: 'TypeError', message: /projectMarkdownToHTML: text/ });
+    assert.throws(() => projectMarkdownToHTML('x', { headingOffset: 6 }), { name: 'TypeError', message: /headingOffset/ });
+    assert.throws(() => projectMarkdownToHTML('x', { headingOffset: -1 }), { name: 'TypeError', message: /headingOffset/ });
+    assert.throws(() => projectMarkdownToHTML('x', { dropTitle: 'yes' }), { name: 'TypeError', message: /dropTitle/ });
+  });
+});
+
+describe('the project\'s own files', () => {
+  const notes = NOTES_MINORS.map((m) => [`version-readmes/${m}.md`, read('version-readmes', `${m}.md`)]);
+  const files = [['src/ABOUT.md', read('src', 'ABOUT.md')], ...notes];
+
+  test('every new-app notes file of NOTES_MINORS and src/ABOUT.md pass checkProjectMarkdown and start with "# "', () => {
+    assert.ok(notes.length >= 1, 'it reads at least the 1.3 notes');
+    for (const [name, text] of files) {
+      assert.deepEqual(checkProjectMarkdown(text), [], name);
+      assert.ok(text.startsWith('# '), `${name} starts with a title`);
+    }
+  });
+
+  test('each renders with no script, image or event handler, under the offsets the dialogs use', () => {
+    for (const [name, text] of files) {
+      for (const opts of [{ headingOffset: 1, dropTitle: true }, { headingOffset: 2 }]) {
+        const html = projectMarkdownToHTML(text, opts);
+        assert.ok(html.length > 20, name);
+        assert.doesNotMatch(html, /<script|<img|<iframe|\son[a-z]+\s*=/i, name);
+        assert.doesNotMatch(html, /href="(?!https?:|v1\/|[a-z0-9./#?-]+")/i, `${name}: every href is http, https or relative`);
+      }
+    }
+  });
+
+  test('ABOUT at offset 1 with its title dropped has h3 sections and no h1 or h2; the notes at offset 2 keep a title as h3', () => {
+    const about = projectMarkdownToHTML(read('src', 'ABOUT.md'), { headingOffset: 1, dropTitle: true });
+    assert.match(about, /<h3>The new version<\/h3>/);
+    assert.doesNotMatch(about, /<h[12]>/);
+    const whatsnew = projectMarkdownToHTML(read('version-readmes', '1.3.md'), { headingOffset: 2 });
+    assert.match(whatsnew, /^<h3>Version 1\.3<\/h3>/);
+    assert.match(whatsnew, /<h4>Themes<\/h4>/);
+  });
+});
+
+describe('renderProjectMarkdown', () => {
+  test('a text with a problem is a TypeError that names the function and never the text, before the page is touched', () => {
+    const touched = [];
+    const doc = { createElement: (tag) => { touched.push(tag); return {}; } };
+    for (const text of ['<b>SECRET</b>', '![SECRET](x)', '[SECRET](javascript:x)']) {
+      assert.throws(() => renderProjectMarkdown(doc, text), (e) => e instanceof TypeError && /renderProjectMarkdown/.test(e.message) && !/SECRET/.test(e.message));
+    }
+    assert.deepEqual(touched, []);
+  });
+
+  test('a bad doc is a TypeError', () => {
+    assert.throws(() => renderProjectMarkdown(null, 'x'), { name: 'TypeError', message: /renderProjectMarkdown: doc/ });
+  });
+
+  test('the policy is named mp-md', () => {
+    assert.equal(POLICY_NAME, 'mp-md');
+  });
+});
+
+describe('fetchAbout and fetchNotes', () => {
+  const realFetch = globalThis.fetch;
+  let calls;
+  const answer = (status, body) => ({ status, ok: status === 200, text: async () => body });
+  beforeEach(() => {
+    calls = [];
+    forgetFetched();
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('each asks for its own relative path and resolves the text of a 200', async () => {
+    globalThis.fetch = async (url) => { calls.push(url); return answer(200, `text of ${url}`); };
+    assert.equal(await fetchAbout(), 'text of src/ABOUT.md');
+    assert.equal(await fetchNotes('1.3'), 'text of version-readmes/1.3.md');
+    assert.deepEqual(calls, ['src/ABOUT.md', 'version-readmes/1.3.md']);
+  });
+
+  test('a success is cached per page: the second call asks nothing', async () => {
+    globalThis.fetch = async (url) => { calls.push(url); return answer(200, 'x'); };
+    await fetchAbout();
+    await fetchAbout();
+    await fetchNotes('1.3');
+    await fetchNotes('1.3');
+    assert.equal(calls.length, 2);
+  });
+
+  test('a failure rejects and is not cached: a later call asks again', async () => {
+    let status = 500;
+    globalThis.fetch = async (url) => { calls.push(url); return answer(status, 'x'); };
+    await assert.rejects(fetchAbout());
+    await assert.rejects(fetchNotes('1.3'));
+    status = 200;
+    assert.equal(await fetchAbout(), 'x');
+    assert.equal(await fetchNotes('1.3'), 'x');
+    assert.equal(calls.length, 4);
+  });
+
+  test('a rejected fetch (a network error) rejects too, and is not cached', async () => {
+    globalThis.fetch = async () => { throw new TypeError('network'); };
+    await assert.rejects(fetchAbout());
+    globalThis.fetch = async () => answer(200, 'ok');
+    assert.equal(await fetchAbout(), 'ok');
+  });
+
+  test('a status other than 200 (a 204, a 304 answered to a plain fetch, a 404) rejects', async () => {
+    for (const status of [204, 304, 404]) {
+      forgetFetched();
+      globalThis.fetch = async () => answer(status, 'x');
+      await assert.rejects(fetchAbout(), String(status));
+    }
+  });
+
+  test('fetchNotes takes only a minor of NOTES_MINORS: anything else is a TypeError at once, and nothing is asked', () => {
+    globalThis.fetch = async (url) => { calls.push(url); return answer(200, 'x'); };
+    for (const bad of ['1.2', '9.9', '', '../1.3', '1.3 ', 1.3, null, undefined, '2.0']) {
+      assert.throws(() => fetchNotes(bad), { name: 'TypeError', message: /fetchNotes: minor/ });
+    }
+    assert.deepEqual(calls, []);
+  });
+});
