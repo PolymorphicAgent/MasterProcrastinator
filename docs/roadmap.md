@@ -2266,7 +2266,7 @@ table at the switch-over). The root stays classic until the switch-over.
   - `src/version.js` (`{version, build}`), `version.json` and `tools/stamp.mjs`, with the agreement, `check:stamp` and
     fresh-checkout tests (§2.7).
   - Unit tests: the source greps (§3).
-- [ ] **v1.3.2 — Shell and UI components**
+- [x] **v1.3.2 — Shell and UI components**
   - **Looks:** design tokens and base styles from F3 (Midnight and Soft Light here; every preset in v1.3.3), solid buttons, thin scrollbars.
   - **Header:** logo, the typing + glitch title with reserved width so nothing moves, "+ New" with an `N` hint, 🌗, settings (until v1.3.3's engine, 🌗 switches Midnight and Soft Light for the page and
     stores nothing; "＋ New" and settings say they come in a later version).
@@ -3398,7 +3398,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
 | U2 | Month and week views, remembered | v1.5.0, v1.5.1 |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
-| U4 | Solid buttons in presets | v1.3.3 |
+| U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
 | U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement) |
