@@ -11,7 +11,7 @@ brief or build commit of a branch that runs in parallel with another. An owner e
 (roadmap §2.8: a Log line on its branch, or the checkpoint log on a `docs/owner-events-<yyyy-mm-dd>` branch), and reaches
 this file at the next Finalize.
 
-**As of 2026-12-17 21:00, UTC** (v1.3.1's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
+**As of 2026-12-18 07:10, UTC** (v1.3.2's Finalize, on the new machine: Windows 11 with WSL 2, Ubuntu,
 28 logical CPUs, about 62 GB RAM).
 
 ## Now
@@ -50,13 +50,29 @@ this file at the next Finalize.
   (roadmap §2.7; implementers never stamp, and the stamp refuses a dirty tree). The committed stamp is `1.3.1`. Told, not asked (the row
   in `docs/decisions.md`): Reset asks once in the banner and replaces the whole preview, the preview needs Web Locks and IndexedDB, the
   new app's version starts at 1.3.1 with no What's new file (`version-readmes/1.3.md` comes with v1.3.3).
-- **Next step for a parent:** plan v1.3.2 (Shell and UI components) from roadmap §7. It takes over `styles/tokens.css` (F3's tokens,
-  Midnight and Soft Light), `next.html`'s markup and `#app`, and may move the banner's confirm step into its in-app confirm (v1.3.1's
-  Pins). **The preview-isolation review dimension (§2.3) applies to every version from now until the switch-over**, and every preview e2e
-  test uses the isolation fixture (`preview-isolation.test.js` enforces it). Before CP-2a (v1.3.8, the first checkpoint that shows the new app:
-  the owner checks a real export, import and restore there, which v1.2.5 could not), roadmap §8's rules apply: the checkpoint message
-  names the commit to deploy and the one to roll back to, and **one `npm test` run on the Windows side of the same machine comes
-  before any checkpoint message** (roadmap §2.3 item 4, `docs/agents/new-machine.md` section 8), with the skip counts of that OS.
+- **v1.3.2 (Shell and UI components) is merged:** `next.html` is the F3 shell as static markup (the header with the typing and glitch title
+  in its reserved slot, the progress bar and the x / y strip, the toolbar row with Active (n) and ⋯, the grid with the rail hidden, the
+  classic footer with shortcut hints, the toast host), under seven sheets (`styles/`: `tokens.css` with Midnight and Soft Light is the only
+  one with color literals; solid buttons and thin scrollbars; the focus ring is the new `--focus` token, outside the eleven theme variables,
+  so v1.3.3's engine must give each preset its own), `src/theme/forcedark.js` (basic Force Dark: `dark` / `only light` on `:root` and in the
+  meta; **Chromium's forced dark still darkens Soft Light**, pinned, and v1.6.1's probe and fallback protect the light themes),
+  `src/ui/shell.js`, `header.js`, `progress.js`, `toolbar.js`, and the components every later version uses, each text only: `dialogs.js`
+  (the dialog and the in-app confirm), `toasts.js` (Undo with Ctrl+Z), `menus.js`, `select.js`. 🌗 switches Midnight and Soft Light for the
+  page and stores nothing; "＋ New", settings and ⋯ → Settings answer with a not-yet toast; the `N` hints are unbound until v1.3.7. No
+  storage key, stored shape, server or deploy file changed, and the page still reaches users only with CP-2a's deploy. Review: 11
+  findings, 9 confirmed, all fixed in one loop. The no-movement test (`@timing`) records the shell's boxes through the title's animation at
+  1440, 1024 and 390 px. The owner's look at the new shell, in both themes and on a real phone, is at CP-2a. Committed stamp `1.3.2`.
+- **Next step for a parent:** plan v1.3.3 (Settings shell and themes) from roadmap §7: the Settings dialog with tabs (built on v1.3.2's
+  `openDialog`, with no button that closes it by accident and no Enter that closes it, B11), `theme/presets.js` and `theme/engine.js`
+  (the ten presets with solid buttons, B12's last-used light and dark themes, which makes 🌗 store them: `shell.spec.js` test 6 changes), the
+  first-load dialogs (real mode only) and `version-readmes/1.3.md`. It takes over `src/main.js`'s theme mode, the not-yet toasts for
+  settings and the ⋯ menu's Settings item, and `styles/tokens.css` (the engine writes the eleven theme variables inline; **`--focus` is not
+  one of them**). **The preview-isolation review dimension (§2.3) applies to every version from now until the switch-over**, and every
+  preview e2e test uses the isolation fixture (`preview-isolation.test.js` enforces it): v1.3.3's "picking a theme in preview leaves the
+  real key unchanged" is that dimension's own test. Before CP-2a (v1.3.8, the first checkpoint that shows the new app: the owner checks a
+  real export, import and restore there, which v1.2.5 could not), roadmap §8's rules apply: the checkpoint message names the commit to deploy
+  and the one to roll back to, and **one `npm test` run on the Windows side of the same machine comes before any checkpoint message**
+  (roadmap §2.3 item 4, `docs/agents/new-machine.md` section 8), with the skip counts of that OS.
 - Accepted at CP-1: Cloudflare Web Analytics stays on for the zone; its beacon is blocked by the CSP (one console error),
   and `check-host --public` warns on it (`docs/decisions.md`).
 
@@ -87,10 +103,11 @@ Merged branches are kept and not listed here. Worktrees live under `.claude/work
 | v1.2.5 import, export, restore, storage (★) | the merge after its Finalize commit | `src/core/io.js` (`createIO`: export v2, import with its preview, Merge and Replace, selective restore, a backup's export and the Undo of each; identical content as an alignment of the attachment lists; the size guards; one `mp.tasks` hold for backup, puts, commit and groups), `themeschema.js` (§4.7's validators), `storage.js` (`estimate`, `persisted`, `persist`); the store gains `tx.setActiveTheme` (the one writer of `hw.mp_active_theme_v1`) and `run`'s `counted`, `createBackup` gains `keep`; the harness page `io.html`, `io.spec.js` and the fixture `v2-export-v2.json`; the owner's one-off exception to the fix-loop cap (FX5-19); no classic file changed |
 | v1.3.0 classic snapshot | the merge after its Finalize commit | `v1/` (classic 1.1 byte for byte, 66 files, served at `/v1/` with the classic CSP; `SITE`, the Dockerfile and `.dockerignore` in one commit), `tests/unit/v1-snapshot.test.js`, `V1_URL`, `CHARACTERIZATION_URLS`, `CLASSIC_DIRS` and `classicPathIn`, `characterize()` and the entry check (22 specs at `/` and `/v1/`), the unit tests over both folders, `tests/server/v1.test.js`, `v1-coexist.spec.js`, `sw/tombstone-v1.spec.js`; fix loop 1: a depth-0 rule for the set test and `WORK` in `io.js` (the io tests count work, not time); no root classic file changed |
 | v1.3.1 preview and real-mode infrastructure (★) | the merge after its Finalize commit | `next.html`, `src/main.js` (the boot: statuses `ready`, `second-tab`, `unsupported`, `failed`; the 20-minute tick; Reset), `src/core/preview.js` (the copy, the memory storage with its quota, the write-back), `src/ui/preview-banner.js`, `styles/`; `adapters.js`'s `batch` (`mpPreview` only), `db.js`'s `kv.entries`, `kv.write` and `replacePreview`; the dev-only `/real.html` (`realpage.mjs`, step 7b) and the new-app CSP for both pages; `SITE`, the Dockerfile and `.dockerignore` gain `next.html`, `version.json`, `src/`, `styles/` (`src/` leaves `DEV_ONLY`); the isolation fixture, `tests/e2e/app/`, `PREVIEW_URL` and `REAL_URL`; the §3 source greps and `newapp-imports.test.js`; `tools/stamp.mjs`, `src/version.js`, `version.json` (stamped `1.3.1`); no classic file changed |
+| v1.3.2 shell and UI components | the merge after its Finalize commit | `next.html`'s shell (header, typing title in its slot, progress, toolbar, grid, footer, toast host), the seven sheets of `styles/` (`tokens.css`: Midnight, Soft Light, `--focus`), `src/theme/forcedark.js`, `src/ui/{shell,header,progress,toolbar}.js`, the components `src/ui/{dialogs,toasts,menus,select}.js`, `main.js`'s theme mode, shell and not-yet toasts; `shell`, `components`, `shell-preview` and `no-movement` specs, `ui-shell`, `ui-components`, `newapp-contrast` and the colors rule of `core-greps`; stamp `1.3.2`; no storage, server or deploy change |
 
 ## Merge order (roadmap §7)
 
-1. v1.3.2 onward, in §7's order.
+1. v1.3.3 onward, in §7's order.
 
 ## Time gates
 
@@ -122,6 +139,7 @@ Counts and wall times of the last full `npm test`. A new machine adds its row af
 | New machine, v1.2.5's one-off fix | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.2.5 b1c25fe (code at 7d35929) | 3023 | 421 | 2966 passed, 108 skipped, 1 load failure (webkit `infra/guard:125`, 3 of 3 alone); timing pass 26 passed, 2 skipped | 11.8 min (e2e first pass) |
 | New machine, v1.3.0's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.0 4207437 (code at f97b418) | 3197 | 436 | 3793 passed, 108 skipped, 1 load failure (webkit `store-settle.spec.js:62`, 3 of 3 alone); timing pass 27 passed, 2 skipped (run alone) | e2e first pass about 18 to 19 min (integrate's run: 18.5 min, whole `npm test` 22 min 21 s; timing pass 3.3 min) |
 | New machine, v1.3.1's fix loop 2 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.1 1eabe8f (code at f6bb263) | 3396 | 457 | 3917 passed, 110 skipped, 0 failed; timing pass 27 passed, 2 skipped | 16.4 min (e2e first pass; timing pass 3.2 min) |
+| New machine, v1.3.2's fix loop 1 | 28 logical | about 62 GB | 14 (`MP_WORKERS`) | v1.3.2 c35ccec (code at 6d1460d) | 3475 | 457 | 4074 passed, 110 skipped, 0 failed; timing pass 33 passed, 2 skipped | 16.9 min (e2e first pass; timing pass 4.2 min) |
 
 Skips by OS. Server: on Windows 4 skip (2 POSIX signals, 2 file symlinks; from v1.1.5), on Linux none of them. E2E: the 12
 skips are the same on every OS, because the tests skip themselves by project, with their reason
