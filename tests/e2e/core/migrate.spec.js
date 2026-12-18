@@ -78,7 +78,7 @@ test('the page loads every module with no console error, and window.__migrate, r
     'canStoreBlob', 'failPutsNamed', 'fileIds', 'holdStore', 'make', 'memoryStorage', 'putAttempts', 'records', 'reset',
   ]);
   expect(await page.evaluate(() => Object.keys(window.__migrate.migrate).sort())).toEqual([
-    'FIRST_LOAD_KEYS', 'FIRST_LOAD_KINDS', 'ROLL_OFF_KINDS', 'SCHEMA', 'backupCause', 'createFirstLoad', 'dailyDue', 'dailyTick', 'isEmptyProfile', 'isRollback', 'readRollOff',
+    'FIRST_LOAD_KEYS', 'FIRST_LOAD_KINDS', 'NOT_COUNTED_KEYS', 'ROLL_OFF_KINDS', 'SCHEMA', 'backupCause', 'createFirstLoad', 'dailyDue', 'dailyTick', 'isEmptyProfile', 'isRollback', 'readRollOff',
     'rollOffCandidates',
   ]);
   expect(await page.evaluate(() => Object.keys(window.__migrate.inline).sort())).toEqual([
