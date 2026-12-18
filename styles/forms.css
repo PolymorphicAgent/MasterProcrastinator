@@ -1,1 +1,63 @@
-/* Part 2 of v1.3.2 fills this file: the form controls (the styled select, F3 forms). */
+/* Form controls of the new app (F3 "forms", roadmap section 7 v1.3.2): text inputs, textarea and the styled select. Theme variables
+   only (every color is a token of tokens.css), no url(): the select's chevron is two gradients of --muted. */
+input[type="text"],
+input[type="email"],
+input[type="url"],
+input[type="date"],
+input[type="time"],
+input[type="search"],
+select,
+textarea {
+  font: inherit;
+  font-size: 15px;
+  width: 100%;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 11px;
+  min-width: 0;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: color-mix(in oklab, var(--primary-500) 50%, var(--border));
+}
+
+select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* Windows High Contrast: forced colors drop every background-image that is not a url(), so the drawn chevron would vanish and a select with
+   appearance none would show no affordance. The native arrow comes back instead. */
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    -webkit-appearance: auto;
+    background-image: none;
+    padding-right: 11px;
+  }
+}
