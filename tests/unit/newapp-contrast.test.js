@@ -8,6 +8,12 @@
 // v1.3.3 (item 18): the same pairs are judged for each of the ten presets (its `vars`, its button text and its tokens over its mode's rule of
 // tokens.css, as the theme engine puts them on the page), plus the Settings dialog's pairs. The settings tints are written here, not read from
 // styles/settings.css (which Part 3 of v1.3.3 adds): newapp-css.test.js holds that sheet to these numbers. `--button-bg` is a true oklab mix.
+//
+// v1.3.4 (Background particles): the switch's box is `color-mix(in oklab, var(--surface-2) 70%, transparent)` (`switchBox`, in forms.css; the same
+// reading as the What's new box: --surface-2 at that alpha over --surface), and its text, its hint and the focus ring are judged on it; the range's
+// thumb is --accent with a --surface border, judged on the --surface-2 track and on the --surface panel (3:1, non-text). The other pairs the new
+// controls use are the existing ones: the switch knob at rest is --muted on the --surface track (the "--muted on --surface" pair), the checked
+// knob is --on-primary-500 on --primary-500, and the value bubble is --on-primary on --primary (both in `pairsOf`).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -112,7 +118,7 @@ export function failuresOf(themes, tint) {
 // ---------- v1.3.3: the ten presets and the Settings dialog's pairs ----------
 
 /** The Settings dialog's tints, as fractions of --primary, --accent and --surface-2 over the surface (item 17; newapp-css.test.js holds the sheet to them). */
-export const SETTINGS_TINTS = Object.freeze({ selectedTab: 0.2, pill: 0.12, box: 0.5 });
+export const SETTINGS_TINTS = Object.freeze({ selectedTab: 0.2, pill: 0.12, box: 0.5, switchBox: 0.7 });
 
 /** Every preset as a token table: its mode's rule of tokens.css (Midnight's or Soft Light's), then what the engine sets over it. */
 export function presetThemesOf(tokensCss, presets = PRESETS) {
@@ -161,6 +167,7 @@ export function settingsPairsOf(theme, mix, tints = SETTINGS_TINTS) {
   const tab = over(c('--primary'), tints.selectedTab, c('--surface'));
   const pill = over(c('--accent'), tints.pill, c('--surface'));
   const box = over(c('--surface-2'), tints.box, c('--surface'));
+  const switchBox = over(c('--surface-2'), tints.switchBox, c('--surface'));
   const button = mixOklab(c('--surface'), mix[0], c('--primary'));
   return [
     ['tile text (--text) on --surface-2', 4.5, c('--text'), c('--surface-2')],
@@ -173,6 +180,11 @@ export function settingsPairsOf(theme, mix, tints = SETTINGS_TINTS) {
     [`--link on the What's new and Classic boxes`, 4.5, c('--link'), box],
     [`--focus ring on the What's new and Classic boxes`, 3, c('--focus'), box],
     ['--text on --button-bg ("Open classic version")', 4.5, c('--text'), button],
+    [`--text on the particle switch's box (--surface-2 ${tints.switchBox * 100}% over --surface)`, 4.5, c('--text'), switchBox],
+    [`--muted (its hint) on the particle switch's box`, 4.5, c('--muted'), switchBox],
+    [`--focus ring on the particle switch's box`, 3, c('--focus'), switchBox],
+    ['the range thumb (--accent) on its --surface-2 track', 3, c('--accent'), c('--surface-2')],
+    ['the range thumb (--accent) on --surface (the panel)', 3, c('--accent'), c('--surface')],
   ];
 }
 
@@ -278,7 +290,24 @@ describe('the ten presets (v1.3.3, item 18)', () => {
     assert.equal(pill.length, 1, pill.join('\n'));
     assert.ok(pill[0].includes('the pill (--text) on --accent 40% over --surface'), pill[0]);
     assert.deepEqual(presetFailuresOf(themes, tokens, tint, { ...SETTINGS_TINTS, selectedTab: 0.22 }), [], "F3's 22% would pass too: the brief's 20% is the menu's tint, not a pass/fail line");
-    assert.deepEqual(SETTINGS_TINTS, { selectedTab: 0.2, pill: 0.12, box: 0.5 });
+    assert.deepEqual(SETTINGS_TINTS, { selectedTab: 0.2, pill: 0.12, box: 0.5, switchBox: 0.7 });
+  });
+
+  test("the particle controls' pairs (v1.3.4): the switch box's text, hint and ring, and the range thumb, in all ten presets; planted values fail by name", () => {
+    const pairs = (name) => settingsPairsOf(themes[name], buttonMixOf(themesOf(tokens)[PRESETS.find((p) => p.name === name).mode === 'light' ? 'Soft Light' : 'Midnight'])).map((p) => p[0]);
+    for (const name of Object.keys(themes)) {
+      for (const label of ['--text on the particle switch', '--muted (its hint) on the particle switch', '--focus ring on the particle switch', 'the range thumb (--accent) on its --surface-2', 'the range thumb (--accent) on --surface (the panel)']) {
+        assert.ok(pairs(name).some((l) => l.startsWith(label)), `${name}: ${label}`);
+      }
+    }
+    // a pale accent on Soft Light's light surfaces: the thumb pairs fail, and only they
+    const pale = presetFailuresOf({ ...themes, 'Soft Light': { ...themes['Soft Light'], '--accent': '#a7f3d0' } }, tokens, tint);
+    assert.ok(pale.some((l) => l.startsWith('Soft Light: the range thumb (--accent) on its --surface-2 track')), pale.join('\n'));
+    assert.ok(pale.some((l) => l.startsWith('Soft Light: the range thumb (--accent) on --surface (the panel)')), pale.join('\n'));
+    // a dim ring and a dim --muted fail the switch pairs
+    const dim = presetFailuresOf({ ...themes, Midnight: { ...themes.Midnight, '--focus': '#3a3a5a', '--muted': '#5a5a7a' } }, tokens, tint);
+    assert.ok(dim.some((l) => l.startsWith("Midnight: --focus ring on the particle switch's box")), dim.join('\n'));
+    assert.ok(dim.some((l) => l.startsWith("Midnight: --muted (its hint) on the particle switch's box")), dim.join('\n'));
   });
 
   test('planted: a muted value that is too dim fails the new pairs by name', () => {

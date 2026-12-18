@@ -1,11 +1,13 @@
 /* Form controls of the new app (F3 "forms", roadmap section 7 v1.3.2): text inputs, textarea and the styled select. Theme variables
-   only (every color is a token of tokens.css), no url(): the select's chevron is two gradients of --muted. */
+   only (every color is a token of tokens.css), no url(): the select's chevron is two gradients of --muted. v1.3.4 adds the number input, F3's
+   field labels, the switch and the range with its value bubble (Settings > Background particles; later versions reuse them). */
 input[type="text"],
 input[type="email"],
 input[type="url"],
 input[type="date"],
 input[type="time"],
 input[type="search"],
+input[type="number"],
 select,
 textarea {
   font: inherit;
@@ -58,5 +60,197 @@ select {
     -webkit-appearance: auto;
     background-image: none;
     padding-right: 11px;
+  }
+}
+
+/* F3's field labels: a grid of a small muted caption over a control. */
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+  align-content: start;
+}
+
+.field > span:first-child,
+.flabel {
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+
+/* F3's switch: a box with a text and a track-and-knob checkbox. The knob is --muted at rest and --on-primary-500 on the checked track, which is
+   --primary-500 (F3's #fff is a literal). The box is a tint that newapp-contrast.test.js judges (70% --surface-2 over --surface). */
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--surface-2) 70%, transparent);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.switch small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+.switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  position: relative;
+  cursor: pointer;
+  transition: background .2s;
+  margin: 0;
+}
+
+.switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform .2s, background .2s;
+}
+
+.switch input:checked {
+  background: var(--primary-500);
+  border-color: transparent;
+}
+
+.switch input:checked::after {
+  transform: translateX(18px);
+  background: var(--on-primary-500);
+}
+
+/* F3's range with a 16 px thumb in both engines (the value bubble's formula, bubbleLeft in src/ui/settings/particles.js, assumes 16 px). */
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 0;
+  margin: 0; /* the browsers' own 2px margin would put the track 2px off the bubble's formula */
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  cursor: pointer;
+}
+
+/* A slider with its value bubble over the thumb (F3's opacity slider). The bubble is always shown; `left` is set from script. */
+.sl {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.slw {
+  position: relative;
+  padding-top: 30px;
+}
+
+.slv {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  background: var(--primary);
+  color: var(--on-primary);
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 38px;
+  text-align: center;
+  pointer-events: none;
+  transition: transform .2s;
+}
+
+.slw:hover .slv,
+.slw:focus-within .slv {
+  transform: translateX(-50%) scale(1.08);
+}
+
+.slinfo {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+input:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch input,
+  .switch input::after,
+  .slv {
+    transition: none;
+  }
+}
+
+/* Windows High Contrast: forced colors repaint the custom switch and range as flat boxes, so the native controls come back instead. */
+@media (forced-colors: active) {
+  .switch input,
+  input[type="range"] {
+    appearance: auto;
+    -webkit-appearance: auto;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    transition: none;
+  }
+
+  /* The switch takes the native checkbox's own size; the range keeps the full width, so the value bubble still sits over its thumb. */
+  .switch input {
+    width: auto;
+  }
+
+  .switch input::after {
+    content: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb,
+  input[type="range"]::-moz-range-thumb {
+    appearance: auto;
+    -webkit-appearance: auto;
   }
 }

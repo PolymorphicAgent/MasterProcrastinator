@@ -11,6 +11,9 @@
 // brief's item 17 fixes are asserted below: the selected tab's tint is the menu's (read from `overlays.css`), no tile tint, the pressed tile's
 // ring without an `outline`, the box tints `newapp-contrast.test.js` judges, the dialog width, the unselected tab's transparent background and
 // the forced-colors block.
+// Changes on purpose in v1.3.4: forms.css holds the number input, F3's field labels, the switch, the range with its value bubble, the disabled rule and
+// the reduced-motion and forced-colors blocks of those controls, settings.css the particle section's grid and the `.sl` padding that holds the widest
+// bubble, and layout.css the `.particles` canvas rule; `particleCssProblems` below asserts them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -336,5 +339,189 @@ describe('the judges, on planted stylesheets (they can fail)', () => {
     assert.equal(rulesOf(three).length, 3);
     const lightScheme = readSheet('tokens.css').replace('color-scheme: only light', 'color-scheme: light');
     assert.notEqual(rulesOf(lightScheme)[1].body.match(/color-scheme\s*:\s*([^;]*);/)[1], 'only light');
+  });
+});
+
+// ---------- v1.3.4: Background particles ----------
+
+/** The `@media <query> { ... }` blocks of a sheet (comments removed) whose condition is exactly `query`, as the text between the braces. */
+function mediaBlocks(css, query) {
+  const out = [];
+  const head = `@media ${query}`;
+  let at = css.indexOf(head);
+  while (at !== -1) {
+    const open = css.indexOf('{', at);
+    let depth = 0;
+    let i = open;
+    for (; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    out.push(css.slice(open + 1, i));
+    at = css.indexOf(head, i);
+  }
+  return out;
+}
+
+/** What the brief's item 7 fixes in forms.css, settings.css and layout.css for the particle controls: [] when all hold. */
+function particleCssProblems(forms, settings, layout) {
+  const out = [];
+  const rules = (css) => rulesOf(css);
+  const bodyOf = (css, selector) => rules(css).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (css, selector, re, message) => {
+    if (!re.test(bodyOf(css, selector))) out.push(message ?? `${selector}: ${re}`);
+  };
+
+  // the number input joins the text-input list
+  const textRule = rules(forms).find((r) => /input\[type="text"\]/.test(r.selector));
+  if (!textRule || !/input\[type="number"\]/.test(textRule.selector)) out.push('input[type="number"] is not in the text-input selector list');
+
+  // F3's field labels
+  need(forms, '.field', /display: grid;/, '.field is not a grid');
+  need(forms, '.field', /gap: 6px;/);
+  need(forms, '.field', /font-size: 13px;/);
+  need(forms, '.field', /color: var\(--muted\);/);
+  need(forms, '.field', /min-width: 0;/);
+  need(forms, '.field', /align-content: start;/);
+  const label = '.field > span:first-child, .flabel';
+  need(forms, label, /font-size: 12px;/, 'the .flabel rule is missing or not 12px');
+  need(forms, label, /letter-spacing: \.04em;/, 'the .flabel rule has no letter-spacing');
+  need(forms, label, /color: var\(--muted\);/, 'the .flabel rule is not --muted');
+
+  // the switch
+  need(forms, '.switch', /background: color-mix\(in oklab, var\(--surface-2\) 70%, transparent\);/, 'the switch box is not the 70% --surface-2 tint');
+  need(forms, '.switch', /border: 1px solid var\(--border\);/);
+  need(forms, '.switch small', /color: var\(--muted\);/);
+  need(forms, '.switch input', /background: var\(--surface\);/, 'the switch track at rest is not --surface');
+  need(forms, '.switch input', /appearance: none;/);
+  need(forms, '.switch input', /width: 40px;/);
+  need(forms, '.switch input', /height: 22px;/);
+  need(forms, '.switch input::after', /background: var\(--muted\);/, 'the knob at rest is not --muted');
+  need(forms, '.switch input::after', /width: 16px;/);
+  need(forms, '.switch input:checked', /background: var\(--primary-500\);/, 'the checked track is not --primary-500');
+  need(forms, '.switch input:checked::after', /background: var\(--on-primary-500\);/, 'the checked knob is not --on-primary-500');
+  need(forms, '.switch input:checked::after', /translateX\(18px\)/);
+
+  // the range: a 16 px thumb in both engines, --accent with a --surface border
+  need(forms, 'input[type="range"]', /appearance: none;/);
+  need(forms, 'input[type="range"]', /height: 6px;/);
+  for (const pseudo of ['::-webkit-slider-thumb', '::-moz-range-thumb']) {
+    const sel = `input[type="range"]${pseudo}`;
+    need(forms, sel, /width: 16px;/, `${pseudo} is not 16px wide`);
+    need(forms, sel, /height: 16px;/, `${pseudo} is not 16px high`);
+    need(forms, sel, /box-sizing: border-box;/, `${pseudo} is not border-box`);
+    need(forms, sel, /background: var\(--accent\);/, `${pseudo} is not --accent`);
+    need(forms, sel, /border: 2px solid var\(--surface\);/, `${pseudo} has no --surface border`);
+  }
+
+  // the bubble and its slider
+  need(forms, '.sl', /display: grid;/);
+  need(forms, '.slw', /position: relative;/);
+  need(forms, '.slw', /padding-top: 30px;/);
+  need(forms, '.slv', /background: var\(--primary\);/, 'the bubble is not --primary');
+  need(forms, '.slv', /color: var\(--on-primary\);/, 'the bubble text is not --on-primary');
+  need(forms, '.slv', /font-size: 12px;/);
+  need(forms, '.slv', /font-weight: 600;/);
+  need(forms, '.slv', /position: absolute;/);
+  if (/opacity/.test(bodyOf(forms, '.slv'))) out.push('the bubble has an opacity (it is always shown)');
+  need(forms, '.slw:hover .slv, .slw:focus-within .slv', /scale\(1\.08\)/, 'the bubble does not scale on hover and focus');
+  need(forms, '.slinfo', /color: var\(--muted\);/);
+  need(forms, '.slinfo', /font-size: 11px;/);
+  need(forms, 'input:disabled', /opacity: \.45;/, 'input:disabled has no opacity .45');
+  need(forms, 'input:disabled', /cursor: not-allowed;/);
+
+  // reduced motion and forced colors
+  const reduced = mediaBlocks(forms, '(prefers-reduced-motion: reduce)').join('\n');
+  if (!/\.switch input,\s*\.switch input::after,\s*\.slv\s*\{[^}]*transition:\s*none/.test(reduced)) out.push('the reduced-motion block does not remove the switch and bubble transitions');
+  const forced = mediaBlocks(forms, '(forced-colors: active)').join('\n');
+  if (!/\.switch input,\s*input\[type="range"\]\s*\{[^}]*appearance:\s*auto/.test(forced)) out.push('the forced-colors block does not give the switch and the range appearance: auto');
+  if (!/\.switch input::after\s*\{[^}]*content:\s*none/.test(forced)) out.push('the forced-colors block keeps the switch knob');
+  if (!/select\s*\{[^}]*appearance:\s*auto/.test(forced)) out.push("the select's forced-colors rule is gone");
+
+  // settings.css: the section and the padding that holds the widest bubble
+  need(settings, '.particle-settings', /display: grid;/);
+  need(settings, '.particle-settings', /gap: 12px;/);
+  need(settings, '.particle-row', /display: flex;/);
+  need(settings, '.particle-row', /flex-wrap: wrap;/);
+  need(settings, '.particle-row', /align-items: end;/);
+  need(settings, '.particle-row .field', /width: 14ch;/, 'Max is not 14ch wide');
+  need(settings, '.sl > .flabel', /margin-inline: -24px;/, 'the Amount caption is not pulled back over the .sl padding');
+  need(settings, '.sl', /padding-inline: 24px;/, '.sl does not hold the widest bubble (padding-inline: 24px)');
+
+  // layout.css: the canvas
+  for (const [re, message] of [
+    [/position: fixed;/, '.particles is not fixed'], [/inset: 0;/, '.particles has no inset'], [/width: 100%;/, '.particles is not 100% wide'],
+    [/height: 100%;/, '.particles is not 100% high'], [/z-index: -1;/, '.particles z-index is not -1'], [/pointer-events: none;/, '.particles takes pointer events'],
+  ]) need(layout, '.particles', re, message);
+  return out;
+}
+
+describe('the particle controls (v1.3.4, item 7)', () => {
+  const forms = readSheet('forms.css');
+  const settings = readSheet('settings.css');
+  const layout = readSheet('layout.css');
+
+  test('forms.css, settings.css and layout.css hold every rule of item 7', () => {
+    assert.deepEqual(particleCssProblems(forms, settings, layout), []);
+  });
+
+  test('the knob, the thumb and the bubble are tokens: no color in the new rules, no url(), no gradient on the switch or the range', () => {
+    const from = forms.indexOf('.field {');
+    assert.ok(from > 0);
+    const added = forms.slice(from);
+    assert.deepEqual(colorProblems(added), []);
+    assert.doesNotMatch(added, /url\(/);
+    assert.doesNotMatch(added, /gradient/);
+    assert.doesNotMatch(added, /#fff/i);
+  });
+
+  test('the bubble formula of bubbleLeft assumes a 16 px thumb, and both thumbs are 16 px', () => {
+    assert.equal((forms.match(/width: 16px;\s*height: 16px;\s*box-sizing: border-box;/g) ?? []).length, 2);
+  });
+});
+
+describe('the particle judge, on planted sheets (it can fail)', () => {
+  const forms = readSheet('forms.css');
+  const settings = readSheet('settings.css');
+  const layout = readSheet('layout.css');
+  const problems = (f = forms, s = settings, l = layout) => particleCssProblems(f, s, l);
+  test('the real sheets pass', () => {
+    assert.deepEqual(problems(), []);
+  });
+  test('a #fff knob when checked', () => {
+    assert.deepEqual(problems(forms.replace('background: var(--on-primary-500);\n}', 'background: #fff;\n}')), ['the checked knob is not --on-primary-500']);
+  });
+  test('the forced-colors block dropped, and the reduced-motion block dropped', () => {
+    const noForced = forms.replace(/@media \(forced-colors: active\) \{\n  \.switch input,[\s\S]*$/, '');
+    assert.notEqual(noForced, forms);
+    assert.deepEqual(problems(noForced), [
+      'the forced-colors block does not give the switch and the range appearance: auto', 'the forced-colors block keeps the switch knob',
+    ]);
+    assert.deepEqual(problems(forms.replace('.switch input::after,\n  .slv {\n    transition: none;', '.switch input::after {\n    transition: none;')), [
+      'the reduced-motion block does not remove the switch and bubble transitions',
+    ]);
+  });
+  test('z-index 0 on the canvas', () => {
+    assert.deepEqual(problems(forms, settings, layout.replace('z-index: -1;', 'z-index: 0;')), ['.particles z-index is not -1']);
+  });
+  test('the .flabel rule dropped', () => {
+    const dropped = forms.replace(/\.field > span:first-child,\s*\.flabel \{[^}]*\}/, '');
+    assert.notEqual(dropped, forms);
+    assert.deepEqual(problems(dropped), ['the .flabel rule is missing or not 12px', 'the .flabel rule has no letter-spacing', 'the .flabel rule is not --muted']);
+  });
+  test('.sl without its inline padding, and a 18 px thumb in one engine', () => {
+    assert.deepEqual(problems(forms, settings.replace('padding-inline: 24px;', 'padding-inline: 12px;')), ['.sl does not hold the widest bubble (padding-inline: 24px)']);
+    assert.deepEqual(problems(forms.replace('input[type="range"]::-webkit-slider-thumb {\n  appearance: none;\n  -webkit-appearance: none;\n  width: 16px;', 'input[type="range"]::-webkit-slider-thumb {\n  appearance: none;\n  -webkit-appearance: none;\n  width: 18px;')), [
+      '::-webkit-slider-thumb is not 16px wide',
+    ]);
+  });
+  test('the number input out of the text-input list, the thumb color, the bubble color, the switch box tint', () => {
+    assert.deepEqual(problems(forms.replace('input[type="number"],\n', '')), ['input[type="number"] is not in the text-input selector list']);
+    assert.ok(problems(forms.replace(/(::-moz-range-thumb \{[^}]*)background: var\(--accent\)/, '$1background: var(--primary)')).includes('::-moz-range-thumb is not --accent'));
+    assert.ok(problems(forms.replace('background: var(--primary);\n  color: var(--on-primary);\n  padding: 3px 9px', 'background: var(--accent);\n  color: var(--on-primary);\n  padding: 3px 9px')).includes('the bubble is not --primary'));
+    assert.ok(problems(forms.replace('var(--surface-2) 70%, transparent', 'var(--surface-2) 50%, transparent')).includes('the switch box is not the 70% --surface-2 tint'));
   });
 });
