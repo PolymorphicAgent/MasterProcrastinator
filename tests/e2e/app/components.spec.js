@@ -24,6 +24,7 @@
 //   M5  the mark back as a flex sibling of the label span (Beta's label moves right); the unchecked mark not kept (labels differ)
 //   M3  closing on every scroll (End closes it)
 //   T8  the Ctrl+Z guard reduced to ctrl or meta (Shift, Alt, repeat each fail it); T9 the toast's title fallback dropped
+//   D10 the `.dlg-head h2[tabindex="-1"]:focus-visible { outline: none }` rule dropped (the title shows the focus ring at open)
 //   D9  the dialog's title-below fallback dropped
 //   M6  the scroll rule `t === doc` only (a dialog body's scroll leaves the menu open); closing on every scroll (the side element's scroll
 //       closes it); `hadFocus && (resize || scroll)` dropped (the focus is on <body>)
@@ -227,6 +228,25 @@ test.describe('dialogs', () => {
     await dlg.getByRole('button', { name: 'Go', exact: true }).click();
     await expect(dlg).toHaveCount(0);
     expect(await page.evaluate(() => window.__t.d.result)).toBe('go');
+  });
+
+  test('D10 a title that holds the first focus shows no focus ring; a control does after Tab', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      openDialog(document, { title: 'Question', content: 'x', initialFocus: 'title', actions: [{ label: 'Go', value: 'go' }] });
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    const title = dlg.getByRole('heading', { name: 'Question' });
+    await expect(title).toBeFocused();
+    const outline = (loc) => loc.evaluate((el) => getComputedStyle(el).outlineStyle);
+    expect(await outline(title), 'the focused title has no outline').toBe('none');
+    await page.keyboard.press('Tab');
+    await expect(dlg.getByRole('button', { name: 'Close' })).toBeFocused();
+    expect(await outline(dlg.getByRole('button', { name: 'Close' })), 'the focused cross keeps its ring').toBe('solid');
+    await page.keyboard.press('Tab');
+    await expect(dlg.getByRole('button', { name: 'Go', exact: true })).toBeFocused();
+    expect(await outline(dlg.getByRole('button', { name: 'Go', exact: true }))).toBe('solid');
   });
 
   test('D6 nested: a confirm over a dialog traps Tab, Esc closes only the confirm and the focus returns to the button', async ({ page }) => {
