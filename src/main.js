@@ -20,10 +20,16 @@ import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
 import { wirePreviewBanner } from './ui/preview-banner.js';
 import { createShell } from './ui/shell.js';
+import { showToast } from './ui/toasts.js';
+import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { applyThemeMode } from './theme/forcedark.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
+
+// What "+ New", the settings button and the menu's Settings say until the versions that build them (v1.3.7 the task dialog, v1.3.3 Settings).
+export const NOT_YET_NEW = 'Adding tasks comes in a later version.';
+export const NOT_YET_SETTINGS = 'Settings come in a later version.';
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
@@ -329,7 +335,14 @@ async function start() {
   hideFallback();
   setBootStatus('ready');
   if (mode === 'preview') banner.showReset();
-  shell.ready({}); // "+ New", settings and the menu button answer only from here (their features come in later versions)
+  // "+ New", settings and the menu button answer only from here, and each says its feature comes in a later version (no store is touched).
+  shell.ready({
+    onNew: () => showToast(document, { text: NOT_YET_NEW }),
+    onSettings: () => showToast(document, { text: NOT_YET_SETTINGS }),
+    onMore: (anchor, { focus }) => (isMenuOpen(anchor)
+      ? closeMenu()
+      : openMenu(document, anchor, [{ label: 'Settings', onSelect: () => showToast(document, { text: NOT_YET_SETTINGS }) }], { focus })),
+  });
 
   const preview = mode === 'preview'
     ? Object.freeze({

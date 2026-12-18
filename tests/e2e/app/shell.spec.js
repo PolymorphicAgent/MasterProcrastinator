@@ -11,6 +11,8 @@
 //   6   the meta not updated; the light rule's `color-scheme: light`
 //   7   `:root`'s `color-scheme: normal`
 //   8   `startToday` without the re-arm at midnight (the last step stays Sat, Dec 5)
+//   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` showing no toast; `onSettings` showing the
+//       wrong text; the menu's Settings item showing no toast
 
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
@@ -303,4 +305,83 @@ test.describe('the date in the strip', () => {
     await expect(today).toHaveText('Sun, Dec 6');
     if (testInfo.project.name === 'mobile') await expect(today).not.toBeVisible(); // hidden at 560 px and narrower; its text is still set
   });
+});
+
+test('10. the not-yet toasts and the menu of the toolbar @smoke', async ({ page }) => {
+  await openReady(page);
+  const words = await page.evaluate(async () => {
+    const { NOT_YET_NEW, NOT_YET_SETTINGS } = await import('/src/main.js');
+    return { NOT_YET_NEW, NOT_YET_SETTINGS };
+  });
+  expect(words.NOT_YET_NEW).not.toBe(words.NOT_YET_SETTINGS);
+  const toasts = page.locator('.toast');
+  const menu = page.locator('.menu');
+  const more = page.getByRole('button', { name: 'More options', exact: true });
+  const settingsItem = page.getByRole('menuitem', { name: 'Settings', exact: true });
+  const newButton = page.getByRole('button', { name: 'New task', exact: true });
+
+  // "New task" and the settings button each show one toast in #toasts, the second replacing the first
+  await newButton.click();
+  await expect(toasts).toHaveCount(1);
+  await expect(page.locator('#toasts .toast')).toHaveText(words.NOT_YET_NEW);
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  await expect(toasts).toHaveCount(1);
+  await expect(page.locator('#toasts .toast')).toHaveText(words.NOT_YET_SETTINGS);
+
+  // the menu button, by keyboard: the one item, Settings, has the focus; Enter closes the menu, the focus is back on the button, the toast says so
+  await newButton.click(); // the toast now says NOT_YET_NEW, so the next one shows that Settings was chosen
+  await expect(toasts).toHaveText(words.NOT_YET_NEW);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(1);
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('menuitem')).toHaveCount(1);
+  await expect(settingsItem).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toHaveText(words.NOT_YET_SETTINGS);
+
+  // reopened by keyboard, Space on Settings: after the key is released the menu is gone and exactly one toast is shown (the keyup did not click the button again)
+  await newButton.click();
+  await expect(toasts).toHaveText(words.NOT_YET_NEW);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(settingsItem).toBeFocused();
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toHaveText(words.NOT_YET_SETTINGS);
+  await expect(more).toBeFocused();
+
+  // Esc closes it with the focus on the button
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  // two clicks open and close it
+  await more.click();
+  await expect(menu).toHaveCount(1);
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await more.click();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  // ArrowUp on the button opens it with the last item focused
+  await more.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(menu).toHaveCount(1);
+  await expect(settingsItem).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  // ArrowDown opens it with the first
+  await page.keyboard.press('ArrowDown');
+  await expect(settingsItem).toBeFocused();
 });
