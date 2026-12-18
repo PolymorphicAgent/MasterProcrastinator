@@ -199,16 +199,33 @@ export function buildParticles(doc, options) {
   toggle.addEventListener('change', () => send({ on: toggle.checked }));
 
   const amount = () => Number(range.value);
-  range.addEventListener('pointerdown', () => { pointerDown = true; });
+  // The value a release saved by itself (see pointerEnded); the `change` event of the same release finds it and saves nothing more.
+  let releasedAt = null;
+  let moved = false; // the thumb moved since the pointer went down: a hold that only waited (while another tab wrote) saves nothing
+  range.addEventListener('pointerdown', () => {
+    pointerDown = true;
+    moved = false;
+  });
   const pointerEnded = () => {
     if (!pointerDown) return;
     pointerDown = false;
+    clearLive(); // a pending live apply would read the range after `sync` has put the page's value back into it
+    const shownNow = particles.state();
+    const value = amount();
+    if (moved && (value !== shownNow.count || shownNow.source === 'page')) {
+      // A release at the value the drag started from fires no `change` event, yet the page may show a live (page-only) value: save the released
+      // one. The patch is null when storage already holds it, and the control's refresh then puts the page back to what is stored.
+      releasedAt = value;
+      send({ count: value });
+    }
     sync();
   };
   range.addEventListener('pointerup', pointerEnded);
   range.addEventListener('pointercancel', pointerEnded);
   range.addEventListener('blur', pointerEnded);
   range.addEventListener('input', () => {
+    releasedAt = null;
+    moved = true;
     const count = amount();
     paintBubble(count, Number(range.getAttribute('max')));
     clearLive();
@@ -220,7 +237,9 @@ export function buildParticles(doc, options) {
   range.addEventListener('change', () => {
     clearLive();
     pointerDown = false;
-    send({ count: amount() });
+    const saved = releasedAt === amount();
+    releasedAt = null;
+    if (!saved) send({ count: amount() });
   });
 
   function commitMax() {

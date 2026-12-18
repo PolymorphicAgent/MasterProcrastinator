@@ -659,6 +659,77 @@ describe('buildParticles', () => {
     a.dispose();
   });
 
+  test('a release at the value the drag started from (no change event) saves it: the page-only live value is put back to what is stored', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      range.fire('pointerdown');
+      range.value = '2500';
+      range.fire('input');
+      mock.timers.tick(150);
+      assert.deepEqual(control.changes, [[{ count: 2500 }, { save: false }]], 'the live apply');
+      control.set({ count: 2500, source: 'page' });
+      range.value = '5000'; // back at the start value: the browser fires no change event for it
+      range.fire('input');
+      range.fire('pointerup');
+      assert.deepEqual(control.changes.at(-1), [{ count: 5000 }], 'the released value is sent with save on');
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 2, 'the pending live apply was cleared: it would have sent the stale 2500 with save: false');
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a release at a new value sends it once: the change event of the same release saves nothing more, and a later change does', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      const record = control.change;
+      control.change = (c, opts) => {
+        control.v.count = c.count; // the real control shows a change at once
+        return record(c, opts);
+      };
+      range.fire('pointerdown');
+      range.value = '3000';
+      range.fire('input');
+      range.fire('pointerup');
+      range.fire('change');
+      assert.deepEqual(control.changes, [[{ count: 3000 }]], 'one save for the release');
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 1);
+      // a key step later is a new change, even to the value the release saved
+      range.value = '3001';
+      range.fire('input');
+      range.fire('change');
+      range.value = '3000';
+      range.fire('input');
+      range.fire('change');
+      assert.deepEqual(control.changes, [[{ count: 3000 }], [{ count: 3001 }], [{ count: 3000 }]]);
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a press that never moved the thumb saves nothing, even if another tab changed the value meanwhile; a release at the shown, stored value saves nothing', () => {
+    const { control, a, el } = make();
+    const range = el['particles-amount'];
+    range.fire('pointerdown');
+    control.set({ count: 100 });
+    range.fire('pointerup');
+    assert.deepEqual(control.changes, []);
+    assert.equal(range.value, '100');
+    range.fire('pointerdown');
+    range.value = '100';
+    range.fire('input');
+    range.fire('pointerup');
+    assert.deepEqual(control.changes, [], 'moved, but at the value shown and stored: sync only');
+    a.dispose();
+  });
+
   test('onChange keeps the controls in line: the switch, the range\'s max and value, the bubble, the end label and Max (unless it has the focus)', () => {
     const { doc, control, a, el } = make();
     control.set({ on: false, count: 1234, max: 3000 });

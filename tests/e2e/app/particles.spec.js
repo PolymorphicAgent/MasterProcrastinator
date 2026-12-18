@@ -16,7 +16,7 @@
 //        the control writing its values at creation (`mp.settings` or a classic key written at load)
 //   Q2   seeding only when `mp.settings` is absent (b shows 5,000 of 10,000); stored fields ignored when a classic key exists (c shows 7,000)
 //   Q3   the patch without the snapshot (stored `{"particles":{"on":false}}`)
-//   Q4   storing on `input` (Q4b: writes during the drag); the bubble's `left` not updated on `input` (Q4)
+//   Q4   storing on `input` (Q4b: writes during the drag); the bubble's `left` not updated on `input` (Q4); `pointerEnded` that only syncs (Q4c)
 //   Q5   `n >= 0` in `parseMax` (0 accepted)
 //   Q6   Reset to 5,000 whatever Max is; a Reset that changes nothing
 //   Q7   the loop started whatever the query says
@@ -349,6 +349,43 @@ test('Q4b. dragging the thumb changes the field live and writes once, at the rel
   await expect.poll(async () => (await storedParticles(page))?.count).toBe(final);
   await pick(page, 'points').toBe(final);
   expect((await writesOf(page)).settings.length, 'exactly one write after the release').toBe(before + 1);
+});
+
+test('Q4c. a drag out and back to the start value, released there: the page shows what is stored, nothing unsaved, no toast', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', "a mouse drag under touch emulation is not a phone's touch drag; the owner checks it at CP-2a");
+  await openReal(page);
+  await pick(page, 'points').toBe(5000);
+  const dialog = await openAppearance(page);
+  const c = particleControls(dialog);
+  const before = (await writesOf(page)).settings.length;
+  await c.amount.scrollIntoViewIfNeeded();
+  const box = await c.amount.boundingBox();
+  const at = (p) => ({ x: box.x + 8 + p * (box.width - 16), y: box.y + box.height / 2 });
+  const start = at(0.5);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  const startValue = Number(await c.amount.inputValue());
+  const out = at(0.25);
+  for (let i = 1; i <= 5; i++) await page.mouse.move(start.x + ((out.x - start.x) * i) / 5, out.y);
+  // the live apply (150 ms) puts a page-only value into the field
+  await expect.poll(async () => (await particlesState(page)).points, 'the live apply ran').toBeLessThan(startValue);
+  expect((await particlesState(page)).source).toBe('page');
+  expect(await storedSettings(page)).toBeNull();
+  for (let i = 4; i >= 0; i--) await page.mouse.move(start.x + ((out.x - start.x) * i) / 5, out.y);
+  expect(Number(await c.amount.inputValue()), 'the thumb is back at the value the drag started from').toBe(startValue);
+  await page.mouse.up();
+  // the page goes back to the stored (seeded) value: the range, the bubble, the field and the state agree, and nothing is left unsaved
+  await pick(page, 'source').toBe('stored');
+  await expect(c.amount).toHaveValue(String(startValue));
+  await expect(dialog.locator('.slv')).toHaveText('5,000');
+  await pick(page, 'points').toBe(startValue);
+  expect(await particlesState(page)).toMatchObject({ count: startValue, source: 'stored' });
+  await page.waitForTimeout(500); // a negative check: no late live apply and no late toast
+  await expect(c.amount).toHaveValue(String(startValue));
+  expect(await particlesState(page)).toMatchObject({ count: startValue, source: 'stored', points: startValue });
+  await expect(page.locator('.toast')).toHaveCount(0);
+  expect((await writesOf(page)).settings.length, 'nothing was written').toBe(before);
+  expect(await storedSettings(page)).toBeNull();
 });
 
 // ----- Q5 -----
