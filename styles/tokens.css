@@ -13,6 +13,7 @@
   --primary-500: #7c3aed;
   --accent: #6ee7b7;
   --ring: #6d28d9;
+  --focus: #a78bfa;
   --border: #2e3a50;
   --on-primary: #ffffff;
   --on-primary-500: #ffffff;
@@ -46,6 +47,7 @@
   --primary-500: #7c3aed;
   --accent: #047857;
   --ring: #6d28d9;
+  --focus: #7c3aed;
   --border: #d1d5db;
   --danger: #b91c1c;
   --warn: #b45309;

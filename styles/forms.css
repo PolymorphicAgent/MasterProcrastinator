@@ -22,7 +22,6 @@ textarea {
 input::placeholder,
 textarea::placeholder {
   color: var(--muted);
-  opacity: 0.8;
 }
 
 input:hover,

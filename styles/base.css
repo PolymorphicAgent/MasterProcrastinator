@@ -131,6 +131,6 @@ button:disabled {
 }
 
 :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--primary-500);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

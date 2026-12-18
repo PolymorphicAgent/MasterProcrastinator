@@ -5,6 +5,8 @@
 //
 // Changes on purpose in v1.3.2: v1.3.1's one-rule tokens.css (Midnight from classic's preset, `--muted` #8892a6) is now two rules with F3's values
 // (`--muted` #9aa4b8 in Midnight) and the derived tokens; styles/ holds seven sheets; the [hidden] rule and the body rule moved to base.css.
+// Changes on purpose in fix loop 1 of v1.3.2: the focus ring is the new `--focus` token (Midnight #a78bfa, Soft Light #7c3aed), not
+// `--primary-500`, and the banner's ring too; the contrast of every pair is judged in newapp-contrast.test.js.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -20,7 +22,7 @@ const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
-  '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#6ee7b7', '--ring': '#6d28d9', '--border': '#2e3a50',
+  '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#6ee7b7', '--ring': '#6d28d9', '--focus': '#a78bfa', '--border': '#2e3a50',
   '--on-primary': '#ffffff', '--on-primary-500': '#ffffff', '--danger': '#f87171', '--warn': '#fbbf24',
   '--card-bg': 'color-mix(in oklab, var(--surface) 85%, #000000 15%)',
   '--card-shadow': '0 10px 30px #00000059',
@@ -39,7 +41,7 @@ const MIDNIGHT = {
 };
 const SOFT_LIGHT = {
   '--bg': '#f6f7fb', '--text': '#1a1a2e', '--surface': '#ffffff', '--surface-2': '#e8eaef', '--link': '#2460e4', '--muted': '#565d6b',
-  '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#047857', '--ring': '#6d28d9', '--border': '#d1d5db',
+  '--primary': '#6d28d9', '--primary-500': '#7c3aed', '--accent': '#047857', '--ring': '#6d28d9', '--focus': '#7c3aed', '--border': '#d1d5db',
   '--danger': '#b91c1c', '--warn': '#b45309',
   '--card-bg': 'var(--surface)',
   '--card-shadow': '0 4px 12px #0000001a',
@@ -168,7 +170,7 @@ describe('styles/', () => {
     assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*var\(--ring\)/);
     assert.match(css, /\.primary-btn\s*\{[^}]*background:\s*var\(--primary\)/);
     assert.match(css, /\.primary-btn\s*\{[^}]*color:\s*var\(--on-primary\)/);
-    assert.match(css, /:is\(button, a, input, select, textarea, summary, \[tabindex\]\):focus-visible\s*\{[^}]*2px solid var\(--primary-500\)/);
+    assert.match(css, /:is\(button, a, input, select, textarea, summary, \[tabindex\]\):focus-visible\s*\{[^}]*2px solid var\(--focus\)/);
     assert.equal((css.match(/!important/g) || []).length, 1);
     assert.doesNotMatch(css, /gradient/);
   });
@@ -196,9 +198,9 @@ describe('styles/', () => {
     assert.match(css, /\.glitch-layer\s*\{[^}]*user-select:\s*none/);
   });
 
-  test('preview.css keeps the banner: the --ring focus ring, a solid --primary button with the --on-primary text, the actions row reserve, the real-mode rule', () => {
+  test('preview.css keeps the banner: the --focus focus ring, a solid --primary button with the --on-primary text, the actions row reserve, the real-mode rule', () => {
     const css = readSheet('preview.css');
-    assert.match(css, /\.preview-button:focus-visible[^{]*\{[^}]*var\(--ring\)/);
+    assert.match(css, /\.preview-button:focus-visible[^{]*\{[^}]*var\(--focus\)/);
     assert.match(css, /\.preview-button\s*\{[^}]*background:\s*var\(--primary\)/);
     assert.match(css, /\.preview-button\s*\{[^}]*color:\s*var\(--on-primary\)/);
     assert.match(css, /\.preview-button-secondary\s*\{[^}]*color:\s*var\(--text\)/);
