@@ -1,0 +1,808 @@
+// The new app's components on /real.html (v1.3.2, brief item 22): the dialog and the confirm (src/ui/dialogs.js), the toast (toasts.js), the menu
+// (menus.js) and the styled select (select.js + styles/forms.css). Real-mode tests on a fresh profile, after ready; each drives the page's own
+// modules through `import('/src/ui/x.js')` in page.evaluate (the page's own instances, under the new-app CSP with Trusted Types) and real input
+// (page.keyboard, locator.click()). Handles a later step needs are kept on `window.__t`. A toast test installs `page.clock` before the goto and
+// pauses it after ready, so time moves only by runFor. Every test calls guard() (no allowance): a page error, a console error or a CSP violation
+// fails it. These are not preview tests, so no isolation fixture: nothing here touches storage.
+//
+// Playwright's WebKit: a Tab from a page button may skip buttons, and a closed <select> may not change on ArrowDown; those two steps run reduced
+// with an `untestable` annotation.
+//
+// Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   D2  `summary` left out of the trap's candidates (the summary is never reached); every radio a candidate (the group is visited three times)
+//   D5  the Escape keydown not prevented (the second Esc closes it: a close event is counted)
+//   C1  `initialFocus` defaulting to the confirm button
+//   D8  `closes` ignored (the first click closes the dialog)
+//   T1  TOAST_MS 6000 for every toast
+//   T2  no Ctrl+Z route (the key step fails); no focus return (the last step finds <body>)
+//   T4  no pause on focusin
+//   T5  no move of a shown toast into a dialog at open (the click on its Undo fails)
+//   M1  the arrows skipping disabled items; the reason span inside the button; preventDefault on Tab; Space activating on keydown; onSelect
+//       before the anchor's focus; Esc without preventDefault (M4 fails)
+//   M3  closing on every scroll (End closes it)
+//   M4  the trap handling a Tab inside the menu (the focus goes to the dialog's first element)
+//   S1  `appearance: none` dropped
+//   S2  forms.css's forced-colors block dropped
+
+import { test, expect } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { REAL_URL } from '../../helpers/urls.js';
+import { untestable, waitBooted } from './support.js';
+
+guard();
+
+/** A fresh profile on /real.html, waited until ready. With `clock`, the page's clock is installed before the goto and paused after ready. */
+async function openReady(page, { clock = false } = {}) {
+  if (clock) await page.clock.install({ time: new Date('2026-12-04T12:00:00Z') });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  if (clock) await page.clock.pauseAt(new Date('2026-12-04T12:01:00Z'));
+}
+
+/** The label of the focused element: its aria-label, else its text, else its tag. */
+const focusedName = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  return a.getAttribute('aria-label') ?? (a.textContent.trim() || a.tagName);
+});
+
+/** Is the focus inside `selector`? */
+const focusInside = (page, selector) => page.evaluate((s) => document.querySelector(s)?.contains(document.activeElement) === true, selector);
+
+test.describe('dialogs', () => {
+  test('D1 the dialog opens modal, labelled and described, and gives the focus back @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.locator('#theme-button').focus();
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const d = openDialog(document, {
+        title: 'Hello', content: 'Some text', actions: [{ label: 'No', value: 'no' }, { label: 'Yes', value: 'yes', kind: 'primary' }],
+      });
+      window.__t = { d };
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    await expect(dlg).toBeVisible();
+    expect(await dlg.evaluate((el) => el.open && el.matches(':modal'))).toBe(true);
+    await expect(dlg).toHaveAccessibleName('Hello');
+    await expect(dlg).toHaveAccessibleDescription('Some text');
+    await expect(dlg.getByRole('button', { name: 'No', exact: true })).toBeFocused();
+    await dlg.getByRole('button', { name: 'Yes', exact: true }).click();
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('yes');
+    await expect(page.locator('#theme-button')).toBeFocused();
+  });
+
+  test('D2 the trap: Tab and Shift+Tab stay inside, in DOM order, wrapping; summary and radio groups', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { d: openDialog(document, { title: 'Trap', content: 'x', actions: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }] }) };
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    const order = ['Close', 'A', 'B']; // DOM order: the cross is in the head, the actions at the foot
+    expect(await focusedName(page)).toBe('A');
+    let at = 1;
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('Tab');
+      at = (at + 1) % 3;
+      expect(await focusedName(page)).toBe(order[at]);
+      expect(await focusInside(page, 'dialog.mp-dialog')).toBe(true);
+    }
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('Shift+Tab');
+      at = (at + 2) % 3;
+      expect(await focusedName(page)).toBe(order[at]);
+      expect(await focusInside(page, 'dialog.mp-dialog')).toBe(true);
+    }
+    await page.evaluate(() => window.__t.d.close());
+    await expect(dlg).toHaveCount(0);
+
+    // Nothing focusable but the title: Tab keeps the title focused.
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { d: openDialog(document, { title: 'Only title', closeButton: false }) };
+    });
+    expect(await page.evaluate(() => document.activeElement.tagName)).toBe('H2');
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement.tagName)).toBe('H2');
+      await page.keyboard.press('Shift+Tab');
+      expect(await page.evaluate(() => document.activeElement.tagName)).toBe('H2');
+    }
+    await page.evaluate(() => window.__t.d.close());
+
+    // A <details><summary> and a group of three radios (one name, the second checked): the summary once, the radio group once (the checked one).
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.id = 'sum';
+      summary.textContent = 'More';
+      const para = document.createElement('p');
+      para.textContent = 'inside';
+      details.append(summary, para);
+      const group = document.createElement('div');
+      for (const n of [1, 2, 3]) {
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'r';
+        radio.id = `r${n}`;
+        radio.checked = n === 2;
+        group.append(radio);
+      }
+      window.__t = { d: openDialog(document, { title: 'Mixed', content: [details, group], closeButton: false }) };
+    });
+    const visited = [];
+    visited.push(await page.evaluate(() => document.activeElement.id));
+    for (let i = 0; i < 7; i++) {
+      await page.keyboard.press('Tab');
+      visited.push(await page.evaluate(() => document.activeElement.id));
+    }
+    expect(visited).toEqual(['sum', 'r2', 'sum', 'r2', 'sum', 'r2', 'sum', 'r2']);
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Shift+Tab');
+      visited.push(await page.evaluate(() => document.activeElement.id));
+    }
+    expect(visited.slice(8)).toEqual(['sum', 'r2', 'sum', 'r2']);
+  });
+
+  test('D3 Esc resolves dismiss and gives the focus back; a removed opener throws nothing', async ({ page }) => {
+    await openReady(page);
+    await page.locator('#theme-button').focus();
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { d: openDialog(document, { title: 'Esc', content: 'x', actions: [{ label: 'OK', value: 'ok' }] }) };
+    });
+    await expect(page.locator('dialog.mp-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.mp-dialog')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('dismiss');
+    await expect(page.locator('#theme-button')).toBeFocused();
+
+    // The opener is removed while the dialog is open: the close throws nothing (guard() fails the test on a page error).
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const opener = document.createElement('button');
+      opener.id = 'temp-opener';
+      opener.textContent = 'temp';
+      document.body.append(opener);
+      opener.focus();
+      window.__t = { d: openDialog(document, { title: 'Gone', content: 'x', actions: [{ label: 'OK', value: 'ok' }] }) };
+      opener.remove();
+    });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.mp-dialog')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('dismiss');
+  });
+
+  test('D4 the page behind a dialog is inert', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { d: openDialog(document, { title: 'Modal', content: 'x', actions: [{ label: 'OK', value: 'ok' }] }) };
+    });
+    await expect(page.locator('dialog.mp-dialog')).toBeVisible();
+    expect(await page.evaluate(() => {
+      const r = document.querySelector('#more-button').getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id === 'more-button';
+    })).toBe(false);
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      expect(await focusInside(page, 'dialog.mp-dialog')).toBe(true);
+    }
+  });
+
+  test('D5 a non-dismissible dialog stays open; a close request without a key opens it again; only its action settles it', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const d = openDialog(document, { title: 'Question', content: 'x', dismissible: false, initialFocus: 'title', actions: [{ label: 'Go', value: 'go' }] });
+      window.__t = { d, closes: 0, settled: false };
+      d.element.addEventListener('close', () => { window.__t.closes++; });
+      d.result.then(() => { window.__t.settled = true; });
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    await expect(dlg.getByRole('button', { name: 'Close' })).toHaveCount(0);
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Escape');
+      await expect(dlg).toBeVisible();
+      expect(await focusInside(page, 'dialog.mp-dialog')).toBe(true);
+    }
+    // The keydown's default is prevented, so the dialog never sees a close request: not even one that it reopens from.
+    expect(await page.evaluate(() => window.__t.closes)).toBe(0);
+    await page.evaluate(() => window.__t.d.element.close()); // the stand-in for a back gesture
+    await expect(dlg).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement.tagName)).toBe('H2');
+    expect(await page.evaluate(() => window.__t.settled)).toBe(false);
+    await dlg.getByRole('button', { name: 'Go', exact: true }).click();
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('go');
+  });
+
+  test('D6 nested: a confirm over a dialog traps Tab, Esc closes only the confirm and the focus returns to the button', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog, confirmDialog } = await import('/src/ui/dialogs.js');
+      const ask = document.createElement('button');
+      ask.id = 'ask';
+      ask.type = 'button';
+      ask.textContent = 'Ask';
+      ask.addEventListener('click', () => {
+        window.__t.answer = confirmDialog(document, { title: 'Sure?', text: 'Really?' });
+      });
+      window.__t = { first: openDialog(document, { title: 'First', content: ask, actions: [{ label: 'Done', value: 'done' }] }) };
+    });
+    await page.locator('#ask').click();
+    await expect(page.locator('dialog.mp-confirm')).toBeVisible();
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press('Tab');
+      expect(await focusInside(page, 'dialog.mp-confirm')).toBe(true);
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.mp-confirm')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.answer)).toBe(false);
+    await expect(page.locator('#ask')).toBeFocused();
+    await expect(page.locator('dialog.mp-dialog')).toBeVisible();
+    expect(await page.locator('dialog').count()).toBe(1);
+    await page.evaluate(() => window.__t.first.close());
+  });
+
+  test('D7 text only: titles, content, labels, notes and toast text are never parsed as HTML @smoke', async ({ page }) => {
+    await openReady(page, { clock: true });
+    const img = '<img src=x onerror="window.__x=1">';
+    const bold = '<b>x</b>';
+    await page.evaluate(async ([a, b]) => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const { showToast } = await import('/src/ui/toasts.js');
+      window.__t = { d: openDialog(document, { title: a, content: [b, a], note: a, actions: [{ label: b, value: 'x' }, { label: a, value: 'y' }] }) };
+      showToast(document, { text: b, action: { label: a, run() {} } });
+    }, [img, bold]);
+    const dlg = page.locator('dialog.mp-dialog');
+    await expect(dlg).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector('dialog h2').textContent)).toBe(img);
+    expect(await page.evaluate(() => [...document.querySelectorAll('dialog .dlg-body p')].map((p) => p.textContent))).toEqual([bold, img]);
+    expect(await page.evaluate(() => document.querySelector('dialog .dlg-note').textContent)).toBe(img);
+    expect(await page.evaluate(() => [...document.querySelectorAll('dialog .dlg-actions button')].map((x) => x.textContent))).toEqual([bold, img]);
+    expect(await page.evaluate(() => document.querySelector('dialog .toast .toast-text').textContent)).toBe(bold);
+    expect(await page.evaluate(() => document.querySelector('dialog .toast-action').textContent)).toBe(img);
+    expect(await page.evaluate(() => document.querySelectorAll('dialog img, dialog b').length)).toBe(0);
+    expect(await page.evaluate(() => window.__x)).toBeUndefined();
+    await page.evaluate(() => window.__t.d.close());
+  });
+
+  test('C1 the confirm: the safe answer has the focus; confirm, Esc, danger and a title focus @smoke', async ({ page }) => {
+    await openReady(page);
+    const ask = (options) => page.evaluate(async (o) => {
+      const { confirmDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { r: 'pending' };
+      confirmDialog(document, { title: 'Delete it?', text: 'Gone for good.', ...o }).then((v) => { window.__t.r = v; });
+    }, options);
+    const dlg = page.locator('dialog.mp-confirm');
+    const answer = () => page.evaluate(() => window.__t.r);
+
+    await ask({ confirmLabel: 'Delete' });
+    await expect(dlg.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter'); // a key the user was already typing: Cancel answers
+    await expect(dlg).toHaveCount(0);
+    expect(await answer()).toBe(false);
+
+    await ask({ confirmLabel: 'Delete' });
+    await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(dlg).toHaveCount(0);
+    expect(await answer()).toBe(true);
+
+    await ask({});
+    await page.keyboard.press('Escape');
+    await expect(dlg).toHaveCount(0);
+    expect(await answer()).toBe(false);
+
+    await ask({ danger: true, confirmLabel: 'Delete' });
+    await expect(dlg.getByRole('button', { name: 'Delete', exact: true })).toHaveClass(/danger-btn/);
+    await page.keyboard.press('Escape');
+
+    await ask({ initialFocus: 'title' });
+    await expect(dlg.getByRole('heading', { name: 'Delete it?' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dlg).toHaveCount(0);
+  });
+
+  test('D8 an action that keeps the dialog open calls onAction with the handle; a note is the first thing in the actions row', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const calls = [];
+      const d = openDialog(document, {
+        title: 'Keep open',
+        content: 'x',
+        note: 'Ctrl+Enter to save',
+        actions: [{ label: 'Export', value: 'export', closes: false }, { label: 'Done', value: 'done', kind: 'primary' }],
+        onAction: (value, handle) => { calls.push([value, handle === d]); },
+      });
+      window.__t = { d, calls, settled: false };
+      d.result.then(() => { window.__t.settled = true; });
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    await expect(dlg.locator('.dlg-actions > :first-child')).toHaveText('Ctrl+Enter to save');
+    expect(await dlg.locator('.dlg-actions > :first-child').evaluate((el) => el.tagName === 'SPAN' && el.classList.contains('dlg-note'))).toBe(true);
+    await dlg.getByRole('button', { name: 'Export', exact: true }).click();
+    await dlg.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(dlg).toBeVisible();
+    expect(await page.evaluate(() => window.__t.calls)).toEqual([['export', true], ['export', true]]);
+    expect(await page.evaluate(() => window.__t.settled)).toBe(false);
+    await page.evaluate(() => window.__t.d.close('done'));
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('done');
+  });
+});
+
+test.describe('toasts', () => {
+  const show = (page, options) => page.evaluate(async (o) => {
+    const { showToast } = await import('/src/ui/toasts.js');
+    const t = showToast(document, {
+      text: o.text,
+      timeoutMs: o.timeoutMs,
+      action: o.action ? { label: o.action, undo: o.undo !== false, run: () => { window.__t.runs = (window.__t.runs ?? 0) + 1; } } : null,
+    });
+    window.__t = { ...window.__t, t, closed: 'pending' };
+    t.closed.then((v) => { window.__t.closed = v; });
+  }, options);
+  const closedOf = (page) => page.evaluate(() => window.__t.closed);
+  const toast = (page) => page.locator('#toasts .toast');
+
+  test('T1 a toast ends after 3200 ms', async ({ page }) => {
+    await openReady(page, { clock: true });
+    await show(page, { text: 'Hello' });
+    await expect(toast(page)).toHaveCount(1);
+    await expect(toast(page)).toHaveText('Hello');
+    await page.clock.runFor(3199);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('timeout');
+  });
+
+  test('T2 Undo: 6000 ms, a click, the keyboard route and the focus return @smoke', async ({ page }) => {
+    await openReady(page, { clock: true });
+    // It lasts 6000 ms.
+    await show(page, { text: 'Deleted', action: 'Undo' });
+    await page.clock.runFor(5999);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('timeout');
+
+    // A click runs it once, removes the toast, resolves 'action'; the same toast cannot run it twice.
+    await show(page, { text: 'Deleted', action: 'Undo' });
+    const undo = toast(page).getByRole('button', { name: 'Undo', exact: true });
+    await expect(undo).toHaveAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
+    await page.evaluate(() => { window.__t.button = document.querySelector('#toasts .toast-action'); });
+    await undo.click();
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    await page.evaluate(() => window.__t.button.click());
+    expect(await page.evaluate(() => window.__t.runs)).toBe(1);
+
+    // Ctrl+Z with the focus on a page button.
+    await page.evaluate(() => { window.__t.runs = 0; });
+    await page.locator('#theme-button').focus();
+    await show(page, { text: 'Deleted', action: 'Undo' });
+    await page.keyboard.press('Control+z');
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    expect(await page.evaluate(() => window.__t.runs)).toBe(1);
+
+    // In an editable field the key is the field's own: the toast stays and the action is not run.
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'scratch-input';
+      input.setAttribute('aria-label', 'scratch');
+      document.body.append(input);
+      window.__t.runs = 0;
+    });
+    await page.locator('#scratch-input').focus();
+    await show(page, { text: 'Deleted', action: 'Undo' });
+    await page.keyboard.press('Control+z');
+    await expect(toast(page)).toHaveCount(1);
+    expect(await page.evaluate(() => window.__t.runs ?? 0)).toBe(0);
+    await page.evaluate(() => window.__t.t.close());
+    await page.evaluate(() => document.querySelector('#scratch-input').remove());
+
+    // The focus moves to Undo (as a Tab would), Enter runs it: the focus is back on the page button, not <body>.
+    await page.locator('#theme-button').focus();
+    await show(page, { text: 'Deleted', action: 'Undo' });
+    await toast(page).getByRole('button', { name: 'Undo', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await expect(toast(page)).toHaveCount(0);
+    await expect(page.locator('#theme-button')).toBeFocused();
+  });
+
+  test('T3 one toast at a time: a new one replaces the one shown', async ({ page }) => {
+    await openReady(page, { clock: true });
+    await page.evaluate(async () => {
+      const { showToast } = await import('/src/ui/toasts.js');
+      const first = showToast(document, { text: 'one' });
+      first.closed.then((v) => { window.__t.firstClosed = v; });
+      window.__t = { first };
+      showToast(document, { text: 'two' });
+    });
+    await expect(toast(page)).toHaveCount(1);
+    await expect(toast(page)).toHaveText('two');
+    await expect.poll(() => page.evaluate(() => window.__t.firstClosed)).toBe('replaced');
+  });
+
+  test('T4 the timer pauses under the pointer and while the focus is inside', async ({ page }) => {
+    await openReady(page, { clock: true });
+    // The pointer: 1000 ms pass, the mouse goes over the toast, 20 s pass (it stays), the mouse leaves, the time left is 2200 ms.
+    await page.mouse.move(2, 2);
+    await show(page, { text: 'Hover me' });
+    await page.clock.runFor(1000);
+    const box = await toast(page).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.clock.runFor(20000);
+    await expect(toast(page)).toHaveCount(1);
+    await page.mouse.move(2, 2);
+    await page.clock.runFor(2199);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('timeout');
+
+    // The focus: the same with the focus on its Undo button.
+    await show(page, { text: 'Focus me', action: 'Undo' });
+    await page.clock.runFor(1000);
+    await toast(page).getByRole('button', { name: 'Undo', exact: true }).focus();
+    await page.clock.runFor(20000);
+    await expect(toast(page)).toHaveCount(1);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.clock.runFor(4999);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+  });
+
+  test('T5 in a dialog: the toast is shown there, moves out at close and in at open, keeping its time left', async ({ page }) => {
+    await openReady(page, { clock: true });
+    const dlgToast = page.locator('dialog.mp-dialog .toast-host .toast');
+    const open = () => page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t.d = openDialog(document, { title: 'Host', content: 'x', actions: [{ label: 'OK', value: 'ok' }] });
+    });
+    await page.evaluate(() => { window.__t = {}; });
+
+    // A toast shown while a dialog is open lives in the dialog's host, above the backdrop, and its Undo is clickable.
+    await open();
+    await show(page, { text: 'In dialog', action: 'Undo' });
+    await expect(dlgToast).toHaveCount(1);
+    await expect(dlgToast).toBeVisible();
+    await dlgToast.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(dlgToast).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    await page.mouse.move(2, 2); // a pointer left over the next toast's place would pause its timer (T4)
+
+    // When the dialog closes the toast goes to #toasts with its time left.
+    await show(page, { text: 'Leaves', action: 'Undo' });
+    await page.clock.runFor(1000);
+    await page.evaluate(() => window.__t.d.close());
+    await expect(page.locator('dialog')).toHaveCount(0);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(4999);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+
+    // A toast shown first and a dialog opened after it: the toast moves into the dialog's host with its time left, and is clickable.
+    await show(page, { text: 'Arrives', action: 'Undo' });
+    await page.clock.runFor(1000);
+    await open();
+    await expect(dlgToast).toHaveCount(1);
+    await expect(toast(page)).toHaveCount(0);
+    await page.clock.runFor(4999);
+    await expect(dlgToast).toHaveCount(1);
+    await dlgToast.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(dlgToast).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    await page.evaluate(() => window.__t.d.close());
+  });
+});
+
+test.describe('menus', () => {
+  /** Three buttons in a row at the end of the body: #pre, #anchor, #post; the menu of M1 hangs on #anchor. */
+  async function addAnchors(page) {
+    await page.evaluate(() => {
+      const row = document.createElement('div');
+      row.id = 'row';
+      for (const id of ['pre', 'anchor', 'post']) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = id;
+        b.textContent = id;
+        row.append(b);
+      }
+      document.body.append(row);
+      window.__t = { sel: [], reasons: [], anchorClicks: 0 };
+      document.querySelector('#anchor').addEventListener('click', () => { window.__t.anchorClicks++; });
+    });
+  }
+  const openM1 = (page, focus = 'first') => page.evaluate(async (f) => {
+    const { openMenu } = await import('/src/ui/menus.js');
+    const { openDialog } = await import('/src/ui/dialogs.js');
+    const anchor = document.querySelector('#anchor');
+    const rec = (label) => () => { window.__t.sel.push(label); };
+    openMenu(document, anchor, [
+      { heading: 'Group' },
+      { label: 'First', onSelect: rec('First') },
+      { label: 'Second', disabled: true, reason: 'It is off right now', onSelect: rec('Second') },
+      { label: 'Third', onSelect: rec('Third') },
+      '-',
+      { label: 'Remove', danger: true, onSelect: rec('Remove') },
+      { label: 'Dialog', onSelect: () => { window.__t.focusedAnchor = document.activeElement === anchor; window.__t.dlg = openDialog(document, { title: 'x' }); } },
+    ], { focus: f, onClose: (r) => window.__t.reasons.push(r) });
+  }, focus);
+  const item = (page, name) => page.getByRole('menuitem', { name, exact: true });
+
+  test('M1 the keyboard: focus, disabled items, wrapping, Home and End, groups, Enter, Space, Esc, Tab and the focus order @smoke', async ({ page, browserName }, testInfo) => {
+    await openReady(page);
+    await addAnchors(page);
+    await openM1(page);
+    await expect(item(page, 'First')).toBeFocused();
+    await expect(page.locator('#anchor')).toHaveAttribute('aria-expanded', 'true');
+
+    await page.keyboard.press('ArrowDown');
+    const second = item(page, 'Second');
+    await expect(second).toBeFocused();
+    await expect(second).toHaveAccessibleDescription('It is off right now');
+    await expect(second).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.menu')).toHaveCount(1);
+    expect(await page.evaluate(() => window.__t.sel)).toEqual([]);
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'Third')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'Remove')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'Dialog')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'First')).toBeFocused(); // wraps to the first
+    await page.keyboard.press('ArrowUp');
+    await expect(item(page, 'Dialog')).toBeFocused(); // wraps to the last
+    await page.keyboard.press('Home');
+    await expect(item(page, 'First')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(item(page, 'Dialog')).toBeFocused();
+
+    // The three items after the heading are in a group named by it; the separator ends the group.
+    const group = page.getByRole('group', { name: 'Group', exact: true });
+    await expect(group.getByRole('menuitem')).toHaveCount(3);
+    await expect(group.getByRole('menuitem', { name: 'Remove' })).toHaveCount(0);
+
+    // Enter activates: onSelect once, the menu gone, the focus on the anchor.
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(page.locator('#anchor')).toBeFocused();
+    expect(await page.evaluate(() => window.__t.sel)).toEqual(['First']);
+
+    // Space activates on keyup; once the key is released the menu is gone, the anchor is collapsed, and the anchor was not clicked again.
+    await openM1(page);
+    await page.keyboard.press('Space');
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(page.locator('#anchor')).toHaveAttribute('aria-expanded', 'false');
+    expect(await page.evaluate(() => window.__t.sel)).toEqual(['First', 'First']);
+    expect(await page.evaluate(() => window.__t.anchorClicks)).toBe(0);
+
+    // Esc closes with the focus on the anchor.
+    await openM1(page);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(page.locator('#anchor')).toBeFocused();
+
+    // Tab closes the menu and the browser moves on from the anchor; Shift+Tab goes the other way.
+    for (const [key, id] of [['Tab', 'post'], ['Shift+Tab', 'pre']]) {
+      await openM1(page);
+      await page.keyboard.press(key);
+      await expect(page.locator('.menu')).toHaveCount(0);
+      const landed = await page.evaluate(() => document.activeElement.id);
+      if (landed === id) {
+        await expect(page.locator(`#${id}`)).toBeFocused();
+      } else {
+        expect(browserName, `${key} landed on ${landed}`).toBe('webkit');
+        expect(await page.evaluate(() => document.querySelector('.menu')?.contains(document.activeElement) ?? false)).toBe(false);
+        untestable(testInfo, "Playwright's WebKit Tab order skips buttons: the step checked only that the menu is closed and the focus is outside it");
+      }
+    }
+
+    // An item whose onSelect opens a dialog: the anchor already has the focus then, so the dialog's close gives it back.
+    await openM1(page);
+    await item(page, 'Dialog').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('dialog.mp-dialog')).toBeVisible();
+    expect(await page.evaluate(() => window.__t.focusedAnchor)).toBe(true);
+    await page.locator('dialog.mp-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('dialog')).toHaveCount(0);
+    await expect(page.locator('#anchor')).toBeFocused();
+  });
+
+  test('M2 pointer: a click outside closes, a second menu replaces the first, an item is clickable', async ({ page }) => {
+    await openReady(page);
+    await addAnchors(page);
+    await openM1(page);
+    await page.mouse.click(3, 3);
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(page.locator('#anchor')).toHaveAttribute('aria-expanded', 'false');
+    expect(await page.evaluate(() => window.__t.reasons)).toEqual(['outside']);
+
+    await openM1(page);
+    await page.evaluate(async () => {
+      const { openMenu } = await import('/src/ui/menus.js');
+      openMenu(document, document.querySelector('#pre'), [{ label: 'Other', onSelect: () => { window.__t.sel.push('Other'); } }], { onClose: (r) => window.__t.reasons.push(`pre:${r}`) });
+    });
+    await expect(page.locator('.menu')).toHaveCount(1);
+    expect(await page.evaluate(() => window.__t.reasons)).toEqual(['outside', 'replaced']);
+    await expect(page.locator('#anchor')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#pre')).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('menuitem', { name: 'Other', exact: true }).click();
+    await expect(page.locator('.menu')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.sel)).toEqual(['Other']);
+  });
+
+  test('M3 position: above near the bottom, inside near the right edge, a long menu scrolls and stays open, a page scroll closes it', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(() => {
+      const tall = document.createElement('div');
+      tall.style.height = '3000px';
+      document.body.append(tall);
+      window.__t = { reasons: [] };
+      const make = (id, css) => {
+        const b = document.createElement('button');
+        b.id = id;
+        b.type = 'button';
+        b.textContent = id;
+        b.style.cssText = `position:fixed;${css}`;
+        document.body.append(b);
+      };
+      make('low', 'bottom:10px;left:50px');
+      make('edge', 'right:5px;top:120px');
+      make('top', 'top:20px;left:20px');
+    });
+    const openAt = (anchor, count) => page.evaluate(async ([id, n]) => {
+      const { openMenu } = await import('/src/ui/menus.js');
+      const items = Array.from({ length: n }, (_, i) => ({ label: `Item ${i + 1}`, onSelect() {} }));
+      openMenu(document, document.querySelector(`#${id}`), items, { onClose: (r) => window.__t.reasons.push(r) });
+    }, [anchor, count]);
+
+    await openAt('low', 3);
+    let m = await page.locator('.menu').boundingBox();
+    let a = await page.locator('#low').boundingBox();
+    expect(m.y + m.height).toBeLessThanOrEqual(a.y);
+    await page.keyboard.press('Escape');
+
+    await openAt('edge', 3);
+    m = await page.locator('.menu').boundingBox();
+    const width = await page.evaluate(() => innerWidth);
+    expect(m.x + m.width).toBeLessThanOrEqual(width - 8 + 0.5);
+    expect(m.x).toBeGreaterThanOrEqual(8 - 0.5);
+    await page.keyboard.press('Escape');
+
+    // The resize event arrives with a later frame: take it (and one more frame) before the menu opens, or it would close the menu ('resize').
+    await page.evaluate(() => { window.__t.resized = new Promise((resolve) => addEventListener('resize', resolve, { once: true })); });
+    await page.setViewportSize({ width: 600, height: 400 });
+    await page.evaluate(() => window.__t.resized);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await openAt('top', 40);
+    const menu = page.locator('.menu');
+    await page.keyboard.press('End');
+    await expect(page.getByRole('menuitem', { name: 'Item 40', exact: true })).toBeFocused();
+    await expect(menu).toHaveCount(1);
+    expect(await menu.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    m = await menu.boundingBox();
+    await page.mouse.move(m.x + m.width / 2, m.y + m.height / 2);
+    await page.mouse.wheel(0, -60); // up: the menu scrolls, the page doesn't
+    // A scroll event is delivered with the next frame: two frames later the wheel's scroll has been seen by the page.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(menu).toHaveCount(1);
+    await page.evaluate(() => window.scrollTo(0, 200));
+    await expect(menu).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.reasons.at(-1))).toBe('scroll');
+  });
+
+  test('M4 in a dialog: the menu is inside it, Esc closes only the menu, Tab moves on to the dialog\'s next element', async ({ page, browserName }, testInfo) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const { openMenu } = await import('/src/ui/menus.js');
+      const more = document.createElement('button');
+      more.id = 'dmore';
+      more.type = 'button';
+      more.textContent = 'More';
+      const after = document.createElement('button');
+      after.id = 'dafter';
+      after.type = 'button';
+      after.textContent = 'After';
+      more.addEventListener('click', () => {
+        openMenu(document, more, [{ label: 'One', onSelect() {} }, { label: 'Two', onSelect() {} }]);
+      });
+      const row = document.createElement('div');
+      row.append(more, after);
+      window.__t = { d: openDialog(document, { title: 'Menu host', content: row, actions: [{ label: 'OK', value: 'ok' }] }) };
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    await page.locator('#dmore').click();
+    await expect(dlg.locator('.menu')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(dlg).toBeVisible();
+    await expect(page.locator('#dmore')).toBeFocused();
+
+    await page.keyboard.press('Enter'); // the keyboard opens it again
+    await expect(dlg.locator('.menu')).toHaveCount(1);
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.menu')).toHaveCount(0);
+    await expect(dlg).toBeVisible();
+    const landed = await page.evaluate(() => document.activeElement.id);
+    if (landed === 'dafter') {
+      await expect(page.locator('#dafter')).toBeFocused();
+    } else {
+      expect(browserName, `Tab landed on ${landed}`).toBe('webkit');
+      expect(await focusInside(page, 'dialog.mp-dialog')).toBe(true);
+      untestable(testInfo, "Playwright's WebKit Tab order skips buttons: the step checked only that the menu is closed and the focus is inside the dialog");
+    }
+    expect(await page.evaluate(() => document.activeElement.closest('.menu') === null)).toBe(true);
+    await page.evaluate(() => window.__t.d.close());
+  });
+});
+
+test.describe('select', () => {
+  const addSelect = (page) => page.evaluate(async () => {
+    const { createSelect } = await import('/src/ui/select.js');
+    const calls = [];
+    const select = createSelect(document, {
+      options: [{ value: 'a', label: '<b>x</b>' }, { value: 'b', label: 'Second' }, { value: 'c', label: 'Third' }],
+      label: 'Pick one',
+      onChange: (v) => calls.push(v),
+    });
+    select.id = 'pick';
+    document.body.append(select);
+    window.__t = { calls };
+  });
+
+  test('S1 the select: drawn chevron, hover, the keyboard and text-only options @smoke', async ({ page, browserName }, testInfo) => {
+    await openReady(page);
+    await addSelect(page);
+    const select = page.locator('#pick');
+    await expect(select).toHaveAccessibleName('Pick one');
+    expect(await select.evaluate((el) => getComputedStyle(el).appearance)).toBe('none');
+    const image = await select.evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(image.match(/linear-gradient/g)?.length).toBe(2);
+    expect(await select.evaluate((el) => [...el.options].map((o) => o.textContent))).toEqual(['<b>x</b>', 'Second', 'Third']);
+    expect(await select.evaluate((el) => el.querySelectorAll('b').length)).toBe(0);
+
+    await select.scrollIntoViewIfNeeded();
+    await page.mouse.move(2, 2);
+    const before = await select.evaluate((el) => getComputedStyle(el).borderTopColor);
+    await select.hover();
+    const hovered = await select.evaluate((el) => getComputedStyle(el).borderTopColor);
+    expect(hovered).not.toBe(before);
+
+    await select.focus();
+    await page.keyboard.press('ArrowDown');
+    let changed = await page.evaluate(() => window.__t.calls);
+    if (changed.length === 0 && browserName === 'webkit') {
+      await select.selectOption('b');
+      changed = await page.evaluate(() => window.__t.calls);
+      untestable(testInfo, "Playwright's WebKit: a closed select does not change on ArrowDown, so the value was changed with selectOption");
+    }
+    expect(changed).toEqual(['b']);
+    expect(await select.inputValue()).toBe('b');
+  });
+
+  test('S2 under forced colors the native arrow comes back and the progress fills keep their colors', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'forced-colors emulation is Chromium only');
+    await openReady(page);
+    await addSelect(page);
+    await page.emulateMedia({ forcedColors: 'active' });
+    const select = page.locator('#pick');
+    expect(await select.evaluate((el) => getComputedStyle(el).appearance)).not.toBe('none');
+    expect(await select.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
+    expect(await page.locator('#progress-fill').evaluate((el) => getComputedStyle(el).forcedColorAdjust)).toBe('none');
+  });
+});
