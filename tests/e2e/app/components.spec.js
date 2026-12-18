@@ -34,12 +34,16 @@
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
-import { untestable, waitBooted } from './support.js';
+import { seedSeen, untestable, waitBooted } from './support.js';
 
 guard();
 
-/** A fresh profile on /real.html, waited until ready. With `clock`, the page's clock is installed before the goto and paused after ready. */
+/**
+ * A fresh profile with the seen keys (no first-load dialog opens over the test's own, v1.3.3) on /real.html, waited until ready. With `clock`, the page's
+ * clock is installed before the goto and paused after ready (after the seed, whose page runs on the real clock).
+ */
 async function openReady(page, { clock = false } = {}) {
+  await seedSeen(page);
   if (clock) await page.clock.install({ time: new Date('2026-12-04T12:00:00Z') });
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');

@@ -6,18 +6,20 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   1   an `onToggleTheme` that also writes `localStorage.setItem('mp.theme', themeMode)` (the spy reports `Storage.setItem`)
 //   2   `shell.ready` called before the boot's end (B shows a toast)
+//   1 (v1.3.3)  the preview's 🌗 pick written with the real `localStorage` (the spy reports `Storage.setItem`); the menu's Settings item opening
+//       nothing (the dialog's role and name fail); the Settings dialog left open (the later toast is not alone)
 
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '../../helpers/isolation.js';
 import { PREVIEW_URL } from '../../helpers/urls.js';
-import { openApp, seedApp, waitBooted } from './support.js';
+import { flushPreview, openApp, readPreview, seedApp, untestable, waitBooted } from './support.js';
 
 guard();
 
 const openPreview = (context, options) => openApp(context, (p) => p.goto(PREVIEW_URL), options);
 
-test('1. the shell in preview writes nothing real @smoke', async ({ page, context, isolation }) => {
-  const { list } = await seedApp(page, 'v1-classic-shared-files');
+test('1. the shell in preview writes nothing real @smoke', async ({ page, context, isolation }, testInfo) => {
+  const { list, blobs } = await seedApp(page, 'v1-classic-shared-files');
   await isolation.begin(page);
 
   // the expected counts, from the fixture's list by the brief's rules (a task unless `kind` is 'event'; done when `completed === true`)
@@ -33,25 +35,51 @@ test('1. the shell in preview writes nothing real @smoke', async ({ page, contex
   expect([tasks.length, active, done], 'the fixture is the one the brief names: three tasks, none done').toEqual([3, 3, 0]);
 
   const words = await p.evaluate(async () => {
-    const { NOT_YET_NEW, NOT_YET_SETTINGS } = await import('/src/main.js');
-    return { NOT_YET_NEW, NOT_YET_SETTINGS };
+    const { NOT_YET_NEW } = await import('/src/main.js');
+    const { THEME_NOT_SAVED } = await import('/src/theme/engine.js');
+    return { NOT_YET_NEW, THEME_NOT_SAVED };
   });
+  // B12 in the preview: the pick is written to the preview's copy (mpPreview) and to nothing real (the fixture's spy and snapshots judge that).
+  // Where the copy's pre2 fails (Playwright's WebKit cannot store a Blob) the preview store is read-only (first-load), the pick stays on the page
+  // and says so with THEME_NOT_SAVED.
   const toggle = p.getByRole('button', { name: 'Toggle light or dark theme', exact: true });
+  const savedTheme = async () => {
+    await flushPreview(p);
+    return (await readPreview(p)).kv['hw.mp_active_theme_v1'] ?? null;
+  };
   await toggle.click();
   await expect(p.locator('html')).toHaveAttribute('data-theme', 'light');
+  if (blobs) {
+    await expect.poll(savedTheme, 'the first 🌗 reaches the preview copy').toBe('soft-light');
+  } else {
+    untestable(testInfo, "Playwright's WebKit cannot store a Blob in IndexedDB: the copy's pre2 fails, the preview store is read-only (first-load) and the pick says so instead of being stored");
+    await expect(p.locator('#toasts .toast')).toHaveText(words.THEME_NOT_SAVED);
+  }
   await toggle.click();
   await expect(p.locator('html')).toHaveAttribute('data-theme', 'dark');
+  if (blobs) {
+    await expect.poll(savedTheme, 'the second 🌗 reaches the preview copy').toBe('midnight');
+    await expect(p.locator('.toast'), 'a stored pick says nothing').toHaveCount(0);
+  } else {
+    await expect(p.locator('#toasts .toast')).toHaveText(words.THEME_NOT_SAVED);
+    await expect(p.locator('.toast')).toHaveCount(1);
+  }
 
+  // the menu's Settings item opens the dialog (v1.3.3), which Esc closes; no toast is made by it
   const more = p.getByRole('button', { name: 'More options', exact: true });
   await more.click();
   await expect(p.locator('.menu')).toHaveCount(1);
   await p.getByRole('menuitem', { name: 'Settings', exact: true }).click();
   await expect(p.locator('.menu')).toHaveCount(0);
-  await expect(p.locator('#toasts .toast')).toHaveText(words.NOT_YET_SETTINGS);
+  const dialog = p.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 
+  // "New task" still says it is not built yet; the toasts replace one another (the last one is alone)
   await p.getByRole('button', { name: 'New task', exact: true }).click();
   await expect(p.locator('#toasts .toast')).toHaveText(words.NOT_YET_NEW);
-  await expect(p.locator('#toasts .toast')).toHaveCount(1);
+  await expect(p.locator('.toast')).toHaveCount(1);
   // the fixture's teardown judges the snapshots and the spy's reports
 });
 
