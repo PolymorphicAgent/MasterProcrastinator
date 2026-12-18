@@ -10,8 +10,8 @@
 // in the three Chromium projects only (only F1 and F2 are @smoke).
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   F1   `NOT_COUNTED_KEYS` of migrate.js without `mp.lastSeenVersion` (the reload lists a `b_daily_` record); the About body without `tabindex` (PageDown
-//        scrolls nothing)
+//   F1   `NOT_COUNTED_KEYS` of migrate.js without `mp.lastSeenVersion` (the reload lists a `b_daily_` record); the About body without `tabindex` (caught at the
+//        check that the body holds the focus after two Tabs, before PageDown)
 //   F2   Welcome's `mark` without `welcomed` (`mp.welcomed` stays absent)
 //   F3   `markSeen` not run on close (the reload shows the notes again)
 //   F4   row 3 of `firstLoadPlan` removed

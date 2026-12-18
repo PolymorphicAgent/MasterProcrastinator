@@ -2290,7 +2290,7 @@ table at the switch-over). The root stays classic until the switch-over.
     - menus with keyboard navigation;
     - the custom `<select>`, with no default arrow and a hover state (O22);
     - an in-app confirm.
-- [ ] **v1.3.3 — Settings shell and themes**
+- [x] **v1.3.3 — Settings shell and themes**
   - **The Settings dialog** with tabs:
     - General;
     - Appearance;

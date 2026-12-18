@@ -10,6 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 180 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1077,12 +1078,13 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
 - **One context per test.** Use the test's own `context` (`context.newPage()` for a second tab); the fixture watches one context. A context
   option comes from `test.use` in a `test.describe` (preview test 7b's `javaScriptEnabled: false`, which the fixture does not judge: no
   script runs, so nothing can write).
-- **`seedApp(page, fixtureName, { local, files })`** (`tests/e2e/app/support.js`) seeds a fixture as a known classic user's profile: its list
-  **sealed** (`sealedLocal`), `noFirstVisit`, and classic's own `lastLoadedVersion` (`LOADED` of `store-support.js`), so classic opened later in
+- **`seedApp(page, fixtureName, { local, files, seen })`** (`tests/e2e/app/support.js`) seeds a fixture as a known classic user's profile: its list
+  **sealed** (`sealedLocal`), `noFirstVisit`, classic's own `lastLoadedVersion` and, from v1.3.3, **the seen keys** (below) (`LOADED` of `store-support.js`), so classic opened later in
   the same test loads it and writes nothing (the `v2-fixtures.spec.js` precedent; the fixtures themselves carry version 1.0 and no seal, which
   classic would write over). Its files go in **only where a Blob can be stored** (`canStoreBlob`; Playwright's WebKit cannot, so the test says
   `untestable` or is skipped there with its reason). `seedLocalOnly` sets the same keys without opening IndexedDB at all (a profile with no
-  `masterProcrastinator`: `seed()` would create it).
+  `masterProcrastinator`: `seed()` would create it); **it drops every entry whose value is `null` or `undefined` before writing, as `seed()` does** (it calls
+  `localStorage.setItem` itself, which would store the string `'null'`, a value that is not a version and another profile than the absent key a test means).
 - **Reading the boot.** `html[data-mp-boot]` leaves `booting` for `ready`, `second-tab`, `unsupported` or `failed` (`waitBooted`);
   `bootOf(page)` is `import('/src/main.js')` in `page.evaluate` (the page's own module instance) and its `boot` promise: `status`, `mode`,
   `cause`, `version`, `build`. The same import gives `store` (`store.addItem(...)`, `store.tasks()`, `store.state()`, `store.idle()`) and
@@ -1139,6 +1141,40 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   4.5:1 (text) or 3:1 (the ring) fails and names the pair. `ui-shell.test.js` and `ui-components.test.js` load the modules in Node with no
   `document` or `window` (a module that touches one at import fails), over a small fake document, with `mock.timers` for the date and the
   toast timer.
+- **Settings, themes and the first-load dialogs (v1.3.3).** `themes.spec.js`, `settings.spec.js` and `firstload.spec.js` open `REAL_URL` (real-mode tests, no
+  isolation fixture); `themes-preview.spec.js` opens `PREVIEW_URL` under the fixture (a preview pick must leave every real key and the real database as
+  they were: the isolation snapshots are that test). **The seen keys:** since v1.3.3 the new app opens a dialog on a profile that has not seen it, so
+  `seenLocal()` (`{ 'mp.welcomed': '1', 'mp.lastSeenVersion': <the stamp's version> }`) is added by default: `seedApp` and `seedLocalOnly` take
+  `seen = true` (a key of `local` wins and a `null` omits it; `seen: false` is a spec of the dialogs, which then seeds its own values), `seedSeen(page)`
+  adds them to a profile that is already seeded (`clear: false`, so `shell.spec.js`'s `openReady` and `components.spec.js` keep what they seeded),
+  `seedKeys(page, local, { seen })` seeds `localStorage` keys alone (a theme spec's `hw.mp_active_theme_v1`) and `seedFixtureLocal(page, name, { seen,
+  local })` seeds every key of a fixture's `local` (the `v2-themes` shape). **A spec that opens a page without one of these and without `seen: false`
+  gets a first-load dialog over its page.**
+- **`themeState(page)`** is `{ id, source, mode, scheme, meta, props }` as plain data: the engine's `current()` (`boot.theme`), `<html data-theme>`, the
+  computed `color-scheme`, the meta's content, and every managed property (`ENGINE_PROPS`: name to inline value, `null` when absent) that `<html>` carries.
+  **`firstLoadOf(page)`** is `boot.firstLoad` as `{ shown, why, saved }` (`null` for a page that never got ready); the promise settles when the dialog it
+  opened has closed (the keys are written then), so a test that sees a dialog closes it before it asks.
+- **How the three new specs are written** (v1.3.2's rules still hold): a case per test where a load is the cost (T1, T4 and T10
+  are one test per preset id, per invalid id and per hostile group), a count of toasts instead of `toHaveCount(0)` (which waits a toast out), `page.route`
+  for a failed fetch with the guard's allowance named in the spec (S6's About, F8's notes), a held response released by the test for the busy cases (F11),
+  and `STORAGE_SPY` (`store-support.js`) for "writes nothing at load". A pin of the focus ring reads the computed `outline-style` and `outline-offset` and
+  the `box-shadow`, with the keyboard on the element (the pressed tile, the title that holds the first focus).
+- **`tests/helpers/passes.js`** (v1.3.3; pure, `passes.test.js`): `passOf(env)` is `'normal'` (`MP_E2E_PASS` absent or empty), `'timing'` or `'matrix'` and
+  throws on anything else; `selectFor(pass, tag)` is a project's `grep` and `grepInvert` (the normal pass `grepInvert: /@timing|@matrix/`, the timing pass
+  only `@timing` and never `@matrix`, the matrix pass only `@matrix`, and a project that also needs a tag (`@forcedark`, `@nowebgl`, `@smoke`) gets a grep
+  that matches nothing). `playwright.config.js` calls it in `select(tag)`.
+- **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
+  mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
+  One test per preset per project (30); each of the six scenes starts from a fresh seed with the preset as the active key, waits for the ready boot, the
+  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 180 PNGs,
+  git-ignored (`test-results-*/`). It asserts only that the scene reached its state (the dialog or tab is shown, the preset is the page's theme) and the
+  guard's cleanliness; **the look is judged from the PNGs** by the parent in Finalize and by the owner at CP-2a. `npm test` and `npm run test:e2e` never
+  run it. A later UI version adds its scenes to the list in `matrix.spec.js`.
+- **The unit judges of v1.3.3's files.** `theme-presets.test.js` holds the ten presets to classic's `PRESET_THEMES` (the file read through `classicPath` and
+  its array evaluated in a `vm`) and to F3's rows read from `proposals/ui-proposals-r2.html`; `theme-engine.test.js` runs the engine over a fake document
+  (a style map), a fake `local` and a fake store; `project-md.test.js` runs `marked` in Node (`projectMarkdownToHTML` is pure); `ui-settings.test.js` loads
+  the Settings modules with no `document` and a fake `matchMedia`; `newapp-contrast.test.js` computes its pairs over each of the ten presets and
+  `newapp-css.test.js` holds `settings.css` to the tints it assumes. Each also runs on planted input where a rule could pass by reading nothing.
 
 ## Fixtures (`tests/fixtures/`)
 
