@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { workersFor } from './tests/helpers/workers.js';
+import { passOf, selectFor } from './tests/helpers/passes.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -28,11 +29,13 @@ function pickPort() {
 const PORT = pickPort();
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
-// Two passes: the normal one skips tests tagged @timing; `MP_E2E_PASS=timing` runs only those, on one worker
-// (tests/run-e2e.mjs does both, one after the other). Every test of the sw project (tests/e2e/sw/, real-time waits for a
-// service worker's 10 s) carries @timing, and so do the firefox and webkit cases of the same files (they also carry @smoke); the
-// touch and no-movement tests will too (roadmap §6).
-const TIMING_PASS = process.env.MP_E2E_PASS === 'timing';
+// Three passes (tests/helpers/passes.js): the normal one skips tests tagged @timing and @matrix; `MP_E2E_PASS=timing` runs only the @timing
+// ones, on one worker (tests/run-e2e.mjs does both, one after the other); `MP_E2E_PASS=matrix` runs only the @matrix ones (tests/run-matrix.mjs).
+// Every test of the sw project (tests/e2e/sw/, real-time waits for a service worker's 10 s) carries @timing, and so do the firefox and webkit
+// cases of the same files (they also carry @smoke); the touch and no-movement tests will too (roadmap §6).
+// `@matrix`: the screenshot matrix (roadmap §6) runs only through `npm run test:matrix`. It asserts nothing a test run needs; it makes the PNGs of
+// the parent's look review in Finalize, so `npm test` skips it.
+const PASS = passOf();
 
 // Workers: MP_WORKERS if set (a positive integer, else the config throws), otherwise half the logical CPUs, at least 1;
 // the timing pass is always 1. The rules are in tests/helpers/workers.js. Never pass --workers: set MP_WORKERS. A new
@@ -50,12 +53,10 @@ const desktopChrome = devices['Desktop Chrome'];
 // test.use({ serviceWorkers: 'allow' }) itself, because their own `use` keeps the config's 'block'.
 const NOT_SW = /[\\/]e2e[\\/]sw[\\/]/;
 
-// Each project filters by title (tags are part of it). A project-level grep replaces the config-level one rather than
-// adding to it, so every project states its own: the normal pass drops @timing tests; the timing pass keeps only them
-// (and, for forcedark and nowebgl, only those that also carry the project's tag).
+// Each project filters by title (tags are part of it). A project-level grep replaces the config-level one rather than adding to it, so every
+// project states its own: `selectFor(pass, tag)` gives it (for forcedark, nowebgl and the smoke projects, `tag` is the one they also require).
 function select(tag) {
-  if (TIMING_PASS) return { grep: new RegExp(`^(?=.*@timing)${tag ? `(?=.*${tag})` : ''}`) };
-  return { ...(tag ? { grep: new RegExp(tag) } : {}), grepInvert: /@timing/ };
+  return selectFor(PASS, tag);
 }
 
 export default defineConfig({
