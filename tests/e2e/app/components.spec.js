@@ -17,6 +17,7 @@
 //   T2  no Ctrl+Z route (the key step fails); no focus return (the last step finds <body>)
 //   T4  no pause on focusin
 //   T5  no move of a shown toast into a dialog at open (the click on its Undo fails)
+//   T6  no `mp-moved` listener in toasts.js (Firefox and WebKit: the toast stays after the time left)
 //   M1  the arrows skipping disabled items; the reason span inside the button; preventDefault on Tab; Space activating on keydown; onSelect
 //       before the anchor's focus; Esc without preventDefault (M4 fails)
 //   M3  closing on every scroll (End closes it)
@@ -502,6 +503,30 @@ test.describe('toasts', () => {
     await expect(dlgToast).toHaveCount(0);
     expect(await closedOf(page)).toBe('action');
     await page.evaluate(() => window.__t.d.close());
+  });
+
+  test('T6 a focused toast that moves out of a closing dialog times out with its time left (FX2-1) @smoke', async ({ page }) => {
+    await openReady(page, { clock: true });
+    await page.mouse.move(2, 2);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      window.__t = { d: openDialog(document, { title: 'Host', content: 'x', actions: [{ label: 'OK', value: 'ok' }] }) };
+    });
+    await show(page, { text: 'Leaves focused', action: 'Undo' });
+    await page.clock.runFor(1000);
+    // The keyboard user is on Undo inside the dialog, then presses Esc: the toast moves out and loses the focus with no focusout (Firefox, WebKit).
+    await page.locator('dialog.mp-dialog .toast-action').focus();
+    await page.clock.runFor(20000);
+    await expect(page.locator('dialog.mp-dialog .toast')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog')).toHaveCount(0);
+    await expect(toast(page)).toHaveCount(1);
+    expect(await page.evaluate(() => document.querySelector('#toasts .toast').contains(document.activeElement))).toBe(false);
+    await page.clock.runFor(4999);
+    await expect(toast(page)).toHaveCount(1);
+    await page.clock.runFor(1);
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('timeout');
   });
 });
 

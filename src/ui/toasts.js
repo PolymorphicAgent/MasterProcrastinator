@@ -19,6 +19,9 @@ export const MAX_TIMER_MS = 2147483647;
 
 const KINDS = ['info', 'error'];
 
+/** The event dialogs.js dispatches on a toast after it has moved it to another host (see `showToast`). */
+export const MOVED_EVENT = 'mp-moved';
+
 function validMs(ms) {
   return typeof ms === 'number' && (ms === Infinity || (Number.isFinite(ms) && ms > 0 && ms <= MAX_TIMER_MS));
 }
@@ -187,6 +190,13 @@ export function showToast(doc, options = {}) {
   element.addEventListener('focusout', (e) => {
     if (e.relatedTarget !== null && element.contains(e.relatedTarget)) return;
     focused = false;
+    sync();
+  });
+  // dialogs.js moves a toast between hosts and then dispatches `mp-moved` on it: Firefox and WebKit fire no focusout and no mouseleave for
+  // an element that loses the focus or the pointer by a move, so the flags are read again from the live state and the timer follows them.
+  element.addEventListener(MOVED_EVENT, () => {
+    hover = element.matches(':hover');
+    focused = element.contains(doc.activeElement);
     sync();
   });
   if (button !== null) button.addEventListener('click', act);

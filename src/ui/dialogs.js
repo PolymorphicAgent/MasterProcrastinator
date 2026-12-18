@@ -258,7 +258,10 @@ export function openDialog(doc, options = {}) {
     if (toast !== null) {
       const below = topOf(doc);
       const target = below !== null ? below.host : doc.getElementById('toasts');
-      if (target !== null) target.append(toast);
+      if (target !== null) {
+        target.append(toast);
+        toast.dispatchEvent(new Event('mp-moved'));
+      }
     }
     if (dialog.open) dialog.close();
     dialog.remove();
@@ -320,7 +323,10 @@ export function openDialog(doc, options = {}) {
     throw error;
   }
   const shown = doc.querySelector('.toast');
-  if (shown !== null) host.append(shown);
+  if (shown !== null) {
+    host.append(shown);
+    shown.dispatchEvent(new Event('mp-moved'));
+  }
   applyInitialFocus();
   return handle;
 }
