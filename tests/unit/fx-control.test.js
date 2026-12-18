@@ -302,6 +302,22 @@ describe('createParticleControl: change', () => {
     }
   });
 
+  test('a source-only change notifies: after a failed save, a refresh whose storage equals the page\'s values fires the listener once, source stored', async () => {
+    const w = make();
+    w.store.force = { status: 'failed', cause: 'full', ctx: {} };
+    assert.deepEqual(await w.control.change({ on: false }), { status: 'failed', cause: 'full' });
+    assert.deepEqual([w.control.state().on, w.control.state().source], [false, 'page']);
+    // Storage now holds exactly what the page shows (another tab wrote it), so no value changes on the refresh.
+    w.world.data.set(KEYS.settings, '{"particles":{"on":false,"count":5000,"max":10000}}');
+    const seen = [];
+    w.control.onChange((s) => seen.push([s.on, s.count, s.max, s.source]));
+    w.control.refresh();
+    assert.deepEqual(seen, [[false, 5000, 10000, 'stored']], 'one notification, for the source alone');
+    assert.equal(w.control.state().source, 'stored');
+    w.control.refresh();
+    assert.equal(seen.length, 1, 'a refresh that changes nothing at all stays silent');
+  });
+
   test('a rejection and an unexpected result are failed unexpected, never a rejection', async () => {
     for (const force of [new Error('boom'), { status: 'weird' }, 'x', 7, () => null, { status: 'failed' }, { status: 'refused' }]) {
       const w = make();
