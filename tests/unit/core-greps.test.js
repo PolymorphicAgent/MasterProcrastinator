@@ -94,6 +94,8 @@
 // v1.3.4's skeleton: the colors rule scanning src/ui/, src/theme/ and src/main.js but not src/fx/ (the planted src/fx/x.js hex passes), the three rule
 // that lets any file import three.js (the planted src/ui/x.js import passes), the webgl-literal rule that reads only strings ('webgl' in a template
 // literal passes) and the one that reads comments too.
+// v1.3.4's Part 4 (shown in a scratch copy): src/fx/control.js importing three.js, src/fx/particles.js not importing it, src/main.js importing it, a `'webgl2'` literal in
+// src/main.js, and src/fx/control.js missing (the real-tree list of this version's files).
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -609,12 +611,13 @@ function threeUses(sources) {
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js)', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js; v1.3.4 adds src/fx/particles.js, src/fx/control.js and src/ui/settings/particles.js)', () => {
     const files = Object.keys(sources);
     const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
       MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js',
       'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
-      'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js'];
+      'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
+      'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -1411,8 +1414,18 @@ describe('the header comment names v1.3.2\'s rules', () => {
 });
 
 describe('three: only src/fx/particles.js imports three.js or names a WebGL context (v1.3.4, brief item 3)', () => {
-  test('the real tree: no file but src/fx/particles.js does (it holds while no file imports three.js)', () => {
+  test('the real tree: no file but src/fx/particles.js does', () => {
     assert.deepEqual(threeUses(readSources()), []);
+  });
+
+  test('the real tree: exactly one file imports three.js, src/fx/particles.js (the rule is not vacuous), and it is the one that names the context', () => {
+    const sources = readSources();
+    const importers = Object.entries(sources)
+      .filter(([, text]) => [...stripComments(text).matchAll(MODULE_SPECIFIER)].some((m) => THREE_SPECIFIER.test(m[2])))
+      .map(([file]) => file);
+    assert.deepEqual(importers, [THREE_FILE]);
+    assert.ok([...stripComments(sources[THREE_FILE]).matchAll(MODULE_SPECIFIER)].some((m) => m[2] === '../../vendor/three/0.149.0/build/three.module.js'), 'the module build');
+    assert.ok(literalTexts(stripComments(sources[THREE_FILE])).some((lit) => lit.includes('webgl')), 'the WebGL context names are in it');
   });
 
   test('planted: an import of the module build fails anywhere but src/fx/particles.js, and passes there', () => {

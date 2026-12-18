@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, particles, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -25,6 +25,8 @@ import { showToast } from './ui/toasts.js';
 import { closeMenu, isMenuOpen, openMenu } from './ui/menus.js';
 import { createThemeEngine, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
+import { createField } from './fx/particles.js';
+import { createParticleControl } from './fx/control.js';
 import { runFirstLoad } from './ui/firstload.js';
 import { version, build } from './version.js';
 
@@ -81,6 +83,7 @@ const S = {
   releaseLock: () => {},
   resetting: false,
   preview: null,
+  particles: null,
 };
 
 function setBootStatus(status) {
@@ -102,6 +105,7 @@ function result(status, extra = {}) {
     preview: extra.preview ?? null,
     theme,
     firstLoad: extra.firstLoad ?? null,
+    particles: extra.particles ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -345,7 +349,8 @@ async function start() {
   // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" says its
   // feature comes in a later version (no store is touched), Settings opens the dialog.
   theme.connect(store);
-  const settings = () => openSettings(document, { theme, version, mode });
+  // `S.particles` is read when Settings opens; it is set in this same synchronous step (below), so no click can reach Settings before it.
+  const settings = () => openSettings(document, { theme, version, mode, particles: S.particles });
   shell.ready({
     onNew: () => showToast(document, { text: NOT_YET_NEW }),
     onSettings: settings,
@@ -368,13 +373,20 @@ async function start() {
   // The inline move, once, after the first render; the store's own `inline` state says what happened.
   moveInlineFiles(store).catch(throwLater);
 
+  // The particle background (v1.3.4), after the render and the inline move, in the same synchronous step as `ready` (no await since it).
+  // The field and the control read `mp.settings` and classic's particle keys through the mode's own `local` and write only on a user's
+  // change in Settings, through the store. A page that never gets ready has no field: its canvas stays hidden.
+  const field = createField(document, { canvas: document.getElementById('particles'), colors: theme.current().theme.particles });
+  S.particles = createParticleControl({ local, field, theme });
+  S.particles.connect(store);
+
   S.interval = setInterval(() => {
     if (S.dead) return;
     dailyTick(store, fl).catch(throwLater);
     store.maintain().catch(throwLater);
   }, PERIOD_MS);
 
-  return result('ready', { store, preview, firstLoad });
+  return result('ready', { store, preview, firstLoad, particles: S.particles });
 }
 
 async function run() {
