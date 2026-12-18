@@ -39,6 +39,12 @@ import {
   seedLocalOnly, sealOf, stampOf, titlesOf, untestable, waitBooted, waitPreviewLockFree,
 } from './support.js';
 
+// v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
+// field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+});
+
 const items = (n) => `Loaded ${n} ${n === 1 ? 'item' : 'items'}.`;
 const READ_ONLY_FIRST_LOAD = ' Read-only (first-load).';
 const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the copy's pre2 fails and the store is read-only (first-load)";

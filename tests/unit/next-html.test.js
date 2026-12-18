@@ -105,18 +105,22 @@ describe('next.html', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'particles',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
   });
 
-  test('#preview-reset, #preview-confirm and #preview-reload carry hidden, and nothing else but them does', () => {
+  test('#preview-reset, #preview-confirm, #preview-reload and #particles carry hidden, and nothing else but them does (v1.3.4: the canvas is the fourth)', () => {
     const html = read();
-    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload']) {
+    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles']) {
       assert.match(html, new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*\\shidden(?:\\s|>)`), id);
     }
-    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 3);
+    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 4);
+  });
+
+  test('v1.3.4: the particle canvas is static markup, the first child of <body>, the only <canvas>, aria-hidden and hidden', () => {
+    assert.deepEqual(canvasProblems(read()), []);
   });
 
   test('every button has type="button": the four of the banner and the four of the shell', () => {
@@ -192,6 +196,16 @@ describe('next.html', () => {
   });
 });
 
+/** The problems of the particle canvas of one page's text (so the test can be run on planted pages: it must be able to fail). */
+function canvasProblems(page) {
+  const out = [];
+  const canvas = '<canvas id="particles" class="particles" aria-hidden="true" hidden></canvas>';
+  if ((page.match(/<canvas\b/g) || []).length !== 1) out.push('not exactly one <canvas>');
+  if (count(page, canvas) !== 1) out.push('the canvas is not exactly the brief\'s element');
+  if (!/<body>\s*<canvas id="particles"/.test(page)) out.push('the canvas is not the first child of <body>');
+  return out;
+}
+
 describe('the page judge, on planted pages (it can fail)', () => {
   const good = read();
   const swap = (a, b) => {
@@ -219,6 +233,14 @@ describe('the page judge, on planted pages (it can fail)', () => {
       assert.ok(problems.some((p) => re.test(p)), `${name}: ${JSON.stringify(problems)}`);
     });
   }
+  test('the canvas judge fails on a canvas without aria-hidden, a second canvas and a canvas that is not first', () => {
+    const canvas = '<canvas id="particles" class="particles" aria-hidden="true" hidden></canvas>';
+    assert.deepEqual(canvasProblems(good), []);
+    assert.ok(canvasProblems(swap(canvas, canvas.replace(' aria-hidden="true"', ''))).some((p) => /brief's element/.test(p)));
+    assert.ok(canvasProblems(swap('</body>', '<canvas id="x"></canvas></body>')).some((p) => /exactly one/.test(p)));
+    assert.ok(canvasProblems(swap(canvas, '').replace('<div id="app"', `${canvas}<div id="app"`)).some((p) => /first child/.test(p)));
+    assert.ok(canvasProblems(swap(canvas, '')).length > 0);
+  });
   test('a changed footer span is a problem by itself, even where every URL in it is fine', () => {
     const problems = pageProblems(swap('Static', 'Statik'), { files: known });
     assert.ok(problems.some((p) => /footer span occurs 0 times/.test(p)), JSON.stringify(problems));

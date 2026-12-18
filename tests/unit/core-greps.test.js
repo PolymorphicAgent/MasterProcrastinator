@@ -74,6 +74,11 @@
 //             `src/main.js` (comment-stripped) whose whole text is a CSS color: a hex color (3, 4, 6 or 8 digits) or a text that starts with
 //             `rgb(`, `rgba(`, `hsl(`, `hsla(`, `hwb(`, `lab(`, `lch(`, `oklab(`, `oklch(` or `color(`. An id selector such as '#today' is not a hex
 //             color. Accepted limit: a color built from pieces (`'#' + hex`) passes; review catches that.
+//             v1.3.4 adds src/fx/ to the scope.
+//   three     (v1.3.4, brief item 3) three.js is imported only by src/fx/particles.js: a static import or re-export whose specifier is `three` or has a
+//             `three` path segment (`../../vendor/three/0.149.0/build/three.module.js`) in any other file of src/ fails; and a string or template
+//             literal whose text contains the lowercase `webgl` (case-sensitive: a context name such as 'webgl2', or a reason) appears only in that
+//             file. `'WebGL isn\'t available'` (capital letters: a user-facing sentence) passes anywhere.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -86,6 +91,9 @@
 // v1.3.3's skeleton: the colors rule exempting src/theme/ whole (the planted engine.js case passes), and the store-keys rule without `welcomed` (a planted
 // `local.set(KEYS.welcomed, '1')` in src/ui/firstload.js passes). The colors rule exempts exactly src/theme/presets.js (item 7: the ten presets are data);
 // the store-keys rule holds `mp.welcomed` and `mp.lastSeenVersion`, written only by store.js; the preview-files rule lists the new files of this version.
+// v1.3.4's skeleton: the colors rule scanning src/ui/, src/theme/ and src/main.js but not src/fx/ (the planted src/fx/x.js hex passes), the three rule
+// that lets any file import three.js (the planted src/ui/x.js import passes), the webgl-literal rule that reads only strings ('webgl' in a template
+// literal passes) and the one that reads comments too.
 //
 // Each rule is a function of in-memory sources ({ 'src/core/x.js': text }), run on the real tree and on planted sources, so the scanner
 // can't pass everything.
@@ -530,6 +538,8 @@ const PREVIEW_FILES = [
   // v1.3.3 (item 17 of the tests; a file that does not exist yet is skipped by the scan below)
   'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
   'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
+  // v1.3.4 (skipped while missing)
+  'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -549,7 +559,7 @@ const COLOR_HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const COLOR_FUNCTION = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/;
 /** The one file the colors rule exempts (v1.3.3, item 7): the ten presets are data, their values are colors. An exact path, not a prefix. */
 const COLOR_EXEMPT = 'src/theme/presets.js';
-const colorFile = (file) => file !== COLOR_EXEMPT && (file === 'src/main.js' || file.startsWith('src/ui/') || file.startsWith('src/theme/'));
+const colorFile = (file) => file !== COLOR_EXEMPT && (file === 'src/main.js' || file.startsWith('src/ui/') || file.startsWith('src/theme/') || file.startsWith('src/fx/'));
 
 /** The texts of the string and template literals of comment-stripped code (a template's text keeps its `${ }` parts). */
 function literalTexts(code) {
@@ -566,6 +576,31 @@ function colorLiterals(sources) {
     if (!colorFile(file)) continue;
     for (const lit of literalTexts(stripComments(text))) {
       if (COLOR_HEX.test(lit) || COLOR_FUNCTION.test(lit)) found.push({ file, text: lit });
+    }
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.3.4 (brief item 3): the three rule.
+
+/** The one file that may import three.js and name a WebGL context (v1.3.4, item 3). */
+const THREE_FILE = 'src/fx/particles.js';
+/** An import or re-export specifier that is three.js: `three`, or a path with a `three` segment or a `three.` file name. */
+const THREE_SPECIFIER = /(?:^|\/)three(?:[/.]|$)/;
+const MODULE_SPECIFIER = /\b(?:import|export)\b(?:[^;'"`]*?\bfrom)?\s*(['"`])([^'"`\n]+)\1/g;
+
+/** [{ file, rule, text }] for every import of three.js, and every string or template literal with the lowercase `webgl`, outside src/fx/particles.js. */
+function threeUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === THREE_FILE) continue;
+    const code = stripComments(text);
+    for (const m of code.matchAll(MODULE_SPECIFIER)) {
+      if (THREE_SPECIFIER.test(m[2])) found.push({ file, rule: 'three import', text: m[2] });
+    }
+    for (const lit of literalTexts(code)) {
+      if (lit.includes('webgl')) found.push({ file, rule: 'webgl literal', text: lit });
     }
   }
   return found;
@@ -1372,5 +1407,70 @@ describe('the header comment names v1.3.2\'s rules', () => {
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 120).join('\n').replace(/\n\/\/\s*/g, ' ');
     assert.match(head, /colors {4}\(v1\.3\.2, item 18/);
     assert.match(head, /src\/ui\/\{shell,header,progress,toolbar,dialogs,toasts,menus,select\}\.js/);
+  });
+});
+
+describe('three: only src/fx/particles.js imports three.js or names a WebGL context (v1.3.4, brief item 3)', () => {
+  test('the real tree: no file but src/fx/particles.js does (it holds while no file imports three.js)', () => {
+    assert.deepEqual(threeUses(readSources()), []);
+  });
+
+  test('planted: an import of the module build fails anywhere but src/fx/particles.js, and passes there', () => {
+    const imp = "import { Scene } from '../../vendor/three/0.149.0/build/three.module.js';";
+    assert.deepEqual(threeUses({ 'src/ui/x.js': imp }), [{ file: 'src/ui/x.js', rule: 'three import', text: '../../vendor/three/0.149.0/build/three.module.js' }]);
+    assert.deepEqual(threeUses({ 'src/fx/particles.js': imp }), []);
+    assert.equal(threeUses({ 'src/fx/control.js': imp }).length, 1, 'the control may not import it either');
+    assert.equal(threeUses({ 'src/main.js': imp }).length, 1);
+    assert.equal(threeUses({ 'src/core/x.js': "export * from '../../vendor/three/0.149.0/build/three.module.js';" }).length, 1, 're-export');
+    assert.equal(threeUses({ 'src/ui/x.js': "import '../../vendor/three/0.149.0/build/three.module.js';" }).length, 1, 'bare import');
+    assert.equal(threeUses({ 'src/ui/x.js': "import * as T from 'three';" }).length, 1, 'bare specifier');
+    assert.equal(threeUses({ 'src/ui/x.js': 'import {\n  Scene,\n  Color,\n} from "../../vendor/three/0.149.0/build/three.module.js";' }).length, 1, 'multi-line');
+  });
+
+  test('planted: a WebGL context name or reason in a string or template literal fails anywhere but src/fx/particles.js', () => {
+    assert.deepEqual(threeUses({ 'src/ui/raster.js': "canvas.getContext('webgl');" }).map((u) => u.rule), ['webgl literal']);
+    assert.deepEqual(threeUses({ 'src/ui/x.js': 'const n = `webgl2`;' }).map((u) => u.text), ['webgl2']);
+    assert.deepEqual(threeUses({ 'src/fx/control.js': "const reason = 'webgl';" }).map((u) => u.text), ['webgl']);
+    assert.deepEqual(threeUses({ 'src/ui/x.js': 'const n = "experimental-webgl";' }).map((u) => u.text), ['experimental-webgl']);
+    assert.deepEqual(threeUses({ 'src/fx/particles.js': "canvas.getContext('webgl2'); const reason = 'webgl';" }), []);
+  });
+
+  test('planted: a user-facing sentence with capital letters, a comment, other names and a longer path pass', () => {
+    assert.deepEqual(threeUses({ 'src/ui/x.js': "const t = 'WebGL isn\\'t available';" }), []);
+    assert.deepEqual(threeUses({ 'src/ui/x.js': "// getContext('webgl') and import 'three'\n/* `webgl2` */ const a = 1;" }), []);
+    assert.deepEqual(threeUses({ 'src/ui/x.js': "import { a } from './three-way.js'; import { b } from './threeish/x.js'; const w = 'weblog';" }), []);
+    assert.deepEqual(threeUses({ 'src/ui/x.js': 'const state = { webgl: true }; x.webgl = 1;' }), [], 'an identifier is not a literal');
+  });
+});
+
+describe('v1.3.4 skeleton: the preview files and the colors rule hold the new fx files', () => {
+  test('PREVIEW_FILES holds the three new src/ files (skipped while missing); a planted one that names a storage API is found', () => {
+    for (const f of ['src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js']) assert.ok(PREVIEW_FILES.includes(f), f);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src/fx'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'src/ui/settings'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/fx/control.js'), '// the control never reads localStorage\n');
+      fs.writeFileSync(path.join(root, 'src/fx/particles.js'), 'export const a = 1;\n');
+      fs.writeFileSync(path.join(root, 'src/ui/settings/particles.js'), 'const db = indexedDB;\n');
+      assert.deepEqual(previewFileStorageWords(root), [
+        { file: 'src/fx/control.js', text: 'localStorage' },
+        { file: 'src/ui/settings/particles.js', text: 'indexedDB' },
+      ].sort((a, b) => PREVIEW_FILES.indexOf(a.file) - PREVIEW_FILES.indexOf(b.file)));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('the colors rule scans src/fx/: a hex or rgb() literal in src/fx/x.js fails, a token passes', () => {
+    assert.deepEqual(colorLiterals({ 'src/fx/x.js': "const c = '#fff'; const d = 'rgb(0, 0, 0)';" }).map((u) => u.text), ['#fff', 'rgb(0, 0, 0)']);
+    assert.deepEqual(colorLiterals({ 'src/fx/particles.js': "const c = '#0b1220';" }).map((u) => u.file), ['src/fx/particles.js']);
+    assert.deepEqual(colorLiterals({ 'src/fx/x.js': "const c = 'var(--text)'; // '#fff'" }), []);
+  });
+
+  test('this file\'s header names the three rule and the fx scope of the colors rule', () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 130).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /three {5}\(v1\.3\.4, brief item 3\) three\.js is imported only by src\/fx\/particles\.js/);
+    assert.match(head, /v1\.3\.4 adds src\/fx\/ to the scope/);
   });
 });

@@ -13,6 +13,10 @@ This is the new version of Master Procrastinator. It is still being built, so so
 - **🌗** switches between the last light theme and the last dark theme you used.
 - To make or change a custom theme, use the classic version for now. Editing arrives in version 1.6.
 
+## Background particles
+- The particle field behind the page is the classic one. Turn it on or off and set how many particles it draws in **Settings ⚙️ › Appearance**.
+- It stands still when your system asks for reduced motion. Without WebGL there is no particle field, and Settings says so.
+
 ## Preset theme adjustments
 Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (WCAG AA):
 - **Midnight** `--muted`: `#8892a6` → `#9aa4b8`
