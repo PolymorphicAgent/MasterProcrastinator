@@ -242,3 +242,88 @@ export const NEWAPP_CSP = [
   "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'none'", "worker-src 'self'",
   "manifest-src 'self'", "require-trusted-types-for 'script'", 'trusted-types mp-md mp-sw',
 ].join('; ');
+
+/**
+ * The painted pixel at (x, y) of a PNG screenshot, as [r, g, b]: the PNG is decoded in a new page of the same context made with `setContent` (that page
+ * has no CSP, so `fetch` of a `data:` URL works there; classic's smoke.spec.js method). The page is closed again. What a screenshot shows is what the
+ * browser painted, so a forced dark mode is in it.
+ */
+export async function pixelAt(context, png, x, y) {
+  const decoder = await context.newPage();
+  try {
+    await decoder.setContent('<!doctype html><meta charset="utf-8"><title>decode</title>');
+    return await decoder.evaluate(async ({ base64, px, py }) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      return Array.from(ctx.getImageData(px, py, 1, 1).data).slice(0, 3);
+    }, { base64: png.toString('base64'), px: x, py: y });
+  } finally {
+    await decoder.close();
+  }
+}
+
+/** The selectors whose boxes `recordMoves` records, in order (the brief's "recorded boxes"): the header, its buttons, the strip, the toolbar and its buttons. */
+export const RECORDED_BOXES = Object.freeze(['.app-header', '.app-header button', '.b-strip', '.b-toolbar', '.b-toolbar button']);
+
+/**
+ * Record how the shell moves while it loads (U7: nothing the page does after its first paint moves a box). Call it before `page.goto`. An init script
+ * starts a `requestAnimationFrame` loop at document start and, from the first frame in which `.b-toolbar` exists, pushes one sample per frame into
+ * `window.__moves`: `{ t: performance.now(), mode: <html data-mp-mode> or null, boot: <html data-mp-boot>, title: <the h1's width>, boxes: [[selector,
+ * index, x, y, width, height], ...] }`, until `window.__movesStop` is set. It also notes in `window.__typingDoneAt` the time of the first frame that
+ * saw the title's `typing` animation finished. `src/main.js` is held back `holdMs` before it is served, so frames are painted before the module ran
+ * (`mode` is null until the module sets `data-mp-mode` at its start).
+ */
+export async function recordMoves(page, { holdMs = 500 } = {}) {
+  await page.addInitScript((selectors) => {
+    window.__moves = [];
+    window.__movesStop = false;
+    window.__typingDoneAt = null;
+    let started = false;
+    const frame = () => {
+      if (window.__movesStop) return;
+      const now = performance.now();
+      if (!started && document.querySelector('.b-toolbar') !== null) started = true;
+      if (started) {
+        if (window.__typingDoneAt === null && document.getAnimations().some((a) => a.animationName === 'typing' && a.playState === 'finished')) window.__typingDoneAt = now;
+        const boxes = [];
+        for (const selector of selectors) {
+          document.querySelectorAll(selector).forEach((el, index) => {
+            const r = el.getBoundingClientRect();
+            boxes.push([selector, index, r.x, r.y, r.width, r.height]);
+          });
+        }
+        const title = document.querySelector('.typing-title');
+        window.__moves.push({
+          t: now,
+          mode: document.documentElement.dataset.mpMode ?? null,
+          boot: document.documentElement.dataset.mpBoot ?? null,
+          title: title === null ? null : title.getBoundingClientRect().width,
+          boxes,
+        });
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, RECORDED_BOXES);
+  await page.route('**/src/main.js', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, holdMs));
+    await route.continue();
+  });
+}
+
+/**
+ * The samples `recordMoves` took, once the window has closed: the title's `typing` animation has finished, 1000 ms more have passed and the page's own
+ * clock is at 5500 ms or more (two half-cycles of the 2.5 s glitch, with a margin). It waits on the page's clock for an event the page recorded, never
+ * a sleep, then stops the loop and returns the samples.
+ */
+export async function movesOf(page) {
+  await page.waitForFunction(() => window.__typingDoneAt !== null && performance.now() >= window.__typingDoneAt + 1000 && performance.now() >= 5500, null, { timeout: 30_000 });
+  return page.evaluate(() => {
+    window.__movesStop = true;
+    return window.__moves;
+  });
+}

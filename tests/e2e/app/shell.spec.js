@@ -1,0 +1,306 @@
+// The new app's shell on /real.html (v1.3.2): the header, the progress strip, the toolbar row, the F3 column, the title in its reserved slot,
+// the theme mode and Force Dark (basic), and the date in the strip. Real-mode tests (no isolation fixture: real storage is the point; the
+// preview's own shell test is shell-preview.spec.js). Every test runs after ready, with `guard()` and no allowance.
+//
+// Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   1   the glitch span without aria-hidden (the heading's name doubles); the footer text changed; `.glitch-layer` without user-select
+//   2   events counted in x / y; completed items counted in Active; `render` not wired to the store's change event
+//   3   `--col: 760px` (mobile overflows); `.rail { display: block; }`; the 380 px title rule removed (320 px overflows)
+//   4   `.title-slot { width: 15ch; }`
+//   5   the reduced-motion block dropped
+//   6   the meta not updated; the light rule's `color-scheme: light`
+//   7   `:root`'s `color-scheme: normal`
+//   8   `startToday` without the re-arm at midnight (the last step stays Sat, Dec 5)
+
+import fs from 'node:fs';
+import { test, expect } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { REAL_URL } from '../../helpers/urls.js';
+import { classicPath } from '../../helpers/paths.js';
+import { readLocal } from '../../helpers/seed.js';
+import { RECORDED_BOXES, addItem, pixelAt, seedApp, untestable, waitBooted } from './support.js';
+
+guard();
+
+const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the pre2 fails and the store is read-only (first-load)";
+const MIDNIGHT = [11, 18, 32];
+const SOFT_LIGHT = [246, 247, 251];
+
+/** A fresh profile (the test's own empty context), opened on /real.html and waited until ready. */
+async function openReady(page) {
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+}
+
+/** Classic's footer span, from index.html: its HTML and its text. */
+function classicFooter() {
+  const m = fs.readFileSync(classicPath('index.html'), 'utf8').match(/<footer class="app-footer">\s*(<span>[\s\S]*?<\/span>)/);
+  if (m === null) throw new Error("classic's footer span not found in index.html");
+  return { html: m[1], text: m[1].replace(/<[^>]*>/g, '') };
+}
+
+const near = (actual, want, tol) => Math.abs(actual - want) <= tol;
+const withinTolerance = (rgb, want, tol) => rgb.every((c, i) => near(c, want[i], tol));
+
+test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
+  await openReady(page);
+
+  await expect(page.locator('img.logo')).toHaveAttribute('alt', '');
+  await expect(page.locator('h1')).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Master Procrastinator', exact: true })).toHaveCount(1);
+
+  const add = page.getByRole('button', { name: 'New task', exact: true });
+  await expect(add).toHaveCount(1);
+  await expect(add.locator('kbd')).toHaveText('N');
+  await expect(page.getByRole('button', { name: 'Toggle light or dark theme', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Open settings', exact: true })).toHaveCount(1);
+  const more = page.getByRole('button', { name: 'More options', exact: true });
+  await expect(more).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  await expect(page.locator('#progress-text')).toHaveText('0 / 0 done');
+  await expect(page.locator('#active-count')).toHaveText('0');
+  expect(await page.locator('#progress-fill').evaluate((el) => el.style.width)).toBe('0%');
+  expect(await page.locator('#top-progress-fill').evaluate((el) => el.style.width)).toBe('0%');
+  await expect(page.locator('#progress-bar')).toHaveAttribute('aria-valuetext', '0 of 0 tasks done');
+
+  // the order in the document: header, strip, toolbar, status line, footer
+  const order = await page.evaluate(() => {
+    const parts = ['.app-header', '.b-strip', '.b-toolbar', '#app-status', '.app-footer'].map((s) => document.querySelector(s));
+    return parts.map((el, i) => (i === 0 ? true : Boolean(parts[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  });
+  expect(order).toEqual([true, true, true, true, true]);
+
+  const classic = classicFooter();
+  await expect(page.locator('.app-footer > span').first()).toHaveText(classic.text);
+  const links = page.locator('.app-footer > span').first().locator('a');
+  await expect(links).toHaveCount(3);
+  for (let i = 0; i < 3; i++) await expect(links.nth(i)).toHaveAttribute('target', '_blank');
+  await expect(page.locator('.app-footer .sub')).toHaveText('N new task • Esc close');
+
+  expect(await page.locator('aside.rail').evaluate((el) => getComputedStyle(el).display)).toBe('none');
+
+  const glitch = page.locator('.glitch-layer');
+  await expect(glitch).toHaveAttribute('translate', 'no');
+  expect(await glitch.evaluate((el) => { const cs = getComputedStyle(el); return cs.userSelect || cs.webkitUserSelect; })).toBe('none');
+});
+
+test('2. progress and Active follow the store', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const { list } = await seedApp(page, 'v2-classic-edited');
+  await openReady(page);
+
+  // the expected counts, from the fixture's list by the brief's rules, never from the page
+  const objects = list.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
+  const isTask = (x) => x.kind !== 'event';
+  const completed = (x) => x.completed === true;
+  const expectCounts = (items) => {
+    const tasks = items.filter(isTask).length;
+    const done = items.filter((x) => isTask(x) && completed(x)).length;
+    return { tasks, done, active: items.filter((x) => !completed(x)).length, percent: tasks === 0 ? 0 : (done / tasks) * 100 };
+  };
+  const check = async (items) => {
+    const want = expectCounts(items);
+    await expect(page.locator('#progress-text')).toHaveText(`${want.done} / ${want.tasks} done`);
+    await expect(page.locator('#active-count')).toHaveText(String(want.active));
+    await expect(page.locator('#progress-bar')).toHaveAttribute('aria-valuenow', String(Math.round(want.percent)));
+    await expect(page.locator('#progress-bar')).toHaveAttribute('aria-valuetext', `${want.done} of ${want.tasks} tasks done`);
+    for (const id of ['#progress-fill', '#top-progress-fill']) {
+      await expect.poll(() => page.locator(id).evaluate((el) => parseFloat(el.style.width))).toBeCloseTo(want.percent, 5);
+    }
+    return want;
+  };
+
+  expect(await check(objects)).toMatchObject({ tasks: 4, done: 2, active: 5, percent: 50 });
+  await expect(page.locator('#app-status')).toHaveText('Loaded 8 items.');
+
+  expect(await addItem(page, 'shell')).toBe('written');
+  const added = { title: 'shell', completed: false };
+  expect(await check([...objects, added])).toMatchObject({ tasks: 5, done: 2, active: 6, percent: 40 });
+
+  const status = await page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    const id = b.store.tasks().views.find((v) => v.title === 'shell').id;
+    return (await b.store.updateItem(id, { completed: true })).status;
+  });
+  expect(status).toBe('written');
+  expect(await check([...objects, { ...added, completed: true }])).toMatchObject({ tasks: 5, done: 3, active: 5, percent: 60 });
+});
+
+// The column and the title at the project's viewport, and (in the mobile project) at 360 and 320 px.
+const WIDTHS_EXTRA = [360, 320];
+
+async function columnMetrics(page) {
+  return page.evaluate((selectors) => {
+    const main = document.querySelector('.f-main').getBoundingClientRect();
+    const boxes = [];
+    for (const selector of selectors) {
+      document.querySelectorAll(selector).forEach((el, index) => {
+        const r = el.getBoundingClientRect();
+        boxes.push({ selector, index, left: r.left, right: r.right });
+      });
+    }
+    return {
+      innerWidth,
+      clientWidth: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      mainWidth: main.width,
+      mainLeft: main.left,
+      boxes,
+      rail: getComputedStyle(document.querySelector('aside.rail')).display,
+    };
+  }, RECORDED_BOXES);
+}
+
+function expectColumn(m, label, viewportWidth) {
+  // an emulated phone zooms out to fit a too-wide page and its innerWidth grows: the page must fit the viewport it was given
+  expect(m.innerWidth, `${label}: the page grew the viewport (something is wider than the screen)`).toBe(viewportWidth);
+  const want = Math.min(760, Math.max(300, 0.92 * m.innerWidth));
+  expect(Math.abs(m.mainWidth - want), `${label}: .f-main is ${m.mainWidth}px, expected ${want}`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.mainLeft - (m.clientWidth - m.mainWidth) / 2), `${label}: .f-main is centred`).toBeLessThanOrEqual(1);
+  expect(m.rail, `${label}: the rail`).toBe('none');
+  expect(m.scrollWidth, `${label}: nothing overflows`).toBeLessThanOrEqual(m.innerWidth);
+  for (const b of m.boxes) {
+    expect(b.left, `${label}: ${b.selector}[${b.index}] left`).toBeGreaterThanOrEqual(-0.01);
+    expect(b.right, `${label}: ${b.selector}[${b.index}] right`).toBeLessThanOrEqual(m.innerWidth + 0.01);
+  }
+}
+
+test('3. the column: one width variable, centred, no rail, no overflow', async ({ page }, testInfo) => {
+  await openReady(page);
+  await finishTyping(page); // the typed title is the widest thing in the header
+  expectColumn(await columnMetrics(page), `${testInfo.project.name} viewport`, page.viewportSize().width);
+  if (testInfo.project.name === 'mobile') {
+    for (const width of WIDTHS_EXTRA) {
+      await page.setViewportSize({ width, height: 844 });
+      expectColumn(await columnMetrics(page), `${width} px`, width);
+    }
+  }
+});
+
+async function finishTyping(page) {
+  await page.waitForFunction(() => document.getAnimations().some((a) => a.animationName === 'typing'));
+  await page.evaluate(() => { document.getAnimations().filter((a) => a.animationName === 'typing').forEach((a) => a.finish()); });
+}
+
+async function titleMetrics(page) {
+  return page.evaluate(() => {
+    const el = document.querySelector('.typing-title');
+    const slot = document.querySelector('.title-slot').getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode());
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:1ch;height:1px';
+    el.parentElement.appendChild(probe);
+    const ch = probe.getBoundingClientRect().width;
+    probe.remove();
+    const cursor = parseFloat(getComputedStyle(el).paddingRight);
+    return {
+      cursor, ch, textWidth: range.getBoundingClientRect().width, contentWidth: box.width - cursor, scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth, left: box.left, right: box.right, slotLeft: slot.left, slotRight: slot.right, viewport: document.documentElement.clientWidth,
+    };
+  });
+}
+
+function expectTitleWhole(t, label) {
+  expect(t.cursor, `${label}: the cursor is not 3px any more: update this check`).toBe(3);
+  expect(t.scrollWidth, `${label}: the title scrolls`).toBeLessThanOrEqual(t.clientWidth);
+  expect(t.textWidth, `${label}: the text is wider than the title's content (clipped)`).toBeLessThanOrEqual(t.contentWidth + 1);
+  expect(t.contentWidth - t.textWidth, `${label}: the title leaves 1ch or more after the last letter`).toBeLessThan(t.ch);
+  expect(t.left, `${label}: inside the slot (left)`).toBeGreaterThanOrEqual(t.slotLeft - 0.5);
+  expect(t.right, `${label}: inside the slot (right)`).toBeLessThanOrEqual(t.slotRight + 0.5);
+  expect(t.left, `${label}: inside the viewport`).toBeGreaterThanOrEqual(0);
+  expect(t.right, `${label}: inside the viewport`).toBeLessThanOrEqual(t.viewport);
+}
+
+test('4. the title is whole once typed', async ({ page }, testInfo) => {
+  await openReady(page);
+  await finishTyping(page);
+  expectTitleWhole(await titleMetrics(page), `${testInfo.project.name} viewport`);
+  if (testInfo.project.name === 'mobile') {
+    for (const width of WIDTHS_EXTRA) {
+      await page.setViewportSize({ width, height: 844 });
+      expectTitleWhole(await titleMetrics(page), `${width} px`);
+    }
+  }
+});
+
+test.describe('reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test('5. no title animation runs and the title is at full width from the start', async ({ page }) => {
+    await openReady(page);
+    const m = await page.evaluate(() => {
+      const names = document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName).filter((n) => ['typing', 'blink', 'glitch-color'].includes(n));
+      const h1 = document.querySelector('.typing-title');
+      const slot = document.querySelector('.title-slot');
+      return { names, h1: parseFloat(getComputedStyle(h1).width), slot: parseFloat(getComputedStyle(slot).width) };
+    });
+    expect(m.names).toEqual([]);
+    expect(Math.abs(m.h1 - (m.slot - 3)), `the h1 is ${m.h1}px, the slot ${m.slot}px`).toBeLessThanOrEqual(0.5);
+  });
+});
+
+test('6. 🌗 switches the theme mode and color-scheme follows it @smoke', async ({ page }) => {
+  await openReady(page);
+  const state = () => page.evaluate(() => ({
+    theme: document.documentElement.dataset.theme,
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+    meta: document.querySelector('meta[name="color-scheme"]').content,
+    background: getComputedStyle(document.body).backgroundColor,
+  }));
+  expect(await state()).toEqual({ theme: 'dark', scheme: 'dark', meta: 'dark', background: 'rgb(11, 18, 32)' });
+  const before = await readLocal(page);
+  const toggle = page.getByRole('button', { name: 'Toggle light or dark theme', exact: true });
+
+  await toggle.click();
+  // all three engines serialize `only light` as `light only`
+  expect(await state()).toEqual({ theme: 'light', scheme: 'light only', meta: 'only light', background: 'rgb(246, 247, 251)' });
+  const primary = await page.locator('#new-button').evaluate((el) => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor }));
+  expect(primary).toEqual({ color: 'rgb(255, 255, 255)', background: 'rgb(109, 40, 217)' });
+
+  await toggle.click();
+  expect(await state()).toEqual({ theme: 'dark', scheme: 'dark', meta: 'dark', background: 'rgb(11, 18, 32)' });
+  expect(await readLocal(page), 'the toggle stores nothing').toEqual(before);
+});
+
+test('7. Force Dark, basic: Midnight is painted as declared, Soft Light is pinned @forcedark', async ({ page, context }, testInfo) => {
+  await openReady(page);
+  const corner = async () => {
+    const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    const png = await page.screenshot({ clip: { x: 0, y: 0, width: w, height: h } });
+    return pixelAt(context, png, 2, h - 3);
+  };
+  const midnight = await corner();
+  expect(withinTolerance(midnight, MIDNIGHT, 3), `Midnight is painted ${midnight}`).toBe(true);
+
+  await page.getByRole('button', { name: 'Toggle light or dark theme', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const light = await corner();
+  if (testInfo.project.name === 'forcedark') {
+    // Pinned (v1.3.2's finding): Chromium's forced dark darkens a page that declares `only light`. v1.6.1's probe and fallback change this.
+    expect(light.every((c) => c < 60), `Soft Light is painted ${light}: darkened by Force Dark`).toBe(true);
+  } else {
+    expect(withinTolerance(light, SOFT_LIGHT, 3), `Soft Light is painted ${light}`).toBe(true);
+  }
+});
+
+test.describe('the date in the strip', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('8. #today follows local midnight, twice', async ({ page }, testInfo) => {
+    await page.clock.install({ time: '2026-12-04T23:59:00-05:00' });
+    await page.goto(REAL_URL);
+    expect(await waitBooted(page)).toBe('ready');
+    const today = page.locator('#today');
+    await expect(today).toHaveText('Fri, Dec 4');
+    await page.clock.runFor(120_000);
+    await expect(today).toHaveText('Sat, Dec 5'); // the first midnight timer
+    // fastForward fires each due timer at most once (so the 20-minute tick runs once): only a timer that startToday re-armed at the first midnight can make this step
+    await page.clock.fastForward('24:00:00');
+    await expect(today).toHaveText('Sun, Dec 6');
+    if (testInfo.project.name === 'mobile') await expect(today).not.toBeVisible(); // hidden at 560 px and narrower; its text is still set
+  });
+});
