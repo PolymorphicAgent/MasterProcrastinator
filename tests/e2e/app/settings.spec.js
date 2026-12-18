@@ -377,9 +377,17 @@ async function layoutAt(page, width, height) {
   await expect(dialog.locator('.classic')).toBeVisible();
   const about = await boxes(page);
   // scroll the About panel to its end: the tab list does not move
-  await page.locator('#settings-panel-about').evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect.poll(() => page.locator('#settings-panel-about').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // (every scroller from the panel up to the page is scrolled to its end, so a layout that scrolls the tab list with the content is caught too)
+  await page.locator('#settings-panel-about').evaluate((el) => {
+    for (let e = el; e !== null; e = e.parentElement) e.scrollTop = e.scrollHeight;
+  });
+  await expect.poll(() => page.locator('#settings-panel-about').evaluate((el) => {
+    let total = 0;
+    for (let e = el; e !== null; e = e.parentElement) total += e.scrollTop;
+    return total;
+  }), 'something scrolled').toBeGreaterThan(0);
   const scrolled = await boxes(page);
+  scrolled.panelScroll = await page.locator('#settings-panel-about').evaluate((el) => el.scrollTop);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   return { general, about, scrolled };
@@ -399,6 +407,7 @@ test('S7. layout: a column left of the panel at 1440, a row above it at 390; one
   expect(wide.scrolled.tabs, 'the tab list did not move when About scrolled to its end').toEqual(wide.about.tabs);
   expect(wide.scrolled.tabs.y).toBeGreaterThanOrEqual(0);
   expect(wide.scrolled.tabs.bottom).toBeLessThanOrEqual(wide.scrolled.viewport.height);
+  expect(wide.scrolled.panelScroll, 'it is the panel that scrolls').toBeGreaterThan(0);
 
   const narrow = await layoutAt(page, 390, 844);
   expect(narrow.general.orientation).toBe('horizontal');
@@ -412,6 +421,7 @@ test('S7. layout: a column left of the panel at 1440, a row above it at 390; one
   expect(narrow.scrolled.tabs, 'the tab list did not move when About scrolled to its end').toEqual(narrow.about.tabs);
   expect(narrow.scrolled.tabs.y).toBeGreaterThanOrEqual(0);
   expect(narrow.scrolled.tabs.bottom).toBeLessThanOrEqual(narrow.scrolled.viewport.height);
+  expect(narrow.scrolled.panelScroll, 'it is the panel that scrolls').toBeGreaterThan(0);
 });
 
 test('S7b. forced colors: the swatches keep their colors and the selected tab stays marked', async ({ page, browserName }) => {

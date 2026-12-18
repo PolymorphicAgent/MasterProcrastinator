@@ -9,7 +9,8 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   T1   one preset's `onPrimary` swapped in presets.js (the button's computed color is not the contrast rule's)
 //   T2   the pick applied without `tx.setActiveTheme` (the reload shows Midnight)
-//   T3   no `refresh()` after a saved pick (the second 🌗 after Arctic Frost gives Soft Light)
+//   T3   no `refresh()` after a saved pick (the page's theme stays `source: 'page'`: toggleTarget reads storage at the click, so the toggle itself
+//        still works; the source is what shows the missing re-read)
 //   T4   `attach` writing `'midnight'` back on a fallback (the active key changes; the spy sees the write)
 //   T5   no removal of `ENGINE_PROPS` before `applyTheme` sets the next theme (th2's shadow stays after th1 is picked)
 //   T6   `refresh()` calling `pick` (a write-back: the new app's page writes the theme keys when classic picks)
@@ -99,12 +100,24 @@ async function pickTile(page, id) {
   await expect(dialog).toHaveCount(0);
 }
 
+/** Wait until the store has no save in flight and the settled pick's `.then` (its toast) has run: one macrotask after `idle()`. */
+const settled = (page) => page.evaluate(async () => {
+  const { boot } = await import('/src/main.js');
+  const b = await boot;
+  await b.store.idle();
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+});
+
 const toggleButton = (page) => page.getByRole('button', { name: 'Toggle light or dark theme', exact: true });
 
 /** Wait until storage holds `active` and `settings` (an object, compared whole). */
 async function untilStored(page, active, settings, label) {
   await expect.poll(async () => ({ active: (await stored(page, [ACTIVE]))[ACTIVE] ?? null, settings: await settingsOf(page) }), label)
     .toEqual({ active, settings });
+  // the engine re-reads storage once the pick has settled: the page's theme is now the stored one, no longer only this page's
+  await expect.poll(async () => (await themeState(page)).source, `${label}: the page shows what storage holds`).toBe('stored');
+  // a count, not `toHaveCount(0)` (which retries until the toast has timed out): a stored pick says nothing
+  expect(await page.locator('.toast').count(), `${label}: no toast`).toBe(0);
 }
 
 // ----- T1 -----
@@ -148,7 +161,7 @@ test('T2. a tile pick shows at once, is stored, and a reload shows it @smoke', a
   await expect(tileOf(page, 'solar-warm')).toHaveAttribute('aria-pressed', 'true');
   await expect(tileOf(page, 'midnight')).toHaveAttribute('aria-pressed', 'false');
   await untilStored(page, 'solar-warm', { lastDarkTheme: 'solar-warm' }, 'the pick is stored');
-  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'a stored pick says nothing').toBe(0);
   await page.reload();
   expect(await waitBooted(page)).toBe('ready');
   const t = await themeState(page);
@@ -194,7 +207,7 @@ test('T3. 🌗 follows B12: it remembers the last light and the last dark theme 
   await toggle.click();
   await untilStored(page, 'cyberpunk', { lastLightTheme: 'arctic-frost', lastDarkTheme: 'cyberpunk' }, '🌗 back to Cyberpunk');
   expect(await idNow()).toBe('cyberpunk');
-  await expect(page.locator('.toast'), 'every step was stored').toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'every step was stored: no toast').toBe(0); // a count now: toHaveCount(0) would wait the toast out
 
   await page.reload();
   expect(await waitBooted(page)).toBe('ready');
@@ -354,15 +367,17 @@ test('T8. an unreadable mp.settings: a pick saves the active key, leaves the set
   await openReal(page);
   await pickTile(page, 'solar-warm');
   await expect.poll(async () => (await stored(page, [ACTIVE]))[ACTIVE], 'the active key is saved').toBe('solar-warm');
+  await settled(page);
   expect((await stored(page, [SETTINGS]))[SETTINGS]).toBe('{');
-  await expect(page.locator('.toast'), 'no toast: the theme is saved').toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'no toast: the theme is saved').toBe(0);
 
   await toggleButton(page).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect((await themeState(page)).id).toBe('soft-light');
   await expect.poll(async () => (await stored(page, [ACTIVE]))[ACTIVE]).toBe('soft-light');
+  await settled(page);
   expect((await stored(page, [SETTINGS]))[SETTINGS]).toBe('{');
-  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'no toast').toBe(0);
 });
 
 // ----- T9 -----
