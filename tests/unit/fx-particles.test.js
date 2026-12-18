@@ -571,6 +571,38 @@ describe('createField, available', () => {
     assert.equal(f2.state().textured, true);
   });
 
+  test('a count change removes the old Points from the scene and disposes its geometry and material; stop() disposes the last ones', () => {
+    const w = world();
+    const field = createField(w.doc, w.options);
+    const watch = (pts) => {
+      const seen = { geometry: 0, material: 0 };
+      pts.geometry.addEventListener('dispose', () => (seen.geometry += 1));
+      pts.material.addEventListener('dispose', () => (seen.material += 1));
+      return seen;
+    };
+    field.apply({ on: true, count: 10 });
+    w.frame();
+    const { scene } = w.log.renders[0];
+    assert.equal(scene.children.length, 1);
+    const first = scene.children[0];
+    const firstSeen = watch(first);
+    field.apply({ on: true, count: 20 });
+    assert.deepEqual(firstSeen, { geometry: 1, material: 1 }, 'the replaced Points\' geometry and material are disposed once each');
+    assert.equal(scene.children.length, 1, 'exactly one Points is in the scene');
+    const second = scene.children[0];
+    assert.notEqual(second, first);
+    assert.equal(first.parent, null, 'the old Points left the scene');
+    const secondSeen = watch(second);
+    field.apply({ on: false, count: 20 });
+    assert.deepEqual([secondSeen, scene.children.length], [{ geometry: 1, material: 1 }, 0], 'off removes and disposes too');
+    field.apply({ on: true, count: 30 });
+    const third = scene.children[0];
+    const thirdSeen = watch(third);
+    assert.equal(scene.children.length, 1);
+    field.stop();
+    assert.deepEqual([thirdSeen, scene.children.length], [{ geometry: 1, material: 1 }, 0], 'stop() disposes the Points that are left');
+  });
+
   test('stop(): every listener it added is removed, the frame cancelled, the canvas hidden, the texture disposed; later calls only record', () => {
     const w = world();
     const field = createField(w.doc, w.options);
