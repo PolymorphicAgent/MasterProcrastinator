@@ -13,7 +13,8 @@
 // one commit. The lists also equal git's tracked files: an untracked file in v1/ would reach the image (`.dockerignore` lets
 // all of v1/ in). When git cannot run the test fails and names the cause; it never skips.
 //
-// This test retires at the switch-over (roadmap §7), when the root copy is deleted.
+// This test retires at the switch-over (roadmap §7), when the root copy is deleted. From v1.3.3 the root's `version-readmes/` holds the
+// new app's notes (`<major>.<minor>.md`, minor 1.3 and up) beside classic's `1.1.md` and `2.0.md`; only those two are in the snapshot.
 //
 // Paths are built from a variable entry (`classicPath(rel)` for the root, `path.join(REPO_ROOT, 'v1', rel)` for the copy),
 // never from a literal js/, css/ or index.html: specs-grep.test.js scans every tests/**/*.js for those.
@@ -26,9 +27,23 @@ import { before, describe, test } from 'node:test';
 import { classicPath, REPO_ROOT } from '../helpers/paths.js';
 import { trackedFiles } from '../helpers/repo-lint.js';
 
-/** The seven classic entries of SITE as v1.1.5 froze them. Not derived from SITE: v1.3.1 grows SITE with files the snapshot must not hold. */
-const SNAPSHOT_ENTRIES = Object.freeze(['index.html', 'ABOUT.md', 'js/', 'css/', 'img/', 'vendor/', 'version-readmes/']);
+/**
+ * The classic entries of SITE as v1.1.5 froze them, with `version-readmes/` narrowed to its two classic files in v1.3.3 (item 5):
+ * the root's `version-readmes/` also holds the new app's notes from minor 1.3 on (`1.3.md`, which `v1/` must not have), and the
+ * walker takes a file entry. Not derived from SITE: v1.3.1 grows SITE with files the snapshot must not hold. The other files of
+ * the folder are judged by the "new-app notes" test below.
+ */
+const SNAPSHOT_ENTRIES = Object.freeze(['index.html', 'ABOUT.md', 'js/', 'css/', 'img/', 'vendor/', 'version-readmes/1.1.md', 'version-readmes/2.0.md']);
 const V1_DIRNAME = 'v1';
+
+/** `<major>.<minor>.md` with a minor at or above 1.3 (the new app's notes, roadmap §2.7). */
+function isNewAppNotesName(name) {
+  const m = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.md$/.exec(name);
+  if (m === null) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 1 || (major === 1 && minor >= 3);
+}
 
 const rootFile = (rel) => classicPath(...rel.split('/'));
 const copyFile = (rel) => path.join(REPO_ROOT, V1_DIRNAME, ...rel.split('/'));
@@ -102,6 +117,16 @@ describe('v1/ is classic, byte for byte (until the switch-over)', () => {
     assert.deepEqual(different, []);
   });
 
+  test('every other file of the root version-readmes/ is a new-app note (<major>.<minor>.md, minor 1.3 or above) with no twin under v1/', () => {
+    const snapshotFiles = new Set(SNAPSHOT_ENTRIES);
+    const others = fs.readdirSync(rootFile('version-readmes')).sort()
+      .filter((name) => !snapshotFiles.has(`version-readmes/${name}`));
+    assert.ok(others.length >= 1, 'the root holds no new-app notes yet');
+    assert.deepEqual(others.filter((name) => !isNewAppNotesName(name)), [], 'a stray file in version-readmes/');
+    const twins = others.filter((name) => fs.existsSync(copyFile(`version-readmes/${name}`)));
+    assert.deepEqual(twins, [], 'v1/version-readmes/ must stay classic\'s: no twin of a new-app note');
+  });
+
   test('both lists equal git\'s tracked files: an untracked file would reach the image', async () => {
     const tracked = await trackedFiles();
     const trackedRoot = tracked.filter(underEntries).sort();
@@ -136,5 +161,12 @@ describe('the walker, on a planted tree', () => {
     const { files, problems } = walk((rel) => path.join(base, ...rel.split('/')), ['a/', 'top.txt', 'absent/']);
     assert.deepEqual(files, ['a/.hidden', 'a/b/z.txt', 'top.txt']);
     assert.deepEqual(problems, linked ? ['a/link.txt is a symbolic link'] : []);
+  });
+});
+
+describe('the new-app notes rule, on planted names', () => {
+  test('a minor at or above 1.3 passes; classic\'s, a stray name and a malformed version fail', () => {
+    for (const ok of ['1.3.md', '1.4.md', '1.10.md', '2.1.md']) assert.equal(isNewAppNotesName(ok), true, ok);
+    for (const bad of ['1.1.md', '1.2.md', '1.03.md', '1.3.txt', 'notes.md', '1.3.0.md', '.1.3.md', '1.3.md.bak', '01.3.md']) assert.equal(isNewAppNotesName(bad), false, bad);
   });
 });

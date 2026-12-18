@@ -1,0 +1,30 @@
+# Master Procrastinator
+A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device and never sent anywhere.
+
+## The new version
+This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other (the preview at next.html works on a copy).
+
+## Before you start
+1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Until export arrives here, use **⭳ Export** in [the classic version](v1/) to save a backup file.
+2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
+
+## Themes
+- Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.
+- **🌗** switches between the last light theme and the last dark theme you used.
+- To make or change a custom theme, use the classic version for now. Editing arrives in version 1.6.
+
+## Preset theme adjustments
+Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (WCAG AA):
+- **Midnight** `--muted`: `#8892a6` → `#9aa4b8`
+- **Soft Light** `--muted`: `#6b7280` → `#565d6b`; `--link`: `#2563eb` → `#2460e4`; `--accent`: `#10b981` → `#047857`
+- **Solar Warm** `--muted`: `#94a3b8` → `#b1bccb`
+- **Forest Night** `--muted`: `#6b8f71` → `#96af9a`
+- **Rose Garden** `--muted`: `#a78b97` → `#b097a1`
+- **Cyberpunk** `--muted`: `#888899` → `#9999a7`
+- **Coffee House** `--muted`: `#a89080` → `#b29c8e`
+- **Arctic Frost** `--muted`: `#64748b` → `#525f72`; `--link`: `#0284c7` → `#0273ad`; `--accent`: `#06b6d4` → `#04768a`
+- Buttons use black text where white text is below 4.5:1: Solar Warm (rest + hover); Ocean Depths (rest + hover); Forest Night (rest + hover); Rose Garden (hover); Cyberpunk (rest + hover); Arctic Frost (hover); High Contrast (rest + hover).
+- The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.
+
+## Found a bug or have an idea?
+[Open an issue on GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues) and tag it `bug` or `feature-request`.

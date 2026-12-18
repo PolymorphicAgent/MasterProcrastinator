@@ -103,7 +103,11 @@ describe('KEYS and KEY_RULES', () => {
       protectedFiles: 'mp.protectedFiles', schema: 'hw.schema', classic: 'mp.classic', sealBrokenHandled: 'mp.sealBrokenHandled',
       // Changes on purpose in v1.2.4: the first-load keys of §4.5 (written whole, in the lock, by migrate.js; none is read-modify-write)
       lastBackupBuild: 'mp.lastBackupBuild', lastBackupVersion: 'mp.lastBackupVersion', lastRollOff: 'mp.lastRollOff',
+      // Changes on purpose in v1.3.3: the seen keys (§4.5; one scalar string each, written whole by store.js's tx.markSeen; neither is read-modify-write)
+      welcomed: 'mp.welcomed', lastSeenVersion: 'mp.lastSeenVersion',
     });
+    assert.equal(Object.hasOwn(KEY_RULES, KEYS.welcomed), false);
+    assert.equal(Object.hasOwn(KEY_RULES, KEYS.lastSeenVersion), false);
     assert.equal(Object.isFrozen(KEYS), true);
     assert.equal(Object.isFrozen(KEY_RULES), true);
   });
