@@ -263,6 +263,7 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 - **What's new:**
   - Every minor from 1.3 on has `version-readmes/<major>.<minor>.md`. The first sub-version of that minor with user-visible changes creates it (for 1.3 that is v1.3.3, the first version whose new-app change users can see; its unit test arrives with it), and later sub-versions extend it.
   - A unit test checks that a notes file exists for every minor from 1.3 up to the current client version.
+  - The notes are per minor: a patch of a minor already seen shows nothing.
   - The new app shows the notes for every minor between `mp.lastSeenVersion` and the current version.
     `mp.lastSeenVersion` only ever moves up, so a rollback never shows notes a second time.
   - `2.0.md` (an outdated draft today) is rewritten at v2.0.0.
@@ -729,7 +730,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 |---|---|
 | `mp.settings` | view, calendar mode, show-created, default color and icon, particles `{on, count, max}`, last light and dark theme, sort and filter, toolbar search, include attachments. Unknown fields are kept. Validated by one schema (types, enums, ranges) on load and on import. |
 | `mp.tiles` | `{colors: [hex], icons: [fileId]}` |
-| `mp.lastSeenVersion`, `mp.welcomed` | What's new and the one-time Welcome (built in v1.3.3, at the root from the switch-over). |
+| `mp.welcomed` | `'1'` once the one-time Welcome has been shown, else absent. **Frozen.** Per browser: never exported, imported or restored (built in v1.3.3, at the root from the switch-over). |
+| `mp.lastSeenVersion` | The version string as `src/version.js` holds it (SemVer, e.g. `'1.3.3'`), the newest version whose What's new or first-load dialog was shown or silently marked; it only moves up. **Frozen.** Per browser: never exported, imported or restored (v1.3.3). |
 | `mp.lastBackupBuild`, `mp.lastBackupVersion` | The build and version that took the last `prerelease` (or `pre2`) backup (§4.9). |
 | `mp.lastRollOff` | `{build, date}` of the last pressure roll-off (`date`: its start, in decimal milliseconds; written before its first deletion, v1.2.4), which runs at most once per build (§4.9). |
 | `mp.classic` | `'1'` or absent: stay on classic (A12, D26). **Frozen**. Only an explicit choice writes it: v2's "Always open classic" and classic 1.1's "Stay on 1.1" set it; v2's toggle, classic 1.1's "Move me to the new version" ("Open the new version" at `/v1/`) and `/v1/`'s "Try the new version →" link clear it. Only v2's boot script acts on it, from the switch-over on, and never for a `?v2` load; classic never redirects. Per browser: never exported, imported or restored. |
@@ -767,7 +769,8 @@ extend it (unknown fields are kept, so adding a field is safe; a rename after th
   - both are capped at 1,000,000 (D28), and count is clamped to max;
   - on unless `hw.particles` is `'0'`.
 - Sort: `hw.sort` (manual, dueAsc, dueDesc, title).
-- `mp.lastSeenVersion`: see the switch-over.
+- `mp.lastSeenVersion` and `mp.welcomed` are never seeded: they are written only when a first-load dialog closes, or by the silent raise (v1.3.3, `firstLoadPlan`), in real mode, and only upward. A later planner adds no seed from `lastLoadedVersion`, which would suppress Welcome.
+- Seeding is per field: a v1.3.3 `mp.settings` that holds only `lastLightTheme` and `lastDarkTheme` doesn't stop v1.3.4's or v1.3.6's seeding of the other fields.
 
 ### 4.6 Events in classic
 
@@ -1182,6 +1185,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 6 scenes x 3 widths of PNGs, made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2495,7 +2499,7 @@ table at the switch-over). The root stays classic until the switch-over.
     fixture runs once with `mp.classic` `'1'` and once without: the `cp1` copy never navigates, shows "Stay on 1.1" or
     the default, and leaves the key unchanged until the user chooses. The written steps say that `mp.classic` is left
     as it is and takes effect again when the switch-over is redeployed.
-  - `version-readmes/1.3.md`. `ABOUT.md` rewritten for the new app.
+  - `version-readmes/1.3.md`. `ABOUT.md` moved from `src/ABOUT.md`.
   - E2E:
     - the first load from every fixture;
     - classic and the new app side by side (edit in one, see it in the other);
@@ -3326,7 +3330,7 @@ the build").
 | D28 | Classic and the new app read `hw.particlesCount` and `hw.particlesMax` as decimal integer strings from 0 to 1,000,000, and cap both at 1,000,000 (classic from v1.1.4, B14; the new app's seeding, §4.5). | The owner's B14 gives Max no upper bound, but tens of millions of particles make the typed arrays throw or hang the page at every load. This is the §9 decision that §4.12 requires for the change to the `hw.particlesMax` format. |
 | D29 | Classic 1.1's Keep writes `hw.tasksSealBroken` (the current time) before it reseals an older tab's list, as a load does, and a classic tab whose marker write fails holds its own file processor for 24 h (from v1.1.4, B33). | The processors' 24 h hold (§4.8, D27) must also follow a live answer: after a Keep in one tab, another tab's Put back may restore a list that references a file the old tab's list dropped. The marker keeps its format and its meaning for v2 (an older tab changed the tasks), so §4.12's row changes only in who writes it. v1.1.4's analysis of B29 rejected this change as a fix for B29, which it doesn't close; made for the hold, it also stops a gap's check from taking another tab's Keep for a 1.1 write. |
 | D30 | v2's answer "keep", reachable only when the `foreign` backup of a confirmed mismatch couldn't be written, writes `hw.tasksSealBroken` (the current time) before it reseals the old tab's list, as classic's Keep does (D29); a store whose marker write fails holds its own file processor for 24 h (v1.2.3). | Nothing else holds the files the old tab's list dropped: without the marker every processor resumes on the matching seal while a classic tab may still put back a list that references them (B33's gap). The marker's format and meaning are unchanged, so §4.12's row changes only in who writes it, and classic needs no patch. |
-| D31 | v2's first-load backups (v1.2.4): a profile with no key a backup would hold takes no `pre2`, `prerelease` or `daily` and gets `hw.schema` `'2'` at once, even when its IndexedDB can't open; no `daily` is taken on a day that already has a `pre2`, `prerelease` or `daily` backup; deleting a backup is refused while a newer `hw.schema` is stored. | An empty "Before 2.0" backup protects nothing and stays until the user deletes it; a `daily` beside that day's `pre2` or `prerelease` copies the same keys and spends quota; a build older than the stored schema may not know every holder of a file, so its recompute of `mp.protectedFiles` after a delete could unprotect files the newer build uses. D3's kinds and their hard gates are otherwise unchanged. |
+| D31 | v2's first-load backups (v1.2.4): a profile with no key a backup would hold takes no `pre2`, `prerelease` or `daily` and gets `hw.schema` `'2'` at once, even when its IndexedDB can't open; no `daily` is taken on a day that already has a `pre2`, `prerelease` or `daily` backup; deleting a backup is refused while a newer `hw.schema` is stored. | An empty "Before 2.0" backup protects nothing and stays until the user deletes it; a `daily` beside that day's `pre2` or `prerelease` copies the same keys and spends quota; a build older than the stored schema may not know every holder of a file, so its recompute of `mp.protectedFiles` after a delete could unprotect files the newer build uses. D3's kinds and their hard gates are otherwise unchanged. v1.3.3: the seen keys (`mp.welcomed`, `mp.lastSeenVersion`) don't make a profile non-empty. The About dialog writes `mp.lastSeenVersion` on a first-time visitor's profile; counted, a profile whose only keys are the seen keys would take a `daily` on its next load and a `prerelease` on every new build, backups of nothing, and where the seen keys exist before v2's first load it would take a `pre2`. Both keys are per-browser bookkeeping that §4.9 never restores, so they carry nothing a backup must keep. |
 
 ## 10. Traceability
 
