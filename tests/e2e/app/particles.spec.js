@@ -82,6 +82,19 @@ async function writesOf(page) {
 
 const pick = (page, key) => expect.poll(async () => (await particlesState(page))?.[key]);
 
+/**
+ * Make a frame cheap without saving anything: the page shows 200 points (`save: false`: the page's own value, nothing written). A test that counts
+ * frames (a ripple's 89 steps, a wait for 40 more) must not depend on how many 5,000-point software-WebGL frames a loaded machine draws a second.
+ */
+async function lightField(page) {
+  await page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    await b.particles.change({ count: 200 }, { save: false });
+  });
+  await pick(page, 'points').toBe(200);
+}
+
 /** Open Appearance and read what the controls show. */
 async function shown(dialog) {
   const c = particleControls(dialog);
@@ -165,6 +178,7 @@ test('Q1. the field at load: shown, behind the page, running, ripples on a click
   });
   const frames0 = (await particlesState(page)).frames;
   await expect.poll(async () => (await particlesState(page)).frames, 'the loop renders frames').toBeGreaterThan(frames0);
+  await lightField(page); // the default count was checked above; the ripple's 89 frames below then cost little each, whatever the machine's load
 
   // The canvas takes no click: the toolbar's ⋯ (not positioned, inside .f-main) opens its menu.
   await page.locator('#more-button').click();
@@ -445,6 +459,7 @@ test('Q8a. the field wears the active theme: a preset from the first frame, a pi
   await openReal(page, { 'hw.mp_active_theme_v1': 'cyberpunk' });
   await expect.poll(async () => (await particlesState(page)).material?.opacity).toBe(0.35);
   expect(await particlesState(page)).toMatchObject({ colors: { h: 290, s: 1, l: 0.2, opacity: 0.35 } });
+  await lightField(page); // the 40-frame wait below must not depend on the machine's software-WebGL throughput at 5,000 points
 
   const dialog = await openAppearance(page);
   await dialog.locator('.theme-tile[data-theme-id="arctic-frost"]').click();
@@ -458,6 +473,9 @@ test('Q8a. the field wears the active theme: a preset from the first frame, a pi
   expect(await waitBooted(other)).toBe('ready');
   const first = await particlesState(page);
   await other.evaluate(() => localStorage.setItem('mp.settings', '{"lastDarkTheme":"arctic-frost","touched":1}'));
+  // The control hears the write and shows what storage holds (5,000 again, source stored): make that frame cheap too, then wait.
+  await expect.poll(async () => (await particlesState(page)).source, 'the control heard the write').toBe('stored');
+  await lightField(page);
   await expect.poll(async () => (await particlesState(page)).frames, 'frames after the write').toBeGreaterThan(first.frames + 40);
   const later = await particlesState(page);
   expect(later.colors).toEqual({ h: 200, s: 0.6, l: 0.7, opacity: 0.5 });
