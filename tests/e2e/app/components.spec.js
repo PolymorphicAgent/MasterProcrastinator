@@ -23,6 +23,10 @@
 //       before the anchor's focus; Esc without preventDefault (M4 fails)
 //   M5  the mark back as a flex sibling of the label span (Beta's label moves right); the unchecked mark not kept (labels differ)
 //   M3  closing on every scroll (End closes it)
+//   T8  the Ctrl+Z guard reduced to ctrl or meta (Shift, Alt, repeat each fail it); T9 the toast's title fallback dropped
+//   D9  the dialog's title-below fallback dropped
+//   M6  the scroll rule `t === doc` only (a dialog body's scroll leaves the menu open); closing on every scroll (the side element's scroll
+//       closes it); `hadFocus && (resize || scroll)` dropped (the focus is on <body>)
 //   M4  the trap handling a Tab inside the menu (the focus goes to the dialog's first element)
 //   S1  `appearance: none` dropped
 //   S2  forms.css's forced-colors block dropped
@@ -247,6 +251,28 @@ test.describe('dialogs', () => {
     await expect(page.locator('dialog.mp-dialog')).toBeVisible();
     expect(await page.locator('dialog').count()).toBe(1);
     await page.evaluate(() => window.__t.first.close());
+  });
+
+  test('D9 a closing dialog whose opener is gone gives the focus to the title of the dialog below (FX2-8) @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const ask = document.createElement('button');
+      ask.id = 'ask9';
+      ask.type = 'button';
+      ask.textContent = 'Ask';
+      ask.addEventListener('click', () => {
+        window.__t.top = openDialog(document, { title: 'Top', content: 'x', actions: [{ label: 'OK', value: 'ok' }] });
+        ask.remove(); // the opener of the top dialog is gone before it closes
+      });
+      window.__t = { below: openDialog(document, { title: 'Below', content: ask, actions: [{ label: 'Done', value: 'done' }] }) };
+    });
+    await page.locator('#ask9').click();
+    await expect(page.locator('dialog.mp-dialog')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.mp-dialog')).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Below', exact: true })).toBeFocused();
+    await page.evaluate(() => window.__t.below.close());
   });
 
   test('D7 text only: titles, content, labels, notes and toast text are never parsed as HTML @smoke', async ({ page }) => {
@@ -548,6 +574,54 @@ test.describe('toasts', () => {
     expect(big.width).toBeLessThanOrEqual(390 * 0.92 + 0.5);
     expect(big.width).toBeGreaterThan(390 * 0.9 - 2);
   });
+  test('T8 the keyboard route is Ctrl+Z only: Ctrl+Shift+Z, Alt+Ctrl+Z and a held Ctrl+Z leave the toast and run nothing (FX2-8) @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.locator('#theme-button').focus();
+    await show(page, { text: 'Deleted', action: 'Undo', timeoutMs: Infinity });
+    const runs = () => page.evaluate(() => window.__t.runs ?? 0);
+    await page.evaluate(() => {
+      addEventListener('keydown', (e) => { if (e.ctrlKey && e.repeat && e.key === 'z') window.__t.sawRepeat = true; }, true);
+    });
+    await page.keyboard.press('Control+Shift+z'); // redo, not undo
+    await page.keyboard.press('Alt+Control+z');
+    await expect(toast(page)).toHaveCount(1);
+    expect(await runs()).toBe(0);
+    // A held key: the first keydown is a plain z (nothing), then Control joins and the next keydown is an auto-repeat with Control down.
+    await page.keyboard.down('z');
+    await page.keyboard.down('Control');
+    await page.keyboard.down('z');
+    expect(await page.evaluate(() => window.__t.sawRepeat)).toBe(true); // the step really sent a repeating Ctrl+Z
+    await page.keyboard.up('z');
+    await page.keyboard.up('Control');
+    await expect(toast(page)).toHaveCount(1);
+    expect(await runs()).toBe(0);
+    // The plain Ctrl+Z still works on the same toast.
+    await page.keyboard.press('Control+z');
+    await expect(toast(page)).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    expect(await runs()).toBe(1);
+  });
+
+  test('T9 a toast closed by Enter on its Undo, whose opener is gone, gives the focus to the title of the dialog it is in (FX2-8) @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const b = document.createElement('button');
+      b.id = 'gone9';
+      b.type = 'button';
+      b.textContent = 'Gone';
+      window.__t = { d: openDialog(document, { title: 'Host9', content: b, actions: [{ label: 'OK', value: 'ok' }] }) };
+      b.focus();
+    });
+    await show(page, { text: 'Deleted', action: 'Undo', timeoutMs: Infinity });
+    await page.evaluate(() => document.querySelector('#gone9').remove()); // the toast's opener is gone
+    await page.locator('dialog.mp-dialog .toast-action').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('dialog.mp-dialog .toast')).toHaveCount(0);
+    expect(await closedOf(page)).toBe('action');
+    await expect(page.getByRole('heading', { name: 'Host9', exact: true })).toBeFocused();
+    await page.evaluate(() => window.__t.d.close());
+  });
 });
 
 test.describe('menus', () => {
@@ -824,6 +898,73 @@ test.describe('menus', () => {
     }
     expect(await page.evaluate(() => document.activeElement.closest('.menu') === null)).toBe(true);
     await page.evaluate(() => window.__t.d.close());
+  });
+  test('M6 a scroll closes the menu only when it holds the anchor, and a resize or scroll close gives the anchor the focus (FX2-8) @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const side = document.createElement('div');
+      side.id = 'side';
+      side.style.cssText = 'height:60px;overflow:auto;width:200px';
+      const filler = document.createElement('div');
+      filler.style.height = '600px';
+      side.append(filler);
+      const a1 = document.createElement('button');
+      a1.id = 'a1';
+      a1.type = 'button';
+      a1.textContent = 'A1';
+      document.body.append(side, a1);
+      window.__t = { reasons: [] };
+    });
+    const frames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const openFor = (id) => page.evaluate(async (anchorId) => {
+      const { openMenu } = await import('/src/ui/menus.js');
+      openMenu(document, document.querySelector(`#${anchorId}`), [{ label: 'One', onSelect() {} }, { label: 'Two', onSelect() {} }],
+        { onClose: (r) => window.__t.reasons.push(r) });
+    }, id);
+    const reasons = () => page.evaluate(() => window.__t.reasons);
+
+    // An element that does not hold the anchor scrolls: the menu stays.
+    await openFor('a1');
+    await expect(page.locator('.menu')).toHaveCount(1);
+    await page.evaluate(() => { document.querySelector('#side').scrollTop = 120; });
+    await frames();
+    expect(await page.evaluate(() => document.querySelector('#side').scrollTop)).toBeGreaterThan(0);
+    await expect(page.locator('.menu')).toHaveCount(1);
+    expect(await reasons()).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.menu')).toHaveCount(0);
+
+    // An element that holds the anchor (a scrolling dialog body) scrolls: the menu closes and the anchor has the focus.
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const more = document.createElement('button');
+      more.id = 'a2';
+      more.type = 'button';
+      more.textContent = 'More';
+      const tall = document.createElement('div');
+      tall.style.height = '3000px';
+      window.__t.reasons = [];
+      window.__t.d = openDialog(document, { title: 'Scrolling', content: [more, tall], actions: [{ label: 'OK', value: 'ok' }] });
+    });
+    await page.locator('#a2').focus();
+    await openFor('a2');
+    await expect(page.locator('dialog .menu')).toHaveCount(1);
+    expect(await page.evaluate(() => document.activeElement.closest('.menu') !== null)).toBe(true);
+    await page.evaluate(() => { document.querySelector('.dlg-body').scrollTop = 150; });
+    await expect(page.locator('.menu')).toHaveCount(0);
+    expect(await reasons()).toEqual(['scroll']);
+    await expect(page.locator('#a2')).toBeFocused();
+    await page.evaluate(() => window.__t.d.close());
+
+    // A resize closes it too, and the focus (which was in the menu) goes to the anchor.
+    await page.evaluate(() => { window.__t.reasons = []; });
+    await page.locator('#a1').focus();
+    await openFor('a1');
+    await expect(page.locator('.menu')).toHaveCount(1);
+    await page.setViewportSize({ width: 700, height: 500 });
+    await expect(page.locator('.menu')).toHaveCount(0);
+    expect(await reasons()).toEqual(['resize']);
+    await expect(page.locator('#a1')).toBeFocused();
   });
 });
 
