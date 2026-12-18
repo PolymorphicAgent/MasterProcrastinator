@@ -457,8 +457,8 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
 
    Classic only gets, puts and deletes records by id; it never enumerates the store. The preview has its own database (§4.10).
 4. **New settings use new keys under `mp.*`** (§4.5). Classic keys (`hw.sort`, `hw.particles`, `hw.particlesCount`,
-   `hw.particlesMax`, `hw.autosaveAttachments`, `noFirstVisit`, `lastLoadedVersion`) are read once to seed v2 and are
-   never written by v2. Theme keys are shared (§4.7).
+   `hw.particlesMax`, `hw.autosaveAttachments`, `noFirstVisit`, `lastLoadedVersion`) are read to seed v2 (the particle keys each time they are shown, until the first change in the new app writes
+   `mp.settings.particles`, v1.3.4) and are never written by v2. Theme keys are shared (§4.7).
 
 ### 4.2 Item fields (in `hw.tasks`)
 
@@ -768,6 +768,7 @@ extend it (unknown fields are kept, so adding a field is safe; a rename after th
   - max = `hw.particlesMax` if it is one (classic 1.1), else the larger of 10,000 and count;
   - both are capped at 1,000,000 (D28), and count is clamped to max;
   - on unless `hw.particles` is `'0'`.
+  - Particles are seeded when shown: each of `on`, `count` and `max` that `mp.settings.particles` doesn't hold with a valid type comes from classic's keys by the rule above, read each time; the first change in the new app writes all three (v1.3.4). Nothing is written at load.
 - Sort: `hw.sort` (manual, dueAsc, dueDesc, title).
 - `mp.lastSeenVersion` and `mp.welcomed` are never seeded: they are written only when a first-load dialog closes, or by the silent raise (v1.3.3, `firstLoadPlan`), in real mode, and only upward. A later planner adds no seed from `lastLoadedVersion`, which would suppress Welcome.
 - Seeding is per field: a v1.3.3 `mp.settings` that holds only `lastLightTheme` and `lastDarkTheme` doesn't stop v1.3.4's or v1.3.6's seeding of the other fields.
@@ -1010,7 +1011,7 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
 | `mp.protectedFiles` | `[id]`; written before a reference is removed, and shrunk only on a complete view (§4.8) | both | v2 |
 | `mp.classic` | `'1'` or absent | both | both, only on an explicit choice (§4.5, D26) |
 | `mp.reminders.enabled` | boolean inside `mp.reminders`; a value that doesn't parse counts as off | v2; classic at `/v1/` from v1.8.2 (this field only, D26) | v2 |
-| `hw.particlesMax` | a decimal integer string from 0 to 1,000,000; `hw.particlesCount` is read with the same cap (D28) | classic (v2 once, to seed) | classic |
+| `hw.particlesMax` | a decimal integer string from 0 to 1,000,000; `hw.particlesCount` is read with the same cap (D28) | classic (v2, to seed until the first change, §4.5) | classic |
 | `hw.mp_custom_themes_v1` | as today, plus v2's top-level fields; classic saves patch by id and merge `vars` | both | both |
 | `hw.mp_active_theme_v1` | theme id | both | both |
 | `mp.welcomed` | `'1'` or absent; per browser, never seeded, exported, imported or restored (§4.5) | v2 | v2 (`tx.markSeen`, v1.3.3) |
@@ -1120,7 +1121,7 @@ item's types, v1.2.5). File references follow §4.12.
     - "Reset to 5,000";
     - every value persists, seeded from classic as in §4.5.
   - Reduced motion draws a static field. Without WebGL, the controls are disabled with an explanation, and nothing throws
-    or logs an error (the renderer is created only after a WebGL context could be made).
+    or logs an error (the renderer is created only after a WebGL context could be made). The renderer is handed the context the module made on the page's canvas (v1.3.4), so three.js never asks for one itself.
 - **Reminders (O24, A3, U3):**
   - Lead times: 1 day, 1 hour, or a custom number of minutes, hours or days. An item can have several; Notifications sets the defaults.
   - A date-only item counts as due at the **all-day reminder time** (a setting, default 09:00 local), so "1 day before" fires the day before at 09:00.
