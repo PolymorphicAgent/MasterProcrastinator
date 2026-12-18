@@ -404,12 +404,24 @@ async function run() {
 // Preview: the copy is written back soon after a change (the writer's timer); leaving the tab flushes it at once, best effort.
 // A page that goes to the back/forward cache gives up everything in one synchronous step (a frozen page runs no promise
 // continuation) and reloads when it is restored, so it never holds `mp.preview` while nobody can see it.
-// Real mode: a page that becomes visible or is restored looks at the stored list again.
+// Real mode: a page that becomes visible or is restored looks at the stored list again, and re-reads the theme and the particle values
+// (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
+function lookAgain() {
+  S.store.resync();
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh()]) {
+    try {
+      refresh();
+    } catch (error) {
+      throwLater(error);
+    }
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
   if (mode === 'preview') {
     if (document.visibilityState === 'hidden' && S.writer !== null) S.writer.flush();
   } else if (document.visibilityState === 'visible' && !S.dead && S.store !== null) {
-    S.store.resync();
+    lookAgain();
   }
 });
 
@@ -432,7 +444,7 @@ window.addEventListener('pagehide', (e) => {
 window.addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
   if (mode === 'preview') location.reload();
-  else if (!S.dead && S.store !== null) S.store.resync();
+  else if (!S.dead && S.store !== null) lookAgain();
 });
 
 /** The boot, as a promise that never rejects. */

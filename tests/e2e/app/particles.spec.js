@@ -21,7 +21,7 @@
 //   Q6   Reset to 5,000 whatever Max is; a Reset that changes nothing
 //   Q7   the loop started whatever the query says
 //   Q8   colours read only at creation
-//   Q9   the control not following classic's keys (the first step fails)
+//   Q9   the control not following classic's keys (the first step fails); Q9b: `S.particles?.refresh()` or `theme.refresh()` dropped from the real-mode `pageshow` and `visibilitychange` handlers
 //   Q10  a refusal mapped to `saved`
 //   Q11  the control built over `adapters.local` in preview mode (the second open shows 9,000)
 //   Q12  the `context === null` check dropped (`makeRenderer(canvas, null)` runs, three logs its own error, the reason is 'renderer')
@@ -567,6 +567,37 @@ test('Q9. classic and another tab: classic\'s Amount moves the field until the n
   await expect.poll(async () => (await particlesState(page)).frames, 'time for the event to arrive').toBeGreaterThan(f + 30);
   expect(await particlesState(page)).toMatchObject({ count: 1500, points: 1500 });
   expect((await writesOf(page)).classic, 'the new app never writes classic\'s keys').toEqual([]);
+});
+
+test('Q9b. a page that is shown again re-reads what it missed (no storage event reaches a cached page): pageshow persisted and visibilitychange', async ({ page }) => {
+  await openReal(page);
+  await pick(page, 'points').toBe(5000);
+  expect(await particlesState(page)).toMatchObject({ count: 5000, source: 'stored' });
+  // A write made by this page itself fires no `storage` event here, which is what a page in the back/forward cache is spared too.
+  await page.evaluate(() => localStorage.setItem('hw.particlesCount', '7000'));
+  await page.waitForTimeout(300); // a negative check: nothing follows by itself
+  expect((await particlesState(page)).count).toBe(5000);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await pick(page, 'count').toBe(7000);
+  await pick(page, 'points').toBe(7000);
+  expect(await particlesState(page)).toMatchObject({ count: 7000, source: 'stored' });
+
+  await page.evaluate(() => localStorage.setItem('hw.particlesCount', '8000'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is visible
+  await pick(page, 'count').toBe(8000);
+
+  // and the theme: the stored active theme is applied to the page and to the field's colours
+  expect((await particlesState(page)).colors).toEqual(MIDNIGHT);
+  await page.evaluate(() => localStorage.setItem('hw.mp_active_theme_v1', 'arctic-frost'));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect.poll(async () => (await particlesState(page)).colors).toEqual({ h: 200, s: 0.6, l: 0.7, opacity: 0.5 });
+
+  // a pageshow that is not from the cache (persisted false) looks at nothing; nothing here wrote a stored value of the new app or of classic's keys
+  await page.evaluate(() => localStorage.setItem('hw.particlesCount', '9000'));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+  await page.waitForTimeout(300);
+  expect((await particlesState(page)).count).toBe(8000);
+  expect((await writesOf(page)).settings).toEqual([]);
 });
 
 // ----- Q10 -----
