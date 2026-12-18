@@ -24,7 +24,7 @@ import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
 import { FILES_DB, LOCK_GEN_KEY, PREVIEW_DB, createLocalAdapter, withTasksLock } from '../../src/core/adapters.js';
 import {
-  FIRST_LOAD_KEYS, FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, backupCause, createFirstLoad, dailyDue, dailyTick, isEmptyProfile, isRollback,
+  FIRST_LOAD_KEYS, FIRST_LOAD_KINDS, NOT_COUNTED_KEYS, ROLL_OFF_KINDS, SCHEMA, backupCause, createFirstLoad, dailyDue, dailyTick, isEmptyProfile, isRollback,
   readRollOff,
 } from '../../src/core/migrate.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS } from '../../src/core/store.js';
@@ -167,6 +167,20 @@ describe('the pure rules (items 15, 16)', () => {
     assert.equal(isEmptyProfile(['mp.settings']), false);
     assert.equal(isEmptyProfile(['mp.futureKey']), false);
     assert.throws(() => isEmptyProfile('hw.tasks'), (e) => e instanceof TypeError && /^isEmptyProfile: /.test(e.message));
+  });
+
+  test('isEmptyProfile (v1.3.3, D31): the seen keys alone, and with the first-load keys, leave a profile empty; any other key still counts', () => {
+    assert.equal(isEmptyProfile(['mp.welcomed']), true);
+    assert.equal(isEmptyProfile(['mp.lastSeenVersion']), true);
+    assert.equal(isEmptyProfile(['mp.welcomed', 'mp.lastSeenVersion']), true);
+    assert.equal(isEmptyProfile(['hw.schema', 'mp.lastBackupBuild', 'mp.lastBackupVersion', 'mp.lastRollOff', 'mp.welcomed', 'mp.lastSeenVersion']), true);
+    for (const other of ['hw.tasks', 'noFirstVisit', 'lastLoadedVersion', 'mp.settings', 'mp.tiles', 'hw.sort', 'mp.futureKey']) {
+      assert.equal(isEmptyProfile(['mp.welcomed', 'mp.lastSeenVersion', other]), false, other);
+      assert.equal(isEmptyProfile([other, 'mp.lastSeenVersion']), false, other);
+    }
+    assert.deepEqual([...NOT_COUNTED_KEYS], [...FIRST_LOAD_KEYS, 'mp.welcomed', 'mp.lastSeenVersion']);
+    assert.equal(Object.isFrozen(NOT_COUNTED_KEYS), true);
+    assert.deepEqual([...FIRST_LOAD_KEYS], ['hw.schema', 'mp.lastBackupBuild', 'mp.lastBackupVersion', 'mp.lastRollOff'], 'FIRST_LOAD_KEYS is unchanged (the one-writer rule)');
   });
 
   test('createFirstLoad: argument checks, and a frozen result with the four members', () => {
@@ -515,6 +529,46 @@ describe('an empty profile (item 12 step 3, item 16)', () => {
     await b.load();
     assert.equal(b.fl.lastRun().backups.pre2, 'written', 'noFirstVisit is a backed-up key');
     assert.equal(kindKeys(visited, 'pre2').length, 1);
+  });
+});
+
+describe('the seen keys do not make a profile non-empty (v1.3.3, D31)', () => {
+  const SEEN = { 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.3.3' };
+
+  test('a first-time visitor\'s profile after About (hw.schema, the build keys and mp.lastSeenVersion): a load and a tick take no daily, no prerelease on a new build and no pre2', async () => {
+    mock.timers.setTime(new Date(2026, 11, 15, 9, 0).getTime());
+    const w = storeWorld({ initial: { 'hw.schema': '2', 'mp.lastBackupBuild': 'build-0', 'mp.lastBackupVersion': '1.2.0', 'mp.lastSeenVersion': '1.3.3' } });
+    const a = boot(w, 'A', { build: 'build-1' });
+    const st = await a.load();
+    assert.equal(st.phase, 'ready');
+    assert.deepEqual({ ...a.fl.lastRun().backups }, { pre2: 'already', prerelease: 'covered', daily: 'skipped', rollOff: null });
+    assert.deepEqual(w.backupKeys().filter((k) => !k.startsWith('b_shadow_')), [], 'a backup of nothing');
+    mock.timers.tick(20 * 60_000);
+    assert.deepEqual({ ...(await finish(dailyTick(a.store, a.fl))) }, { status: 'skipped' });
+    assert.deepEqual(kindKeys(w, 'daily'), []);
+  });
+
+  test('the seen keys before v2\'s first load (a seed, a hand-made profile): no pre2, hw.schema written, the store ready and writable (mutation: NOT_COUNTED_KEYS without mp.lastSeenVersion)', async () => {
+    for (const initial of [{ 'mp.lastSeenVersion': '1.3.3' }, { 'mp.welcomed': '1' }, SEEN]) {
+      const w = storeWorld({ initial });
+      const a = boot(w);
+      const st = await a.load();
+      assert.equal(st.phase, 'ready', JSON.stringify(initial));
+      assert.equal(st.readOnly, null);
+      assert.equal(a.fl.lastRun().backups.pre2, 'empty');
+      assert.deepEqual(w.backupKeys().filter((k) => !k.startsWith('b_shadow_')), []);
+      assert.equal(w.read('hw.schema'), '2');
+      for (const [k, v] of Object.entries(initial)) assert.equal(w.read(k), v, 'the seen keys are left as they were');
+      await a.store.close();
+    }
+  });
+
+  test('one other key still counts: the seen keys beside noFirstVisit take a pre2', async () => {
+    const w = storeWorld({ initial: { ...SEEN, noFirstVisit: 'true' } });
+    const a = boot(w);
+    await a.load();
+    assert.equal(a.fl.lastRun().backups.pre2, 'written');
+    assert.equal(kindKeys(w, 'pre2').length, 1);
   });
 });
 

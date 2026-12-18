@@ -38,6 +38,14 @@ export const FIRST_LOAD_KINDS = Object.freeze(['pre2', 'prerelease', 'daily']);
 export const ROLL_OFF_KINDS = Object.freeze(['prerelease', 'daily']);
 export const FIRST_LOAD_KEYS = Object.freeze([KEYS.schema, KEYS.lastBackupBuild, KEYS.lastBackupVersion, KEYS.lastRollOff]);
 
+/**
+ * The keys that never make a profile non-empty (v1.3.3, D31): the first-load keys and the two seen keys. A first-time visitor's About dialog writes
+ * `mp.lastSeenVersion` on a profile whose first load already wrote `hw.schema`; counted, a profile holding only the seen keys would take a `daily`
+ * and a `prerelease` per build (backups of nothing), and, where they exist before v2's first load, a `pre2`. Both are per-browser bookkeeping that
+ * a restore never writes (§4.9), so they carry nothing a backup must keep.
+ */
+export const NOT_COUNTED_KEYS = Object.freeze([...FIRST_LOAD_KEYS, KEYS.welcomed, KEYS.lastSeenVersion]);
+
 const BACKUP_CAUSES = Object.freeze(['full', 'timeout', 'unavailable']);
 
 function fail(fnName, what) {
@@ -128,7 +136,7 @@ export function readRollOff(raw) {
  */
 export function isEmptyProfile(keys) {
   if (!Array.isArray(keys)) throw fail('isEmptyProfile', 'keys must be an array');
-  return !keys.some((k) => isBackedUpKey(k) && !FIRST_LOAD_KEYS.includes(k));
+  return !keys.some((k) => isBackedUpKey(k) && !NOT_COUNTED_KEYS.includes(k));
 }
 
 const isNewerSchema = (s) => s !== null && s !== '' && s !== SCHEMA;

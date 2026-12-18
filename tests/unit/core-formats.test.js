@@ -31,7 +31,8 @@
 // of 15 digits. v1.2.4's: `hw.schema` written as `'3'`, the roll-off record written with the `date` as a string, a moved attachment entry written
 // with its keys in another order (schema.js's normalizeAttachments), and `FIRST_LOAD_KINDS` with a fourth kind. v1.2.5's: the export's members in another
 // order (io.js's exportDataIn), and one field of each of the other formats changed (the conflict copy's `importedFrom` key, the theme copy's name suffix, the
-// imported attachment's key order).
+// imported attachment's key order). v1.3.3's (brief item 2): the seen keys written out (`mp.welcomed` `'1'`, `mp.lastSeenVersion` the given version's text);
+// the version written as `v1.3.3`, `mp.welcomed` written as `'true'` and the two written in the other order each fail the last describe.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -50,12 +51,13 @@ import { ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IM
 import { STORAGE_DEADLINE_MS } from '../../src/core/storage.js';
 import { THEME_VALUE_MAX } from '../../src/core/themeschema.js';
 import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
-import { PLACE_IDS_MAX } from '../../src/core/schema.js';
+import { KEYS, PLACE_IDS_MAX } from '../../src/core/schema.js';
 import {
   BUSY_AFTER_MS, FOREIGN_SEALS_MAX, GROUP_KEYS, INLINE_CAUSE_ORDER, LOCK_WAIT_MS, RAW_EXPORT_KEYS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf,
 } from '../../src/core/store.js';
 
 const NOW = 1_800_000_000_000;
+const KEYS_OF_SEEN = () => [KEYS.welcomed, KEYS.lastSeenVersion];
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW }));
 afterEach(() => mock.timers.reset());
@@ -719,5 +721,46 @@ describe('the export and import formats of v1.2.5 (roadmap section 4.13), writte
     assert.equal(ALIGN_BUDGET_CELLS, 4_000_000, 'ALIGN_BUDGET_CELLS (table cells of one Merge decision, fix loop 2 FX5-16)');
     assert.equal(THEME_VALUE_MAX, 64, 'THEME_VALUE_MAX');
     assert.equal(STORAGE_DEADLINE_MS, 5000, 'STORAGE_DEADLINE_MS');
+  });
+});
+
+describe('the seen keys of v1.3.3 (roadmap section 4.5 and 4.12; brief item 2), written out', () => {
+  const opened = [];
+  afterEach(async () => {
+    const closes = opened.splice(0).map((st) => st.close());
+    try {
+      await worldFinish(Promise.all(closes), 120000);
+    } catch {
+      // nothing more to wait for
+    }
+  });
+
+  async function markWith(version) {
+    const w = storeWorld({ initial: { ...sealedLocal(JSON.stringify([item('t_a')])), 'hw.schema': '2', noFirstVisit: 'true' } });
+    const t = w.tab('A');
+    opened.push(t.store);
+    await worldFinish(t.store.load(), 400);
+    await worldFinish(t.store.idle(), 6000);
+    const res = await worldFinish(t.store.run('seen', async (tx) => tx.markSeen({ welcomed: true, version })));
+    return { w, res };
+  }
+
+  test('mp.welcomed is exactly the one-character string "1" and mp.lastSeenVersion is the given version text byte for byte, in that order', async () => {
+    const { w, res } = await markWith('1.3.3');
+    assert.equal(res.status, 'written');
+    assert.equal(w.read('mp.welcomed'), '1', 'mp.welcomed: the string "1", not JSON and not "true"');
+    assert.equal(w.read('mp.lastSeenVersion'), '1.3.3', 'mp.lastSeenVersion: the version text, no quotes and no "v"');
+    const keys = w.origin.log.filter((e) => e.tab !== null && (e.key === 'mp.welcomed' || e.key === 'mp.lastSeenVersion')).map((e) => [e.key, e.op, e.value]);
+    assert.deepEqual(keys, [['mp.welcomed', 'set', '1'], ['mp.lastSeenVersion', 'set', '1.3.3']], 'the order of the two writes');
+  });
+
+  test('the version is kept as given, prerelease and build included (mp.lastSeenVersion is the text of the version)', async () => {
+    const { w } = await markWith('1.3.3-rc.1+b5');
+    assert.equal(w.read('mp.lastSeenVersion'), '1.3.3-rc.1+b5');
+  });
+
+  test('the key names are written out', () => {
+    // the stored names are part of the frozen formats of roadmap 4.12: a change says why in its progress file
+    assert.deepEqual(KEYS_OF_SEEN(), ['mp.welcomed', 'mp.lastSeenVersion']);
   });
 });

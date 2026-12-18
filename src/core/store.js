@@ -26,13 +26,14 @@
 //   - `run` (item 21): the lower layer for v1.2.4's undo, inline move and `daily` check and v1.2.5's import and restore: the pipeline, the read
 //     loop, then `fn(tx)`; with `allowUnreadable` it is the way out of an unreadable `hw.tasks` (item 6's steps wait for it).
 //     `tx.setActiveTheme(id, { restore })` (v1.2.5) is the one write of `hw.mp_active_theme_v1`, for a restore's themes group and its Undo.
+//     `tx.markSeen({ welcomed, version })` (v1.3.3) is the one write of `mp.welcomed` and `mp.lastSeenVersion`, when a first-load dialog closes.
 //   - "Export raw data" (`rawExportOf`), the debounced `shadow` and `maintain`, the pending counts and `idle()`.
 //
 // Every lock request passes `local: options.local` (the fresh-read guard of adapters.js). Inside the lock nothing is awaited but file-store
 // calls and the functions of refs.js and backups.js (all with deadlines), the load's hooks and the 250 ms re-read; every read, patch and
 // write of a key happens in one synchronous step after the last await before it, and `isHeld` is checked after every await.
 //
-// It must never: write a key outside the ones above, `hw.mp_active_theme_v1` (`tx.setActiveTheme` only) or `mp.lockGen` (adapters.js does), touch `localStorage` or `indexedDB` itself (only
+// It must never: write a key outside the ones above, `hw.mp_active_theme_v1` (`tx.setActiveTheme` only), `mp.welcomed` or `mp.lastSeenVersion` (`tx.markSeen` only) or `mp.lockGen` (adapters.js does), touch `localStorage` or `indexedDB` itself (only
 // through the adapters it is given), log, alert, confirm or prompt, touch the DOM, put a stored value into an error or a notice (notices
 // hold ids, counts, causes and times only), write before the load has finished or over an unreadable list, adopt an old tab's list without
 // a `foreign` backup or the pending state, or report a failed write as a success. The clock and the timers are the globals `Date.now()`,
@@ -46,7 +47,7 @@ import { newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
 import { KEYS, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
-import { isVersion } from './semver.js';
+import { compareVersions, isVersion } from './semver.js';
 
 export const BUSY_AFTER_MS = 1000;
 export const LOCK_WAIT_MS = 20000;
@@ -2304,6 +2305,41 @@ export function createStore(options) {
     return { status: 'written', before, ctx };
   }
 
+  /**
+   * `tx.markSeen` in the lock (v1.3.3, item 2): the two seen keys, in one synchronous step: both read, `mp.welcomed` planned as `'1'` when asked and
+   * not already exactly `'1'`, `mp.lastSeenVersion` planned when the stored value is not a version or is below `version` (it only moves up, §2.7), then
+   * `mp.welcomed` written first and `mp.lastSeenVersion` second; a failed write stops there and names what was written before it. No shadow and no
+   * `change` event: neither key is shown by the store or restored from a backup.
+   */
+  function markSeenInLock(held, { welcomed, version }) {
+    const ctx = {};
+    if (isDead(held)) return { status: 'failed', cause: deadCause(), ctx };
+    let storedWelcomed;
+    let storedVersion;
+    try {
+      storedWelcomed = local.get(KEYS.welcomed);
+      storedVersion = local.get(KEYS.lastSeenVersion);
+    } catch (error) {
+      return { status: 'failed', cause: 'unavailable', error, ctx };
+    }
+    const plan = [];
+    if (welcomed === true && storedWelcomed !== '1') plan.push([KEYS.welcomed, '1']);
+    if (version !== undefined && (!isVersion(storedVersion) || compareVersions(storedVersion, version) < 0)) plan.push([KEYS.lastSeenVersion, version]);
+    if (plan.length === 0) return { status: 'noop', ctx };
+    const wrote = [];
+    for (const [key, value] of plan) {
+      try {
+        local.set(key, value);
+      } catch (error) {
+        if (error instanceof ReadOnlyError) throw error;
+        writeFailed(causeOf(error), key);
+        return { status: 'failed', cause: causeOf(error), error, wrote, ctx };
+      }
+      wrote.push(key);
+    }
+    return { status: 'written', wrote, ctx };
+  }
+
   function makeTx(held, st) {
     const dead = () => ({ status: 'failed', cause: deadCause(), ctx: {} });
     return Object.freeze({
@@ -2337,6 +2373,14 @@ export function createStore(options) {
         const valid = id === null || (typeof id === 'string' && (restore || (id.length >= 1 && id.length <= 200)));
         if (!valid) throw fail('setActiveTheme', 'id must be null or a string of 1 to 200 characters');
         return setActiveThemeInLock(held, id);
+      },
+      markSeen(opts) {
+        if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) throw fail('markSeen', 'options must be an object');
+        const { welcomed, version } = opts;
+        if (welcomed !== undefined && welcomed !== true) throw fail('markSeen', 'options.welcomed must be true or absent');
+        if (version !== undefined && !isVersion(version)) throw fail('markSeen', 'options.version must be a version');
+        if (welcomed === undefined && version === undefined) throw fail('markSeen', 'options.welcomed or options.version is required');
+        return markSeenInLock(held, { welcomed, version });
       },
     });
   }
