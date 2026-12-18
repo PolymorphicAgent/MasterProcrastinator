@@ -18,6 +18,7 @@
 //   T4  no pause on focusin
 //   T5  no move of a shown toast into a dialog at open (the click on its Undo fails)
 //   T6  no `mp-moved` listener in toasts.js (Firefox and WebKit: the toast stays after the time left)
+//   T7  `width: max-content` dropped from .toast (the toast is 195 px wide at 390 px)
 //   M1  the arrows skipping disabled items; the reason span inside the button; preventDefault on Tab; Space activating on keydown; onSelect
 //       before the anchor's focus; Esc without preventDefault (M4 fails)
 //   M3  closing on every scroll (End closes it)
@@ -527,6 +528,24 @@ test.describe('toasts', () => {
     await page.clock.runFor(1);
     await expect(toast(page)).toHaveCount(0);
     expect(await closedOf(page)).toBe('timeout');
+  });
+
+  test('T7 a toast on a phone is as wide as its text, up to 92vw, not 50vw (FX2-2)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openReady(page, { clock: true });
+    await page.mouse.move(2, 2);
+    await show(page, { text: 'Task deleted: a long enough title', action: 'Undo' });
+    const box = await toast(page).boundingBox();
+    expect(box.width).toBeGreaterThan(390 * 0.5 + 40); // shrink-to-fit under left: 50% would give exactly 195
+    expect(box.width).toBeLessThanOrEqual(390 * 0.92 + 0.5);
+    expect(box.height).toBeLessThan(70); // one line of text, not a wrapped column
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    // A text too long for one line wraps at the cap and stays on screen.
+    await show(page, { text: 'x'.repeat(30) + ' word '.repeat(30), action: 'Undo' });
+    const big = await toast(page).boundingBox();
+    expect(big.width).toBeLessThanOrEqual(390 * 0.92 + 0.5);
+    expect(big.width).toBeGreaterThan(390 * 0.9 - 2);
   });
 });
 

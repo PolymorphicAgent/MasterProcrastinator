@@ -147,6 +147,7 @@ dialog.mp-dialog::backdrop {
   border-radius: 14px;
   box-shadow: var(--toast-shadow);
   font-size: 14px;
+  width: max-content;
   max-width: 92vw;
   text-align: center;
 }
