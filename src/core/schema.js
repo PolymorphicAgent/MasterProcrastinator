@@ -596,6 +596,12 @@ export function insertAt(list, item, place = {}) {
 const PARTICLE_CAP = 1000000;
 const PARTICLE_DEFAULT_COUNT = 5000;
 const PARTICLE_DEFAULT_MAX = 10000;
+
+/** The particle limits (§4.5, D28): the cap of Amount and Max, and the defaults of Amount and of Max. */
+export const PARTICLE_LIMITS = Object.freeze({ cap: PARTICLE_CAP, count: PARTICLE_DEFAULT_COUNT, max: PARTICLE_DEFAULT_MAX });
+
+/** Classic's three particle keys (§4.12), by the member names of the "classic raws" objects. */
+export const PARTICLE_SEED_KEYS = Object.freeze({ particles: 'hw.particles', particlesCount: 'hw.particlesCount', particlesMax: 'hw.particlesMax' });
 const SORTS = ['manual', 'dueAsc', 'dueDesc', 'title'];
 
 const isBoolean = (v) => typeof v === 'boolean';
@@ -730,6 +736,77 @@ export function seedSettings(raws) {
     sort: typeof sort === 'string' && SORTS.includes(sort) ? sort : 'manual',
     particles: { on: particles !== '0', count: Math.min(count, max), max },
   };
+}
+
+const wholeNumberString = (v) => typeof v === 'string' && /^[0-9]+$/.test(v);
+
+/**
+ * The particle values the page shows, per field (v1.3.4). `raw` is a parsed `mp.settings` object (`{}` for an absent, empty
+ * or unreadable key), `classicRaws` the raw strings of classic's `hw.particles`, `hw.particlesCount` and `hw.particlesMax`
+ * (anything but a string counts as absent). A field `mp.settings.particles` holds with a valid type (`on` a boolean, `count`
+ * and `max` safe integers, clamped into 0..1,000,000) is the user's; every other field is seeded from classic's keys by
+ * `seedSettings`' rule, read each time. Returns a frozen `{ on, count, max, stored }`, `stored.x` saying whether `x` was a
+ * stored field. Nothing is written.
+ */
+export function particlesOf(raw, classicRaws) {
+  checkObjectArg('particlesOf', 'raw', raw);
+  checkObjectArg('particlesOf', 'classicRaws', classicRaws);
+  const p = Object.hasOwn(raw, 'particles') && isObject(raw.particles) ? raw.particles : {};
+  const own = (name) => (Object.hasOwn(p, name) ? p[name] : undefined);
+  const raws = {};
+  for (const name of Object.keys(PARTICLE_SEED_KEYS)) raws[name] = Object.hasOwn(classicRaws, name) ? classicRaws[name] : undefined;
+  const storedOn = isBoolean(own('on'));
+  const storedCount = Number.isSafeInteger(own('count'));
+  const storedMax = Number.isSafeInteger(own('max'));
+  const on = storedOn ? p.on : raws.particles !== '0';
+  let count0 = PARTICLE_DEFAULT_COUNT;
+  if (storedCount) count0 = clampInt(p.count);
+  else if (wholeNumberString(raws.particlesCount)) count0 = Math.min(Number(raws.particlesCount), PARTICLE_CAP);
+  let max = Math.min(Math.max(PARTICLE_DEFAULT_MAX, count0), PARTICLE_CAP);
+  if (storedMax) max = clampInt(p.max);
+  else if (wholeNumberString(raws.particlesMax)) max = Math.min(Number(raws.particlesMax), PARTICLE_CAP);
+  return Object.freeze({ on, count: Math.min(count0, max), max, stored: Object.freeze({ on: storedOn, count: storedCount, max: storedMax }) });
+}
+
+const isCount = (v) => Number.isSafeInteger(v) && v >= 0 && v <= PARTICLE_CAP;
+
+/**
+ * The particle values after a change, pure. `values` is `{ on, count, max }`; `change` has exactly one own key: `on` (a
+ * boolean), `count` (a safe integer 0..1,000,000, kept at or below Max), `max` (a safe integer 1..1,000,000, which lowers
+ * `count` with it) or `reset` (exactly `true`: `count` to the smaller of 5,000 and Max). Returns a frozen `{ on, count, max }`.
+ */
+export function nextParticles(values, change) {
+  checkObjectArg('nextParticles', 'values', values);
+  const bad = () => new TypeError('nextParticles: change is not a valid particle change');
+  if (!isObject(change)) throw bad();
+  const keys = Object.keys(change);
+  if (keys.length !== 1) throw bad();
+  const key = keys[0];
+  const v = change[key];
+  const { on, count, max } = values;
+  if (key === 'on' && isBoolean(v)) return Object.freeze({ on: v, count, max });
+  if (key === 'count' && isCount(v)) return Object.freeze({ on, count: Math.min(v, max), max });
+  if (key === 'max' && isCount(v) && v >= 1) return Object.freeze({ on, count: Math.min(count, v), max: v });
+  if (key === 'reset' && v === true) return Object.freeze({ on, count: Math.min(PARTICLE_DEFAULT_COUNT, max), max });
+  throw bad();
+}
+
+/**
+ * The new raw `mp.settings` of a particle change, or `null` when nothing would change. The patch writes exactly what the page
+ * shows: every field that is not stored (the snapshot of classic's keys), every stored field whose stored value differs from the
+ * shown one, and every field the change moved. Unknown fields of `particles` and every other field of `raw` are kept.
+ */
+export function particlesPatch(raw, classicRaws, change) {
+  checkRawArg('particlesPatch', raw);
+  const cur = particlesOf(raw, classicRaws);
+  const next = nextParticles(cur, change);
+  if (next.on === cur.on && next.count === cur.count && next.max === cur.max) return null;
+  const p = Object.hasOwn(raw, 'particles') && isObject(raw.particles) ? raw.particles : {};
+  const fields = {};
+  for (const name of ['on', 'count', 'max']) {
+    if (!cur.stored[name] || p[name] !== cur[name] || next[name] !== cur[name]) fields[name] = next[name];
+  }
+  return patchSettings(raw, { particles: fields });
 }
 
 // ---------- mp.tiles (§4.5) ----------
