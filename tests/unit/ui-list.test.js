@@ -797,6 +797,23 @@ describe('the checkbox', () => {
     assert.notEqual(m.toastButton(), null);
     assert.equal(m.card('One').parent, m.completedUl());
   });
+
+  test('FX6-3: the box of a card whose id repeats shows its own model after the first item was completed', async () => {
+    const m = mount({ list: [task('dup', { title: 'First' }), task('dup', { title: 'Second' })] });
+    // the click on the second card completes the FIRST item (classic's rule): the second card's model does not change
+    m.store.script.updateItem = () => {
+      m.store.setList([task('dup', { title: 'First', completed: true }), task('dup', { title: 'Second' })]);
+      return { status: 'written', id: 'dup', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+    const second = controlOf(m.card('Second'), 'chk');
+    second.click();
+    assert.equal(second.checked, true, 'the browser toggled it');
+    await microtasks();
+    assert.deepEqual(m.titles('completed'), ['First']);
+    assert.deepEqual(m.titles('active'), ['Second']);
+    assert.equal(second.checked, false, 'the second card is still active, and its box says so');
+    assert.equal(controlOf(m.card('First'), 'chk').checked, true);
+  });
 });
 
 // ---------- (f): the search bar ----------

@@ -914,6 +914,7 @@ test('L14e. repeated ids and ids that look like keys give distinct cards; a repe
   await chkOf(page, 'Dup second').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.completed('Dup first')}Undo`);
   await titlesAre(page, 'completed', ['Dup first']);
+  await expect(chkOf(page, 'Dup second'), 'the clicked box shows the item it stands for, which is still active (FX6-3)').not.toBeChecked();
   const list = await storedList(page);
   expect(list.map((t) => [t.title, t.completed])).toEqual([['Dup first', true], ['Dup second', false], ['Hash two', false], ['No id', false], ['At three', false]]);
   // the others are their own items

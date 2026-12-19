@@ -143,9 +143,9 @@ export function createList(doc, options = {}) {
 
   const handlers = {
     onToggle(key, checked, input) {
-      actions.complete(key, checked).then((res) => {
-        if (res !== null && res.status === 'written') return;
-        // The browser already toggled the box and a refusal or a failure emits no change: put it back at once.
+      actions.complete(key, checked).then(() => {
+        // The browser already toggled the box. A refusal or a failure emits no change, and a card of a repeated id completes the FIRST item, so its own
+        // model does not change either: after any result the box shows what the card's current model says (a moved card's redraw has run by now).
         const entry = cards.get(key);
         const model = entry === undefined ? null : modelOf(entry.li);
         if (model !== null) input.checked = model.completed;
