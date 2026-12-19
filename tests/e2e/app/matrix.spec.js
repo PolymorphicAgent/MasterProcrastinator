@@ -1,19 +1,23 @@
-// The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth): every preset in nine
-// scenes, in the three Chromium projects, so the parent's look review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). One test per
-// preset per project (30 runs, nine PNGs each: 270), tagged
-// @matrix: `npm test` skips it, `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
+// The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
+// ninth with four list scenes): every preset in twelve scenes, in the three Chromium projects, so the parent's look review in Finalize sees all ten presets at
+// 1440, 1024 and 390 px (DoD 5). Two tests per preset per project (60 runs, twelve PNGs per preset per project: 360), tagged @matrix: `npm test` skips it,
+// `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
-// Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts and the end of every
-// finite animation (reduced motion is emulated, so the title is typed in full and nothing loops), and writes
+// Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts, the end of every
+// finite animation (reduced motion is emulated, so the title is typed in full and nothing loops) and the list's pictures, and writes
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
-// is the page's theme) and the guard's cleanliness: the PNGs are what it is for.
+// is the page's theme) and the guard's cleanliness: the PNGs are what it is for. **The clock is fixed** (`page.clock.setFixedTime('2026-12-19T10:00')`, set
+// before each scene's `goto`; the one scene on the drag harness page needs none), so a due label such as "Today • due today" reads the same in every run, and
+// every scene shows cards, whose pictures (`imagesSettled`) are in before the shot.
 //
-// Scenes: `shell` (seen keys, a fixture list), `settings-appearance`, `settings-particles` (v1.3.4: Appearance scrolled to Background particles),
-// `settings-about` (the notes and ABOUT loaded), `welcome` (a returning profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with
-// `mp.welcomed`) and `about` (an empty profile that holds only the active key). v1.3.5's two scenes are on the drag harness page
-// (`tests/harness/drag.html?preset=<id>`, no seed: the harness touches no storage): `drag-list` (a mouse drag of item 3 held over the gap between items
-// 5 and 6: the ghost, the faded source and the drop line) and `drag-cells` (the chip `c1` held over day 12: the ghost and the marked cell); each is shot
-// mid-drag, then Escape and the mouse up. v1.3.6 may replace `drag-list` with a scene on its real cards and v1.5.2 `drag-cells` with its calendar's.
+// The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
+// `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
+// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with `mp.welcomed`) and `about` (an empty profile that holds only the active key).
+// The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), `search` (`v2-classic-edited`,
+// the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and `drag-cards` (`v1-classic-shared-files` with `hw.sort`
+// absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
+// the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
+// its calendar's).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -28,11 +32,14 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { seed } from '../../helpers/seed.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
-import { particlesState, seedApp, themeState, waitBooted } from './support.js';
+import {
+  dragCard, imagesSettled, openCardMenu, particlesState, seedApp, themeState, waitBooted,
+} from './support.js';
 
 guard();
 
 const ACTIVE = 'hw.mp_active_theme_v1';
+const NOW = new Date(2026, 11, 19, 10, 0, 0); // the fixed clock of every scene that runs the app
 
 const dialogNamed = (page, name) => page.getByRole('dialog', { name, exact: true });
 
@@ -125,27 +132,59 @@ const SCENES = [
 ];
 
 /**
- * The harness scenes (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
- * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
+ * The list scenes (v1.3.6), on /real.html like the first seven: `seedIt`, `reach` and the optional `finish` (ends a held drag: Escape, then the mouse up).
  */
-const HARNESS_SCENES = [
+const LIST_SCENES = [
   {
-    name: 'drag-list',
-    reach: async (page, id) => {
-      await page.goto(`/tests/harness/drag.html?preset=${id}`);
-      await expect(page.locator('#status')).toHaveText('ready');
-      await expectHarnessTheme(page, id);
+    name: 'card-menu',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const menu = await openCardMenu(page, 'Shares icon and attachment');
+      await expect(menu.getByRole('menuitemradio')).toHaveCount(6);
+      await expect(menu.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: 'search',
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ sort: 'dueAsc' }) } }),
+    reach: async (page) => {
+      await expect(page.locator('#search-bar')).toBeVisible(); // a stored sort opens the bar
+      await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveValue('dueAsc');
+      await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('classic');
+      expect(await page.locator('#list .active-cards .card').count()).toBeGreaterThan(0);
+    },
+  },
+  {
+    name: 'completed',
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      await page.locator('#list summary').click();
+      await expect(page.locator('#list details.b-acc')).toHaveAttribute('open', '');
+      expect(await page.locator('#list .completed-cards .card').count()).toBeGreaterThan(0);
+    },
+  },
+  {
+    name: 'drag-cards',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }), // hw.sort is absent: manual order
+    reach: async (page) => {
+      expect(await page.locator('#list .active-cards .card .drag-handle').count(), 'at least three Active cards have a handle').toBeGreaterThanOrEqual(3);
       await page.evaluate(() => window.scrollTo(0, 0));
-      const handle = await page.locator('#list li').nth(2).locator('.drag-handle').boundingBox();
-      const item6 = await page.locator('#list li').nth(5).boundingBox();
-      const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
-      await page.mouse.move(from.x, from.y);
-      await page.mouse.down();
-      await page.mouse.move(from.x + 60, item6.y - 4, { steps: 5 });
+      await dragCard(page, 'Shares icon and attachment (copy)', null, { hold: true });
       await expect(page.locator('.drop-line')).toBeVisible();
       await expect(page.locator('.drag-ghost')).toHaveCount(1);
     },
+    finish: async (page) => {
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+    },
   },
+];
+
+/**
+ * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
+ * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
+ */
+const HARNESS_SCENES = [
   {
     name: 'drag-cells',
     reach: async (page, id) => {
@@ -184,34 +223,54 @@ async function fieldDrawn(page) {
   }, { message: 'the particle field drew a textured frame' }).toBe(true);
 }
 
+/** The page's reduced motion and the seeded generator of `Math.random` (mulberry32, seed 1): what every scene needs for a stable PNG. */
+async function prepare(page) {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    let a = 1; // mulberry32, seed 1
+    Math.random = () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  });
+}
+
+const shotPath = (testInfo, id, scene) => path.join(testInfo.project.outputDir, 'matrix', `${id}-${scene.name}-${testInfo.project.name}.png`);
+
+/** One scene of the app: a fresh seed, the fixed clock, the ready boot, the scene's state, the field's first frame, every picture in, the shot. */
+async function appScene(page, testInfo, id, scene) {
+  await scene.seedIt(page, id);
+  await page.clock.setFixedTime(NOW);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page), `${scene.name}: the page is ready`).toBe('ready');
+  expect((await themeState(page)).id, `${scene.name}: the preset is the page's theme`).toBe(id);
+  await scene.reach(page, id);
+  await fieldDrawn(page);
+  await imagesSettled(page);
+  await settle(page);
+  await page.screenshot({ path: shotPath(testInfo, id, scene) });
+  if (scene.finish) await scene.finish(page);
+}
+
 for (const id of PRESET_THEME_IDS) {
-  test(`the ${id} preset in nine scenes @matrix`, async ({ page }, testInfo) => {
-    // nine scenes of one load each, by design: this is the matrix's budget, not a slow assertion
-    test.setTimeout(215_000);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.addInitScript(() => {
-      let a = 1; // mulberry32, seed 1
-      Math.random = () => {
-        a = (a + 0x6D2B79F5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      };
-    });
-    for (const scene of SCENES) {
-      await scene.seedIt(page, id);
-      await page.goto(REAL_URL);
-      expect(await waitBooted(page), `${scene.name}: the page is ready`).toBe('ready');
-      expect((await themeState(page)).id, `${scene.name}: the preset is the page's theme`).toBe(id);
-      await scene.reach(page, id);
-      await fieldDrawn(page);
-      await settle(page);
-      await page.screenshot({ path: path.join(testInfo.project.outputDir, 'matrix', `${id}-${scene.name}-${testInfo.project.name}.png`) });
-    }
+  test(`the ${id} preset in the shell and Settings scenes @matrix`, async ({ page }, testInfo) => {
+    // seven scenes of one load each, by design: this is the matrix's budget, not a slow assertion
+    test.setTimeout(170_000);
+    await prepare(page);
+    for (const scene of SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the list scenes @matrix`, async ({ page }, testInfo) => {
+    // five scenes of one load each (four of the app and the harness page's)
+    test.setTimeout(130_000);
+    await prepare(page);
+    for (const scene of LIST_SCENES) await appScene(page, testInfo, id, scene);
     for (const scene of HARNESS_SCENES) {
       await scene.reach(page, id);
       await settle(page);
-      await page.screenshot({ path: path.join(testInfo.project.outputDir, 'matrix', `${id}-${scene.name}-${testInfo.project.name}.png`) });
+      await page.screenshot({ path: shotPath(testInfo, id, scene) });
       await page.keyboard.press('Escape');
       await page.mouse.up();
     }
