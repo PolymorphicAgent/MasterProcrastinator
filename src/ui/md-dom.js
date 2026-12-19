@@ -10,7 +10,7 @@
 // token's `text` as text. A second gate, cheap: a link whose href does not parse with `new URL()` to `http:` or `https:` is drawn as its `source` text,
 // never as an `<a>`. Children are built recursively (code, bold and italic hold text, links and each other; a list holds items; an item holds a line).
 //
-// It must never: use an HTML sink (`innerHTML`, `insertAdjacentHTML`, `outerHTML`), set a `style`, call `setAttribute` for `href`, log, or throw for any text
+// It must never: use any HTML-string sink (the three the core-greps rule names), set a `style`, call `setAttribute` for `href`, log, or throw for any text
 // (a `text` that is not a string gives an empty fragment, as `parseMarkdown` gives `[]`; a token of a kind it doesn't know is left out).
 
 import { parseMarkdown } from '../core/markdown.js';
