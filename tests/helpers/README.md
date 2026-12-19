@@ -798,7 +798,7 @@ promise), never on a delay.
     and a new `make` stand for a reload of the preview). The store is kept as `window.__s` and the first-load object as
     `window.__fl`; it is not loaded, the spec calls `load({ backups: __fl.backups, migrate: __fl.migrate })`.
   `tests/e2e/core/migrate.spec.js` seeds with `seed` and `sealedLocal`, opens classic beside the page for its fifth test, and
-  runs WebKit reduced with an `untestable` annotation (no Blob can be stored there; see CLAUDE.md's projects bullet).
+  runs WebKit reduced with an `untestable` annotation (no Blob can be stored there; see docs/codebase.md's projects bullet).
 
 **Added in v1.2.5: import, export, restore and the Undo.** `core-io-export`, `core-io-import`, `core-io-restore` and `core-io-faults`
 use `storeWorld` as above (`core-io-import` seeds `v2-classic-edited.json`'s four records unless a case says "unseeded"); what is new:
@@ -837,7 +837,7 @@ use `storeWorld` as above (`core-io-import` seeds `v2-classic-edited.json`'s fou
   `createIO` over it, kept as `window.__s`, `window.__fl` and `window.__io2`; not loaded) and `text(blob)`. **A test that makes a second store
   first awaits `window.__s.close()`**: the first store's debounced shadow (5 s after a load or write) would otherwise write a `b_shadow` record
   and `mp.protectedFiles` into the next profile. `tests/e2e/core/io.spec.js` seeds classic with `seed`, opens classic beside the page for the
-  restore tests, gates on `canStoreBlob()` and runs WebKit reduced with an `untestable` annotation (see CLAUDE.md's projects bullet).
+  restore tests, gates on `canStoreBlob()` and runs WebKit reduced with an `untestable` annotation (see docs/codebase.md's projects bullet).
 
 ## Service-worker tests (`swserver.js`, `rawchrome.js`, `tests/harness/sw-page.*`, v1.1.5)
 
