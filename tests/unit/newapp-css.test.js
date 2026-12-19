@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { REPO_ROOT } from '../helpers/paths.js';
+import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
 const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'overlays.css', 'preview.css', 'settings.css', 'tokens.css'];
@@ -529,11 +530,6 @@ describe('the particle judge, on planted sheets (it can fail)', () => {
 });
 
 // ---------- v1.3.5: Pointer drag ----------
-
-// Until src/ui/pointer-drag.js lands (Part 1 of v1.3.5, in parallel with this file's part), these two are the brief's item 1 values written out.
-// Part 3 replaces both lines with `import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';` and removes this comment.
-const HANDLE_CLASS = 'drag-handle';
-const LINE_PX = 3;
 
 /** What the brief's item 9 fixes in overlays.css for the pointer drag block: [] when all hold. `linePx` and `handleClass` come from the module. */
 function dragCssProblems(css, linePx, handleClass) {

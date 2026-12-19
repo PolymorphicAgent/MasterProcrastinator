@@ -82,7 +82,7 @@
 //   pointer   (v1.3.5, brief item 15) one pointer engine: in every file of src/ but src/ui/pointer-drag.js, no string or template literal whose whole text
 //             is `pointermove`, `touchstart`, `touchmove`, `touchend`, `touchcancel`, `dragstart`, `dragenter`, `dragover`, `dragleave`, `dragend` or
 //             `draggable`, no `.scrollBy(` call and no `.draggable` property (comment-stripped code). `pointerdown`, `pointerup`, `pointercancel` and
-//             `drop` stay allowed. The rule holds while the engine file is missing. v1.3.5 also lists the engine in PREVIEW_FILES.
+//             `drop` stay allowed. The engine file exists and holds `'pointermove'`, so the rule is not vacuous (checked below). v1.3.5 also lists the engine in PREVIEW_FILES.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -638,8 +638,18 @@ function dragUses(sources) {
 }
 
 describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 drag events or calls scrollBy (v1.3.5, brief item 15)', () => {
-  test('the real tree: no other file does (this holds while the engine file is missing)', () => {
+  test('the real tree: no other file does', () => {
     assert.deepEqual(dragUses(readSources()), []);
+  });
+
+  test("the real tree: the engine file exists and holds 'pointermove' (the rule is not vacuous)", () => {
+    const sources = readSources();
+    assert.ok(Object.hasOwn(sources, POINTER_FILE), POINTER_FILE);
+    const texts = literalTexts(stripComments(sources[POINTER_FILE]));
+    for (const name of ['pointermove', 'dragstart']) assert.ok(texts.includes(name), `${POINTER_FILE} holds '${name}'`);
+    assert.ok(/\.scrollBy\s*\(/.test(stripComments(sources[POINTER_FILE])), `${POINTER_FILE} calls scrollBy`);
+    // and the rule sees it: the same text anywhere else is found
+    assert.equal(dragUses({ 'src/ui/elsewhere.js': sources[POINTER_FILE] }).length > 0, true);
   });
 
   test("planted: the engine file's own names pass, every other file's fail", () => {
@@ -679,13 +689,13 @@ describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 d
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
 
-  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js; v1.3.4 adds src/fx/particles.js, src/fx/control.js and src/ui/settings/particles.js)', () => {
+  test('src/ holds the modules of this version, adapters.js, ids.js, store.js, io.js, themeschema.js and storage.js among them (v1.3.3 adds nine files and whatsnew.js; v1.3.4 adds src/fx/particles.js, src/fx/control.js and src/ui/settings/particles.js; v1.3.5 adds src/ui/pointer-drag.js)', () => {
     const files = Object.keys(sources);
     const expected = [ADAPTERS, IDS, 'src/core/schema.js', 'src/core/bus.js', 'src/core/semver.js', DB, 'src/core/blobs.js', REFS, 'src/core/backups.js', STORE,
       MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js',
       'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
       'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
-      'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js'];
+      'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js', 'src/ui/pointer-drag.js'];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
