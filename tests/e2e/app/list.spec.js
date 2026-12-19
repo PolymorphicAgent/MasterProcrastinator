@@ -773,6 +773,54 @@ test('L12. the action bar is hidden and cannot be hit at rest, shows on hover an
   await expect.poll(read).toMatchObject({ opacity: '0' });
 });
 
+test('L12b. the card\'s bar stays shown while its own menu is open, by the mouse and by the keyboard, and rests again when it closes (FX6-5)', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the bar is always shown on a touch screen (L12)');
+  await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  await openList(page);
+  const card = cardOfApp(page, 'Alpha').first();
+  const acts = card.locator('.acts');
+  const opacity = () => acts.evaluate((el) => getComputedStyle(el).opacity);
+  const more = card.getByRole('button', { name: 'More actions for Alpha', exact: true });
+  // the mouse: the menu is a child of body and the pointer leaves the card for it
+  const menu = await openCardMenu(page, 'Alpha');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await itemMenu(menu, 'Duplicate').hover();
+  await page.mouse.move(2, 2);
+  await expect.poll(opacity, 'the card has neither hover nor focus; its open menu keeps the bar').toBe('1');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await cardOfApp(page, 'Bravo').first().getByRole('checkbox').focus();
+  await page.mouse.move(2, 2);
+  await expect.poll(opacity, 'closed: at rest again').toBe('0');
+  // the keyboard
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect.poll(opacity).toBe('1');
+  await expect(card.locator('.acts button[aria-expanded="true"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('L12c. no hover chrome during a drag: the card under the pointer shows no bar and no hover border (FX6-5)', async ({ page }) => {
+  await seedList(page, ABCD());
+  await openList(page);
+  const border = (title) => cardOfApp(page, title).first().evaluate((el) => getComputedStyle(el).borderTopColor);
+  const bar = (title) => cardOfApp(page, title).first().locator('.acts').evaluate((el) => getComputedStyle(el).opacity);
+  const at = await dragCard(page, 'Alpha', 'Charlie', { hold: true });
+  await expect(page.locator('html[data-dragging]')).toHaveCount(1);
+  await page.mouse.move(at.x, at.y + 12); // inside Charlie's box, off the gap line
+  const rest = await border('Delta');
+  await expect.poll(() => bar('Charlie'), 'the card under the pointer').toBe('0');
+  await expect.poll(() => border('Charlie'), 'its border is the resting one').toBe(rest);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('html[data-dragging]')).toHaveCount(0);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  await cardOfApp(page, 'Charlie').first().hover();
+  await expect.poll(() => bar('Charlie'), 'after the drag the hover shows the bar again').toBe('1');
+});
+
 // ---------- L13: failures ----------
 
 test('L13. a failed write shows the error and the checkbox goes back', async ({ page }) => {

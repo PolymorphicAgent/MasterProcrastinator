@@ -794,6 +794,15 @@ function listCssProblems(css) {
   need('.card .acts', ['position: absolute', 'top: -15px', 'right: 14px', 'opacity: 0', 'pointer-events: none']);
   need('.b-acc .card .acts', ['bottom: -15px']);
   need('.card:hover .acts, .card:focus-within .acts', ['opacity: 1', 'pointer-events: auto']);
+  // FX6-5: the bar stays while its own menu is open (its own rule, so a browser without :has() keeps the hover rule), and no hover chrome shows in a drag
+  need('.card .acts:has(button[aria-expanded="true"])', ['opacity: 1', 'pointer-events: auto']);
+  need('[data-dragging] .card .acts', ['opacity: 0', 'pointer-events: none']);
+  need('[data-dragging] .card:hover', ['border-color: var(--border)']);
+  // the accordion's arrow is decoration: the plain declaration first (the fallback), then the same glyph with an empty alternative text
+  const arrow = bodyOf(plain, '.b-acc summary::after');
+  const plainAt = arrow.indexOf('content: "▸";');
+  const altAt = arrow.indexOf('content: "▸" / "";');
+  if (plainAt < 0 || altAt < 0 || plainAt > altAt) out.push('.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""');
   need('.card .inline-mark', ['font-size: 12px', 'color: var(--warn)', 'border: 1px dashed var(--border)']);
   need('.b-acc summary', ['font-weight: 600']);
   need('.empty', ['color: var(--muted)', 'text-align: center']);
@@ -878,6 +887,15 @@ describe('the list judge, on planted sheets (it can fail)', () => {
 
   test('an action bar that is hit-testable at rest fails', () => {
     assert.ok(problems(swap('  opacity: 0;\n  pointer-events: none;\n  transition: opacity .15s;', '  opacity: 0;\n  transition: opacity .15s;')).includes('.card .acts lacks pointer-events: none'));
+  });
+
+  test('FX6-5: the bar rule of an open menu, the drag rules and the accordion arrow\'s empty alternative text are pinned', () => {
+    assert.ok(problems(swap('.card .acts:has(button[aria-expanded="true"]) {\n  opacity: 1;\n  pointer-events: auto;', '.card .acts:has(button[aria-expanded="true"]) {\n  pointer-events: auto;')).includes('.card .acts:has(button[aria-expanded="true"]) lacks opacity: 1'));
+    assert.ok(problems(swap('[data-dragging] .card .acts {', '[data-dragging] .card .actions {')).includes('[data-dragging] .card .acts has no rule'));
+    assert.ok(problems(swap('[data-dragging] .card:hover {\n  border-color: var(--border);', '[data-dragging] .card:hover {\n  border-color: var(--primary);')).includes('[data-dragging] .card:hover lacks border-color: var(--border)'));
+    const noAlt = problems(swap('  content: "▸" / "";\n', ''));
+    assert.deepEqual(noAlt, ['.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""']);
+    assert.deepEqual(problems(swap('  content: "▸";\n  content: "▸" / "";\n', '  content: "▸" / "";\n  content: "▸";\n')), ['.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""'], 'the fallback goes first');
   });
 
   test('scrollbar-gutter dropped, the reduced-motion block dropped and the forced-colors block dropped fail', () => {

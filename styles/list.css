@@ -268,6 +268,23 @@ ul.cards {
   pointer-events: auto;
 }
 
+/* While the card's own menu is open the bar stays: the menu is a child of body, so the card has neither hover nor focus-within then. Its own rule, so a
+   browser without :has() drops this one and keeps the hover rule above. */
+.card .acts:has(button[aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* No hover chrome during a drag: the card under the pointer shows no bar and no hover border (the engine sets data-dragging on the root). */
+[data-dragging] .card .acts {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-dragging] .card:hover {
+  border-color: var(--border);
+}
+
 .card .acts button {
   border: 0;
 }
@@ -331,6 +348,7 @@ ul.cards {
 
 .b-acc summary::after {
   content: "▸";
+  content: "▸" / "";
   color: var(--muted);
   transition: transform .2s;
 }
