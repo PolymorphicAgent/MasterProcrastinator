@@ -551,8 +551,23 @@ test('PD14: under forced colors the line and the ghost are still drawn', async (
   const p = await grab(page, handleOf(page, 'h03'));
   await page.mouse.move(p.x + 40, gapBefore(item7), { steps: 6 });
   await expect(lineOf(page)).toBeVisible();
-  const style = await lineOf(page).evaluate((l) => getComputedStyle(l).backgroundColor);
-  expect(style, 'the line is not transparent').not.toBe('rgba(0, 0, 0, 0)');
+  // Forced colors already turns a plain background into the opaque Canvas colour, so "not transparent" holds without the rule (review C5-2):
+  // the line must be the Highlight system colour, which a probe with the same two declarations shows, and not Canvas.
+  const colours = await lineOf(page).evaluate((l) => {
+    const colourOf = (value) => {
+      const probe = document.createElement('div');
+      probe.style.setProperty('forced-color-adjust', 'none');
+      probe.style.setProperty('background', value);
+      document.body.append(probe);
+      const c = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return c;
+    };
+    return { line: getComputedStyle(l).backgroundColor, highlight: colourOf('Highlight'), canvas: colourOf('Canvas') };
+  });
+  expect(colours.highlight, 'the probe sees two different system colours').not.toBe(colours.canvas);
+  expect(colours.line, 'the line is not Canvas, the colour of the page').not.toBe(colours.canvas);
+  expect(colours.line, 'the line is Highlight').toBe(colours.highlight);
   expect(await ghostOf(page).evaluate((g) => getComputedStyle(g).outlineStyle), 'the ghost has an outline').toBe('solid');
   await page.mouse.up();
 });
