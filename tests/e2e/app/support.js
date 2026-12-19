@@ -277,16 +277,18 @@ export async function dragCard(page, from, before, { hold = false } = {}) {
 
 /**
  * Record the type of every Blob that becomes an object URL (an init script: call it after `seed()` and before the first navigation): `window.__blobTypes`
- * maps each URL to its `blob.type`. `blobTypes(page)` reads it. (`files-view-support.js`' `watchFiles` records the same; this one has no `get` wrapper.)
+ * maps each URL to its `blob.type` and `window.__blobSizes` to its `blob.size`. `blobTypes(page)` and `blobSizes(page)` read them. (`files-view-support.js`' `watchFiles` records the same; this one has no `get` wrapper.)
  * No test fetches a `blob:` URL: `connect-src 'self'` refuses it.
  */
 export async function watchBlobTypes(page) {
   await page.addInitScript(() => {
     const types = (window.__blobTypes = {});
+    const sizes = (window.__blobSizes = {});
     const create = URL.createObjectURL;
     URL.createObjectURL = function (blob) {
       const url = create.call(this, blob);
       types[url] = blob && blob.type;
+      sizes[url] = blob && blob.size;
       return url;
     };
   });
@@ -294,6 +296,9 @@ export async function watchBlobTypes(page) {
 
 /** What `watchBlobTypes` recorded: `{ [blob: URL]: type }`. */
 export const blobTypes = (page) => page.evaluate(() => window.__blobTypes);
+
+/** What `watchBlobTypes` recorded of the sizes: `{ [blob: URL]: bytes }`. */
+export const blobSizes = (page) => page.evaluate(() => window.__blobSizes);
 
 /** The text of the shown toast (`#toasts` or the open dialog's host), or `null`. */
 export async function toastText(page) {
