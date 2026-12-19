@@ -583,3 +583,390 @@ test('L9c. a change of classic\'s sort while the bar is hidden opens it with tha
   await expect(page.getByRole('searchbox', { name: 'Search tasks', exact: true })).not.toBeFocused();
   await other.close();
 });
+
+// ---------- L10: drag with the mouse ----------
+
+const ABCD = () => [item('t_a', 'Alpha'), item('t_b', 'Bravo'), item('t_c', 'Charlie'), item('t_d', 'Delta')];
+const storedTitles = async (page) => (await storedList(page)).map((t) => t.title);
+
+test('L10. a drag moves a card and Undo moves it back; nothing else is stamped', async ({ page }) => {
+  await seedList(page, ABCD());
+  await openList(page);
+  const seeded = await rawList(page);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  await dragCard(page, 'Alpha', 'Delta');
+  await expect(toastOf(page)).toHaveText(`${WORDS.moved}Undo`);
+  await titlesAre(page, 'active', ['Bravo', 'Charlie', 'Alpha', 'Delta']);
+  expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie', 'Alpha', 'Delta']);
+  expect((await storedItem(page, 'Alpha')).updatedAt, 'a reorder stamps nothing').toBeUndefined();
+  await expect.poll(() => listState(page).then((s) => s.deferred)).toBe(false);
+  await undoButton(page).click();
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  expect(await rawList(page), 'the list is byte for byte the seed').toBe(seeded);
+  // the other way: to the end of the list
+  await dragCard(page, 'Bravo', null);
+  await titlesAre(page, 'active', ['Alpha', 'Charlie', 'Delta', 'Bravo']);
+  expect(await storedTitles(page)).toEqual(['Alpha', 'Charlie', 'Delta', 'Bravo']);
+});
+
+test('L10b. a drag is refused under a query and under a sort: a toast and nothing written', async ({ page }) => {
+  await seedList(page, ABCD());
+  await openList(page, { spy: true });
+  const seeded = await rawList(page);
+  await page.getByRole('button', { name: 'More options', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
+  await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('a'); // Alpha, Bravo, Charlie and Delta all hold an `a`
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  await expect(cardOfApp(page, 'Alpha').first().locator('.drag-handle')).toHaveAttribute('title', WORDS.dragHandle);
+  await dragCard(page, 'Alpha', 'Delta');
+  await expect(toastOf(page)).toHaveText(WORDS.dragSearch);
+  await expect(toastOf(page)).toHaveClass(/toast-error/);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  expect(await rawList(page)).toBe(seeded);
+  expect(await taskWrites(page)).toEqual([]);
+  // a sort: Close clears the query, then the select is set to a sort other than manual
+  await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('');
+  await page.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('title');
+  await expect.poll(async () => (await storedSettings(page))?.sort ?? null).toBe('title');
+  await dragCard(page, 'Alpha', 'Delta');
+  await expect(toastOf(page)).toHaveText(WORDS.dragSort);
+  expect(await rawList(page)).toBe(seeded);
+  expect(await taskWrites(page)).toEqual([]);
+});
+
+test('L10c. the shown-subset rule: completed items between the two keep their places', async ({ page }) => {
+  await seedList(page, [
+    item('t_a', 'Alpha'), item('t_x', 'Xray', { completed: true }), item('t_b', 'Bravo'), item('t_y', 'Yankee', { completed: true }), item('t_c', 'Charlie'),
+  ]);
+  await openList(page);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']);
+  await dragCard(page, 'Charlie', 'Bravo');
+  await titlesAre(page, 'active', ['Alpha', 'Charlie', 'Bravo']);
+  expect(await storedTitles(page), 'Charlie lands before Bravo; Xray and Yankee stay where they were').toEqual(['Alpha', 'Xray', 'Charlie', 'Bravo', 'Yankee']);
+  await undoButton(page).click();
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']);
+  expect(await storedTitles(page)).toEqual(['Alpha', 'Xray', 'Bravo', 'Yankee', 'Charlie']);
+});
+
+test('L10d. the sort changed by a second page during the drag: the drop is refused and the list is unchanged', async ({ page, context }) => {
+  await seedList(page, [item('t_c', 'Charlie'), item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  await openList(page, { spy: true });
+  const seeded = await rawList(page);
+  await dragCard(page, 'Charlie', 'Bravo', { hold: true });
+  await expect(page.locator('.drag-ghost')).toHaveCount(1);
+  const other = await plainOriginPage(context);
+  await writeKey(other, 'hw.sort', 'title'); // no stored sort here: the shown one is seeded from classic's key, so it follows
+  await expect.poll(() => listState(page).then((s) => s.sort)).toBe('title');
+  expect((await listState(page)).deferred, 'nothing is drawn mid-drag: the redraw is held back').toBe(true);
+  await titlesAre(page, 'active', ['Charlie', 'Alpha', 'Bravo']);
+  await page.mouse.up();
+  await expect(toastOf(page)).toHaveText(WORDS.dragSort);
+  expect(await rawList(page), 'the drop wrote nothing').toBe(seeded);
+  expect(await taskWrites(page)).toEqual([]);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']); // the held redraw, once, in the new sort
+  await expect(page.locator('#search-bar')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveValue('title');
+  await expect(page.locator('.drag-ghost')).toHaveCount(0);
+  await other.close();
+});
+
+test('L10e. a drop the store does not write goes back to its place, with the error', async ({ page }) => {
+  await seedList(page, ABCD());
+  await fakes(page, {});
+  await openList(page);
+  const seeded = await rawList(page);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  await setFake(page, { lsFail: ['hw.tasks'] });
+  await dragCard(page, 'Alpha', 'Delta');
+  await expect(toastOf(page)).toHaveText(WORDS.full);
+  await expect(toastOf(page)).toHaveClass(/toast-error/);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']); // not left at the optimistic place
+  expect(await rawList(page)).toBe(seeded);
+  await expect.poll(() => listState(page).then((s) => s.deferred)).toBe(false);
+});
+
+// ---------- L11: touch and autoscroll ----------
+
+test('L11. a touch drag of the handle moves a card (the mobile project, CDP touch)', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'CDP touch runs in the mobile project (hasTouch)');
+  await seedList(page, ABCD());
+  await openList(page);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  const handle = await cardOfApp(page, 'Alpha').first().locator('.drag-handle').boundingBox();
+  const target = await cardOfApp(page, 'Delta').first().boundingBox();
+  const touch = await openTouch(page);
+  try {
+    await touch.down(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await touch.move(handle.x + handle.width / 2 + 10, target.y + 4, { steps: 6 });
+    await expect(page.locator('.drag-ghost')).toHaveCount(1);
+    expect(await page.evaluate(() => window.scrollY), 'the handle\'s touch-action keeps the page still').toBe(0);
+    await touch.up();
+  } finally {
+    await touch.cancel().catch(() => {});
+    await touch.detach().catch(() => {});
+  }
+  await expect(toastOf(page)).toHaveText(`${WORDS.moved}Undo`);
+  await titlesAre(page, 'active', ['Bravo', 'Charlie', 'Alpha', 'Delta']);
+  expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie', 'Alpha', 'Delta']);
+});
+
+test('L11b. a card held at the bottom edge scrolls the list and drops below the fold (a fake clock steps the frames)', async ({ page }) => {
+  await seedApp(page, 'v1-classic-300-tasks');
+  await page.clock.install({ time: new Date('2026-12-19T12:00:00Z') });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(page.locator('#app')).toHaveAttribute('data-count', '300');
+  await expect(page.locator('#list .active-cards .card').first()).toBeVisible();
+  await page.clock.pauseAt(new Date('2026-12-19T12:01:00Z'));
+  const H = await page.evaluate(() => window.innerHeight);
+  const fold = await page.evaluate(() => [...document.querySelectorAll('#list .active-cards .card')]
+    .filter((li) => li.getBoundingClientRect().top >= window.innerHeight).map((li) => li.querySelector('.title').textContent));
+  expect(fold.length, 'there are cards below the fold').toBeGreaterThan(5);
+  const first = (await cardTitles(page, 'active'))[0];
+  const handle = await cardOfApp(page, first).first().locator('.drag-handle').boundingBox();
+  const x = handle.x + handle.width / 2;
+  await page.mouse.move(x, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, H - 1, { steps: 6 });
+  const y0 = await page.evaluate(() => window.scrollY);
+  await page.clock.runFor(1000);
+  const moved = (await page.evaluate(() => window.scrollY)) - y0;
+  expect(moved, 'about a second of edge scrolling').toBeGreaterThan(600);
+  await expect(page.locator('.drop-line')).toBeVisible();
+  await page.mouse.up();
+  await page.clock.resume();
+  await expect(toastOf(page)).toHaveText(`${WORDS.moved}Undo`);
+  const active = await cardTitles(page, 'active');
+  const at = active.indexOf(first);
+  expect(at, 'the card moved down the list').toBeGreaterThan(5);
+  expect(fold, 'it was dropped before a card that was below the fold').toContain(active[at + 1]);
+});
+
+// ---------- L12: the action bar ----------
+
+test('L12. the action bar is hidden and cannot be hit at rest, shows on hover and on focus, and is always shown on a touch screen', async ({ page }, testInfo) => {
+  await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  await openList(page);
+  const mobile = testInfo.project.name === 'mobile';
+  const card = cardOfApp(page, 'Alpha').first();
+  const acts = card.locator('.acts');
+  const more = card.getByRole('button', { name: 'More actions for Alpha', exact: true });
+  const read = () => acts.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const btn = el.querySelector('button').getBoundingClientRect();
+    const hit = document.elementFromPoint(btn.x + btn.width / 2, btn.y + btn.height / 2);
+    return { opacity: cs.opacity, events: cs.pointerEvents, reachable: hit !== null && el.contains(hit) };
+  });
+  await page.mouse.move(0, 0);
+  if (mobile) {
+    expect(await read()).toEqual({ opacity: '1', events: 'auto', reachable: true });
+    return;
+  }
+  expect(await read(), 'at rest: invisible, no pointer events, not what a click would reach').toEqual({ opacity: '0', events: 'none', reachable: false });
+  await card.hover();
+  await expect.poll(read).toEqual({ opacity: '1', events: 'auto', reachable: true });
+  await page.mouse.move(0, 0);
+  await expect.poll(read).toMatchObject({ opacity: '0', reachable: false });
+  await more.focus();
+  await expect.poll(read, 'a focused ⋯ shows its bar').toEqual({ opacity: '1', events: 'auto', reachable: true });
+  await cardOfApp(page, 'Bravo').first().getByRole('checkbox').focus();
+  await expect.poll(read).toMatchObject({ opacity: '0' });
+});
+
+// ---------- L13: failures ----------
+
+test('L13. a failed write shows the error and the checkbox goes back', async ({ page }) => {
+  await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  await fakes(page, { lsFail: ['hw.tasks'] });
+  await openList(page, { spy: true });
+  const seeded = await rawList(page);
+  const box = chkOf(page, 'Alpha');
+  await box.click();
+  await expect(toastOf(page)).toHaveText(WORDS.full);
+  await expect(toastOf(page)).toHaveClass(/toast-error/);
+  await expect(page.locator('.toast').getByRole('button')).toHaveCount(0);
+  await expect(box, 'the browser toggled the box; nothing was stored, so it is put back').not.toBeChecked();
+  await titlesAre(page, 'active', ['Alpha', 'Bravo']);
+  expect(await rawList(page)).toBe(seeded);
+  // the same for a keyboard toggle, and the next try works once the write does
+  await setFake(page, { lsFail: null });
+  await box.click();
+  await expect(toastOf(page)).toHaveText(`${WORDS.completed('Alpha')}Undo`);
+  await titlesAre(page, 'completed', ['Alpha']);
+});
+
+test('L13b. a read-only store blocks every control with its reason and a forced click writes nothing', async ({ page }) => {
+  await seedApp(page, 'v1-classic-shared-files', { local: { 'hw.schema': '3' } });
+  await openList(page, { spy: true });
+  const seeded = await rawList(page);
+  const reason = WORDS.readOnly['schema-newer'];
+  await expect(page.locator('#app-status')).toHaveText('Loaded 3 items. Read-only (schema-newer).');
+  const title = 'Shares icon and attachment';
+  const card = cardOfApp(page, title).first();
+  const box = chkOf(page, title);
+  await expect(box).toHaveAttribute('aria-disabled', 'true');
+  await expect(box).toHaveAttribute('title', reason);
+  await expect(box).toHaveAccessibleDescription(reason);
+  await expect(card.locator('.drag-handle')).toHaveAttribute('title', reason);
+  await box.click({ force: true });
+  await expect(toastOf(page)).toHaveText(reason);
+  await expect(box).not.toBeChecked();
+  await box.focus();
+  await page.keyboard.press('Space');
+  await expect(box).not.toBeChecked();
+  const menu = await openCardMenu(page, title);
+  for (const name of ['Duplicate', 'Delete']) {
+    await expect(itemMenu(menu, name)).toHaveAttribute('aria-disabled', 'true');
+    await expect(itemMenu(menu, name)).toHaveAttribute('title', reason);
+    await expect(itemMenu(menu, name)).toHaveAccessibleDescription(reason);
+  }
+  for (const name of ['Purple', 'Mint', 'Blue', 'Amber', 'Pink', 'Red']) await expect(swatch(menu, name)).toHaveAttribute('aria-disabled', 'true');
+  await itemMenu(menu, 'Duplicate').click({ force: true });
+  await swatch(menu, 'Red').click({ force: true });
+  await itemMenu(menu, 'Delete').click({ force: true });
+  await page.keyboard.press('Escape');
+  await dragCard(page, title, 'Shares the icon only');
+  await expect(toastOf(page)).toHaveText(reason);
+  await titlesAre(page, 'active', ['Shares icon and attachment', 'Shares icon and attachment (copy)', 'Shares the icon only']);
+  expect(await rawList(page)).toBe(seeded);
+  expect(await taskWrites(page)).toEqual([]);
+});
+
+// ---------- L14: hostile input ----------
+
+test('L14. raw HTML in a description is text: no element, no handler', async ({ page }) => {
+  await seedApp(page, 'v1-bug-b06-html');
+  await openList(page);
+  await expect(countOfCards(page)).toHaveCount(1);
+  expect(await page.evaluate(() => window.__b06)).toBeUndefined();
+  await expect(page.locator('#b06-injected')).toHaveCount(0);
+  await expect(page.locator('#b06-img')).toHaveCount(0);
+  const desc = page.locator('#list .desc');
+  const tags = await desc.evaluate((el) => [...el.querySelectorAll('*')].map((n) => n.tagName.toLowerCase()));
+  expect(tags.filter((t) => !['a', 'code', 'strong', 'em', 'ul', 'li', 'br'].includes(t)), 'only the Markdown tags are elements').toEqual([]);
+  expect(await desc.evaluate((el) => el.textContent)).toContain('<b id="b06-injected">bold</b>');
+  expect(await desc.evaluate((el) => el.textContent)).toContain('onload="window.__b06 = 1"');
+});
+
+test('L14b. markup in a title, a description and a pill name never runs', async ({ page }) => {
+  const hostile = (n) => `<img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" onload="window.__pwned=${n}" onerror="window.__pwned=${n}">`;
+  await seedList(page, [
+    item('t_h1', hostile(1), { description: `${hostile(2)} <svg onload="window.__pwned=3"></svg> <script>window.__pwned = 4</script>`, attachments: [{ id: 'f_missing1', name: hostile(5), type: 'text/plain' }] }),
+  ]);
+  await openList(page);
+  await expect(countOfCards(page)).toHaveCount(1);
+  await imagesSettled(page);
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+  const card = countOfCards(page).first();
+  expect(await card.evaluate((el) => el.querySelectorAll('svg, script, img:not(.thumb)').length), 'no element came out of the text').toBe(0);
+  await expect(card.locator('.title')).toHaveText(hostile(1));
+  await expect(card.locator('.desc')).toContainText('<svg onload="window.__pwned=3"></svg>');
+  await expect(card.locator('.attachment-pill')).toHaveText(`${hostile(5)} ${WORDS.unavailable}`);
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+});
+
+test('L14c. ids that are names (__proto__, a selector) are deleted and duplicated from their own menu', async ({ page }) => {
+  await seedList(page, [item('__proto__', 'Proto'), item('a"] b', 'Quote'), item('t_ok', 'Fine')]);
+  await openList(page);
+  const seeded = await rawList(page);
+  await titlesAre(page, 'active', ['Proto', 'Quote', 'Fine']);
+  let menu = await openCardMenu(page, 'Proto');
+  await itemMenu(menu, 'Delete').click();
+  await expect(toastOf(page)).toHaveText(`${WORDS.deleted('Proto')}Undo`);
+  await titlesAre(page, 'active', ['Quote', 'Fine']);
+  expect((await storedList(page)).map((t) => t.id)).toEqual(['a"] b', 't_ok']);
+  await undoButton(page).click();
+  await titlesAre(page, 'active', ['Proto', 'Quote', 'Fine']);
+  expect(await rawList(page)).toBe(seeded);
+  menu = await openCardMenu(page, 'Quote');
+  await itemMenu(menu, 'Duplicate').click();
+  await expect(toastOf(page)).toHaveText(`${WORDS.duplicated('Quote (copy)')}Undo`);
+  await titlesAre(page, 'active', ['Proto', 'Quote', 'Quote (copy)', 'Fine']);
+  const ids = (await storedList(page)).map((t) => t.id);
+  expect(ids.slice(0, 2)).toEqual(['__proto__', 'a"] b']);
+  expect(ids[2]).toMatch(/^t_[a-z0-9]{12}$/);
+  expect(ids[3]).toBe('t_ok');
+  // the right item changes: complete 'Quote' only
+  await chkOf(page, 'Quote').click();
+  await titlesAre(page, 'completed', ['Quote']);
+  expect((await storedItem(page, 'Proto')).completed).toBe(false);
+});
+
+test('L14e. repeated ids and ids that look like keys give distinct cards; a repeated id acts on its first item and cannot be dragged', async ({ page }) => {
+  await seedList(page, [
+    item('dup', 'Dup first'), item('dup', 'Dup second'), item('dup#2', 'Hash two'), { title: 'No id', due: '', description: '', completed: false }, item('@3', 'At three'),
+  ]);
+  await openList(page);
+  await expect(countOfCards(page), 'every item has its own card').toHaveCount(5);
+  await titlesAre(page, 'active', ['Dup first', 'Dup second', 'Hash two', 'No id', 'At three']);
+  const keys = await page.locator('#list .card').evaluateAll((els) => els.map((el) => el.getAttribute('data-key')));
+  expect(new Set(keys).size, 'the keys are all different').toBe(5);
+  await expect(cardOfApp(page, 'Dup first').first().locator('.drag-handle')).toHaveAttribute('title', WORDS.dragHandle);
+  // a press on the handle of the second 'dup' or of the item without an id is refused with its own sentence (a toast), and nothing is written
+  const seeded = await rawList(page);
+  await dragCard(page, 'Dup second', 'At three');
+  await expect(toastOf(page)).toHaveText(WORDS.repeatedId);
+  await dragCard(page, 'No id', 'Dup first');
+  await expect(toastOf(page)).toHaveText(WORDS.noId);
+  await titlesAre(page, 'active', ['Dup first', 'Dup second', 'Hash two', 'No id', 'At three']);
+  expect(await rawList(page)).toBe(seeded);
+  // the second card of a repeated id acts on the first item with that id (classic's rule), and its toast names that item
+  await chkOf(page, 'Dup second').click();
+  await expect(toastOf(page)).toHaveText(`${WORDS.completed('Dup first')}Undo`);
+  await titlesAre(page, 'completed', ['Dup first']);
+  const list = await storedList(page);
+  expect(list.map((t) => [t.title, t.completed])).toEqual([['Dup first', true], ['Dup second', false], ['Hash two', false], ['No id', false], ['At three', false]]);
+  // the others are their own items
+  await chkOf(page, 'Hash two').click();
+  await titlesAre(page, 'completed', ['Dup first', 'Hash two']);
+  await chkOf(page, 'No id').click();
+  await titlesAre(page, 'completed', ['Dup first', 'Hash two', 'No id']);
+  expect((await storedItem(page, 'No id')).completed).toBe(true);
+  expect((await storedItem(page, 'At three')).completed).toBe(false);
+});
+
+test('L14d. a stored colour that is not a hex colour shows the default and leaves nothing inline', async ({ page }) => {
+  await seedList(page, [
+    item('t_c1', 'Url colour', { color: 'url(https://example.invalid/x)' }),
+    item('t_c2', 'Named colour', { color: 'red' }),
+    item('t_c3', 'Injected colour', { color: '#fff;background:red' }),
+    item('t_c4', 'Good colour', { color: '#10b981' }),
+  ]);
+  await openList(page);
+  await titlesAre(page, 'active', ['Url colour', 'Named colour', 'Injected colour', 'Good colour']);
+  const rows = await page.locator('#list .card').evaluateAll((els) => {
+    const primary = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+    return els.map((el) => ({ inline: el.getAttribute('style'), c: getComputedStyle(el).getPropertyValue('--c').trim(), primary }));
+  });
+  for (const r of rows.slice(0, 3)) {
+    expect(r.inline, 'no inline style at all').toBeNull();
+    expect(r.c, 'the sheet\'s default, the theme\'s primary').toBe(r.primary);
+  }
+  expect(rows[3].c).toBe('#10b981');
+  // the guard (this spec's) sees no request to example.invalid: the url() value was never applied
+});
+
+// ---------- L15: the day change ----------
+
+test.describe('the day change', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('L15. the due labels follow local midnight', async ({ page }) => {
+    await seedList(page, [item('t_n1', 'Due the 19th', { due: '2026-12-19' }), item('t_n2', 'Due the 20th', { due: '2026-12-20' })]);
+    await page.clock.install({ time: '2026-12-19T23:59:00-05:00' });
+    await page.goto(REAL_URL);
+    expect(await waitBooted(page)).toBe('ready');
+    const due = (title) => cardOfApp(page, title).first().locator('.due');
+    await expect(due('Due the 19th')).toHaveText('Today • due today');
+    await expect(due('Due the 19th')).toHaveClass('due today');
+    await expect(due('Due the 20th')).toHaveText('Dec 20, 2026 • due tomorrow');
+    await page.clock.runFor(120_000);
+    await expect(due('Due the 19th')).toHaveText('Dec 19, 2026 • overdue 1 day');
+    await expect(due('Due the 19th')).toHaveClass('due overdue');
+    await expect(due('Due the 20th')).toHaveText('Today • due today');
+    await expect(due('Due the 20th')).toHaveClass('due today');
+    // a second midnight, by the re-armed timer
+    await page.clock.fastForward('24:00:00');
+    await expect(due('Due the 20th')).toHaveText('Dec 20, 2026 • overdue 1 day');
+  });
+});
