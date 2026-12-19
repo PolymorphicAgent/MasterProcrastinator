@@ -1032,6 +1032,9 @@ describe('(e) every other way a drag ends', () => {
     d.w.modal = true;
     move(d.w, 150, 200);
     assertEnded(d, 'dialog');
+    d.w.modal = false;
+    up(d.w, 150, 200);
+    assert.equal(d.w.fire(d.w.body, 'click').defaultPrevented, true, 'the held pointer\'s release swallows its click (PD11 can\'t tell: the page has no live handle)');
   });
 
   test('a selector the engine cannot ask counts as no dialog', () => {

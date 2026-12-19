@@ -222,6 +222,7 @@ test('PD3: the click after a drag is swallowed, a plain click right after is not
   await page.mouse.move(p.x, gapBefore(item7), { steps: 6 });
   await page.mouse.up();
   expect((await logOf(page)).at(-1)).toMatchObject({ at: 'end', reason: 'drop' });
+  // (a drop redraws the list, so the pressed handle is gone and no click could fire here: the swallowing is held by cases 2 and 3, review C5-3)
   expect(await clicksOf(page), 'no click after a drop').toEqual(NO_CLICKS);
   // 2. released outside the list: no target
   p = await grab(page, handleOf(page, 'h04'));
@@ -438,7 +439,8 @@ test('PD10: a redraw under the drag ends it with removed', async ({ page }) => {
   await expect(ghostOf(page)).toHaveCount(0);
   await expect(lineOf(page)).toHaveCount(0);
   await page.mouse.up();
-  expect(await clicksOf(page), 'the release swallows its click').toEqual(NO_CLICKS);
+  // No claim about the release's click here: the redraw detached the element that was pressed, so the browser fires no click on any release and
+  // the swallower couldn't be told from its absence (review C5-3). The unit tests hold the swallowed click of a `removed` end, PD4 and PD15 the e2e one.
   expect((await logOf(page)).some((r) => r.at === 'drop')).toBe(false);
 });
 
