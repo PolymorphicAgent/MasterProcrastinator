@@ -276,6 +276,19 @@ export const PRESETS = Object.freeze([
   }),
 ]);
 
+/**
+ * The six swatches of a card's "Set color..." menu (v1.3.6, item 6; F3's `.sws`), in F3's order: Purple, Mint, Blue, Amber, Pink and Red. Each is a
+ * stored item color (`#rrggbb`), the value a pick writes. There is no "no color" swatch (F3 has none; an Undo removes a color that was absent).
+ */
+export const SWATCHES = Object.freeze([
+  Object.freeze({ name: 'Purple', value: '#7c3aed' }),
+  Object.freeze({ name: 'Mint', value: '#6ee7b7' }),
+  Object.freeze({ name: 'Blue', value: '#60a5fa' }),
+  Object.freeze({ name: 'Amber', value: '#f59e0b' }),
+  Object.freeze({ name: 'Pink', value: '#f472b6' }),
+  Object.freeze({ name: 'Red', value: '#f87171' }),
+]);
+
 const BY_ID = Object.freeze(Object.assign(Object.create(null), Object.fromEntries(PRESETS.map((p) => [p.id, p]))));
 
 /** The preset with this id, or `undefined`: an own-property lookup, so `'constructor'` and `'__proto__'` are not presets. */
