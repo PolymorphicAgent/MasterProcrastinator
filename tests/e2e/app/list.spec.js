@@ -248,6 +248,7 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
   // un-completing from the Completed section says so, with an Undo of its own
   await chkOf(page, 'Shares the icon only').click();
   await expect(page.locator('#list summary')).toHaveText('Completed (1)');
+  await expect(page.locator('#list summary'), 'the arrow glyph is decoration, not part of the name (FX6-5)').toHaveAccessibleName('Completed (1)');
   await page.locator('#list summary').click();
   await chkOf(page, 'Shares the icon only').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.uncompleted}Undo`);
