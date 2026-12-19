@@ -1188,7 +1188,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 6 scenes x 3 widths of PNGs, made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 7 scenes x 3 widths of PNGs, made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2329,7 +2329,7 @@ table at the switch-over). The root stays classic until the switch-over.
       shows nothing; a `mp.lastSeenVersion` above the current version shows nothing and leaves the key unchanged; a
       first visit shows About only; a returning user's first load shows the Welcome dialog only; preview mode shows
       none of them.
-- [ ] **v1.3.4 — Particles**
+- [x] **v1.3.4 — Particles**
   - `fx/particles.js` per §5 (U1, U10), seeded as in §4.5.
     - Without WebGL the controls are disabled with an explanation, and nothing throws or logs an error: the renderer
       is created only after a WebGL context could be made, as in classic's B5 fix.

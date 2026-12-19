@@ -8,6 +8,9 @@
 // `readLocal`. A real-mode load on an empty profile writes first-load keys (`hw.schema`, the build keys, `mp.lockGen`), so the spy is read for the
 // keys this version must never write: `mp.settings` before a change, and classic's three particle keys, ever.
 //
+// Counting frames: Q1 and Q8a install `page.clock` before the `goto` and step the field's frames with `runFor` (Playwright's clock fakes `requestAnimationFrame`),
+// after `lightField` made the page show 200 points (nothing saved), so neither depends on how many 5,000-point software-WebGL frames a loaded machine draws.
+//
 // An engine without WebGL (Firefox and WebKit headless here may have none): a test that needs the field and finds `available: false` there takes
 // the no-WebGL branch with an `untestable` annotation naming the engine. In Chromium the field must be available, or the test fails.
 //

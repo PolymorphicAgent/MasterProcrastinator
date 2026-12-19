@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 180 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 210 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1165,11 +1165,37 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  One test per preset per project (30); each of the six scenes starts from a fresh seed with the preset as the active key, waits for the ready boot, the
-  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 180 PNGs,
-  git-ignored (`test-results-*/`). It asserts only that the scene reached its state (the dialog or tab is shown, the preset is the page's theme) and the
+  One test per preset per project (30); each of the seven scenes (v1.3.4 added `settings-particles`) starts from a fresh seed with the preset as the active key, waits for the ready boot, the
+  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 210 PNGs,
+  git-ignored (`test-results-*/`). **The particle field is in every PNG, and the PNGs are stable**: an init script replaces `Math.random` with a seeded
+  generator (mulberry32, seed 1; nothing in `src/` calls it but the field), reduced motion is emulated (one static frame), and each scene waits for the
+  field's texture and one frame (`particlesState`'s `textured` and `frames`) before the shot. It asserts only that the scene reached its state (the dialog or tab is shown, the preset is the page's theme) and the
   guard's cleanliness; **the look is judged from the PNGs** by the parent in Finalize and by the owner at CP-2a. `npm test` and `npm run test:e2e` never
   run it. A later UI version adds its scenes to the list in `matrix.spec.js`.
+- **The particle field and the WebGL rule of the app specs (v1.3.4).**
+  - **`noWebGL(page)` takes a page or a context** (both have `addInitScript`; on a context it covers every page the test opens, classic's included), is
+    exported again by `tests/e2e/app/support.js` and must be called before the first navigation. **Every spec of `tests/e2e/app/` holds a file-level
+    `test.beforeEach(async ({ context }) => { await noWebGL(context); })` except the four that keep WebGL** (`particles.spec.js`, `settings.spec.js`
+    (S3 drives the enabled particle controls; S4's second page is `noWebGL(other)`), `no-movement.spec.js` and `matrix.spec.js`):
+    `tests/unit/app-webgl.test.js` fails on a spec that has neither, naming it (its rules run on planted specs too, and `NOT_BUILT_YET` is empty).
+    Why a rule: Playwright's `page.clock` fakes `requestAnimationFrame`, so a clock run forward steps a running field once per frame of fake time
+    (a `runFor` of 20 minutes steps 75,000 software-WebGL frames), and a spec of two or three pages was ten times slower with software WebGL. A later app
+    spec that runs a clock forward or opens several pages gets the line; a spec about the field joins the list in `app-webgl.test.js`. Every test of the
+    other eight also shows, through `guard()`, that a page without WebGL logs and throws nothing.
+  - **`particlesState(page)`** is `boot.particles.state()` as plain data (`{ on, count, max, source, available, reason, running, frames, points, ripples,
+    hue, textured, colors, material }`, `null` for a page that never got ready); **`openAppearance(page)`** opens Settings (⚙️) and its Appearance tab and
+    resolves the dialog's locator; **`particleControls(dialog)`** gives the four controls by role and name (`toggle`: switch "Particles", `amount`: slider
+    "Amount", `max`: spinbutton "Max", `reset`: button "Reset to 5,000").
+  - **Count a field's frames with the clock, never with real frames.** `particles.spec.js` Q1 and Q8a call `page.clock.install()` before the `goto` and
+    `runFor` the frames (a ripple lives 89 of them, 16 ms each), after **`lightField(page)`** (`change({ count: 200 }, { save: false })`: the page shows a
+    light field, nothing is stored) has made a frame cheap once the default 5,000-point checks are done. Waiting for real software-WebGL frames
+    failed at 14 workers in three projects (a loaded SwiftShader draws fewer than 9 a second). "Nothing written" is `STORAGE_SPY` (`store-support.js`) read
+    for `mp.settings` and classic's three particle keys; Q11 (preview) runs under the isolation fixture.
+  - **`tests/helpers/classic-fn.js`**: `classicFunctionSource(file, name)` is the text of one `function name(...) { ... }` of a classic file, found by its
+    matching braces without a parser (it refuses a brace in a string, template or comment, a regular-expression literal's brace is not handled, and a name
+    that is missing or repeated), so a test can run classic's own code as the oracle of a port in a `vm` (`fx-particles-parity.test.js` cuts `animate` and
+    `repelParticles` out of `classicPath('js', 'particles.js')`: always a path from `paths.js`, never a literal root path, since the switch-over points
+    `CLASSIC_DIR` at `v1/`). `functionSourceOf(text, name)` is the same over a string, for its own planted cases.
 - **The unit judges of v1.3.3's files.** `theme-presets.test.js` holds the ten presets to classic's `PRESET_THEMES` (the file read through `classicPath` and
   its array evaluated in a `vm`) and to F3's rows read from `proposals/ui-proposals-r2.html`; `theme-engine.test.js` runs the engine over a fake document
   (a style map), a fake `local` and a fake store; `project-md.test.js` runs `marked` in Node (`projectMarkdownToHTML` is pure); `ui-settings.test.js` loads
