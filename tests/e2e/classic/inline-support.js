@@ -7,6 +7,8 @@
 //
 //   putFail      'all' or a list of 1-based put numbers: IDBObjectStore.prototype.put throws a QuotaExceededError synchronously
 //                (the numbering counts every put of the document, in call order)
+//   (v1.3.6) putFail: 'files'  every put whose record id starts with `f_` throws the same error (a `b_` backup succeeds, so the new app's `pre2` passes and the
+//                inline move's file puts fail: the cards of legacy inline data stay inline)
 //   putAbortQuota  the real put succeeds, then its transaction is aborted and its `error` is a QuotaExceededError DOMException
 //                (what a browser reports when the disk is full): the classifier must say "full"
 //   neverPut     every readwrite transaction is a stub that never settles (wrapping `put` alone would let the empty transaction commit)
@@ -15,6 +17,7 @@
 //                throws InvalidStateError (a transaction that may already be committing). The put's record is written at the late commit.
 //   holdComplete the `complete` event of every transaction that put something is delivered only when `releaseHeld(page)` runs; the
 //                transaction itself commits at once, so nothing blocks other pages. `heldCount(page)` says how many are held.
+//                (v1.3.6) `'files'` holds only the transactions of a put whose record id starts with `f_` (the `pre2` backup is not held)
 //   lsFail       'all' or a list of keys: localStorage.setItem of those keys throws QuotaExceededError (the seal is written first and put
 //                back when the hw.tasks write fails)
 //   openMode     'fail' or 'hang': indexedDB.open fails at once, or never settles
@@ -69,10 +72,10 @@ export async function fakes(page, config = {}) {
       if (off()) return put.apply(this, args);
       F.putCalls += 1;
       const key = args[0] && args[0].id;
-      if (F.putFail === 'all' || (Array.isArray(F.putFail) && F.putFail.includes(F.putCalls))) throw quota();
+      if (F.putFail === 'all' || (F.putFail === 'files' && String(key).startsWith('f_')) || (Array.isArray(F.putFail) && F.putFail.includes(F.putCalls))) throw quota();
       F.puts.push(key);
       if (window.__onPut) window.__onPut(String(key)); // a test that must know from outside the page (while a dialog blocks it) exposes this
-      try { this.transaction.__isPut = true; } catch (e) { /* not a real transaction */ }
+      try { if (F.holdComplete !== 'files' || String(key).startsWith('f_')) this.transaction.__isPut = true; } catch (e) { /* not a real transaction */ }
       const req = put.apply(this, args);
       if (F.putAbortQuota) {
         const tx = this.transaction;

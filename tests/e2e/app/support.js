@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
-import { seed } from '../../helpers/seed.js';
+import { readLocal, seed } from '../../helpers/seed.js';
 import { sealedLocal } from '../../helpers/seal.js';
 import { SEED_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
@@ -186,6 +186,127 @@ export function particlesState(page) {
     return b.particles ? b.particles.state() : null;
   });
 }
+
+/**
+ * Seed a known user whose list is `list` (an array or an exact string; sealed) with `files`, in `seed()`'s file form (a profile like `seedApp`'s, for a spec
+ * that builds its own items). `local` adds or overrides keys, `seen` (default true) adds the seen keys. Leaves `page` at SEED_URL. Returns `{ blobs }`:
+ * the files go in only where a Blob can be stored (Playwright's WebKit cannot).
+ */
+export async function seedList(page, list, { local = {}, files = [], seen = true } = {}) {
+  await seed(page, { local: {} });
+  const blobs = await canStoreBlob(page);
+  await seed(page, { local: { noFirstVisit: 'true', lastLoadedVersion: LOADED, ...(seen ? seenLocal() : {}), ...sealedLocal(list), ...local }, files: blobs ? files : [] });
+  return { blobs };
+}
+
+/** The `hw.tasks` the page's localStorage holds, parsed (or `null`). */
+export async function storedList(page) {
+  const raw = (await readLocal(page, ['hw.tasks']))['hw.tasks'];
+  return raw === undefined || raw === null ? null : JSON.parse(raw);
+}
+
+/** The `mp.settings` the page's localStorage holds, parsed (or `null`). */
+export async function storedSettings(page) {
+  const raw = (await readLocal(page, ['mp.settings']))['mp.settings'];
+  return raw === undefined || raw === null ? null : JSON.parse(raw);
+}
+
+/** The card (the `listitem` of the list that holds a `heading` of exactly this name) of a task. A title that repeats gives several: `.first()` or `.nth()` them. */
+export const cardOfApp = (page, title) => page.locator('#list').getByRole('listitem').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+
+/** The titles of the cards of a section (`'active'` or `'completed'`), in the order they are drawn (a closed Completed accordion still has them in the DOM). */
+export const cardTitles = (page, section = 'active') => page.locator(`#list .${section === 'completed' ? 'completed-cards' : 'active-cards'} .card .title`).allTextContents();
+
+/**
+ * Every picture of the list is settled: all `<img>` are `complete` and the list's pictures and links have not changed for five frames in a row (a card
+ * fills its icon and pills as the file reads resolve, so a shot taken before would show a placeholder where the stored file goes).
+ */
+export function imagesSettled(page) {
+  return page.waitForFunction(() => {
+    const sign = () => [...document.querySelectorAll('#list img, #list a.attachment-pill')].map((el) => (el.tagName === 'IMG' ? `${el.getAttribute('src')}|${el.complete}` : el.getAttribute('href'))).join('\n');
+    const imgs = [...document.querySelectorAll('#list img')];
+    if (!imgs.every((i) => i.complete)) return false;
+    const w = window;
+    const now = sign();
+    if (w.__imgSig !== now) {
+      w.__imgSig = now;
+      w.__imgStable = 0;
+      return false;
+    }
+    w.__imgStable = (w.__imgStable ?? 0) + 1;
+    return w.__imgStable >= 5;
+  }, null, { polling: 'raf', timeout: 30_000 });
+}
+
+/**
+ * Open a card's ⋯ menu with the mouse: the action bar shows on hover (and always on a touch screen), so the card is hovered first. Resolves the menu's
+ * locator (`role=menu`).
+ */
+export async function openCardMenu(page, title) {
+  const card = cardOfApp(page, title).first();
+  await card.hover();
+  await card.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/**
+ * A drag with the mouse (v1.3.5's engine): press the handle of the card `from` (a title), move to the gap before the card `before` (a title; `null`: after the
+ * last Active card) in steps and release. `{ hold: true }` leaves the button down (the caller ends it: Escape and `page.mouse.up()`), `{ release: false }` too.
+ * Resolves the gap's point `{ x, y }`.
+ */
+export async function dragCard(page, from, before, { hold = false } = {}) {
+  const handle = await cardOfApp(page, from).first().locator('.drag-handle').boundingBox();
+  const start = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+  let y;
+  if (before === null) {
+    const last = await page.locator('#list .active-cards .card').last().boundingBox();
+    y = last.y + last.height - 4;
+  } else {
+    const target = await cardOfApp(page, before).first().boundingBox();
+    y = target.y + 4;
+  }
+  const end = { x: start.x + 20, y };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  if (!hold) await page.mouse.up();
+  return end;
+}
+
+/**
+ * Record the type of every Blob that becomes an object URL (an init script: call it after `seed()` and before the first navigation): `window.__blobTypes`
+ * maps each URL to its `blob.type`. `blobTypes(page)` reads it. (`files-view-support.js`' `watchFiles` records the same; this one has no `get` wrapper.)
+ * No test fetches a `blob:` URL: `connect-src 'self'` refuses it.
+ */
+export async function watchBlobTypes(page) {
+  await page.addInitScript(() => {
+    const types = (window.__blobTypes = {});
+    const create = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      const url = create.call(this, blob);
+      types[url] = blob && blob.type;
+      return url;
+    };
+  });
+}
+
+/** What `watchBlobTypes` recorded: `{ [blob: URL]: type }`. */
+export const blobTypes = (page) => page.evaluate(() => window.__blobTypes);
+
+/** The text of the shown toast (`#toasts` or the open dialog's host), or `null`. */
+export async function toastText(page) {
+  const toast = page.locator('.toast');
+  return (await toast.count()) === 0 ? null : toast.first().textContent();
+}
+
+/** `window.boot.list.state()` as plain data (the list's `{ query, sort, sortStored, searchOpen, deferred, active, completed }`), or `null`. */
+export const listState = (page) => page.evaluate(async () => {
+  const { boot } = await import('/src/main.js');
+  const b = await boot;
+  return b.list === null ? null : b.list.state();
+});
 
 /** Open Settings (⚙️) and its Appearance tab; resolves the dialog's locator. */
 export async function openAppearance(page) {
