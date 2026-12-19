@@ -23,7 +23,16 @@ export { sealOf } from '../../helpers/seal.js';
  * running field once per frame of fake time, and most open two or three pages, which software WebGL made ten times slower. Call it before the
  * first navigation.
  */
-export { noWebGL } from '../classic/store-support.js';
+export function noWebGL(target) {
+  return target.addInitScript(() => {
+    // v1.3.6: classic 1.0 (/__dev/ref/live1.0/, list-tabs.spec.js' LT7) needs its particle scene to boot and keeps its WebGL; every other page has none
+    if (location.pathname.startsWith('/__dev/ref/')) return;
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return /webgl/i.test(String(type)) ? null : getContext.call(this, type, ...args);
+    };
+  });
+}
 
 /** `src/version.js`'s values, read from disk (they change at Finalize's stamp: never a literal in a test). */
 export function stampOf() {
