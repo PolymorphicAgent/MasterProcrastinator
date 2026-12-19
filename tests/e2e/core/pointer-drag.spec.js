@@ -584,12 +584,13 @@ test('PT1: a touch drag of a handle drops the item and the page does not scroll'
     await expect(lineOf(page)).toBeVisible();
     expect(await page.evaluate(() => window.scrollY), 'the handle\'s touch-action keeps the page still').toBe(0);
     await touch.up();
+    await expect(ghostOf(page)).toHaveCount(0);
+    expect(await clicksOf(page), 'no click after a touch drag').toEqual(NO_CLICKS);
   });
   const log = await logOf(page);
   expect(log.map((r) => r.at)).toEqual(['start', 'drop', 'end']);
   expect(log[1].slot).toBe(5);
   expect(log[2]).toMatchObject({ dropped: true, reason: 'drop' });
-  expect(await clicksOf(page), 'no click after a touch drag').toEqual(NO_CLICKS);
 });
 
 test('PT2: nine pixels is a tap, ten a drag, and a cancel ends it', async ({ page }, testInfo) => {
