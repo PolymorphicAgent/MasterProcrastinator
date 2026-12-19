@@ -3,8 +3,8 @@
 // engines, `window.__drag` with the log of every callback) with the real mouse in desktop, tablet and mobile (the @smoke tests also in firefox and
 // webkit) and, in the mobile project, with CDP touch (tests/helpers/touch.js). The page runs under classic's CSP and touches no storage.
 //
-//   PD1..PD16   the mouse: a drag, the threshold, the swallowed click, Esc, the slot of the source, the list's sides and a scroll, autoscroll (a fake
-//               clock steps the frames), a refused press, a redraw and a dialog mid-drag, the cells, blur and buttons, forced colors, two engines, the line at the list's ends
+//   PD1..PD17   the mouse: a drag, the threshold, the swallowed click, Esc, the slot of the source, the list's sides and a scroll, autoscroll (a fake
+//               clock steps the frames), a refused press, a redraw and a dialog mid-drag, the cells, blur and buttons, forced colors, two engines, the line at the list's ends, the ghost's look against a card rule
 //   PT1..PT4    touch (mobile, Chromium only): the drag and its `touch-action`, the 10 px start and a cancel, the swallowed click 40 times, autoscroll
 //
 // Positions are read from the page, never written down. A test that is not about autoscroll keeps every point it uses at least EDGE px inside the band
@@ -615,6 +615,40 @@ test('PD16: the line at the list\'s two ends sits in the gap outside the first a
   expect(Math.abs(line.y + line.height / 2 - (last.y + last.height + 4)), 'the line is half a gap below the last item (source: the second-last)').toBeLessThanOrEqual(1);
   await page.mouse.up();
   expect((await page.evaluate(() => window.__drag.order())).slice(-2)).toEqual(['h40', 'h39']);
+});
+
+test('PD17: a card rule of the same kind cannot flatten the ghost: its shadow, opacity and stacking are the sheet\'s', async ({ page }) => {
+  // The ghost keeps the item's classes, so a later sheet's `li.h-item { box-shadow; opacity; z-index }` competes with the ghost's look (review U5-3).
+  // The list's ghost has --popover-shadow, the chip's --card-shadow (the popover shadow under a small chip is a smudge far below it).
+  await openHarness(page);
+  await page.addStyleTag({ content: 'li.h-item, .h-chip { box-shadow: 0 0 0 9px #f0f; opacity: 0.5; z-index: 3; }' });
+  await scrollTo(page, 0);
+  const shadowOf = (token) => page.evaluate((t) => {
+    const probe = document.createElement('div');
+    probe.style.boxShadow = `var(${t})`;
+    document.body.append(probe);
+    const v = getComputedStyle(probe).boxShadow;
+    probe.remove();
+    return v;
+  }, token);
+  const look = () => ghostOf(page).evaluate((g) => { const c = getComputedStyle(g); return { shadow: c.boxShadow, opacity: c.opacity, zIndex: c.zIndex, events: c.pointerEvents }; });
+  const popover = await shadowOf('--popover-shadow');
+  const card = await shadowOf('--card-shadow');
+  expect(popover, 'the two tokens differ, so the test can tell them apart').not.toBe(card);
+
+  const p = await grab(page, handleOf(page, 'h03'));
+  await page.mouse.move(p.x + 10, p.y + 80, { steps: 4 });
+  await expect(ghostOf(page)).toHaveCount(1);
+  expect(await look(), 'the list ghost').toEqual({ shadow: popover, opacity: '0.95', zIndex: '700', events: 'none' });
+  await page.mouse.up();
+
+  await scrollGridMiddle(page);
+  const cell = await boxOf(cellOf(page, '20'));
+  await grab(page, chipOf(page, 'c1'));
+  await page.mouse.move(cell.x + 20, cell.y + 20, { steps: 4 });
+  await expect(ghostOf(page)).toHaveCount(1);
+  expect(await look(), 'the chip ghost').toEqual({ shadow: card, opacity: '0.95', zIndex: '700', events: 'none' });
+  await page.mouse.up();
 });
 
 // ---------- touch (the mobile project, CDP) ----------

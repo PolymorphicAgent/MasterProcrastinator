@@ -552,8 +552,9 @@ function dragCssProblems(css, linePx, handleClass) {
   need(mainRules, `.${handleClass}, .${handleClass} *`, ['-webkit-user-drag: none']);
   need(mainRules, ':root[data-dragging], :root[data-dragging] *', ['cursor: grabbing', 'user-select: none', '-webkit-user-select: none']);
   need(mainRules, '.dragging-src', ['opacity: 0.35']);
-  need(mainRules, '.drag-ghost', ['position: fixed', 'z-index: 700', 'margin: 0', 'list-style: none', 'pointer-events: none', 'opacity: 0.95', 'box-shadow: var(--popover-shadow)']);
-  need(mainRules, '.drag-ghost[data-drag-mode="cells"]', ['max-width: 210px', 'transform: rotate(-2deg)']);
+  need(mainRules, '.drag-ghost', ['position: fixed', 'margin: 0', 'list-style: none']);
+  need(mainRules, ':root .drag-ghost[data-drag-mode]', ['z-index: 700', 'pointer-events: none', 'opacity: 0.95', 'box-shadow: var(--popover-shadow)']);
+  need(mainRules, ':root .drag-ghost[data-drag-mode="cells"]', ['max-width: 210px', 'transform: rotate(-2deg)', 'box-shadow: var(--card-shadow)']);
   need(mainRules, '.drop-line', ['position: fixed', 'z-index: 710', `height: ${linePx}px`, 'border-radius: 2px', 'background: var(--accent)', 'pointer-events: none']);
   need(mainRules, ':root [data-drop-target]', ['outline: 2px dashed var(--accent)', 'outline-offset: -3px', 'background: color-mix(in oklab, var(--accent) 12%, var(--surface))']);
   // The class whose rule holds touch-action: none is the module's handle class (a handle with another name would scroll the page under a touch).
@@ -621,16 +622,19 @@ describe('the pointer drag judge, on planted sheets (it can fail)', () => {
     assert.deepEqual(problems(good, 4), ['.drop-line lacks height: 4px']);
   });
   test('a #000a shadow on the ghost fails the colour rule, and an !important fails the block', () => {
-    const shadow = good.replace('box-shadow: var(--popover-shadow);\n}\n\n.drag-ghost[', 'box-shadow: 0 10px 30px #000a;\n}\n\n.drag-ghost[');
+    const shadow = good.replace('box-shadow: var(--popover-shadow);\n}\n\n:root .drag-ghost[data-drag-mode="cells"]', 'box-shadow: 0 10px 30px #000a;\n}\n\n:root .drag-ghost[data-drag-mode="cells"]');
     assert.notEqual(shadow, good);
     assert.deepEqual(colorProblems(shadow.slice(shadow.indexOf('.drag-handle'))), ['hex #000a']);
-    assert.ok(problems(shadow).includes('.drag-ghost lacks box-shadow: var(--popover-shadow)'));
+    assert.ok(problems(shadow).includes(':root .drag-ghost[data-drag-mode] lacks box-shadow: var(--popover-shadow)'));
     assert.deepEqual(problems(good.replace('opacity: 0.35;', 'opacity: 0.35 !important;')), ['.dragging-src lacks opacity: 0.35', 'overlays.css has an !important']);
   });
-  test("the line under the ghost (z-index 690 against the ghost's 700) is seen", () => {
-    const planted = good.replace('z-index: 710;', 'z-index: 690;');
-    assert.notEqual(planted, good);
-    assert.deepEqual(problems(planted), ['.drop-line lacks z-index: 710']);
+  test("the ghost's look at the weight of a card rule (a bare .drag-ghost) fails, and so does the popover shadow on the chip", () => {
+    const light = good.replace(':root .drag-ghost[data-drag-mode] {', '.drag-ghost {');
+    assert.notEqual(light, good);
+    assert.ok(problems(light).includes(':root .drag-ghost[data-drag-mode] has no rule'));
+    const smudge = good.replace('transform: rotate(-2deg);\n  box-shadow: var(--card-shadow);', 'transform: rotate(-2deg);');
+    assert.notEqual(smudge, good);
+    assert.deepEqual(problems(smudge), [':root .drag-ghost[data-drag-mode="cells"] lacks box-shadow: var(--card-shadow)']);
   });
   test('the drop cell tint changed to 40% and its outline dropped', () => {
     assert.ok(problems(good.replace('var(--accent) 12%, var(--surface)', 'var(--accent) 40%, var(--surface)')).includes(

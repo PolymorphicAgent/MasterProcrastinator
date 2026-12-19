@@ -197,17 +197,24 @@ dialog.mp-dialog::backdrop {
 
 .drag-ghost {
   position: fixed;
-  z-index: 700;
   margin: 0;
   list-style: none;
+}
+
+/* The ghost keeps the item's own classes, so a card's rule of the same weight (`.card { box-shadow }`) would flatten it:
+   the look has the weight of `:root .drag-ghost[data-drag-mode]` (three classes' worth) and the chip's is the card's shadow, since
+   the popover shadow (0 18px 50px) under a small chip is a smudge far below it. */
+:root .drag-ghost[data-drag-mode] {
+  z-index: 700;
   pointer-events: none;
   opacity: 0.95;
   box-shadow: var(--popover-shadow);
 }
 
-.drag-ghost[data-drag-mode="cells"] {
+:root .drag-ghost[data-drag-mode="cells"] {
   max-width: 210px;
   transform: rotate(-2deg);
+  box-shadow: var(--card-shadow);
 }
 
 .drop-line {
