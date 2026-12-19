@@ -1,4 +1,4 @@
-// The new app's one drag engine (roadmap section 7 v1.3.5; v1.3.6's list and v1.5.2's calendar build on it). Pointer events only (mouse, pen
+// The new app's one drag engine, src/ui/pointer-drag.js (roadmap section 7 v1.3.5; v1.3.6's list and v1.5.2's calendar build on it). Pointer events only (mouse, pen
 // and touch, no HTML5 drag and drop): a threshold that tells a click from a drag, a ghost that follows the pointer, a drop line between the
 // items of a list or a marked drop cell, edge autoscroll and Esc to cancel. It moves nothing of the caller's: it reports where the drop goes
 // and the caller commits and redraws. It reaches no store, no network and no text of its own: every string it puts in the page is an
