@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, resultText, sameModel, shortTitle, shownTitle,
+  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle,
   storeReason,
 } from '../../src/ui/list-model.js';
 
@@ -59,7 +59,8 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.inline, "This task's files aren't in storage yet, so it can't be changed. You can still delete it.");
     assert.equal(WORDS.movingReason, "This task's files are being moved into storage. Try again in a moment.");
     assert.equal(WORDS.noId, "This task can't be dragged until it has been changed once here (complete it or set a color).");
-    assert.equal(WORDS.repeatedId, "This task shares its id with another one, so it can't be dragged.");
+    assert.equal(WORDS.repeatedId, "This task shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.identicalTwin, "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.");
     assert.equal(WORDS.inlineNoId, "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
     assert.equal(WORDS.dragSearch, 'Clear the search to drag tasks.');
     assert.equal(WORDS.dragSort, 'Choose Manual order to drag tasks.');
@@ -330,6 +331,33 @@ describe('cardModel', () => {
     assert.equal(m.deleteReason, WORDS.inlineNoId);
     assert.equal(cardModel(v, ctx({ moving: true })).reason, WORDS.movingReason, 'a moving card gives the moving reason, Delete stays blocked by the missing id');
     assert.equal(cardModel(v, ctx({ moving: true })).deleteReason, WORDS.inlineNoId);
+  });
+
+  test('repeatReasons: every card of a repeated id (the first too) and every id-less card with an exact twin refuse Delete (FX6-2)', () => {
+    const a1 = view({ id: 'dup', title: 'A' }, 0);
+    const other = view({ id: 'o' }, 1);
+    const a2 = view({ id: 'dup', title: 'B' }, 2);
+    assert.deepEqual(repeatReasons([a1, other, a2]), [WORDS.repeatedId, null, WORDS.repeatedId]);
+    assert.deepEqual(repeatReasons([other]), [null]);
+    assert.deepEqual(repeatReasons([]), []);
+    // without an id: the same task twice (the places differ), one that differs, and a lone one
+    const x1 = noId({ title: 'X' }, 0);
+    const y = noId({ title: 'Y' }, 1);
+    const x2 = noId({ title: 'X' }, 2);
+    assert.deepEqual(repeatReasons([x1, y, x2]), [WORDS.identicalTwin, null, WORDS.identicalTwin]);
+    assert.deepEqual(repeatReasons([x1, y]), [null, null]);
+    assert.throws(() => repeatReasons(null), /^TypeError: repeatReasons: /);
+  });
+
+  test('cardModel: ctx.repeat is Delete\'s reason after the store\'s and the inline one, and not the card\'s other reason', () => {
+    const v = view({});
+    assert.equal(cardModel(v, ctx()).deleteReason, null);
+    const m = cardModel(v, ctx({ repeat: WORDS.repeatedId }));
+    assert.equal(m.deleteReason, WORDS.repeatedId);
+    assert.equal(m.reason, null, 'Duplicate and the colors stay allowed');
+    assert.equal(cardModel(v, ctx({ repeat: WORDS.repeatedId, blocked: WORDS.foreign })).deleteReason, WORDS.foreign);
+    const inline = noId({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] });
+    assert.equal(cardModel(inline, ctx({ repeat: WORDS.identicalTwin })).deleteReason, WORDS.inlineNoId);
   });
 
   test('a store reason is the card\'s reason and its Delete\'s, ahead of the item\'s', () => {

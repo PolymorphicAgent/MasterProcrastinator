@@ -26,6 +26,7 @@ import { createActions } from '../../src/ui/actions.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from '../../src/ui/card.js';
 import { WORDS, cardKeys, cardModel } from '../../src/ui/list-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
+import { closeMenu } from '../../src/ui/menus.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0).getTime();
 
@@ -1221,6 +1222,46 @@ describe('the actions over the real store: each is one store operation with an U
     controlOf(m.card('No id'), 'chk').click();
     await microtasks();
     assert.deepEqual(m.store.calls, [['updateItem', 'x', { completed: true }], ['updateItem', { index: 2 }, { completed: true }]]);
+  });
+
+  test('Delete of a card whose id repeats (either one) or an id-less card with an exact twin is disabled with its reason, and a stale selection says it too (FX6-2)', async () => {
+    const lone = { title: 'Lone', attachments: [], completed: false };
+    const twin = { title: 'Twin', attachments: [], completed: false };
+    const m = mount({ list: [task('x', { title: 'First x' }), task('x', { title: 'Second x' }), task('y', { title: 'Why' }), twin, { ...twin }, lone] });
+    const deleteOf = (title) => {
+      controlOf(m.card(title), 'more').click();
+      const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+      return { del: items.at(-1), dup: items[0] };
+    };
+    for (const title of ['First x', 'Second x']) {
+      const { del, dup } = deleteOf(title);
+      assert.equal(del.getAttribute('aria-disabled'), 'true', title);
+      assert.equal(del.title, WORDS.repeatedId, title);
+      assert.equal(dup.getAttribute('aria-disabled'), null, 'Duplicate stays allowed');
+      closeMenu();
+    }
+    for (const view of [m.store.tasks().views[3], m.store.tasks().views[4]]) {
+      const card = m.cards().find((c) => c.getAttribute('data-key') === `@${view.index}`);
+      controlOf(card, 'more').click();
+      const del = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON').at(-1);
+      assert.equal(del.getAttribute('aria-disabled'), 'true');
+      assert.equal(del.title, WORDS.identicalTwin);
+      closeMenu();
+    }
+    for (const title of ['Why', 'Lone']) {
+      const { del } = deleteOf(title);
+      assert.equal(del.getAttribute('aria-disabled'), null, `${title} is deleted as before`);
+      closeMenu();
+    }
+    // a menu opened while the card was alone: another tab then writes its twin, and the selection is refused by the fresh state
+    const n = mount({ list: [task('z', { title: 'Zed' })] });
+    controlOf(n.card('Zed'), 'more').click();
+    const stale = n.doc.body.find((x) => x.classList.contains('menu'))[0].find((x) => x.tagName === 'BUTTON').at(-1);
+    n.store.setList([task('z', { title: 'Zed' }), task('z', { title: 'Zed twin' })]);
+    await click(stale);
+    assert.deepEqual(n.store.calls, [], 'nothing was asked of the store');
+    assert.deepEqual(n.toastText(), [WORDS.repeatedId]);
+    assert.deepEqual(m.store.calls, []);
   });
 
   test('an Undo that throws is thrown again from a timer, never swallowed; the toast\'s Undo button is the only way', async () => {

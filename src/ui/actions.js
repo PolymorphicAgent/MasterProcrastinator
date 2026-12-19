@@ -15,7 +15,7 @@
 //   actions.report(result, action, title)        the toast of a result (the drop uses it for a refusal of its own)
 //
 // `lookup(key)` gives `{ view, model }` for a card key from the FRESH views, or null: an action finds its item at the click, never from a held view. The target
-// is the view's id, or `{ index }` for a view without a string id; a card whose id repeats acts on the first item with that id (classic's rule). The toast names
+// is the view's id, or `{ index }` for a view without a string id; a card whose id repeats (or an id-less card with an exact twin) is not deleted here (`repeatReasons`); the other actions on it act on the first item with that id (classic's rule). The toast names
 // the item the result names (the removed entry's JSON, or the fresh view found by `result.id`), never the clicked card's. `ask` (default `confirmDialog`)
 // is the inline delete's question. An Undo runs in a function that catches its own rejection and throws it again from a timer, and shows its own result's
 // text. Nothing here writes storage or calls `mutateTasks`; no browser dialog is called.
@@ -133,6 +133,10 @@ export function createActions(doc, options = {}) {
     const item = found(key);
     if (item === null) return null;
     const { view } = item;
+    if (item.model.deleteReason === WORDS.repeatedId || item.model.deleteReason === WORDS.identicalTwin) {
+      showText(item.model.deleteReason, 'error', null); // no target of its own: an Undo could not put it back (FX6-2)
+      return null;
+    }
     const opts = {};
     if (view.holdsInline === true) {
       if (!hasId(view)) {

@@ -925,6 +925,35 @@ test('L14e. repeated ids and ids that look like keys give distinct cards; a repe
   expect((await storedItem(page, 'At three')).completed).toBe(false);
 });
 
+test('L14f. a card of a repeated id (either one) and an id-less card with an exact twin cannot be deleted: the menu item is disabled with its reason (FX6-2)', async ({ page }) => {
+  const anon = { title: 'Twin', due: '', description: '', completed: false };
+  await seedList(page, [item('dup', 'Dup first'), item('dup', 'Dup second'), anon, { ...anon }, { title: 'Lone', due: '', description: '', completed: false }, item('t_solo', 'Solo')]);
+  await openList(page);
+  const seeded = await rawList(page);
+  for (const [title, reason] of [['Dup first', WORDS.repeatedId], ['Dup second', WORDS.repeatedId], ['Twin', WORDS.identicalTwin]]) {
+    const menu = await openCardMenu(page, title);
+    await expect(itemMenu(menu, 'Delete')).toHaveAttribute('aria-disabled', 'true');
+    await expect(itemMenu(menu, 'Delete')).toHaveAttribute('title', reason);
+    await expect(itemMenu(menu, 'Delete')).toHaveAccessibleDescription(reason);
+    await expect(itemMenu(menu, 'Duplicate'), 'Duplicate is not refused').not.toHaveAttribute('aria-disabled', 'true');
+    await itemMenu(menu, 'Delete').click({ force: true });
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
+  expect(await rawList(page), 'nothing was written').toBe(seeded);
+  // the others are deleted as before, and their Undo brings them back
+  for (const title of ['Lone', 'Solo']) {
+    const menu = await openCardMenu(page, title);
+    await expect(itemMenu(menu, 'Delete')).not.toHaveAttribute('aria-disabled', 'true');
+    await itemMenu(menu, 'Delete').click();
+    await expect(toastOf(page)).toHaveText(`${WORDS.deleted(title)}Undo`);
+    await undoButton(page).click();
+    await expect(toastOf(page)).toHaveCount(0);
+    // (where an Undo puts the item among repeated ids is the store's business; here it is back and nothing else moved off)
+    await expect.poll(async () => (await storedList(page)).map((t) => t.title).sort(), { message: 'the Undo put it back' }).toEqual(['Dup first', 'Dup second', 'Lone', 'Solo', 'Twin', 'Twin']);
+  }
+});
+
 test('L14d. a stored colour that is not a hex colour shows the default and leaves nothing inline', async ({ page }) => {
   await seedList(page, [
     item('t_c1', 'Url colour', { color: 'url(https://example.invalid/x)' }),

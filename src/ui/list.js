@@ -27,7 +27,7 @@ import { localDate } from '../core/time.js';
 import { createActions } from './actions.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, focusAfter, sameModel, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, focusAfter, repeatReasons, sameModel, storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
 import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
@@ -129,12 +129,12 @@ export function createList(doc, options = {}) {
     return { today, moving: isObj(state.inline) && state.inline.moving === true, blocked: storeReason(state), files: state.files === 'available' };
   }
 
-  /** `{ view, model }` of a card key from the FRESH views, or null. */
+  /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it). */
   function lookup(key) {
     const views = store.tasks().views;
     const at = cardKeys(views).indexOf(key);
     if (at < 0) return null;
-    return { view: views[at], model: cardModel(views[at], { ...context(), key }) };
+    return { view: views[at], model: cardModel(views[at], { ...context(), key, repeat: repeatReasons(views)[at] }) };
   }
 
   const actions = createActions(doc, { store, lookup, ask: options.ask });

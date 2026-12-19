@@ -11,10 +11,12 @@
 //   storeReason(state)             the reason the STORE refuses every write, or null (closed or not loaded, read-only, pendingForeign)
 //   blockedReason(view, state)     the first reason a card's controls that change it refuse, or null
 //   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a sort
+//   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
 //
-// cardModel's context is `{ key, today, moving, blocked, files }`: `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
+// cardModel's context is `{ key, today, moving, blocked, files, repeat }`: `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
+// nothing else blocks the card); `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
 // date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
 // file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
 // own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it.
@@ -67,7 +69,8 @@ export const WORDS = Object.freeze({
   inline: "This task's files aren't in storage yet, so it can't be changed. You can still delete it.",
   movingReason: "This task's files are being moved into storage. Try again in a moment.",
   noId: "This task can't be dragged until it has been changed once here (complete it or set a color).",
-  repeatedId: "This task shares its id with another one, so it can't be dragged.",
+  repeatedId: "This task shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.",
+  identicalTwin: "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.",
   inlineNoId: "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
   dragSearch: 'Clear the search to drag tasks.',
   dragSort: 'Choose Manual order to drag tasks.',
@@ -223,6 +226,34 @@ export function dragReason(view, { views, query = '', sort = 'manual', state } =
   return null;
 }
 
+/**
+ * Per view, why Delete refuses it for lack of a target of its own: `WORDS.repeatedId` when its string id occurs on more than one view (an Undo cannot put the
+ * removed item back beside a twin that holds the id), `WORDS.identicalTwin` when it has no string id and another view without one is exactly like it (the store
+ * finds such an item by its JSON), else null. Pure.
+ */
+export function repeatReasons(views) {
+  if (!Array.isArray(views)) throw fail('repeatReasons', 'views must be an array');
+  const count = new Map();
+  const group = views.map((view) => {
+    if (!isObj(view)) return null;
+    let g;
+    if (typeof view.id === 'string') g = `i${view.id}`;
+    else {
+      try {
+        g = `j${JSON.stringify({ ...view, index: null })}`;
+      } catch {
+        return null;
+      }
+    }
+    count.set(g, (count.get(g) ?? 0) + 1);
+    return g;
+  });
+  return group.map((g, i) => {
+    if (g === null || count.get(g) < 2) return null;
+    return typeof views[i].id === 'string' ? WORDS.repeatedId : WORDS.identicalTwin;
+  });
+}
+
 // ---------- the model of one card ----------
 
 const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.fileId === b[i].fileId && x.inline === b[i].inline);
@@ -232,12 +263,12 @@ const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.n
  * deleteReason }`. `due` is `dueLabel`'s result, `inlineIcon` a boolean, `attachments` `[{ name, fileId, inline }]` (`fileId` is the reference's id when it is a
  * file id and the files are usable, else null, which shows `(unavailable)`; an inline entry is `{ name, fileId: null, inline: true }`), `marker` the text of an
  * inline card (`moving` while the move runs, else `notStored`) or null, `reason` the blocked reason or null and `deleteReason` the reason Delete refuses
- * (the store's, else `inlineNoId` for an inline view without a string id, else null). No field holds a data URL. See the header for `ctx`.
+ * (the store's, else `inlineNoId` for an inline view without a string id, else `ctx.repeat`, else null). No field holds a data URL. See the header for `ctx`.
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
   if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
-  const { today, moving = false, blocked = null, files = true } = ctx;
+  const { today, moving = false, blocked = null, files = true, repeat = null } = ctx;
   const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
   const inline = view.holdsInline === true;
   const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
@@ -259,7 +290,7 @@ export function cardModel(view, ctx = {}) {
     inline,
     marker: inline ? (moving === true ? WORDS.moving : WORDS.notStored) : null,
     reason: blocked ?? inlineReason(view, moving),
-    deleteReason: blocked ?? (inline && !hasStringId(view) ? WORDS.inlineNoId : null),
+    deleteReason: blocked ?? (inline && !hasStringId(view) ? WORDS.inlineNoId : typeof repeat === 'string' ? repeat : null),
   });
 }
 
