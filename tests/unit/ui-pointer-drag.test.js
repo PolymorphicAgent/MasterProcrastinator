@@ -1420,19 +1420,24 @@ describe('(j) list targeting', () => {
     assert.equal(log[1][1].slot, 0);
   });
 
-  test('y above the band targets as at the band\'s top', () => {
+  test('y above or below the band targets as at the band\'s edge (the slot is the first item whose middle is in the band)', () => {
     const world = listWorld();
     const { w, handles } = world;
-    listEngine(world, { insets: () => ({ top: 100, bottom: 0 }) });
-    down(w, handles[3], 110, 270);
+    listEngine(world, { insets: () => ({ top: 130, bottom: 600 }) }); // the band is 130 to 200
+    down(w, handles[3], 110, 270); // the source is card 3: the others' middles are 120, 170, 220, 320, 370
     move(w, 150, 20);
-    const atTop = lineOf(w).style.getPropertyValue('top');
+    const lineTop = () => lineOf(w).style.getPropertyValue('top');
     assert.ok(!lineOf(w).hasAttribute('hidden'));
-    move(w, 150, 100);
-    assert.equal(lineOf(w).style.getPropertyValue('top'), atTop);
-    assert.equal(atTop, `${95 - LINE_PX / 2}px`);
-    move(w, 150, 5000);
-    assert.ok(!lineOf(w).hasAttribute('hidden'), 'below the window clamps to the band bottom');
+    const atTop = lineTop();
+    assert.equal(atTop, `${145 - LINE_PX / 2}px`, 'slot 1: the card under the header is not a drop place');
+    move(w, 150, 130);
+    assert.equal(lineTop(), atTop);
+    move(w, 150, 700);
+    const atBottom = lineTop();
+    move(w, 150, 200);
+    assert.equal(lineTop(), atBottom, 'below the band targets as at its bottom');
+    assert.equal(atBottom, `${195 - LINE_PX / 2}px`, 'slot 2, the gap between cards 1 and 2');
+    assert.ok(!lineOf(w).hasAttribute('hidden'));
   });
 
   test('a target list with a disconnected element and a non-element skips them', () => {
