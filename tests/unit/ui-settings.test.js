@@ -8,12 +8,19 @@
 //     open a dialog: the plan's reasons, the silent raise, `unavailable`, `busy`, `error`);
 //   - the exported texts are the brief's; `swatchesOf` with missing colors.
 // The dialogs themselves, the focus and the layout are in the e2e specs (settings.spec.js, firstload.spec.js).
+// v1.3.4 adds `buildParticles` (the Background particles section) over a fake particle control with the members of src/fx/control.js: its markup in
+// order, the texts, each control's change (`save: false` on `input` after the debounce, under `mock.timers`), `parseMax`, `bubbleLeft`,
+// `formatCount`, the state kept in line, the disabled state with the note, `dispose()`, and `openSettings`'s `particles` argument.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): `tabStep` not wrapping (the table
-// fails), and Appearance's `dispose()` not unsubscribing (the dispose case fails).
+// fails), Appearance's `dispose()` not unsubscribing (the dispose case fails), and, in v1.3.4, the particles section's `dispose` not
+// unsubscribing, and `parseMax` accepting 0.
 
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
+import { REPO_ROOT } from '../helpers/paths.js';
 import { PRESETS, presetById } from '../../src/theme/presets.js';
 import { THEME_NOT_SAVED, swatchesOf } from '../../src/theme/engine.js';
 import { forgetFetched } from '../../src/ui/project-md.js';
@@ -21,6 +28,11 @@ import { NARROW_QUERY, createTabs, tabStep } from '../../src/ui/tabs.js';
 import {
   CUSTOM_BADGE_TEXT, EDITOR_NOTE_AFTER, EDITOR_NOTE_BEFORE, EDITOR_NOTE_LINK, buildAppearance,
 } from '../../src/ui/settings/appearance.js';
+import {
+  AMOUNT_LABEL, MAX_LABEL, PARTICLES_HINT, PARTICLES_TITLE, PARTICLES_UNAVAILABLE, RESET_LABEL, SWITCH_HINT, SWITCH_LABEL, bubbleLeft, buildParticles,
+  formatCount, parseMax,
+} from '../../src/ui/settings/particles.js';
+import { PARTICLES_NOT_SAVED } from '../../src/fx/control.js';
 import {
   ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
 } from '../../src/ui/settings/about.js';
@@ -56,6 +68,9 @@ class FakeEl {
   get textContent() { return this.nodes.length === 0 ? (this.own ?? '') : this.nodes.map((n) => (typeof n === 'string' ? n : n.textContent)).join(''); }
   set textContent(v) { this.own = String(v); this.nodes = []; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  remove() { this.removed = true; }
+  contains() { return false; }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   append(...items) { this.nodes.push(...items); }
   replaceChildren(...items) { this.nodes = [...items]; }
@@ -428,6 +443,483 @@ describe('buildAppearance', () => {
     assert.match(problem(() => buildAppearance(null, { theme: fakeEngine() })), /buildAppearance: doc/);
     assert.match(problem(() => buildAppearance(doc, null)), /buildAppearance: options/);
     assert.match(problem(() => buildAppearance(doc, { theme: {} })), /buildAppearance: theme/);
+  });
+});
+
+// ---------- Background particles ----------
+
+/** A fake particle control with the members of src/fx/control.js: `state()`, `change(change, opts)`, `onChange(fn)`. */
+function fakeControl(values = {}) {
+  const fns = new Set();
+  const c = {
+    v: { on: true, count: 5000, max: 10000, available: true, reason: null, source: 'stored', ...values },
+    changes: [],
+    result: { status: 'saved' },
+    state: () => ({ ...c.v }),
+    change(change, opts) { c.changes.push(opts === undefined ? [change] : [change, opts]); return Promise.resolve(c.result); },
+    onChange(fn) { fns.add(fn); return () => fns.delete(fn); },
+    set(patch) { Object.assign(c.v, patch); for (const fn of [...fns]) fn(c.state()); },
+    listeners: () => fns.size,
+  };
+  return c;
+}
+
+describe('buildParticles', () => {
+  const ids = (a) => {
+    const out = {};
+    for (const el of a.element.all((n) => n.id !== '')) out[el.id] = el;
+    return out;
+  };
+  const make = (values, docExtra = {}) => {
+    const doc = { ...fakeDoc(), ...docExtra };
+    doc.createElement = (tag) => new FakeEl(doc, tag);
+    const control = fakeControl(values);
+    const a = buildParticles(doc, { particles: control });
+    return { doc, control, a, el: ids(a) };
+  };
+
+  test('the markup in order: title, switch, Amount with its bubble and ends, Max and Reset, the hint and the hidden note', () => {
+    const { a, el } = make();
+    assert.equal(a.element.tagName, 'DIV');
+    assert.equal(a.element.className, 'particle-settings');
+    const [title, sw, sl, row, hint, note] = a.element.children;
+    assert.equal(a.element.children.length, 6);
+    assert.equal(title.tagName, 'H3');
+    assert.equal(title.className, 'sec-title');
+    assert.equal(title.textContent, PARTICLES_TITLE);
+
+    assert.equal(sw.tagName, 'LABEL');
+    assert.equal(sw.className, 'switch');
+    assert.deepEqual(sw.children.map((c) => c.tagName), ['SPAN', 'INPUT']);
+    assert.deepEqual(sw.children[0].children.map((c) => [c.tagName, c.id, c.textContent]), [['B', 'particles-on-label', SWITCH_LABEL], ['SMALL', 'particles-on-hint', SWITCH_HINT]]);
+    const toggle = sw.children[1];
+    assert.equal(toggle, el['particles-on']);
+    assert.equal(toggle.type, 'checkbox');
+    assert.equal(toggle.getAttribute('role'), 'switch');
+    assert.equal(toggle.getAttribute('aria-labelledby'), 'particles-on-label');
+    assert.equal(toggle.getAttribute('aria-describedby'), 'particles-on-hint');
+
+    assert.equal(sl.className, 'sl');
+    const [label, slw, slinfo] = sl.children;
+    assert.equal(label.tagName, 'LABEL');
+    assert.equal(label.className, 'flabel');
+    assert.equal(label.getAttribute('for'), 'particles-amount');
+    assert.equal(label.textContent, AMOUNT_LABEL);
+    assert.equal(slw.className, 'slw');
+    const [range, bubble] = slw.children;
+    assert.equal(range, el['particles-amount']);
+    assert.equal(range.type, 'range');
+    assert.equal(range.getAttribute('min'), '0');
+    assert.equal(range.getAttribute('step'), '1');
+    assert.equal(range.getAttribute('max'), '10000');
+    assert.equal(range.value, '5000');
+    assert.equal(range.getAttribute('aria-valuetext'), '5,000');
+    assert.equal(bubble.tagName, 'OUTPUT');
+    assert.equal(bubble.className, 'slv');
+    assert.equal(bubble.getAttribute('for'), 'particles-amount');
+    assert.equal(bubble.getAttribute('aria-hidden'), 'true');
+    assert.equal(bubble.textContent, '5,000');
+    assert.equal(bubble.style.map.get('left'), bubbleLeft(5000, 0, 10000));
+    assert.equal(slinfo.className, 'slinfo');
+    assert.equal(slinfo.getAttribute('aria-hidden'), 'true');
+    assert.deepEqual(slinfo.children.map((c) => [c.tagName, c.textContent]), [['SPAN', '0'], ['SPAN', '10,000']]);
+
+    assert.equal(row.className, 'particle-row');
+    const [field, reset] = row.children;
+    assert.equal(field.tagName, 'LABEL');
+    assert.equal(field.className, 'field');
+    assert.deepEqual(field.children.map((c) => c.tagName), ['SPAN', 'INPUT']);
+    assert.equal(field.children[0].textContent, MAX_LABEL);
+    const max = field.children[1];
+    assert.equal(max, el['particles-max']);
+    assert.equal(max.type, 'number');
+    assert.deepEqual(['min', 'max', 'step', 'inputmode'].map((k) => max.getAttribute(k)), ['1', '1000000', '1', 'numeric']);
+    assert.equal(max.value, '10000');
+    assert.equal(reset, el['particles-reset']);
+    assert.equal(reset.tagName, 'BUTTON');
+    assert.equal(reset.type, 'button');
+    assert.equal(reset.className, 'small');
+    assert.equal(reset.textContent, RESET_LABEL);
+
+    assert.equal(hint.tagName, 'P');
+    assert.equal(hint.className, 'hint-line');
+    assert.equal(hint.textContent, PARTICLES_HINT);
+    assert.equal(note.className, 'hint-line particles-off');
+    assert.equal(note.id, 'particles-unavailable');
+    assert.equal(note.textContent, PARTICLES_UNAVAILABLE);
+    assert.equal(note.hidden, true);
+    assert.equal(toggle.checked, true);
+    a.dispose();
+  });
+
+  test('the texts are the brief\'s', () => {
+    assert.equal(PARTICLES_TITLE, 'Background particles');
+    assert.equal(SWITCH_LABEL, 'Particles');
+    assert.equal(SWITCH_HINT, 'The original three.js field. With reduced motion it stands still.');
+    assert.equal(AMOUNT_LABEL, 'Amount');
+    assert.equal(MAX_LABEL, 'Max');
+    assert.equal(RESET_LABEL, 'Reset to 5,000');
+    assert.equal(PARTICLES_HINT, 'Amount goes from 0 to Max. Lowering Max lowers Amount with it.');
+    assert.equal(PARTICLES_UNAVAILABLE, "WebGL isn't available in this browser, so the particle background is off.");
+    assert.equal(PARTICLES_NOT_SAVED, "Couldn't save the particle settings, so they apply to this page only.");
+  });
+
+  test('the shown values are the control\'s: off, a 20,000 Amount of a 20,000 Max', () => {
+    const { a, el } = make({ on: false, count: 20000, max: 20000 });
+    assert.equal(el['particles-on'].checked, false);
+    assert.equal(el['particles-amount'].getAttribute('max'), '20000');
+    assert.equal(el['particles-amount'].value, '20000');
+    assert.equal(el['particles-amount'].getAttribute('aria-valuetext'), '20,000');
+    assert.equal(a.element.byClass('slv')[0].textContent, '20,000');
+    assert.equal(a.element.byClass('slinfo')[0].children[1].textContent, '20,000');
+    assert.equal(el['particles-max'].value, '20000');
+    a.dispose();
+  });
+
+  test('the switch runs change({ on }) with the box\'s state', () => {
+    const { control, a, el } = make();
+    el['particles-on'].checked = false;
+    el['particles-on'].fire('change');
+    el['particles-on'].checked = true;
+    el['particles-on'].fire('change');
+    assert.deepEqual(control.changes, [[{ on: false }], [{ on: true }]]);
+    a.dispose();
+  });
+
+  test('Amount: an input moves the bubble, its place and aria-valuetext at once and changes the page 150 ms after the last one, with save: false', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      const bubble = a.element.byClass('slv')[0];
+      range.value = '2500';
+      range.fire('input');
+      assert.equal(bubble.textContent, '2,500');
+      assert.equal(bubble.style.map.get('left'), bubbleLeft(2500, 0, 10000));
+      assert.equal(range.getAttribute('aria-valuetext'), '2,500');
+      assert.deepEqual(control.changes, [], 'nothing before the wait');
+      mock.timers.tick(100);
+      range.value = '6000';
+      range.fire('input');
+      assert.equal(bubble.textContent, '6,000');
+      assert.equal(bubble.style.map.get('left'), bubbleLeft(6000, 0, 10000));
+      mock.timers.tick(100);
+      assert.deepEqual(control.changes, [], 'the second input restarted the wait');
+      mock.timers.tick(50);
+      assert.deepEqual(control.changes, [[{ count: 6000 }, { save: false }]]);
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 1);
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('Amount: a change (a release, a key step) clears the wait and changes and stores at once', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      range.value = '3000';
+      range.fire('input');
+      range.fire('change');
+      assert.deepEqual(control.changes, [[{ count: 3000 }]], 'no opts: it stores');
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 1, 'the debounce was cleared');
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('the range follows the control but not while a pointer is down on it; the release and a change catch it up', () => {
+    const { control, a, el } = make();
+    const range = el['particles-amount'];
+    const bubble = a.element.byClass('slv')[0];
+    range.fire('pointerdown');
+    control.set({ count: 100, max: 9000 });
+    assert.equal(range.value, '5000');
+    assert.equal(range.getAttribute('max'), '10000');
+    assert.equal(bubble.textContent, '5,000');
+    range.fire('pointerup');
+    assert.equal(range.value, '100');
+    assert.equal(range.getAttribute('max'), '9000');
+    assert.equal(bubble.textContent, '100');
+    assert.equal(range.getAttribute('aria-valuetext'), '100');
+    range.fire('pointerdown');
+    control.set({ count: 7 });
+    assert.equal(range.value, '100');
+    range.fire('pointercancel');
+    assert.equal(range.value, '7', 'a cancel catches up too');
+    // a change ends the hold as well: the control's own notification (its change applies at once) is then shown
+    range.fire('pointerdown');
+    range.fire('change');
+    control.set({ count: 9 });
+    assert.equal(range.value, '9');
+    a.dispose();
+  });
+
+  test('a release at the value the drag started from (no change event) saves it: the page-only live value is put back to what is stored', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      range.fire('pointerdown');
+      range.value = '2500';
+      range.fire('input');
+      mock.timers.tick(150);
+      assert.deepEqual(control.changes, [[{ count: 2500 }, { save: false }]], 'the live apply');
+      control.set({ count: 2500, source: 'page' });
+      range.value = '5000'; // back at the start value: the browser fires no change event for it
+      range.fire('input');
+      range.fire('pointerup');
+      assert.deepEqual(control.changes.at(-1), [{ count: 5000 }], 'the released value is sent with save on');
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 2, 'the pending live apply was cleared: it would have sent the stale 2500 with save: false');
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a release at a new value sends it once: the change event of the same release saves nothing more, and a later change does', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      const range = el['particles-amount'];
+      const record = control.change;
+      control.change = (c, opts) => {
+        control.v.count = c.count; // the real control shows a change at once
+        return record(c, opts);
+      };
+      range.fire('pointerdown');
+      range.value = '3000';
+      range.fire('input');
+      range.fire('pointerup');
+      range.fire('change');
+      assert.deepEqual(control.changes, [[{ count: 3000 }]], 'one save for the release');
+      mock.timers.tick(1000);
+      assert.equal(control.changes.length, 1);
+      // a key step later is a new change, even to the value the release saved
+      range.value = '3001';
+      range.fire('input');
+      range.fire('change');
+      range.value = '3000';
+      range.fire('input');
+      range.fire('change');
+      assert.deepEqual(control.changes, [[{ count: 3000 }], [{ count: 3001 }], [{ count: 3000 }]]);
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('a press that never moved the thumb saves nothing, even if another tab changed the value meanwhile; a release at the shown, stored value saves nothing', () => {
+    const { control, a, el } = make();
+    const range = el['particles-amount'];
+    range.fire('pointerdown');
+    control.set({ count: 100 });
+    range.fire('pointerup');
+    assert.deepEqual(control.changes, []);
+    assert.equal(range.value, '100');
+    range.fire('pointerdown');
+    range.value = '100';
+    range.fire('input');
+    range.fire('pointerup');
+    assert.deepEqual(control.changes, [], 'moved, but at the value shown and stored: sync only');
+    a.dispose();
+  });
+
+  test('onChange keeps the controls in line: the switch, the range\'s max and value, the bubble, the end label and Max (unless it has the focus)', () => {
+    const { doc, control, a, el } = make();
+    control.set({ on: false, count: 1234, max: 3000 });
+    assert.equal(el['particles-on'].checked, false);
+    assert.equal(el['particles-amount'].getAttribute('max'), '3000');
+    assert.equal(el['particles-amount'].value, '1234');
+    assert.equal(a.element.byClass('slv')[0].textContent, '1,234');
+    assert.equal(a.element.byClass('slv')[0].style.map.get('left'), bubbleLeft(1234, 0, 3000));
+    assert.equal(a.element.byClass('slinfo')[0].children[1].textContent, '3,000');
+    assert.equal(el['particles-max'].value, '3000');
+    el['particles-max'].focus();
+    el['particles-max'].value = '40';
+    control.set({ max: 5000 });
+    assert.equal(el['particles-max'].value, '40', 'a field with the focus is not overwritten');
+    assert.equal(a.element.byClass('slinfo')[0].children[1].textContent, '5,000');
+    doc.activeElement = null;
+    control.set({ max: 6000 });
+    assert.equal(el['particles-max'].value, '6000');
+    a.dispose();
+  });
+
+  test('Max: a change or Enter with an integer of at least 1 shows it and changes; the rest puts the current Max back and writes nothing', () => {
+    const { control, a, el } = make({ max: 10000 });
+    const max = el['particles-max'];
+    const type = (text, valueAsNumber, how = 'change') => {
+      max.value = text;
+      max.valueAsNumber = valueAsNumber;
+      if (how === 'change') max.fire('change');
+      else max.fire('keydown', { key: how });
+    };
+    type('3000', 3000);
+    assert.deepEqual(control.changes, [[{ max: 3000 }]]);
+    assert.equal(max.value, '3000');
+    control.set({ max: 3000 });
+    type('20000', 20000, 'Enter');
+    assert.deepEqual(control.changes, [[{ max: 3000 }], [{ max: 20000 }]]);
+    control.set({ max: 20000 });
+    type('20000', 20000);
+    type('20000', 20000, 'Enter');
+    assert.equal(control.changes.length, 2, 'Enter then the change event it brings: one change, and the same Max is none');
+    for (const [text, n] of [['', NaN], ['0', 0], ['-4', -4], ['2.5', 2.5], ['abc', NaN]]) {
+      type(text, n);
+      assert.equal(max.value, '20000', `"${text}" put back`);
+      type(text, n, 'Enter');
+      assert.equal(max.value, '20000', `"${text}" + Enter put back`);
+    }
+    assert.equal(control.changes.length, 2, 'nothing was changed by a bad entry');
+    type('5000000', 5000000);
+    assert.equal(max.value, '1000000');
+    assert.deepEqual(control.changes[2], [{ max: 1000000 }]);
+    type('a', 1, 'a');
+    assert.equal(control.changes.length, 3, 'another key does nothing');
+    a.dispose();
+  });
+
+  test('Reset runs change({ reset: true })', () => {
+    const { control, a, el } = make();
+    el['particles-reset'].fire('click');
+    assert.deepEqual(control.changes, [[{ reset: true }]]);
+    a.dispose();
+  });
+
+  test('a failed result shows PARTICLES_NOT_SAVED as an error toast; a saved one, an unchanged one and a page-only one show none', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const host = new FakeEl(null, 'div');
+      const { control, a, el } = make(undefined, { getElementById: (id) => (id === 'toasts' ? host : null) });
+      for (const status of ['saved', 'unchanged', 'page-only']) {
+        control.result = { status };
+        el['particles-reset'].fire('click');
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      assert.equal(host.children.length, 0, 'no toast for a good result');
+      control.result = { status: 'failed', cause: 'read-only' };
+      el['particles-on'].fire('change');
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(host.children.length, 1);
+      assert.equal(host.children[0].className, 'toast toast-error');
+      assert.equal(host.children[0].textContent, PARTICLES_NOT_SAVED);
+      mock.timers.tick(10000);
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('unavailable: the four controls disabled, the note shown and named by each aria-describedby (the switch\'s hint first), the values still shown', () => {
+    const { control, a, el } = make({ available: false, reason: 'webgl' });
+    const note = el['particles-unavailable'];
+    assert.equal(note.hidden, false);
+    for (const id of ['particles-on', 'particles-amount', 'particles-max', 'particles-reset']) assert.equal(el[id].disabled, true, id);
+    assert.equal(el['particles-on'].getAttribute('aria-describedby'), 'particles-on-hint particles-unavailable');
+    for (const id of ['particles-amount', 'particles-max', 'particles-reset']) assert.equal(el[id].getAttribute('aria-describedby'), 'particles-unavailable', id);
+    assert.equal(el['particles-on'].checked, true, 'the setting is still the user\'s');
+    assert.equal(el['particles-amount'].value, '5000');
+    assert.equal(el['particles-max'].value, '10000');
+    // available is the default of a control that says nothing, and a state that says true enables
+    control.set({ available: true });
+    assert.equal(note.hidden, true);
+    for (const id of ['particles-on', 'particles-amount', 'particles-max', 'particles-reset']) assert.equal(el[id].disabled, false, id);
+    assert.equal(el['particles-on'].getAttribute('aria-describedby'), 'particles-on-hint');
+    assert.equal(el['particles-amount'].getAttribute('aria-describedby'), null);
+    a.dispose();
+    const { a: b, el: e2 } = make({ available: undefined });
+    assert.equal(e2['particles-on'].disabled, false);
+    b.dispose();
+  });
+
+  test('dispose() ends the subscription and the pending wait, a second dispose is fine, and a later state change touches nothing', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { control, a, el } = make();
+      assert.equal(control.listeners(), 1);
+      el['particles-amount'].value = '800';
+      el['particles-amount'].fire('input');
+      a.dispose();
+      assert.equal(control.listeners(), 0);
+      mock.timers.tick(1000);
+      assert.deepEqual(control.changes, [], 'the pending live change never ran');
+      control.set({ on: false, count: 1, max: 2 });
+      assert.equal(el['particles-on'].checked, true);
+      assert.equal(el['particles-amount'].value, '800');
+      a.dispose();
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('parseMax: an integer of at least 1, capped at 1,000,000; anything else is null', () => {
+    const input = (valueAsNumber) => ({ valueAsNumber });
+    for (const [n, want] of [[NaN, null], [0, null], [-4, null], [-1, null], [2.5, null], [0.5, null], [1, 1], [10, 10], [1000000, 1000000], [5000000, 1000000], [Infinity, null], [-Infinity, null]]) {
+      assert.equal(parseMax(input(n)), want, String(n));
+    }
+    assert.equal(parseMax({ valueAsNumber: '5' }), null);
+    assert.match(problem(() => parseMax(null)), /parseMax: input/);
+  });
+
+  test('bubbleLeft: classic\'s and F3\'s calc(P% + (8 - P * 0.16)px) with P = 0 for an empty range', () => {
+    assert.equal(bubbleLeft(0, 0, 10000), 'calc(0% + 8px)');
+    assert.equal(bubbleLeft(5000, 0, 10000), 'calc(50% + 0px)');
+    assert.equal(bubbleLeft(10000, 0, 10000), 'calc(100% + -8px)');
+    assert.equal(bubbleLeft(2500, 0, 10000), 'calc(25% + 4px)');
+    assert.equal(bubbleLeft(5, 5, 5), 'calc(0% + 8px)');
+    assert.equal(bubbleLeft(0, 0, 0), 'calc(0% + 8px)');
+    assert.equal(bubbleLeft(3, 10, 4), 'calc(0% + 8px)');
+    assert.equal(bubbleLeft(15, 10, 20), 'calc(50% + 0px)');
+    assert.match(problem(() => bubbleLeft(NaN, 0, 1)), /bubbleLeft: value/);
+  });
+
+  test('formatCount: F3\'s fixed English grouping', () => {
+    assert.equal(formatCount(0), '0');
+    assert.equal(formatCount(999), '999');
+    assert.equal(formatCount(5000), '5,000');
+    assert.equal(formatCount(1000000), '1,000,000');
+    assert.match(problem(() => formatCount('5')), /formatCount: n/);
+  });
+
+  test('a bad argument is a TypeError naming buildParticles, before any DOM step', () => {
+    const doc = fakeDoc();
+    let made = 0;
+    const counting = { ...doc, createElement: (tag) => { made += 1; return new FakeEl(doc, tag); } };
+    const good = fakeControl();
+    assert.match(problem(() => buildParticles(null, { particles: good })), /buildParticles: doc/);
+    assert.match(problem(() => buildParticles(counting, null)), /buildParticles: options/);
+    assert.match(problem(() => buildParticles(counting, {})), /buildParticles: particles/);
+    assert.match(problem(() => buildParticles(counting, { particles: { state() {}, change() {} } })), /buildParticles: particles/);
+    assert.match(problem(() => buildParticles(counting, { particles: { state() {}, onChange() {} } })), /buildParticles: particles/);
+    assert.match(problem(() => buildParticles(counting, { particles: { change() {}, onChange() {} } })), /buildParticles: particles/);
+    assert.equal(made, 0);
+  });
+});
+
+describe('openSettings and the particles section', () => {
+  test('openSettings without a particle control is the named TypeError, after the other arguments', () => {
+    const doc = fakeDoc();
+    const base = { theme: fakeEngine(), version: '1.3.4', mode: 'real' };
+    assert.equal(problem(() => openSettings(doc, base)), 'openSettings: particles must be a particle control');
+    assert.equal(problem(() => openSettings(doc, { ...base, particles: {} })), 'openSettings: particles must be a particle control');
+    assert.equal(problem(() => openSettings(doc, { ...base, particles: { state() {}, change() {} } })), 'openSettings: particles must be a particle control');
+    assert.match(problem(() => openSettings(doc, { ...base, mode: 'other' })), /openSettings: mode/);
+  });
+
+  // The dialog itself needs a real DOM (the e2e settings spec reads the panel); this pins the one place its source puts the two sections and
+  // the one place it ends the particle subscription.
+  test('the source appends .appearance then .particle-settings to the Appearance panel in one call, and disposes the section when the dialog closes', () => {
+    const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'settings', 'dialog.js'), 'utf8');
+    assert.match(src, /panels\.appearance\.append\(appearance\.element, particleSection\.element\)/);
+    assert.match(src, /d\.result\.then\(\(\) => \{[\s\S]*particleSection\.dispose\(\)/);
   });
 });
 

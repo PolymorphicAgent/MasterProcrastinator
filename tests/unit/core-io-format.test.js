@@ -1414,6 +1414,11 @@ describe('importSettings, userParticleMax', () => {
     assert.equal(userParticleMax({}, {}), 10000);
     assert.equal(userParticleMax({ particles: 'x' }, { particlesMax: '50000' }), 50000);
     assert.equal(userParticleMax({ particles: { max: 5000000 } }, {}), 1000000);
+    // v1.3.4 (item 2): the Max that Settings shows. A stored count with no stored max no longer takes classic's count for the default
+    // (before: 20,000; now: the shown default max(10,000, the stored count) = 10,000).
+    assert.equal(userParticleMax({ particles: { count: 3000 } }, { particlesCount: '20000' }), 10000);
+    assert.equal(userParticleMax({ particles: { count: 30000 } }, {}), 30000);
+    assert.equal(userParticleMax({ particles: { max: 'x' } }, { particlesMax: '2000' }), 2000);
     const small = importSettings({}, { particles: { max: 8000, count: 5000 } }, userParticleMax({}, { particlesMax: '2000' }));
     assert.deepEqual(small.ignored, ['particles.max']);
     assert.deepEqual(small.changes, [{ field: 'particles.count', value: 2000 }]);

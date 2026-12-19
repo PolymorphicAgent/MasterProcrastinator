@@ -16,6 +16,15 @@ import { LOADED } from '../classic/store-support.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
+/**
+ * No WebGL on a page **or a context** (both have `addInitScript`; on a context it covers every page the test opens, classic's included): the
+ * rule of the app specs (v1.3.4; `tests/unit/app-webgl.test.js`). The specs that are not about the particle field call it in a file-level
+ * `test.beforeEach(async ({ context }) => { await noWebGL(context); })`: four of them run Playwright's fake clock forward, which steps a
+ * running field once per frame of fake time, and most open two or three pages, which software WebGL made ten times slower. Call it before the
+ * first navigation.
+ */
+export { noWebGL } from '../classic/store-support.js';
+
 /** `src/version.js`'s values, read from disk (they change at Finalize's stamp: never a literal in a test). */
 export function stampOf() {
   const text = fs.readFileSync(path.join(REPO_ROOT, 'src', 'version.js'), 'utf8');
@@ -164,6 +173,38 @@ export function bootOf(page) {
     const b = await m.boot;
     return { status: b.status, mode: b.mode, cause: b.cause, version: b.version, build: b.build };
   });
+}
+
+/**
+ * The page's particle control's state as plain data (`boot.particles.state()`: `{ on, count, max, source, available, reason, running, frames,
+ * points, ripples, hue, textured, colors, material }`), or `null` for a page that never got ready.
+ */
+export function particlesState(page) {
+  return page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    return b.particles ? b.particles.state() : null;
+  });
+}
+
+/** Open Settings (⚙️) and its Appearance tab; resolves the dialog's locator. */
+export async function openAppearance(page) {
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog).toBeVisible();
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Appearance', exact: true })).toHaveAttribute('aria-selected', 'true');
+  return dialog;
+}
+
+/** The four particle controls of an open Appearance panel, by role and name. */
+export function particleControls(dialog) {
+  return {
+    toggle: dialog.getByRole('switch', { name: 'Particles', exact: true }),
+    amount: dialog.getByRole('slider', { name: 'Amount', exact: true }),
+    max: dialog.getByRole('spinbutton', { name: 'Max', exact: true }),
+    reset: dialog.getByRole('button', { name: 'Reset to 5,000', exact: true }),
+  };
 }
 
 /**

@@ -1,16 +1,18 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode });   the handle of `openDialog` (element, body, result, close)
+//   const d = openSettings(document, { theme, version, mode, particles });   the handle of `openDialog` (element, body, result, close)
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
-// the open one. There is no `<form>` (B11: no Enter or button can submit anything). When the dialog closes, by any way, the tabs' media
-// listener and Appearance's subscription end.
+// the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles and then the Background
+// particles section (v1.3.4; `particles` is the page's particle control, required). When the dialog closes, by any way, the tabs' media
+// listener and both Appearance sections' subscriptions end.
 
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
 import { buildAbout } from './about.js';
 import { buildAppearance } from './appearance.js';
+import { buildParticles } from './particles.js';
 
 export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'general', label: 'General' }),
@@ -48,6 +50,11 @@ export function openSettings(doc, options) {
   if (theme === null || typeof theme !== 'object') throw fail('theme must be a theme engine');
   if (typeof version !== 'string') throw fail('version must be a string');
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
+  const { particles } = options;
+  if (particles === null || typeof particles !== 'object' || typeof particles.state !== 'function' || typeof particles.change !== 'function'
+    || typeof particles.onChange !== 'function') {
+    throw fail('particles must be a particle control');
+  }
   if (open !== null && open.element.isConnected) return open;
 
   const d = openDialog(doc, {
@@ -83,7 +90,8 @@ export function openSettings(doc, options) {
   dataLink.textContent = DATA_TEXT_LINK;
   panels.general.append(hint(doc, GENERAL_TEXT));
   const appearance = buildAppearance(doc, { theme });
-  panels.appearance.append(appearance.element);
+  const particleSection = buildParticles(doc, { particles });
+  panels.appearance.append(appearance.element, particleSection.element);
   panels.notifications.append(hint(doc, NOTIFICATIONS_TEXT));
   panels.data.append(hint(doc, DATA_TEXT_BEFORE, dataLink, DATA_TEXT_AFTER));
 
@@ -97,6 +105,7 @@ export function openSettings(doc, options) {
   d.result.then(() => {
     tabs.destroy();
     appearance.dispose();
+    particleSection.dispose();
     if (open === d) open = null;
   });
   return d;

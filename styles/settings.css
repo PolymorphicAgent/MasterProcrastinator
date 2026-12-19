@@ -87,6 +87,35 @@ dialog.mp-settings .dlg-body {
   gap: 14px;
 }
 
+/* Background particles (v1.3.4). The widest bubble, "1,000,000", is 79 px wide (85.3 px scaled on hover or focus) and centred at the track's end
+   minus 8 px (plus 8 px at the start), so it reaches 31.5 px (34.7 px scaled) past the track at either end: 24 px of `.sl` padding plus the
+   panel's 16 px (narrow) or 24 px padding holds it, so the panel never scrolls sideways. Raise the padding if a bubble is wider; never clip it. */
+.particle-settings {
+  display: grid;
+  gap: 12px;
+}
+
+.particle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+
+/* 14ch, not 12ch: "1000000" and the number input's spin buttons need the room (Firefox cut the last digit at 12ch). */
+.particle-row .field {
+  width: 14ch;
+}
+
+.sl {
+  padding-inline: 24px;
+}
+
+/* The caption lines up with the other fields; only the track, the bubble and the end labels are inset. */
+.sl > .flabel {
+  margin-inline: -24px;
+}
+
 .hint-line {
   font-size: 12px;
   color: var(--muted);

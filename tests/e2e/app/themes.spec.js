@@ -28,7 +28,13 @@ import { STORAGE_SPY, openClassic, spyLog, waitForLoaded } from '../classic/stor
 import { PRESETS } from '../../../src/theme/presets.js';
 import { THEME_NOT_SAVED } from '../../../src/theme/engine.js';
 import { PRESET_THEME_IDS, THEME_VARS } from '../../../src/core/themeschema.js';
-import { seedFixtureLocal, seedKeys, themeState, waitBooted } from './support.js';
+import { noWebGL, seedFixtureLocal, seedKeys, themeState, waitBooted } from './support.js';
+
+// v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
+// field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+});
 
 guard();
 

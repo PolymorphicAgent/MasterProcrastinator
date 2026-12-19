@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import { isFileId } from '../../src/core/ids.js';
 import {
-  holdsInlineData, inlineIconOf, isInlineAttachment, isObj, itemView, listView, parseJSON, patchItem, readVerdict, seedSettings,
+  holdsInlineData, inlineIconOf, isInlineAttachment, isObj, itemView, listView, parseJSON, particlesOf, patchItem, readVerdict, seedSettings,
 } from '../../src/core/schema.js';
 import { loadStore } from '../helpers/store-vm.js';
 
@@ -240,6 +240,11 @@ describe('seedSettings against particleSettingsOf', () => {
     const { particles } = seedSettings({ sort: null, particles: null, particlesCount: count, particlesMax: max });
     return { count: particles.count, max: particles.max };
   };
+  // v1.3.4: particlesOf with nothing stored is the same seeding, read per field
+  const v2Of = (count, max) => {
+    const { count: c, max: m } = particlesOf({}, { particles: null, particlesCount: count, particlesMax: max });
+    return { count: c, max: m };
+  };
 
   test('classic\'s table of classic-settings.test.js', () => {
     const rows = [
@@ -247,7 +252,25 @@ describe('seedSettings against particleSettingsOf', () => {
       ['20000', null], ['9999', null], ['900', '400'], ['300', '400'], [null, '300'], [null, '0'], ['5000', '-1'], ['1000000', null],
       ['1000001', null], ['99999999999999999999', null], ['5000', '99999999999'], ['2000000', '3000000'],
     ];
-    for (const [count, max] of rows) assert.deepEqual(v2Particles(count, max), classicParticles(count, max), JSON.stringify([count, max]));
+    for (const [count, max] of rows) {
+      assert.deepEqual(v2Particles(count, max), classicParticles(count, max), JSON.stringify([count, max]));
+      assert.deepEqual(v2Of(count, max), classicParticles(count, max), `particlesOf ${JSON.stringify([count, max])}`);
+    }
+  });
+
+  test('particlesOf\'s `on` is classic\'s load rule (hw.particles !== \'0\') and its count and max are classic\'s on 500 random pairs', () => {
+    for (const raw of [null, '', '0', '1', 'x', '00', ' 0']) {
+      classic.sandbox.__p = raw;
+      const theirs = classic.run('__p !== \'0\'');
+      assert.equal(particlesOf({}, { particles: raw, particlesCount: null, particlesMax: null }).on, theirs, JSON.stringify(raw));
+    }
+    const next = rng(1334);
+    const pick = () => [null, '', '0', '007', '5000', '20000', '12.5', 'abc', '-1', '1000000', '2000000', String(Math.floor(next() * 30000))][Math.floor(next() * 12)];
+    for (let i = 0; i < 500; i++) {
+      const count = pick();
+      const max = pick();
+      assert.deepEqual(v2Of(count, max), classicParticles(count, max), JSON.stringify([count, max]));
+    }
   });
 
   test('500 seeded random pairs of strings (decimal, signed, fractional, spaced, huge, empty, absent)', () => {

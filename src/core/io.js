@@ -46,7 +46,7 @@ import { backupCause } from './migrate.js';
 import { protectFiles, scanFileIds, taskFileIds } from './refs.js';
 import {
   ITEM_FIELDS, KEYS, SETTINGS_FIELDS, clampSetting, holdsInlineData, isInlineAttachment, isObj, parseJSON, patchItem, patchSettings, patchTiles,
-  readVerdict, seedSettings, settingsView, tilesView,
+  particlesOf, readVerdict, settingsView, tilesView,
 } from './schema.js';
 import { isVersion } from './semver.js';
 import { createStorageInfo } from './storage.js';
@@ -1268,15 +1268,13 @@ export function importDefaults(localSettings, defaults, known, ids, reusable = [
 }
 
 /**
- * The user's own particle max: the stored `mp.settings`' `particles.max` when `particles` is an object and `max` a safe integer
- * (clamped), else the value §4.5's seeding gives from classic's four keys (`classicRaws`: the raw strings, or `null`, of `hw.sort`,
- * `hw.particles`, `hw.particlesCount` and `hw.particlesMax`).
+ * The user's own particle max, the Max that Settings shows (`particlesOf`, v1.3.4): the stored `mp.settings`' `particles.max` when
+ * `particles` is an object and `max` a safe integer (clamped), else the value §4.5's seeding gives from classic's keys
+ * (`classicRaws`: the raw strings, or `null`, of `hw.particles`, `hw.particlesCount` and `hw.particlesMax`).
  */
 export function userParticleMax(localSettings, classicRaws = {}) {
   if (!isObj(localSettings)) throw fail('userParticleMax', 'localSettings must be an object');
-  const p = localSettings.particles;
-  if (isObj(p) && Number.isSafeInteger(p.max)) return clampSetting('particles.max', p.max);
-  return seedSettings(classicRaws).particles.max;
+  return particlesOf(localSettings, classicRaws).max;
 }
 
 const SETTINGS_LEAVES = Object.keys(SETTINGS_FIELDS).filter((n) => n !== 'particles' && n !== 'defaultColor' && n !== 'defaultIconId');

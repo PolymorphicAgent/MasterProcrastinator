@@ -14,6 +14,8 @@
 //   S6   a rejected About fetch left unhandled (a page error)
 //   S7   the tabs put inside a scrolling `.dlg-body` (the tablist scrolls away); `.mp-settings` without the `dialog.` prefix (780 px);
 //        the forced-colors block dropped (the swatches' `forced-color-adjust`, the selected tab's border)
+// v1.3.4: Settings opens with the page's particle control (S1 and S3 fail on a page error when src/main.js stops passing `particles`: S3 also drives
+// the four enabled particle controls with Enter and Space); S4's second page runs without WebGL (`noWebGL`).
 
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
@@ -23,7 +25,7 @@ import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { EDITOR_NOTE_BEFORE, CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
-import { seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
+import { noWebGL, seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
 
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('S6. ')
@@ -238,6 +240,7 @@ test('S4. Appearance: the ten presets then the custom themes, the D16 note, anot
   // another page's pick shows pressed while the dialog is open, on the very same tile elements
   await page.evaluate(() => document.querySelectorAll('.theme-tile').forEach((e, i) => { e.dataset.mark = String(i); e.__mark = i; }));
   const other = await context.newPage();
+  await noWebGL(other); // the second page has no field: two live software-WebGL pages made the two-page specs of classic ten times slower (v1.3.4)
   await other.goto(REAL_URL);
   expect(await waitBooted(other)).toBe('ready');
   await other.getByRole('button', { name: 'Open settings', exact: true }).click();

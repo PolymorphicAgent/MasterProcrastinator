@@ -19,8 +19,14 @@ import { readLocal, readFiles } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
 import { countQuestions, holdStale, openClassic, questionsAsked, untilTasksInclude } from '../classic/store-support.js';
 import {
-  NEWAPP_CSP, addItem, bootOf, databaseNames, idsOf, openApp, realRecordIds, seedApp, stampOf, titlesOf, untestable, waitBooted,
+  NEWAPP_CSP, addItem, bootOf, databaseNames, idsOf, noWebGL, openApp, realRecordIds, seedApp, stampOf, titlesOf, untestable, waitBooted,
 } from './support.js';
+
+// v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
+// field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+});
 
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('3. ')

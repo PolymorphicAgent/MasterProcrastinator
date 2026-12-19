@@ -1,5 +1,6 @@
-// The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27): every preset in six scenes, in the three Chromium projects, so the parent's
-// look review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). One test per preset per project (30 runs, six PNGs each: 180), tagged
+// The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene): every preset in seven scenes, in the three
+// Chromium projects, so the parent's look review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). One test per preset per project
+// (30 runs, seven PNGs each: 210), tagged
 // @matrix: `npm test` skips it, `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts and the end of every
@@ -7,8 +8,15 @@
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
 // is the page's theme) and the guard's cleanliness: the PNGs are what it is for.
 //
-// Scenes: `shell` (seen keys, a fixture list), `settings-appearance`, `settings-about` (the notes and ABOUT loaded), `welcome` (a returning profile with
-// no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with `mp.welcomed`) and `about` (an empty profile that holds only the active key).
+// Scenes: `shell` (seen keys, a fixture list), `settings-appearance`, `settings-particles` (v1.3.4: Appearance scrolled to Background particles),
+// `settings-about` (the notes and ABOUT loaded), `welcome` (a returning profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with
+// `mp.welcomed`) and `about` (an empty profile that holds only the active key).
+//
+// The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
+// `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
+// scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
+// frame before the texture's `onLoad` would draw blank points with additive blending). The field's layout is the same in every PNG, so the look
+// review compares presets and runs.
 
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
@@ -16,7 +24,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { seed } from '../../helpers/seed.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
-import { seedApp, themeState, waitBooted } from './support.js';
+import { particlesState, seedApp, themeState, waitBooted } from './support.js';
 
 guard();
 
@@ -63,6 +71,17 @@ const SCENES = [
     },
   },
   {
+    name: 'settings-particles',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const dialog = await openSettingsTab(page, 'Appearance');
+      const section = dialog.locator('.particle-settings');
+      await section.scrollIntoViewIfNeeded();
+      await expect(section).toBeVisible();
+      await expect(dialog.getByRole('switch', { name: 'Particles', exact: true })).toBeVisible();
+    },
+  },
+  {
     name: 'settings-about',
     seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
     reach: async (page) => {
@@ -101,17 +120,35 @@ const SCENES = [
   },
 ];
 
+/** The field's first frame: its texture is loaded and a frame was drawn (a static one under reduced motion). */
+async function fieldDrawn(page) {
+  await expect.poll(async () => {
+    const s = await particlesState(page);
+    return s !== null && s.textured === true && s.frames >= 1;
+  }, { message: 'the particle field drew a textured frame' }).toBe(true);
+}
+
 for (const id of PRESET_THEME_IDS) {
-  test(`the ${id} preset in six scenes @matrix`, async ({ page }, testInfo) => {
-    // six scenes of one load each, by design: this is the matrix's budget, not a slow assertion
-    test.setTimeout(150_000);
+  test(`the ${id} preset in seven scenes @matrix`, async ({ page }, testInfo) => {
+    // seven scenes of one load each, by design: this is the matrix's budget, not a slow assertion
+    test.setTimeout(175_000);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      let a = 1; // mulberry32, seed 1
+      Math.random = () => {
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    });
     for (const scene of SCENES) {
       await scene.seedIt(page, id);
       await page.goto(REAL_URL);
       expect(await waitBooted(page), `${scene.name}: the page is ready`).toBe('ready');
       expect((await themeState(page)).id, `${scene.name}: the preset is the page's theme`).toBe(id);
       await scene.reach(page, id);
+      await fieldDrawn(page);
       await settle(page);
       await page.screenshot({ path: path.join(testInfo.project.outputDir, 'matrix', `${id}-${scene.name}-${testInfo.project.name}.png`) });
     }

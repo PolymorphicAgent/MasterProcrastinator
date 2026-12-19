@@ -26,7 +26,13 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { RECORDED_BOXES, addItem, firstLoadOf, pixelAt, seedApp, seedSeen, untestable, waitBooted } from './support.js';
+import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, untestable, waitBooted } from './support.js';
+
+// v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
+// field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+});
 
 guard();
 
