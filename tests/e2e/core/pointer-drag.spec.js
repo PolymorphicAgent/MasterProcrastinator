@@ -3,8 +3,8 @@
 // engines, `window.__drag` with the log of every callback) with the real mouse in desktop, tablet and mobile (the @smoke tests also in firefox and
 // webkit) and, in the mobile project, with CDP touch (tests/helpers/touch.js). The page runs under classic's CSP and touches no storage.
 //
-//   PD1..PD15   the mouse: a drag, the threshold, the swallowed click, Esc, the slot of the source, the list's sides and a scroll, autoscroll (a fake
-//               clock steps the frames), a refused press, a redraw and a dialog mid-drag, the cells, blur and buttons, forced colors, two engines
+//   PD1..PD16   the mouse: a drag, the threshold, the swallowed click, Esc, the slot of the source, the list's sides and a scroll, autoscroll (a fake
+//               clock steps the frames), a refused press, a redraw and a dialog mid-drag, the cells, blur and buttons, forced colors, two engines, the line at the list's ends
 //   PT1..PT4    touch (mobile, Chromium only): the drag and its `touch-action`, the 10 px start and a cancel, the swallowed click 40 times, autoscroll
 //
 // Positions are read from the page, never written down. A test that is not about autoscroll keeps every point it uses at least EDGE px inside the band
@@ -581,6 +581,40 @@ test('PD15: two engines: one drag at a time, and a destroyed engine\'s held poin
   await page.mouse.move(q.x, q.y + 60, { steps: 4 });
   await page.mouse.up();
   expect((await logOf(page)).length, 'a destroyed engine starts nothing').toBe(n);
+});
+
+test('PD16: the line at the list\'s two ends sits in the gap outside the first and the last item, also when the source is next to that end', async ({ page }) => {
+  // The engine takes the end gap from the full target list: without the source in it, the gap of item 2's neighbours would be 64 px (review U5-2).
+  await openHarness(page);
+  await scrollTo(page, 0);
+  const first = await boxOf(itemOf(page, 'h01'));
+  const p = await grab(page, handleOf(page, 'h02'));
+  await expectInBand(page, [first.y + 5]);
+  await page.mouse.move(p.x + 20, p.y - 30, { steps: 4 });
+  await page.mouse.move(first.x + 100, first.y + 5, { steps: 4 });
+  await expect(lineOf(page)).toBeVisible();
+  let line = await boxOf(lineOf(page));
+  expect(Math.abs(line.y + line.height / 2 - (first.y - 4)), 'the line is half a gap above the first item (source: the second)').toBeLessThanOrEqual(1);
+  await page.mouse.up();
+  expect((await logOf(page)).at(-1)).toMatchObject({ at: 'end', reason: 'drop' });
+  expect((await page.evaluate(() => window.__drag.order())).slice(0, 3)).toEqual(['h02', 'h01', 'h03']);
+
+  // the last end: the second-last item to below the last one, which is put in the middle of the viewport
+  await page.evaluate(() => document.querySelector('#list li[data-id="h40"]').scrollIntoView({ block: 'center' }));
+  await expect.poll(() => page.evaluate(() => {
+    const r = document.querySelector('#list li[data-id="h40"]').getBoundingClientRect();
+    return Math.abs(r.top + r.height / 2 - window.innerHeight / 2) < 2;
+  })).toBe(true);
+  const last = await boxOf(itemOf(page, 'h40'));
+  const q = await grab(page, handleOf(page, 'h39'));
+  await expectInBand(page, [last.y + last.height - 5]);
+  await page.mouse.move(q.x + 20, q.y + 30, { steps: 4 });
+  await page.mouse.move(last.x + 100, last.y + last.height - 5, { steps: 4 });
+  await expect(lineOf(page)).toBeVisible();
+  line = await boxOf(lineOf(page));
+  expect(Math.abs(line.y + line.height / 2 - (last.y + last.height + 4)), 'the line is half a gap below the last item (source: the second-last)').toBeLessThanOrEqual(1);
+  await page.mouse.up();
+  expect((await page.evaluate(() => window.__drag.order())).slice(-2)).toEqual(['h40', 'h39']);
 });
 
 // ---------- touch (the mobile project, CDP) ----------

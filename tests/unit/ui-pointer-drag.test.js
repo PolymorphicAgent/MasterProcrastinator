@@ -251,6 +251,19 @@ describe('lineRect', () => {
     assert.deepEqual(lineRect(touching, 3), { left: 10, top: 120 - LINE_PX / 2, width: 200 });
   });
 
+  test("an edgeGap replaces the gap that the first and last slots take from the rects, and no other slot", () => {
+    const rects = [R(100), R(260), R(310)]; // gaps 120 and 10: the source stood between the first two
+    assert.deepEqual(lineRect(rects, 0, 10), { left: 10, top: 95 - LINE_PX / 2, width: 200 });
+    assert.deepEqual(lineRect(rects, 0), { left: 10, top: 40 - LINE_PX / 2, width: 200 }, 'without it, the gap between the first two rects');
+    assert.deepEqual(lineRect(rects, 3, 10), { left: 10, top: 355 - LINE_PX / 2, width: 200 });
+    assert.deepEqual(lineRect(rects, 1, 999), { left: 10, top: 200 - LINE_PX / 2, width: 200 }, 'a middle slot is the middle of its own gap');
+    assert.deepEqual(lineRect([R(100)], 0, 10), { left: 10, top: 95 - LINE_PX / 2, width: 200 }, 'one rect: the full list gave the gap');
+    assert.deepEqual(lineRect([R(100)], 1, 10), { left: 10, top: 145 - LINE_PX / 2, width: 200 });
+    assert.deepEqual(lineRect(rects, 0, -5), { left: 10, top: 100 - LINE_PX / 2, width: 200 }, 'a negative gap counts as 0');
+    assert.match(problem(() => lineRect(rects, 0, NaN)), /^lineRect: edgeGap/);
+    assert.match(problem(() => lineRect(rects, 0, '10')), /^lineRect: edgeGap/);
+  });
+
   test('a bad slot or rect is named', () => {
     assert.match(problem(() => lineRect([R(0)], 2)), /^lineRect: slot/);
     assert.match(problem(() => lineRect([R(0)], -1)), /^lineRect: slot/);
@@ -619,6 +632,25 @@ describe('the press, the drag and the drop', () => {
     // every add has its remove
     const adds = w.listenerLog.filter((l) => l.op === 'add').length;
     assert.ok(adds > 0);
+  });
+
+  test("the line at the first and last slot sits half a gap outside the list, also when the source is the second or the second-last item (review U5-2)", () => {
+    // Cards 100, 150, ... : 40 high, 10 apart. The line is 3 px high.
+    const top = (w) => Number.parseFloat(lineOf(w).style.getPropertyValue('top'));
+    const centre = (w) => top(w) + LINE_PX / 2;
+    for (const [source, slot, y, want] of [[1, 'first', 100, 95], [4, 'last', 390, 395], [0, 'last', 390, 395], [5, 'first', 100, 95], [2, 'first', 100, 95], [3, 'last', 390, 395]]) {
+      const world = listWorld();
+      const { w, handles } = world;
+      const { engine } = listEngine(world);
+      const hy = 100 + 50 * source + 10;
+      down(w, handles[source], 110, hy);
+      move(w, 150, hy + 8);
+      move(w, 150, y);
+      assert.equal(engine.state(), 'dragging');
+      assert.ok(!lineOf(w).hasAttribute('hidden'), `source ${source}, the ${slot} slot: a line`);
+      assert.equal(centre(w), want, `source ${source}, the ${slot} slot: half a gap (5 px) outside the list`);
+      up(w, 150, y);
+    }
   });
 
   test('(a) every style write is a style.setProperty with the important priority on the ghost, and one write per property of a move', () => {

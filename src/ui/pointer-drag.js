@@ -133,25 +133,37 @@ export function scrollStep(carry, speed, dt) {
   return { dy, carry: total - dy };
 }
 
-/** The drop line for `slot` among `rects` (the items but the source): the middle of the gap the slot names, as { left, top, width }. */
-export function lineRect(rects, slot) {
+/**
+ * The drop line for `slot` among `rects` (the items but the source): the middle of the gap the slot names, as { left, top, width }. The
+ * first and last slots have no gap of their own: the line sits half a gap outside the list, the gap being `edgeGap` (the engine passes the
+ * gap of the full target list, source included, because when the source is the second or the second-last item the gap between the rects
+ * it leaves spans the source) or, without it, the gap between the first two rects (the last two for the last slot).
+ */
+export function lineRect(rects, slot, edgeGap) {
   checkRects('lineRect', rects, ['left', 'top', 'width', 'height']);
   if (!Number.isInteger(slot) || slot < 0 || slot > rects.length) throw new TypeError('lineRect: slot must be an integer from 0 to the count of rects');
+  if (edgeGap !== undefined) finite('lineRect', 'edgeGap', edgeGap);
   const n = rects.length;
   if (n === 0) return null;
   const bottom = (r) => r.top + r.height;
+  const edge = (own) => (edgeGap === undefined ? own : Math.max(0, edgeGap));
   let centre;
   if (slot === 0) {
-    const gap = n >= 2 ? Math.max(0, rects[1].top - bottom(rects[0])) : 0;
-    centre = rects[0].top - gap / 2;
+    centre = rects[0].top - edge(n >= 2 ? Math.max(0, rects[1].top - bottom(rects[0])) : 0) / 2;
   } else if (slot === n) {
-    const gap = n >= 2 ? Math.max(0, rects[n - 1].top - bottom(rects[n - 2])) : 0;
-    centre = bottom(rects[n - 1]) + gap / 2;
+    centre = bottom(rects[n - 1]) + edge(n >= 2 ? Math.max(0, rects[n - 1].top - bottom(rects[n - 2])) : 0) / 2;
   } else {
     centre = (bottom(rects[slot - 1]) + rects[slot].top) / 2;
   }
   const ref = rects[Math.min(slot, n - 1)];
   return { left: ref.left, top: centre - LINE_PX / 2, width: ref.width };
+}
+
+/** The first gap (or the last) of the full target list, source included: what `lineRect` needs when the source sits next to an end. */
+function edgeGapOf(all, last) {
+  if (all.length < 2) return undefined;
+  const [a, b] = last ? [all[all.length - 2], all[all.length - 1]] : [all[0], all[1]];
+  return b.top - (a.top + a.height);
 }
 
 /** Where the ghost's top-left goes for the pointer at (x, y): list mode keeps the grab offset, cells mode hangs off the pointer. */
@@ -461,14 +473,15 @@ export function createPointerDrag(doc, options) {
       const others = entries.filter((t) => t.el !== src);
       const srcPos = entries.findIndex((t) => t.el === src);
       const ownSlot = srcPos < 0 ? null : entries.slice(0, srcPos).filter((t) => t.el !== src).length;
-      const rects = others.map((t) => rectOf(t.el));
+      const all = entries.map((t) => rectOf(t.el));
+      const rects = all.filter((_, i) => entries[i].el !== src);
       let slot = null;
       let line = null;
       if (x >= cRect.left && x <= cRect.left + cRect.width && others.length > 0) {
         const yy = band.bottom > band.top ? Math.min(Math.max(y, band.top), band.bottom) : y;
         slot = slotAt(rects, yy);
         if (slot === ownSlot) slot = null;
-        else line = lineRect(rects, slot);
+        else line = lineRect(rects, slot, slot === 0 ? edgeGapOf(all, false) : slot === rects.length ? edgeGapOf(all, true) : undefined);
       }
       const same = others.length > 0 && x >= cRect.left && x <= cRect.left + cRect.width && slot === null;
       const ghostAt = ghostPosition(mode, x, y, press.grab);
