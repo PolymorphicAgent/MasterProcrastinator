@@ -1,0 +1,401 @@
+/* The list of the new app (F3's cards, roadmap section 7 v1.3.6): the card, its action bar, the search bar, the Completed accordion and the empty
+   texts. Theme variables only (every color is a token of tokens.css, or the card's own --c and --on-c that src/theme/usercolor.js sets), no url(),
+   weights 400, 600 and 800 only. Not scoped to #app: the drag ghost is a copy of a card in <body> (v1.3.5 Pin 2), so a card's look must not depend on the
+   list's ancestors. Every flex or grid child from the card down can shrink (min-width 0) and breaks a long word (overflow-wrap anywhere), so a long URL or
+   file name never widens the page at 320 px or more. */
+
+/* A list taller than the window must not move the column when the scrollbar appears (Windows). */
+html {
+  scrollbar-gutter: stable;
+}
+
+.v-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.v-list:focus {
+  outline: none;
+}
+
+.v-list.busy {
+  cursor: progress;
+}
+
+ul.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ---------- the card ---------- */
+.card {
+  --c: var(--primary);
+  --on-c: var(--on-primary);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--card-bg) 90%, transparent);
+  backdrop-filter: blur(4px);
+  box-shadow: var(--card-shadow);
+  transition: border-color .2s, box-shadow .2s;
+  overflow-wrap: anywhere;
+}
+
+.card:hover {
+  z-index: 6;
+  border-color: color-mix(in oklab, var(--c) 50%, var(--border));
+}
+
+.card .strip {
+  align-self: stretch;
+  flex: none;
+  width: 6px;
+  border-radius: 12px;
+  background: var(--c);
+}
+
+.card .drag-handle {
+  align-self: stretch;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  margin: -4px 0;
+  color: var(--muted);
+  letter-spacing: -2px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.card .chk {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.card .chk[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.card .thumb {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  object-fit: cover;
+  background: color-mix(in oklab, var(--surface-2) 70%, transparent);
+}
+
+.card .content {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.card .row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.card .title {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.card .due {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 400px) {
+  .card .due {
+    white-space: normal;
+  }
+}
+
+.card .due.overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.card .due.today {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.card .desc {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.card .desc a {
+  color: var(--link);
+}
+
+.card .desc code {
+  font: 13px var(--mono);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--text);
+}
+
+.card .desc ul {
+  margin: 4px 0;
+  padding-left: 1.3em;
+}
+
+/* A completed card is struck through with its title in the muted color: never `opacity`, which would take --muted under 4.5:1. */
+.card.done .title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.card .attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card .attachment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--link);
+  background: color-mix(in oklab, var(--surface) 85%, transparent);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.card span.attachment-pill {
+  color: var(--muted);
+}
+
+.card .attachment-pill img {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.card .foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card .metaline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card .inline-mark {
+  font-size: 12px;
+  color: var(--warn);
+  border: 1px dashed var(--border);
+  border-radius: 99px;
+  padding: 1px 9px;
+}
+
+/* The action bar: absolute over the card's top edge (the bottom edge in Completed), hidden and not hit-testable at rest, shown on hover and on focus. */
+.card .acts {
+  position: absolute;
+  top: -15px;
+  right: 14px;
+  z-index: 7;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--popover-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+
+.b-acc .card .acts {
+  top: auto;
+  bottom: -15px;
+}
+
+.card:hover .acts,
+.card:focus-within .acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.card .acts button {
+  border: 0;
+}
+
+@media (hover: none) {
+  .card .acts {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .card {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .card .thumb {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .card .acts {
+    position: static;
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .card .acts button {
+    border: 1px solid var(--border);
+  }
+}
+
+/* ---------- the Completed accordion ---------- */
+.b-acc {
+  margin-top: 10px;
+  background: color-mix(in oklab, var(--surface-2) 55%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.b-acc summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 16px;
+}
+
+.b-acc summary::-webkit-details-marker {
+  display: none;
+}
+
+.b-acc summary::after {
+  content: "▸";
+  color: var(--muted);
+  transition: transform .2s;
+}
+
+.b-acc[open] summary::after {
+  transform: rotate(90deg);
+}
+
+.b-acc summary:hover {
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+
+.b-acc ul.cards {
+  padding: 2px 12px 14px;
+  gap: 10px;
+}
+
+.b-acc .card {
+  box-shadow: none;
+}
+
+/* ---------- the empty texts and the search bar ---------- */
+.empty {
+  color: var(--muted);
+  text-align: center;
+  padding: 24px 8px;
+  font-size: 14px;
+}
+
+.searchbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.searchbar[hidden] {
+  display: none;
+}
+
+.searchbar input[type="search"] {
+  flex: 1;
+  width: auto;
+  min-width: 160px;
+}
+
+.searchbar select {
+  width: auto;
+}
+
+/* ---------- motion and forced colors ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card .acts,
+  .b-acc summary::after {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .card {
+    border-color: CanvasText;
+  }
+
+  .card .strip {
+    forced-color-adjust: none;
+  }
+}

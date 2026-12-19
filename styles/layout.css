@@ -36,11 +36,23 @@
   display: none;
 }
 
-.app-status,
 .boot-fallback {
   margin: 0;
   text-align: center;
   color: var(--muted);
+}
+
+/* The status line (v1.3.6) is for a screen reader and the specs' hook: visually hidden, still in the accessibility tree. */
+.app-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .boot-fallback a {

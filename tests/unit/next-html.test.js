@@ -4,6 +4,9 @@
 //
 // Changes on purpose in v1.3.2: the page is the shell (header, progress, toolbar, layout, footer, #toasts) with v1.3.1's banner and fallback kept;
 // the one absolute-URL exception is the footer's first <span>, which must equal classic's byte for byte and which every other check runs without.
+// Changes on purpose in v1.3.6: the page links a ninth sheet (`styles/list.css`, after `forms.css`) and holds `<section id="list" class="v-list"
+// aria-label="Tasks" tabindex="-1">` right after #boot-fallback inside <main> (still 8 buttons and 4 `hidden` attributes); `listProblems` below judges
+// it, on planted pages too.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -105,7 +108,7 @@ describe('next.html', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts', 'particles',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
@@ -252,5 +255,53 @@ describe('the page judge, on planted pages (it can fail)', () => {
   test('a case-only mismatch of a file is caught (exact case against the tracked list)', () => {
     const problems = pageProblems(swap('styles/tokens.css', 'Styles/tokens.css'), { files: known });
     assert.ok(problems.length > 0);
+  });
+});
+
+// ---------- v1.3.6: the list's section and sheet ----------
+
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'overlays', 'settings', 'preview'];
+
+/** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
+function listProblems(page) {
+  const out = [];
+  const section = '<section id="list" class="v-list" aria-label="Tasks" tabindex="-1"></section>';
+  if (count(page, section) !== 1) out.push('the #list section is missing, repeated or changed');
+  const main = /<main class="f-main">([\s\S]*?)<\/main>/.exec(page);
+  if (main === null) return [...out, 'no <main>'];
+  const inner = main[1];
+  // #boot-fallback holds <noscript>...</noscript> and ends with its own </div>: the section follows that
+  const afterFallback = inner.slice(inner.indexOf('</noscript>') + '</noscript>'.length);
+  if (!/^\s*<\/div>\s*<section id="list"/.test(afterFallback)) out.push('#list does not follow #boot-fallback');
+  const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
+  if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
+  if ((page.match(/<button\b/g) || []).length !== 8) out.push('the page does not hold exactly 8 buttons');
+  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 4) out.push('the page does not hold exactly 4 hidden attributes');
+  return out;
+}
+
+describe('the list section (v1.3.6, item 20)', () => {
+  test('the real page holds #list after #boot-fallback and the nine sheets in order', () => {
+    assert.deepEqual(listProblems(read()), []);
+  });
+
+  test('planted: a missing section, a changed section, a section before the fallback and a sheet out of order fail', () => {
+    const html = read();
+    const section = '        <section id="list" class="v-list" aria-label="Tasks" tabindex="-1"></section>\n';
+    assert.ok(html.includes(section));
+    assert.deepEqual(listProblems(html.replace(section, '')), ['the #list section is missing, repeated or changed', '#list does not follow #boot-fallback']);
+    assert.ok(listProblems(html.replace('tabindex="-1"></section>', '></section>')).includes('the #list section is missing, repeated or changed'));
+    assert.ok(listProblems(html.replace(section, '').replace('        <div id="boot-fallback"', `${section}        <div id="boot-fallback"`)).includes('#list does not follow #boot-fallback'));
+    const link = '  <link rel="stylesheet" href="styles/list.css" />\n';
+    assert.ok(html.includes(link));
+    assert.ok(listProblems(html.replace(link, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${link}  <link rel="stylesheet" href="styles/settings.css" />\n`))
+      .some((p) => p.startsWith('the sheets are not linked in order')));
+    assert.ok(listProblems(html.replace(link, '')).some((p) => p.startsWith('the sheets are not linked in order')));
+  });
+
+  test('planted: a ninth button or a fifth hidden attribute fails', () => {
+    const html = read();
+    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 8 buttons'));
+    assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
   });
 });

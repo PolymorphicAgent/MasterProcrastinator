@@ -27,6 +27,10 @@ import { createThemeEngine, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
 import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
+import { createBlobCache } from './core/blobs.js';
+import { raster } from './ui/raster.js';
+import { createSortControl } from './ui/sort.js';
+import { createList } from './ui/list.js';
 import { runFirstLoad } from './ui/firstload.js';
 import { version, build } from './version.js';
 
@@ -59,6 +63,21 @@ if (mode === 'real') banner.hide(); // the real app has no preview banner
 // only). The shell's header, strip and toolbar are static markup that this fills and wires.
 const theme = createThemeEngine(document);
 
+/**
+ * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then Settings. "Filter…" opens the
+ * search bar like "Search tasks…" until v1.4.0's type filter points it at the type select.
+ */
+function moreItems(settings) {
+  return [
+    { heading: 'Where did these go?' },
+    { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
+    { label: 'Filter…', hint: 'by text', onSelect: () => S.list.openSearch('search') },
+    { label: 'Sort…', hint: 'manual by default', onSelect: () => S.list.openSearch('sort') },
+    '-',
+    { label: 'Settings', onSelect: settings },
+  ];
+}
+
 /** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing). */
 function showFailure(res) {
   if (res.status === 'failed') showToast(document, { text: THEME_NOT_SAVED, kind: 'error' });
@@ -84,6 +103,8 @@ const S = {
   resetting: false,
   preview: null,
   particles: null,
+  sort: null,
+  list: null,
 };
 
 function setBootStatus(status) {
@@ -106,6 +127,7 @@ function result(status, extra = {}) {
     theme,
     firstLoad: extra.firstLoad ?? null,
     particles: extra.particles ?? null,
+    list: extra.list ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -356,8 +378,20 @@ async function start() {
     onSettings: settings,
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
-      : openMenu(document, anchor, [{ label: 'Settings', onSelect: settings }], { focus })),
+      : openMenu(document, anchor, moreItems(settings), { focus })),
   });
+  // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort control over the mode's own
+  // `local` (never the real adapter in preview mode), and the list, which builds the search bar and subscribes to the store itself.
+  const files = createBlobCache({
+    readRecord: (id) => {
+      const fileStore = store.fileStore();
+      return fileStore === null ? Promise.reject(new Error('files')) : fileStore.get(id);
+    },
+    raster,
+  });
+  S.sort = createSortControl({ local });
+  S.sort.connect(store);
+  S.list = createList(document, { store, files, sort: S.sort });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
   const firstLoad = runFirstLoad(document, { mode, store, local, version });
 
@@ -386,7 +420,7 @@ async function start() {
     store.maintain().catch(throwLater);
   }, PERIOD_MS);
 
-  return result('ready', { store, preview, firstLoad, particles: S.particles });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list });
 }
 
 async function run() {
@@ -408,7 +442,7 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh()]) {
     try {
       refresh();
     } catch (error) {
