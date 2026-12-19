@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>pointer drag harness page</title>
+<link rel="icon" href="data:,"><!-- no favicon request: a browser that asks for /favicon.ico gets a 404, which is a console error -->
+<!-- A dev-only page of tests/e2e/core/pointer-drag.spec.js and the matrix's drag scenes (v1.3.5). Served with the classic CSP, so the script is an
+     external module file of the same origin. It builds a 40-item list and a 35-cell grid and drives them with two engines of src/ui/pointer-drag.js
+     (window.__drag, see drag.js). The page touches no storage and no IndexedDB. ?preset=<id> applies one of the ten presets. -->
+<link rel="stylesheet" href="../../vendor/fonts/2026-12-05/fonts.css">
+<link rel="stylesheet" href="../../styles/tokens.css">
+<link rel="stylesheet" href="../../styles/base.css">
+<link rel="stylesheet" href="../../styles/overlays.css">
+<link rel="stylesheet" href="drag.css">
+<script type="module" src="drag.js"></script>
+</head>
+<body>
+<header class="h-head"><h1>Pointer drag harness</h1><p id="status">loading</p></header>
+<main class="h-main">
+<ul id="list" aria-label="Items"></ul>
+<h2 class="h-label">Days</h2>
+<div id="cells"></div>
+<div class="h-spacer"></div>
+</main>
+</body>
+</html>

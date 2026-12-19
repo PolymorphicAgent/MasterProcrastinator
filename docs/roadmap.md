@@ -413,6 +413,7 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
   - `trustedTypes.createPolicy` appears only in those two modules;
   - `fetch` is called only with same-origin relative URLs;
   - there is no `alert()`, `confirm()` or `prompt()` in v2 (in-app dialogs and Undo toasts replace them).
+  - only `ui/pointer-drag.js` names the move, touch and HTML5 drag events or calls `scrollBy` (v1.3.5).
 
 **Policy and headers**
 - **No inline scripts or event-handler attributes**, in v2 or in classic (classic's last one goes in v1.1.1). Styles may be inline.
@@ -1184,11 +1185,11 @@ item's types, v1.2.5). File references follow §4.12.
 | Unit | `node --test "tests/unit/**/*.test.js"` (Node 24, no dependencies) | `src/core` through adapters (Map-backed fakes for storage and IndexedDB), the server libs, the tools (stamp, vendor manifest), the frozen formats (§4.12) and the source greps (§3). |
 | Server | `node --test "tests/server/**/*.test.js"` | Real HTTP on a free port, a fake ntfy upstream and a fake clock (`node:test` mock timers): static serving and headers in both modes, auth, limits, budgets, schedules, firing, persistence across restart. |
 | E2E | `@playwright/test` pinned to **1.64.1** (it reuses the installed Chromium build 1248), against `mp-server --dev` | Every feature at 1440 / 1024 / 390 px under the production CSP and allowlist. Fixtures seed `localStorage` and IndexedDB. |
-| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** `hasTouch` and CDP `Input.dispatchTouchEvent`. **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests, and any test in another project that uses `/__dev/fault` or a simulated deploy, gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
+| Special e2e | Playwright projects | **forcedark:** `channel: 'chromium'` with `--enable-features=WebContentsForceDark` and its variants. **nowebgl:** Chromium with `--disable-3d-apis`: WebGL contexts are null, in workers and on `OffscreenCanvas` too, while 2d canvases keep working (an init script that nulled `getContext` would break those as well). **touch:** the `mobile` project's `hasTouch` and `isMobile`, with CDP `Input.dispatchTouchEvent` from the test (`tests/helpers/touch.js`, v1.3.5; Chromium only). **sw:** the only project that allows service workers (from v1.1.5, for the tombstone; the app from v1.7.1). Each of its tests, and any test in another project that uses `/__dev/fault` or a simulated deploy, gets its own `mp-server` from a fixture (`tests/helpers/swserver.js`), started on a free port that it keeps for every restart within the test (retrying briefly on `EADDRINUSE`, since Windows may hold the port for a moment); `/__dev/fault` switches and simulated deploys act only on that server, and the shared `webServer` is never faulted or restarted. **firefox / webkit:** a CSP smoke subset, if they can be installed (v1.1.0). Also offline, reduced motion, and two pages in one context (multi-tab, classic + v2). |
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 7 scenes x 3 widths of PNGs, made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 9 scenes x 3 widths of PNGs (270: v1.3.5 added two scenes on the drag harness), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -1307,7 +1308,8 @@ item's types, v1.2.5). File references follow §4.12.
     their `MP_WORKERS` stays within it, and one worktree never runs two full suites at once. Raising the cap of 2 on a bigger
     machine is the parent's reviewed change, recorded in `docs/progress/state.md`, not a default.
 
-  The timing-sensitive tests (the touch and sw projects, and the no-movement test) run with one worker.
+  The timing-sensitive tests (the sw project and the no-movement test) run with one worker; the touch tests step their frames with
+  `page.clock` (v1.3.5).
 - **Entry URLs** come from `tests/helpers/urls.js`: `CLASSIC_URL` (`'/'`) from v1.1.0; `V1_URL` (`'/v1/'`) and
   `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0. The characterization run is the specs that
   `tests/unit/characterization-set.test.js` lists (`tasks-*`, `files-*`, `look-*` and four specs of how classic loads), each
@@ -2335,7 +2337,7 @@ table at the switch-over). The root stays classic until the switch-over.
       is created only after a WebGL context could be made, as in classic's B5 fix.
     - Reduced motion shows a static field.
   - Appearance › Particles: on/off, the Amount drag bar with its value bubble, the Max field, and Reset to 5,000.
-- [ ] **v1.3.5 — Pointer-drag engine** (O14, S7)
+- [x] **v1.3.5 — Pointer-drag engine** (O14, S7)
   - `ui/pointer-drag.js`, one pointer-event drag engine for mouse and touch:
     - a click-versus-drag threshold and a drop line;
     - edge autoscroll;

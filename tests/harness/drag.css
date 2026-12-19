@@ -1,0 +1,136 @@
+/* The harness page's own layout (v1.3.5): theme variables only. `.h-item` has `position: relative` (F3's card rule) and is linked after
+   overlays.css. It is `!important` here, the way a caller's later sheet may be, so a list ghost whose `position` the engine did not set with
+   the `important` priority (an inline declaration without it loses to an author `!important`) would lie in the flow at the end of <body>. */
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+.h-head {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.h-head h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.h-head p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.h-main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 96px 12px 16px;
+}
+
+#list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.h-item {
+  position: relative !important;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  margin: 0 0 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+}
+
+.h-item .drag-handle {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  align-self: stretch;
+  color: var(--muted);
+}
+
+.h-title {
+  padding: 0 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.h-label {
+  margin: 24px 0 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+#cells {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.h-cell {
+  position: relative;
+  box-sizing: border-box;
+  height: 64px;
+  padding: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.h-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 2px 4px;
+  background: var(--primary);
+  color: var(--on-primary);
+  border-radius: 6px;
+  font-size: 11px;
+  overflow: hidden;
+}
+
+.h-chip img {
+  width: 12px;
+  height: 12px;
+}
+
+.h-chip a {
+  color: inherit;
+}
+
+.h-spacer {
+  height: 400px;
+}
+
+#harness-modal {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}

@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 210 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 270 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -32,7 +32,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 |---|---|---|
 | `desktop` | 1440x900 | every spec outside `tests/e2e/sw/` |
 | `tablet` | 1024x768 | every spec outside `tests/e2e/sw/` |
-| `mobile` | 390x844, touch, mobile emulation | every spec outside `tests/e2e/sw/` |
+| `mobile` | 390x844, touch, mobile emulation (CDP touch from `helpers/touch.js`, v1.3.5) | every spec outside `tests/e2e/sw/` |
 | `forcedark` | the full `chromium` channel with `--enable-features=WebContentsForceDark` | specs tagged `@forcedark` |
 | `nowebgl` | `--disable-3d-apis`: `canvas.getContext('webgl')` returns `null` | specs tagged `@nowebgl` |
 | `sw` | Desktop Chrome 1440x900 with `serviceWorkers: 'allow'` (v1.1.5) | only `tests/e2e/sw/`, every test tagged `@timing` |
@@ -75,7 +75,7 @@ Run one engine with `npx playwright test --project=firefox --output=<dir>`.
 Tag a whole group with `test.describe('...', { tag: '@forcedark' }, () => { ... })`. Tags go through the `tag` option (or
 `@forcedark` at the end of the title); the project filters match against the full title.
 
-**Timing-sensitive tests** (the `sw` project's tests, the touch project, the no-movement test) get the tag `@timing`. The normal
+**Timing-sensitive tests** (the `sw` project's tests and the no-movement test; the touch tests of `pointer-drag.spec.js` run in the `mobile` project and step their frames with `page.clock`, so they are not `@timing`) get the tag `@timing`. The normal
 pass skips them, and `npm run test:e2e` then runs them alone, on one worker, in a second pass. `@timing` combines with the
 other tags (`{ tag: ['@timing', '@forcedark'] }`). To run only them yourself: set `MP_E2E_PASS=timing`.
 
@@ -1165,8 +1165,10 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  One test per preset per project (30); each of the seven scenes (v1.3.4 added `settings-particles`) starts from a fresh seed with the preset as the active key, waits for the ready boot, the
-  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 210 PNGs,
+  One test per preset per project (30); each of the seven app scenes (v1.3.4 added `settings-particles`) starts from a fresh seed with the preset as the active key, waits for the ready boot, the
+  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 210 PNGs
+  of the app scenes plus 60 of v1.3.5's two harness scenes (`drag-list`, `drag-cells`: `goto('/tests/harness/drag.html?preset=<id>')`, no seed, a mouse drag held
+  for the shot, then Esc), 270 in all,
   git-ignored (`test-results-*/`). **The particle field is in every PNG, and the PNGs are stable**: an init script replaces `Math.random` with a seeded
   generator (mulberry32, seed 1; nothing in `src/` calls it but the field), reduced motion is emulated (one static frame), and each scene waits for the
   field's texture and one frame (`particlesState`'s `textured` and `frames`) before the shot. It asserts only that the scene reached its state (the dialog or tab is shown, the preset is the page's theme) and the
@@ -1201,6 +1203,24 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   (a style map), a fake `local` and a fake store; `project-md.test.js` runs `marked` in Node (`projectMarkdownToHTML` is pure); `ui-settings.test.js` loads
   the Settings modules with no `document` and a fake `matchMedia`; `newapp-contrast.test.js` computes its pairs over each of the ten presets and
   `newapp-css.test.js` holds `settings.css` to the tints it assumes. Each also runs on planted input where a rule could pass by reading nothing.
+
+- **The pointer-drag engine's test pieces (v1.3.5).**
+  - **`touch.js`: `openTouch(page)`** is the touch counterpart of `page.mouse`: a promise of `{ down(x, y), move(x, y, { steps }), up(), cancel(), detach() }`
+    over a CDP session and `Input.dispatchTouchEvent` (one finger, id 1; each call awaits the CDP reply; `move` interpolates from the last point). It throws an
+    `Error` naming CDP when the page's browser is not Chromium, so a spec skips first (`test.skip(testInfo.project.name !== 'mobile', ...)`: the touch tests
+    run in the `mobile` project, which has `hasTouch` and `isMobile`; there is no touch project, and they are not `@timing`). It imports nothing, so
+    `tests/unit/touch-helper.test.js` loads it in Node over a fake page. v1.3.6 and v1.5.2 reuse it.
+  - **`fake-drag-dom.js`** is the fake document of `ui-pointer-drag.test.js`: just the engine's surface (a document, a window whose `requestAnimationFrame` the
+    test steps with a timestamp and whose `scrollBy` moves every rect, elements with `classList`, attributes, `closest`, `matches`, `cloneNode`, a recorded
+    `style.setProperty(name, value, priority)`), built on Node's `EventTarget`, with `fire(target, type, props)` dispatching capture, target and bubble in a
+    browser's order and every `addEventListener` and `removeEventListener` recorded, so a test checks that the listeners balance. **Its style object refuses
+    every property write and `setAttribute('style'`, `style.cssText` and an assignment to `style` throw**, so an engine that writes a style any other way fails
+    (the rule "style only through `style.setProperty`"). It is not a DOM.
+  - **The harness page** `tests/harness/drag.html` (with `drag.css` and `drag.js`; dev-only, classic's CSP): a sticky 80 px header, `ul#list` of 40 `li.h-item`
+    with a `.drag-handle` each, `#cells` (35 cells and three chips, one with an `<img>` and one with an `<a>`), two engines (`list`, `cells`), `?preset=<id>`
+    for the matrix, no storage. **`window.__drag`** gives `list` and `cells` (the engines), `log` (plain records of every `start`, `drop`, `end` and `refuse`), `clicks`,
+    `keys`, `order()`, `chips()`, `rerender()` (redraws the list with new elements: the source goes away mid-drag), `lock(id, on)` (a locked item's `canStart`
+    refuses) and `openModal()` / `closeModal()`. `pointer-drag.spec.js` reads positions from the page and, for autoscroll, installs `page.clock` before the `goto`.
 
 ## Fixtures (`tests/fixtures/`)
 
