@@ -1,0 +1,417 @@
+// src/ui/list-model.js (v1.3.6, item 8; roadmap sections 4.4, 4.11 and 5): everything the list decides that needs no DOM. Pure: it imports `time.js` and
+// `schema.js`'s `SORTS` only, has no DOM, no storage, no clock of its own (the caller passes today), logs nothing and never writes. Every user string
+// stays a string here: the list puts it in the page with `textContent` or as an attribute value.
+//
+//   WORDS                          every sentence the list shows (the exact strings; tests import them instead of copying)
+//   cardKeys(views)                the keys of the cards, in order, all distinct (injective: a string id is escaped, a repeat gets `#<n>`, no id is `@<index>`)
+//   arrange(views, { query, sort }) frozen { active, completed }: the query filters both, the sort orders Active only
+//   dueLabel(view, today)          frozen { text, state } in F3's words; state is none, today, overdue or upcoming
+//   cardModel(view, ctx)           the plain frozen data one card shows (no field holds a data URL)
+//   sameModel(a, b)                two models equal field by field
+//   storeReason(state)             the reason the STORE refuses every write, or null (closed or not loaded, read-only, pendingForeign)
+//   blockedReason(view, state)     the first reason a card's controls that change it refuse, or null
+//   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a sort
+//   resultText(action, result, title)  the toast of a store result (item 21) or null
+//   shortTitle(title), focusAfter(before, after, key), ACTIONS
+//
+// cardModel's context is `{ key, today, moving, blocked, files }`: `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
+// date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
+// file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
+// own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it.
+//
+// It must never: build a RegExp from the query (the match is `String.prototype.includes`), key a plain object by an id or a key (a Map), hold a data URL in a
+// model, or put a stored value in an error message (a TypeError names the function and the argument).
+
+import { formatDate, isDate, relativeDue, dueState, daysBetween } from '../core/time.js';
+import { SORTS } from '../core/schema.js';
+
+const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
+const isObj = (v) => v !== null && typeof v === 'object';
+const hasStringId = (view) => typeof view.id === 'string' && view.id !== '';
+
+// ---------- the words ----------
+
+const READ_ONLY = Object.freeze({
+  unreadable: "Your saved tasks can't be read, so nothing can be changed.",
+  'schema-newer': 'A newer version of the app saved your tasks. Reload this page to update.',
+  'first-load': "A safety backup couldn't be saved, so nothing can be changed.",
+});
+
+/**
+ * Every sentence the list shows. A later version changes a sentence here and in no other place. A text that holds a title is a function of it.
+ * `moving` is the marker's text (`Moving files…`); the reason a moving card gives is `movingReason`.
+ */
+export const WORDS = Object.freeze({
+  // toasts of a written result (each with Undo)
+  completed: (t) => `Completed “${t}”`,
+  uncompleted: 'Moved back to Active',
+  deleted: (t) => `Deleted “${t}”`,
+  duplicated: (t) => `Duplicated “${t}”`,
+  colorSet: 'Color set',
+  moved: 'Moved',
+  // the results of an Undo
+  undoSome: 'Undone. Changes made elsewhere were kept.',
+  undoChanged: 'Not undone: the task was changed in another tab.',
+  undoMissing: 'Nothing to undo: the task was deleted elsewhere.',
+  undoBack: 'Nothing to undo: the task is already back.',
+  // errors of a result
+  missing: 'That task was deleted in another tab.',
+  readOnly: READ_ONLY,
+  foreign: 'Another tab running an older version changed your tasks. Close it and reload this page.',
+  reload: 'This page has stopped saving. Reload it.',
+  full: "Couldn't save: browser storage is full. Nothing was changed. Export your tasks from the classic version to keep a copy.",
+  lockWait: "Couldn't save: another tab is busy. Try again in a moment.",
+  stale: "Couldn't save: this tab couldn't read your latest tasks. Try again.",
+  failed: "Couldn't save your change. Try again, or reload the page.",
+  // why a card's controls refuse
+  inline: "This task's files aren't in storage yet, so it can't be changed. You can still delete it.",
+  movingReason: "This task's files are being moved into storage. Try again in a moment.",
+  noId: "This task can't be dragged until it has been changed once here (complete it or set a color).",
+  repeatedId: "This task shares its id with another one, so it can't be dragged.",
+  inlineNoId: "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
+  dragSearch: 'Clear the search to drag tasks.',
+  dragSort: 'Choose Manual order to drag tasks.',
+  unreadableList: "Your saved tasks can't be read, so none are shown. Nothing has been changed.",
+  // the marker of a card whose files never moved into storage, and the delete question that card asks
+  notStored: 'Files not in storage yet',
+  moving: 'Moving files…',
+  inlineDeleteTitle: 'Delete this task?',
+  inlineDelete: "This task holds files that couldn't be moved into storage. Deleting it deletes them too, for good once the Undo is gone. To keep a copy, export your tasks from the classic version first.",
+  inlineDeleteConfirm: 'Delete',
+  inlineDeleteCancel: 'Keep',
+  // the card and its menu
+  untitled: '(Untitled)',
+  fileName: 'file',
+  unavailable: '(unavailable)',
+  dragHandle: 'Drag to reorder',
+  markComplete: (t) => `Mark complete: ${t}`,
+  moreActions: (t) => `More actions for ${t}`,
+  menuDuplicate: 'Duplicate',
+  menuSetColor: 'Set color…',
+  menuDelete: 'Delete',
+  undo: 'Undo',
+  // the empty sections
+  emptyActive: 'Nothing here. Suspiciously productive.',
+  emptyCompleted: 'Nothing completed yet.',
+  noMatches: 'No matches.',
+});
+
+/** The text for a stored `why` of a read-only store (an own-property lookup: `constructor` is not a reason), the generic failure for an unknown one. */
+export function readOnlyText(why) {
+  return typeof why === 'string' && Object.hasOwn(READ_ONLY, why) ? READ_ONLY[why] : WORDS.failed;
+}
+
+// ---------- keys ----------
+
+/**
+ * The keys of the cards of `views`, in order, all distinct (injective): a view with a string id has that id with every `\`, `#` and `@` escaped by a
+ * `\`, plus `#<n>` for its n-th occurrence from 2 on; a view without a string id has `@<index>` (its place in the stored list, else its place in `views`).
+ * An ordinary `t_...` id is its own key. A `Map` counts the occurrences: an id such as `__proto__` is a plain key.
+ */
+export function cardKeys(views) {
+  if (!Array.isArray(views)) throw fail('cardKeys', 'views must be an array');
+  const seen = new Map();
+  return views.map((view, i) => {
+    if (!isObj(view)) throw fail('cardKeys', 'every view must be an object');
+    if (!hasStringId(view)) return `@${Number.isInteger(view.index) ? view.index : i}`;
+    const base = view.id.replace(/[\\#@]/g, '\\$&');
+    const n = (seen.get(view.id) ?? 0) + 1;
+    seen.set(view.id, n);
+    return n === 1 ? base : `${base}#${n}`;
+  });
+}
+
+// ---------- shown text, filter and sort ----------
+
+/** The title a card shows: the view's own, or `(Untitled)` for an empty one (classic's R10). */
+export function shownTitle(view) {
+  return typeof view.title === 'string' && view.title !== '' ? view.title : WORDS.untitled;
+}
+
+const matches = (view, needle) => needle === '' || shownTitle(view).toLowerCase().includes(needle)
+  || (typeof view.description === 'string' && view.description.toLowerCase().includes(needle));
+
+const byDue = (sign) => (a, b) => {
+  const ua = a.due === '';
+  const ub = b.due === '';
+  if (ua || ub) return ua === ub ? 0 : ua ? 1 : -1; // undated last in both directions
+  return a.due === b.due ? 0 : (a.due < b.due ? -1 : 1) * sign;
+};
+
+/**
+ * The views to draw: `query` (trimmed; empty matches everything) is looked for in the shown title and the description, lower-cased, with `includes`, in both
+ * sections; the `sort` (`manual`, `dueAsc`, `dueDesc`, `title`) orders Active only, with ties in stored order, and every undated view last in both due sorts;
+ * Completed keeps stored order. Frozen `{ active, completed }` arrays of the views (the views themselves are not copied).
+ */
+export function arrange(views, { query = '', sort = 'manual' } = {}) {
+  if (!Array.isArray(views)) throw fail('arrange', 'views must be an array');
+  if (typeof query !== 'string') throw fail('arrange', 'query must be a string');
+  if (!SORTS.includes(sort)) throw fail('arrange', 'sort must be one of the four sorts');
+  const needle = query.trim().toLowerCase();
+  const active = [];
+  const completed = [];
+  for (const view of views) {
+    if (!matches(view, needle)) continue;
+    (view.completed === true ? completed : active).push(view);
+  }
+  if (sort === 'dueAsc') active.sort(byDue(1));
+  else if (sort === 'dueDesc') active.sort(byDue(-1));
+  else if (sort === 'title') {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    active.sort((a, b) => collator.compare(shownTitle(a), shownTitle(b)));
+  }
+  return Object.freeze({ active: Object.freeze(active), completed: Object.freeze(completed) });
+}
+
+// ---------- the due label ----------
+
+/**
+ * F3's due label as `{ text, state }`: `No date` (state `none`) for a view without a date; a completed view's date (`none`); due today `Today • due today`
+ * (`today`); otherwise `<date> • <relative>` (`overdue` or `upcoming`). Every kind uses it until v1.4.0. `today` is a date, `YYYY-MM-DD`.
+ */
+export function dueLabel(view, today) {
+  if (!isObj(view)) throw fail('dueLabel', 'view must be an object');
+  if (!isDate(today)) throw fail('dueLabel', 'today must be a date');
+  if (!isDate(view.due)) return Object.freeze({ text: 'No date', state: 'none' });
+  if (view.completed === true) return Object.freeze({ text: formatDate(view.due), state: 'none' });
+  if (daysBetween(today, view.due) === 0) return Object.freeze({ text: 'Today • due today', state: 'today' });
+  return Object.freeze({ text: `${formatDate(view.due)} • ${relativeDue(view.due, today)}`, state: dueState(view.due, today) });
+}
+
+// ---------- why a control refuses ----------
+
+/**
+ * The reason the store refuses every write (the first that applies), or null: it is closed or not loaded (`reload`), read-only (`readOnly[why]`), or has
+ * a foreign write pending (`foreign`). `state` is `store.state()`.
+ */
+export function storeReason(state) {
+  if (!isObj(state)) throw fail('storeReason', 'state must be an object');
+  if (state.phase === 'closed' || state.phase === 'new' || state.phase === 'loading') return WORDS.reload;
+  if (state.readOnly !== null && state.readOnly !== undefined) return readOnlyText(state.readOnly);
+  if (isObj(state.pendingForeign)) return WORDS.foreign;
+  return null;
+}
+
+/** The reason an item's own data refuses a change: unmoved inline data (`movingReason` while the move runs), else null. */
+function inlineReason(view, moving) {
+  if (view.holdsInline !== true) return null;
+  if (moving === true) return WORDS.movingReason;
+  return hasStringId(view) ? WORDS.inline : WORDS.inlineNoId;
+}
+
+/** The first reason a card's controls that change it refuse: the store's (`storeReason`), else the item's (inline), else null. */
+export function blockedReason(view, state) {
+  if (!isObj(view)) throw fail('blockedReason', 'view must be an object');
+  const store = storeReason(state);
+  if (store !== null) return store;
+  return inlineReason(view, isObj(state.inline) && state.inline.moving === true);
+}
+
+/**
+ * Why a card can't be dragged: `blockedReason`, then no string id (`noId`), then a repeated id that is not the first occurrence in `views` (`repeatedId`:
+ * every action resolves the first item with that id), then a query (`dragSearch`), then a sort other than manual (`dragSort`); else null.
+ */
+export function dragReason(view, { views, query = '', sort = 'manual', state } = {}) {
+  const blocked = blockedReason(view, state);
+  if (blocked !== null) return blocked;
+  if (!hasStringId(view)) return WORDS.noId;
+  if (!Array.isArray(views)) throw fail('dragReason', 'views must be an array');
+  const first = views.find((v) => isObj(v) && v.id === view.id);
+  if (first !== undefined && first !== view && !(Number.isInteger(first.index) && first.index === view.index)) return WORDS.repeatedId;
+  if (typeof query === 'string' && query.trim() !== '') return WORDS.dragSearch;
+  if (sort !== 'manual') return WORDS.dragSort;
+  return null;
+}
+
+// ---------- the model of one card ----------
+
+const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.fileId === b[i].fileId && x.inline === b[i].inline);
+
+/**
+ * The plain frozen data one card shows: `{ key, id, title, completed, color, due, description, iconId, inlineIcon, attachments, inline, marker, reason,
+ * deleteReason }`. `due` is `dueLabel`'s result, `inlineIcon` a boolean, `attachments` `[{ name, fileId, inline }]` (`fileId` is the reference's id when it is a
+ * file id and the files are usable, else null, which shows `(unavailable)`; an inline entry is `{ name, fileId: null, inline: true }`), `marker` the text of an
+ * inline card (`moving` while the move runs, else `notStored`) or null, `reason` the blocked reason or null and `deleteReason` the reason Delete refuses
+ * (the store's, else `inlineNoId` for an inline view without a string id, else null). No field holds a data URL. See the header for `ctx`.
+ */
+export function cardModel(view, ctx = {}) {
+  if (!isObj(view)) throw fail('cardModel', 'view must be an object');
+  if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
+  const { today, moving = false, blocked = null, files = true } = ctx;
+  const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
+  const inline = view.holdsInline === true;
+  const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
+    name: typeof a.name === 'string' && a.name !== '' ? a.name : WORDS.fileName,
+    fileId: a.inline === true || files !== true || a.fileId !== true ? null : a.id,
+    inline: a.inline === true,
+  }));
+  return Object.freeze({
+    key,
+    id: hasStringId(view) ? view.id : null,
+    title: shownTitle(view),
+    completed: view.completed === true,
+    color: typeof view.color === 'string' ? view.color : null,
+    due: dueLabel(view, today),
+    description: typeof view.description === 'string' ? view.description : '',
+    iconId: files === true && typeof view.iconId === 'string' ? view.iconId : null,
+    inlineIcon: typeof view.inlineIcon === 'string' && view.inlineIcon !== '',
+    attachments: Object.freeze(attachments),
+    inline,
+    marker: inline ? (moving === true ? WORDS.moving : WORDS.notStored) : null,
+    reason: blocked ?? inlineReason(view, moving),
+    deleteReason: blocked ?? (inline && !hasStringId(view) ? WORDS.inlineNoId : null),
+  });
+}
+
+/** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state). */
+export function sameModel(a, b) {
+  if (!isObj(a) || !isObj(b)) return false;
+  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason']) {
+    if (a[name] !== b[name]) return false;
+  }
+  return a.due.text === b.due.text && a.due.state === b.due.state && sameAttachments(a.attachments, b.attachments);
+}
+
+// ---------- titles and focus ----------
+
+const TITLE_MAX = 40;
+
+/** At most 40 code points of `title`, else its first 39 and `…`. */
+export function shortTitle(title) {
+  const text = typeof title === 'string' ? title : '';
+  let count = 0;
+  let cut = text.length;
+  for (let i = 0; i < text.length; i++) {
+    if (count === TITLE_MAX - 1) cut = i;
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) i++;
+    }
+    count++;
+    if (count > TITLE_MAX) return `${text.slice(0, cut)}…`;
+  }
+  return text;
+}
+
+/**
+ * The key whose card takes the focus when the focused card `key` left its section in a redraw: `before` and `after` are the section's keys in order. The next
+ * card of `before` that is still in `after`, else the previous one, else null; null too when `key` was not in `before` or is still in `after`.
+ */
+export function focusAfter(before, after, key) {
+  if (!Array.isArray(before) || !Array.isArray(after)) throw fail('focusAfter', 'before and after must be arrays');
+  const at = before.indexOf(key);
+  if (at < 0) return null;
+  const now = new Set(after);
+  if (now.has(key)) return null;
+  for (let i = at + 1; i < before.length; i++) if (now.has(before[i])) return before[i];
+  for (let i = at - 1; i >= 0; i--) if (now.has(before[i])) return before[i];
+  return null;
+}
+
+// ---------- the toast of a result ----------
+
+/** The actions `resultText` knows: the six of the list and the four Undos (named after the undo functions of src/core/undo.js). */
+export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoRemoval']);
+
+const error = (text) => Object.freeze({ text, kind: 'error', undo: false });
+const info = (text) => Object.freeze({ text, kind: 'info', undo: false });
+const withUndo = (text) => Object.freeze({ text, kind: 'info', undo: true });
+
+const count = (x) => (Array.isArray(x) ? x.length : 0);
+
+/** The error text of a refused or failed result, a missing one, or null for a status that is neither. */
+function errorTextOf(result) {
+  switch (result.status) {
+    case 'missing':
+      return WORDS.missing;
+    case 'refused':
+      switch (result.reason) {
+        case 'inline': return WORDS.inline;
+        case 'read-only': return readOnlyText(result.why);
+        case 'foreign-pending': return WORDS.foreign;
+        case 'closed':
+        case 'not-loaded': return WORDS.reload;
+        default: return WORDS.failed;
+      }
+    case 'failed':
+      switch (result.cause) {
+        case 'full': return WORDS.full;
+        case 'lock-wait': return WORDS.lockWait;
+        case 'stale': return WORDS.stale;
+        default: return WORDS.failed;
+      }
+    default:
+      return null;
+  }
+}
+
+/** The toast of an Undo's own result (item 21's four rows): never a success it didn't have. */
+function undoText(action, result) {
+  const written = result.status === 'written';
+  let done;
+  let held; // skipped or kept: something left alone
+  let missing = count(result.missing);
+  let inline = false;
+  let changed = false;
+  if (action === 'undoUpdates') {
+    done = count(result.restored);
+    held = count(result.skipped);
+    for (const s of Array.isArray(result.skipped) ? result.skipped : []) {
+      for (const f of Array.isArray(s.fields) ? s.fields : []) {
+        if (f.reason === 'inline') inline = true;
+        else changed = true;
+      }
+    }
+  } else if (action === 'undoMoves') {
+    done = count(result.moved);
+    held = count(result.skipped);
+    inline = held > 0;
+  } else if (action === 'undoDuplicate') {
+    done = count(result.removed);
+    held = count(result.kept);
+    changed = held > 0;
+  } else {
+    done = count(result.reinserted);
+    held = count(result.skipped);
+    missing = 0;
+  }
+  if (done > 0) return held + missing > 0 ? info(WORDS.undoSome) : null; // row 1 (all undone) shows nothing
+  if (!written && result.status !== 'noop') return null;
+  if (action === 'undoRemoval') return held > 0 ? info(WORDS.undoBack) : null;
+  if (changed) return error(WORDS.undoChanged);
+  if (inline) return error(WORDS.inline);
+  if (held > 0) return error(WORDS.undoChanged);
+  if (missing > 0) return error(WORDS.undoMissing);
+  return null;
+}
+
+/**
+ * The toast of a store result (item 21), as frozen `{ text, kind: 'info' | 'error', undo }` (`undo`: the toast carries an Undo), or null for no toast.
+ * `action` is one of `ACTIONS`; `title` is the title of the item the result names (never the clicked card's), shortened here. A `written` result of the six
+ * actions says what happened, with Undo; a `noop` says nothing, except a delete (`skipped` and nothing removed is the inline error, all `missing` the
+ * missing error: never a silent no-op). A refusal, a failure and `missing` are error texts. An Undo's own result is item 21's four rows.
+ */
+export function resultText(action, result, title) {
+  if (!ACTIONS.includes(action)) throw fail('resultText', 'action must be one of ACTIONS');
+  if (!isObj(result) || typeof result.status !== 'string') throw fail('resultText', 'result must be a store result');
+  const bad = errorTextOf(result);
+  if (bad !== null) return error(bad);
+  const t = shortTitle(typeof title === 'string' && title !== '' ? title : WORDS.untitled);
+  if (action.startsWith('undo')) return undoText(action, result);
+  if (action === 'delete') {
+    const removed = count(result.removed);
+    if (removed > 0 && (result.status === 'written' || result.status === 'noop')) return withUndo(WORDS.deleted(t));
+    if (count(result.skipped) > 0) return error(WORDS.inline);
+    if (count(result.missing) > 0) return error(WORDS.missing);
+    return null;
+  }
+  if (result.status !== 'written') return null;
+  switch (action) {
+    case 'complete': return withUndo(WORDS.completed(t));
+    case 'uncomplete': return withUndo(WORDS.uncompleted);
+    case 'duplicate': return withUndo(WORDS.duplicated(t));
+    case 'color': return withUndo(WORDS.colorSet);
+    default: return withUndo(WORDS.moved); // move
+  }
+}

@@ -1,0 +1,673 @@
+// Unit tests of src/ui/list-model.js (v1.3.6, item 8): everything the list decides that needs no DOM. Pure, in Node. Views are built with the real
+// `itemView`, so the shapes are the store's.
+//
+// Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): undated sorted first in `dueAsc`;
+// the sort applied to Completed; the old `id#n` keys without escaping; a RegExp-based match (the `(` case); a kept-only Undo result that shows
+// `Undone. ...`; a delete `noop` with `skipped` that shows nothing.
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { itemView } from '../../src/core/schema.js';
+import {
+  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, resultText, sameModel, shortTitle, shownTitle,
+  storeReason,
+} from '../../src/ui/list-model.js';
+
+const TODAY = '2026-12-19';
+const view = (raw, index = 0) => itemView({ id: `t_${index}`, title: 'T', ...raw }, index);
+const noId = (raw, index = 0) => itemView({ title: 'T', ...raw }, index);
+const READY = Object.freeze({ phase: 'ready', readOnly: null, pendingForeign: null, inline: Object.freeze({ moving: false }) });
+const titles = (views) => views.map((v) => v.title);
+
+describe('importing the module in Node', () => {
+  test('it loads with no document, and exports what the list uses', () => {
+    assert.equal(typeof globalThis.document, 'undefined');
+    for (const f of [arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, resultText, sameModel, shortTitle, shownTitle, storeReason]) {
+      assert.equal(typeof f, 'function');
+    }
+    assert.equal(Object.isFrozen(WORDS), true);
+    assert.equal(Object.isFrozen(WORDS.readOnly), true);
+    assert.equal(Object.isFrozen(ACTIONS), true);
+  });
+
+  test('the words are the brief\'s exact strings', () => {
+    assert.equal(WORDS.emptyActive, 'Nothing here. Suspiciously productive.');
+    assert.equal(WORDS.emptyCompleted, 'Nothing completed yet.');
+    assert.equal(WORDS.noMatches, 'No matches.');
+    assert.equal(WORDS.notStored, 'Files not in storage yet');
+    assert.equal(WORDS.moving, 'Moving files…');
+    assert.equal(WORDS.completed('x'), 'Completed “x”');
+    assert.equal(WORDS.deleted('x'), 'Deleted “x”');
+    assert.equal(WORDS.duplicated('x'), 'Duplicated “x”');
+    assert.equal(WORDS.uncompleted, 'Moved back to Active');
+    assert.equal(WORDS.colorSet, 'Color set');
+    assert.equal(WORDS.moved, 'Moved');
+    assert.equal(WORDS.undoSome, 'Undone. Changes made elsewhere were kept.');
+    assert.equal(WORDS.undoChanged, 'Not undone: the task was changed in another tab.');
+    assert.equal(WORDS.undoMissing, 'Nothing to undo: the task was deleted elsewhere.');
+    assert.equal(WORDS.undoBack, 'Nothing to undo: the task is already back.');
+    assert.equal(WORDS.missing, 'That task was deleted in another tab.');
+    assert.equal(WORDS.readOnly.unreadable, "Your saved tasks can't be read, so nothing can be changed.");
+    assert.equal(WORDS.readOnly['schema-newer'], 'A newer version of the app saved your tasks. Reload this page to update.');
+    assert.equal(WORDS.readOnly['first-load'], "A safety backup couldn't be saved, so nothing can be changed.");
+    assert.equal(WORDS.foreign, 'Another tab running an older version changed your tasks. Close it and reload this page.');
+    assert.equal(WORDS.reload, 'This page has stopped saving. Reload it.');
+    assert.equal(WORDS.full, "Couldn't save: browser storage is full. Nothing was changed. Export your tasks from the classic version to keep a copy.");
+    assert.equal(WORDS.lockWait, "Couldn't save: another tab is busy. Try again in a moment.");
+    assert.equal(WORDS.stale, "Couldn't save: this tab couldn't read your latest tasks. Try again.");
+    assert.equal(WORDS.failed, "Couldn't save your change. Try again, or reload the page.");
+    assert.equal(WORDS.inline, "This task's files aren't in storage yet, so it can't be changed. You can still delete it.");
+    assert.equal(WORDS.movingReason, "This task's files are being moved into storage. Try again in a moment.");
+    assert.equal(WORDS.noId, "This task can't be dragged until it has been changed once here (complete it or set a color).");
+    assert.equal(WORDS.repeatedId, "This task shares its id with another one, so it can't be dragged.");
+    assert.equal(WORDS.inlineNoId, "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.dragSearch, 'Clear the search to drag tasks.');
+    assert.equal(WORDS.dragSort, 'Choose Manual order to drag tasks.');
+    assert.equal(WORDS.unreadableList, "Your saved tasks can't be read, so none are shown. Nothing has been changed.");
+    assert.match(WORDS.inlineDelete, /^This task holds files that couldn't be moved into storage\. Deleting it deletes them too, for good once the Undo is gone\./);
+  });
+});
+
+describe('cardKeys', () => {
+  test('ordinary ids are their own keys; a repeat gets #n from the second occurrence', () => {
+    const views = [view({ id: 'x' }, 0), view({ id: 'x' }, 1), view({ id: 'x' }, 2), view({ id: 't_abc123' }, 3)];
+    assert.deepEqual(cardKeys(views), ['x', 'x#2', 'x#3', 't_abc123']);
+  });
+
+  test('the ids x, x, x#2 and an id-less view at index 0 give four distinct keys', () => {
+    const views = [view({ id: 'x' }, 1), view({ id: 'x' }, 2), view({ id: 'x#2' }, 3), noId({}, 0)];
+    const keys = cardKeys(views);
+    assert.deepEqual(keys, ['x', 'x#2', 'x\\#2', '@0']);
+    assert.equal(new Set(keys).size, 4);
+  });
+
+  test('__proto__, toString, constructor, a"] and ids with the escape characters are plain, distinct keys', () => {
+    const ids = ['__proto__', 'toString', 'constructor', 'hasOwnProperty', 'a"]', 'a b', '#', '@0', '\\', 'x\\', 'x#', 'x\\#2', '@'];
+    const views = ids.map((id, i) => view({ id }, i));
+    const keys = cardKeys(views);
+    assert.equal(new Set(keys).size, ids.length);
+    assert.equal(keys[0], '__proto__');
+    assert.equal(keys[1], 'toString');
+    assert.equal(keys[7], '\\@0', 'an id that looks like an id-less key is escaped');
+    assert.equal(keys[6], '\\#');
+  });
+
+  test('over every id of up to four characters from `x`, `#`, `@`, `\\` and `2`, with each id twice, all keys are distinct', () => {
+    const alphabet = ['x', '#', '@', '\\', '2'];
+    const ids = [];
+    const build = (prefix, depth) => {
+      if (prefix !== '') ids.push(prefix);
+      if (depth === 4) return;
+      for (const c of alphabet) build(prefix + c, depth + 1);
+    };
+    build('', 0);
+    const views = [...ids, ...ids].map((id, i) => view({ id }, i));
+    views.push(noId({}, 9990), noId({}, 9991));
+    const keys = cardKeys(views);
+    assert.equal(new Set(keys).size, keys.length);
+  });
+
+  test('an id-less view is @index of its place in the stored list, else of its place in the array', () => {
+    assert.deepEqual(cardKeys([noId({}, 4), noId({}, 7)]), ['@4', '@7']);
+    assert.deepEqual(cardKeys([{ id: null, index: null }, { id: null }]), ['@0', '@1']);
+  });
+
+  test('a non-array and a non-object view are TypeErrors naming cardKeys', () => {
+    assert.throws(() => cardKeys('x'), (e) => e instanceof TypeError && /^cardKeys: /.test(e.message));
+    assert.throws(() => cardKeys([null]), (e) => e instanceof TypeError && /^cardKeys: /.test(e.message));
+  });
+});
+
+describe('arrange: the query', () => {
+  const views = [
+    view({ title: 'Buy milk', description: 'two litres' }, 0),
+    view({ title: 'Call Anna', description: 'About the MILK order' }, 1),
+    view({ title: 'Done milk', description: '', completed: true }, 2),
+    view({ title: 'Other', description: 'nothing', completed: true }, 3),
+    view({ title: '', description: '' }, 4),
+  ];
+
+  test('an empty query matches everything and keeps both sections in stored order', () => {
+    const r = arrange(views, { query: '', sort: 'manual' });
+    assert.deepEqual(titles(r.active), ['Buy milk', 'Call Anna', '']);
+    assert.deepEqual(titles(r.completed), ['Done milk', 'Other']);
+    assert.equal(Object.isFrozen(r), true);
+    assert.equal(Object.isFrozen(r.active), true);
+    assert.equal(Object.isFrozen(r.completed), true);
+  });
+
+  test('the title or the description matches, ignoring case, and both sections are filtered', () => {
+    const r = arrange(views, { query: 'milk', sort: 'manual' });
+    assert.deepEqual(titles(r.active), ['Buy milk', 'Call Anna']);
+    assert.deepEqual(titles(r.completed), ['Done milk']);
+  });
+
+  test('the query is trimmed; a query of spaces matches everything', () => {
+    assert.deepEqual(titles(arrange(views, { query: '  MILK \t' }).active), ['Buy milk', 'Call Anna']);
+    assert.equal(arrange(views, { query: '   ' }).active.length, 3);
+  });
+
+  test('the shown title is searched: an empty title is (Untitled)', () => {
+    assert.deepEqual(arrange(views, { query: 'untitled' }).active.map((v) => v.index), [4]);
+  });
+
+  test('a query that is regular-expression syntax matches literally', () => {
+    const odd = [
+      view({ title: 'what (now' }, 0), view({ title: 'range [a-z' }, 1), view({ title: 'anything' }, 2), view({ title: 'a.*b' }, 3),
+      view({ title: 'back\\slash' }, 4), view({ title: 'plain' }, 5),
+    ];
+    assert.deepEqual(titles(arrange(odd, { query: '(' }).active), ['what (now']);
+    assert.deepEqual(titles(arrange(odd, { query: '[a-' }).active), ['range [a-z']);
+    assert.deepEqual(titles(arrange(odd, { query: '.*' }).active), ['a.*b']);
+    assert.deepEqual(titles(arrange(odd, { query: '\\' }).active), ['back\\slash']);
+    assert.deepEqual(titles(arrange(odd, { query: 'a.b' }).active), []);
+  });
+
+  test('a query that matches nothing gives two empty sections', () => {
+    const r = arrange(views, { query: 'zzz' });
+    assert.equal(r.active.length, 0);
+    assert.equal(r.completed.length, 0);
+  });
+
+  test('a non-array, a non-string query and an unknown sort are TypeErrors naming arrange', () => {
+    for (const call of [() => arrange('x'), () => arrange(views, { query: 5 }), () => arrange(views, { sort: 'newest' }), () => arrange(views, { sort: 'constructor' })]) {
+      assert.throws(call, (e) => e instanceof TypeError && /^arrange: /.test(e.message));
+    }
+  });
+});
+
+describe('arrange: the sort', () => {
+  test('manual keeps the stored order', () => {
+    const vs = [view({ title: 'b', due: '2026-12-02' }, 0), view({ title: 'a', due: '2026-12-01' }, 1)];
+    assert.deepEqual(titles(arrange(vs, { sort: 'manual' }).active), ['b', 'a']);
+  });
+
+  const dated = [
+    view({ title: 'none1', due: '' }, 0), view({ title: 'dec10', due: '2026-12-10' }, 1), view({ title: 'none2', due: '' }, 2),
+    view({ title: 'dec01', due: '2026-12-01' }, 3), view({ title: 'dec10b', due: '2026-12-10' }, 4), view({ title: 'jan', due: '2027-01-05' }, 5),
+  ];
+
+  test('dueAsc: soonest first, undated last, ties in stored order', () => {
+    assert.deepEqual(titles(arrange(dated, { sort: 'dueAsc' }).active), ['dec01', 'dec10', 'dec10b', 'jan', 'none1', 'none2']);
+  });
+
+  test('dueDesc: latest first, undated still last, ties in stored order', () => {
+    assert.deepEqual(titles(arrange(dated, { sort: 'dueDesc' }).active), ['jan', 'dec10', 'dec10b', 'dec01', 'none1', 'none2']);
+  });
+
+  test('only Active is sorted: Completed keeps stored order, filtered', () => {
+    const vs = [
+      view({ title: 'c-late', due: '2026-12-30', completed: true }, 0), view({ title: 'a-b', due: '2026-12-05' }, 1),
+      view({ title: 'c-early', due: '2026-12-01', completed: true }, 2), view({ title: 'a-a', due: '2026-12-02' }, 3),
+    ];
+    for (const sort of ['dueAsc', 'dueDesc', 'title']) {
+      assert.deepEqual(titles(arrange(vs, { sort }).completed), ['c-late', 'c-early'], sort);
+    }
+    assert.deepEqual(titles(arrange(vs, { sort: 'dueAsc' }).active), ['a-a', 'a-b']);
+  });
+
+  test('title: natural and case-insensitive, Task 2 before Task 10, ties in stored order', () => {
+    const vs = [
+      view({ title: 'Task 10' }, 0), view({ title: 'task 2' }, 1), view({ title: 'Banana' }, 2), view({ title: 'apple' }, 3), view({ title: 'Task 2' }, 4),
+      view({ title: 'Task 1' }, 5),
+    ];
+    const out = arrange(vs, { sort: 'title' }).active;
+    assert.deepEqual(titles(out), ['apple', 'Banana', 'Task 1', 'task 2', 'Task 2', 'Task 10']);
+    assert.deepEqual(out.map((v) => v.index), [3, 2, 5, 1, 4, 0]);
+  });
+
+  test('the filter and the sort together', () => {
+    const vs = [view({ title: 'b milk', due: '2026-12-09' }, 0), view({ title: 'a', due: '2026-12-01' }, 1), view({ title: 'c milk', due: '2026-12-02' }, 2)];
+    assert.deepEqual(titles(arrange(vs, { query: 'milk', sort: 'dueAsc' }).active), ['c milk', 'b milk']);
+  });
+});
+
+describe('dueLabel', () => {
+  const label = (raw) => dueLabel(view(raw), TODAY);
+
+  test('F3\'s words over a table of dates around a fixed today', () => {
+    const table = [
+      [{ due: '' }, 'No date', 'none'],
+      [{ due: '2026-12-19' }, 'Today • due today', 'today'],
+      [{ due: '2026-12-20' }, 'Dec 20, 2026 • due tomorrow', 'upcoming'],
+      [{ due: '2026-12-25' }, 'Dec 25, 2026 • due in 6 days', 'upcoming'],
+      [{ due: '2027-01-02' }, 'Jan 2, 2027 • due in 14 days', 'upcoming'],
+      [{ due: '2026-12-18' }, 'Dec 18, 2026 • overdue 1 day', 'overdue'],
+      [{ due: '2026-12-01' }, 'Dec 1, 2026 • overdue 18 days', 'overdue'],
+      [{ due: '2025-12-19' }, 'Dec 19, 2025 • overdue 365 days', 'overdue'],
+    ];
+    for (const [raw, text, state] of table) assert.deepEqual({ ...label(raw) }, { text, state }, raw.due);
+  });
+
+  test('a completed view shows its date alone, and no date for a completed view without one', () => {
+    assert.deepEqual({ ...label({ due: '2026-12-01', completed: true }) }, { text: 'Dec 1, 2026', state: 'none' });
+    assert.deepEqual({ ...label({ due: '2026-12-19', completed: true }) }, { text: 'Dec 19, 2026', state: 'none' });
+    assert.deepEqual({ ...label({ due: '', completed: true }) }, { text: 'No date', state: 'none' });
+  });
+
+  test('an event is labeled as a task, the result is frozen, and an invalid stored due is "No date"', () => {
+    assert.equal(label({ kind: 'event', due: '2026-12-20' }).text, 'Dec 20, 2026 • due tomorrow');
+    assert.equal(Object.isFrozen(label({ due: '' })), true);
+    assert.equal(label({ due: 'not a date' }).text, 'No date');
+  });
+
+  test('a bad view or a bad today is a TypeError naming dueLabel', () => {
+    assert.throws(() => dueLabel(null, TODAY), /^TypeError: dueLabel: /);
+    assert.throws(() => dueLabel(view({}), '2026-13-01'), /^TypeError: dueLabel: /);
+    assert.throws(() => dueLabel(view({}), undefined), /^TypeError: dueLabel: /);
+  });
+});
+
+describe('cardModel', () => {
+  const ctx = (extra = {}) => ({ key: 'k', today: TODAY, ...extra });
+
+  test('the fields of an ordinary card', () => {
+    const v = view({ id: 't_1', title: 'Write', description: 'see **it**', color: '#7c3aed', due: '2026-12-20', iconId: 'f_icon1', completed: false }, 3);
+    const m = cardModel(v, ctx());
+    assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason']);
+    assert.equal(m.key, 'k');
+    assert.equal(m.id, 't_1');
+    assert.equal(m.title, 'Write');
+    assert.equal(m.completed, false);
+    assert.equal(m.color, '#7c3aed');
+    assert.deepEqual({ ...m.due }, { text: 'Dec 20, 2026 • due tomorrow', state: 'upcoming' });
+    assert.equal(m.description, 'see **it**');
+    assert.equal(m.iconId, 'f_icon1');
+    assert.equal(m.inlineIcon, false);
+    assert.deepEqual(m.attachments, []);
+    assert.equal(m.inline, false);
+    assert.equal(m.marker, null);
+    assert.equal(m.reason, null);
+    assert.equal(m.deleteReason, null);
+    assert.equal(Object.isFrozen(m), true);
+    assert.equal(Object.isFrozen(m.attachments), true);
+  });
+
+  test('an empty title is (Untitled), an empty attachment name is file, an item without a color has null', () => {
+    const v = view({ title: '', attachments: [{ id: 'f_a1', name: '', type: '' }, { id: 'f_a2', name: 'doc.pdf', type: 'application/pdf' }] });
+    const m = cardModel(v, ctx());
+    assert.equal(m.title, '(Untitled)');
+    assert.equal(m.color, null);
+    assert.deepEqual(m.attachments.map((a) => ({ ...a })), [{ name: 'file', fileId: 'f_a1', inline: false }, { name: 'doc.pdf', fileId: 'f_a2', inline: false }]);
+    assert.equal(Object.isFrozen(m.attachments[0]), true);
+  });
+
+  test('a reference whose id is not a file id has no fileId (it shows unavailable); files false makes every reference and the icon unavailable', () => {
+    const v = view({ iconId: 'f_icon1', attachments: [{ id: 'bad id', name: 'x', type: '' }, { id: 'f_ok1', name: 'y', type: '' }] });
+    assert.deepEqual(cardModel(v, ctx()).attachments.map((a) => a.fileId), [null, 'f_ok1']);
+    const off = cardModel(v, ctx({ files: false }));
+    assert.deepEqual(off.attachments.map((a) => a.fileId), [null, null]);
+    assert.equal(off.iconId, null);
+  });
+
+  test('an inline card: the marker by moving, inlineIcon a boolean, and no field holds a data URL', () => {
+    const v = view({
+      id: 't_in', iconDataURL: 'data:image/png;base64,SECRETICONBYTES', iconName: 'i.png', iconType: 'image/png',
+      attachments: [{ name: 'a.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,SECRETFILEBYTES' }, { id: 'f_ok1', name: 'ok', type: '' }],
+    });
+    const notYet = cardModel(v, ctx());
+    assert.equal(notYet.inline, true);
+    assert.equal(notYet.marker, WORDS.notStored);
+    assert.equal(notYet.inlineIcon, true);
+    assert.equal(notYet.reason, WORDS.inline);
+    assert.equal(notYet.deleteReason, null);
+    assert.deepEqual(notYet.attachments.map((a) => ({ ...a })), [{ name: 'a.txt', fileId: null, inline: true }, { name: 'ok', fileId: 'f_ok1', inline: false }]);
+    const moving = cardModel(v, ctx({ moving: true }));
+    assert.equal(moving.marker, WORDS.moving);
+    assert.equal(moving.reason, WORDS.movingReason);
+    for (const m of [notYet, moving]) {
+      const printed = JSON.stringify(m);
+      assert.doesNotMatch(printed, /data:|SECRET|base64/);
+      assert.equal(typeof m.inlineIcon, 'boolean');
+    }
+  });
+
+  test('an inline view without a string id has Delete blocked too, with inlineNoId as both reasons', () => {
+    const v = noId({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] });
+    const m = cardModel(v, ctx());
+    assert.equal(m.id, null);
+    assert.equal(m.reason, WORDS.inlineNoId);
+    assert.equal(m.deleteReason, WORDS.inlineNoId);
+    assert.equal(cardModel(v, ctx({ moving: true })).reason, WORDS.movingReason, 'a moving card gives the moving reason, Delete stays blocked by the missing id');
+    assert.equal(cardModel(v, ctx({ moving: true })).deleteReason, WORDS.inlineNoId);
+  });
+
+  test('a store reason is the card\'s reason and its Delete\'s, ahead of the item\'s', () => {
+    const inline = view({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] });
+    const plain = view({});
+    for (const v of [inline, plain]) {
+      const m = cardModel(v, ctx({ blocked: WORDS.foreign }));
+      assert.equal(m.reason, WORDS.foreign);
+      assert.equal(m.deleteReason, WORDS.foreign);
+    }
+  });
+
+  test('the key is the context\'s, else the view\'s own key; a bad view or ctx is a TypeError naming cardModel', () => {
+    assert.equal(cardModel(view({ id: 'a#b' }), { today: TODAY }).key, 'a\\#b');
+    assert.equal(cardModel(noId({}, 6), { today: TODAY }).key, '@6');
+    assert.throws(() => cardModel(null, ctx()), /^TypeError: cardModel: /);
+    assert.throws(() => cardModel(view({}), null), /^TypeError: cardModel: /);
+    assert.throws(() => cardModel(view({}), {}), /^TypeError: dueLabel: /);
+  });
+
+  test('a description or title that is not a string reads as the view gives it (empty, Untitled)', () => {
+    const m = cardModel(itemView({ id: 't_x', title: 5, description: { a: 1 } }, 0), ctx());
+    assert.equal(m.title, '(Untitled)');
+    assert.equal(m.description, '');
+  });
+});
+
+describe('sameModel', () => {
+  const base = () => cardModel(view({ id: 't_1', title: 'A', due: '2026-12-20', attachments: [{ id: 'f_a1', name: 'n', type: '' }] }), { key: 'k', today: TODAY });
+
+  test('equal models are the same, and every changed field is seen', () => {
+    assert.equal(sameModel(base(), base()), true);
+    const v = (raw, c = {}) => cardModel(view({ id: 't_1', title: 'A', due: '2026-12-20', attachments: [{ id: 'f_a1', name: 'n', type: '' }], ...raw }), { key: 'k', today: TODAY, ...c });
+    const changed = [
+      v({ title: 'B' }), v({ completed: true }), v({ color: '#7c3aed' }), v({ due: '2026-12-21' }), v({ description: 'd' }), v({ iconId: 'f_i1' }),
+      v({ attachments: [{ id: 'f_a1', name: 'other', type: '' }] }), v({ attachments: [{ id: 'f_a2', name: 'n', type: '' }] }), v({ attachments: [] }),
+      v({}, { key: 'j' }), v({}, { blocked: WORDS.foreign }), v({}, { today: '2026-12-20' }), v({ id: 't_2' }),
+    ];
+    changed.forEach((m, i) => assert.equal(sameModel(base(), m), false, `case ${i}`));
+  });
+
+  test('a non-model is not the same', () => {
+    assert.equal(sameModel(base(), null), false);
+    assert.equal(sameModel(undefined, base()), false);
+  });
+});
+
+describe('blockedReason and dragReason', () => {
+  const state = (over = {}) => ({ ...READY, ...over });
+  const inline = (raw = {}, index = 0) => view({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }], ...raw }, index);
+
+  test('a ready store and a plain view: no reason', () => {
+    assert.equal(blockedReason(view({}), READY), null);
+  });
+
+  test('the order: closed or not loaded, read-only, pendingForeign, then the item', () => {
+    const v = inline();
+    const all = state({ phase: 'closed', readOnly: 'unreadable', pendingForeign: { source: 'x', cause: 'y' }, inline: { moving: true } });
+    assert.equal(blockedReason(v, all), WORDS.reload);
+    assert.equal(blockedReason(v, { ...all, phase: 'loading' }), WORDS.reload);
+    assert.equal(blockedReason(v, { ...all, phase: 'new' }), WORDS.reload);
+    assert.equal(blockedReason(v, { ...all, phase: 'read-only' }), WORDS.readOnly.unreadable);
+    assert.equal(blockedReason(v, { ...all, phase: 'ready', readOnly: 'schema-newer' }), WORDS.readOnly['schema-newer']);
+    assert.equal(blockedReason(v, { ...all, phase: 'ready', readOnly: null }), WORDS.foreign);
+    assert.equal(blockedReason(v, { ...all, phase: 'ready', readOnly: null, pendingForeign: null }), WORDS.movingReason);
+    assert.equal(blockedReason(v, { ...all, phase: 'ready', readOnly: null, pendingForeign: null, inline: { moving: false } }), WORDS.inline);
+    assert.equal(blockedReason(view({}), { ...all, phase: 'ready', readOnly: null, pendingForeign: null }), null);
+  });
+
+  test('an inline view without a string id gives inlineNoId; while moving the moving reason comes first', () => {
+    const v = noId({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] });
+    assert.equal(blockedReason(v, READY), WORDS.inlineNoId);
+    assert.equal(blockedReason(v, state({ inline: { moving: true } })), WORDS.movingReason);
+  });
+
+  test('every read-only reason and an unknown one', () => {
+    for (const why of ['unreadable', 'schema-newer', 'first-load']) assert.equal(storeReason(state({ phase: 'read-only', readOnly: why })), WORDS.readOnly[why]);
+    assert.equal(storeReason(state({ readOnly: 'constructor' })), WORDS.failed);
+    assert.equal(storeReason(state({ readOnly: '__proto__' })), WORDS.failed);
+    assert.equal(readOnlyText('first-load'), WORDS.readOnly['first-load']);
+    assert.equal(storeReason(READY), null);
+  });
+
+  test('dragReason: blocked first, then no id, a repeated id, a query, a sort; else null', () => {
+    const a = view({ id: 'a' }, 0);
+    const views = [a, view({ id: 'b' }, 1)];
+    const ctx = (over = {}) => ({ views, query: '', sort: 'manual', state: READY, ...over });
+    assert.equal(dragReason(a, ctx()), null);
+    assert.equal(dragReason(inline({ id: 'i' }, 2), ctx()), WORDS.inline);
+    assert.equal(dragReason(a, ctx({ state: state({ readOnly: 'unreadable', phase: 'read-only' }) })), WORDS.readOnly.unreadable);
+    assert.equal(dragReason(noId({}, 4), ctx()), WORDS.noId);
+    assert.equal(dragReason(noId({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] }, 4), ctx()), WORDS.inlineNoId, 'blocked comes before noId');
+    assert.equal(dragReason(a, ctx({ query: 'x' })), WORDS.dragSearch);
+    assert.equal(dragReason(a, ctx({ query: '   ' })), null, 'a blank query filters nothing');
+    assert.equal(dragReason(a, ctx({ sort: 'title' })), WORDS.dragSort);
+    assert.equal(dragReason(a, ctx({ query: 'x', sort: 'title' })), WORDS.dragSearch, 'the query is named first');
+  });
+
+  test('a repeated id: the second occurrence is refused, the first is not', () => {
+    const first = view({ id: 'dup' }, 0);
+    const other = view({ id: 'o' }, 1);
+    const second = view({ id: 'dup' }, 2);
+    const views = [first, other, second];
+    const ctx = { views, query: '', sort: 'manual', state: READY };
+    assert.equal(dragReason(first, ctx), null);
+    assert.equal(dragReason(other, ctx), null);
+    assert.equal(dragReason(second, ctx), WORDS.repeatedId);
+  });
+
+  test('views without a stored index are told apart by identity', () => {
+    const first = itemView({ id: 'dup', title: 'a' });
+    const second = itemView({ id: 'dup', title: 'b' });
+    const ctx = { views: [first, second], query: '', sort: 'manual', state: READY };
+    assert.equal(first.index, null);
+    assert.equal(dragReason(first, ctx), null);
+    assert.equal(dragReason(second, ctx), WORDS.repeatedId);
+  });
+
+  test('a bad view or state is a TypeError naming the function', () => {
+    assert.throws(() => blockedReason(null, READY), /^TypeError: blockedReason: /);
+    assert.throws(() => blockedReason(view({}), null), /^TypeError: storeReason: /);
+    assert.throws(() => dragReason(view({ id: 'a' }), { views: 'x', state: READY }), /^TypeError: dragReason: /);
+  });
+});
+
+describe('shortTitle', () => {
+  test('40 code points stay, 41 become 39 and an ellipsis, a non-string is empty', () => {
+    const forty = 'a'.repeat(40);
+    assert.equal(shortTitle(forty), forty);
+    assert.equal(shortTitle(`${forty}b`), `${'a'.repeat(39)}…`);
+    assert.equal(shortTitle(''), '');
+    assert.equal(shortTitle(undefined), '');
+    assert.equal(shortTitle(5), '');
+  });
+
+  test('an astral character counts as one code point and is never cut in half', () => {
+    const rocket = '\u{1F680}';
+    const forty = rocket.repeat(40);
+    assert.equal(shortTitle(forty), forty);
+    const cut = shortTitle(rocket.repeat(41));
+    assert.equal(cut, `${rocket.repeat(39)}…`);
+    assert.equal([...cut].length, 40);
+    // a lone high surrogate at the edge is one code point of its own
+    const lone = shortTitle(`${'a'.repeat(39)}\ud83d${'b'.repeat(5)}`);
+    assert.equal(lone, `${'a'.repeat(39)}…`);
+  });
+
+  test('a very long title is cut without reading it all into a longer string', () => {
+    const out = shortTitle('x'.repeat(1_000_000));
+    assert.equal(out.length, 40);
+  });
+});
+
+describe('focusAfter', () => {
+  test('the next card that is still there, else the previous, else none', () => {
+    assert.equal(focusAfter(['a', 'b', 'c'], ['a', 'c'], 'b'), 'c');
+    assert.equal(focusAfter(['a', 'b', 'c'], ['a', 'b'], 'c'), 'b');
+    assert.equal(focusAfter(['a', 'b', 'c'], ['b', 'c'], 'a'), 'b');
+    assert.equal(focusAfter(['a'], [], 'a'), null);
+    assert.equal(focusAfter(['a', 'b', 'c'], [], 'b'), null);
+  });
+
+  test('a card that went away together with its next one: the next that survives', () => {
+    assert.equal(focusAfter(['a', 'b', 'c', 'd'], ['a', 'd'], 'b'), 'd');
+    assert.equal(focusAfter(['a', 'b', 'c', 'd'], ['a'], 'c'), 'a');
+  });
+
+  test('a card still in its section, or not in the old one, needs no move', () => {
+    assert.equal(focusAfter(['a', 'b'], ['a', 'b'], 'a'), null);
+    assert.equal(focusAfter(['a', 'b'], ['a'], 'zz'), null);
+  });
+
+  test('bad arguments are a TypeError naming focusAfter', () => {
+    assert.throws(() => focusAfter('ab', [], 'a'), /^TypeError: focusAfter: /);
+  });
+});
+
+describe('resultText: a written result of the six actions says what happened, with Undo', () => {
+  const written = { status: 'written', ctx: {} };
+  const text = (action, result, title = 'Buy milk') => {
+    const r = resultText(action, result, title);
+    return r === null ? null : { text: r.text, kind: r.kind, undo: r.undo };
+  };
+
+  test('complete, uncomplete, duplicate, color, move', () => {
+    assert.deepEqual(text('complete', written), { text: 'Completed “Buy milk”', kind: 'info', undo: true });
+    assert.deepEqual(text('uncomplete', written), { text: 'Moved back to Active', kind: 'info', undo: true });
+    assert.deepEqual(text('duplicate', written), { text: 'Duplicated “Buy milk”', kind: 'info', undo: true });
+    assert.deepEqual(text('color', written), { text: 'Color set', kind: 'info', undo: true });
+    assert.deepEqual(text('move', written), { text: 'Moved', kind: 'info', undo: true });
+  });
+
+  test('delete: Deleted with Undo when something was removed, with or without skipped items', () => {
+    assert.deepEqual(text('delete', { ...written, removed: [{ id: 'a' }], skipped: [], missing: [] }), { text: 'Deleted “Buy milk”', kind: 'info', undo: true });
+    assert.deepEqual(text('delete', { ...written, removed: [{ id: 'a' }], skipped: ['b'], missing: [] }), { text: 'Deleted “Buy milk”', kind: 'info', undo: true });
+  });
+
+  test('the title is the one given, shortened to 40 code points; an empty or missing one is (Untitled)', () => {
+    assert.equal(resultText('complete', written, 'x'.repeat(50)).text, `Completed “${'x'.repeat(39)}…”`);
+    assert.equal(resultText('duplicate', written, '').text, 'Duplicated “(Untitled)”');
+    assert.equal(resultText('delete', { ...written, removed: [{}] }, undefined).text, 'Deleted “(Untitled)”');
+  });
+
+  test('a noop says nothing, for every action but a delete', () => {
+    for (const action of ['complete', 'uncomplete', 'duplicate', 'color', 'move']) assert.equal(resultText(action, { status: 'noop', ctx: {} }, 't'), null, action);
+  });
+});
+
+describe('resultText: a delete never ends silently', () => {
+  const r = (action, result) => resultText(action, result, 't');
+
+  test('skipped and nothing removed is the inline error, written or noop', () => {
+    for (const status of ['written', 'noop']) {
+      const out = r('delete', { status, removed: [], skipped: ['a'], missing: [] });
+      assert.deepEqual({ text: out.text, kind: out.kind, undo: out.undo }, { text: WORDS.inline, kind: 'error', undo: false }, status);
+    }
+  });
+
+  test('all targets missing is the missing error', () => {
+    const out = r('delete', { status: 'noop', removed: [], skipped: [], missing: ['a'] });
+    assert.deepEqual({ text: out.text, kind: out.kind, undo: out.undo }, { text: WORDS.missing, kind: 'error', undo: false });
+  });
+
+  test('nothing removed, skipped or missing says nothing; skipped wins over missing', () => {
+    assert.equal(r('delete', { status: 'noop', removed: [], skipped: [], missing: [] }), null);
+    assert.equal(r('delete', { status: 'noop', removed: [], skipped: ['a'], missing: ['b'] }).text, WORDS.inline);
+  });
+});
+
+describe('resultText: errors', () => {
+  const err = (result, action = 'complete') => {
+    const out = resultText(action, result, 't');
+    return out === null ? null : { text: out.text, kind: out.kind, undo: out.undo };
+  };
+
+  test('missing, for every action', () => {
+    for (const action of ACTIONS) assert.deepEqual(err({ status: 'missing', ctx: {} }, action), { text: WORDS.missing, kind: 'error', undo: false }, action);
+  });
+
+  test('refused: inline, each read-only reason, foreign-pending, closed, not-loaded, and any other reason', () => {
+    const refused = (extra) => err({ status: 'refused', ctx: {}, ...extra });
+    assert.equal(refused({ reason: 'inline', ids: ['a'] }).text, WORDS.inline);
+    assert.equal(refused({ reason: 'read-only', why: 'unreadable' }).text, WORDS.readOnly.unreadable);
+    assert.equal(refused({ reason: 'read-only', why: 'schema-newer' }).text, WORDS.readOnly['schema-newer']);
+    assert.equal(refused({ reason: 'read-only', why: 'first-load' }).text, WORDS.readOnly['first-load']);
+    assert.equal(refused({ reason: 'read-only', why: 'nothing-known' }).text, WORDS.failed);
+    assert.equal(refused({ reason: 'foreign-pending' }).text, WORDS.foreign);
+    assert.equal(refused({ reason: 'closed' }).text, WORDS.reload);
+    assert.equal(refused({ reason: 'not-loaded' }).text, WORDS.reload);
+    assert.equal(refused({ reason: 'files', cause: 'unavailable' }).text, WORDS.failed);
+    assert.equal(refused({ reason: 'something-new' }).text, WORDS.failed);
+    assert.equal(refused({ reason: 'inline' }).kind, 'error');
+    assert.equal(refused({ reason: 'inline' }).undo, false);
+  });
+
+  test('failed: full, lock-wait, stale, and any other cause', () => {
+    const failed = (cause) => err({ status: 'failed', cause, ctx: {} }).text;
+    assert.equal(failed('full'), WORDS.full);
+    assert.equal(failed('lock-wait'), WORDS.lockWait);
+    assert.equal(failed('stale'), WORDS.stale);
+    for (const cause of ['unavailable', 'timeout', 'stringify', 'closed', 'unstable', undefined]) assert.equal(failed(cause), WORDS.failed, String(cause));
+  });
+
+  test('a refusal or failure of an Undo shows that error\'s text', () => {
+    for (const action of ['undoUpdates', 'undoMoves', 'undoDuplicate', 'undoRemoval']) {
+      assert.equal(err({ status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }, action).text, WORDS.readOnly.unreadable, action);
+      assert.equal(err({ status: 'failed', cause: 'full', ctx: {} }, action).text, WORDS.full, action);
+    }
+  });
+
+  test('an unknown action and a bad result are TypeErrors naming resultText', () => {
+    assert.throws(() => resultText('nope', { status: 'written' }, 't'), /^TypeError: resultText: /);
+    assert.throws(() => resultText('complete', null, 't'), /^TypeError: resultText: /);
+    assert.throws(() => resultText('complete', { status: 5 }, 't'), /^TypeError: resultText: /);
+    assert.throws(() => resultText('complete', 'written', 't'), /^TypeError: resultText: /);
+  });
+});
+
+describe('resultText: an Undo\'s own result (item 21\'s four rows)', () => {
+  const shown = (action, result) => {
+    const out = resultText(action, result, 't');
+    return out === null ? null : { text: out.text, kind: out.kind, undo: out.undo };
+  };
+  const ok = (text, kind) => ({ text, kind, undo: false });
+
+  test('row 1: everything undone shows nothing', () => {
+    assert.equal(shown('undoUpdates', { status: 'written', restored: [{ id: 'a', fields: ['completed'] }], skipped: [], missing: [] }), null);
+    assert.equal(shown('undoMoves', { status: 'written', moved: ['a'], skipped: [], missing: [] }), null);
+    assert.equal(shown('undoDuplicate', { status: 'written', removed: ['a'], kept: [], missing: [] }), null);
+    assert.equal(shown('undoRemoval', { status: 'written', reinserted: ['a'], skipped: [] }), null);
+  });
+
+  test('row 2: something undone and something skipped or kept', () => {
+    const some = ok(WORDS.undoSome, 'info');
+    assert.deepEqual(shown('undoUpdates', { status: 'written', restored: [{ id: 'a', fields: ['completed'] }], skipped: [{ id: 'a', fields: [{ name: 'title', reason: 'changed' }] }], missing: [] }), some);
+    assert.deepEqual(shown('undoUpdates', { status: 'written', restored: [{ id: 'a', fields: ['x'] }, { id: 'b', fields: ['x'] }], skipped: [], missing: ['c'] }), some);
+    assert.deepEqual(shown('undoMoves', { status: 'written', moved: ['a'], skipped: ['b'], missing: [] }), some);
+    assert.deepEqual(shown('undoRemoval', { status: 'written', reinserted: ['a'], skipped: ['b'] }), some);
+  });
+
+  test('row 3: nothing undone because something was changed or kept', () => {
+    const changed = ok(WORDS.undoChanged, 'error');
+    assert.deepEqual(shown('undoUpdates', { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'completed', reason: 'changed' }] }], missing: [] }), changed);
+    assert.deepEqual(shown('undoDuplicate', { status: 'noop', removed: [], kept: ['a'], missing: [] }), changed);
+    assert.deepEqual(shown('undoUpdates', { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'color', reason: 'refused' }] }], missing: [] }), changed);
+  });
+
+  test('row 3, an inline item: the inline text, not "changed in another tab"', () => {
+    assert.deepEqual(shown('undoUpdates', { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'completed', reason: 'inline' }] }], missing: [] }), ok(WORDS.inline, 'error'));
+    assert.deepEqual(shown('undoMoves', { status: 'noop', moved: [], skipped: ['a'], missing: [] }), ok(WORDS.inline, 'error'));
+  });
+
+  test('row 4: nothing found', () => {
+    const missing = ok(WORDS.undoMissing, 'error');
+    assert.deepEqual(shown('undoUpdates', { status: 'noop', restored: [], skipped: [], missing: ['a'] }), missing);
+    assert.deepEqual(shown('undoMoves', { status: 'noop', moved: [], skipped: [], missing: ['a'] }), missing);
+    assert.deepEqual(shown('undoMoves', { status: 'noop', moved: [], skipped: [], missing: [null] }), missing);
+    assert.deepEqual(shown('undoDuplicate', { status: 'noop', removed: [], kept: [], missing: ['a'] }), missing);
+    assert.deepEqual(shown('undoRemoval', { status: 'noop', reinserted: [], skipped: ['a', 'b'] }), ok(WORDS.undoBack, 'info'));
+  });
+
+  test('a noop that found nothing to report shows nothing, and a changed item wins over a missing one', () => {
+    assert.equal(shown('undoMoves', { status: 'noop', moved: [], skipped: [], missing: [] }), null, 'already in place');
+    assert.equal(shown('undoRemoval', { status: 'noop', reinserted: [], skipped: [] }), null);
+    assert.equal(shown('undoUpdates', { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'x', reason: 'changed' }] }], missing: ['b'] }).text, WORDS.undoChanged);
+  });
+
+  test('an Undo toast carries no Undo of its own', () => {
+    const out = resultText('undoDuplicate', { status: 'noop', removed: [], kept: ['a'], missing: [] }, 't');
+    assert.equal(out.undo, false);
+    assert.equal(resultText('undoMoves', { status: 'written', moved: ['a'], skipped: ['b'], missing: [] }, 't').undo, false);
+  });
+});
+
+describe('the models of real views, through the real store shapes', () => {
+  test('every ACTIONS name is known to resultText, and the result objects are frozen', () => {
+    for (const action of ACTIONS) assert.doesNotThrow(() => resultText(action, { status: 'noop', ctx: {} }, 't'), action);
+    assert.equal(Object.isFrozen(resultText('color', { status: 'written' }, 't')), true);
+    assert.equal(Object.isFrozen(arrange([view({})], {})), true);
+  });
+});
