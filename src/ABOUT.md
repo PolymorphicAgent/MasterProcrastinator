@@ -11,7 +11,8 @@ This is the new version of Master Procrastinator. It is still being built, so so
 ## Your tasks
 - Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder.
 - Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
-- A task whose files never moved into storage can only be deleted, after a question, until they have moved.
+- A task whose files never moved into storage can only be deleted, after a question, until they have moved (one that also has no id can only be deleted in the classic version).
+- A task that shares its id with another, or has no id and exactly matches another, can't be deleted here; delete it in the classic version.
 
 ## Themes
 - Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.
