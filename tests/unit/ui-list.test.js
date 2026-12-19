@@ -935,6 +935,43 @@ describe('the focus rule and the card menu', () => {
     assert.equal(m.doc.activeElement, controlOf(m.card('A'), 'chk'), 'a card that stays in its section keeps its focus even when it is moved');
   });
 
+  test('FX6-6: a card that stays keeps the focus on a link or a pill inside it, and in its open menu, through a redraw (another tab\'s write, a sort)', () => {
+    const files = fakeFiles();
+    files.records.f_ok = { name: 'ok.txt', download: 'blob:dl' };
+    const m = mount({ files, list: [task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B' })] });
+    const link = m.card('A').find((n) => n.tagName === 'A' && n.href === 'https://example.com/x')[0];
+    link.focus();
+    assert.equal(m.doc.activeElement, link);
+    m.store.setList([task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B', color: SWATCHES[1].value })]);
+    assert.equal(m.doc.activeElement, link, 'the same link, not the checkbox');
+    m.store.setList([task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B' })]);
+    assert.equal(m.doc.activeElement, link, 'again after a draw that changes nothing the card shows');
+    // the card's open menu holds the focus: a redraw that keeps the card leaves it there and the menu open
+    const more = controlOf(m.card('B'), 'more');
+    more.click();
+    const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
+    const inMenu = m.doc.activeElement;
+    assert.ok(menu.contains(inMenu), 'the menu took the focus');
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', color: SWATCHES[2].value })]);
+    assert.equal(m.doc.activeElement, inMenu, 'the focus stays in the menu');
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+  });
+
+  test('FX6-6: the card whose open menu holds the focus is removed by another tab: the focus goes to the next card\'s ⋯, else the previous one\'s, else #list', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' }), task('c', { title: 'C' })] });
+    controlOf(m.card('B'), 'more').click();
+    assert.ok(m.doc.body.find((n) => n.classList.contains('menu'))[0].contains(m.doc.activeElement));
+    m.store.setList([task('a', { title: 'A' }), task('c', { title: 'C' })]);
+    assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
+    assert.equal(m.doc.activeElement, controlOf(m.card('C'), 'more'), 'the next card\'s ⋯');
+    controlOf(m.card('C'), 'more').click();
+    m.store.setList([task('a', { title: 'A' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('A'), 'more'), 'no next card: the previous one\'s ⋯');
+    controlOf(m.card('A'), 'more').click();
+    m.store.setList([]);
+    assert.equal(m.doc.activeElement, m.root, 'no card left: #list');
+  });
+
   test('the card menu: Duplicate, Set color… with the six swatches (the card\'s color checked), Delete; each item resolves its card by key at selection', async () => {
     const m = mount({ list: [task('a', { title: 'One', color: SWATCHES[2].value }), task('b', { title: 'Two' })] });
     controlOf(m.card('One'), 'more').click();

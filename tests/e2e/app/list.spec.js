@@ -261,6 +261,19 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
 
 // ---------- L4: delete and Undo ----------
 
+test('L3b. a redraw leaves the focus on a link inside a card that stays: Ctrl+Z from the link undoes another card\'s completion and the link keeps the focus (FX6-6)', async ({ page }) => {
+  await seedList(page, [item('t_a', 'Alpha', { description: 'see [docs](https://example.com/x)' }), item('t_b', 'Bravo')]);
+  await openList(page);
+  await chkOf(page, 'Bravo').click();
+  await titlesAre(page, 'completed', ['Bravo']);
+  const link = cardOfApp(page, 'Alpha').first().getByRole('link', { name: 'docs', exact: true });
+  await link.focus();
+  await expect(link).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await titlesAre(page, 'active', ['Alpha', 'Bravo']);
+  await expect(link, 'the draw of the Undo did not move the focus to the checkbox').toBeFocused();
+});
+
 test('L4. delete and Undo: the file records stay and are queued for 24 hours; Undo restores the list byte for byte @smoke', async ({ page }, testInfo) => {
   const { blobs } = await seedApp(page, 'v1-classic-shared-files');
   const seededRaw = (await readLocal(page, ['hw.tasks']))['hw.tasks'];

@@ -15,7 +15,8 @@
 // thrown again from a timer). **While `dragActive()` is true, or a drop's move has not settled, nothing is drawn**: the change, a sort or query change, the
 // search bar's open on a followed sort change and the day change are recorded and drawn once, after the move settles or at the drag's end.
 // **The focus rule:** when the focused element was inside a card that left its section in a draw, the focus goes to the same control of the card that took its
-// place (`focusAfter`: the next card, else the previous), else to `#list`. A card menu whose anchor is removed is closed.
+// place (`focusAfter`: the next card, else the previous), else to `#list`; the focus inside a card's open menu counts as that card's ⋯. A card that stays keeps the focus wherever it is (a link, a pill, its menu).
+// A card menu whose anchor is removed is closed.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
@@ -109,6 +110,7 @@ export function createList(doc, options = {}) {
   let lastSignature = '';
   let completedCount = -1;
   let dayTimer = null;
+  let menuEl = null;
 
   /** `aria-busy` and the class `busy` on `#list` while the store waits for the lock (the result's toast says the rest). */
   function applyBusyState(state) {
@@ -152,7 +154,11 @@ export function createList(doc, options = {}) {
       });
     },
     onBlocked: (reason) => toast(reason),
-    onMenu: (anchor, key, opts) => actions.openMenu(anchor, key, opts),
+    onMenu: (anchor, key, opts) => {
+      const menu = actions.openMenu(anchor, key, opts);
+      if (menu !== null && menu !== undefined) menuEl = menu.element;
+      return menu;
+    },
   };
 
   // ---------- the draw ----------
@@ -174,7 +180,16 @@ export function createList(doc, options = {}) {
     for (const [key, entry] of cards) {
       if (!entry.li.contains(active)) continue;
       const ul = entry.section === 'active' ? activeUl : completedUl;
-      return { key, section: entry.section, el: active, control: active === controlOf(entry.li, 'more') ? 'more' : 'chk', before: keyOrder(ul) };
+      return { key, section: entry.section, li: entry.li, el: active, menu: false, control: active === controlOf(entry.li, 'more') ? 'more' : 'chk', before: keyOrder(ul) };
+    }
+    // The focus is in a card's open menu (a child of body): the card's own control for the focus rule is its ⋯.
+    if (menuEl !== null && menuEl.contains(active)) {
+      for (const [key, entry] of cards) {
+        const more = controlOf(entry.li, 'more');
+        if (more === null || !isMenuOpen(more)) continue;
+        const ul = entry.section === 'active' ? activeUl : completedUl;
+        return { key, section: entry.section, li: entry.li, el: active, menu: true, control: 'more', before: keyOrder(ul) };
+      }
     }
     return null;
   }
@@ -183,6 +198,14 @@ export function createList(doc, options = {}) {
     if (probe === null) return;
     const entry = cards.get(probe.key);
     if (entry !== undefined && entry.section === probe.section) {
+      // A card that stays keeps the focus where it is: a link or a pill inside it, or its open menu (O6-3). Only a focused element the draw removed
+      // (an `@` card that was replaced) goes to the new card's control.
+      if (probe.menu) {
+        const more = controlOf(entry.li, 'more');
+        if (entry.li === probe.li && more !== null && isMenuOpen(more)) return;
+      } else if (entry.li.contains(probe.el)) {
+        return;
+      }
       const control = controlOf(entry.li, probe.control);
       if (control !== null && doc.activeElement !== control) control.focus();
       return;
