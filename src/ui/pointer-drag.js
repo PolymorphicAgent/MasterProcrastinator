@@ -2,7 +2,7 @@
 // and touch, no HTML5 drag and drop): a threshold that tells a click from a drag, a ghost that follows the pointer, a drop line between the
 // items of a list or a marked drop cell, edge autoscroll and Esc to cancel. It moves nothing of the caller's: it reports where the drop goes
 // and the caller commits and redraws. It reaches no store, no network and no text of its own: every string it puts in the page is an
-// attribute value, and the ghost is a `cloneNode` copy.
+// attribute value, and the ghost is a `cloneNode` copy without its ids, names and form references.
 //
 //   const drag = createPointerDrag(document, { container, item, mode, targets, onDrop, canStart, onStart, onEnd, onRefuse, insets });
 //   drag.state()    'idle', 'pressed' (a press, refused or not yet decided) or 'dragging'
@@ -293,6 +293,8 @@ function holdAfterCancel(h) {
 
 // ---------- the engine ----------
 
+/** The attributes the ghost's copy and its descendants lose: ids, names and the references that join a form or point at an id. */
+const GHOST_STRIPPED = ['id', 'name', 'form', 'for', 'list', 'popovertarget', 'popovertargetaction'];
 const OPTION_KEYS = ['container', 'item', 'mode', 'targets', 'onDrop', 'canStart', 'onStart', 'onEnd', 'onRefuse', 'insets'];
 const OPTIONAL_FUNCTIONS = ['canStart', 'onStart', 'onEnd', 'onRefuse', 'insets'];
 /** The cancels that leave the pointer down: the engine keeps it held until its release. */
@@ -552,9 +554,9 @@ export function createPointerDrag(doc, options) {
 
   function makeGhost(src) {
     const ghost = src.cloneNode(true);
-    for (const el of [ghost, ...ghost.querySelectorAll('[id], [name]')]) {
-      el.removeAttribute('id');
-      el.removeAttribute('name');
+    // The copy must not join the page's forms or point at its ids: no id, name, form owner, label target, datalist or popover target.
+    for (const el of [ghost, ...ghost.querySelectorAll(GHOST_STRIPPED.map((a) => `[${a}]`).join(', '))]) {
+      for (const a of GHOST_STRIPPED) el.removeAttribute(a);
     }
     ghost.setAttribute('aria-hidden', 'true');
     ghost.setAttribute('inert', '');

@@ -691,6 +691,39 @@ describe('the press, the drag and the drop', () => {
     assert.throws(() => ghost.setAttribute('style', 'left: 1px'), /style only through style\.setProperty/);
     assert.throws(() => { ghost.style.cssText = 'left: 1px'; }, /style only through style\.setProperty/);
     assert.throws(() => { ghost.style = 'left: 1px'; }, /style only through style\.setProperty/);
+    // ... and a plain property write or an Object.assign on the style object (review S5-1)
+    const logged = w.styleLog.length;
+    assert.throws(() => { ghost.style.left = '5px'; }, /style only through style\.setProperty/);
+    assert.throws(() => { ghost.style.pointerEvents = 'auto'; }, /style only through style\.setProperty/);
+    assert.throws(() => { ghost.style['pointer-events'] = 'auto'; }, /style only through style\.setProperty/);
+    assert.throws(() => Object.assign(ghost.style, { top: '1px' }), /style only through style\.setProperty/);
+    assert.throws(() => Object.defineProperty(ghost.style, 'top', { value: '1px' }), /style only through style\.setProperty/);
+    assert.throws(() => { delete ghost.style.props; }, /style only through style\.setProperty/);
+    assert.equal(w.styleLog.length, logged, 'a refused write is not recorded');
+    assert.equal(ghost.style.getPropertyValue('left'), '140px');
+    ghost.style.setProperty('left', '141px');
+    assert.equal(ghost.style.getPropertyValue('left'), '141px', 'setProperty still works');
+  });
+
+  test('the ghost loses the attributes that would join the page\'s forms or point at its ids; the source keeps them (review S5-2)', () => {
+    const world = listWorld();
+    const { w, cards } = world;
+    const stripped = ['id', 'name', 'form', 'for', 'list', 'popovertarget', 'popovertargetaction'];
+    const label = w.make('label', { parent: cards[0], attrs: { for: 'in0', id: 'lbl' } });
+    const box = w.make('input', { parent: cards[0], attrs: { form: 'f', list: 'dl', name: 'x', id: 'bx' } });
+    const pop = w.make('button', { parent: label, attrs: { popovertarget: 'p', popovertargetaction: 'toggle', form: 'f', type: 'button' } });
+    cards[0].setAttribute('form', 'f');
+    startDrag(world);
+    const ghost = ghostOf(w);
+    assert.deepEqual(ghost.querySelectorAll(stripped.map((a) => `[${a}]`).join(', ')), [], 'no descendant keeps one');
+    for (const a of stripped) assert.equal(ghost.hasAttribute(a), false, `the ghost itself has no ${a}`);
+    assert.equal(ghost.getAttribute('data-id'), 't0', 'its other attributes stay');
+    assert.equal(ghost.querySelectorAll('[type]').length, 1, 'an attribute that joins nothing stays');
+    assert.equal(cards[0].getAttribute('form'), 'f');
+    assert.equal(label.getAttribute('for'), 'in0');
+    assert.equal(box.getAttribute('list'), 'dl');
+    assert.equal(pop.getAttribute('popovertarget'), 'p');
+    assert.equal(pop.getAttribute('popovertargetaction'), 'toggle');
   });
 
   test('(a) cells mode: width auto with the priority, the ghost hangs off the pointer', () => {

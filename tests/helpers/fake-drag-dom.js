@@ -14,10 +14,11 @@
 //     throws a SyntaxError, as does 'dialog:modal' while `w.querySelectorThrows` is set), visibilityState (settable), add and remove listener.
 //   - `win`: Element, innerWidth and innerHeight (settable), requestAnimationFrame and cancelAnimationFrame (stepped by the test with a
 //     timestamp), scrollBy (records its argument in `w.scrolls` and moves every element's rect by -dy; it fires no scroll event), listeners.
-//   - elements: classList, attributes (`setAttribute('style', ...)`, an assignment to `style.cssText` and an assignment to `style` throw an Error
-//     naming the rule "style only through style.setProperty"), `style.setProperty(name, value, priority)` recorded with its priority,
+//   - elements: classList, attributes (`setAttribute('style', ...)`, an assignment to `style.cssText`, to `style` or to any property of the
+//     style object (`style.left = ...`, `Object.assign(style, ...)`: the style is a Proxy) throw an Error naming the rule "style only through
+//     style.setProperty"), `style.setProperty(name, value, priority)` recorded with its priority,
 //     getBoundingClientRect from `el.rect`, closest and matches (a tag, a class, or both: `li.card`; any other selector throws a SyntaxError),
-//     contains, append, remove, isConnected, cloneNode(true), querySelectorAll('[id], [name]') and nothing else, ownerDocument.
+//     contains, append, remove, isConnected, cloneNode(true), querySelectorAll of a comma list of `[attr]` presence selectors and nothing else, ownerDocument.
 //   - recording: every add and remove of a listener (`w.listenerLog`, with `w.listeners()` the current set as sorted `label:type:capture`
 //     strings, so a test checks that they balance), every style write and every rect read in order (`w.ops`: 'style' and 'rect' entries).
 //   - `fire(target, type, props)` builds an event with preventDefault, stopPropagation, defaultPrevented and the pointer and key fields and
@@ -77,6 +78,12 @@ export function createFakeDragDom() {
     constructor(el) {
       Object.defineProperty(this, 'el', { value: el });
       Object.defineProperty(this, 'props', { value: new Map() });
+      // A plain property write (`style.left = ...`, `Object.assign(style, ...)`) is as much a bypass as `cssText`: the only way in is `setProperty`.
+      return new Proxy(this, {
+        set() { throw new Error(STYLE_RULE); },
+        defineProperty() { throw new Error(STYLE_RULE); },
+        deleteProperty() { throw new Error(STYLE_RULE); },
+      });
     }
 
     setProperty(name, value, priority = '') {
@@ -218,11 +225,13 @@ export function createFakeDragDom() {
     }
 
     querySelectorAll(selector) {
-      if (selector !== '[id], [name]') throw new SyntaxError('fake-drag-dom: unsupported selector');
+      // a comma list of attribute-presence selectors: `[id], [name]`
+      const attrs = typeof selector === 'string' ? selector.split(',').map((part) => /^\s*\[([a-z][a-z-]*)\]\s*$/.exec(part)?.[1]) : [];
+      if (attrs.length === 0 || attrs.some((a) => a === undefined)) throw new SyntaxError('fake-drag-dom: unsupported selector');
       const out = [];
       const walk = (n) => {
         for (const c of n.children) {
-          if (c.attrs.has('id') || c.attrs.has('name')) out.push(c);
+          if (attrs.some((a) => c.attrs.has(a))) out.push(c);
           walk(c);
         }
       };
