@@ -648,6 +648,36 @@ describe('the keyed draw', () => {
     assert.equal(first.parent, null, 'the old element was removed');
   });
 
+  test('FX6-4 (a) a draw with the same ids and a changed description, attachments, title and reason patches the card in place: text, pills, accessible names and the handle\'s title', () => {
+    const att = (id, name) => ({ id, name, type: 'text/plain' });
+    const m = mount({ list: [task('a', { title: 'One', description: 'old text', attachments: [att('f_1', 'one.txt')] }), task('b', { title: 'Two' })] });
+    const li = m.card('One');
+    const chk = controlOf(li, 'chk');
+    const more = controlOf(li, 'more');
+    assert.equal(li.byClass('desc')[0].textContent, 'old text');
+    assert.deepEqual(li.byClass('attachment-pill').map((p) => p.textContent), ['one.txt']);
+    m.store.setList([task('a', { title: 'Renamed', description: 'new **text**', attachments: [att('f_1', 'one.txt'), att('f_2', 'two.txt')] }), task('b', { title: 'Two' })]);
+    assert.equal(m.card('Renamed'), li, 'the same li');
+    assert.equal(controlOf(li, 'chk'), chk);
+    assert.equal(controlOf(li, 'more'), more);
+    assert.equal(li.byClass('desc')[0].textContent, 'new text', 'the description follows another tab\'s edit');
+    assert.deepEqual(li.byClass('attachment-pill').map((p) => p.textContent.replace(/ \(unavailable\)$/, '')), ['one.txt', 'two.txt'], 'the pills follow it too');
+    assert.equal(chk.getAttribute('aria-label'), WORDS.markComplete('Renamed'), 'the checkbox\'s accessible name follows the title');
+    assert.equal(more.getAttribute('aria-label'), WORDS.moreActions('Renamed'));
+    // the description and the attachments going away
+    m.store.setList([task('a', { title: 'Renamed' }), task('b', { title: 'Two' })]);
+    assert.equal(li.byClass('desc').length, 0);
+    assert.equal(li.byClass('attachment-pill').length, 0);
+    // the store's reason reaches the handle's title, and leaves it again
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.dragHandle);
+    m.store.setState({ readOnly: 'first-load' });
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.readOnly['first-load']);
+    assert.equal(chk.getAttribute('aria-disabled'), 'true');
+    m.store.setState({ readOnly: null });
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.dragHandle);
+    assert.equal(chk.getAttribute('aria-disabled'), null);
+  });
+
   test('completing a card moves it to Completed (its element is the same), un-completing moves it back; the handle follows the section', () => {
     const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Two' })] });
     const one = m.card('One');
@@ -924,6 +954,20 @@ describe('the focus rule and the card menu', () => {
     assert.deepEqual(m.store.calls, []);
   });
 
+  test('FX6-4 (d) a stored upper-case color checks its swatch, and a color that is none of the six checks nothing', () => {
+    const m = mount({ list: [task('a', { title: 'Loud', color: SWATCHES[0].value.toUpperCase() }), task('b', { title: 'Odd', color: '#123456' })] });
+    const checkedOf = (title) => {
+      controlOf(m.card(title), 'more').click();
+      const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+      const names = items.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('aria-label'));
+      closeMenu();
+      return names;
+    };
+    assert.match(SWATCHES[0].value, /^#[0-9a-f]{6}$/);
+    assert.deepEqual(checkedOf('Loud'), [SWATCHES[0].name]);
+    assert.deepEqual(checkedOf('Odd'), []);
+  });
+
   test('a blocked card\'s Duplicate and swatches are disabled with the reason, and Delete stays enabled (no inline data)', () => {
     const m = mount({ list: [task('a', { title: 'One' })] });
     m.store.setState({ readOnly: 'first-load' });
@@ -1017,6 +1061,15 @@ describe('drag: nothing is drawn while a drag or a drop\'s move is pending', () 
     await microtasks();
   });
 
+  test('FX6-4 (c) the drag\'s insets keep the autoscroll clear of the sticky header: its bottom edge is the top band, and none is 0', () => {
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    assert.deepEqual(m.drag.opts.insets(), { top: 0, bottom: 0 }, 'a page without the header');
+    m.doc.querySelector = (sel) => (sel === '.app-header' ? { getBoundingClientRect: () => ({ bottom: 57 }) } : null);
+    assert.deepEqual(m.drag.opts.insets(), { top: 57, bottom: 0 });
+    m.doc.querySelector = (sel) => (sel === '.app-header' ? { getBoundingClientRect: () => ({ bottom: 91 }) } : null);
+    assert.deepEqual(m.drag.opts.insets(), { top: 91, bottom: 0 }, 'read at each call, not once');
+  });
+
   test('canStart refuses with the reasons of §5 and §4.4: a query, a sort, a read-only store, an inline card, no id, a repeated id', () => {
     const m = mount({ list: [task('a', { title: 'A' }), task('a', { title: 'A twin' }), { title: 'No id', attachments: [], completed: false }, task('i', { title: 'Inline', attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] })] });
     const [a, twin, noid, inline] = m.cards();
@@ -1057,7 +1110,7 @@ describe('drag: nothing is drawn while a drag or a drop\'s move is pending', () 
 // ---------- the day ----------
 
 describe('the day change', () => {
-  test('the due labels move a second after the local midnight, and when the page becomes visible on another date', () => {
+  test('the due labels move a second after the local midnight', () => {
     const m = mount({ list: [task('a', { title: 'Tomorrow', due: '2026-12-20' })] });
     const due = () => m.card('Tomorrow').byClass('due')[0].textContent;
     assert.match(due(), /due tomorrow/);
@@ -1067,6 +1120,20 @@ describe('the day change', () => {
     assert.equal(due(), 'Today • due today');
     mock.timers.tick(24 * 3600 * 1000 + 500);
     assert.match(due(), /overdue 1 day/);
+    m.ui.destroy();
+  });
+
+  test('FX6-4 (b) a page that becomes visible on another date moves the labels at once, before any timer ran (a late timer after sleep); a hidden page does not', () => {
+    const m = mount({ list: [task('a', { title: 'Tomorrow', due: '2026-12-20' })] });
+    const due = () => m.card('Tomorrow').byClass('due')[0].textContent;
+    assert.match(due(), /due tomorrow/);
+    mock.timers.setTime(NOW + 14 * 3600 * 1000 + 100); // past local midnight by 100 ms: the day timer (a second later) has not fired and does not run
+    m.doc.visibilityState = 'hidden';
+    m.doc.fire('visibilitychange');
+    assert.match(due(), /due tomorrow/, 'a hidden page draws nothing');
+    m.doc.visibilityState = 'visible';
+    m.doc.fire('visibilitychange');
+    assert.equal(due(), 'Today • due today');
     m.ui.destroy();
   });
 });
