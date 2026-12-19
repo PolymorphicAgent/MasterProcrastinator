@@ -4,7 +4,7 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): an undo that restores every field
 // without the compare-and-swap (the intervening title case); no `updatedAt` stamp; one write per result (the three-results case); `insertAt`
 // replaced by an append (the neighbour case); `completedAt` restored without `completed` (the pair case); results handled in forward order
-// (the twice-edited case).
+// (the twice-edited case). v1.3.6's `undoDuplicate`: no compare-and-swap (the changed-copy case).
 // Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
 // reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
@@ -15,7 +15,7 @@ import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
-import { attachmentsInverse, undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
+import { attachmentsInverse, undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
 import { patchItem } from '../../src/core/schema.js';
 
 const NOW = 1_800_000_000_000;
@@ -572,6 +572,102 @@ describe('fix loop 1 (C4-3): the written defaults, an id the action gave, an unm
       assert.equal(mov.status, status);
       assert.deepEqual([mov.moved, mov.skipped, mov.missing], [[], [], []]);
       assert.equal(ran, 2);
+    }
+  });
+});
+
+describe('undoDuplicate (v1.3.6, item 2)', () => {
+  const L = () => listOf(item('t_a', { title: 'a' }), item('t_b', { title: 'b' }), item('t_c', { title: 'c' }));
+
+  test('an unchanged copy is removed, and hw.tasks is byte for byte the state before the duplicate', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    const d = await finish(a.store.duplicateItem('t_b'));
+    assert.equal(d.status, 'written');
+    assert.notEqual(w.read('hw.tasks'), before);
+    const u = await finish(undoDuplicate(a.store, d));
+    assert.equal(u.status, 'written');
+    assert.deepEqual([u.removed, u.kept, u.missing], [[d.id], [], []]);
+    assert.equal(w.read('hw.tasks'), before);
+  });
+
+  test('a copy another writer changed since is kept (kept, noop, nothing written); mutation: no compare-and-swap', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.duplicateItem('t_b'));
+    const list = readJSON(w, 'hw.tasks');
+    list.find((x) => x.id === d.id).title = 'renamed elsewhere';
+    otherTab(w, list);
+    await settle(400);
+    const n = storeWrites(w).length;
+    const u = await finish(undoDuplicate(a.store, d));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual([u.removed, u.kept, u.missing], [[], [d.id], []]);
+    assert.equal(storeWrites(w).length, n, 'no write');
+    assert.equal(readJSON(w, 'hw.tasks').find((x) => x.id === d.id).title, 'renamed elsewhere');
+  });
+
+  test('a copy that is gone is missing (noop); a copy another tab changed beside an unrelated edit still keeps the others', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.duplicateItem('t_b'));
+    otherTab(w, readJSON(w, 'hw.tasks').filter((x) => x.id !== d.id));
+    await settle(400);
+    const u = await finish(undoDuplicate(a.store, d));
+    assert.deepEqual([u.status, u.removed, u.kept, u.missing], ['noop', [], [], [d.id]]);
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((x) => x.id), ['t_a', 't_b', 't_c']);
+  });
+
+  test('an edit to another item does not stop the undo; it removes only the copy and stamps nothing', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.duplicateItem('t_b'));
+    const list = readJSON(w, 'hw.tasks');
+    list.find((x) => x.id === 't_c').title = 'c2';
+    otherTab(w, list);
+    await settle(400);
+    const u = await finish(undoDuplicate(a.store, d));
+    assert.equal(u.status, 'written');
+    const after = readJSON(w, 'hw.tasks');
+    assert.deepEqual(after.map((x) => x.id), ['t_a', 't_b', 't_c']);
+    assert.equal(after[2].title, 'c2');
+    assert.equal(after[2].updatedAt, item('t_c').updatedAt, 'nothing is stamped');
+  });
+
+  test('a refused or failed write reports nothing removed, kept or missing, though the apply ran', async () => {
+    const result = { status: 'written', id: 't_cp', json: JSON.stringify({ id: 't_cp', title: 'x' }) };
+    for (const status of ['refused', 'failed']) {
+      const standIn = { mutateTasks: async (apply) => { assert.notEqual(apply([{ id: 't_cp', title: 'x' }]), null); return { status, reason: 'x' }; } };
+      const u = await undoDuplicate(standIn, result);
+      assert.equal(u.status, status);
+      assert.deepEqual([u.removed, u.kept, u.missing], [[], [], []]);
+    }
+  });
+
+  test('an item too deeply nested to print is kept, not thrown', async () => {
+    const deep = {};
+    let cur = deep;
+    for (let i = 0; i < 10000; i++) { cur.n = {}; cur = cur.n; }
+    const standIn = { mutateTasks: async (apply) => ({ status: 'noop', applied: apply([{ id: 't_cp', deep }]) }) };
+    const u = await undoDuplicate(standIn, { status: 'written', id: 't_cp', json: '{"id":"t_cp"}' });
+    assert.deepEqual([u.removed, u.kept, u.missing], [[], ['t_cp'], []]);
+    assert.equal(u.applied, null);
+  });
+
+  test('the name of the write is undo-duplicate, and the arguments are checked: a TypeError naming the function, never a value', async () => {
+    let name = null;
+    const standIn = { mutateTasks: async (apply, opts) => { name = opts.name; return { status: 'noop' }; } };
+    await undoDuplicate(standIn, { status: 'written', id: 't_x', json: '{}' });
+    assert.equal(name, 'undo-duplicate');
+    const good = { status: 'written', id: 't_x', json: '{}' };
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    for (const bad of [null, 'x', {}, { ...good, status: 'noop' }, { ...good, id: '' }, { ...good, id: 5 }, { ...good, json: 5 }, { status: 'written', id: 't_x' }]) {
+      await assert.rejects(undoDuplicate(a.store, bad), (err) => err instanceof TypeError && /^undoDuplicate: /.test(err.message) && !err.message.includes('t_x'));
+    }
+    for (const badStore of [null, {}, { mutateTasks: 1 }]) {
+      await assert.rejects(undoDuplicate(badStore, good), (err) => err instanceof TypeError && /undoDuplicate/.test(err.message));
     }
   });
 });

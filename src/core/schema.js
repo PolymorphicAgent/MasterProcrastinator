@@ -602,7 +602,10 @@ export const PARTICLE_LIMITS = Object.freeze({ cap: PARTICLE_CAP, count: PARTICL
 
 /** Classic's three particle keys (§4.12), by the member names of the "classic raws" objects. */
 export const PARTICLE_SEED_KEYS = Object.freeze({ particles: 'hw.particles', particlesCount: 'hw.particlesCount', particlesMax: 'hw.particlesMax' });
-const SORTS = ['manual', 'dueAsc', 'dueDesc', 'title'];
+/** The four sorts (§4.5, §5): `mp.settings`' `sort` is one of them. v1.3.6 freezes and exports the list `SETTINGS_FIELDS.sort` and `seedSettings` use. */
+export const SORTS = Object.freeze(['manual', 'dueAsc', 'dueDesc', 'title']);
+/** The classic key `sortOf` seeds the sort from (§4.5, §4.12): the new app reads it and never writes it. */
+export const SORT_SEED_KEY = 'hw.sort';
 
 const isBoolean = (v) => typeof v === 'boolean';
 const inRangeInt = (v) => Number.isSafeInteger(v) && v >= 0 && v <= PARTICLE_CAP;
@@ -736,6 +739,29 @@ export function seedSettings(raws) {
     sort: typeof sort === 'string' && SORTS.includes(sort) ? sort : 'manual',
     particles: { on: particles !== '0', count: Math.min(count, max), max },
   };
+}
+
+/**
+ * The sort the page shows (v1.3.6, §4.5 "Sort: `hw.sort`"; B27). `raw` is a parsed `mp.settings` object (`{}` for an absent, empty or
+ * unreadable key), `classicSort` the raw string of `hw.sort` or null (anything but a string counts as absent). A `raw.sort` that is one of
+ * `SORTS` is the user's (`stored: true`); every other case is seeded by `seedSettings`' rule, read each time (`stored: false`). Returns a
+ * frozen `{ sort, stored }`. Nothing is read or written.
+ */
+export function sortOf(raw, classicSort) {
+  checkObjectArg('sortOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'sort') && typeof raw.sort === 'string' && SORTS.includes(raw.sort)) return Object.freeze({ sort: raw.sort, stored: true });
+  return Object.freeze({ sort: seedSettings({ sort: classicSort }).sort, stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for choosing `sort`, or `null` when it is the sort the page already shows (stored or seeded). Every other
+ * field of `raw` is kept (`patchSettings`' copy rule). A `sort` that is not one of `SORTS` is a TypeError.
+ */
+export function sortPatch(raw, classicSort, sort) {
+  checkRawArg('sortPatch', raw);
+  if (typeof sort !== 'string' || !SORTS.includes(sort)) throw new TypeError('sortPatch: sort must be one of the four sorts');
+  if (sortOf(raw, classicSort).sort === sort) return null;
+  return patchSettings(raw, { sort });
 }
 
 const wholeNumberString = (v) => typeof v === 'string' && /^[0-9]+$/.test(v);

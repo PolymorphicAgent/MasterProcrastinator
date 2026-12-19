@@ -8,6 +8,7 @@
 //     reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3).
 //   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded neighbour, byte for byte, stamping nothing.
 //   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
+//   - `undoDuplicate(store, result)` (v1.3.6): removes the copy a `duplicateItem` result names, only while it is still byte for byte what was written.
 //   - `attachmentsInverse(current, desired)`: the pure helper that works out an attachments list's inverse.
 //
 // It must never: write a storage key itself (every `hw.tasks` write is the store's), take the lock (only the store's operations do),
@@ -317,4 +318,50 @@ export async function undoMoves(store, results) {
   const res = await store.mutateTasks(apply, { name: 'undo' });
   const reported = ran && (res.status === 'written' || res.status === 'noop');
   return { ...res, moved: reported ? report.moved : [], skipped: reported ? report.skipped : [], missing: reported ? report.missing : [] };
+}
+
+// ---------- undoDuplicate (v1.3.6) ----------
+
+/**
+ * Undoes a `duplicateItem` result (`status: 'written'`, with the copy's `id` and `json`) in one `mutateTasks` write (`name:
+ * 'undo-duplicate'`): the copy is removed only while its fresh `JSON.stringify` still equals `result.json` (a compare-and-swap: a copy
+ * another tab or action changed since is kept, and one that is gone is `missing`). Stamps nothing. The files the copy referenced are freed
+ * by the store's own rule (none while the original still references them).
+ *
+ * Resolves the store's result plus `{ removed: [id], kept: [id], missing: [id] }` (empty on a refusal or a failure); `noop` when nothing was
+ * removed. A `result` that is not a written `duplicateItem` result is a TypeError.
+ */
+export async function undoDuplicate(store, result) {
+  checkStore('undoDuplicate', store, ['mutateTasks']);
+  if (!isObj(result) || result.status !== 'written' || !isNonEmptyString(result.id) || typeof result.json !== 'string') {
+    throw fail('undoDuplicate', 'result must be a written duplicateItem result with an id and a json');
+  }
+  const { id, json } = result;
+  let report = { removed: [], kept: [], missing: [] };
+  let ran = false;
+  const apply = (list) => {
+    ran = true;
+    report = { removed: [], kept: [], missing: [] };
+    const at = findItemIndex(list, id);
+    if (at < 0) {
+      report.missing.push(id);
+      return null;
+    }
+    let printed;
+    try {
+      printed = JSON.stringify(list[at]);
+    } catch {
+      printed = null; // too deeply nested to print: it is not what was written
+    }
+    if (printed !== json) {
+      report.kept.push(id);
+      return null;
+    }
+    list.splice(at, 1);
+    report.removed.push(id);
+    return list;
+  };
+  const res = await store.mutateTasks(apply, { name: 'undo-duplicate' });
+  const reported = ran && (res.status === 'written' || res.status === 'noop');
+  return { ...res, removed: reported ? report.removed : [], kept: reported ? report.kept : [], missing: reported ? report.missing : [] };
 }
