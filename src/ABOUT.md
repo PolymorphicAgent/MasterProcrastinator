@@ -8,6 +8,11 @@ This is the new version of Master Procrastinator. It is still being built, so so
 1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Until export arrives here, use **⭳ Export** in [the classic version](v1/) to save a backup file.
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
+## Your tasks
+- Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder.
+- Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
+- A task whose files never moved into storage can only be deleted, after a question, until they have moved.
+
 ## Themes
 - Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.
 - **🌗** switches between the last light theme and the last dark theme you used.
