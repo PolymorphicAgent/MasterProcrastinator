@@ -138,3 +138,7 @@ it from the code, it is refuted.
   helpers, never in a spec.
 - After a pause or a crash, check `git status`, `git worktree list` and the progress file's last Log line before doing
   anything; resume at the step the Log names (roadmap §2.5).
+
+**Where documentation detail goes.** The detailed reference (Layout rows, Data model, Conventions, Testing bullets) lives in
+`docs/codebase.md`. When a version changes architecture or conventions, Finalize updates that file and gives `CLAUDE.md` at most a
+one-line summary of the change.
