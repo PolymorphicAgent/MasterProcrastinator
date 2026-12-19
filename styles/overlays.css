@@ -143,6 +143,54 @@ dialog.mp-dialog::backdrop {
   color: var(--muted);
 }
 
+/* Color swatches of a menu (v1.3.6, F3's .sws): 26 px circles in one wrapping row. `--c` and `--on-c` are the card color the helper sets
+   (src/theme/usercolor.js: applyUserColor); declared here so the swatch has the theme's primary when no inline value is set. The check mark
+   is on the color's own readable text color and shown only on the chosen swatch; the focus ring (base.css) stays on every swatch. */
+.menu .sws {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+}
+
+.menu .sws button {
+  --c: var(--primary);
+  --on-c: var(--on-primary);
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--c);
+  color: var(--on-c);
+  border: 2px solid var(--surface);
+}
+
+.menu .sws button:hover,
+.menu .sws button:focus-visible {
+  background: var(--c);
+}
+
+.menu .sws .sw-mark {
+  color: var(--on-c);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.menu .sws .sw-mark.off {
+  visibility: hidden;
+}
+
+@media (forced-colors: active) {
+  .menu .sws button {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+}
+
 .toast {
   position: fixed;
   left: 50%;

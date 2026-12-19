@@ -16,6 +16,8 @@
 // bubble, and layout.css the `.particles` canvas rule; `particleCssProblems` below asserts them, on planted sheets too.
 // Changes on purpose in v1.3.5: overlays.css ends with the "Pointer drag (v1.3.5)" block (item 9: the handle, the faded source, the ghost, the
 // drop line, the drop cell, the forced-colors rules); `dragCssProblems` below asserts it, on planted sheets too.
+// Changes on purpose in v1.3.6 (Part 2): overlays.css holds the `.menu .sws` rules of the menus' swatch items (item 15), before the toasts;
+// `swatchCssProblems` below asserts them, on planted sheets too. (The rest of v1.3.6's CSS tests, list.css and the ninth link, are Part 3's.)
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -640,5 +642,120 @@ describe('the pointer drag judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(good.replace('var(--accent) 12%, var(--surface)', 'var(--accent) 40%, var(--surface)')).includes(
       ':root [data-drop-target] lacks background: color-mix(in oklab, var(--accent) 12%, var(--surface))'));
     assert.ok(problems(good.replace('outline: 2px dashed var(--accent);', '')).includes(':root [data-drop-target] lacks outline: 2px dashed var(--accent)'));
+  });
+});
+
+// ---------- v1.3.6: the swatch rows of the menus ----------
+
+/** What the brief's item 15 fixes in overlays.css for `.menu .sws` and its swatch buttons: [] when all hold. `css` has its comments removed. */
+function swatchCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/g, (m) => (m.includes('.sws') ? '' : m)));
+  const bodyOf = (selector) => rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (selector, decls) => {
+    const body = bodyOf(selector);
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  need('.menu .sws', ['display: flex', 'gap: 8px', 'flex-wrap: wrap', 'padding: 8px 10px']);
+  need('.menu .sws button', [
+    '--c: var(--primary)', '--on-c: var(--on-primary)', 'width: 26px', 'height: 26px', 'padding: 0', 'border-radius: 50%', 'background: var(--c)',
+    'border: 2px solid var(--surface)',
+  ]);
+  // The menu's own hover and focus tint must never cover the color: the swatch keeps its background there (and comes later in the sheet).
+  need('.menu .sws button:hover, .menu .sws button:focus-visible', ['background: var(--c)']);
+  need('.menu .sws .sw-mark', ['color: var(--on-c)']);
+  need('.menu .sws .sw-mark.off', ['visibility: hidden']);
+  const at = (needle) => css.indexOf(needle);
+  if (!(at('.menu .sws button {') > at('.menu button:hover'))) out.push('the swatch rule comes before the menu hover rule');
+  // The focus ring of base.css stays: nothing here removes an outline.
+  for (const r of rules.filter((x) => x.selector.includes('.sws'))) {
+    if (/outline\s*:\s*(none|0)\b/.test(r.body)) out.push(`${squash(r.selector)} removes the outline`);
+    if (/\bopacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+  }
+  const forced = mediaBlocks(css, '(forced-colors: active)').filter((b) => b.includes('.sws'));
+  if (forced.length !== 1) out.push('the forced-colors block of the swatches is missing or repeated');
+  else {
+    const body = squash(rulesOf(forced[0]).filter((r) => squash(r.selector) === '.menu .sws button').map((r) => r.body).join(' '));
+    for (const d of ['forced-color-adjust: none', 'border-color: CanvasText']) if (!body.includes(`${d};`)) out.push(`forced-colors: .menu .sws button lacks ${d}`);
+  }
+  return out;
+}
+
+describe('the menus\' swatch rows (v1.3.6, item 15)', () => {
+  const overlays = readSheet('overlays.css');
+
+  test('overlays.css holds every declaration of the swatch rules', () => {
+    assert.deepEqual(swatchCssProblems(overlays), []);
+  });
+
+  test('the swatch rules add no color literal, url( or gradient, and the sheet is still free of every problem of item 2', () => {
+    const block = overlays.slice(overlays.indexOf('.menu .sws {'), overlays.indexOf('.toast {'));
+    assert.ok(block.length > 100);
+    assert.deepEqual(colorProblems(block), []);
+    assert.doesNotMatch(block, /url\(|gradient|#[0-9a-f]{3}/i);
+    assert.deepEqual(sheetProblems('overlays.css', overlays, TOKENS()), []);
+  });
+
+  test('--c and --on-c are declared in overlays.css itself (the sheet need not borrow them)', () => {
+    const own = declaredVars(overlays);
+    assert.ok(own.has('--c') && own.has('--on-c'));
+  });
+});
+
+describe('the swatch judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('overlays.css');
+  const problems = (css) => swatchCssProblems(css);
+  test('the real sheet passes', () => {
+    assert.deepEqual(problems(good), []);
+  });
+  test('without --on-c declared on the button, and without --c', () => {
+    const noOn = good.replace('  --on-c: var(--on-primary);\n  display: grid;', '  display: grid;');
+    assert.notEqual(noOn, good);
+    assert.deepEqual(problems(noOn), ['.menu .sws button lacks --on-c: var(--on-primary)']);
+    const noC = good.replace('  --c: var(--primary);\n  --on-c', '  --on-c');
+    assert.notEqual(noC, good);
+    assert.deepEqual(problems(noC), ['.menu .sws button lacks --c: var(--primary)']);
+  });
+  test('a size other than 26 px, a square button and a border that is not the surface ring', () => {
+    assert.ok(problems(good.replace('  width: 26px;', '  width: 24px;')).includes('.menu .sws button lacks width: 26px'));
+    assert.ok(problems(good.replace('  border-radius: 50%;\n  background: var(--c);', '  border-radius: 6px;\n  background: var(--c);')).includes('.menu .sws button lacks border-radius: 50%'));
+    assert.ok(problems(good.replace('border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', 'border: 2px solid var(--border);\n}\n\n.menu .sws button:hover')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+  });
+  test('the hover rule that no longer keeps the color is found', () => {
+    const planted = good.replace('.menu .sws button:focus-visible {\n  background: var(--c);\n}', '.menu .sws button:focus-visible {\n  filter: none;\n}');
+    assert.notEqual(planted, good);
+    assert.deepEqual(problems(planted), ['.menu .sws button:hover, .menu .sws button:focus-visible lacks background: var(--c)']);
+  });
+  test('an outline: none, an opacity, and the mark shown when unchecked', () => {
+    const outline = good.replace('  border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', '  border: 2px solid var(--surface);\n  outline: none;\n}\n\n.menu .sws button:hover');
+    assert.notEqual(outline, good);
+    assert.deepEqual(problems(outline), ['.menu .sws button removes the outline']);
+    const opacity = good.replace('  line-height: 1;\n  font-weight: 600;', '  line-height: 1;\n  opacity: 0.8;\n  font-weight: 600;');
+    assert.notEqual(opacity, good);
+    assert.deepEqual(problems(opacity), ['.menu .sws .sw-mark sets an opacity']);
+    assert.deepEqual(problems(good.replace('visibility: hidden;\n}\n\n@media (forced-colors: active) {\n  .menu .sws', 'visibility: visible;\n}\n\n@media (forced-colors: active) {\n  .menu .sws')),
+      ['.menu .sws .sw-mark.off lacks visibility: hidden']);
+  });
+  test('the forced-colors block dropped, and its border color dropped', () => {
+    const none = good.replace(/@media \(forced-colors: active\) \{\n  \.menu \.sws button \{[\s\S]*?\n\}\n/, '');
+    assert.notEqual(none, good);
+    assert.deepEqual(problems(none), ['the forced-colors block of the swatches is missing or repeated']);
+    const noBorder = good.replace('    border-color: CanvasText;\n', '');
+    assert.notEqual(noBorder, good);
+    assert.deepEqual(problems(noBorder), ['forced-colors: .menu .sws button lacks border-color: CanvasText']);
+  });
+  test('a swatch rule placed before the menu hover rule loses the cascade tie and is found', () => {
+    const moved = good.replace('.menu button:hover,\n.menu button:focus-visible {', '.menu .sws button {\n  display: grid;\n}\n\n.menu button:hover,\n.menu button:focus-visible {');
+    assert.notEqual(moved, good);
+    assert.deepEqual(problems(moved), ['the swatch rule comes before the menu hover rule']);
+  });
+  test('a #fff background on the swatch fails the colour rule', () => {
+    const planted = good.replace('  background: var(--c);\n  color: var(--on-c);', '  background: #fff;\n  color: var(--on-c);');
+    assert.notEqual(planted, good);
+    assert.deepEqual(colorProblems(planted.slice(planted.indexOf('.menu .sws {'), planted.indexOf('.toast {'))), ['hex #fff']);
   });
 });
