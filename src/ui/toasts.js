@@ -7,7 +7,7 @@
 // The text and the label are put in the page with `textContent`. A toast is shown in the `.toast-host` of the top dialog when one is open
 // (the rest of the page is inert under a modal; dialogs.js moves a toast in at open and out at close), else in the page's `#toasts`. Both are
 // live regions that exist before the toast arrives. The timer pauses while the pointer is over the toast or the focus is inside it (WCAG
-// 2.2.1). For an action with `undo: true`, Ctrl+Z (Cmd+Z) outside an editable field runs it (WCAG 2.1.1): Tab can't reach the last element of
+// 2.2.1). For an action with `undo: true`, Ctrl+Z (Cmd+Z) outside a text field runs it (WCAG 2.1.1): Tab can't reach the last element of
 // the page in 6 seconds. When the focus is inside the toast as it closes, it goes back to where it was (WCAG 2.4.3).
 
 import { topDialog } from './dialogs.js';
@@ -90,7 +90,20 @@ function canFocus(el) {
   return el.closest('[inert], [hidden]') === null;
 }
 
-const isEditable = (el) => el !== null && typeof el === 'object' && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable === true);
+/** The input types that take text; an INPUT of any other type (checkbox, radio, button, range, color, file ...) leaves Ctrl+Z to the page. */
+const TEXT_INPUT_TYPES = ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week'];
+
+/**
+ * True where Ctrl+Z (Cmd+Z) is the control's own undo: a TEXTAREA, a SELECT, a contenteditable and an INPUT that takes text (an
+ * untyped one is a text field). A checkbox is not: the focus rests on it after the click that completed a task (v1.3.6, FX6-1).
+ */
+export function isTextEntry(el) {
+  if (el === null || typeof el !== 'object') return false;
+  if (el.isContentEditable === true || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = typeof el.type === 'string' && el.type !== '' ? el.type.toLowerCase() : 'text';
+  return TEXT_INPUT_TYPES.includes(type);
+}
 
 /** The toast shown now (any host), or null. */
 let current = null;
@@ -147,7 +160,7 @@ export function showToast(doc, options = {}) {
   const onKey = (e) => {
     if (e.key !== 'z' && e.key !== 'Z') return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat) return;
-    if (isEditable(e.target)) return;
+    if (isTextEntry(e.target)) return;
     e.preventDefault();
     act();
   };

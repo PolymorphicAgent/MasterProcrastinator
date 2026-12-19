@@ -240,9 +240,7 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
   await chkOf(page, 'Shares the icon only').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.completed('Shares the icon only')}Undo`);
   await titlesAre(page, 'completed', ['Shares the icon only']);
-  // (the focus is on a checkbox after the click, and toasts.js treats every INPUT as an editable field: the key is pressed with the focus on the page.
-  // That a checkbox swallows Ctrl+Z is the progress file's open question)
-  await page.evaluate(() => document.activeElement.blur());
+  // (no blur: the focus is on a checkbox right after the click, and Ctrl+Z must reach the toast from there, FX6-1)
   await page.keyboard.press('ControlOrMeta+z');
   await expect(toastOf(page)).toHaveCount(0);
   await titlesAre(page, 'completed', []);

@@ -265,7 +265,6 @@ test('LT7. classic 1.0 writes the list: v2 holds a foreign write it cannot back 
   await expect(box).toHaveAccessibleDescription(WORDS.foreign);
   await expect(toastOf(page), 'the Undo toast is still shown').toHaveText(`${WORDS.completed('Alpha')}Undo`);
   // Ctrl+Z runs the shown Undo: the store refuses it with its own sentence, and nothing is written
-  await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press('ControlOrMeta+z');
   await expect(toastOf(page)).toHaveText(WORDS.foreign);
   await expect(toastOf(page)).toHaveClass(/toast-error/);

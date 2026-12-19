@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { DISMISS, confirmDialog, openDialog, topDialog, trapStep } from '../../src/ui/dialogs.js';
-import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, showToast } from '../../src/ui/toasts.js';
+import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, isTextEntry, showToast } from '../../src/ui/toasts.js';
 import { closeMenu, isMenuOpen, menuStep, openMenu } from '../../src/ui/menus.js';
 import { createSelect } from '../../src/ui/select.js';
 
@@ -85,6 +85,26 @@ describe('menuStep', () => {
     assert.match(problem(() => menuStep(3, 0, undefined)), /menuStep: key/);
     assert.match(problem(() => menuStep(-1, 0, 'Home')), /menuStep: count/);
     assert.match(problem(() => menuStep(3, -5, 'Home')), /menuStep: index/);
+  });
+});
+
+describe('isTextEntry: where Ctrl+Z is the control\'s own (FX6-1)', () => {
+  test('a checkbox, radio, button and the like leave the key to the toast; a text field keeps it', () => {
+    const input = (type) => ({ tagName: 'INPUT', type, isContentEditable: false });
+    for (const type of ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image', 'hidden']) {
+      assert.equal(isTextEntry(input(type)), false, type);
+    }
+    for (const type of ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week', 'TEXT']) {
+      assert.equal(isTextEntry(input(type)), true, type);
+    }
+    assert.equal(isTextEntry({ tagName: 'INPUT' }), true, 'an untyped input is a text field');
+    assert.equal(isTextEntry({ tagName: 'INPUT', type: '' }), true);
+    assert.equal(isTextEntry({ tagName: 'TEXTAREA' }), true);
+    assert.equal(isTextEntry({ tagName: 'SELECT' }), true);
+    assert.equal(isTextEntry({ tagName: 'DIV', isContentEditable: true }), true);
+    for (const other of [{ tagName: 'BUTTON' }, { tagName: 'A' }, { tagName: 'BODY' }, {}, null, undefined, 'INPUT', 5]) {
+      assert.equal(isTextEntry(other), false, String(other?.tagName ?? other));
+    }
   });
 });
 
