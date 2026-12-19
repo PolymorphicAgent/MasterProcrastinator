@@ -436,6 +436,17 @@ function captureTimers() {
     restoreTimers = null;
   };
   return {
+    /** How many timers are set and neither run nor cleared. */
+    pending() {
+      return queue.filter((tm) => tm.live).length;
+    },
+    /** Run the live timers set for exactly `ms` (the swallower's 1000 ms). */
+    fire(ms) {
+      for (const tm of queue.filter((x) => x.live && x.ms === ms)) {
+        tm.live = false;
+        tm.fn();
+      }
+    },
     /** Run the 0 ms timers (the rethrows); the messages they threw. */
     drain() {
       const out = [];
@@ -1260,6 +1271,123 @@ describe('(f2) a callback that cancels or destroys its own engine (review C5-1)'
     box.arm = false;
     down(w, world.handles[1], 110, 170);
     assert.equal(made.engine.state(), 'pressed', 'the next press starts');
+  });
+});
+
+describe('(m) teardown, restart and hold edges (review C5-4)', () => {
+  const BOTTOM = 790;
+
+  test('every end of the swallower removes all three of its window listeners and its timer', () => {
+    for (const end of ['click', 'pointerdown', 'keydown', 'timer']) {
+      const t = captureTimers();
+      const world = listWorld();
+      const { w } = world;
+      const { log } = startDrag(world);
+      const base = w.listeners().filter((l) => !/^win:/.test(l) && !/^doc:/.test(l));
+      move(w, 150, 295);
+      up(w, 150, 295);
+      assert.equal(names(log).includes('drop'), true);
+      assert.deepEqual(w.listeners().filter((l) => /^win:(click|pointerdown|keydown):capture$/.test(l)), ['win:click:capture', 'win:keydown:capture', 'win:pointerdown:capture'], `${end}: armed`);
+      assert.equal(t.pending(), 1, `${end}: its timer is set`);
+      if (end === 'click') w.fire(w.body, 'click');
+      else if (end === 'pointerdown') w.fire(w.body, 'pointerdown', { pointerId: 9, clientX: 5, clientY: 5 });
+      else if (end === 'keydown') w.fire(w.body, 'keydown', { key: 'a' });
+      else t.fire(CLICK_SWALLOW_MS);
+      assert.deepEqual(w.listeners().filter((l) => l.startsWith('win:') || l.startsWith('doc:')), [], `${end}: no window or document listener is left`);
+      assert.deepEqual(w.listeners().filter((l) => !/^win:/.test(l) && !/^doc:/.test(l)), base, `${end}: the container's own stays`);
+      assert.equal(t.pending(), 0, `${end}: no timer is left`);
+      cleanUp();
+    }
+  });
+
+  test('an autoscroll loop that stopped and restarts takes its first frame as dt 0: no scroll', () => {
+    const world = listWorld();
+    const { w } = world;
+    startDrag(world);
+    move(w, 150, BOTTOM);
+    w.step(1000);
+    w.step(1000 + 1000 / 60);
+    assert.equal(w.scrolls.length, 1, 'the running loop scrolled');
+    move(w, 150, 400);
+    w.step(1034); // speed 0: the loop ends and forgets its last timestamp
+    assert.equal(w.pendingFrames(), 0);
+    move(w, 150, BOTTOM);
+    assert.equal(w.pendingFrames(), 1);
+    w.step(5000); // a long gap: a stale timestamp would scroll a clamped 50 ms (54 px) now
+    assert.equal(w.scrolls.length, 1, 'the first frame of the restarted loop scrolls nothing');
+    w.step(5000 + 1000 / 60);
+    assert.equal(w.scrolls.length, 2, 'the second one does');
+  });
+
+  test('after cancel() or destroy() mid-drag the pointer stays held until its release, which swallows its click', () => {
+    for (const how of ['cancel', 'destroy']) {
+      mock.timers.enable({ apis: ['setTimeout'] });
+      const world = listWorld();
+      const { w } = world;
+      const first = startDrag(world);
+      const other = listWorld();
+      const second = listEngine(other);
+      first.engine[how]();
+      assert.equal(first.engine.state(), 'idle');
+      assert.equal(endOf(first.log)[0].reason, how === 'cancel' ? 'cancel' : 'destroyed');
+      // a press of another pointer, on this engine (cancel) and on another engine of the page, starts nothing
+      if (how === 'cancel') {
+        down(w, world.handles[1], 110, 170, { pointerId: 2 });
+        assert.equal(first.engine.state(), 'idle', 'cancel: held');
+      }
+      down(other.w, other.handles[0], 110, 120, { pointerId: 3 });
+      assert.equal(second.engine.state(), 'idle', `${how}: another engine's press is blocked by the held pointer`);
+      up(w, 110, 130);
+      const click = w.fire(w.body, 'click');
+      assert.equal(click.defaultPrevented, true, `${how}: the release swallows its click`);
+      down(other.w, other.handles[0], 110, 120, { pointerId: 3 });
+      assert.equal(second.engine.state(), 'pressed', `${how}: after the release the next press starts`);
+      cleanUp();
+    }
+  });
+
+  test('a touch hold ignores a move with buttons 0; a mouse hold does not', () => {
+    for (const [pointerType, held] of [['touch', true], ['mouse', false]]) {
+      const world = listWorld();
+      const { w } = world;
+      const { engine } = listEngine(world);
+      down(w, world.handles[0], 110, 120, { pointerType });
+      move(w, 110, 135, { pointerType, buttons: pointerType === 'touch' ? 0 : 1 });
+      assert.equal(engine.state(), 'dragging');
+      engine.cancel();
+      move(w, 110, 150, { pointerType, buttons: 0 });
+      down(w, world.handles[1], 110, 170, { pointerId: 2, pointerType });
+      assert.equal(engine.state(), held ? 'idle' : 'pressed', `${pointerType}: ${held ? 'still held' : 'released by a move with no button'}`);
+      cleanUp();
+    }
+  });
+
+  test('a pen press with button 2 starts nothing, button 0 does', () => {
+    const world = listWorld();
+    const { w } = world;
+    const { engine } = listEngine(world);
+    down(w, world.handles[0], 110, 120, { pointerType: 'pen', button: 2, buttons: 2 });
+    assert.equal(engine.state(), 'idle');
+    down(w, world.handles[0], 110, 120, { pointerType: 'pen', button: 0, buttons: 1 });
+    assert.equal(engine.state(), 'pressed');
+  });
+
+  test("cells mode: a release at exactly the band's bottom is no target, at its top it is, and one pixel above the top is not", () => {
+    const world = cellsWorld();
+    const { w } = world;
+    for (const [y, drop] of [[249.99, true], [250, false], [110, true], [109.99, false]]) {
+      const insets = () => ({ top: 110, bottom: 800 - 250 });
+      const { engine, log } = cellsEngine(world, { insets });
+      down(w, world.chips[0], 150, 120);
+      move(w, 150, 125);
+      move(w, 150, y);
+      up(w, 150, y);
+      assert.equal(engine.state(), 'idle');
+      assert.equal(log.some((e) => e[0] === 'drop'), drop, `y ${y}`);
+      assert.equal(endOf(log)[0].reason, drop ? 'drop' : 'no-target', `y ${y}`);
+      cleanUp();
+      used.length = 0;
+    }
   });
 });
 
