@@ -14,6 +14,11 @@
 // thumb is --accent with a --surface border, judged on the --surface-2 track and on the --surface panel (3:1, non-text). The other pairs the new
 // controls use are the existing ones: the switch knob at rest is --muted on the --surface track (the "--muted on --surface" pair), the checked
 // knob is --on-primary-500 on --primary-500, and the value bubble is --on-primary on --primary (both in `pairsOf`).
+//
+// v1.3.5 (Pointer drag, item 9): `dragPairsOf` judges the drag block of overlays.css over each of the ten presets: the drop line (--accent) on
+// --bg and on --surface (3:1, non-text), and on the drop cell (`color-mix(in oklab, var(--accent) N%, var(--surface))`, N read from the sheet,
+// mixed here in oklab) its --text and --muted (4.5:1) and its --accent outline (3:1). F3's tint is 12%; at 40% --muted fails in Midnight and
+// Soft Light, which the planted case shows.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -203,6 +208,73 @@ export function presetFailuresOf(themes, tokensCss, tint, tints = SETTINGS_TINTS
   }
   return out;
 }
+
+// ---------- v1.3.5: the pointer drag block ----------
+
+/** The tint of the drop cell in overlays.css (`color-mix(in oklab, var(--accent) N%, var(--surface))`), as a fraction. */
+export function dropCellTint(overlaysCss) {
+  const m = /:root \[data-drop-target\]\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--accent\)\s+(\d+)%,\s*var\(--surface\)\)/.exec(overlaysCss);
+  if (m === null) throw new Error('the drop cell rule is not color-mix(in oklab, var(--accent) N%, var(--surface))');
+  return Number(m[1]) / 100;
+}
+
+/** The drag block's pairs for one theme: [label, ratio needed, foreground, background]. `tint` is the drop cell's --accent fraction. */
+export function dragPairsOf(theme, tint) {
+  const c = (name) => colorOf(theme, name);
+  const cell = mixOklab(c('--accent'), tint, c('--surface'));
+  return [
+    ['the drop line (--accent) on --bg', 3, c('--accent'), c('--bg')],
+    ['the drop line (--accent) on --surface', 3, c('--accent'), c('--surface')],
+    [`--text on the drop cell (--accent ${Math.round(tint * 100)}% over --surface)`, 4.5, c('--text'), cell],
+    [`--muted on the drop cell (--accent ${Math.round(tint * 100)}% over --surface)`, 4.5, c('--muted'), cell],
+    [`the drop cell's --accent outline on the drop cell`, 3, c('--accent'), cell],
+  ];
+}
+
+/** The drag pairs of the themes that miss their ratio, as strings. */
+export function dragFailuresOf(themes, tint) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of dragPairsOf(theme, tint)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the pointer drag block (v1.3.5, item 9)', () => {
+  const tokens = readSheet('tokens.css');
+  const themes = presetThemesOf(tokens);
+  const tint = dropCellTint(readSheet('overlays.css'));
+
+  test("the tint is read from overlays.css (F3's 12%), and the ten presets and the two modes' own tokens pass every drag pair", () => {
+    assert.equal(tint, 0.12);
+    assert.equal(Object.keys(themes).length, 10);
+    assert.deepEqual(dragFailuresOf(themes, tint), []);
+    assert.deepEqual(dragFailuresOf(themesOf(tokens), tint), []);
+  });
+
+  test("each theme is judged on five pairs (the line twice, the cell's text, hint and outline)", () => {
+    for (const theme of Object.values(themes)) assert.equal(dragPairsOf(theme, tint).length, 5);
+  });
+
+  test("planted: Arctic Frost with a pale --accent #a5f3fc fails the line pairs by name", () => {
+    const f = dragFailuresOf({ 'Arctic Frost': { ...themes['Arctic Frost'], '--accent': '#a5f3fc' } }, tint);
+    assert.ok(f.some((l) => l.startsWith('Arctic Frost: the drop line (--accent) on --bg is ')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Arctic Frost: the drop line (--accent) on --surface is ')), f.join('\n'));
+  });
+
+  test("planted: a 40% tint takes --muted on the drop cell under 4.5:1 in Midnight (2.51:1) and Soft Light (3.65:1)", () => {
+    const f = dragFailuresOf(themesOf(tokens), 0.4);
+    assert.ok(f.includes('Midnight: --muted on the drop cell (--accent 40% over --surface) is 2.51:1, under 4.5:1'), f.join('\n'));
+    assert.ok(f.includes('Soft Light: --muted on the drop cell (--accent 40% over --surface) is 3.65:1, under 4.5:1'), f.join('\n'));
+  });
+
+  test('a sheet whose drop cell is not a --accent over --surface mix throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => dropCellTint(':root [data-drop-target] { background: var(--surface-2); }'), /drop cell/);
+  });
+});
 
 describe('the contrast of the token pairs', () => {
   const tokens = readSheet('tokens.css');

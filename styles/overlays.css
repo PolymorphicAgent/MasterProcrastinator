@@ -168,3 +168,74 @@ dialog.mp-dialog::backdrop {
 .toast-action {
   margin-left: 10px;
 }
+
+/* Pointer drag (v1.3.5): the look of src/ui/pointer-drag.js's classes and attributes (F3's drag CSS, theme variables only).
+   Nothing on next.html carries them yet. The ghost's position and margin are also set inline by the engine, so a later sheet can't lose them. */
+.drag-handle {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.drag-handle,
+.drag-handle * {
+  -webkit-user-drag: none;
+}
+
+:root[data-dragging],
+:root[data-dragging] * {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dragging-src {
+  opacity: 0.35;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 700;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+  opacity: 0.95;
+  box-shadow: var(--popover-shadow);
+}
+
+.drag-ghost[data-drag-mode="cells"] {
+  max-width: 210px;
+  transform: rotate(-2deg);
+}
+
+.drop-line {
+  position: fixed;
+  z-index: 690;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+:root [data-drop-target] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+}
+
+@media (forced-colors: active) {
+  .drop-line {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .drag-ghost {
+    outline: 2px solid CanvasText;
+  }
+
+  :root [data-drop-target] {
+    outline-color: Highlight;
+  }
+}

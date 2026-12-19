@@ -79,6 +79,10 @@
 //             `three` path segment (`../../vendor/three/0.149.0/build/three.module.js`) in any other file of src/ fails; and a string or template
 //             literal whose text contains the lowercase `webgl` (case-sensitive: a context name such as 'webgl2', or a reason) appears only in that
 //             file. `'WebGL isn\'t available'` (capital letters: a user-facing sentence) passes anywhere.
+//   pointer   (v1.3.5, brief item 15) one pointer engine: in every file of src/ but src/ui/pointer-drag.js, no string or template literal whose whole text
+//             is `pointermove`, `touchstart`, `touchmove`, `touchend`, `touchcancel`, `dragstart`, `dragenter`, `dragover`, `dragleave`, `dragend` or
+//             `draggable`, no `.scrollBy(` call and no `.draggable` property (comment-stripped code). `pointerdown`, `pointerup`, `pointercancel` and
+//             `drop` stay allowed. The rule holds while the engine file is missing. v1.3.5 also lists the engine in PREVIEW_FILES.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -542,6 +546,8 @@ const PREVIEW_FILES = [
   'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
   // v1.3.4 (skipped while missing)
   'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js',
+  // v1.3.5 (skipped while missing)
+  'src/ui/pointer-drag.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -607,6 +613,68 @@ function threeUses(sources) {
   }
   return found;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.3.5 (brief item 15): the pointer rule, one pointer engine.
+
+/** The one file that may name the move, touch and HTML5 drag events, or call `scrollBy` (v1.3.5). */
+const POINTER_FILE = 'src/ui/pointer-drag.js';
+/** A literal whose whole text is one of these names an event or an attribute that only the engine may use. */
+const POINTER_TEXTS = new Set(['pointermove', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'dragstart', 'dragenter', 'dragover', 'dragleave', 'dragend', 'draggable']);
+
+/** [{ file, rule, text }] for every literal, `.scrollBy(` call or `.draggable` property of src/ outside the engine. */
+function dragUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === POINTER_FILE) continue;
+    const code = stripComments(text);
+    for (const lit of literalTexts(code)) {
+      if (POINTER_TEXTS.has(lit)) found.push({ file, rule: 'literal', text: lit });
+    }
+    for (const m of code.matchAll(/\.\s*scrollBy\s*\(|\[\s*(['"`])scrollBy\1\s*\]\s*\(/g)) found.push({ file, rule: 'scrollBy', text: m[0] });
+    for (const m of code.matchAll(/\.\s*draggable\b/g)) found.push({ file, rule: 'draggable property', text: m[0] });
+  }
+  return found;
+}
+
+describe('pointer: only src/ui/pointer-drag.js names the move, touch and HTML5 drag events or calls scrollBy (v1.3.5, brief item 15)', () => {
+  test('the real tree: no other file does (this holds while the engine file is missing)', () => {
+    assert.deepEqual(dragUses(readSources()), []);
+  });
+
+  test("planted: the engine file's own names pass, every other file's fail", () => {
+    const code = "el.addEventListener('pointermove', f); window.scrollBy(0, 5); el.draggable = true;";
+    assert.deepEqual(dragUses({ [POINTER_FILE]: code }), []);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "el.addEventListener('pointermove', f);" }), [{ file: 'src/ui/x.js', rule: 'literal', text: 'pointermove' }]);
+    assert.equal(dragUses({ 'src/main.js': "el.addEventListener('pointermove', f);" }).length, 1);
+    assert.equal(dragUses({ 'src/ui/settings/x.js': 'el.addEventListener("pointermove", f);' }).length, 1);
+  });
+
+  test('planted: each forbidden event name fails as a string and as a template literal', () => {
+    for (const name of [...POINTER_TEXTS]) {
+      assert.deepEqual(dragUses({ 'src/ui/x.js': `a.addEventListener('${name}', f);` }).map((u) => u.text), [name], name);
+      assert.deepEqual(dragUses({ 'src/ui/x.js': `a.addEventListener(\`${name}\`, f);` }).map((u) => u.text), [name], `${name} (template)`);
+      assert.deepEqual(dragUses({ 'src/core/x.js': `a.addEventListener("${name}", f);` }).map((u) => u.text), [name], `${name} (double quotes)`);
+    }
+  });
+
+  test('planted: the draggable attribute and property, and a scrollBy call, fail', () => {
+    assert.deepEqual(dragUses({ 'src/ui/x.js': 'el.draggable = true;' }).map((u) => u.rule), ['draggable property']);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "el.setAttribute('draggable', 'true');" }).map((u) => u.rule), ['literal']);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': 'window.scrollBy(0, 5);' }).map((u) => u.rule), ['scrollBy']);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': 'box\n  .scrollBy({ top: 5 });' }).map((u) => u.rule), ['scrollBy']);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "win['scrollBy'](0, 5);" }).map((u) => u.rule), ['scrollBy']);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': 'win?.scrollBy(0, 5);' }).map((u) => u.rule), ['scrollBy']);
+  });
+
+  test('planted: the pointer events the menus and the range use, a comment, an identifier, other texts and `drop` pass', () => {
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "a.addEventListener('pointerdown', f); a.addEventListener('pointerup', f); a.addEventListener('pointercancel', f);" }), []);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "// pointermove, touchstart and dragstart are the engine's\n/* el.draggable = true; window.scrollBy(0, 5) */ const a = 1;" }), []);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': 'const onPointerMove = 1; const dragStart = 2; const scrollByStep = 3; const draggableCount = 4; window.scrollTo(0, 5);' }), []);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "const t = 'Drag to reorder'; const u = 'dropped'; const v = 'drop'; if (reason === 'drop') {}" }), []);
+    assert.deepEqual(dragUses({ 'src/ui/x.js': "const t = 'pointermove events'; const u = 'a dragstart';" }), [], 'only a whole text counts');
+  });
+});
 
 describe('the source tree is what the greps read', () => {
   const sources = readSources();
@@ -1485,5 +1553,29 @@ describe('v1.3.4 skeleton: the preview files and the colors rule hold the new fx
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 130).join('\n').replace(/\n\/\/\s*/g, ' ');
     assert.match(head, /three {5}\(v1\.3\.4, brief item 3\) three\.js is imported only by src\/fx\/particles\.js/);
     assert.match(head, /v1\.3\.4 adds src\/fx\/ to the scope/);
+  });
+});
+
+describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
+  test('PREVIEW_FILES holds src/ui/pointer-drag.js (skipped while missing); a planted one that names a storage API is found', () => {
+    assert.ok(PREVIEW_FILES.includes('src/ui/pointer-drag.js'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      assert.deepEqual(previewFileStorageWords(root), [], 'a missing file is skipped');
+      fs.mkdirSync(path.join(root, 'src/ui'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/ui/pointer-drag.js'), 'export const ok = 1;\n');
+      assert.deepEqual(previewFileStorageWords(root), []);
+      fs.writeFileSync(path.join(root, 'src/ui/pointer-drag.js'), '// it never reads localStorage\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/ui/pointer-drag.js', text: 'localStorage' }]);
+      fs.writeFileSync(path.join(root, 'src/ui/pointer-drag.js'), 'const lock = navigator.locks;\n');
+      assert.deepEqual(previewFileStorageWords(root), [{ file: 'src/ui/pointer-drag.js', text: 'navigator.locks' }]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("this file's header names the pointer rule", () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 140).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /pointer {3}\(v1\.3\.5, brief item 15\) one pointer engine/);
   });
 });

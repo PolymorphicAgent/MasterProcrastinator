@@ -14,6 +14,8 @@
 // Changes on purpose in v1.3.4: forms.css holds the number input, F3's field labels, the switch, the range with its value bubble, the disabled rule and
 // the reduced-motion and forced-colors blocks of those controls, settings.css the particle section's grid and the `.sl` padding that holds the widest
 // bubble, and layout.css the `.particles` canvas rule; `particleCssProblems` below asserts them, on planted sheets too.
+// Changes on purpose in v1.3.5: overlays.css ends with the "Pointer drag (v1.3.5)" block (item 9: the handle, the faded source, the ghost, the
+// drop line, the drop cell, the forced-colors rules); `dragCssProblems` below asserts it, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -523,5 +525,115 @@ describe('the particle judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(forms.replace(/(::-moz-range-thumb \{[^}]*)background: var\(--accent\)/, '$1background: var(--primary)')).includes('::-moz-range-thumb is not --accent'));
     assert.ok(problems(forms.replace('background: var(--primary);\n  color: var(--on-primary);\n  padding: 3px 9px', 'background: var(--accent);\n  color: var(--on-primary);\n  padding: 3px 9px')).includes('the bubble is not --primary'));
     assert.ok(problems(forms.replace('var(--surface-2) 70%, transparent', 'var(--surface-2) 50%, transparent')).includes('the switch box is not the 70% --surface-2 tint'));
+  });
+});
+
+// ---------- v1.3.5: Pointer drag ----------
+
+// Until src/ui/pointer-drag.js lands (Part 1 of v1.3.5, in parallel with this file's part), these two are the brief's item 1 values written out.
+// Part 3 replaces both lines with `import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';` and removes this comment.
+const HANDLE_CLASS = 'drag-handle';
+const LINE_PX = 3;
+
+/** What the brief's item 9 fixes in overlays.css for the pointer drag block: [] when all hold. `linePx` and `handleClass` come from the module. */
+function dragCssProblems(css, linePx, handleClass) {
+  const out = [];
+  // The forced-colors block that holds the drop line's rule is cut out first, so a selector in it never joins the main rule's body.
+  const forcedBlocks = mediaBlocks(css, '(forced-colors: active)').filter((b) => b.includes('.drop-line'));
+  let main = css;
+  for (const b of forcedBlocks) main = main.replace(b, '');
+  const mainRules = rulesOf(main);
+  const bodyOf = (rules, selector) => rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (rules, selector, decls, where = '') => {
+    const body = bodyOf(rules, selector);
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  need(mainRules, `.${handleClass}`, ['touch-action: none', 'cursor: grab', 'user-select: none', '-webkit-user-select: none', '-webkit-touch-callout: none']);
+  need(mainRules, `.${handleClass}, .${handleClass} *`, ['-webkit-user-drag: none']);
+  need(mainRules, ':root[data-dragging], :root[data-dragging] *', ['cursor: grabbing', 'user-select: none', '-webkit-user-select: none']);
+  need(mainRules, '.dragging-src', ['opacity: 0.35']);
+  need(mainRules, '.drag-ghost', ['position: fixed', 'z-index: 700', 'margin: 0', 'list-style: none', 'pointer-events: none', 'opacity: 0.95', 'box-shadow: var(--popover-shadow)']);
+  need(mainRules, '.drag-ghost[data-drag-mode="cells"]', ['max-width: 210px', 'transform: rotate(-2deg)']);
+  need(mainRules, '.drop-line', ['position: fixed', 'z-index: 690', `height: ${linePx}px`, 'border-radius: 2px', 'background: var(--accent)', 'pointer-events: none']);
+  need(mainRules, ':root [data-drop-target]', ['outline: 2px dashed var(--accent)', 'outline-offset: -3px', 'background: color-mix(in oklab, var(--accent) 12%, var(--surface))']);
+  // The class whose rule holds touch-action: none is the module's handle class (a handle with another name would scroll the page under a touch).
+  const touchClasses = mainRules.filter((r) => /touch-action:\s*none/.test(r.body) && /^\.[a-z-]+$/.test(squash(r.selector))).map((r) => squash(r.selector).slice(1));
+  if (!touchClasses.includes(handleClass)) out.push(`no class rule with touch-action: none is .${handleClass}`);
+  if (forcedBlocks.length !== 1) out.push('the forced-colors block of the drop line is missing or repeated');
+  else {
+    const forced = rulesOf(forcedBlocks[0]);
+    need(forced, '.drop-line', ['forced-color-adjust: none', 'background: Highlight'], 'forced-colors: ');
+    need(forced, '.drag-ghost', ['outline: 2px solid CanvasText'], 'forced-colors: ');
+    need(forced, ':root [data-drop-target]', ['outline-color: Highlight'], 'forced-colors: ');
+  }
+  if (/!important/.test(css)) out.push('overlays.css has an !important');
+  return out;
+}
+
+describe('the pointer drag block (v1.3.5, item 9)', () => {
+  const overlays = readSheet('overlays.css');
+
+  test('overlays.css holds every declaration of item 9, with the line as high as LINE_PX and the handle class the module names', () => {
+    assert.deepEqual(dragCssProblems(overlays, LINE_PX, HANDLE_CLASS), []);
+  });
+
+  test('the block comes after the toasts, at the end of overlays.css', () => {
+    assert.ok(overlays.indexOf('.toast-action') < overlays.indexOf('.drag-handle'));
+    assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
+  });
+
+  test('the eight sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
+    assert.deepEqual(sheets(), SHEETS);
+    const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
+    assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
+    const block = overlays.slice(overlays.indexOf('.drag-handle'));
+    assert.deepEqual(colorProblems(block), []);
+    assert.doesNotMatch(block, /url\(|gradient|#[0-9a-f]{3}/i);
+  });
+});
+
+describe('the pointer drag judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('overlays.css');
+  const problems = (css, line = LINE_PX, handle = HANDLE_CLASS) => dragCssProblems(css, line, handle);
+  test('the real sheet passes', () => {
+    assert.deepEqual(problems(good), []);
+  });
+  test('without touch-action: none the handle is named', () => {
+    const planted = good.replace('  touch-action: none;\n  cursor: grab;', '  cursor: grab;');
+    assert.notEqual(planted, good);
+    assert.deepEqual(problems(planted), ['.drag-handle lacks touch-action: none', 'no class rule with touch-action: none is .drag-handle']);
+  });
+  test('a handle class the module renames is seen', () => {
+    assert.deepEqual(problems(good, LINE_PX, 'grip'), ['.grip has no rule', '.grip, .grip * has no rule', 'no class rule with touch-action: none is .grip']);
+  });
+  test('the forced-colors block dropped, and one rule of it dropped', () => {
+    const noForced = good.replace(/@media \(forced-colors: active\) \{\n  \.drop-line \{[\s\S]*?\n\}\n/, '');
+    assert.notEqual(noForced, good);
+    assert.deepEqual(problems(noForced), ['the forced-colors block of the drop line is missing or repeated']);
+    const noGhost = good.replace('  .drag-ghost {\n    outline: 2px solid CanvasText;\n  }\n\n', '');
+    assert.notEqual(noGhost, good);
+    assert.deepEqual(problems(noGhost), ['forced-colors: .drag-ghost has no rule']);
+  });
+  test("the line's background changed to --primary, its height out of step with LINE_PX", () => {
+    const line = good.replace('  border-radius: 2px;\n  background: var(--accent);', '  border-radius: 2px;\n  background: var(--primary);');
+    assert.notEqual(line, good);
+    assert.deepEqual(problems(line), ['.drop-line lacks background: var(--accent)']);
+    assert.deepEqual(problems(good, 4), ['.drop-line lacks height: 4px']);
+  });
+  test('a #000a shadow on the ghost fails the colour rule, and an !important fails the block', () => {
+    const shadow = good.replace('box-shadow: var(--popover-shadow);\n}\n\n.drag-ghost[', 'box-shadow: 0 10px 30px #000a;\n}\n\n.drag-ghost[');
+    assert.notEqual(shadow, good);
+    assert.deepEqual(colorProblems(shadow.slice(shadow.indexOf('.drag-handle'))), ['hex #000a']);
+    assert.ok(problems(shadow).includes('.drag-ghost lacks box-shadow: var(--popover-shadow)'));
+    assert.deepEqual(problems(good.replace('opacity: 0.35;', 'opacity: 0.35 !important;')), ['.dragging-src lacks opacity: 0.35', 'overlays.css has an !important']);
+  });
+  test('the drop cell tint changed to 40% and its outline dropped', () => {
+    assert.ok(problems(good.replace('var(--accent) 12%, var(--surface)', 'var(--accent) 40%, var(--surface)')).includes(
+      ':root [data-drop-target] lacks background: color-mix(in oklab, var(--accent) 12%, var(--surface))'));
+    assert.ok(problems(good.replace('outline: 2px dashed var(--accent);', '')).includes(':root [data-drop-target] lacks outline: 2px dashed var(--accent)'));
   });
 });
