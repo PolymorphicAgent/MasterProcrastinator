@@ -212,7 +212,7 @@ dialog.mp-dialog::backdrop {
 
 .drop-line {
   position: fixed;
-  z-index: 690;
+  z-index: 710;
   height: 3px;
   border-radius: 2px;
   background: var(--accent);

@@ -81,6 +81,32 @@ const collapsed = (page) => page.evaluate(() => getSelection().isCollapsed);
 const ghostOf = (page) => page.locator('.drag-ghost');
 const lineOf = (page) => page.locator('.drop-line');
 
+/**
+ * Is the drop line the topmost thing at its own centre, ghost included? Both are `pointer-events: none` (and the ghost `inert`), so a hit test
+ * can't see them: for the probe the ghost's `inert` goes and both get `pointer-events: auto`, `elementFromPoint` answers, and everything is put back.
+ * `toBeVisible()` ignores occlusion, which is how a line under the 95% opaque ghost went unseen (review U5-1).
+ */
+const lineOnTop = (page) => page.evaluate(() => {
+  const line = document.querySelector('.drop-line');
+  const ghost = document.querySelector('.drag-ghost');
+  const r = line.getBoundingClientRect();
+  const was = { inert: ghost.hasAttribute('inert'), ghost: ghost.style.pointerEvents, line: line.style.pointerEvents };
+  ghost.removeAttribute('inert');
+  ghost.style.pointerEvents = 'auto';
+  line.style.pointerEvents = 'auto';
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  const top = document.elementFromPoint(cx, cy);
+  const covered = ghost.getBoundingClientRect();
+  ghost.style.pointerEvents = was.ghost;
+  line.style.pointerEvents = was.line;
+  if (was.inert) ghost.setAttribute('inert', '');
+  return {
+    top: top === line ? 'line' : ghost.contains(top) ? 'ghost' : 'other',
+    underGhost: cy >= covered.top && cy <= covered.bottom && cx >= covered.left && cx <= covered.right,
+  };
+});
+
 /** The y of the gap in front of an item (the list's items are 8 px apart). */
 const gapBefore = (box) => box.y - 4;
 
@@ -125,6 +151,9 @@ test('PD1: a mouse drag shows the ghost and the line, and a drop moves the item'
   await expect(page.locator('html')).toHaveAttribute('data-dragging', 'list');
   await expect(lineOf(page)).toHaveCount(1);
   await expect(lineOf(page)).toBeVisible();
+  const seen = await lineOnTop(page);
+  expect(seen.underGhost, 'the ghost covers the centre of the line here (the pointer is in the gap), so the order of the two is what the test judges').toBe(true);
+  expect(seen.top, 'the drop line is above the ghost at its own centre').toBe('line');
   const line = await boxOf(lineOf(page));
   const lineCentre = line.y + line.height / 2;
   expect(lineCentre, 'the line lies in the gap between items 6 and 7').toBeGreaterThanOrEqual(item6.y + item6.height - 1);
