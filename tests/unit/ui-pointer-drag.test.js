@@ -456,7 +456,7 @@ function startDrag(world, over = {}) {
   return made;
 }
 
-afterEach(() => {
+function cleanUp() {
   for (const { engine, w } of used) {
     engine.destroy();
     for (const pointerId of [1, 2, 3]) w.fire(w.win, 'pointercancel', { pointerId });
@@ -466,7 +466,9 @@ afterEach(() => {
   if (restoreTimers !== null) restoreTimers();
   mock.timers.reset();
   assert.equal(dragActive(), false);
-});
+}
+
+afterEach(cleanUp);
 
 describe("createPointerDrag's argument checks", () => {
   function check(over, pattern, { world = listWorld() } = {}) {
@@ -1152,6 +1154,109 @@ describe('(f) callback errors', () => {
       assert.equal(endOf(log)[0].reason, 'no-target');
       assert.equal(t.drain().length > 0, true);
     }
+  });
+});
+
+describe('(f2) a callback that cancels or destroys its own engine (review C5-1)', () => {
+  const BOTTOM = 790;
+  /**
+   * One scripted press and drag (the threshold, two moves, one into the bottom zone, two frames, the release), with the `nth` call of one
+   * callback calling `engine[action]()`. Nothing may throw, no error may come from a timer, and the engine ends idle.
+   */
+  function scripted(callback, action, nth) {
+    const t = captureTimers();
+    const world = listWorld();
+    const { w } = world;
+    const box = {};
+    let calls = 0;
+    const hit = () => { if (++calls === nth) box.engine[action](); };
+    const over = {
+      canStart: callback === 'canStart' ? () => { hit(); return true; } : undefined,
+      targets: callback === 'targets' ? () => { hit(); return world.cards; } : undefined,
+      insets: callback === 'insets' ? () => { hit(); return { top: 0, bottom: 0 }; } : undefined,
+    };
+    for (const k of Object.keys(over)) if (over[k] === undefined) delete over[k];
+    const made = listEngine(world, over);
+    box.engine = made.engine;
+    assert.doesNotThrow(() => {
+      down(w, world.handles[0], 110, 120);
+      move(w, 110, 130);
+      move(w, 150, 295);
+      move(w, 150, BOTTOM);
+      w.step(1000);
+      w.step(1000 + 1000 / 60);
+      up(w, 150, BOTTOM);
+    }, `${callback} ${action}s at its call ${nth}`);
+    assert.deepEqual(t.drain(), [], 'no error comes from a timer');
+    assert.equal(box.engine.state(), 'idle');
+    assert.equal(dragActive(), false);
+    assert.equal(ghostOf(w), undefined);
+    assert.equal(lineOf(w), undefined);
+    assert.equal(world.cards[0].classes.has(CLASSES.source), false);
+    assert.equal(w.root.hasAttribute(ATTRS.root), false);
+    assert.equal(w.pendingFrames(), 0);
+    const starts = made.log.filter((e) => e[0] === 'start').length;
+    const ends = endOf(made.log);
+    assert.equal(ends.length, starts, 'every start has its one end');
+    const drops = made.log.filter((e) => e[0] === 'drop').length;
+    for (const e of ends) assert.ok([action === 'cancel' ? 'cancel' : 'destroyed', 'drop'].includes(e.reason), `reason ${e.reason}`);
+    assert.equal(drops, ends.filter((e) => e.reason === 'drop').length);
+    return { world, made, ends, calls };
+  }
+
+  for (const callback of ['canStart', 'targets', 'insets']) {
+    for (const action of ['cancel', 'destroy']) {
+      test(`${callback} that calls ${action}() at any of its calls: no throw, no timer error, one end per start`, () => {
+        let seen = 0;
+        for (let nth = 1; nth <= 12; nth++) {
+          const r = scripted(callback, action, nth);
+          if (r.calls >= nth) seen++;
+          if (nth > r.calls) assert.equal(r.ends.at(-1)?.reason, 'drop', 'a call that never comes changes nothing');
+          cleanUp(); // the held pointer, the timers and the engines of this run, before the next
+        }
+        assert.ok(seen >= 1, 'at least the first call came');
+      });
+    }
+  }
+
+  test('a canStart that cancels or destroys and returns a refusal: no onRefuse, no start, nothing held, the next press starts', () => {
+    for (const action of ['cancel', 'destroy']) {
+      const world = listWorld();
+      const box = {};
+      const made = listEngine(world, { canStart: () => { box.engine[action](); return 'No'; } });
+      box.engine = made.engine;
+      down(world.w, world.handles[0], 110, 120);
+      assert.doesNotThrow(() => move(world.w, 110, 140));
+      assert.deepEqual(made.log, []);
+      assert.equal(made.engine.state(), 'idle');
+      if (action === 'cancel') {
+        down(world.w, world.handles[1], 110, 170);
+        assert.equal(made.engine.state(), 'pressed', 'a press that ended quietly holds no pointer');
+      }
+    }
+  });
+
+  test('a targets() that cancels during the release: onEnd cancel once, no onDrop, the release swallows its click, the hold is over', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const world = listWorld();
+    const { w } = world;
+    const box = { arm: false };
+    const made = listEngine(world, { targets: () => { if (box.arm) box.engine.cancel(); return world.cards; } });
+    box.engine = made.engine;
+    down(w, world.handles[0], 110, 120);
+    move(w, 110, 130);
+    move(w, 150, 295);
+    box.arm = true;
+    assert.doesNotThrow(() => up(w, 150, 295));
+    assert.deepEqual(names(made.log), ['start', 'end']);
+    assert.equal(endOf(made.log)[0].reason, 'cancel');
+    assert.equal(w.listeners().some((l) => l.startsWith('win:pointerup')), false, 'no hold is left for a release that has happened');
+    const click = w.fire(w.body, 'click');
+    assert.equal(click.defaultPrevented, true);
+    assert.equal(w.fire(w.body, 'click').defaultPrevented, false);
+    box.arm = false;
+    down(w, world.handles[1], 110, 170);
+    assert.equal(made.engine.state(), 'pressed', 'the next press starts');
   });
 });
 

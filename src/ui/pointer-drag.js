@@ -20,7 +20,8 @@
 // A drag starts only from an element with the class `drag-handle` inside the container. At most one pointer is held per page across every
 // engine. The window is the only scroller. `requestAnimationFrame`, `cancelAnimationFrame` and `scrollBy` are the document's window's;
 // `setTimeout` and `clearTimeout` are the globals, looked up at call time. A caller's mistake is a TypeError naming the function and the
-// field, never a value; an error thrown by a callback is thrown again from a timer after the engine has finished its step.
+// field, never a value; an error thrown by a callback is thrown again from a timer after the engine has finished its step. A callback may
+// call `cancel()` or `destroy()` of its own engine (even `canStart`, `targets` and `insets`, which run mid-step): the step ends there.
 
 import { PLACE_IDS_MAX } from '../core/schema.js';
 
@@ -466,6 +467,8 @@ export function createPointerDrag(doc, options) {
     if (modalOpen()) return { cancel: 'dialog' };
     const band = readBand();
     const entries = readTargets();
+    // `insets` and `targets` are the caller's: one that cancels or destroys this engine has ended the drag (onEnd has run), so nothing is touched.
+    if (phase !== 'dragging') return { cancel: 'cancel' };
     const { x, y } = press;
     let result;
     if (mode === 'list') {
@@ -517,7 +520,9 @@ export function createPointerDrag(doc, options) {
   function frame(ts) {
     if (phase !== 'dragging') return;
     drag.raf = null;
-    const speed = edgeSpeed(press.y, readBand());
+    const band = readBand();
+    if (phase !== 'dragging') return;
+    const speed = edgeSpeed(press.y, band);
     if (speed === 0) {
       drag.carry = 0;
       drag.prevTs = null;
@@ -537,7 +542,9 @@ export function createPointerDrag(doc, options) {
 
   function checkAutoscroll() {
     if (phase !== 'dragging' || drag.raf !== null) return;
-    if (edgeSpeed(press.y, readBand()) === 0) return;
+    const band = readBand();
+    if (phase !== 'dragging') return;
+    if (edgeSpeed(press.y, band) === 0) return;
     drag.raf = win.requestAnimationFrame(frame);
   }
 
@@ -601,6 +608,8 @@ export function createPointerDrag(doc, options) {
     let verdict = true;
     if (canStartFn !== undefined) {
       const r = call(canStartFn, src);
+      // A canStart that cancels or destroys the engine has ended the press: no start, no refusal.
+      if (phase !== 'pressed') return;
       if (!r.ok) verdict = false;
       else if (r.value === true) verdict = true;
       else if (typeof r.value === 'string' && r.value !== '') verdict = r.value;
@@ -655,6 +664,12 @@ export function createPointerDrag(doc, options) {
       press.y = e.clientY;
     }
     const r = target();
+    if (phase !== 'dragging') {
+      // A callback of the targeting cancelled or destroyed the engine: this release is the held pointer's, so it ends the hold.
+      releaseHeld();
+      armSwallow(win);
+      return;
+    }
     if (r.cancel !== undefined) {
       finish(r.cancel, { released: true });
     } else if (r.drop !== null) {
