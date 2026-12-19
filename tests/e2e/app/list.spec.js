@@ -298,8 +298,8 @@ test('L4. delete and Undo: the file records stay and are queued for 24 hours; Un
 
   await undoButton(page).click();
   await expect(toastOf(page)).toHaveCount(0);
-  expect(await rawList(page), 'the list is byte for byte the seed').toBe(seededRaw);
   await titlesAre(page, 'active', ['Shares icon and attachment', 'Shares icon and attachment (copy)', 'Shares the icon only']);
+  expect(await rawList(page), 'the list is byte for byte the seed').toBe(seededRaw);
   await imagesSettled(page);
   await expect(cardOfApp(page, title).first().locator('a.attachment-pill[download="solo.txt"]'), 'the pill is drawn from the same record').toHaveAttribute('href', /^blob:/);
   expect((await readFiles(page)).map((f) => f.id)).toContain('f_solo0001');
@@ -380,9 +380,9 @@ test('L6. set colour from the swatches and Undo: a colour that was absent is rem
 
   await undoButton(page).click();
   await expect(toastOf(page)).toHaveCount(0);
+  await expect.poll(() => card.evaluate((el) => el.style.getPropertyValue('--c')), { message: 'the card has no colour again' }).toBe('');
   const back = await storedItem(page, 'Colourless');
   expect(Object.hasOwn(back, 'color'), 'the key is absent again').toBe(false);
-  expect(await card.evaluate((el) => el.style.getPropertyValue('--c'))).toBe('');
 });
 
 // ---------- L7: the toolbar menu ----------
@@ -588,6 +588,8 @@ test('L9c. a change of classic\'s sort while the bar is hidden opens it with tha
 
 const ABCD = () => [item('t_a', 'Alpha'), item('t_b', 'Bravo'), item('t_c', 'Charlie'), item('t_d', 'Delta')];
 const storedTitles = async (page) => (await storedList(page)).map((t) => t.title);
+/** The stored titles, once the write of a drop has landed (the card moves at once, the store's write follows). */
+const storedTitlesAre = (page, expected) => expect.poll(() => storedTitles(page), { message: 'the stored list' }).toEqual(expected);
 
 test('L10. a drag moves a card and Undo moves it back; nothing else is stamped', async ({ page }) => {
   await seedList(page, ABCD());
@@ -597,7 +599,7 @@ test('L10. a drag moves a card and Undo moves it back; nothing else is stamped',
   await dragCard(page, 'Alpha', 'Delta');
   await expect(toastOf(page)).toHaveText(`${WORDS.moved}Undo`);
   await titlesAre(page, 'active', ['Bravo', 'Charlie', 'Alpha', 'Delta']);
-  expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie', 'Alpha', 'Delta']);
+  await storedTitlesAre(page, ['Bravo', 'Charlie', 'Alpha', 'Delta']);
   expect((await storedItem(page, 'Alpha')).updatedAt, 'a reorder stamps nothing').toBeUndefined();
   await expect.poll(() => listState(page).then((s) => s.deferred)).toBe(false);
   await undoButton(page).click();
@@ -606,7 +608,7 @@ test('L10. a drag moves a card and Undo moves it back; nothing else is stamped',
   // the other way: to the end of the list
   await dragCard(page, 'Bravo', null);
   await titlesAre(page, 'active', ['Alpha', 'Charlie', 'Delta', 'Bravo']);
-  expect(await storedTitles(page)).toEqual(['Alpha', 'Charlie', 'Delta', 'Bravo']);
+  await storedTitlesAre(page, ['Alpha', 'Charlie', 'Delta', 'Bravo']);
 });
 
 test('L10b. a drag is refused under a query and under a sort: a toast and nothing written', async ({ page }) => {
@@ -642,10 +644,10 @@ test('L10c. the shown-subset rule: completed items between the two keep their pl
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']);
   await dragCard(page, 'Charlie', 'Bravo');
   await titlesAre(page, 'active', ['Alpha', 'Charlie', 'Bravo']);
-  expect(await storedTitles(page), 'Charlie lands before Bravo; Xray and Yankee stay where they were').toEqual(['Alpha', 'Xray', 'Charlie', 'Bravo', 'Yankee']);
+  await storedTitlesAre(page, ['Alpha', 'Xray', 'Charlie', 'Bravo', 'Yankee']);
   await undoButton(page).click();
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']);
-  expect(await storedTitles(page)).toEqual(['Alpha', 'Xray', 'Bravo', 'Yankee', 'Charlie']);
+  await storedTitlesAre(page, ['Alpha', 'Xray', 'Bravo', 'Yankee', 'Charlie']);
 });
 
 test('L10d. the sort changed by a second page during the drag: the drop is refused and the list is unchanged', async ({ page, context }) => {
@@ -707,7 +709,7 @@ test('L11. a touch drag of the handle moves a card (the mobile project, CDP touc
   }
   await expect(toastOf(page)).toHaveText(`${WORDS.moved}Undo`);
   await titlesAre(page, 'active', ['Bravo', 'Charlie', 'Alpha', 'Delta']);
-  expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie', 'Alpha', 'Delta']);
+  await storedTitlesAre(page, ['Bravo', 'Charlie', 'Alpha', 'Delta']);
 });
 
 test('L11b. a card held at the bottom edge scrolls the list and drops below the fold (a fake clock steps the frames)', async ({ page }) => {

@@ -244,6 +244,8 @@ export function imagesSettled(page) {
  */
 export async function openCardMenu(page, title) {
   const card = cardOfApp(page, title).first();
+  // A toast (fixed at the bottom of a phone's screen) can cover the card's bar: Playwright then scrolls to a point the click can hit, and the menu closes on
+  // that scroll of the document. A test that opens the menu of a card in the lower half of a phone's screen does it before it shows a toast.
   await card.hover();
   await card.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
   const menu = page.getByRole('menu');
@@ -305,6 +307,13 @@ export async function toastText(page) {
   const toast = page.locator('.toast');
   return (await toast.count()) === 0 ? null : toast.first().textContent();
 }
+
+/** The store's pending work has settled (`store.idle()`): every write the page started has finished. */
+export const storeIdle = (page) => page.evaluate(async () => {
+  const { boot } = await import('/src/main.js');
+  const b = await boot;
+  await b.store.idle();
+});
 
 /** `window.boot.list.state()` as plain data (the list's `{ query, sort, sortStored, searchOpen, deferred, active, completed }`), or `null`. */
 export const listState = (page) => page.evaluate(async () => {
