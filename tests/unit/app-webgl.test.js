@@ -76,10 +76,12 @@ describe('the app specs run without WebGL unless they are about the field', () =
     assert.deepEqual(folderProblems(files, KEEPS_WEBGL, NOT_BUILT_YET), [], REASON);
   });
 
-  test('the rule is not vacuous: the eight specs of the brief are in the folder and are judged', () => {
+  test('the rule is not vacuous: the thirteen specs of the briefs are in the folder and are judged', () => {
     const files = readFolder();
     const judged = Object.keys(files).filter((n) => !KEEPS_WEBGL.includes(n)).sort();
-    for (const n of ['components', 'firstload', 'preview', 'real', 'shell-preview', 'shell', 'themes-preview', 'themes']) assert.ok(judged.includes(`${n}.spec.js`), n);
+    for (const n of ['components', 'firstload', 'preview', 'real', 'shell-preview', 'shell', 'themes-preview', 'themes', 'list', 'list-files', 'list-inline', 'list-tabs', 'list-preview']) {
+      assert.ok(judged.includes(`${n}.spec.js`), n); // v1.3.6 adds the five list specs
+    }
   });
 
   test('the four that keep WebGL: those that exist are in the folder, and none of them is a stale name', () => {
