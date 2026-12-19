@@ -169,7 +169,7 @@ approved it.
 
 Check each tip with `git log --oneline -3 <branch>` against `state.md`. `npm ci --offline` fails with `ENOTCACHED` if the
 first online `npm ci` was never done on this machine: that is the signal to do section 3, step 2. The browsers are shared by
-every worktree. A worktree's server is its own `server/mp-server.mjs` (CLAUDE.md, Running it).
+every worktree. A worktree's server is its own `server/mp-server.mjs` (docs/codebase.md, Running it).
 
 ## 6. Ports
 

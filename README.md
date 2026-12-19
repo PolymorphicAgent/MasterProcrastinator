@@ -66,7 +66,7 @@ Two commands are for Finalize only (the version files of the new app): `npm run 
 | `proposals/` | Design mockups for 2.0 (not part of the app) |
 | `docs/` | Planning: decisions, and the roadmap once the UI is approved |
 
-[`CLAUDE.md`](CLAUDE.md) has the detailed notes: the data model, storage keys, conventions and known pitfalls.
+[`CLAUDE.md`](CLAUDE.md) is the short guide; [`docs/codebase.md`](docs/codebase.md) has the detailed notes: the data model, storage keys, conventions and known pitfalls.
 
 ## Road to 2.0
 
