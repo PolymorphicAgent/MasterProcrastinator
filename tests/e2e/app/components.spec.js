@@ -27,6 +27,8 @@
 //   T8  the Ctrl+Z guard reduced to ctrl or meta (Shift, Alt, repeat each fail it); T9 the toast's title fallback dropped
 //   D10 the `.dlg-head h2[tabindex="-1"]:focus-visible { outline: none }` rule dropped (the title shows the focus ring at open)
 //   D9  the dialog's title-below fallback dropped
+//   D12 (v1.3.8, item 11b) setBusy(false) clearing every `aria-disabled` (a disabled action is clickable again); the click handler not checking the action's
+//       own disabled state; `hidden` not applied (Export now shows at open); the description node not set (no `aria-describedby`); setAction not repainting
 //   M6  the scroll rule `t === doc` only (a dialog body's scroll leaves the menu open); closing on every scroll (the side element's scroll
 //       closes it); `hadFocus && (resize || scroll)` dropped (the focus is on <body>)
 //   M4  the trap handling a Tab inside the menu (the focus goes to the dialog's first element)
@@ -480,6 +482,159 @@ test.describe('dialogs', () => {
     await page.evaluate(() => window.__t.d.close('code'));
     await expect(dlg).toHaveCount(0);
     expect(await page.evaluate(() => window.__t.d.result)).toBe('code');
+  });
+
+  test('D12 an action can be disabled with a reason, hidden and changed after open; setBusy(false) restores each action\'s own state (v1.3.8, item 11b)', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const calls = [];
+      const d = openDialog(document, {
+        title: 'Import',
+        content: 'x',
+        actions: [
+          { label: 'Cancel', value: 'cancel' },
+          { label: 'Replace', value: 'replace', kind: 'danger', closes: false, disabled: true, reason: 'The file is too big.' },
+          { label: 'Merge', value: 'merge', kind: 'primary', closes: false },
+          { label: 'Export now', value: 'export', closes: false, hidden: true },
+          { label: 'Done', value: 'done', hidden: true },
+        ],
+        initialFocus: 'merge',
+        onAction: (value) => { calls.push(value); },
+      });
+      window.__t = { d, calls };
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    const button = (name) => dlg.locator('.dlg-actions button', { hasText: name });
+    const press = (name) => button(name).evaluate((el) => el.click()); // a plain click: Playwright's own click waits for an enabled button
+    const state = (name) => button(name).evaluate((el) => {
+      const ref = el.getAttribute('aria-describedby');
+      return {
+        ariaDisabled: el.getAttribute('aria-disabled'),
+        title: el.getAttribute('title'),
+        described: ref === null ? null : document.getElementById(ref)?.textContent ?? '(no node)',
+        describedHidden: ref === null ? null : document.getElementById(ref)?.hidden,
+        describedOutside: ref === null ? null : !el.contains(document.getElementById(ref)),
+        disabledAttr: el.disabled,
+        hidden: el.hidden,
+      };
+    });
+
+    // At open: Replace is disabled with its reason (aria-disabled, title, a hidden description outside the button, never the disabled attribute); the two
+    // hidden actions are not shown.
+    expect(await state('Replace')).toEqual({
+      ariaDisabled: 'true', title: 'The file is too big.', described: 'The file is too big.', describedHidden: true, describedOutside: true, disabledAttr: false, hidden: false,
+    });
+    expect(await state('Merge')).toMatchObject({ ariaDisabled: null, title: null, described: null, hidden: false });
+    await expect(button('Replace')).toHaveAccessibleDescription('The file is too big.');
+    await expect(button('Export now')).toBeHidden();
+    await expect(button('Done')).toBeHidden();
+    expect((await state('Export now')).hidden).toBe(true);
+
+    // A disabled action ignores clicks and Enter, and keeps the focus.
+    await button('Replace').focus();
+    await press('Replace');
+    await page.keyboard.press('Enter');
+    await expect(button('Replace')).toBeFocused();
+    expect(await page.evaluate(() => window.__t.calls)).toEqual([]);
+
+    // The Tab order holds neither hidden action; the disabled one is in it.
+    const seen = new Set();
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Tab');
+      seen.add(await page.evaluate(() => document.activeElement.textContent));
+    }
+    expect([...seen].sort()).toEqual(['Cancel', 'Merge', 'Replace', '✕'].sort());
+
+    // setBusy: every action marked; off, each action goes back to its own state (Replace stays disabled with its reason, Merge is enabled again).
+    await page.evaluate(() => window.__t.d.setBusy(true));
+    expect((await state('Merge')).ariaDisabled).toBe('true');
+    expect((await state('Replace')).ariaDisabled).toBe('true');
+    await press('Merge');
+    expect(await page.evaluate(() => window.__t.calls)).toEqual([]);
+    await page.evaluate(() => window.__t.d.setBusy(false));
+    expect(await state('Merge')).toMatchObject({ ariaDisabled: null, title: null, described: null });
+    expect(await state('Replace')).toMatchObject({ ariaDisabled: 'true', title: 'The file is too big.', described: 'The file is too big.' });
+    await press('Replace');
+    expect(await page.evaluate(() => window.__t.calls)).toEqual([]);
+    await press('Merge');
+    expect(await page.evaluate(() => window.__t.calls)).toEqual(['merge']);
+
+    // An action disabled while the dialog is busy stays disabled after it.
+    await page.evaluate(() => {
+      window.__t.d.setBusy(true);
+      window.__t.d.setAction('merge', { disabled: true, reason: 'Already merging.' });
+      window.__t.d.setBusy(false);
+    });
+    expect(await state('Merge')).toMatchObject({ ariaDisabled: 'true', title: 'Already merging.', described: 'Already merging.' });
+
+    // setAction: show a hidden action, enable a disabled one (title and description go), disable again with a new reason, hide again.
+    await page.evaluate(() => {
+      window.__t.d.setAction('export', { hidden: false });
+      window.__t.d.setAction('replace', { disabled: false });
+      window.__t.d.setAction('merge', { disabled: false });
+    });
+    await expect(button('Export now')).toBeVisible();
+    expect(await state('Replace')).toMatchObject({ ariaDisabled: null, title: null, described: null });
+    await press('Export now');
+    await press('Replace');
+    expect(await page.evaluate(() => window.__t.calls)).toEqual(['merge', 'export', 'replace']);
+    await page.evaluate(() => {
+      window.__t.d.setAction('replace', { disabled: true, reason: 'Wait.' });
+      window.__t.d.setAction('export', { hidden: true });
+    });
+    expect(await state('Replace')).toMatchObject({ ariaDisabled: 'true', title: 'Wait.', described: 'Wait.' });
+    await expect(button('Export now')).toBeHidden();
+    // an action that closes: shown by setAction, it closes the dialog with its value
+    await page.evaluate(() => window.__t.d.setAction('done', { hidden: false }));
+    await button('Done').click();
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('done');
+
+    // Bad arguments are TypeErrors naming the function and the field, never the value.
+    const messages = await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const out = [];
+      const attempt = (fn) => { try { fn(); out.push(null); } catch (e) { out.push(`${e.name}: ${e.message}`); } };
+      attempt(() => openDialog(document, { title: 't', actions: [{ label: 'a', value: 'a', disabled: true }] }));
+      attempt(() => openDialog(document, { title: 't', actions: [{ label: 'a', value: 'a', disabled: true, reason: '' }] }));
+      attempt(() => openDialog(document, { title: 't', actions: [{ label: 'a', value: 'a', disabled: 'SECRET' }] }));
+      attempt(() => openDialog(document, { title: 't', actions: [{ label: 'a', value: 'a', hidden: 'SECRET' }] }));
+      attempt(() => openDialog(document, { title: 't', actions: [{ label: 'a', value: 'a', reason: 5 }] }));
+      const d = openDialog(document, { title: 'Again', content: 'x', actions: [{ label: 'Go', value: 'go' }] });
+      attempt(() => d.setAction('SECRET', { hidden: true }));
+      attempt(() => d.setAction(5, { hidden: true }));
+      attempt(() => d.setAction('go', null));
+      attempt(() => d.setAction('go', { disabled: true }));
+      attempt(() => d.setAction('go', { disabled: 'SECRET', reason: 'r' }));
+      attempt(() => d.setAction('go', { hidden: 'SECRET' }));
+      attempt(() => d.setAction('go', { reason: 5 }));
+      attempt(() => d.setAction('go', { disabled: true, reason: '' }));
+      out.push(d.element.querySelector('button.primary-btn, .dlg-actions button').getAttribute('aria-disabled'));
+      window.__t = { d };
+      return out;
+    });
+    expect(messages.slice(0, 5)).toEqual([
+      'TypeError: openDialog: actions[0].reason must be a non-empty string when the action is disabled',
+      'TypeError: openDialog: actions[0].reason must be a non-empty string when the action is disabled',
+      'TypeError: openDialog: actions[0].disabled must be a boolean',
+      'TypeError: openDialog: actions[0].hidden must be a boolean',
+      'TypeError: openDialog: actions[0].reason must be a string',
+    ]);
+    expect(messages.slice(5, 13)).toEqual([
+      'TypeError: setAction: value must be the value of an action of this dialog',
+      'TypeError: setAction: value must be the value of an action of this dialog',
+      'TypeError: setAction: the change must be an object',
+      'TypeError: setAction: change.reason must be a non-empty string when the action is disabled',
+      'TypeError: setAction: change.disabled must be a boolean',
+      'TypeError: setAction: change.hidden must be a boolean',
+      'TypeError: setAction: change.reason must be a string',
+      'TypeError: setAction: change.reason must be a non-empty string when the action is disabled',
+    ]);
+    expect(messages.join('\n')).not.toContain('SECRET');
+    expect(messages[13]).toBeNull(); // a refused change left the action as it was
+    await page.evaluate(() => window.__t.d.close());
+    await expect(dlg).toHaveCount(0);
   });
 });
 
