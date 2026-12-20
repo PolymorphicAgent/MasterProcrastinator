@@ -580,6 +580,13 @@ describe('outcomes of an import', () => {
     });
     assert.equal(out.text, "Tasks imported; tiles and themes couldn't be saved: storage is full.");
     assert.deepEqual([out.kind, out.undo, out.closeDialog, out.exportNow], ['error', true, false, true]);
+    // a Replace's Undo writes the whole list back: its partial warns (a Merge's inverse patches do not) (FX8-5)
+    const replace = importOutcome({
+      status: 'partial', mode: 'replace', tasks: { status: 'written', counts: {} }, groups: {}, failed: [{ group: 'tiles', key: KEYS.tiles, cause: 'full' }], undo: { kind: 'import' },
+    });
+    assert.equal(replace.text, "Tasks imported; tiles couldn't be saved: storage is full. Undo discards changes made since.");
+    assert.equal(replace.undo, true);
+    assert.doesNotMatch(importOutcome({ status: 'partial', mode: 'replace', tasks: { status: 'written', counts: {} }, groups: {}, failed: [{ group: 'tiles', cause: 'full' }] }).text, /Undo/, 'no record, no Undo to warn about');
     const none = importOutcome({ status: 'partial', tasks: { status: 'noop' }, groups: {}, failed: [{ group: 'settings', cause: 'unavailable' }] });
     assert.match(none.text, /^Part of the import was saved; settings couldn't be saved: storage didn't respond\.$/);
   });
@@ -631,7 +638,8 @@ describe('outcomes of a restore and an undo', () => {
   test('noop, partial, failed and refused', () => {
     assert.equal(restoreOutcome({ status: 'noop' }, 'Daily').text, 'Nothing to restore: your tasks already match this copy.');
     const partial = restoreOutcome({ status: 'partial', failed: [{ group: 'settings', cause: 'full' }], undo: {} }, 'Daily');
-    assert.equal(partial.text, "Tasks restored; settings couldn't be saved: storage is full.");
+    assert.equal(partial.text, "Tasks restored; settings couldn't be saved: storage is full. Undo discards changes made since.");
+    assert.equal(restoreOutcome({ status: 'partial', failed: [{ group: 'settings', cause: 'full' }] }, 'Daily').text, "Tasks restored; settings couldn't be saved: storage is full.", 'no record, no Undo to warn about');
     assert.deepEqual([partial.undo, partial.exportNow, partial.closeDialog], [true, true, false]);
     const backup = restoreOutcome({ status: 'failed', stage: 'backup', cause: 'unavailable' }, 'Daily');
     assert.equal(backup.text, "Couldn't save a safety backup first (storage didn't respond), so nothing was restored.");

@@ -271,13 +271,14 @@ export const DATA_WORDS = Object.freeze({
   foreignShadowAsk: 'Keep the stored list to go on.',
   // results
   undone: 'Undone.',
+  undoDiscards: ' Undo discards changes made since.',
   undoUnsure: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The safety backup saved first holds it.",
   undoUnsureImport: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The 'Before an import' backup in Settings › Data holds it.",
   undoUnsureRestore: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The 'Before a restore' backup in Settings › Data holds it.",
   undoneKept: 'Undone. Changes made elsewhere were kept.',
   alreadyUndone: 'Already undone.',
   undoNothing: 'Nothing was undone: the changes were made again elsewhere.',
-  putBackDone: 'Put back the tasks from before.',
+  putBackDone: 'Put back the tasks from before. Undo discards changes made since.',
   putBackChanged: 'Your tasks changed meanwhile, so nothing was put back. Try Restore again.',
   putBackNone: 'Nothing was put back: the list stored now is the one from before.',
   gaveUp: 'Answer the question about the older tab first.',
@@ -696,7 +697,9 @@ export function importOutcome(result) {
       const { names, cause } = failedGroups(result);
       const t = isObj(result.tasks) ? result.tasks : {};
       const lead = t.status === 'written' ? 'Tasks imported' : 'Part of the import was saved';
-      return outcome('error', `${lead}; ${groupsText(names)} couldn't be saved: ${causeText(cause)}.`, { undo: hasUndo, exportNow: true });
+      // a Replace's Undo writes the whole list from before back, as a restore's does: it warns where it is offered
+      const warn = hasUndo && result.mode === 'replace' && t.status === 'written' ? DATA_WORDS.undoDiscards : '';
+      return outcome('error', `${lead}; ${groupsText(names)} couldn't be saved: ${causeText(cause)}.${warn}`, { undo: hasUndo, exportNow: true });
     }
     case 'failed':
       return result.stage === 'backup'
@@ -723,7 +726,7 @@ export function restoreOutcome(result, label) {
     case 'noop': return outcome('info', 'Nothing to restore: your tasks already match this copy.', { closeDialog: true });
     case 'partial': {
       const { names, cause } = failedGroups(result);
-      return outcome('error', `Tasks restored; ${groupsText(names)} couldn't be saved: ${causeText(cause)}.`, { undo: hasUndo, exportNow: true });
+      return outcome('error', `Tasks restored; ${groupsText(names)} couldn't be saved: ${causeText(cause)}.${hasUndo ? DATA_WORDS.undoDiscards : ''}`, { undo: hasUndo, exportNow: true });
     }
     case 'failed':
       return result.stage === 'backup'

@@ -360,7 +360,7 @@ describe('the buttons act', () => {
     assert.deepEqual(w.log.applies, [{ plan: { p: 1 }, boxes: { themes: false, tiles: false, settings: false } }]);
     assert.deepEqual(w.log.dismissed, ['foreign:b_foreign_1']);
     const t = w.log.toasts.at(-1);
-    assert.equal(t.text, 'Put back the tasks from before.');
+    assert.equal(t.text, 'Put back the tasks from before. Undo discards changes made since.');
     assert.equal(t.action.label, 'Undo');
     assert.equal(t.action.undo, true);
     t.action.run();
