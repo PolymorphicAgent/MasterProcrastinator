@@ -326,6 +326,20 @@ describe('the import dialog', () => {
     settingsBox.fire('change');
     assert.equal(g.states.get('merge').disabled, false);
   });
+
+  test('gates at open: a group that is ticked by default and over its limit disables its modes with the reason at once (FX8-2)', async () => {
+    const over = { sizeOk: false, groupsOk: { themes: false, tiles: true, settings: true } };
+    const w = world({ previews: [{ status: 'ok', plan: {}, preview: importPreview({ merge: mergePart(over), replace: replacePart(over) }) }] });
+    await pickAndImport(w.doc, w.opts).importFile(fileOf('a.json', '{}'));
+    const d = w.log.dialogs[0];
+    assert.equal(d.boxes()[0].checked, true, 'Themes is ticked by default');
+    assert.deepEqual([d.states.get('merge').disabled, d.states.get('replace').disabled], [true, true]);
+    assert.match(d.states.get('merge').reason, /\S/);
+    assert.match(d.states.get('replace').reason, /\S/);
+    d.boxes()[0].checked = false;
+    d.boxes()[0].fire('change');
+    assert.deepEqual([d.states.get('merge').disabled, d.states.get('replace').disabled], [false, false], 'unticking the group over its limit lifts the gate');
+  });
 });
 
 describe('the apply', () => {

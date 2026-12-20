@@ -108,6 +108,8 @@ function openPlanDialog(doc, env, cfg, first) {
   };
   const gatesNow = () => cfg.gates(preview, boxesNow());
 
+  // the boxes' defaults count from the first gate on (a default-ticked group over its limit disables its modes at open)
+  for (const b of cfg.groups(preview)) if (!Object.hasOwn(state, b.id)) state[b.id] = b.checked;
   const initialGates = gatesNow();
   const applyActions = cfg.applyActions.map((a) => ({ ...a, closes: false, disabled: initialGates[a.value].disabled, reason: initialGates[a.value].reason }));
   const actions = [
