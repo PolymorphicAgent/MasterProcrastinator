@@ -354,6 +354,27 @@ describe('saveTask: an id-less target is found after the puts', () => {
     assert.equal('id' in list[1], false, 'the neighbour has still no id');
   });
 
+  for (const [label, start] of [
+    ['a null before it', [null, anon('one'), anon('two')]],
+    ['a string and a number before it', ['x', 7, item('t_a'), anon('two')]],
+    ['non-object entries between and after', [anon('one'), null, 3, anon('two'), 'tail']],
+  ]) {
+    test(`${label}: the id-less item is found by its JSON among the views' own list indexes and edited, the non-object entries stay (mutation: the scan stops at views.length)`, async () => {
+      const w = storeWorld({ initial: sealedLocal(JSON.stringify(start)) });
+      const a = await openTab(w);
+      const views = a.store.tasks().views;
+      assert.ok(views.length < start.length, 'the list holds entries that have no view');
+      const target = views.find((v) => v.title === 'two');
+      assert.ok(target.index >= views.length, 'the item sits beyond views.length, where the old scan never looked');
+      const r = await finish(saveTask(a.store, edit({ json: a.store.itemJSON(target.index) }, { fields: { title: 'two edited' } })));
+      assert.equal(r.status, 'written');
+      const list = readList(w);
+      assert.equal(list.length, start.length);
+      assert.deepEqual(list.map((x) => (x !== null && typeof x === 'object' ? x.title : x)), start.map((x) => (x === null || typeof x !== 'object' ? x : x.title === 'two' ? 'two edited' : x.title)));
+      assert.match(list[target.index].id, /^t_/);
+    });
+  }
+
   for (const [label, change] of [
     ['the shown list is reordered while a put is held', (list) => [list[2], list[0], list[1]]],
     ['an item above is deleted while a put is held', (list) => [list[1], list[2]]],

@@ -143,10 +143,13 @@ async function attempt(store, req) {
   } else {
     // An item with no id is found by its JSON, after the puts, in the same synchronous step as the store call: the store resolves an index at the
     // call, so one found before an await could name another item once another tab deleted or moved one.
-    const count = store.tasks().views.length;
+    // The scan walks the views' own list indexes: a non-object entry stays in the list but has no view, so `views.length` is shorter than the list.
     let at = -1;
-    for (let i = 0; i < count && at < 0; i++) {
-      if (store.itemJSON(i) === target.json) at = i;
+    for (const v of store.tasks().views) {
+      if (store.itemJSON(v.index) === target.json) {
+        at = v.index;
+        break;
+      }
     }
     if (at < 0) {
       if (ids.length > 0) cleanUp(fileStore, ids);

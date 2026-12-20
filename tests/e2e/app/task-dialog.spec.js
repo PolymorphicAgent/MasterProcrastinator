@@ -13,7 +13,7 @@
 //   D8c     `filesRefusal` never refusing (the chooser opens)
 //   D9      the dialog never in view mode (D9b too)
 //   D10     list.js not sending the focus to `#list` when the opener is gone
-//   D11     the target sent as `{ index }` instead of `{ json }`
+//   D11     the target sent as `{ index }` instead of `{ json }`;  D11c  saveTask's id-less scan stopping at `views.length`
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -564,6 +564,23 @@ test('D11. an id-less task is editable: its first Save gives it a t_ id and touc
   expect(list[1].id).toMatch(/^t_/);
   expect(JSON.stringify(list[0])).toBe(JSON.stringify(ALPHA));
   expect(JSON.stringify(list[2])).toBe(JSON.stringify(CHARLIE));
+});
+
+test('D11c. an id-less task after a non-object entry is editable: the list [null, Alpha, Nameless] saves the edit on it and keeps the null', async ({ page }) => {
+  const { id, ...idless } = item('x', 'Nameless', { description: 'no id' });
+  const ALPHA = item('t_a', 'Alpha');
+  await open(page, [null, ALPHA, idless]);
+  const dialog = await openEdit(page, 'Nameless');
+  await fieldsOf(dialog).title.fill('Nameless edited');
+  await fieldsOf(dialog).save.click();
+  await expect(toastOf(page)).toHaveText(`${WORDS.saved('Nameless edited')}Undo`);
+  await expect(page.locator('dialog')).toHaveCount(0);
+  const list = await storedList(page);
+  expect(list.length).toBe(3);
+  expect(list[0]).toBeNull();
+  expect(JSON.stringify(list[1])).toBe(JSON.stringify(ALPHA));
+  expect(list[2].title).toBe('Nameless edited');
+  expect(list[2].id).toMatch(/^t_/);
 });
 
 for (const other of ['reorders', 'deletes the item above']) {
