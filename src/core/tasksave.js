@@ -134,18 +134,19 @@ async function attempt(store, req) {
     for (const name of LEGACY_INLINE) if (!remove.includes(name)) remove.push(name); // patchItem's guard 2: a hidden leftover would come back
   }
 
+  const { target } = req;
   let pending;
   if (req.mode === 'new') {
     pending = store.addItem(patch, req.place, { from: req.from === null ? undefined : req.from, attachmentChanges });
-  } else if (typeof req.target === 'string') {
-    pending = store.updateItem(req.target, patch, { remove, attachmentChanges });
+  } else if (typeof target === 'string') {
+    pending = store.updateItem(target, patch, { remove, attachmentChanges });
   } else {
     // An item with no id is found by its JSON, after the puts, in the same synchronous step as the store call: the store resolves an index at the
     // call, so one found before an await could name another item once another tab deleted or moved one.
     const count = store.tasks().views.length;
     let at = -1;
     for (let i = 0; i < count && at < 0; i++) {
-      if (store.itemJSON(i) === req.target.json) at = i;
+      if (store.itemJSON(i) === target.json) at = i;
     }
     if (at < 0) {
       if (ids.length > 0) cleanUp(fileStore, ids);

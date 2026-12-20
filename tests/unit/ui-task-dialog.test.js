@@ -984,6 +984,7 @@ describe('the question: a task another tab deleted', () => {
     const question = f.dialogs.opened[1];
     const first = question.click('new');
     const second = question.click('new');
+    const third = question.opts.onAction('new', question.handle); // past the buttons' own busy handling: the dialog's flag alone refuses it
     question.click('discard');
     question.dismiss();
     f.rec.dismiss();
@@ -997,7 +998,7 @@ describe('the question: a task another tab deleted', () => {
     assert.equal(f.rec.closed, null);
     assert.deepEqual({ ...taskDialogState() }, { open: 'edit', saving: true });
     release();
-    await first;
+    await Promise.all([first, third]);
     assert.equal(f.rec.closed, 'saved');
     assert.equal(f.reports.length, 1);
   });
