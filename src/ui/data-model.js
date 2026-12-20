@@ -278,6 +278,7 @@ export const DATA_WORDS = Object.freeze({
   alreadyUndone: 'Already undone.',
   undoNothing: 'Nothing was undone: the changes were made again elsewhere.',
   putBackDone: 'Put back the tasks from before.',
+  putBackChanged: 'Your tasks changed meanwhile, so nothing was put back. Try Restore again.',
   putBackNone: 'Nothing was put back: the list stored now is the one from before.',
   gaveUp: 'Answer the question about the older tab first.',
   // the inline notice

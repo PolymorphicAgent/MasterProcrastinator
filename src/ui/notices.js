@@ -204,6 +204,11 @@ export function createNotices(doc, options) {
       say(DATA_WORDS.putBackNone, 'info');
       return;
     }
+    if (res.status === 'refused' && (res.reason === 'stale-plan' || res.reason === 'changed')) {
+      // the dialogs' sentence says "the numbers are new": this one-click path has no numbers on screen
+      say(DATA_WORDS.putBackChanged, 'error');
+      return;
+    }
     const label = isObj(prev.preview) && isObj(prev.preview.backup) ? restoreLabel(prev.preview.backup) : undefined;
     const out = restoreOutcome(res, label);
     say(out.text, out.kind);

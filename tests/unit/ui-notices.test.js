@@ -384,6 +384,17 @@ describe('the buttons act', () => {
     await settle();
     assert.equal(b.w.log.toasts.at(-1).kind, 'error');
     assert.deepEqual(b.w.log.dismissed, []);
+    // a write between the preview and the apply: a sentence that fits a notice with no numbers on it (FX8-4)
+    for (const refusal of [{ status: 'refused', reason: 'changed', backupId: 'b_prerestore_1' }, { status: 'refused', reason: 'stale-plan' }]) {
+      const r = setup({ id: 'foreign:b', kind: 'foreign', source: 'memory', oneClickRestore: true, backupId: 'b_foreign_1' });
+      r.w.w.apply = refusal;
+      btn(r.row, 'Restore').click();
+      await settle();
+      assert.equal(r.w.log.toasts.at(-1).text, 'Your tasks changed meanwhile, so nothing was put back. Try Restore again.');
+      assert.equal(r.w.log.toasts.at(-1).kind, 'error');
+      assert.doesNotMatch(r.w.log.toasts.at(-1).text, /numbers/);
+      assert.deepEqual(r.w.log.dismissed, []);
+    }
     const c = setup({ id: 'foreign:b', kind: 'foreign', source: 'memory', oneClickRestore: true, backupId: 'b_foreign_1' });
     c.w.w.apply = { status: 'noop' };
     btn(c.row, 'Restore').click();
