@@ -2,7 +2,7 @@
 // v1.3.7's L5, with the real openDialog over the small fake document of tests/helpers/fake-ui-dom.js). The dialogs' own flow stays in tests/e2e/app/firstload.spec.js.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the copy deleted without the question; the copy's
-// status asked in preview mode or without a copy; the offer shown for a copy that is not present; closing Welcome deleting the copy; a held copy shown as deleted;
+// status asked without a copy; the offer shown for a copy that is not present; closing Welcome deleting the copy; a held copy shown as deleted;
 // the buttons left enabled while one action runs; a failed export saying nothing.
 
 import assert from 'node:assert/strict';

@@ -23,6 +23,8 @@
 // `.app-status` visually hidden.
 // Changes on purpose in v1.3.7: styles/ holds ten sheets (`task.css`, linked after `list.css` and before `overlays.css`: the task dialog's form grid, color input,
 // icon and attachment rows) and `taskCssProblems` below asserts its rules, on planted sheets too.
+// Changes on purpose in v1.3.8: styles/ holds eleven sheets (`data.css`, linked after `settings.css` and before `preview.css`: the Data tab's `.kv` rows and
+// `.meter`, the backup rows, the notices, the import and restore dialogs' lines) and `dataCssProblems` below asserts its rules, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -33,9 +35,9 @@ import { REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
+const SHEETS = ['base.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
 /** The order next.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'overlays.css', 'settings.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -128,7 +130,7 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the ten sheets, and next.html links them in order after the vendored fonts', () => {
+  test('holds exactly the eleven sheets, and next.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -590,7 +592,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the ten sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the eleven sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -1025,5 +1027,128 @@ describe('the task judge, on planted sheets (it can fail)', () => {
 
   test('a color literal fails the sheet judge', () => {
     assert.ok(sheetProblems('task.css', swap('color: var(--danger);\n  font-size: 13px;', 'color: #f87171;\n  font-size: 13px;'), TOKENS()).some((p) => /hex #f87171/.test(p)));
+  });
+});
+
+// ---------- v1.3.8: the Data tab, the notices and the data dialogs ----------
+
+/** The rules of styles/data.css that the brief's item 22 fixes: [] when all hold. */
+function dataCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css);
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (selector, decls) => {
+    const body = bodyOf(plain, selector);
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  // F3's rows and meter, on tokens
+  need('.kv', ['display: flex', 'justify-content: space-between', 'border-bottom: 1px dashed var(--border)', 'min-width: 0']);
+  need('.kv > span:first-child', ['color: var(--muted)']);
+  need('.meter', ['height: 8px', 'background: var(--surface-2)', 'overflow: hidden']);
+  need('.meter i', ['display: block', 'background: var(--accent)']);
+  // a long name, cause or count wraps instead of widening the panel or the page
+  need('.kv > span', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.completed-text, .copy-text', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.backup-main', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.notice-text, .notice-note', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.import-lines p, .import-body p', ['overflow-wrap: anywhere']);
+  // a backup row is one line that wraps at a narrow width
+  need('.backup-row', ['display: flex', 'flex-wrap: wrap']);
+  // the notice: classic's translucent panel with a 4 px --warn left border, --danger for a write failure
+  need('.notice', ['border-left: 4px solid var(--warn)', 'color: var(--text)']);
+  if (!/color-mix\(in oklab, var\(--surface-2\) \d+%, transparent\)/.test(bodyOf(plain, '.notice'))) out.push('.notice is not a --surface-2 color-mix');
+  need('.notice.danger', ['border-left-color: var(--danger)']);
+  need('.import-alert, .foreign-alert', ['color: var(--danger)', 'border-left: 3px solid var(--danger)']);
+  // every button of the sheet is a target of at least 24 px
+  for (const sel of ['.kv button', '.backup-actions button', '.notice-actions button, .notice-backup button, .notice a.ghost-btn', '.welcome-copy button']) {
+    const h = /min-height:\s*(\d+)px/.exec(bodyOf(plain, sel));
+    if (h === null || Number(h[1]) < 24) out.push(`${sel} is under 24 px`);
+  }
+  const mq = (q) => mediaBlocks(css, q);
+  const motion = mq('(prefers-reduced-motion: reduce)');
+  if (motion.length !== 1) out.push('the reduced-motion block is missing or repeated');
+  else if (!squash(motion[0]).includes('transition: none;')) out.push('the reduced-motion block does not end the transitions');
+  const forced = mq('(forced-colors: active)');
+  if (forced.length !== 1) out.push('the forced-colors block is missing or repeated');
+  else if (!squash(forced[0]).includes('.meter i { background: Highlight;')) out.push('the forced-colors block does not repaint the meter fill');
+  const narrow = mq('(max-width: 640px)');
+  if (narrow.length !== 1) out.push('the 640 px block is missing or repeated');
+  for (const r of rules) if (/#app\b/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to #app`);
+  return out;
+}
+
+describe('the data sheet (v1.3.8, item 22)', () => {
+  const data = readSheet('data.css');
+
+  test('data.css holds every rule of the brief, and is free of the problems of item 2', () => {
+    assert.deepEqual(dataCssProblems(data), []);
+    assert.deepEqual(sheetProblems('data.css', data, TOKENS()), []);
+  });
+
+  test('no weight 500, no url(, no gradient, no color literal (system colors aside)', () => {
+    assert.doesNotMatch(data, /font-weight\s*:\s*500|url\(|gradient/);
+    assert.deepEqual(colorProblems(data.replace(/CanvasText|Highlight|Mark/g, '')), []);
+  });
+
+  test('every class the Data tab, the notices and the dialogs emit has a rule (the sheet and the modules agree)', () => {
+    const src = (f) => fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', f), 'utf8');
+    const emitted = new Set();
+    for (const f of ['settings/data.js', 'notices.js', 'import.js', 'foreign.js', 'firstload.js']) {
+      for (const m of src(f).matchAll(/make\('[a-z0-9]+', '([a-z0-9 -]+)'/g)) for (const c of m[1].split(' ')) emitted.add(c);
+      for (const m of src(f).matchAll(/className = '([a-z0-9 -]+)'/g)) for (const c of m[1].split(' ')) emitted.add(c);
+    }
+    // classes of other sheets (buttons, forms, the hint line) and ones the module sets only as a marker
+    const elsewhere = new Set(['ghost-btn', 'small', 'danger-btn', 'hint-line', 'check', 'switch', 'btn-text', 'file-name', 'notices-live', 'data-panel', 'sec-title']);
+    const missing = [...emitted].filter((c) => !elsewhere.has(c) && !new RegExp(`\\.${c}(?![a-z0-9-])`).test(data));
+    assert.deepEqual(missing, []);
+  });
+});
+
+describe('the data judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('data.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('a row without its dashed border, a meter fill without --accent, and a notice border that is not --warn fail', () => {
+    assert.ok(dataCssProblems(swap('  border-bottom: 1px dashed var(--border);\n  min-width: 0;\n}\n\n.kv > span {', '  min-width: 0;\n}\n\n.kv > span {')).includes('.kv lacks border-bottom: 1px dashed var(--border)'));
+    assert.ok(dataCssProblems(swap('  background: var(--accent);\n  transition', '  background: var(--primary);\n  transition')).includes('.meter i lacks background: var(--accent)'));
+    assert.ok(dataCssProblems(swap('border-left: 4px solid var(--warn);', 'border-left: 4px solid var(--border);')).includes('.notice lacks border-left: 4px solid var(--warn)'));
+    assert.ok(dataCssProblems(swap('.notice.danger {\n  border-left-color: var(--danger);', '.notice.danger {\n  border-left-color: var(--warn);')).includes('.notice.danger lacks border-left-color: var(--danger)'));
+  });
+
+  test('a notice that is not a translucent --surface-2 mix fails', () => {
+    assert.ok(dataCssProblems(swap('background: color-mix(in oklab, var(--surface-2) 85%, transparent);', 'background: var(--surface-2);')).includes('.notice is not a --surface-2 color-mix'));
+  });
+
+  test('a long word that can widen the panel (min-width or overflow-wrap dropped on a text cell) fails', () => {
+    assert.ok(dataCssProblems(swap('.kv > span {\n  min-width: 0;\n  overflow-wrap: anywhere;\n}', '.kv > span {\n  min-width: 0;\n}')).includes('.kv > span lacks overflow-wrap: anywhere'));
+    assert.ok(dataCssProblems(swap('.backup-main {\n  display: grid;\n  gap: 1px;\n  min-width: 0;', '.backup-main {\n  display: grid;\n  gap: 1px;')).includes('.backup-main lacks min-width: 0'));
+    assert.ok(dataCssProblems(swap('.notice-text,\n.notice-note {\n  margin: 0;\n  min-width: 0;', '.notice-text,\n.notice-note {\n  margin: 0;')).includes('.notice-text, .notice-note lacks min-width: 0'));
+  });
+
+  test('a backup row that does not wrap, and buttons under 24 px, fail', () => {
+    assert.ok(dataCssProblems(swap('  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px 10px;', '  align-items: center;\n  gap: 8px 10px;')).includes('.backup-row lacks flex-wrap: wrap'));
+    assert.ok(dataCssProblems(swap('.backup-actions button {\n  min-height: 28px;', '.backup-actions button {\n  min-height: 20px;')).includes('.backup-actions button is under 24 px'));
+    assert.ok(dataCssProblems(swap('.kv button {\n  min-height: 28px;', '.kv button {\n  color: var(--text);')).includes('.kv button is under 24 px'));
+  });
+
+  test('a missing reduced-motion, forced-colors or 640 px block, and a rule scoped to #app, fail', () => {
+    assert.ok(dataCssProblems(good.replace(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}\n/, '')).includes('the reduced-motion block is missing or repeated'));
+    assert.ok(dataCssProblems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
+    assert.ok(dataCssProblems(good.replace(/@media \(max-width: 640px\) \{[\s\S]*?\n\}\n/, '')).includes('the 640 px block is missing or repeated'));
+    assert.ok(dataCssProblems(`${good}\n#app .kv { color: var(--text); }\n`).includes('#app .kv is scoped to #app'));
+  });
+
+  test('a color literal, a url( and a weight 500 fail the sheet judge', () => {
+    assert.ok(sheetProblems('data.css', swap('color: var(--danger);\n  border-left: 3px solid var(--danger);', 'color: #f87171;\n  border-left: 3px solid var(--danger);'), TOKENS()).some((p) => /hex #f87171/.test(p)));
+    assert.ok(sheetProblems('data.css', `${good}\n.x { background: url(a.png); }\n`, TOKENS()).includes('url('));
+    assert.ok(sheetProblems('data.css', swap('.backup-label {\n  font-weight: 600;', '.backup-label {\n  font-weight: 500;'), TOKENS()).includes('font-weight 500'));
   });
 });

@@ -1,0 +1,352 @@
+/* The Data tab, the notices and the data dialogs (F3 "Data" panel, roadmap section 7 v1.3.8): the `.kv` rows, the `.meter`, the backup rows, the preview copy row,
+   the notices under the toolbar, the import and restore dialogs' lines, the old-tab question and Welcome's copy offer. Theme variables only; no color
+   literal, no url(), weights 400/600/800. The sheet is linked after settings.css and before preview.css. Every text cell has `min-width: 0` and
+   `overflow-wrap: anywhere`, so a long name, a long cause or a narrow dialog never makes the page scroll sideways. */
+
+/* ---------- the panel and F3's .kv rows ---------- */
+.data-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  align-content: start;
+}
+
+.data-panel > h3.sec-title {
+  margin-top: 12px;
+}
+
+.data-panel > h3.sec-title:first-child {
+  margin-top: 0;
+}
+
+/* A heading takes the focus from a deep link (tabindex -1): it keeps the page's ring. */
+.data-panel > h3.sec-title:focus-visible {
+  outline-offset: 4px;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 14px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+  min-width: 0;
+}
+
+.kv > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kv > span:first-child {
+  color: var(--muted);
+}
+
+/* The cell with buttons: they wrap under each other on a narrow panel. */
+.kv > span:last-child:not(:first-child) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.kv button {
+  min-height: 28px;
+}
+
+/* "Export all tasks" with the file name under it (F3's markup: a .btn-text and a small inside the button). */
+.kv button .btn-text,
+.kv button .file-name {
+  display: block;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.kv button .file-name {
+  margin-top: 1px;
+  font: 11px/1.3 var(--mono);
+}
+
+.completed-text,
+.copy-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* F3's meter: a 8 px track with a fill; the number beside it is the value (the meter is aria-hidden). */
+.meter {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width .3s;
+}
+
+/* ---------- the backups ---------- */
+.backup-list {
+  display: grid;
+  min-width: 0;
+}
+
+.backup-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+  min-width: 0;
+}
+
+.backup-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+
+.backup-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.backup-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.backup-count {
+  overflow-wrap: anywhere;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.backup-actions button {
+  min-height: 28px;
+}
+
+/* ---------- the notices (under the toolbar, above the list) ---------- */
+.notices {
+  min-width: 0;
+}
+
+.notices-live {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Classic's translucent panel: --surface-2 at 85% (newapp-contrast.test.js reads the number), a 4 px --warn left border, --danger for a write failure. */
+.notice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warn);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--surface-2) 85%, transparent);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.notice.danger {
+  border-left-color: var(--danger);
+}
+
+.notice-text,
+.notice-note {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-note {
+  font-size: 13px;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice-actions button,
+.notice-backup button,
+.notice a.ghost-btn {
+  min-height: 28px;
+}
+
+/* The classic link is an anchor that looks like the ghost buttons beside it. */
+.notice a.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.notice a.ghost-btn:hover {
+  border-color: color-mix(in oklab, var(--primary-500) 70%, var(--border));
+}
+
+.notice-backups {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notice-backup-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.notice-backup {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.notice-backup-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- the import and restore dialogs, the old-tab question, Welcome's copy offer ---------- */
+dialog.mp-import,
+dialog.mp-restore {
+  width: min(600px, 94vw);
+}
+
+.import-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.import-lines {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.import-lines p,
+.import-body p {
+  overflow-wrap: anywhere;
+}
+
+.import-groups {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.import-group {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.import-group label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-detail {
+  display: block;
+  margin-left: 26px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.import-alert,
+.foreign-alert {
+  margin: 0;
+  color: var(--danger);
+  border-left: 3px solid var(--danger);
+  padding-left: 10px;
+  overflow-wrap: anywhere;
+}
+
+.import-alert:empty,
+.foreign-alert:empty {
+  display: none;
+}
+
+.welcome-copy,
+.welcome-copy-text {
+  overflow-wrap: anywhere;
+}
+
+.welcome-copy button {
+  min-height: 28px;
+  margin: 2px 2px 0 0;
+}
+
+.mp-foreign .dlg-body,
+.mp-gaps .dlg-body {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- narrow, motion and forced colors ---------- */
+@media (max-width: 640px) {
+  .kv > span:last-child:not(:first-child) {
+    justify-content: flex-start;
+  }
+
+  .backup-actions {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter i {
+    transition: none;
+  }
+}
+
+/* Forced colors: the fill and the left borders are repainted from the system palette, so they stay visible. */
+@media (forced-colors: active) {
+  .meter {
+    border-color: CanvasText;
+  }
+
+  .meter i {
+    background: Highlight;
+  }
+
+  .notice {
+    border-left-color: Mark;
+  }
+
+  .notice.danger {
+    border-left-color: CanvasText;
+  }
+}

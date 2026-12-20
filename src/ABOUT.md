@@ -5,7 +5,7 @@ A task manager that runs entirely in your browser. Your tasks and attachments ar
 This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other (the preview at next.html works on a copy).
 
 ## Before you start
-1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Until export arrives here, use **⭳ Export** in [the classic version](v1/) to save a backup file.
+1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Save a backup file with **Export all tasks** (**Ctrl+S**, or ⌘S): in **Settings ⚙️ › Data** or the ⋯ menu.
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
 ## Your tasks
@@ -16,6 +16,10 @@ This is the new version of Master Procrastinator. It is still being built, so so
 - Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
 - A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
+
+## Your data
+- **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
+- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.
 
 ## Themes
 - Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.

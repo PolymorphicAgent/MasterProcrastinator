@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, io, exporter, copy, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -7,14 +7,17 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
 // `mp.classic` (the version choice, D26) is never read or written here.
 
-import { LOCK_PREVIEW, createAdapters, createLocalAdapter } from './core/adapters.js';
+import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
+import { createIO } from './core/io.js';
+import { createPreviewCopy } from './core/previewcopy.js';
+import { createStorageInfo } from './core/storage.js';
 import { createStore } from './core/store.js';
 import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
@@ -33,9 +36,12 @@ import { createSortControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
 import { storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
-import { wireNewKey } from './ui/keyboard.js';
+import { wireExportKey, wireNewKey } from './ui/keyboard.js';
 import { dragActive } from './ui/pointer-drag.js';
 import { runFirstLoad } from './ui/firstload.js';
+import { createExporter } from './ui/exporter.js';
+import { createNotices } from './ui/notices.js';
+import { watchForeign } from './ui/foreign.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
@@ -65,16 +71,19 @@ if (mode === 'real') banner.hide(); // the real app has no preview banner
 const theme = createThemeEngine(document);
 
 /**
- * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then Settings. "Filter…" opens the
- * search bar like "Search tasks…" until v1.4.0's type filter points it at the type select.
+ * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings.
+ * "Filter…" opens the search bar like "Search tasks…" until v1.4.0's type filter points it at the type select. Export is the page's one exporter: disabled with a
+ * reason while an export runs.
  */
 function moreItems(settings) {
+  const exporting = S.exporter !== null && S.exporter.running();
   return [
     { heading: 'Where did these go?' },
     { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
     { label: 'Filter…', hint: 'by text', onSelect: () => S.list.openSearch('search') },
     { label: 'Sort…', hint: 'manual by default', onSelect: () => S.list.openSearch('sort') },
     '-',
+    { label: 'Export all tasks', hint: 'Ctrl+S', onSelect: () => S.exporter.run(), disabled: exporting, reason: 'An export is running.' },
     { label: 'Settings', onSelect: settings },
   ];
 }
@@ -106,6 +115,13 @@ const S = {
   particles: null,
   sort: null,
   list: null,
+  storage: null,
+  io: null,
+  exporter: null,
+  copy: null,
+  data: null,
+  notices: null,
+  foreign: null,
 };
 
 function setBootStatus(status) {
@@ -130,6 +146,9 @@ function result(status, extra = {}) {
     particles: extra.particles ?? null,
     list: extra.list ?? null,
     tasks: extra.tasks ?? null,
+    io: extra.io ?? null,
+    exporter: extra.exporter ?? null,
+    copy: extra.copy ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -381,8 +400,11 @@ async function start() {
   // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" opens the task
   // dialog (or says why the store can't take a task: nothing to view), Settings opens its dialog.
   theme.connect(store);
-  // `S.particles` is read when Settings opens; it is set in this same synchronous step (below), so no click can reach Settings before it.
-  const settings = () => openSettings(document, { theme, version, mode, particles: S.particles });
+  // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
+  const settingsOptions = () => ({ theme, version, mode, particles: S.particles, data: S.data });
+  const settings = () => openSettings(document, settingsOptions());
+  /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
+  const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });
   shell.ready({
     onNew: () => openNew(store),
     onSettings: settings,
@@ -401,7 +423,20 @@ async function start() {
   });
   S.sort = createSortControl({ local });
   S.sort.connect(store);
-  S.list = createList(document, { store, files, sort: S.sort, raster });
+  // The data surfaces (v1.3.8), in the same synchronous step: the storage readout, the io over the store, the page's one exporter (every Export entry runs it),
+  // Ctrl+S, the notices, the old-tab question and, in real mode only, the preview copy (its check runs in the background, never before `ready`).
+  S.storage = createStorageInfo();
+  S.io = createIO({ store, local, app: version, build, storage: S.storage });
+  S.exporter = createExporter(document, { io: S.io, store });
+  if (mode === 'real') {
+    S.copy = createPreviewCopy({ adapters, copyAdapter: createPreviewCopyAdapter(), files: () => store.fileStore(), io: S.io });
+    S.copy.status().catch(throwLater); // it never rejects but for a wrong argument of its own
+  }
+  S.data = Object.freeze({ store, io: S.io, exporter: S.exporter, storage: S.storage, copy: S.copy });
+  wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
+  S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
+  S.foreign = watchForeign(document, { store, exporter: S.exporter });
+  S.list = createList(document, { store, files, sort: S.sort, raster, onExport: () => S.exporter.run() });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),
@@ -410,7 +445,7 @@ async function start() {
     live: () => !S.dead,
   });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
-  const firstLoad = runFirstLoad(document, { mode, store, local, version });
+  const firstLoad = runFirstLoad(document, { mode, store, local, version, previewCopy: S.copy });
 
   const preview = mode === 'preview'
     ? Object.freeze({
@@ -438,7 +473,8 @@ async function start() {
   }, PERIOD_MS);
 
   const tasks = Object.freeze({ state: () => taskDialogState() });
-  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks });
+  const copy = S.copy === null ? null : Object.freeze({ status: () => S.copy.status() });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks, io: S.io, exporter: S.exporter, copy });
 }
 
 async function run() {

@@ -30,6 +30,11 @@
 // on the dialog's --surface (4.5:1; --warn is also the reason's left border, 3:1), the --focus ring (3:1), and on an attachment pill (task.css: its base token
 // at N% over --surface, read from the sheet) --link, --muted (a removing row is --muted, struck through, with no opacity) and the ring. A `--muted` that is fine
 // on the dialog but not on a solid --surface-2 pill would fail, which the planted case shows.
+//
+// v1.3.8 (Data tab, item 22): `dataPairsOf` judges the notices and the Data panel over each of the ten presets and both modes. A notice is `--surface-2` at the
+// alpha data.css gives it (`dataTints`) over the page's --bg; its --text and --muted (4.5:1), its buttons' --danger text (4.5:1), the --focus ring (3:1) and
+// its --warn and --danger left borders against the notice and against --bg (3:1, non-text parts). The Data panel's --muted rows, --danger alert and --accent
+// meter fill sit on the dialog's --surface and the meter's --surface-2 track (4.5:1, 4.5:1 and 3:1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -591,5 +596,83 @@ describe('the task dialog (v1.3.7, item 17)', () => {
   test('a sheet whose pill background is not a surface mix throws, so a changed rule is not judged on a stale number', () => {
     assert.throws(() => taskTints('.mp-task .attachment-pill { background: var(--surface); }'), /attachment-pill/);
     assert.deepEqual({ ...taskTints('.mp-task .attachment-pill { background: color-mix(in oklab, var(--surface-2) 50%, transparent); }') }, { base: '--surface-2', alpha: 0.5 });
+  });
+});
+
+// ---------- v1.3.8: the notices and the Data panel ----------
+
+/** The notice's tint of data.css: `{ base: '--surface-2' | ..., alpha }` read from the `.notice` rule's background; a throw for any other rule. */
+export function dataTints(dataCss) {
+  const m = /(?:^|\})\s*\.notice\s*\{[^}]*background:\s*color-mix\(in oklab, var\((--[a-z0-9-]+)\) (\d+)%, transparent\)/.exec(dataCss);
+  if (m === null) throw new Error('the .notice rule is not a color-mix of a token over transparent');
+  return Object.freeze({ base: m[1], alpha: Number(m[2]) / 100 });
+}
+
+/** The notices' and the Data panel's pairs, for one theme: [label, ratio, foreground, background]. */
+export function dataPairsOf(theme, tints) {
+  const c = (name) => colorOf(theme, name);
+  const notice = over(c(tints.base), tints.alpha, c('--bg'));
+  const out = [];
+  for (const name of ['--text', '--muted']) out.push([`${name} on a notice`, 4.5, c(name), notice]);
+  out.push(['--danger (a Delete button\'s text) on a notice', 4.5, c('--danger'), notice]);
+  out.push(['--focus ring on a notice', 3, c('--focus'), notice]);
+  for (const name of ['--warn', '--danger']) {
+    out.push([`${name} (the notice's left border) on the notice`, 3, c(name), notice]);
+    out.push([`${name} (the notice's left border) on --bg`, 3, c(name), c('--bg')]);
+  }
+  out.push(['--muted (a .kv row, a backup\'s meta) on the dialog', 4.5, c('--muted'), c('--surface')]);
+  out.push(['--danger (an import alert) on the dialog', 4.5, c('--danger'), c('--surface')]);
+  out.push(['the meter fill (--accent) on its --surface-2 track', 3, c('--accent'), c('--surface-2')]);
+  return out;
+}
+
+/** The pairs of the notices and the Data panel that miss their ratio, as strings. */
+export function dataFailuresOf(themes, tints) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of dataPairsOf(theme, tints)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the notices and the Data panel (v1.3.8, item 22)', () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const tints = dataTints(readSheet('data.css'));
+
+  test('the notice is --surface-2 at 85% over the page, and the ten presets and both modes pass every pair', () => {
+    assert.deepEqual({ ...tints }, { base: '--surface-2', alpha: 0.85 });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(dataFailuresOf(presets, tints), []);
+    assert.deepEqual(dataFailuresOf(modes, tints), []);
+  });
+
+  test('each theme is judged on 11 pairs', () => {
+    for (const theme of Object.values(presets)) assert.equal(dataPairsOf(theme, tints).length, 11);
+  });
+
+  test('planted: a --muted that is fine on the dialog but not on the notice fails by name', () => {
+    const f = dataFailuresOf({ Midnight: { ...presets.Midnight, '--muted': '#6c7a92' } }, tints);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --muted on a notice')), f.join('\n'));
+  });
+
+  test('planted: a notice tinted with --primary at 50% fails --text or --muted in some preset', () => {
+    const f = dataFailuresOf(presets, { base: '--primary', alpha: 0.5 });
+    assert.ok(f.some((l) => / on a notice is /.test(l)), f.join('\n'));
+  });
+
+  test('planted: a --warn border too close to the page and a pale meter fill fail by name', () => {
+    const f = dataFailuresOf({ Midnight: { ...presets.Midnight, '--warn': '#1c2a45', '--accent': '#1f2d48' } }, tints);
+    assert.ok(f.some((l) => l.startsWith("Midnight: --warn (the notice's left border) on --bg")), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Midnight: the meter fill (--accent) on its --surface-2 track')), f.join('\n'));
+  });
+
+  test('a sheet whose notice background is not a token mix throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => dataTints('.notice { background: var(--surface-2); }'), /\.notice rule/);
+    assert.deepEqual({ ...dataTints('.x { color: red; } .notice { background: color-mix(in oklab, var(--surface) 60%, transparent); }') }, { base: '--surface', alpha: 0.6 });
   });
 });
