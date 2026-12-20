@@ -1202,7 +1202,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 15 scenes x 3 widths of PNGs (450: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 19 scenes x 3 widths of PNGs (570: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2405,7 +2405,7 @@ table at the switch-over). The root stays classic until the switch-over.
     - every guard (typing, modifiers, repeat, IME, an open dialog);
     - double submit;
     - imported HTML and SVG files.
-- [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
+- [x] **v1.3.8 — Data tab** ★ 🚩 CP-2a
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
