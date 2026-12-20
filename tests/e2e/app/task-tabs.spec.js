@@ -1,0 +1,267 @@
+// The task dialog beside other tabs (v1.3.7; roadmap section 4.4: a tab keeps only UI drafts, so a Save patches the FRESH item): a task another tab deleted is
+// offered Save as new (every field of the copy read at the open, a fresh id, at the top) or Discard; another tab's reorder, rename, added or removed
+// attachment is kept; the later save wins a field both changed. Two pages of one context: v2 and v2, and v2 and classic 1.1 at the root (`openClassic`, its
+// pages without WebGL). Real mode on /real.html, the three Chromium projects.
+//
+// Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
+//   TT1   Save as new ignoring `from` (the copy loses the seed's description and its unknown field)
+//   TT1b  no in-flight flag on the question (two clicks make two tasks and two sets of records)
+//   TT7   `patch.attachments` built from the dialog's view instead of `attachmentChanges` (the store refuses a list that would drop the attachment another tab added: the Save fails and the dialog stays)
+
+import { test, expect } from '@playwright/test';
+import { guard } from '../../helpers/guard.js';
+import { STORAGE_SPY } from '../classic/store-support.js';
+import { cardOf, renameIn } from '../classic/store-support.js';
+import { answerDialogs } from '../classic/tasks-support.js';
+import { fakeLog, fakes } from '../classic/inline-support.js';
+import { WORDS } from '../../../src/ui/list-model.js';
+import { TASK_WORDS } from '../../../src/ui/task-model.js';
+import {
+  cardTitles, dragCard, noWebGL, openCardMenu, openEdit, pickFiles, realRecordIds, seedList, storeIdle, storedList, taskDialog,
+} from './support.js';
+import { openA, openClassic, openV2, taskWrites } from './tabs-support.js';
+
+test.beforeEach(async ({ context }) => {
+  await noWebGL(context);
+});
+
+guard();
+
+const item = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
+const toastOf = (page) => page.locator('#toasts .toast, dialog .toast').first();
+const storedTitles = async (page) => (await storedList(page)).map((t) => t.title);
+const classicTitles = (page) => page.locator('.todo-item .title').allTextContents();
+const textFile = (name, text = name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text, 'utf8') });
+const questionOf = (page) => page.getByRole('dialog', { name: TASK_WORDS.questionTitle, exact: true });
+const fieldsOf = (dialog) => ({
+  title: dialog.getByRole('textbox', { name: 'Title', exact: true }),
+  description: dialog.getByRole('textbox', { name: /^Description/ }),
+  save: dialog.getByRole('button', { name: 'Save', exact: true }),
+});
+
+const SEED = () => [
+  item('t_a', 'Alpha', { description: 'original', zzFuture: { nested: [1, { a: 'b' }] } }),
+  item('t_b', 'Bravo'),
+  item('t_c', 'Charlie'),
+];
+
+/** Seed `list` and `files`, put the fakes (when `config`) and the Storage spy on, and make the seed page tab A (v2, ready). */
+async function tabA(page, list, { files = [], config = null } = {}) {
+  await seedList(page, list, { files });
+  if (config !== null) await fakes(page, config);
+  await page.addInitScript(STORAGE_SPY);
+  await openA(page);
+}
+
+/** A has Alpha open in the dialog with a changed title and one staged file; B deletes Alpha from its menu; A's Save asks. Resolves `{ b, dialog, question, before }`. */
+async function deletedUnderA(page, context) {
+  await tabA(page, SEED(), { config: {} });
+  const b = await openV2(context);
+  const dialog = await openEdit(page, 'Alpha');
+  await fieldsOf(dialog).title.fill('Alpha edited');
+  await pickFiles(page, TASK_WORDS.addFiles, textFile('staged.txt'));
+  const menu = await openCardMenu(b, 'Alpha');
+  await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => storedTitles(b)).toEqual(['Bravo', 'Charlie']);
+  const before = await realRecordIds(page);
+  await fieldsOf(dialog).save.click();
+  const question = questionOf(page);
+  await expect(question).toBeVisible();
+  await expect(question).toContainText(TASK_WORDS.questionText);
+  return { b, dialog, question, before };
+}
+
+test('TT1. A edits a task that B deleted: Save asks; Save as new adds it first with a fresh id, its stamps, the seed\'s unknown field and the staged file', async ({ page, context }) => {
+  const { dialog, question } = await deletedUnderA(page, context);
+  const before = Date.now();
+  await question.getByRole('button', { name: TASK_WORDS.saveAsNew, exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(toastOf(page)).toHaveText(`${WORDS.added('Alpha edited')}Undo`);
+  const list = await storedList(page);
+  expect(list.map((t) => t.title)).toEqual(['Alpha edited', 'Bravo', 'Charlie']);
+  const made = list[0];
+  expect(made.id).toMatch(/^t_/);
+  expect(made.id).not.toBe('t_a');
+  expect(made.description, 'every field of the copy read at the open').toBe('original');
+  expect(made.zzFuture, 'an unknown field is kept').toEqual({ nested: [1, { a: 'b' }] });
+  expect(made.createdAt).toBe(made.updatedAt);
+  expect(made.createdAt).toBeGreaterThanOrEqual(before);
+  expect(made.completedAt).toBeNull();
+  expect(made.attachments.map((a) => a.name)).toEqual(['staged.txt']);
+  expect(await realRecordIds(page), "the staged file's record is stored").toContain(made.attachments[0].id);
+});
+
+test('TT1b. two clicks on Save as new in one task add one task and one set of records', async ({ page, context }) => {
+  const { dialog, question } = await deletedUnderA(page, context);
+  await question.getByRole('button', { name: TASK_WORDS.saveAsNew, exact: true }).evaluate((el) => { el.click(); el.click(); });
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await storeIdle(page);
+  const list = await storedList(page);
+  expect(list.filter((t) => t.title === 'Alpha edited'), 'one task').toHaveLength(1);
+  expect(list).toHaveLength(3);
+  // every attempt puts afresh: the first Save's file (cleaned up when the task proved missing) and the one of Save as new, and no third
+  const puts = (await fakeLog(page, 'puts')).filter((id) => String(id).startsWith('f_'));
+  expect(puts, 'one put for the first attempt and one for Save as new').toHaveLength(2);
+  expect((await fakeLog(page, 'deletes')).filter((id) => String(id).startsWith('f_')), 'only the first attempt\'s record was deleted').toEqual([puts[0]]);
+  expect(list[0].attachments.map((a) => a.id)).toEqual([puts[1]]);
+});
+
+test('TT2. Discard writes nothing, leaves no record and closes both dialogs', async ({ page, context }) => {
+  const { dialog, question, before } = await deletedUnderA(page, context);
+  await question.getByRole('button', { name: TASK_WORDS.discard, exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await storeIdle(page);
+  expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
+  expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie']);
+  await expect.poll(() => realRecordIds(page), 'the first attempt\'s record was cleaned up').toEqual(before);
+  await expect(page.locator('.toast')).toHaveCount(0);
+});
+
+test('TT3. Esc on the question goes back to the draft, with Save enabled; a second Save asks again', async ({ page, context }) => {
+  const { dialog, question } = await deletedUnderA(page, context);
+  await page.keyboard.press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  const f = fieldsOf(dialog);
+  await expect(f.title).toHaveValue('Alpha edited');
+  await expect(dialog.locator('.task-file.new')).toHaveCount(1);
+  await expect(f.save).toHaveText(TASK_WORDS.save);
+  await expect(f.save).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog).not.toHaveAttribute('aria-busy', 'true');
+  await f.save.click();
+  await expect(questionOf(page)).toBeVisible();
+  await questionOf(page).getByRole('button', { name: TASK_WORDS.discard, exact: true }).click();
+  await expect(taskDialog(page)).toHaveCount(0);
+  expect(await taskWrites(page)).toEqual([]);
+});
+
+test('TT4. classic deletes the task: A\'s Save as new adds it and classic shows it; after classic\'s delete Discard writes nothing', async ({ page, context }) => {
+  const SEED2 = () => [item('t_a', 'Alpha', { description: 'original' }), item('t_b', 'Bravo'), item('t_c', 'Charlie')];
+  await tabA(page, SEED2());
+  const classic = await openClassic(context);
+  answerDialogs(classic, true);
+  const dialog = await openEdit(page, 'Alpha');
+  await fieldsOf(dialog).title.fill('Alpha edited');
+  await cardOf(classic, 'Alpha').locator('.delete-btn').click();
+  await expect.poll(() => storedTitles(page)).toEqual(['Bravo', 'Charlie']);
+  await fieldsOf(dialog).save.click();
+  await expect(questionOf(page)).toBeVisible();
+  await questionOf(page).getByRole('button', { name: TASK_WORDS.saveAsNew, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => storedTitles(page)).toEqual(['Alpha edited', 'Bravo', 'Charlie']);
+  await expect.poll(() => classicTitles(classic), 'classic shows the new task').toEqual(['Alpha edited', 'Bravo', 'Charlie']);
+
+  // the other answer, on the same pages: classic deletes the task again, A's dialog is Discarded
+  const second = await openEdit(page, 'Bravo');
+  await fieldsOf(second).title.fill('Bravo edited');
+  await cardOf(classic, 'Bravo').locator('.delete-btn').click();
+  await expect.poll(() => storedTitles(page)).toEqual(['Alpha edited', 'Charlie']);
+  const writes = (await taskWrites(page)).length;
+  await fieldsOf(second).save.click();
+  await questionOf(page).getByRole('button', { name: TASK_WORDS.discard, exact: true }).click();
+  await expect(second).toHaveCount(0);
+  await storeIdle(page);
+  expect((await taskWrites(page)).length, 'Discard wrote nothing').toBe(writes);
+  expect(await storedTitles(page)).toEqual(['Alpha edited', 'Charlie']);
+  await expect.poll(() => classicTitles(classic)).toEqual(['Alpha edited', 'Charlie']);
+});
+
+test('TT5. B reorders while A\'s dialog is open: A\'s edit lands by id and B\'s order stays', async ({ page, context }) => {
+  await tabA(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo'), item('t_c', 'Charlie'), item('t_d', 'Delta')]);
+  const b = await openV2(context);
+  const dialog = await openEdit(page, 'Alpha');
+  await fieldsOf(dialog).title.fill('Alpha edited');
+  await dragCard(b, 'Delta', 'Bravo');
+  await expect.poll(() => storedTitles(b)).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);
+  await fieldsOf(dialog).save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toastOf(page)).toHaveText(`${WORDS.saved('Alpha edited')}Undo`);
+  expect(await storedTitles(page)).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
+  await expect.poll(() => cardTitles(page, 'active')).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
+});
+
+test('TT6. classic renames the task while A\'s dialog changes its description: both are kept', async ({ page, context }) => {
+  await tabA(page, [item('t_a', 'Alpha', { description: 'original' }), item('t_b', 'Bravo')]);
+  const classic = await openClassic(context);
+  const dialog = await openEdit(page, 'Alpha');
+  await fieldsOf(dialog).description.fill('new description');
+  await renameIn(classic, 'Alpha', 'Alpha classic');
+  await fieldsOf(dialog).save.click();
+  await expect(dialog).toHaveCount(0);
+  const stored = (await storedList(page)).find((t) => t.id === 't_a');
+  expect(stored).toMatchObject({ title: 'Alpha classic', description: 'new description' });
+});
+
+test('TT6b. both change the title: the later save wins', async ({ page, context }) => {
+  await tabA(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  const classic = await openClassic(context);
+  const dialog = await openEdit(page, 'Alpha');
+  await fieldsOf(dialog).title.fill('Alpha v2');
+  await renameIn(classic, 'Alpha', 'Alpha classic');
+  await fieldsOf(dialog).save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await storedTitles(page)).toEqual(['Alpha v2', 'Bravo']);
+});
+
+const X = { id: 'f_ttxx00001', name: 'x.txt', type: 'text/plain' };
+const Y = { id: 'f_ttyy00001', name: 'y.txt', type: 'text/plain' };
+const ATT = () => [item('t_a', 'Alpha', { attachments: [X, Y] }), item('t_b', 'Bravo')];
+const ATT_FILES = [{ ...X, text: 'x bytes' }, { ...Y, text: 'y bytes' }];
+const attNames = async (page) => (await storedList(page)).find((t) => t.id === 't_a').attachments.map((a) => a.name);
+
+for (const other of ['v2', 'classic']) {
+  test(`TT7. attachments, B is ${other}: B's added attachment is kept beside A's removal and new file; an attachment B removed is not brought back`, async ({ page, context }) => {
+    await tabA(page, ATT(), { files: ATT_FILES });
+    const b = other === 'v2' ? await openV2(context) : await openClassic(context);
+    if (other === 'classic') answerDialogs(b, true);
+    /** B adds `name` to Alpha through its own dialog. */
+    const add = async (name) => {
+      if (other === 'v2') {
+        const d = await openEdit(b, 'Alpha');
+        await pickFiles(b, TASK_WORDS.addFiles, textFile(name));
+        await fieldsOf(d).save.click();
+        await expect(d).toHaveCount(0);
+      } else {
+        await cardOf(b, 'Alpha').locator('.edit-btn').click();
+        await expect(b.locator('#itemDialog')).toBeVisible();
+        await b.setInputFiles('#filesInput', textFile(name));
+        await b.locator('#saveItemBtn').click();
+        await expect(b.locator('#itemDialog')).toBeHidden();
+      }
+    };
+    /** B removes `name` from Alpha. */
+    const remove = async (name) => {
+      if (other === 'v2') {
+        const d = await openEdit(b, 'Alpha');
+        await d.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
+        await fieldsOf(d).save.click();
+        await expect(d).toHaveCount(0);
+      } else {
+        await cardOf(b, 'Alpha').locator('.attachment-pill', { hasText: name }).locator('.remove-attachment-btn').click();
+      }
+    };
+
+    // B adds b.txt while A removes x.txt and adds a.txt
+    let dialog = await openEdit(page, 'Alpha');
+    await dialog.getByRole('button', { name: 'Remove x.txt', exact: true }).click();
+    await pickFiles(page, TASK_WORDS.addFiles, textFile('a.txt'));
+    await add('b.txt');
+    await expect.poll(() => attNames(page)).toEqual(['x.txt', 'y.txt', 'b.txt']);
+    await fieldsOf(dialog).save.click();
+    await expect(dialog).toHaveCount(0);
+    expect(await attNames(page), "B's attachment is kept, A's removal applied, A's file appended").toEqual(['y.txt', 'b.txt', 'a.txt']);
+
+    // B removes y.txt, which A's dialog still shows: A's save does not bring it back
+    dialog = await openEdit(page, 'Alpha');
+    await expect(dialog.locator('.task-files li')).toHaveCount(3);
+    await pickFiles(page, TASK_WORDS.addFiles, textFile('c.txt'));
+    await remove('y.txt');
+    await expect.poll(() => attNames(page)).toEqual(['b.txt', 'a.txt']);
+    await fieldsOf(dialog).save.click();
+    await expect(dialog).toHaveCount(0);
+    expect(await attNames(page), 'y.txt stays removed').toEqual(['b.txt', 'a.txt', 'c.txt']);
+  });
+}
