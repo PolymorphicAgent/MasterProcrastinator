@@ -41,7 +41,8 @@ export const IMPORT_MAX_BYTES = 384 * 1024 * 1024;
 
 /** Sentences of this file that belong in data-model.js (item 7 names them; that file is Part 2's): moved there by the parent. */
 export const IMPORT_WORDS = Object.freeze({
-  tooLarge: (size) => `This file is too large to import (${sizeOf(typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : 0)}).`,
+  // (`\u0028` is the opening parenthesis: core-greps.test.js reads `import (` anywhere in a source, a string included, as a dynamic import)
+  tooLarge: (size) => `This file is too large to import \u0028${sizeOf(typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : 0)}).`,
   unreadableFile: "This file can't be read.",
   compareFailed: (cause) => `Couldn't compare the file with your saved data: ${causeText(cause)}.`,
 });

@@ -1,17 +1,24 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, particles });   the handle of `openDialog` (element, body, result, close)
+//   const d = openSettings(document, { theme, version, mode, particles, data, tab, focus });   the handle of `openDialog` (element, body, result, close)
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles and then the Background
 // particles section (v1.3.4; `particles` is the page's particle control, required). When the dialog closes, by any way, the tabs' media
 // listener and both Appearance sections' subscriptions end.
+//
+// v1.3.8: `data` (required) is `{ store, io, exporter, storage, copy }` (`copy` null in preview mode; the test seams `dialogs`, `toast` and `save` of
+// settings/data.js pass through): the Data tab is `buildData(doc, { ...data, mode })`, and its `dispose` joins the teardown. `tab` (an id of `SETTINGS_TABS`) and
+// `focus` (`'storage' | 'export' | 'import' | 'backups'`; it implies `tab: 'data'`) are optional deep links: the tab is selected (`lastTab` follows) and the focus goes to the section's
+// heading. An open while one is open does the same on the open one (a defence: a notice can't be reached under the modal, the old-tab question is the one data
+// surface that opens over others).
 
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
 import { buildAbout } from './about.js';
 import { buildAppearance } from './appearance.js';
+import { buildData } from './data.js';
 import { buildParticles } from './particles.js';
 
 export const SETTINGS_TABS = Object.freeze([
@@ -24,16 +31,26 @@ export const SETTINGS_TABS = Object.freeze([
 
 export const GENERAL_TEXT = 'More settings arrive in later versions: the date a task was created, a default color and icon, and where the search and sort tools live.';
 export const NOTIFICATIONS_TEXT = 'Reminders need a reminder server. They arrive in version 1.8.';
-export const DATA_TEXT_BEFORE = 'Export, import, backups and storage arrive in a later version. Until then, use ';
-export const DATA_TEXT_LINK = 'the classic version';
-export const DATA_TEXT_AFTER = '.';
+/** The Data sections a deep link can focus (the headings `#data-<name>`). */
+export const DATA_FOCUS = Object.freeze(['storage', 'export', 'import', 'backups']);
 
 /** The tab selected last in this page (module state): the next open starts there. */
 let lastTab = 'general';
 let open = null;
+/** The tabs of the open dialog (module state, with `open`). */
+let openTabs = null;
 
 function fail(what) {
   return new TypeError(`openSettings: ${what}`);
+}
+
+/** Select `tab` on `tabs` and, when `focus` names a Data section, move the focus to its heading. */
+function goTo(doc, tabs, tab, focus) {
+  if (tab !== undefined) tabs.select(tab); // `onSelect` makes `lastTab` follow
+  if (focus !== undefined) {
+    const heading = doc.getElementById(`data-${focus}`);
+    if (heading !== null && heading !== undefined) heading.focus();
+  }
 }
 
 function hint(doc, ...parts) {
@@ -55,7 +72,15 @@ export function openSettings(doc, options) {
     || typeof particles.onChange !== 'function') {
     throw fail('particles must be a particle control');
   }
-  if (open !== null && open.element.isConnected) return open;
+  const { data, focus } = options;
+  const tab = options.tab ?? (focus !== undefined ? 'data' : undefined); // a section's heading is in the Data panel
+  if (data === null || typeof data !== 'object') throw fail('data must be the Data tab\'s surfaces');
+  if (tab !== undefined && !SETTINGS_TABS.some((t) => t.id === tab)) throw fail('tab must be the id of a tab');
+  if (focus !== undefined && !DATA_FOCUS.includes(focus)) throw fail('focus must be storage, export, import or backups');
+  if (open !== null && open.element.isConnected) {
+    if (openTabs !== null) goTo(doc, openTabs, tab, focus);
+    return open;
+  }
 
   const d = openDialog(doc, {
     title: 'Settings',
@@ -77,36 +102,41 @@ export function openSettings(doc, options) {
   const tabs = createTabs(doc, {
     label: 'Settings',
     tabs: SETTINGS_TABS,
-    selected: lastTab,
+    selected: tab ?? lastTab,
     onSelect: (id) => {
       lastTab = id;
       if (id === 'about') startAbout();
     },
   });
   const { panels } = tabs;
+  openTabs = tabs;
+  lastTab = tabs.selected();
 
-  const dataLink = doc.createElement('a');
-  dataLink.href = 'v1/';
-  dataLink.textContent = DATA_TEXT_LINK;
   panels.general.append(hint(doc, GENERAL_TEXT));
   const appearance = buildAppearance(doc, { theme });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
   panels.notifications.append(hint(doc, NOTIFICATIONS_TEXT));
-  panels.data.append(hint(doc, DATA_TEXT_BEFORE, dataLink, DATA_TEXT_AFTER));
+  const dataTab = buildData(doc, { ...data, mode });
+  panels.data.append(dataTab.element);
 
   const wrap = doc.createElement('div');
   wrap.className = 'settings-wrap';
   wrap.append(tabs.tablist, ...SETTINGS_TABS.map((t) => panels[t.id]));
   d.body.append(wrap);
   if (tabs.selected() === 'about') startAbout();
-  doc.getElementById(`settings-tab-${tabs.selected()}`).focus();
+  if (focus !== undefined) goTo(doc, tabs, undefined, focus);
+  else doc.getElementById(`settings-tab-${tabs.selected()}`).focus();
 
   d.result.then(() => {
     tabs.destroy();
     appearance.dispose();
     particleSection.dispose();
-    if (open === d) open = null;
+    dataTab.dispose();
+    if (open === d) {
+      open = null;
+      openTabs = null;
+    }
   });
   return d;
 }

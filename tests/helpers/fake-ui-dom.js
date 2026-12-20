@@ -119,6 +119,7 @@ export class FakeEl {
   showModal() { this.open = true; }
   close() { this.open = false; }
   querySelectorAll() { return []; }
+  querySelector() { return null; }
   matches() { return false; }
   closest() { return null; }
   getClientRects() { return [{}]; }
