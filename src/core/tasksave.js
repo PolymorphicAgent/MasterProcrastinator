@@ -43,8 +43,11 @@ function checkRequest(request) {
   const { target, from = null, place } = request;
   if (edit) {
     const byId = typeof target === 'string' && target !== '';
-    const byJSON = isObj(target) && Object.keys(target).length === 1 && typeof target.json === 'string' && target.json !== '';
-    if (!byId && !byJSON) throw fail('request.target must be an id or { json }');
+    const keys = isObj(target) ? Object.keys(target) : [];
+    const hasJSON = isObj(target) && typeof target.json === 'string' && target.json !== '';
+    const byJSON = hasJSON && keys.length === 1;
+    const byIdAndJSON = hasJSON && keys.length === 2 && typeof target.id === 'string' && target.id !== '';
+    if (!byId && !byJSON && !byIdAndJSON) throw fail('request.target must be an id, { json } or { id, json }');
     if (from !== null) throw fail('request.from is for mode new');
     if (place !== undefined) throw fail('request.place is for mode new');
   } else {
@@ -140,6 +143,21 @@ async function attempt(store, req) {
     pending = store.addItem(patch, req.place, { from: req.from === null ? undefined : req.from, attachmentChanges });
   } else if (typeof target === 'string') {
     pending = store.updateItem(target, patch, { remove, attachmentChanges });
+  } else if (typeof target.id === 'string') {
+    // An id that more than one item holds names the first of them, and another tab's delete or move of that first one would make the id name its twin.
+    // The item the dialog opened is checked by its JSON, in the same synchronous step as the store call: it must still be the first item with that id.
+    let first = null;
+    for (const v of store.tasks().views) {
+      if (v.id === target.id) {
+        first = v.index;
+        break;
+      }
+    }
+    if (first === null || store.itemJSON(first) !== target.json) {
+      if (ids.length > 0) cleanUp(fileStore, ids);
+      return { status: 'missing', fileIds: ids };
+    }
+    pending = store.updateItem(target.id, patch, { remove, attachmentChanges });
   } else {
     // An item with no id is found by its JSON, after the puts, in the same synchronous step as the store call: the store resolves an index at the
     // call, so one found before an await could name another item once another tab deleted or moved one.
@@ -164,7 +182,8 @@ async function attempt(store, req) {
 
 /**
  * Saves one dialog's task through `store`. `request`: `{ mode: 'edit' | 'new', target, from, fields, remove, removeIds, files, place }`.
- *   - `mode: 'edit'`: `target` is the item's id, or `{ json }` (the item's JSON as the dialog read it) for an item with no id; `remove` the names of
+ *   - `mode: 'edit'`: `target` is the item's id, `{ json }` (the item's JSON as the dialog read it) for an item with no id, or `{ id, json }` for an
+ *     id that more than one item holds (it must still be the first item with that id and still print as `json`, else `missing`); `remove` the names of
  *     removable fields; `fields` the fields to change.
  *   - `mode: 'new'`: `from` a JSON string of one stored item (Save as new) or `null`; `fields` the new item's fields (over the source's); `place`
  *     where it goes (`addItem`'s place).

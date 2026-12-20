@@ -404,6 +404,43 @@ describe('saveTask: an id-less target is found after the puts', () => {
   }
 });
 
+describe('saveTask: an id that two items hold is checked by the JSON of the item that was opened', () => {
+  const dup = (title) => item('t_x', { title });
+  const target = (a) => ({ id: 't_x', json: a.store.itemJSON(0) });
+  const titles = (w) => readList(w).map((x) => x.title);
+
+  test('the first occurrence still first and unchanged: the edit lands on it, its twin is untouched', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(dup('one'), dup('two'), item('t_o'))) });
+    const a = await openTab(w);
+    const r = await finish(saveTask(a.store, edit(target(a), { fields: { title: 'one edited' } })));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(titles(w), ['one edited', 'two', 't_o']);
+  });
+
+  for (const [label, change] of [
+    ['another tab deletes the first one', (list) => [list[1], list[2]]],
+    ['another tab moves the first one below its twin', (list) => [list[1], list[0], list[2]]],
+    ['another tab changes the first one', (list) => [{ ...list[0], title: 'one changed elsewhere' }, list[1], list[2]]],
+  ]) {
+    test(`${label}: the result is missing, nothing is written and the staged file is cleaned up (mutation: the target sent as the id alone)`, async () => {
+      const start = [dup('one'), dup('two'), item('t_o')];
+      const w = storeWorld({ initial: sealedLocal(JSON.stringify(start)) });
+      const a = await openTab(w);
+      const t = target(a);
+      otherTab(w, change(start));
+      await settle(500);
+      const before = w.read('hw.tasks');
+      const n = storeWrites(w).length;
+      const r = await finish(saveTask(a.store, edit(t, { fields: { title: 'edited' }, files: { attachments: [file('n.txt', 'text/plain')] } })));
+      assert.equal(r.status, 'missing');
+      assert.equal(r.fileIds.length, 1);
+      assert.equal(w.read('hw.tasks'), before, 'the twin was not renamed');
+      assert.equal(storeWrites(w).length, n);
+      assert.deepEqual(fKeys(w), [], 'the put record was deleted at once');
+    });
+  }
+});
+
 describe('saveTask: the attempt is counted, and the request is checked whole before any id', () => {
   test('store.track counts the attempt: idle() waits for it', async () => {
     const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))) });
@@ -430,6 +467,8 @@ describe('saveTask: the attempt is counted, and the request is checked whole bef
   const bad = [
     ['no request', undefined], ['a string', 'x'], ['an unknown name', { ...edit('t_a'), extra: 1 }], ['no mode', { target: 't_a' }], ['a bad mode', { mode: 'dup', target: 't_a' }],
     ['edit without a target', { mode: 'edit' }], ['edit with an empty id', edit('')], ['edit with { index }', edit({ index: 0 })], ['edit with a { json, x }', edit({ json: '{}', x: 1 })],
+    ['edit with { id } alone', edit({ id: 't_a' })], ['edit with { id, json, x }', edit({ id: 't_a', json: '{}', x: 1 })], ['edit with { id: "", json }', edit({ id: '', json: '{}' })],
+    ['edit with { id: 5, json }', edit({ id: 5, json: '{}' })], ['edit with { id, json: "" }', edit({ id: 't_a', json: '' })],
     ['edit with from', edit('t_a', { from: '{}' })], ['edit with place', edit('t_a', { place: {} })], ['new with a target', { mode: 'new', target: 't_a' }],
     ['new with a bad place', { mode: 'new', place: [] }], ['new with a bad place side', { mode: 'new', place: { before: 'x' } }],
     ['new with remove names', { mode: 'new', remove: ['dueTime'] }],

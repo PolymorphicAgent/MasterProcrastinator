@@ -539,6 +539,17 @@ describe('saving: the changed fields, the target, the in-flight flag', () => {
     assert.equal(JSON.stringify(h.saves[0]).includes('"index"'), false);
   });
 
+  test('an id that two items hold sends { id, json } (the JSON of the first, as opened); an id that one item holds sends the id alone', async () => {
+    const f = open({ list: [raw('t_x', { title: 'one' }), raw('t_x', { title: 'two' }), raw('t_o')] });
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[0].target, { id: 't_x', json: JSON.stringify(raw('t_x', { title: 'one' })) });
+    const g = open({ list: [raw('t_x', { title: 'one' }), raw('t_o')] });
+    g.title.value = 'T';
+    await g.save();
+    assert.equal(g.saves[0].target, 't_x');
+  });
+
   test('a written edit closes with saved and reports Saved with an Undo of undoUpdates; the title is the fresh view\'s', async () => {
     const f = open({ save: { status: 'written', id: 'a', ctx: {}, fileIds: [] } });
     f.title.value = 'Changed';

@@ -102,7 +102,9 @@ export function openTaskDialog(doc, options = {}) {
   /** The source of an edit: { id, index, json }, taken now from the fresh view (item 3's itemJSON). */
   let source = null;
   if (mode === 'edit') {
-    source = { id: model.id, index: view.index, json: typeof store.itemJSON === 'function' ? store.itemJSON(view.index) : null };
+    source = { id: model.id, index: view.index, json: typeof store.itemJSON === 'function' ? store.itemJSON(view.index) : null, shared: false };
+    // An id that more than one item holds (only its first occurrence opens editable) must not later name its twin: such an edit carries the JSON too.
+    if (source.id !== null) source.shared = store.tasks().views.filter((v) => v.id === source.id).length > 1;
     if (source.json === null) {
       mode = 'view';
       shownReason = REASON_FALLBACK;
@@ -416,6 +418,9 @@ export function openTaskDialog(doc, options = {}) {
     }
   }
 
+  /** The edit's target: the id; its id and JSON when the id is shared; the JSON for an item with no id. */
+  const targetOf = () => (source.id === null ? { json: source.json } : source.shared ? { id: source.id, json: source.json } : source.id);
+
   async function attemptSave() {
     if (mode === 'view' || inflight) return;
     const now = readValues();
@@ -436,7 +441,7 @@ export function openTaskDialog(doc, options = {}) {
     handle.setBusy(true);
     const files = stagedFiles();
     const request = mode === 'edit'
-      ? { mode: 'edit', target: source.id !== null ? source.id : { json: source.json }, fields, removeIds: [...staged.removeIds], files }
+      ? { mode: 'edit', target: targetOf(), fields, removeIds: [...staged.removeIds], files }
       : { mode: 'new', from: null, fields, removeIds: [], files, place: topPlace(store.tasks().views) };
     const action = mode === 'edit' ? 'edit' : 'add';
     const { result, error } = await run(request);

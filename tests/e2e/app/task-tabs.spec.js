@@ -6,6 +6,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TT1   Save as new ignoring `from` (the copy loses the seed's description and its unknown field)
 //   TT1b  no in-flight flag on the question (two clicks make two tasks and two sets of records)
+//   TT5b  the dialog sending a repeated id's target as the id alone (the twin that now holds the id is renamed)
 //   TT7   `patch.attachments` built from the dialog's view instead of `attachmentChanges` (the store refuses a list that would drop the attachment another tab added: the Save fails and the dialog stays)
 
 import { test, expect } from '@playwright/test';
@@ -14,6 +15,7 @@ import { STORAGE_SPY } from '../classic/store-support.js';
 import { cardOf, renameIn } from '../classic/store-support.js';
 import { answerDialogs } from '../classic/tasks-support.js';
 import { fakeLog, fakes } from '../classic/inline-support.js';
+import { sealOf } from '../../helpers/seal.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import {
@@ -181,6 +183,24 @@ test('TT5. B reorders while A\'s dialog is open: A\'s edit lands by id and B\'s 
   await expect(toastOf(page)).toHaveText(`${WORDS.saved('Alpha edited')}Undo`);
   expect(await storedTitles(page)).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
   await expect.poll(() => cardTitles(page, 'active')).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
+});
+
+test('TT5b. two tasks share an id and another writer deletes the first while A\'s dialog is open on it: A\'s Save asks, and the twin is not renamed', async ({ page, context }) => {
+  await tabA(page, [item('t_x', 'First dup'), item('t_x', 'Second dup'), item('t_o', 'Other')]);
+  const b = await openV2(context);
+  const dialog = await openEdit(page, 'First dup');
+  await fieldsOf(dialog).title.fill('Edited');
+  const after = JSON.stringify([item('t_x', 'Second dup'), item('t_o', 'Other')]);
+  await b.evaluate(([raw, seal]) => { localStorage.setItem('hw.tasksSeal', seal); localStorage.setItem('hw.tasks', raw); }, [after, sealOf(after)]);
+  await expect.poll(() => cardTitles(page, 'active')).toEqual(['Second dup', 'Other']);
+  await fieldsOf(dialog).save.click();
+  const question = questionOf(page);
+  await expect(question).toBeVisible();
+  await expect(toastOf(page)).toHaveCount(0);
+  expect(await storedTitles(page), 'the twin that now holds the id is not renamed').toEqual(['Second dup', 'Other']);
+  await question.getByRole('button', { name: TASK_WORDS.discard, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await storedTitles(page)).toEqual(['Second dup', 'Other']);
 });
 
 test('TT6. classic renames the task while A\'s dialog changes its description: both are kept', async ({ page, context }) => {
