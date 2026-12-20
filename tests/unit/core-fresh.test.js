@@ -130,6 +130,7 @@ function lagging(real, { stale, reads: lagReads }) {
 }
 
 describe('the exports and their formats (case 11)', () => {
+  // Changes on purpose in v1.3.8 (item 1): `createPreviewCopyAdapter` joins the adapters' exports.
   test('the constants and the export list, written out', () => {
     assert.equal(FRESH_READ_MS, 10000);
     assert.equal(LOCK_GEN_KEY, 'mp.lockGen');
@@ -138,7 +139,7 @@ describe('the exports and their formats (case 11)', () => {
     assert.equal(Object.keys(adapters).sort().join(), [
       'DB_LAYOUTS', 'FILES_DB', 'FILES_STORE', 'FRESH_READ_MS', 'KV_STORE', 'LOCK_GEN_KEY', 'LOCK_PREVIEW', 'LOCK_RECEIPT_PREFIX', 'LOCK_TASKS',
       'OPEN_TIMEOUT_MS', 'OP_DEADLINE_MS', 'PREVIEW_DB', 'ReadOnlyError', 'StaleReadError', 'assertHeld', 'createAdapters', 'createIdbAdapter',
-      'createLocalAdapter', 'createLocks', 'fnv1a32', 'isHeld', 'locks', 'sealOf', 'withTasksLock',
+      'createLocalAdapter', 'createLocks', 'createPreviewCopyAdapter', 'fnv1a32', 'isHeld', 'locks', 'sealOf', 'withTasksLock',
     ].join());
   });
 

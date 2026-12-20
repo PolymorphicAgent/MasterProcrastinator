@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
-import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, runChecks, urlPathOf } from '../../tools/check-host.mjs';
+import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, probesFromHtml, runChecks, urlPathOf } from '../../tools/check-host.mjs';
 import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
 
 const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip'];
@@ -238,5 +238,38 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
   test('a clean run on a copy is still ok: the negative cases differ by their one change only', async () => {
     const { script } = makeCopy();
     assert.deepEqual(failing(await check({ dev: false, script })), []);
+  });
+});
+
+// v1.3.8 (item 5): `cache-as-delivered` also fetches /next.html and probes it and what it names. It is a public-mode check; run in public mode
+// against a loopback server it judges only Cache-Control (the other ids of that run are not looked at here).
+describe('check-host cache-as-delivered probes /next.html (v1.3.8, item 5)', () => {
+  const publicRun = async (startOptions) => {
+    const srv = await startServer(startOptions);
+    try {
+      const results = await runChecks({ mode: 'public', base: srv.url, repo: REPO_ROOT });
+      return results.find((r) => r.id === 'cache-as-delivered');
+    } finally {
+      await srv.stop();
+    }
+  };
+  const readSite = (file) => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+
+  test('against the dev server over the repository: ok, and the paths probed are the two fixed, the classic three and /next.html with what it names', async () => {
+    const classic = probesFromHtml(readSite('index.html'));
+    const next = probesFromHtml(readSite('next.html'));
+    assert.ok(next.includes('/src/main.js'), 'next.html names src/main.js');
+    assert.ok(next.some((p) => /^\/vendor\/fonts\/[^/]+\/fonts\.css$/.test(p)), 'and the fonts sheet');
+    const expected = new Set(['/', '/index.html', ...classic, '/next.html', ...next]);
+    const r = await publicRun({ dev: true });
+    assert.equal(r.ok, true, r.detail);
+    assert.match(r.detail, new RegExp(`^${expected.size} paths are delivered with the server's Cache-Control`));
+  });
+
+  test('a production copy that does not serve /next.html: cache-as-delivered fails and names /next.html', async () => {
+    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'next.html')));
+    const r = await publicRun({ dev: false, script });
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/next\.html: /);
   });
 });

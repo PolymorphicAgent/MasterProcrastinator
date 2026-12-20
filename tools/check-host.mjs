@@ -702,6 +702,11 @@ async function checkCacheAsDelivered({ f, mods }) {
   const probes = ['/', '/index.html', ...probesFromHtml(home.res.body.toString('utf8'))];
   if (probes.length === 2) return fail('cache-as-delivered', 'no script or stylesheet was found in the delivered HTML to probe');
   const problems = [];
+  // v1.3.8 (CP-2a deploys /next.html): the new app's page and what it names are probed too, without repeats; a page that can't be fetched is a problem.
+  const next = await f.get('/next.html');
+  if (!next.ok) problems.push(FAILED('/next.html', next));
+  else if (next.res.status !== 200) problems.push(`/next.html: status ${next.res.status}, expected 200`);
+  else for (const p of ['/next.html', ...probesFromHtml(next.res.body.toString('utf8'))]) if (!probes.includes(p)) probes.push(p);
   const edge = new Set();
   for (const p of probes) {
     const r = await f.get(p);

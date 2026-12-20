@@ -113,6 +113,13 @@ describe('probesFromHtml', () => {
     assert.match(probes[1], /^\/css\/[^?]+\.css\?v=/);
     assert.match(probes[2], /^\/js\/globals\.js\?v=/, 'the first script outside vendor/');
   });
+  // v1.3.8 (item 5): CP-2a deploys /next.html, so `cache-as-delivered` probes it too.
+  test('on the real next.html: the first script is src/main.js and the first stylesheet the fonts sheet under vendor/, no repeats', () => {
+    const probes = probesFromHtml(disk('next.html').toString('utf8'));
+    assert.equal(probes.length, 2, 'the first script and the first non-vendor script are both src/main.js');
+    assert.equal(probes[0], '/src/main.js');
+    assert.match(probes[1], /^\/vendor\/fonts\/[^/]+\/fonts\.css$/);
+  });
   test('planted HTML: a commented-out tag, rel=icon, another host, a module script', () => {
     const html = [
       '<!-- <script src="js/old.js?v=0"></script> -->',
@@ -494,6 +501,24 @@ describe('each check on canned responses', () => {
     const added = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'cache-control', 'no-cache, s-maxage=60') : res) }), 'public');
     assert.deepEqual(failing(added).sort(), ['cache-as-delivered', 'cache-control']);
     assert.match(byId(added, 'cache-as-delivered').detail, /added max-age or s-maxage/);
+  });
+
+  // v1.3.8 (item 5)
+  test('cache-as-delivered also fetches /next.html and probes it and what it names, without repeats; a page that cannot be fetched is a problem', async () => {
+    const t = world();
+    const r = await run(t, 'public');
+    assert.equal(byId(r, 'cache-as-delivered').ok, true);
+    const next = probesFromHtml(disk('next.html').toString('utf8'));
+    const expected = new Set(['/', '/index.html', ...probesFromHtml(disk('index.html').toString('utf8')), '/next.html', ...next]);
+    assert.match(byId(r, 'cache-as-delivered').detail, new RegExp(`^${expected.size} paths are delivered`));
+    const asked = t.calls.map((c) => c.path);
+    for (const p of ['/next.html', '/src/main.js', next[1]]) assert.ok(asked.includes(p), `${p} was fetched`);
+    const gone = await run(world({ change: (req, res) => (req.path === '/next.html' ? { ...res, status: 404 } : res) }), 'public');
+    assert.equal(byId(gone, 'cache-as-delivered').ok, false);
+    assert.match(byId(gone, 'cache-as-delivered').detail, /\/next\.html/);
+    const added = await run(world({ change: (req, res) => (req.path === '/src/main.js' ? setHeader(res, 'cache-control', 'public, max-age=60') : res) }), 'public');
+    assert.ok(failing(added).includes('cache-as-delivered'), 'what next.html names is judged too');
+    assert.match(byId(added, 'cache-as-delivered').detail, /\/src\/main\.js: delivered Cache-Control/);
   });
 
   test('runChecks refuses a folder that is not the repository, naming the module and no path', async () => {
