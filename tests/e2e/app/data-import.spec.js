@@ -21,10 +21,7 @@
 //   I13  `makeFile` storing the label in place of `storedTypeOf(label, head)`; the dialog title with the raw name as HTML
 //   I14  `DROPPED_KEYS` emptied (the reserved keys stored as own fields)
 //
-// Found while writing I15 (reported to the parent, not fixed here: `src/` is another part's): an import, a restore or a Reset of the themes group writes `hw.mp_custom_themes_v1`
-// in this tab, but the theme engine re-reads it only on a `storage` event from another tab, when the page becomes visible again and at load, so Appearance shows the imported
-// themes only after a reload. I15 reloads before it looks at Appearance.
-//   I15  a theme name put in with `innerHTML` (Trusted Types refuses it: a page error)
+//   I15  a theme name put in with `innerHTML` (Trusted Types refuses it: a page error); no `theme.refresh()` after a write of the themes key (Appearance shows them only after a reload)
 //   I16  an import commit that writes `hw.tasks` before its seal (classic then sees a list that no seal covers)
 
 import { test, expect } from '@playwright/test';
@@ -533,11 +530,7 @@ test('I15. a theme named with markup comes in as a name: text in Appearance, no 
   const storedNames = JSON.parse(await rawOf(page, 'hw.mp_custom_themes_v1')).map((t) => t.name);
   expect(storedNames).toEqual(expect.arrayContaining(themes.map((t) => t.name)));
 
-  // The theme engine reads the themes key on a `storage` event from another tab, on a page that becomes visible again and at load: this tab's own import does not
-  // reach it (reported to the parent in open_issues), so the page is reloaded before Appearance is looked at.
-  await page.reload();
-  expect(await waitBooted(page)).toBe('ready');
-  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  // Appearance shows the imported themes at once: this tab's own import raises no `storage` event, so the page reads the themes key itself (FX8-13), with no reload
   await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
   for (const theme of themes) await expect(panel.getByText(theme.name, { exact: true }).first()).toBeVisible();

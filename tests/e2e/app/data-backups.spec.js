@@ -157,6 +157,27 @@ test('B2. Restore of a copy: the dialog counts what changed since, ticks no grou
   expect(await rawOf(page, 'hw.tasks')).toBe(seededRaw);
 });
 
+test('B2c. a restore with Themes ticked shows the copy\'s themes in Appearance at once (FX8-13)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const base = await seedApp(page, FIXTURE, { local: migrated() });
+  const daily = {
+    kind: 'daily', createdAt: at(20, 8, 0), app: '1.3.6', tasks: olderList(base.list),
+    keys: { 'hw.mp_custom_themes_v1': [{ id: 'custom_b2c', name: 'Restored theme', description: 'd', isPreset: false, vars: { '--bg': '#101820', '--text': '#eeeeee' } }] },
+  };
+  await seedBackup(page, [daily]);
+  await page.clock.setFixedTime(NOW);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  const dialog = await openData(page, 'backups');
+  await rowOf(dialog, 'Daily').getByRole('button', { name: aria('Restore', 'Daily', daily.createdAt), exact: true }).click();
+  const restore = dialogOf(page, 'mp-restore');
+  await restore.getByRole('checkbox', { name: 'Themes', exact: true }).check();
+  await action(restore, 'Restore').click();
+  await expect(restore).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  await expect(dialog.getByText('Restored theme', { exact: true }).first()).toBeVisible();
+});
+
 test('B2b. a double click on a backup\'s Restore opens one restore dialog (FX8-10)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const base = await seedApp(page, FIXTURE, { local: migrated() });

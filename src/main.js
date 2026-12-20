@@ -19,6 +19,7 @@ import { createIO } from './core/io.js';
 import { createPreviewCopy } from './core/previewcopy.js';
 import { createStorageInfo } from './core/storage.js';
 import { createStore } from './core/store.js';
+import { KEYS } from './core/schema.js';
 import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
@@ -400,6 +401,16 @@ async function start() {
   // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" opens the task
   // dialog (or says why the store can't take a task: nothing to view), Settings opens its dialog.
   theme.connect(store);
+  // An import, a restore or a Reset of the themes group (and the Undo of one) writes the themes key or the active key in this tab, which raises no `storage` event here:
+  // the engine reads them again at once, so Appearance shows the new themes without a reload. A read only.
+  store.on('change', (e) => {
+    if (e.what !== KEYS.themes && e.what !== 'activeTheme') return;
+    try {
+      theme.refresh();
+    } catch (error) {
+      throwLater(error);
+    }
+  });
   // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
   const settingsOptions = () => ({ theme, version, mode, particles: S.particles, data: S.data });
   const settings = () => openSettings(document, settingsOptions());
