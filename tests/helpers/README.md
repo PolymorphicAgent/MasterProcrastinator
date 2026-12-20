@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 270 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 360 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -430,6 +430,8 @@ v1.1.5 owns `tests/helpers/`'s guard, server and raw-Chrome helpers). `fakes(pag
 
 - `putFail` ('all' or put numbers): `IDBObjectStore.prototype.put` throws a QuotaExceededError synchronously (bugs-b24's fake, with a counter per document).
   `putAbortQuota`: the real put succeeds, then its transaction is aborted and `tx.error` is a QuotaExceededError (the shape of a real full disk).
+- `putFail: 'files'` (v1.3.6): every put whose record id starts with `f_` throws the quota error, and a `b_` backup succeeds, so the new app's `pre2` passes
+  while the inline move's file puts fail (the cards of legacy inline data stay inline). `holdComplete: 'files'` holds only the transactions of such a put.
 - `neverPut` / `neverRead`: every readwrite (or readonly) transaction is a stub that never settles. Wrapping `put` alone would let the empty transaction commit.
   The deadlines then fire on the fake clock (`page.clock.fastForward(5100)`); `fakeLog(page, 'neverTx')` counts the stubs.
 - `holdOpen: n`: the next n readwrite transactions are held open by a chain of requests until `releaseOpen(page)`, and their `abort()` throws
@@ -1097,6 +1099,18 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   only when `indexedDB.databases()` lists it; `realRecordIds(page)` the real `files` store's ids, never creating it; `databaseNames`;
   `waitPreviewLockFree` (`navigator.locks.query()` shows no held `mp.preview`: wait for it before opening the next preview page after a
   `pagehide`).
+- **The list's helpers (v1.3.6, `tests/e2e/app/support.js`).** `seedList(page, list, { local, files, seen })` seeds a known user whose list is an
+  array (or an exact string), sealed, for a spec that builds its own items (files go in only where a Blob can be stored; resolves `{ blobs }`);
+  `storedList(page)` and `storedSettings(page)` parse `hw.tasks` and `mp.settings` (or `null`); `cardOfApp(page, title)` is the `listitem` of `#list` whose
+  heading has exactly that name (`.first()` it when a title repeats) and `cardTitles(page, 'active' | 'completed')` the titles in drawn order;
+  `openCardMenu(page, title)` hovers the card, clicks its `More actions for <title>` button and resolves the menu; `dragCard(page, from, before,
+  { hold })` is a mouse drag of a card's handle to the gap before another card (`before: null` is after the last; `hold` leaves the button down);
+  `imagesSettled(page)` waits until every picture and pill of the list has been unchanged for five frames (call it before a screenshot);
+  `watchBlobTypes(page)` is an init script that records the type and size of every Blob made into an object URL (`blobTypes(page)`,
+  `blobSizes(page)`; never `fetch` a `blob:` URL, the CSP refuses it); `toastText(page)`; `storeIdle(page)` (`store.idle()`); `listState(page)`
+  (`boot.list.state()`). `noWebGL(page)` here leaves `/__dev/ref/` pages alone (classic 1.0, `openLive1`, needs its WebGL to boot). A checkbox that is
+  refused is `aria-disabled`, which Playwright treats as disabled: a refusal is tested with `click({ force: true })` or Space. Import `WORDS` from
+  `src/ui/list-model.js` for a sentence; never copy one.
 - **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
   (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
@@ -1165,10 +1179,11 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  One test per preset per project (30); each of the seven app scenes (v1.3.4 added `settings-particles`) starts from a fresh seed with the preset as the active key, waits for the ready boot, the
-  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 210 PNGs
-  of the app scenes plus 60 of v1.3.5's two harness scenes (`drag-list`, `drag-cells`: `goto('/tests/harness/drag.html?preset=<id>')`, no seed, a mouse drag held
-  for the shot, then Esc), 270 in all,
+  Two tests per preset per project (60: the seven shell and Settings scenes, then the list scenes); each of the eleven app scenes (v1.3.4 added `settings-particles`;
+  v1.3.6 added `card-menu`, `search`, `completed` and `drag-cards`, the last a mouse drag held on the real list) starts from a fresh seed with the preset as the active key, waits for the ready boot, the
+  fonts and the end of the title's animation, and writes `<outputDir>/matrix/<preset>-<scene>-<project>.png` (`testInfo.project.outputDir`): 330 PNGs
+  of the app scenes plus 30 of v1.3.5's harness scene (`drag-cells`: `goto('/tests/harness/drag.html?preset=<id>')`, no seed, a mouse drag held
+  for the shot, then Esc; v1.3.6 dropped `drag-list`), 360 in all. **Every scene but `drag-cells` runs under `page.clock.setFixedTime('2026-12-19T10:00')`, set before its `goto`, and waits for `imagesSettled(page)` before its shot**,
   git-ignored (`test-results-*/`). **The particle field is in every PNG, and the PNGs are stable**: an init script replaces `Math.random` with a seeded
   generator (mulberry32, seed 1; nothing in `src/` calls it but the field), reduced motion is emulated (one static frame), and each scene waits for the
   field's texture and one frame (`particlesState`'s `textured` and `frames`) before the shot. It asserts only that the scene reached its state (the dialog or tab is shown, the preset is the page's theme) and the
