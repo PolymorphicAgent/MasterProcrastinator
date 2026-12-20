@@ -2405,10 +2405,10 @@ table at the switch-over). The root stays classic until the switch-over.
     - double submit;
     - imported HTML and SVG files.
 - [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
-  - **Status (2026-12-20 18:40 UTC):** reviewing `v1.3.8-data-tab`. Build done (Parts 1 to 4b and Integrate; unit 4778,
-    server 459, e2e passing apart from load-related failures that pass alone; matrix 540 PNGs). Two known bugs go to the fix
-    loop (the backup-failed notice is never drawn; Appearance shows imported themes only after a reload). Five Sonnet reviewers
-    and the Opus reviewer running; then fixes, Finalize.
+  - **Status (2026-12-20 19:05 UTC):** fixing on `v1.3.8-data-tab` (fix loop 1). Review done: 15 confirmed findings
+    (3 major: a false "Undone." after Replace over an unreadable list, disabled controls that look enabled, focus lost after the
+    storage request; no preview or security findings), plus the build's two known bugs; 13 fix items running; then recheck,
+    Finalize.
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
