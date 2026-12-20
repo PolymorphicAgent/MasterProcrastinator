@@ -1938,7 +1938,7 @@ describe('data: one object URL and one download link, in src/ui/download.js; no 
         assert.deepEqual(dataUses({ [file]: text }).map((u) => u.rule), expected, `${file}: ${text}`);
       }
     }
-    assert.deepEqual(dataUses({ 'src/ui/settings/data.js': '// no createObjectURL, no FileReader, el.innerHTML or window.open( here\nif (e.target === x) {} const t = e.target;' }), []);
+    assert.deepEqual(dataUses({ 'src/ui/settings/data.js': '// no createObjectURL, no FileReader, el.innerHTML or an open call here\nif (e.target === x) {} const t = e.target;' }), []);
     assert.deepEqual(dataUses({ 'src/ui/card.js': 'a.href = u; el.innerHTML = x; const b = new Blob([1]);' }), [], 'only the Data files are judged');
     assert.deepEqual(dataUses({ 'src/ui/keyboard.js': 'a.href = u;' }), [], 'keyboard.js stays in TASK_FILES');
   });
