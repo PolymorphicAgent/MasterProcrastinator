@@ -2405,10 +2405,10 @@ table at the switch-over). The root stays classic until the switch-over.
     - double submit;
     - imported HTML and SVG files.
 - [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
-  - **Status (2026-12-20 19:05 UTC):** fixing on `v1.3.8-data-tab` (fix loop 1). Review done: 15 confirmed findings
-    (3 major: a false "Undone." after Replace over an unreadable list, disabled controls that look enabled, focus lost after the
-    storage request; no preview or security findings), plus the build's two known bugs; 13 fix items running; then recheck,
-    Finalize.
+  - **Status (2026-12-20 23:55 UTC):** finalizing `v1.3.8-data-tab`. Fix loop 1 done: 12 of 13 items confirmed fixed (the
+    13th, a line in What's new, goes into Finalize's docs); unit 4783, server 459, e2e passing apart from one load-related
+    failure that passes alone; matrix 19 scenes, 570 PNGs. Finalize (docs, stamp 1.3.8, tests, matrix) running; then the merge
+    and CP-2a.
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
