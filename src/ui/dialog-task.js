@@ -8,7 +8,7 @@
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
 // opens Edit. `report(result, action, title, undo)` is actions.js'. `save` (default `saveTask`), `dialogs` (`{ openDialog, topDialog }`) and `cache` (default
 // `createBlobCache`) are test seams. One dialog at a time: a call while one is open returns that one's handle (dialogs.js' `{ element, body, result, close,
-// setBusy }`). The handle's `result` settles when the dialog closes.
+// setBusy }; its `close` also forgets the dialog in the same synchronous step, so an open right after it makes a new one). The handle's `result` settles when the dialog closes.
 //
 // **The snapshot** is what the title, date, description and color controls hold right after the open assigned them (a color input turns `#abc` into
 // `#aabbcc`, a date input turns an invalid date into ''), read back; **the changed fields** are those whose control now differs from it (task-model.js), so an
@@ -535,7 +535,7 @@ export function openTaskDialog(doc, options = {}) {
   }
 
   // ---------- the dialog ----------
-  handle = dialogs.openDialog(doc, {
+  const inner = dialogs.openDialog(doc, {
     title: mode === 'new' ? W.newTitle : mode === 'edit' ? W.editTitle : W.viewTitle,
     className: 'mp-task',
     content,
@@ -546,13 +546,21 @@ export function openTaskDialog(doc, options = {}) {
     initialFocus: mode === 'view' ? 'title' : 'first',
     onAction: (value) => (value === 'save' ? attemptSave() : undefined),
   });
+  // `close` forgets the dialog in the same synchronous step (the result settles at once, but a `.then` runs a microtask later): a call right after `handle.close(...)`
+  // opens a new dialog instead of getting the closing one back.
+  const forget = () => {
+    if (current !== null && current.handle === handle) current = null;
+  };
+  handle = Object.freeze({
+    element: inner.element, body: inner.body, result: inner.result, setBusy: inner.setBusy, close: (value) => { forget(); return inner.close(value); },
+  });
   current = { mode, handle, saving: false };
   if (reasonP !== null) handle.element.setAttribute('aria-describedby', reasonP.id);
   if (typeof handle.element.querySelector === 'function') saveBtn = handle.element.querySelector('.primary-btn');
 
   handle.result.then(() => {
     scope.close();
-    current = null;
+    forget();
   });
 
   if (editable) {

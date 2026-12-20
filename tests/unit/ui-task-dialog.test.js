@@ -393,6 +393,19 @@ describe('opening: one dialog at a time, the three modes, the options checked', 
     assert.deepEqual({ ...taskDialogState() }, { open: null, saving: false });
   });
 
+  test('close forgets the dialog in the same synchronous step: an open right after it is a new dialog, and the old result settling later does not close the new one\'s record', async () => {
+    const f = open();
+    assert.equal(taskDialogState().open, 'edit');
+    f.handle.close('saved');
+    assert.equal(taskDialogState().open, null, 'no microtask needed');
+    const g = open({ view: null });
+    assert.notEqual(g.handle, f.handle, 'a new handle, not the closing one');
+    assert.equal(taskDialogState().open, 'new');
+    await microtasks();
+    assert.equal(taskDialogState().open, 'new', 'the first result settling later leaves the second\'s state alone');
+    assert.equal(openTaskDialog(g.doc, { store: g.store, raster: {}, report() {} }), g.handle, 'and it is the one open dialog');
+  });
+
   test('New: the title New task, the note, Cancel and Save (primary, closes false), the title field first; Edit: Edit task', async () => {
     const n = open({ view: null });
     assert.equal(n.rec.opts.title, W.newTitle);
