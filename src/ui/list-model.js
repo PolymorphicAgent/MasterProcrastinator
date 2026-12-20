@@ -55,6 +55,9 @@ export const WORDS = Object.freeze({
   saved: (t) => `Saved “${t}”`,
   colorSet: 'Color set',
   moved: 'Moved',
+  // Clear completed (v1.3.8, item 11): `kept` completed tasks stayed because their files aren't in storage yet
+  cleared: (n, kept) => `Cleared ${n} completed ${n === 1 ? 'task' : 'tasks'}${kept > 0 ? `; ${kept} kept: their files aren't in storage yet` : ''}`,
+  nothingToClear: 'Nothing to clear.',
   // the results of an Undo
   undoSome: 'Undone. Changes made elsewhere were kept.',
   undoChanged: 'Not undone: the task was changed in another tab.',
@@ -65,7 +68,8 @@ export const WORDS = Object.freeze({
   readOnly: READ_ONLY,
   foreign: 'Another tab running an older version changed your tasks. Close it and reload this page.',
   reload: 'This page has stopped saving. Reload it.',
-  full: "Couldn't save: browser storage is full. Nothing was changed. Export your tasks from the classic version to keep a copy.",
+  // Changes on purpose in v1.3.8 (item 11): the Export of the Data tab exists, so these three point to it instead of the classic version.
+  full: "Couldn't save: browser storage is full. Nothing was changed. Export your tasks (Ctrl+S) to keep a copy.",
   lockWait: "Couldn't save: another tab is busy. Try again in a moment.",
   stale: "Couldn't save: this tab couldn't read your latest tasks. Try again.",
   failed: "Couldn't save your change. Try again, or reload the page.",
@@ -83,13 +87,13 @@ export const WORDS = Object.freeze({
   // the dialog's file failures (v1.3.7)
   filesDown: "File storage isn't available right now, so files can't be added.",
   fileNotStored: "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.",
-  fileFull: "Couldn't store the chosen file: storage is full. Nothing was saved.",
+  fileFull: "Couldn't store the chosen file: storage is full. Nothing was saved. Settings › Data shows what uses the space.",
   unreadableList: "Your saved tasks can't be read, so none are shown. Nothing has been changed.",
   // the marker of a card whose files never moved into storage, and the delete question that card asks
   notStored: 'Files not in storage yet',
   moving: 'Moving files…',
   inlineDeleteTitle: 'Delete this task?',
-  inlineDelete: "This task holds files that couldn't be moved into storage. Deleting it deletes them too, for good once the Undo is gone. To keep a copy, export your tasks from the classic version first.",
+  inlineDelete: "This task holds files that couldn't be moved into storage. Deleting it deletes them too, for good once the Undo is gone. To keep a copy, export your tasks first.",
   inlineDeleteConfirm: 'Delete',
   inlineDeleteCancel: 'Keep',
   // the card and its menu
@@ -373,8 +377,11 @@ export function focusAfter(before, after, key) {
 
 // ---------- the toast of a result ----------
 
-/** The actions `resultText` knows: the six of the list, the dialog's `add` and `edit`, and the five Undos (named after the undo functions of src/core/undo.js). */
-export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval']);
+/**
+ * The actions `resultText` knows: the six of the list, the dialog's `add` and `edit`, Clear completed's `clear` (v1.3.8), and the Undos (named after the undo
+ * functions of src/core/undo.js; `undoClear` is Clear completed's, `undoRemoval` over its `removed`: it follows `undoRemoval`'s rows).
+ */
+export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear']);
 
 const error = (text) => Object.freeze({ text, kind: 'error', undo: false });
 const info = (text) => Object.freeze({ text, kind: 'info', undo: false });
@@ -437,13 +444,13 @@ function undoText(action, result) {
     held = count(result.kept);
     changed = held > 0;
   } else {
-    done = count(result.reinserted);
+    done = count(result.reinserted); // undoRemoval and undoClear
     held = count(result.skipped);
     missing = 0;
   }
   if (done > 0) return held + missing > 0 ? info(WORDS.undoSome) : null; // row 1 (all undone) shows nothing
   if (!written && result.status !== 'noop') return null;
-  if (action === 'undoRemoval') return held > 0 ? info(WORDS.undoBack) : null;
+  if (action === 'undoRemoval' || action === 'undoClear') return held > 0 ? info(WORDS.undoBack) : null;
   if (changed) return error(WORDS.undoChanged);
   if (inline) return error(WORDS.inline);
   if (held > 0) return error(WORDS.undoChanged);
@@ -456,6 +463,8 @@ function undoText(action, result) {
  * `action` is one of `ACTIONS`; `title` is the title of the item the result names (never the clicked card's), shortened here. A `written` result of the six
  * actions says what happened, with Undo; a `noop` says nothing, except a delete (`skipped` and nothing removed is the inline error, all `missing` the
  * missing error: never a silent no-op). A refusal, a failure and `missing` are error texts. An Undo's own result is item 21's four rows.
+ * `clear` (v1.3.8): a result that removed tasks says `cleared(n, kept)` with Undo (`n` the removed, `kept` the `skipped`: completed tasks whose files aren't in
+ * storage yet); one that removed none says `nothingToClear`.
  */
 export function resultText(action, result, title) {
   if (!ACTIONS.includes(action)) throw fail('resultText', 'action must be one of ACTIONS');
@@ -464,6 +473,11 @@ export function resultText(action, result, title) {
   if (bad !== null) return error(bad);
   const t = shortTitle(typeof title === 'string' && title !== '' ? title : WORDS.untitled);
   if (action.startsWith('undo')) return undoText(action, result);
+  if (action === 'clear') {
+    const removed = count(result.removed);
+    if (removed > 0 && (result.status === 'written' || result.status === 'noop')) return withUndo(WORDS.cleared(removed, count(result.skipped)));
+    return result.status === 'written' || result.status === 'noop' ? info(WORDS.nothingToClear) : null;
+  }
   if (action === 'delete') {
     const removed = count(result.removed);
     if (removed > 0 && (result.status === 'written' || result.status === 'noop')) return withUndo(WORDS.deleted(t));
