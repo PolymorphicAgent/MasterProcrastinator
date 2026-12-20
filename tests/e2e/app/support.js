@@ -589,3 +589,32 @@ export async function movesOf(page) {
     return window.__moves;
   });
 }
+
+/** The open task dialog (v1.3.7): New, Edit or View (`mp-task`; the question "This task was deleted" is another dialog). */
+export const taskDialog = (page) => page.getByRole('dialog', { name: /^(New|Edit|View) task$/ });
+
+/**
+ * Open a card's Edit dialog with the mouse: the bar shows on hover (and always on a touch screen), so the card is hovered first. `title` is the card's title;
+ * `nth` picks among cards that repeat it. Resolves the dialog's locator (`taskDialog`), shown.
+ */
+export async function openEdit(page, title, { nth = 0 } = {}) {
+  const card = cardOfApp(page, title).nth(nth);
+  await card.hover();
+  await card.getByRole('button', { name: `Edit ${title}`, exact: true }).click();
+  const dialog = taskDialog(page);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/**
+ * Pick files through the file chooser that the visible button of the task dialog opens (its `<input type="file">` is hidden; probe 3: a hidden input clicked
+ * from a visible button's handler raises Playwright's `filechooser` in all three engines). `buttonName` is `Upload…` or `Add files…`, `files` Playwright's
+ * `{ name, mimeType, buffer }` (or paths). Resolves once the chooser has been given the files.
+ */
+export async function pickFiles(page, buttonName, files) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    taskDialog(page).getByRole('button', { name: buttonName, exact: true }).click(),
+  ]);
+  await chooser.setFiles(files);
+}

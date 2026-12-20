@@ -9,6 +9,7 @@
 //   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded neighbour, byte for byte, stamping nothing.
 //   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
 //   - `undoDuplicate(store, result)` (v1.3.6): removes the copy a `duplicateItem` result names, only while it is still byte for byte what was written.
+//   - `undoAdd(store, result)` (v1.3.7): the same for the item an `addItem` result names (a New or Save as new of the task dialog).
 //   - `attachmentsInverse(current, desired)`: the pure helper that works out an attachments list's inverse.
 //
 // It must never: write a storage key itself (every `hw.tasks` write is the store's), take the lock (only the store's operations do),
@@ -320,21 +321,17 @@ export async function undoMoves(store, results) {
   return { ...res, moved: reported ? report.moved : [], skipped: reported ? report.skipped : [], missing: reported ? report.missing : [] };
 }
 
-// ---------- undoDuplicate (v1.3.6) ----------
+// ---------- undoDuplicate (v1.3.6) and undoAdd (v1.3.7) ----------
 
 /**
- * Undoes a `duplicateItem` result (`status: 'written'`, with the copy's `id` and `json`) in one `mutateTasks` write (`name:
- * 'undo-duplicate'`): the copy is removed only while its fresh `JSON.stringify` still equals `result.json` (a compare-and-swap: a copy
- * another tab or action changed since is kept, and one that is gone is `missing`). Stamps nothing. The files the copy referenced are freed
- * by the store's own rule (none while the original still references them).
- *
- * Resolves the store's result plus `{ removed: [id], kept: [id], missing: [id] }` (empty on a refusal or a failure); `noop` when nothing was
- * removed. A `result` that is not a written `duplicateItem` result is a TypeError.
+ * The shared body of `undoDuplicate` and `undoAdd`: one `mutateTasks` write (`name`) that removes the item `result` names, only while its fresh
+ * `JSON.stringify` still equals `result.json` (a compare-and-swap: an item another tab or action changed since is kept, and one that is gone is
+ * `missing`). Stamps nothing. Resolves the store's result plus `{ removed: [id], kept: [id], missing: [id] }` (empty on a refusal or a failure).
  */
-export async function undoDuplicate(store, result) {
-  checkStore('undoDuplicate', store, ['mutateTasks']);
+async function undoCreated(fn, name, kind, store, result) {
+  checkStore(fn, store, ['mutateTasks']);
   if (!isObj(result) || result.status !== 'written' || !isNonEmptyString(result.id) || typeof result.json !== 'string') {
-    throw fail('undoDuplicate', 'result must be a written duplicateItem result with an id and a json');
+    throw fail(fn, `result must be a written ${kind} result with an id and a json`);
   }
   const { id, json } = result;
   let report = { removed: [], kept: [], missing: [] };
@@ -361,7 +358,27 @@ export async function undoDuplicate(store, result) {
     report.removed.push(id);
     return list;
   };
-  const res = await store.mutateTasks(apply, { name: 'undo-duplicate' });
+  const res = await store.mutateTasks(apply, { name });
   const reported = ran && (res.status === 'written' || res.status === 'noop');
   return { ...res, removed: reported ? report.removed : [], kept: reported ? report.kept : [], missing: reported ? report.missing : [] };
+}
+
+/**
+ * Undoes a `duplicateItem` result (`status: 'written'`, with the copy's `id` and `json`) in one `mutateTasks` write (`name:
+ * 'undo-duplicate'`): the copy is removed only while its fresh `JSON.stringify` still equals `result.json`. The files the copy referenced are
+ * freed by the store's own rule (none while the original still references them). A `result` that is not a written `duplicateItem` result is a
+ * TypeError.
+ */
+export function undoDuplicate(store, result) {
+  return undoCreated('undoDuplicate', 'undo-duplicate', 'duplicateItem', store, result);
+}
+
+/**
+ * Undoes an `addItem` result (v1.3.7: the dialog's New and Save as new; `status: 'written'`, with the new item's `id` and `json`) in one
+ * `mutateTasks` write (`name: 'undo-add'`), as `undoDuplicate` does: the item is removed only while it is still byte for byte what was written.
+ * The new item's files are freed by the store (queued for 24 h, §4.8) unless another item still references them. A `result` that is not a
+ * written `addItem` result is a TypeError.
+ */
+export function undoAdd(store, result) {
+  return undoCreated('undoAdd', 'undo-add', 'addItem', store, result);
 }

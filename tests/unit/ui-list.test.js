@@ -412,14 +412,32 @@ async function until(pred, rounds = 40) {
   for (let i = 0; i < rounds && !pred(); i++) await flush();
 }
 
+/** The rasterizer seam the list hands to the task dialog (never called here). */
+const fakeRaster = () => ({ svg: async () => null, bitmap: async () => null });
+
+/** The task dialog seam: records every call and returns a handle whose `result` the test settles with `settle(value)`. */
+function fakeOpenTask() {
+  const calls = [];
+  const open = (doc, opts) => {
+    let settle;
+    const result = new Promise((resolve) => { settle = resolve; });
+    const handle = { element: null, body: null, result, close: (v) => settle(v), setBusy() {} };
+    calls.push({ doc, opts, handle });
+    return handle;
+  };
+  open.calls = calls;
+  return open;
+}
+
 /** A page with a list over a fake store (or the one given). */
 function mount({
   list = [], store = fakeStore(list), sort = fakeSort(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
+  raster = fakeRaster(), openTask = fakeOpenTask(),
 } = {}) {
-  const ui = createList(doc, { store, files, sort, drag, ask });
+  const ui = createList(doc, { store, files, sort, drag, ask, raster, openTask });
   const el = (id) => doc.getElementById(id);
   return {
-    doc, store, sort, files, drag, ui, el,
+    doc, store, sort, files, drag, ui, el, openTask,
     root: doc.listEl,
     toasts: doc.toastsEl,
     cards: () => doc.listEl.find((n) => n.classList.contains('card')),
@@ -470,9 +488,10 @@ describe('createList: the first draw and its arguments', () => {
 
   test('every argument is checked before the page changes, with a message that names the function and holds no value', () => {
     const doc = fakeDoc();
-    const base = { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), drag: fakeDrag() };
+    const base = { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), drag: fakeDrag(), raster: fakeRaster() };
     for (const [opts, re] of [[null, /^createList: options/], [{ ...base, store: {} }, /store must be a store/], [{ ...base, files: {} }, /files must be a blob cache/],
-      [{ ...base, sort: {} }, /sort must have/], [{ ...base, drag: {} }, /drag must hold the engine/]]) {
+      [{ ...base, sort: {} }, /sort must have/], [{ ...base, drag: {} }, /drag must hold the engine/],
+      [{ ...base, raster: undefined }, /raster must have svg and bitmap/], [{ ...base, raster: {} }, /raster must have svg and bitmap/], [{ ...base, openTask: 5 }, /openTask must be a function/]]) {
       assert.throws(() => createList(doc, opts), (e) => e instanceof TypeError && re.test(e.message));
     }
     assert.throws(() => createList({ createElement() {}, getElementById: () => null }, base), /the page has no #list/);
@@ -1397,11 +1416,104 @@ describe('the actions over the real store: each is one store operation with an U
   });
 });
 
+// ---------- Edit and New (v1.3.7, items 15 and 16) ----------
+
+describe('Edit in the card bar and the list\'s openNew', () => {
+  const editOf = (m, title) => controlOf(m.card(title), 'edit');
+
+  test('Edit is the first button of div.acts, before ⋯, in both sections; its label names the task and follows a rename', () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Done', completed: true })] });
+    for (const title of ['One', 'Done']) {
+      const acts = m.card(title).byClass('acts')[0];
+      const buttons = acts.children;
+      assert.equal(buttons[0], editOf(m, title), 'the Edit button is first');
+      assert.equal(buttons[1], controlOf(m.card(title), 'more'), 'then ⋯');
+      assert.equal(buttons[0].textContent, WORDS.edit);
+      assert.equal(buttons[0].getAttribute('aria-label'), WORDS.editLabel(title));
+      assert.equal(buttons[0].type, 'button');
+    }
+    const keep = editOf(m, 'One');
+    m.store.setList([task('a', { title: 'Renamed' }), task('b', { title: 'Done', completed: true })]);
+    assert.equal(editOf(m, 'Renamed'), keep, 'the same button');
+    assert.equal(keep.getAttribute('aria-label'), WORDS.editLabel('Renamed'));
+    assert.equal(controlOf(m.card('Renamed'), 'nothing'), null);
+  });
+
+  test('a click on Edit opens the dialog with the card\'s FRESH view and its editReason: null, a store reason, a repeated id after the first', () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Two' }), task('b', { title: 'Twin' })] });
+    m.store.setList([task('a', { title: 'One, renamed in another tab' }), task('b', { title: 'Two' }), task('b', { title: 'Twin' })]);
+    editOf(m, 'One, renamed in another tab').click();
+    assert.equal(m.openTask.calls.length, 1);
+    const first = m.openTask.calls[0].opts;
+    assert.equal(first.view.title, 'One, renamed in another tab', 'the fresh view, not the one drawn first');
+    assert.equal(first.reason, null);
+    assert.equal(first.store, m.store);
+    assert.equal(typeof first.report, 'function');
+    assert.equal(typeof first.raster.svg, 'function');
+    editOf(m, 'Two').click();
+    assert.equal(m.openTask.calls[1].opts.reason, null, 'the first of a repeated id edits');
+    editOf(m, 'Twin').click();
+    assert.equal(m.openTask.calls[2].opts.reason, WORDS.repeatedEdit, 'a later one with the id opens read-only');
+    m.store.setState({ readOnly: 'schema-newer' });
+    editOf(m, 'One, renamed in another tab').click();
+    assert.equal(typeof m.openTask.calls[3].opts.reason, 'string', 'a read-only store gives its reason');
+    assert.notEqual(m.openTask.calls[3].opts.reason, WORDS.repeatedEdit);
+  });
+
+  test('Edit on a card another tab deleted since the last draw says so and opens nothing', () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    const edit = editOf(m, 'One');
+    m.store.list = []; // the view changed under the page, with no event yet
+    edit.click();
+    assert.equal(m.openTask.calls.length, 0);
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+  });
+
+  test('the focus rule knows Edit: a focused Edit of a card that left its section goes to the next card\'s Edit', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' }), task('c', { title: 'C' })] });
+    editOf(m, 'B').focus();
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', completed: true }), task('c', { title: 'C' })]);
+    assert.equal(m.doc.activeElement, editOf(m, 'C'), 'the next card\'s Edit, not its checkbox');
+    editOf(m, 'C').focus();
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', completed: true }), task('c', { title: 'C', completed: true })]);
+    assert.equal(m.doc.activeElement, editOf(m, 'A'), 'no next card: the previous one\'s Edit');
+  });
+
+  test('when the dialog closes the focus goes to the Edit button it came from, else #list (a card that is gone)', async () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' })] });
+    editOf(m, 'A').click();
+    m.doc.activeElement = m.doc.body;
+    m.openTask.calls[0].handle.close('saved');
+    await microtasks();
+    assert.equal(m.doc.activeElement, editOf(m, 'A'), 'back on its Edit');
+    editOf(m, 'B').click();
+    m.store.setList([task('a', { title: 'A' })]); // B is deleted elsewhere while its dialog is open: the dialog is left alone
+    assert.equal(m.openTask.calls[1].handle.closed, undefined);
+    m.doc.activeElement = m.doc.body;
+    m.openTask.calls[1].handle.close('saved');
+    await microtasks();
+    assert.equal(m.doc.activeElement, m.root, 'its opener is gone: #list');
+  });
+
+  test('openNew opens New with this list\'s report and no view; the raster is passed on', () => {
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    const handle = m.ui.openNew();
+    assert.equal(m.openTask.calls.length, 1);
+    const o = m.openTask.calls[0].opts;
+    assert.equal(o.view, null);
+    assert.equal(o.reason, null);
+    assert.equal(o.store, m.store);
+    assert.equal(typeof o.raster.bitmap, 'function');
+    assert.equal(typeof o.report, 'function');
+    assert.equal(handle, m.openTask.calls[0].handle);
+  });
+});
+
 // ---------- the pieces, alone ----------
 
 describe('card.js alone', () => {
   const doc = () => fakeDoc();
-  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {} });
+  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} });
   const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19' });
 
   test('buildCard and updateCard check their arguments and name the function', () => {

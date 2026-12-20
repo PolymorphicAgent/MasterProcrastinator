@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, tasks, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -31,13 +31,14 @@ import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
 import { createSortControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
+import { storeReason } from './ui/list-model.js';
+import { taskDialogState } from './ui/dialog-task.js';
+import { wireNewKey } from './ui/keyboard.js';
+import { dragActive } from './ui/pointer-drag.js';
 import { runFirstLoad } from './ui/firstload.js';
 import { version, build } from './version.js';
 
 export const PERIOD_MS = 20 * 60 * 1000;
-
-// What "+ New" says until v1.3.7 builds the task dialog.
-export const NOT_YET_NEW = 'Adding tasks comes in a later version.';
 
 const SAVE_FAILED_TEXT = "Couldn't save the preview's changes. They will be lost when this tab closes.";
 const RESET_FAILED_TEXT = 'Reset failed. Your preview is unchanged.';
@@ -128,6 +129,7 @@ function result(status, extra = {}) {
     firstLoad: extra.firstLoad ?? null,
     particles: extra.particles ?? null,
     list: extra.list ?? null,
+    tasks: extra.tasks ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -342,6 +344,14 @@ function reloadPage() {
 // The boot
 // ------------------------------------------------------------------------------------------------------------------------------------
 
+/** ＋ New and `N`: the task dialog, or the store's reason as an error toast when it takes no task (there is nothing to view). */
+function openNew(store) {
+  if (S.dead || S.list === null) return;
+  const reason = storeReason(store.state());
+  if (reason !== null) showToast(document, { text: reason, kind: 'error' });
+  else S.list.openNew();
+}
+
 async function start() {
   const adapters = createAdapters({ mode });
   S.adapters = adapters;
@@ -368,13 +378,13 @@ async function start() {
   hideFallback();
   setBootStatus('ready');
   if (mode === 'preview') banner.showReset();
-  // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" says its
-  // feature comes in a later version (no store is touched), Settings opens the dialog.
+  // From here a pick of the theme is stored through the store. "+ New", settings and the menu button answer only from here: "+ New" opens the task
+  // dialog (or says why the store can't take a task: nothing to view), Settings opens its dialog.
   theme.connect(store);
   // `S.particles` is read when Settings opens; it is set in this same synchronous step (below), so no click can reach Settings before it.
   const settings = () => openSettings(document, { theme, version, mode, particles: S.particles });
   shell.ready({
-    onNew: () => showToast(document, { text: NOT_YET_NEW }),
+    onNew: () => openNew(store),
     onSettings: settings,
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
@@ -391,7 +401,14 @@ async function start() {
   });
   S.sort = createSortControl({ local });
   S.sort.connect(store);
-  S.list = createList(document, { store, files, sort: S.sort });
+  S.list = createList(document, { store, files, sort: S.sort, raster });
+  // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
+  wireNewKey(document, window, {
+    onNew: () => openNew(store),
+    dragActive,
+    menuOpen: () => document.querySelector('.menu[role="menu"]') !== null,
+    live: () => !S.dead,
+  });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
   const firstLoad = runFirstLoad(document, { mode, store, local, version });
 
@@ -420,7 +437,8 @@ async function start() {
     store.maintain().catch(throwLater);
   }, PERIOD_MS);
 
-  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list });
+  const tasks = Object.freeze({ state: () => taskDialogState() });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list, tasks });
 }
 
 async function run() {

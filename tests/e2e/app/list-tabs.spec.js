@@ -13,15 +13,13 @@
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
-import { REAL_URL } from '../../helpers/urls.js';
 import { readLocal } from '../../helpers/seed.js';
-import {
-  STORAGE_SPY, countQuestions, holdStale, openClassic, openLive1, questionsAsked, renameIn, spyLog, cardOf,
-} from '../classic/store-support.js';
+import { STORAGE_SPY, countQuestions, openClassic, openLive1, questionsAsked, renameIn, spyLog, cardOf } from '../classic/store-support.js';
 import { fakes, setFake } from '../classic/inline-support.js';
 import { setChecked, answerDialogs } from '../classic/tasks-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
-import { cardOfApp, cardTitles, dragCard, listState, noWebGL, openCardMenu, seedList, storedList, waitBooted } from './support.js';
+import { cardOfApp, cardTitles, dragCard, listState, noWebGL, openCardMenu, seedList, storedList } from './support.js';
+import { openA, openV2, pageShown, retitle, taskWrites } from './tabs-support.js';
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
@@ -39,34 +37,6 @@ const titlesAre = (page, section, expected) => expect.poll(() => cardTitles(page
 const storedTitlesAre = (page, expected) => expect.poll(async () => (await storedList(page)).map((t) => t.title), { message: 'the stored list' }).toEqual(expected);
 const rawList = async (page) => (await readLocal(page, ['hw.tasks']))['hw.tasks'];
 const classicTitles = (page) => page.locator('.todo-item .title').allTextContents();
-
-/** Open /real.html in a new page of the context, ready. `stale`: it hears no `storage` event. `spy`: the Storage spy is on from its first script. */
-async function openV2(context, { stale = false, spy = false } = {}) {
-  const page = await context.newPage();
-  if (stale) await holdStale(page);
-  if (spy) await page.addInitScript(STORAGE_SPY);
-  await page.goto(REAL_URL);
-  expect(await waitBooted(page)).toBe('ready');
-  return page;
-}
-
-/** The seed page becomes tab A (v2, ready); `stale` as above. */
-async function openA(page, { stale = false } = {}) {
-  if (stale) await holdStale(page);
-  await page.goto(REAL_URL);
-  expect(await waitBooted(page)).toBe('ready');
-}
-
-const taskWrites = async (page) => (await spyLog(page)).filter((w) => w.key === 'hw.tasks' || w.key === 'hw.tasksSeal');
-
-/** `window.dispatchEvent(pageshow, persisted)`: what a page restored from the back/forward cache gets (it heard no storage event meanwhile). */
-const pageShown = (page) => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-
-/** `store.updateItem(id, { title })` in the page; resolves its status. */
-const retitle = (page, id, title) => page.evaluate(async ([i, t]) => {
-  const { boot } = await import('/src/main.js');
-  return (await (await boot).store.updateItem(i, { title: t })).status;
-}, [id, title]);
 
 test('LT1. a task deleted in tab A: stale tab B says so for a complete and for a delete, writes nothing, and shows the list after pageshow', async ({ page, context }) => {
   await seedList(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo')]);

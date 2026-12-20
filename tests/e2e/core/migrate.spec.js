@@ -84,8 +84,8 @@ test('the page loads every module with no console error, and window.__migrate, r
   expect(await page.evaluate(() => Object.keys(window.__migrate.inline).sort())).toEqual([
     'casPatch', 'cleanUp', 'dataURLToBlob', 'jobFileIds', 'moveInlineFiles', 'planItem', 'putPlan',
   ]);
-  // Changes on purpose in v1.3.6: undoDuplicate joins the undo module.
-  expect(await page.evaluate(() => Object.keys(window.__migrate.undo).sort())).toEqual(['attachmentsInverse', 'undoDuplicate', 'undoMoves', 'undoRemoval', 'undoUpdates']);
+  // Changes on purpose in v1.3.6: undoDuplicate joins the undo module. Changes on purpose in v1.3.7: so does undoAdd.
+  expect(await page.evaluate(() => Object.keys(window.__migrate.undo).sort())).toEqual(['attachmentsInverse', 'undoAdd', 'undoDuplicate', 'undoMoves', 'undoRemoval', 'undoUpdates']);
   expect(await page.evaluate(() => {
     const s = window.__migrate.raw.make({ build: 'harness-1', app: '1.4.0' });
     return {

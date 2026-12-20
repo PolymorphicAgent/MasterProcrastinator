@@ -16,6 +16,13 @@
 //   rawFiles(page)   every record as { id, name, type, blob } with blob 'none', typeof, or 'Blob:<size>:<type>', to compare the store before and after
 //                    (readFiles can't read a string blob)
 //   canStoreBlob(page)  can this engine store a Blob in IndexedDB? (Playwright's WebKit on Windows cannot)
+//   hostileSeed()   (v1.3.7: moved here from bugs-b21.spec.js) the hostile fixture as stored data: { local, files } for seed(); a new-app spec takes the list
+//                   of `local['hw.tasks']` and the `files` into seedList()
+
+import fs from 'node:fs';
+import { KNOWN } from './files-support.js';
+
+const hostile = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-files.json', import.meta.url), 'utf8'));
 
 export async function watchFiles(page) {
   await page.addInitScript(() => {
@@ -140,4 +147,27 @@ export function rawFiles(page) {
         };
       }),
   );
+}
+
+/** The hostile fixture's tasks as classic stores them after an import: references, and one record per data URL. */
+export function hostileSeed() {
+  const files = [];
+  const tasks = hostile.tasks.map((t, ti) => {
+    const out = { ...t, attachments: [] };
+    delete out.iconDataURL;
+    delete out.iconName;
+    delete out.iconType;
+    if (t.iconDataURL) {
+      const id = `f_hi${ti}`;
+      files.push({ id, name: t.iconName || 'icon', type: t.iconType, dataURL: t.iconDataURL });
+      out.iconId = id;
+    }
+    (t.attachments ?? []).forEach((a, ai) => {
+      const id = `f_ha${ti}x${ai}`;
+      files.push({ id, name: a.name, type: a.type, dataURL: a.dataURL });
+      out.attachments.push({ id, name: a.name, type: a.type });
+    });
+    return out;
+  });
+  return { local: { ...KNOWN, 'hw.tasks': tasks }, files };
 }

@@ -5,6 +5,7 @@
 // without the compare-and-swap (the intervening title case); no `updatedAt` stamp; one write per result (the three-results case); `insertAt`
 // replaced by an append (the neighbour case); `completedAt` restored without `completed` (the pair case); results handled in forward order
 // (the twice-edited case). v1.3.6's `undoDuplicate`: no compare-and-swap (the changed-copy case).
+// v1.3.7's `undoAdd`: no compare-and-swap (the changed-item case).
 // Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
 // reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
@@ -15,7 +16,7 @@ import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
-import { attachmentsInverse, undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
+import { attachmentsInverse, undoAdd, undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
 import { patchItem } from '../../src/core/schema.js';
 
 const NOW = 1_800_000_000_000;
@@ -668,6 +669,91 @@ describe('undoDuplicate (v1.3.6, item 2)', () => {
     }
     for (const badStore of [null, {}, { mutateTasks: 1 }]) {
       await assert.rejects(undoDuplicate(badStore, good), (err) => err instanceof TypeError && /undoDuplicate/.test(err.message));
+    }
+  });
+});
+
+describe('undoAdd (v1.3.7, item 4)', () => {
+  const L = () => listOf(item('t_a', { title: 'a' }), item('t_b', { title: 'b' }));
+  const ref = { id: 'f_new0000001', name: 'n.txt', type: 'text/plain' };
+
+  test('an unchanged new item is removed and hw.tasks is byte for byte the state before the add; its file is queued by the store for 24 h', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()), files: [ref.id] });
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    const d = await finish(a.store.addItem({ title: 'fresh' }, { before: ['t_a'] }, { attachmentChanges: { add: [ref] } }));
+    assert.equal(d.status, 'written');
+    assert.notEqual(w.read('hw.tasks'), before);
+    const u = await finish(undoAdd(a.store, d));
+    assert.equal(u.status, 'written');
+    assert.deepEqual([u.removed, u.kept, u.missing], [[d.id], [], []]);
+    assert.equal(w.read('hw.tasks'), before);
+    assert.deepEqual(w.queue().map((e) => e.id), [ref.id], 'the new item\'s file is freed by the store');
+  });
+
+  test('an item another writer changed since is kept (noop, nothing written); mutation: no compare-and-swap', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.addItem({ title: 'fresh' }));
+    const list = readJSON(w, 'hw.tasks');
+    list.find((x) => x.id === d.id).title = 'renamed elsewhere';
+    otherTab(w, list);
+    await settle(400);
+    const n = storeWrites(w).length;
+    const u = await finish(undoAdd(a.store, d));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual([u.removed, u.kept, u.missing], [[], [d.id], []]);
+    assert.equal(storeWrites(w).length, n, 'no write');
+    assert.equal(readJSON(w, 'hw.tasks').find((x) => x.id === d.id).title, 'renamed elsewhere');
+  });
+
+  test('an item that is gone is missing; an edit to another item does not stop the undo and nothing is stamped', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.addItem({ title: 'fresh' }));
+    otherTab(w, readJSON(w, 'hw.tasks').filter((x) => x.id !== d.id));
+    await settle(400);
+    const u = await finish(undoAdd(a.store, d));
+    assert.deepEqual([u.status, u.removed, u.kept, u.missing], ['noop', [], [], [d.id]]);
+    const d2 = await finish(a.store.addItem({ title: 'again' }));
+    const list = readJSON(w, 'hw.tasks');
+    list.find((x) => x.id === 't_b').title = 'b2';
+    otherTab(w, list);
+    await settle(400);
+    const u2 = await finish(undoAdd(a.store, d2));
+    assert.equal(u2.status, 'written');
+    const after = readJSON(w, 'hw.tasks');
+    assert.deepEqual(after.map((x) => x.id), ['t_a', 't_b']);
+    assert.equal(after[1].updatedAt, item('t_b').updatedAt, 'nothing is stamped');
+  });
+
+  test('a Save as new result (from) is undone the same way', async () => {
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    const d = await finish(a.store.addItem({}, {}, { from: JSON.stringify(item('t_gone', { title: 'was deleted', future: 1 })) }));
+    const u = await finish(undoAdd(a.store, d));
+    assert.deepEqual([u.status, u.removed], ['written', [d.id]]);
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((x) => x.id), ['t_a', 't_b']);
+  });
+
+  test('the name of the write is undo-add; a refused or failed write reports nothing; the arguments are checked: a TypeError naming undoAdd, never a value', async () => {
+    let name = null;
+    const standIn = { mutateTasks: async (apply, opts) => { name = opts.name; return { status: 'noop' }; } };
+    await undoAdd(standIn, { status: 'written', id: 't_x', json: '{}' });
+    assert.equal(name, 'undo-add');
+    for (const status of ['refused', 'failed']) {
+      const refusing = { mutateTasks: async (apply) => { assert.notEqual(apply([{ id: 't_cp', title: 'x' }]), null); return { status, reason: 'x' }; } };
+      const u = await undoAdd(refusing, { status: 'written', id: 't_cp', json: JSON.stringify({ id: 't_cp', title: 'x' }) });
+      assert.deepEqual([u.status, u.removed, u.kept, u.missing], [status, [], [], []]);
+    }
+    const good = { status: 'written', id: 't_x', json: '{}' };
+    const w = storeWorld({ initial: sealedLocal(L()) });
+    const a = await openTab(w);
+    for (const bad of [null, 'x', {}, { ...good, status: 'noop' }, { ...good, id: '' }, { ...good, id: 5 }, { ...good, json: 5 }, { status: 'written', id: 't_x' }]) {
+      await assert.rejects(undoAdd(a.store, bad), (err) => err instanceof TypeError && /^undoAdd: /.test(err.message) && !err.message.includes('t_x'));
+    }
+    for (const badStore of [null, {}, { mutateTasks: 1 }]) {
+      await assert.rejects(undoAdd(badStore, good), (err) => err instanceof TypeError && /^undoAdd: /.test(err.message));
     }
   });
 });

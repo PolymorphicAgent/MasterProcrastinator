@@ -12,7 +12,8 @@
 import { guard } from '../../helpers/guard.js';
 import { test, expect } from '../../helpers/isolation.js';
 import { PREVIEW_URL } from '../../helpers/urls.js';
-import { flushPreview, noWebGL, openApp, readPreview, seedApp, untestable, waitBooted } from './support.js';
+import { WORDS } from '../../../src/ui/list-model.js';
+import { flushPreview, noWebGL, openApp, readPreview, seedApp, taskDialog, untestable, waitBooted } from './support.js';
 
 // v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
 // field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
@@ -41,9 +42,8 @@ test('1. the shell in preview writes nothing real @smoke', async ({ page, contex
   expect([tasks.length, active, done], 'the fixture is the one the brief names: three tasks, none done').toEqual([3, 3, 0]);
 
   const words = await p.evaluate(async () => {
-    const { NOT_YET_NEW } = await import('/src/main.js');
     const { THEME_NOT_SAVED } = await import('/src/theme/engine.js');
-    return { NOT_YET_NEW, THEME_NOT_SAVED };
+    return { THEME_NOT_SAVED };
   });
   // B12 in the preview: the pick is written to the preview's copy (mpPreview) and to nothing real (the fixture's spy and snapshots judge that).
   // Where the copy's pre2 fails (Playwright's WebKit cannot store a Blob) the preview store is read-only (first-load), the pick stays on the page
@@ -82,10 +82,19 @@ test('1. the shell in preview writes nothing real @smoke', async ({ page, contex
   await p.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // "New task" still says it is not built yet; the toasts replace one another (the last one is alone)
+  // "New task" (v1.3.7) opens the New dialog on a writable copy, and Esc closes it again (it writes nothing: the fixture's snapshots judge that). Where the
+  // copy is read-only (WebKit's first-load) it shows the store's reason as a toast instead and opens no dialog; the toasts replace one another.
   await p.getByRole('button', { name: 'New task', exact: true }).click();
-  await expect(p.locator('#toasts .toast')).toHaveText(words.NOT_YET_NEW);
-  await expect(p.locator('.toast')).toHaveCount(1);
+  if (blobs) {
+    await expect(taskDialog(p)).toBeVisible();
+    await expect(p.locator('.toast')).toHaveCount(0);
+    await p.keyboard.press('Escape');
+    await expect(taskDialog(p)).toHaveCount(0);
+  } else {
+    await expect(taskDialog(p)).toHaveCount(0);
+    await expect(p.locator('#toasts .toast')).toHaveText(WORDS.readOnly['first-load']);
+    await expect(p.locator('.toast')).toHaveCount(1);
+  }
   // the fixture's teardown judges the snapshots and the spy's reports
 });
 

@@ -5,7 +5,7 @@
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
 //     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
-//     `resolveForeign`), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
+//     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
 //   - The load (§4.4 "Nothing writes before the load has finished", §4.9 "Order on load", B23): `hw.tasks` is read before IndexedDB is
@@ -43,10 +43,10 @@ import { OPEN_TIMEOUT_MS, ReadOnlyError, StaleReadError, isHeld, sealOf, withTas
 import { copyBackup, createBackup, deleteBackup as deleteBackupIn, listBackups } from './backups.js';
 import { createBus } from './bus.js';
 import { openFileStore } from './db.js';
-import { newTaskId } from './ids.js';
+import { isFileId, newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
-import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
+import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isInlineAttachment, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
 
 export const BUSY_AFTER_MS = 1000;
@@ -304,6 +304,14 @@ export function createStore(options) {
 
   function shownSource() {
     return memory ?? display ?? loadRead;
+  }
+
+  /** v1.3.7 (item 3): the JSON string of the shown list's entry at `index` when it is an object (printable), else `null`. A read. */
+  function itemJSON(index) {
+    if (!Number.isSafeInteger(index) || index < 0) throw fail('itemJSON', 'index must be a non-negative integer');
+    const src = shownSource();
+    const it = src === null ? undefined : src.list[index];
+    return isObj(it) ? printable(it) : null;
   }
 
   let tasksCache = null;
@@ -1738,23 +1746,114 @@ export function createStore(options) {
     return { ...patch, attachments: entries };
   }
 
-  async function addItem(fields = {}, place = {}) {
+  /**
+   * v1.3.7 (item 1): `attachmentChanges`, an option of `updateItem` and `addItem`: `{ add, remove }`, each an optional array. `add` holds new
+   * references (`{ id, name, type }`: `id` a file id, `name` and `type` strings, ids distinct), `remove` string ids. Returns the checked,
+   * copied value (`add` rebuilt as exactly `{ id, name, type }`), or `null` when the option is absent. A caller's mistake is a TypeError that
+   * names the function and the field, never a value.
+   */
+  function checkAttachmentChanges(fnName, changes) {
+    if (changes === undefined) return null;
+    if (!isObj(changes)) throw fail(fnName, 'attachmentChanges must be an object');
+    for (const name of Object.keys(changes)) {
+      if (name !== 'add' && name !== 'remove') throw fail(fnName, 'attachmentChanges names a field that is not add or remove');
+    }
+    const { add = [], remove = [] } = changes;
+    if (!Array.isArray(add)) throw fail(fnName, 'attachmentChanges.add must be an array');
+    if (!Array.isArray(remove) || !remove.every((id) => typeof id === 'string')) throw fail(fnName, 'attachmentChanges.remove must be an array of strings');
+    const seen = new Set();
+    const refs = add.map((entry) => {
+      if (!isObj(entry) || !isFileId(entry.id) || typeof entry.name !== 'string' || typeof entry.type !== 'string') {
+        throw fail(fnName, 'attachmentChanges.add must hold references with a file id, a name and a type');
+      }
+      if (seen.has(entry.id)) throw fail(fnName, 'attachmentChanges.add must hold distinct ids');
+      seen.add(entry.id);
+      return { id: entry.id, name: entry.name, type: entry.type };
+    });
+    return { add: refs, remove: remove.slice() };
+  }
+
+  /**
+   * The attachments patch of `attachmentChanges` on the attachments `current` of a fresh item (or of a parse): `{ attachments, removeAttachmentIds }`
+   * for `patchItem` (the kept entries are `current`'s own objects), or `null` when nothing changes (nothing removed that is there, nothing to add).
+   * `kept` is `current` (`[]` when it is not an array) without the reference objects whose string `id` is in `remove`; non-objects and inline
+   * entries stay in place and order.
+   */
+  function attachmentsPatchOf(current, changes) {
+    const all = Array.isArray(current) ? current : [];
+    const gone = new Set(changes.remove);
+    const kept = all.filter((a) => !(isObj(a) && typeof a.id === 'string' && !isInlineAttachment(a) && gone.has(a.id)));
+    if (kept.length === all.length && changes.add.length === 0) return null;
+    return { attachments: [...kept, ...changes.add], removeAttachmentIds: changes.remove };
+  }
+
+  /** A parse of `from` (addItem's option): an object that holds no inline data. A TypeError otherwise. */
+  function parseFrom(from) {
+    let parsed;
+    try {
+      parsed = parseJSON(from);
+    } catch {
+      throw fail('addItem', 'options.from must be the JSON of one item');
+    }
+    if (!isObj(parsed)) throw fail('addItem', 'options.from must be the JSON of one item');
+    if (holdsInlineData(parsed)) throw fail('addItem', 'options.from must not hold inline data');
+    return parsed;
+  }
+
+  /**
+   * `addItem(fields, place, { from, attachmentChanges })`. Without `from`, a new item with today's defaults. With `from` (v1.3.7, item 2: a JSON
+   * string of one stored item), the new item starts from its parse: every field kept (unknown fields too), the legacy inline keys removed, then
+   * `fields` and the attachment changes applied; either way a fresh `t_` id, `createdAt = updatedAt` = now, `completedAt` now when it is completed
+   * and `null` otherwise. Result extras: `id` and `json` (the item as written, for `undoAdd`'s compare-and-swap).
+   */
+  async function addItem(fields = {}, place = {}, opts = {}) {
     if (!isObj(fields)) throw fail('addItem', 'fields must be an object');
     for (const name of RESERVED_NEW) {
       if (Object.hasOwn(fields, name)) throw fail('addItem', `fields must not name ${name}`);
     }
     checkPlaceOption('addItem', place);
+    // v1.3.7 (fix1, FX7-3): `place.top === true` puts the item at index 0 of the fresh list inside the lock, whatever the list starts with (an item with
+    // no id cannot be named in `before`); `top` stands alone.
+    if (Object.hasOwn(place, 'top')) {
+      if (typeof place.top !== 'boolean') throw fail('addItem', 'place.top must be a boolean');
+      if (place.top && (place.before !== undefined || place.after !== undefined)) throw fail('addItem', 'place.top stands alone');
+    }
+    checkOptionsObject('addItem', opts);
+    for (const name of Object.keys(opts)) {
+      if (name !== 'from' && name !== 'attachmentChanges') throw fail('addItem', 'options names an option that is not from or attachmentChanges');
+    }
+    const { from, attachmentChanges } = opts;
+    if (from !== undefined && from !== null && typeof from !== 'string') throw fail('addItem', 'options.from must be a string');
+    const changes = checkAttachmentChanges('addItem', attachmentChanges);
+    if (changes !== null && Object.hasOwn(fields, 'attachments')) throw fail('addItem', 'fields must not name attachments beside attachmentChanges');
+    const source = typeof from === 'string' ? parseFrom(from) : null;
     let base;
     try {
-      base = patchItem({}, { id: newTaskId(), title: '', due: '', description: '', iconId: null, attachments: [], completed: false, ...fields });
+      const patch = source === null
+        ? { id: newTaskId(), title: '', due: '', description: '', iconId: null, attachments: [], completed: false, ...fields }
+        : { id: newTaskId(), ...fields };
+      let patchOptions = {};
+      if (source !== null) patchOptions = { remove: [...LEGACY_INLINE] };
+      if (changes !== null) {
+        const change = attachmentsPatchOf(source === null ? [] : source.attachments, changes);
+        if (change !== null) {
+          patch.attachments = change.attachments;
+          patchOptions.removeAttachmentIds = change.removeAttachmentIds;
+        }
+      }
+      base = patchItem(source === null ? {} : source, patch, patchOptions);
     } catch (err) {
       throw renamed('addItem', err);
     }
     return saveTasks((list, ctx, extras) => {
       const now = Date.now();
       const item = patchItem(base, { createdAt: now, updatedAt: now, completedAt: base.completed === true ? now : null });
-      insertAt(list, item, place);
+      const json = printable(item);
+      if (json === null) return unprintable();
+      if (place.top === true) list.splice(0, 0, item);
+      else insertAt(list, item, { before: place.before, after: place.after });
       extras.id = item.id;
+      extras.json = json;
       return list;
     });
   }
@@ -1799,6 +1898,10 @@ export function createStore(options) {
     if (!Array.isArray(remove) || !Array.isArray(removeAttachmentIds) || !isObj(restore)) {
       throw fail('updateItem', 'remove and removeAttachmentIds must be arrays and restore an object');
     }
+    const changes = checkAttachmentChanges('updateItem', opts.attachmentChanges);
+    if (changes !== null && (Object.hasOwn(patch, 'attachments') || Object.hasOwn(opts, 'removeAttachmentIds'))) {
+      throw fail('updateItem', 'attachments and removeAttachmentIds must not be named beside attachmentChanges');
+    }
     for (const name of RESERVED_NEW) {
       if (Object.hasOwn(patch, name)) throw fail('updateItem', `patch must not name ${name}`);
     }
@@ -1814,7 +1917,10 @@ export function createStore(options) {
       if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
       let next;
       try {
-        next = patchItem(item, ownEntries(item, patch), { remove, removeAttachmentIds, restore });
+        // the attachment changes are worked out on the fresh item's own entries (an entry another tab added stays, one it removed is not brought back)
+        const change = changes === null ? null : attachmentsPatchOf(item.attachments, changes);
+        const effective = change === null ? patch : { ...patch, attachments: change.attachments };
+        next = patchItem(item, ownEntries(item, effective), { remove, removeAttachmentIds: change === null ? removeAttachmentIds : change.removeAttachmentIds, restore });
       } catch (err) {
         throw renamed('updateItem', err);
       }
@@ -2664,6 +2770,7 @@ export function createStore(options) {
     load,
     state,
     tasks,
+    itemJSON,
     group,
     fileStore: () => files,
     on,

@@ -3,13 +3,14 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): undated sorted first in `dueAsc`;
 // the sort applied to Completed; the old `id#n` keys without escaping; a RegExp-based match (the `(` case); a kept-only Undo result that shows
-// `Undone. ...`; a delete `noop` with `skipped` that shows nothing.
+// `Undone. ...`; a delete `noop` with `skipped` that shows nothing; v1.3.7 (item 7): `editReason` answering `repeatedEdit` for the FIRST occurrence of
+// an id; fix1 (FX7-4): `editReason` answering null for an id-less view with an exact twin; `resultText` checking the store's causes before a `stage: 'files'` failure's own (a files failure showing `WORDS.full`).
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle,
+  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, editReason, focusAfter, readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle,
   storeReason,
 } from '../../src/ui/list-model.js';
 
@@ -22,7 +23,7 @@ const titles = (views) => views.map((v) => v.title);
 describe('importing the module in Node', () => {
   test('it loads with no document, and exports what the list uses', () => {
     assert.equal(typeof globalThis.document, 'undefined');
-    for (const f of [arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, focusAfter, readOnlyText, resultText, sameModel, shortTitle, shownTitle, storeReason]) {
+    for (const f of [arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, editReason, focusAfter, readOnlyText, resultText, sameModel, shortTitle, shownTitle, storeReason]) {
       assert.equal(typeof f, 'function');
     }
     assert.equal(Object.isFrozen(WORDS), true);
@@ -65,6 +66,16 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.dragSearch, 'Clear the search to drag tasks.');
     assert.equal(WORDS.dragSort, 'Choose Manual order to drag tasks.');
     assert.equal(WORDS.unreadableList, "Your saved tasks can't be read, so none are shown. Nothing has been changed.");
+    // v1.3.7 (item 7)
+    assert.equal(WORDS.edit, 'Edit');
+    assert.equal(WORDS.editLabel('x'), 'Edit x');
+    assert.equal(WORDS.added('x'), 'Added “x”');
+    assert.equal(WORDS.saved('x'), 'Saved “x”');
+    assert.equal(WORDS.repeatedEdit, "This task shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.identicalTwinEdit, "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.filesDown, "File storage isn't available right now, so files can't be added.");
+    assert.equal(WORDS.fileNotStored, "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
+    assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved.");
     assert.match(WORDS.inlineDelete, /^This task holds files that couldn't be moved into storage\. Deleting it deletes them too, for good once the Undo is gone\./);
   });
 });
@@ -561,6 +572,15 @@ describe('resultText: a written result of the six actions says what happened, wi
     assert.equal(resultText('delete', { ...written, removed: [{}] }, undefined).text, 'Deleted “(Untitled)”');
   });
 
+  test('add and edit: Added and Saved with Undo, the title shortened; a noop says nothing (v1.3.7)', () => {
+    assert.deepEqual(text('add', written), { text: 'Added “Buy milk”', kind: 'info', undo: true });
+    assert.deepEqual(text('edit', written), { text: 'Saved “Buy milk”', kind: 'info', undo: true });
+    assert.equal(resultText('add', { ...written, id: 't_1', json: '{}' }, 'x'.repeat(50)).text, `Added “${'x'.repeat(39)}…”`);
+    assert.equal(resultText('edit', written, '').text, 'Saved “(Untitled)”');
+    assert.equal(resultText('add', { status: 'noop', ctx: {} }, 't'), null);
+    assert.equal(resultText('edit', { status: 'noop', ctx: {} }, 't'), null);
+  });
+
   test('a noop says nothing, for every action but a delete', () => {
     for (const action of ['complete', 'uncomplete', 'duplicate', 'color', 'move']) assert.equal(resultText(action, { status: 'noop', ctx: {} }, 't'), null, action);
   });
@@ -607,7 +627,9 @@ describe('resultText: errors', () => {
     assert.equal(refused({ reason: 'foreign-pending' }).text, WORDS.foreign);
     assert.equal(refused({ reason: 'closed' }).text, WORDS.reload);
     assert.equal(refused({ reason: 'not-loaded' }).text, WORDS.reload);
-    assert.equal(refused({ reason: 'files', cause: 'unavailable' }).text, WORDS.failed);
+    // Changes on purpose in v1.3.7: a refusal with reason `files` (file storage is down) has its own text; it was the generic failure.
+    assert.equal(refused({ reason: 'files', cause: 'unavailable' }).text, WORDS.filesDown);
+    assert.equal(refused({ reason: 'files', fileIds: [] }).kind, 'error');
     assert.equal(refused({ reason: 'something-new' }).text, WORDS.failed);
     assert.equal(refused({ reason: 'inline' }).kind, 'error');
     assert.equal(refused({ reason: 'inline' }).undo, false);
@@ -621,8 +643,18 @@ describe('resultText: errors', () => {
     for (const cause of ['unavailable', 'timeout', 'stringify', 'closed', 'unstable', undefined]) assert.equal(failed(cause), WORDS.failed, String(cause));
   });
 
+  test('failed with stage files: full is fileFull, any other cause fileNotStored, checked before the store\'s causes (v1.3.7)', () => {
+    const files = (cause) => err({ status: 'failed', stage: 'files', cause, fileIds: [], ctx: {} }, 'add');
+    assert.deepEqual(files('full'), { text: WORDS.fileFull, kind: 'error', undo: false });
+    for (const cause of ['unavailable', 'timeout', 'lock-wait', 'stale', 'stringify', undefined]) assert.equal(files(cause).text, WORDS.fileNotStored, String(cause));
+    // the same causes without the stage keep the store's own text
+    assert.equal(err({ status: 'failed', cause: 'full', ctx: {} }, 'add').text, WORDS.full);
+    assert.equal(err({ status: 'failed', cause: 'lock-wait', ctx: {} }, 'edit').text, WORDS.lockWait);
+    for (const action of ACTIONS) assert.equal(err({ status: 'failed', stage: 'files', cause: 'full', ctx: {} }, action).text, WORDS.fileFull, action);
+  });
+
   test('a refusal or failure of an Undo shows that error\'s text', () => {
-    for (const action of ['undoUpdates', 'undoMoves', 'undoDuplicate', 'undoRemoval']) {
+    for (const action of ['undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval']) {
       assert.equal(err({ status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }, action).text, WORDS.readOnly.unreadable, action);
       assert.equal(err({ status: 'failed', cause: 'full', ctx: {} }, action).text, WORDS.full, action);
     }
@@ -648,6 +680,14 @@ describe('resultText: an Undo\'s own result (item 21\'s four rows)', () => {
     assert.equal(shown('undoMoves', { status: 'written', moved: ['a'], skipped: [], missing: [] }), null);
     assert.equal(shown('undoDuplicate', { status: 'written', removed: ['a'], kept: [], missing: [] }), null);
     assert.equal(shown('undoRemoval', { status: 'written', reinserted: ['a'], skipped: [] }), null);
+  });
+
+  test('undoAdd follows undoDuplicate\'s rows (v1.3.7)', () => {
+    assert.equal(shown('undoAdd', { status: 'written', removed: ['a'], kept: [], missing: [] }), null);
+    assert.deepEqual(shown('undoAdd', { status: 'noop', removed: [], kept: ['a'], missing: [] }), ok(WORDS.undoChanged, 'error'));
+    assert.deepEqual(shown('undoAdd', { status: 'noop', removed: [], kept: [], missing: ['a'] }), ok(WORDS.undoMissing, 'error'));
+    assert.equal(shown('undoAdd', { status: 'written', removed: ['a'], kept: ['b'], missing: [] }).text, WORDS.undoSome);
+    assert.equal(shown('undoAdd', { status: 'noop', removed: [], kept: ['a'], missing: [] }).undo, false);
   });
 
   test('row 2: something undone and something skipped or kept', () => {
@@ -697,5 +737,63 @@ describe('the models of real views, through the real store shapes', () => {
     for (const action of ACTIONS) assert.doesNotThrow(() => resultText(action, { status: 'noop', ctx: {} }, 't'), action);
     assert.equal(Object.isFrozen(resultText('color', { status: 'written' }, 't')), true);
     assert.equal(Object.isFrozen(arrange([view({})], {})), true);
+  });
+});
+
+describe('editReason (v1.3.7, item 7)', () => {
+  const NEWER = Object.freeze({ ...READY, readOnly: 'schema-newer' });
+
+  test('an ordinary view is editable', () => {
+    const views = [view({}, 0), view({}, 1)];
+    assert.equal(editReason(views[0], { views, state: READY }), null);
+    assert.equal(editReason(views[1], { views, state: READY }), null);
+  });
+
+  test('the store\'s reason comes first, then the inline reason', () => {
+    const views = [view({}, 0)];
+    assert.equal(editReason(views[0], { views, state: NEWER }), WORDS.readOnly['schema-newer']);
+    assert.equal(editReason(views[0], { views, state: { ...READY, pendingForeign: { at: 1 } } }), WORDS.foreign);
+    assert.equal(editReason(views[0], { views, state: { ...READY, phase: 'closed' } }), WORDS.reload);
+    const inline = [view({ attachments: [{ name: 'a', dataURL: 'data:text/plain;base64,QQ==' }] }, 0)];
+    assert.equal(editReason(inline[0], { views: inline, state: READY }), WORDS.inline);
+    assert.equal(editReason(inline[0], { views: inline, state: { ...READY, inline: { moving: true } } }), WORDS.movingReason);
+    // the store's reason wins over a repeated id
+    const twins = [view({}, 0), itemView({ id: 't_0', title: 'second' }, 1)];
+    assert.equal(editReason(twins[1], { views: twins, state: NEWER }), WORDS.readOnly['schema-newer']);
+  });
+
+  test('a repeated id: the first occurrence edits, every later one gives repeatedEdit', () => {
+    const views = [itemView({ id: 't_x', title: 'first' }, 0), view({}, 1), itemView({ id: 't_x', title: 'second' }, 2), itemView({ id: 't_x', title: 'third' }, 3)];
+    assert.equal(editReason(views[0], { views, state: READY }), null);
+    assert.equal(editReason(views[1], { views, state: READY }), null);
+    assert.equal(editReason(views[2], { views, state: READY }), WORDS.repeatedEdit);
+    assert.equal(editReason(views[3], { views, state: READY }), WORDS.repeatedEdit);
+  });
+
+  test('an id-less view is editable; one that another id-less view is exactly like gives identicalTwinEdit, both of the twins (changes on purpose in v1.3.7 fix1, FX7-4)', () => {
+    const lone = [noId({ title: 'a' }, 0), noId({ title: 'b' }, 1)];
+    assert.equal(editReason(lone[0], { views: lone, state: READY }), null);
+    assert.equal(editReason(lone[1], { views: lone, state: READY }), null);
+    const views = [noId({ title: 'same' }, 0), view({}, 1), noId({ title: 'same' }, 2), noId({ title: 'other' }, 3)];
+    assert.equal(editReason(views[0], { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[2], { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[1], { views, state: READY }), null, 'an id is not a twin');
+    assert.equal(editReason(views[3], { views, state: READY }), null);
+    const copy = noId({ title: 'same' }, 2); // a fresh view of the same item
+    assert.equal(editReason(copy, { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[0], { views, state: NEWER }), WORDS.readOnly['schema-newer'], 'the store\'s reason comes first');
+    assert.equal(editReason(noId({ title: 'same' }, 9), { views, state: READY }), null, 'a view that is not in views has no twin to find');
+  });
+
+  test('a view that is a fresh copy of the first occurrence (same index) is still the first', () => {
+    const views = [itemView({ id: 't_x', title: 'a' }, 0), itemView({ id: 't_x', title: 'b' }, 1)];
+    const copy = itemView({ id: 't_x', title: 'a' }, 0);
+    assert.equal(editReason(copy, { views, state: READY }), null);
+  });
+
+  test('a bad argument is a TypeError naming the function', () => {
+    assert.throws(() => editReason(null, { views: [], state: READY }), /^TypeError: blockedReason: /);
+    assert.throws(() => editReason(view({}), { views: 5, state: READY }), /^TypeError: editReason: /);
+    assert.throws(() => editReason(view({}), { views: [], state: null }), /^TypeError: storeReason: /);
   });
 });

@@ -13,6 +13,7 @@
 //   D5  the Escape keydown not prevented (the second Esc closes it: a close event is counted)
 //   C1  `initialFocus` defaulting to the confirm button
 //   D8  `closes` ignored (the first click closes the dialog)
+//   D11 setBusy preventing only `cancel`, not the Escape keydown (the second Esc closes it: a close event is counted)
 //   T1  TOAST_MS 6000 for every toast
 //   T2  no Ctrl+Z route (the key step fails); no focus return (the last step finds <body>)
 //   T4  no pause on focusin
@@ -390,6 +391,95 @@ test.describe('dialogs', () => {
     await page.evaluate(() => window.__t.d.close('done'));
     await expect(dlg).toHaveCount(0);
     expect(await page.evaluate(() => window.__t.d.result)).toBe('done');
+  });
+
+  test('D11 setBusy: aria-busy, aria-disabled and ignored clicks, the dialog behaves as non-dismissible, close() from code still closes, off restores it all (v1.3.7)', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const calls = [];
+      const d = openDialog(document, {
+        title: 'Saving',
+        content: 'x',
+        actions: [{ label: 'Save', value: 'save', kind: 'primary', closes: false }, { label: 'Done', value: 'done' }],
+        initialFocus: 'save',
+        onAction: (value) => { calls.push(value); },
+      });
+      window.__t = { d, calls, closes: 0, settled: false };
+      d.element.addEventListener('close', () => { window.__t.closes++; });
+      d.result.then(() => { window.__t.settled = true; });
+    });
+    const dlg = page.locator('dialog.mp-dialog');
+    const save = dlg.getByRole('button', { name: 'Save', exact: true });
+    const done = dlg.getByRole('button', { name: 'Done', exact: true });
+    const x = dlg.getByRole('button', { name: 'Close', exact: true });
+    const press = (loc) => loc.evaluate((el) => el.click()); // a plain click: Playwright's own click waits for an enabled button
+    const busyState = () => page.evaluate(() => ({
+      busy: window.__t.d.element.getAttribute('aria-busy'),
+      save: document.querySelector('dialog.mp-dialog .dlg-actions button.primary-btn').getAttribute('aria-disabled'),
+      done: [...document.querySelectorAll('dialog.mp-dialog .dlg-actions button')].at(-1).getAttribute('aria-disabled'),
+      x: document.querySelector('dialog.mp-dialog .dlg-head button').getAttribute('aria-disabled'),
+      disabled: [...document.querySelectorAll('dialog.mp-dialog button')].some((b) => b.disabled),
+      focus: document.activeElement?.textContent,
+    }));
+
+    // Off by default: nothing is marked.
+    expect(await busyState()).toEqual({ busy: null, save: null, done: null, x: null, disabled: false, focus: 'Save' });
+
+    // On: marked, none of them `disabled` (the focused Save keeps the focus), every click ignored.
+    await page.evaluate(() => window.__t.d.setBusy(true));
+    expect(await busyState()).toEqual({ busy: 'true', save: 'true', done: 'true', x: 'true', disabled: false, focus: 'Save' });
+    await press(save);
+    await press(done);
+    await press(x);
+    await expect(dlg).toBeVisible();
+    expect(await page.evaluate(() => ({ calls: window.__t.calls, settled: window.__t.settled }))).toEqual({ calls: [], settled: false });
+
+    // Esc three times (Chromium lets the first two close requests be cancelled, the third closes the dialog unless the keydown is prevented): the dialog
+    // stays open and never sees a close request (the keydown is prevented, as for a non-dismissible dialog).
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Escape');
+      await expect(dlg).toBeVisible();
+    }
+    expect(await page.evaluate(() => window.__t.closes)).toBe(0);
+    // A `cancel` event from another source than the key (a close request) is ignored: it is prevented and the dialog stays.
+    expect(await page.evaluate(() => {
+      const e = new Event('cancel', { cancelable: true });
+      window.__t.d.element.dispatchEvent(e);
+      return e.defaultPrevented;
+    })).toBe(true);
+    await expect(dlg).toBeVisible();
+    expect(await page.evaluate(() => window.__t.settled)).toBe(false);
+    // A close request without a key (an Android back gesture) opens it again.
+    await page.evaluate(() => window.__t.d.element.close());
+    await expect(dlg).toBeVisible();
+    expect(await page.evaluate(() => window.__t.settled)).toBe(false);
+
+    // Off: restored, the dialog dismissible again.
+    await page.evaluate(() => window.__t.d.setBusy(false));
+    expect(await busyState()).toMatchObject({ busy: null, save: null, done: null, x: null, disabled: false });
+    await press(save);
+    expect(await page.evaluate(() => window.__t.calls)).toEqual(['save']);
+    await page.keyboard.press('Escape');
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('dismiss');
+
+    // A bad argument is a TypeError naming setBusy, never the value; close() from code closes a busy dialog.
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const d = openDialog(document, { title: 'Again', content: 'x', actions: [{ label: 'Go', value: 'go' }] });
+      let message = null;
+      try { d.setBusy('SECRET'); } catch (e) { message = `${e.name}: ${e.message}`; }
+      window.__t = { d, message };
+      d.setBusy(true);
+    });
+    const message = await page.evaluate(() => window.__t.message);
+    expect(message).toMatch(/^TypeError: setBusy: /);
+    expect(message).not.toContain('SECRET');
+    await expect(dlg).toBeVisible();
+    await page.evaluate(() => window.__t.d.close('code'));
+    await expect(dlg).toHaveCount(0);
+    expect(await page.evaluate(() => window.__t.d.result)).toBe('code');
   });
 });
 
