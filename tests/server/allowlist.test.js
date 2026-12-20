@@ -143,8 +143,9 @@ for (const dev of [false, true]) {
       for (const p of ['/SERVER/x.txt', '/Server/x.txt', '/DOCS/x.txt', '/PACKAGE.JSON', '/Package.Json', '/README.MD', '/Readme.md', '/LATEST.JSON', '/CLAUDE.md', '/.GIT/HEAD', '/SERVER', '/Deploy/']) {
         await expect404(p);
       }
-      if (!dev) for (const p of ['/Tests/Harness/p.html', '/TESTS/HARNESS/p.html', '/SRC/m.js', '/Src/m.js']) await expect404(p);
-      for (const p of ['/JS/probe.js', '/Js/probe.js', '/CSS/probe.js', '/INDEX.HTML', '/index.HTML', '/about.md', '/About.MD', '/VENDOR/probe.js', '/Version-Readmes/probe.js']) {
+      if (!dev) for (const p of ['/Tests/Harness/p.html', '/TESTS/HARNESS/p.html']) await expect404(p);
+      // src/ is public in both modes from v1.3.1, so its case variants fold like the other allowed paths
+      for (const p of ['/SRC/m.js', '/Src/m.js', '/JS/probe.js', '/Js/probe.js', '/CSS/probe.js', '/INDEX.HTML', '/index.HTML', '/about.md', '/About.MD', '/VENDOR/probe.js', '/Version-Readmes/probe.js']) {
         const r = await get(p);
         assert.equal(r.status, CASE_FOLDS ? 200 : 404, `${p} -> ${r.status}`);
         if (!CASE_FOLDS) assert.equal(r.text, FIXED_404, p);
