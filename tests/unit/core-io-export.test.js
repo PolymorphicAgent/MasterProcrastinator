@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
 import { classicPath } from '../helpers/paths.js';
-import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
+import { DB_LAYOUTS, LOCK_GEN_KEY, PREVIEW_DB, createPreviewCopyAdapter } from '../../src/core/adapters.js';
+import { openPreviewCopy } from '../../src/core/db.js';
 import { createIO } from '../../src/core/io.js';
 import { createFirstLoad } from '../../src/core/migrate.js';
 import { createStorageInfo } from '../../src/core/storage.js';
@@ -464,7 +465,8 @@ describe('exportBackup and backupSummary (item 16)', () => {
 });
 
 describe('createIO argument checks (item 14)', () => {
-  test('a TypeError naming createIO for each bad option; a frozen result with the eight functions', () => {
+  // Changes on purpose in v1.3.8 (item 3): `exportPreviewCopy` joins the actions (nine functions).
+  test('a TypeError naming createIO for each bad option; a frozen result with the nine functions', () => {
     const w = storeWorld({ initial: {} });
     const t = w.tab('A', { app: APP, build: BUILD });
     stores.push(t.store);
@@ -474,7 +476,7 @@ describe('createIO argument checks (item 14)', () => {
     }
     const io = createIO({ ...good, storage: createStorageInfo({ storage: null }) });
     assert.equal(Object.isFrozen(io), true);
-    assert.deepEqual(Object.keys(io).sort(), ['applyImport', 'applyRestore', 'backupSummary', 'exportBackup', 'exportData', 'previewImport', 'previewRestore', 'undo']);
+    assert.deepEqual(Object.keys(io).sort(), ['applyImport', 'applyRestore', 'backupSummary', 'exportBackup', 'exportData', 'exportPreviewCopy', 'previewImport', 'previewRestore', 'undo']);
   });
 });
 
@@ -494,5 +496,123 @@ describe('storage failures are results (items 15, 16 and 17)', () => {
     assert.equal(a.store.pending().export, 1);
     await finish(p);
     assert.equal(a.store.pending().export, 0);
+  });
+});
+
+// v1.3.8 (item 3): the preview copy's export, exactly exportBackup's path over the copy's keys.
+describe('exportPreviewCopy (v1.3.8, item 3)', () => {
+  const pairs = (obj) => Object.entries(obj).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => Object.freeze([k, typeof v === 'string' ? v : JSON.stringify(v)]));
+  /** A copy as db.js' openPreviewCopy gives it, over fixed keys and file records (`getLog` records the ids asked for). */
+  const copyOf = (keys, records = {}) => {
+    const getLog = [];
+    return {
+      getLog,
+      entries: async () => pairs(keys),
+      get: async (id) => { getLog.push(id); return records[id]; },
+    };
+  };
+  const rec = (id, text = id) => ({ id, blob: new Blob([text]), name: `${id}.txt`, type: 'text/plain' });
+  const UTC_DAY = '2026-12-15';
+
+  test('the copy\'s tasks and three groups as an export v2, named todo-preview-copy-<date>.json, its files read through the copy\'s get, nothing written', async () => {
+    const w = storeWorld({ initial: {}, files: ['f_realonly'] });
+    const a = boot(w);
+    await a.load();
+    const before = snapshot(w);
+    const copy = copyOf({
+      'hw.tasks': [item('t_a', { iconId: 'f_copyicon', attachments: [{ id: 'f_copyfile', name: 'n.txt', type: 'text/plain' }] }), item('t_b')],
+      'hw.mp_custom_themes_v1': [{ id: 'custom_1', name: 'Mine' }],
+      'mp.tiles': { colors: ['#112233'], icons: [] },
+      'mp.settings': { view: 'list', defaultColor: '#445566', includeAttachments: false },
+    }, { f_copyicon: rec('f_copyicon', 'ICON'), f_copyfile: rec('f_copyfile', 'FILE') });
+    const r = await finish(a.io.exportPreviewCopy(copy));
+    assert.equal(r.status, 'ok');
+    assert.equal(r.raw, false);
+    assert.equal(r.name, `todo-preview-copy-${UTC_DAY}.json`);
+    assert.equal(r.blob.type, 'application/json');
+    assert.deepEqual(r.unreadable, []);
+    assert.equal(r.withoutFiles, false);
+    assert.deepEqual(r.skipped, []);
+    const file = await parsed(r);
+    assert.deepEqual(Object.keys(file), ['format', 'version', 'app', 'exportedAt', 'tasks', 'tiles', 'defaults', 'themes', 'settings']);
+    assert.equal(file.exportedAt, new Date(NOW).toISOString());
+    assert.deepEqual(file.tasks.map((t) => t.id), ['t_a', 't_b']);
+    assert.equal(file.tasks[0].iconDataURL, `data:application/octet-stream;base64,${b64('ICON')}`);
+    assert.equal(file.tasks[0].attachments[0].dataURL, `data:application/octet-stream;base64,${b64('FILE')}`);
+    assert.deepEqual(file.themes, [{ id: 'custom_1', name: 'Mine' }]);
+    assert.deepEqual(file.tiles, { colors: ['#112233'], icons: [] });
+    assert.deepEqual(file.defaults, { color: '#445566', icon: null });
+    assert.equal(file.settings.view, 'list');
+    assert.deepEqual([...copy.getLog].sort(), ['f_copyfile', 'f_copyicon'], 'every file came through the copy\'s get, and the real store\'s files were not asked for');
+    assert.equal(file.settings.includeAttachments, false, 'the copy\'s own setting is exported as it is; the preview copy always carries its files (as a backup does)');
+    assert.deepEqual(snapshot(w), before, 'an export writes nothing');
+  });
+
+  test('over a real copy: a file the copy lacks is read from the real store (openPreviewCopy\'s get), the copy\'s own record first', async () => {
+    const w = storeWorld({ initial: {}, files: ['f_realfile'] });
+    const a = boot(w);
+    await a.load();
+    w.fake.seed(PREVIEW_DB, 1, DB_LAYOUTS[PREVIEW_DB], [
+      ['kv', { key: 'hw.tasks', value: JSON.stringify([item('t_a', { attachments: [{ id: 'f_realfile', name: 'r', type: 'text/plain' }, { id: 'f_ownfile', name: 'o', type: 'text/plain' }] })]) }],
+      ['files', rec('f_ownfile', 'OWN')],
+    ]);
+    const copy = await finish(openPreviewCopy(createPreviewCopyAdapter({ factory: w.fake.factory() }), { files: a.store.fileStore() }));
+    const r = await finish(a.io.exportPreviewCopy(copy));
+    copy.close();
+    assert.equal(r.status, 'ok');
+    const urls = (await parsed(r)).tasks[0].attachments.map((x) => x.dataURL);
+    assert.deepEqual(urls, [urlOfRecord('f_realfile'), `data:application/octet-stream;base64,${b64('OWN')}`]);
+  });
+
+  test('a copy whose hw.tasks does not parse leaves as §4.12\'s raw export: master-procrastinator-raw-<date>.json, only the keys that failed', async () => {
+    const w = storeWorld({ initial: {} });
+    const a = boot(w);
+    await a.load();
+    const copy = copyOf({ 'hw.tasks': 'not json at all', 'mp.tiles': '[1', 'mp.settings': { view: 'list' }, 'hw.sort': 'manual' });
+    const r = await finish(a.io.exportPreviewCopy(copy));
+    assert.equal(r.status, 'ok');
+    assert.equal(r.raw, true);
+    assert.equal(r.name, `master-procrastinator-raw-${UTC_DAY}.json`);
+    assert.deepEqual(JSON.parse(await textOf(r.blob)), { rawExport: 1, exportedAt: new Date(NOW).toISOString(), keys: { 'hw.tasks': 'not json at all', 'mp.tiles': '[1' } });
+    assert.deepEqual(copy.getLog, [], 'no file read on the raw path');
+  });
+
+  test('a copy with no hw.tasks exports an empty list; a malformed group is left out and named in skipped', async () => {
+    const w = storeWorld({ initial: {} });
+    const a = boot(w);
+    await a.load();
+    const r = await finish(a.io.exportPreviewCopy(copyOf({ 'mp.settings': 'not json', 'hw.mp_custom_themes_v1': [] })));
+    assert.equal(r.status, 'ok');
+    assert.equal(r.raw, false);
+    assert.deepEqual(r.skipped, ['mp.settings']);
+    const file = await parsed(r);
+    assert.deepEqual(file.tasks, []);
+    assert.equal('settings' in file, false);
+    assert.equal('defaults' in file, false);
+  });
+
+  test('failures are results with a cause: entries rejecting (full, timeout, other), a file read that is down; the call is counted as an export while it runs', async () => {
+    const w = storeWorld({ initial: {} });
+    const a = boot(w);
+    await a.load();
+    for (const [name, cause] of [['QuotaExceededError', 'full'], ['TimeoutError', 'timeout'], ['UnknownError', 'unavailable']]) {
+      const copy = { entries: () => Promise.reject(Object.assign(new Error('x'), { name })), get: async () => undefined };
+      assert.deepEqual(await finish(a.io.exportPreviewCopy(copy)), { status: 'failed', cause }, name);
+    }
+    const down = { entries: async () => pairs({ 'hw.tasks': [item('t_a', { iconId: 'f_x' })] }), get: () => Promise.reject(Object.assign(new Error('x'), { name: 'UnknownError' })) };
+    assert.deepEqual(await finish(a.io.exportPreviewCopy(down)), { status: 'failed', cause: 'unavailable' });
+    const p = a.io.exportPreviewCopy(copyOf({ 'hw.tasks': [] }));
+    assert.equal(a.store.pending().export, 1);
+    await finish(p);
+    assert.equal(a.store.pending().export, 0);
+  });
+
+  test('a caller\'s mistake is a TypeError naming the function', async () => {
+    const w = storeWorld({ initial: {} });
+    const a = boot(w);
+    await a.load();
+    for (const bad of [undefined, null, {}, { entries() {} }, { get() {} }, 'copy']) {
+      await assert.rejects(() => a.io.exportPreviewCopy(bad), (e) => e instanceof TypeError && /^exportPreviewCopy: /.test(e.message));
+    }
   });
 });

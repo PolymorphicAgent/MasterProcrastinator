@@ -1426,6 +1426,60 @@ describe('importSettings, userParticleMax', () => {
     assert.deepEqual(big.changes, [{ field: 'particles.max', value: 30000 }]);
   });
 
+  // v1.3.8, D4-2 (v1.3.4's Deferred): the particle leaves are compared with what the page shows (`particlesOf`: classic's keys seed what
+  // mp.settings doesn't store), and a changed particle leaf writes the whole snapshot, as particlesPatch does. Mutation: `settingsView` back
+  // in the comparison (the first two cases then list a change).
+  describe('D4-2: the particle comparison uses what the page shows (v1.3.8)', () => {
+    const classicOff = { particles: '0', particlesCount: '20000' }; // classic's off is '0' (js/triggers.js), its count 20,000: the page shows off, 20,000 of 20,000
+
+    test('classic\'s keys off and 20,000, no stored particles, and a file holding off and 20,000: no change', () => {
+      const userMax = userParticleMax({}, classicOff);
+      assert.equal(userMax, 20000);
+      const r = importSettings({}, { particles: { on: false, count: 20000 } }, userMax, classicOff);
+      assert.deepEqual(r.changes, []);
+      assert.equal(r.value, null);
+      assert.equal(r.patch, null);
+      // the same file read against the defaults (what the code did before) is a change in two fields
+      const before = importSettings({}, { particles: { on: false, count: 20000 } }, userMax);
+      assert.deepEqual(before.changes.map((c) => c.field), ['particles.on', 'particles.count']);
+    });
+
+    test('restoreSettings: a backup holding what the page shows is no change either, and one that differs writes the whole snapshot', () => {
+      assert.equal(restoreSettings({}, { particles: { on: false, count: 20000, max: 20000 } }, classicOff).value, null);
+      const r = restoreSettings({}, { particles: { on: true } }, classicOff);
+      assert.deepEqual(r.changes, [{ field: 'particles.on', value: true }]);
+      assert.deepEqual(r.patch, { particles: { on: true, count: 20000, max: 20000 } }, 'on, count and max: none of them was stored');
+      assert.deepEqual(r.value.particles, { on: true, count: 20000, max: 20000 });
+    });
+
+    test('a changed leaf carries the snapshot of the fields that are not stored; a stored field equal to what is shown stays out; the other fields and unknown particle fields are kept', () => {
+      const local = { view: 'calendar', particles: { on: true, count: 3000, max: 9000, future: 1 } };
+      const r = importSettings(local, { particles: { count: 4000 } }, 9000, { particles: '0' });
+      assert.deepEqual(r.changes, [{ field: 'particles.count', value: 4000 }]);
+      assert.deepEqual(r.patch, { particles: { count: 4000 } }, 'on and max are stored and equal to what is shown');
+      assert.deepEqual(r.value, { view: 'calendar', particles: { on: true, count: 4000, max: 9000, future: 1 } });
+      const seeded = importSettings({ view: 'list', particles: { count: 3000 } }, { particles: { count: 4000 } }, 10000, { particles: '0' });
+      assert.deepEqual(seeded.patch, { particles: { count: 4000, on: false, max: 10000 } }, 'on (classic: off) and max (default) were seeded, not stored: written with the change');
+      assert.deepEqual(seeded.value, { view: 'list', particles: { count: 4000, on: false, max: 10000 } });
+      const invalid = importSettings({ particles: { on: 'yes', count: 3000, max: 9000 } }, { particles: { count: 4000 } }, 9000);
+      assert.deepEqual(invalid.patch, { particles: { count: 4000, on: true } }, 'a stored value of the wrong type is not stored: the shown one is written');
+    });
+
+    test('a stored field that differs from what is shown (clamped for display) is written with a change; the count follows a lowered max', () => {
+      const r = importSettings({ particles: { on: true, count: 3000, max: 5000000 } }, { particles: { count: 4000 } }, 1000000);
+      assert.deepEqual(r.patch, { particles: { count: 4000, max: 1000000 } }, 'the stored 5,000,000 is shown as 1,000,000, so the snapshot writes it');
+      const lowered = importSettings({ particles: { on: true, count: 9000, max: 9000 } }, { particles: { max: 4000 } }, 9000);
+      assert.deepEqual(lowered.changes, [{ field: 'particles.max', value: 4000 }]);
+      assert.deepEqual(lowered.patch, { particles: { max: 4000, count: 4000 } });
+    });
+
+    test('classicRaws must be an object', () => {
+      assert.throws(() => importSettings({}, {}, 1, null), (e) => e instanceof TypeError && /importSettings: classicRaws/.test(e.message));
+      assert.throws(() => restoreSettings({}, {}, null), (e) => e instanceof TypeError && /restoreSettings: classicRaws/.test(e.message));
+      assert.throws(() => restoreSettings({}, {}, 'x'), TypeError);
+    });
+  });
+
   test('combineSettingsPatches merges the tiles box and the settings box into one patch', () => {
     assert.equal(combineSettingsPatches(null, undefined), null);
     assert.deepEqual(combineSettingsPatches({ defaultColor: '#111111', particles: { count: 1 } }, null, { view: 'list', particles: { max: 5 } }), {
