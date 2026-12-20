@@ -86,7 +86,7 @@ export function buildData(doc, options) {
   const say = (text, kind = 'info', action) => toast(doc, action === undefined ? { text, kind } : { text, kind, action });
 
   let disposed = false;
-  let working = false; // a Clear completed, a backup's export or delete or a persistent-storage request is running
+  let working = false; // a Clear completed, a backup's export, restore preview or delete or a persistent-storage request is running
   const gates = []; // every gated control: { el, why, reason: () => string | null }
 
   /** A control that can be disabled with a reason (menus.js' rule); `reason()` is asked at every sync. */
@@ -421,7 +421,7 @@ export function buildData(doc, options) {
     if (Number.isFinite(rec.size) && rec.size >= 0) meta.append(` · ${sizeOf(rec.size)}`);
     main.append(make('b', 'backup-label', backupLabel(rec)), meta);
     const actions = make('span', 'backup-actions');
-    const restore = button('ghost-btn small', DATA_WORDS.restore, restoreReason, () => { startRestore(doc, { io, exporter, id: rec.id, onDone: () => { refreshBackups(); }, dialogs, toast, save }); });
+    const restore = button('ghost-btn small', DATA_WORDS.restore, restoreReason, () => restoreBackup(rec));
     restore.el.setAttribute('aria-label', backupAria('Restore', rec));
     const exportIt = button('ghost-btn small', DATA_WORDS.export, exportBackupReason, () => exportBackup(rec));
     exportIt.el.setAttribute('aria-label', backupAria('Export', rec));
@@ -510,6 +510,21 @@ export function buildData(doc, options) {
         say(refusalText(res, 'export'), 'error');
         if (res.status === 'refused' && res.reason === 'missing') refreshBackups();
       }
+    } finally {
+      working = false;
+      if (!disposed) syncGates();
+    }
+  }
+
+  /** A backup's Restore: one at a time, until its dialog is open (or its preview is refused), so a double click opens one dialog. */
+  async function restoreBackup(rec) {
+    if (working) return;
+    working = true;
+    syncGates();
+    try {
+      await startRestore(doc, { io, exporter, id: rec.id, onDone: () => { refreshBackups(); }, dialogs, toast, save });
+    } catch (error) {
+      throwLater(error);
     } finally {
       working = false;
       if (!disposed) syncGates();

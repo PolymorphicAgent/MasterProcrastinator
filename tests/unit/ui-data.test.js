@@ -48,7 +48,7 @@ function world(over = {}) {
     async listBackups() { return w.backups; },
     async deleteBackup(id) { log.deletes.push(id); return w.deleteResult ?? { status: 'deleted' }; },
   };
-  const gate = { summaries: null };
+  const gate = { summaries: null, restore: undefined };
   const io = {
     async backupSummary(id) {
       log.summaries.push(id);
@@ -56,7 +56,7 @@ function world(over = {}) {
       return { status: 'ok', count: 12, tasks: 'ok' };
     },
     async exportBackup(id) { log.exports.push(id); return w.exportResult ?? { status: 'ok', name: 'todo-backup-daily-2026-12-20.json', blob: new Blob(['{}']), unreadable: [], skipped: [] }; },
-    async previewRestore(id) { log.restoreOf = id; return { status: 'refused', reason: 'unreadable-backup' }; },
+    async previewRestore(id) { log.restoreOf = id; log.restores = (log.restores ?? 0) + 1; if (gate.restore !== undefined) await gate.restore; return { status: 'refused', reason: 'unreadable-backup' }; },
   };
   let running = false;
   const exporterFns = new Set();
@@ -662,6 +662,27 @@ describe('Backups (item 18)', () => {
     await settle();
     assert.equal(w.log.restoreOf, 'b_prerelease_2');
     assert.equal(w.log.toasts.at(-1).text, "This backup's tasks can't be read. Export it to keep its raw data.");
+  });
+
+  test('two clicks on Restore while its preview is out lead to one preview; the guard ends with the flow (FX8-10)', async () => {
+    const w = world();
+    seed(w);
+    let release;
+    w.gate.restore = new Promise((resolve) => { release = resolve; });
+    const data = w.build();
+    await settle();
+    const restore = rows(data)[1].byTag('button')[0];
+    restore.click();
+    restore.click();
+    await settle();
+    assert.equal(w.log.restores, 1, 'one previewRestore for two clicks');
+    release();
+    await settle();
+    assert.equal(w.log.restores, 1);
+    w.gate.restore = undefined;
+    restore.click();
+    await settle();
+    assert.equal(w.log.restores, 2, 'a later click starts a new flow');
   });
 });
 

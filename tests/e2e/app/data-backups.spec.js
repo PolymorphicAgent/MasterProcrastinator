@@ -157,6 +157,23 @@ test('B2. Restore of a copy: the dialog counts what changed since, ticks no grou
   expect(await rawOf(page, 'hw.tasks')).toBe(seededRaw);
 });
 
+test('B2b. a double click on a backup\'s Restore opens one restore dialog (FX8-10)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  const base = await seedApp(page, FIXTURE, { local: migrated() });
+  const daily = { kind: 'daily', createdAt: at(20, 8, 0), app: '1.3.6', tasks: olderList(base.list) };
+  await seedBackup(page, [daily]);
+  await page.clock.setFixedTime(NOW);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  const dialog = await openData(page, 'backups');
+  await rowOf(dialog, 'Daily').getByRole('button', { name: aria('Restore', 'Daily', daily.createdAt), exact: true }).dblclick();
+  const restore = dialogOf(page, 'mp-restore');
+  await expect(restore.getByRole('heading', { name: `Restore Daily, ${backupWhen(daily.createdAt)}`, exact: true })).toBeVisible();
+  await expect(page.locator('dialog.mp-restore')).toHaveCount(1);
+  await action(restore, 'Cancel').click();
+  await expect(page.locator('dialog.mp-restore')).toHaveCount(0);
+});
+
 test('B3. Export of a backup downloads a file that imports as an export; a backup whose tasks can not be read exports its raw data and can not be restored', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const base = await seedApp(page, FIXTURE, { local: migrated() });
