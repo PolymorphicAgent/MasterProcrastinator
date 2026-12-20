@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
-import { sealedLocal } from '../../helpers/seal.js';
+import { sealOf, sealedLocal } from '../../helpers/seal.js';
 import { SEED_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { backupFileIds } from '../../../src/core/backups.js';
