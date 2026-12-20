@@ -8,7 +8,7 @@
 // preview tab does, at SEED_URL too. Playwright's WebKit cannot store a Blob (no `files` in the copy and a read-only real store): only C1 runs there; the rest skip (`NO_BLOB`).
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   C1  `exists` falling back to `open(..., { create: true })` (the database is created by looking); `check` creating the copy
+//   C1  `exists` falling back to `open(..., { create: true })` (the database is created by looking);
 //   C2  the 30 days counted from `copiedAt`; the row without its date; Export leaving out the copy's own files or the real store's
 //   C3  Delete now without its question; the copy removed on Cancel; the row kept after the delete
 //   C4  a due copy kept (the deletion not run at load)
