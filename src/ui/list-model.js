@@ -10,7 +10,8 @@
 //   sameModel(a, b)                two models equal field by field
 //   storeReason(state)             the reason the STORE refuses every write, or null (closed or not loaded, read-only, pendingForeign)
 //   blockedReason(view, state)     the first reason a card's controls that change it refuse, or null
-//   editReason(view, { views, state })  blockedReason, else `repeatedEdit` for a repeated string id after its first occurrence, else null
+//   editReason(view, { views, state })  blockedReason, else `repeatedEdit` for a repeated string id after its first occurrence, else `identicalTwinEdit`
+//                                  for a view with no id and an exact twin (the store finds it by its JSON and would edit the first), else null
 //   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a sort
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
@@ -78,6 +79,7 @@ export const WORDS = Object.freeze({
   dragSearch: 'Clear the search to drag tasks.',
   dragSort: 'Choose Manual order to drag tasks.',
   repeatedEdit: "This task shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.",
+  identicalTwinEdit: "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.",
   // the dialog's file failures (v1.3.7)
   filesDown: "File storage isn't available right now, so files can't be added.",
   fileNotStored: "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.",
@@ -238,13 +240,18 @@ export function dragReason(view, { views, query = '', sort = 'manual', state } =
 
 /**
  * Why Edit opens the read-only dialog: `blockedReason`, then a string id that is not its first occurrence in `views` (`repeatedEdit`: every action
- * resolves the first item with that id), else null (a view without an id is editable: the store finds it by its JSON). `views` is the fresh views.
+ * resolves the first item with that id), then (v1.3.7, FX7-4) `identicalTwinEdit` for a view without an id that another id-less view is exactly like
+ * (the store finds it by its JSON and would change the first of them, as Delete refuses it), else null (an id-less view with no twin is editable: the store
+ * finds it by its JSON). `views` is the fresh views.
  */
 export function editReason(view, { views, state } = {}) {
   const blocked = blockedReason(view, state);
   if (blocked !== null) return blocked;
-  if (!hasStringId(view)) return null;
   if (!Array.isArray(views)) throw fail('editReason', 'views must be an array');
+  if (!hasStringId(view)) {
+    const at = views.findIndex((v) => v === view || (isObj(v) && Number.isInteger(v.index) && v.index === view.index));
+    return at >= 0 && repeatReasons(views)[at] === WORDS.identicalTwin ? WORDS.identicalTwinEdit : null;
+  }
   const first = views.find((v) => isObj(v) && v.id === view.id);
   if (first !== undefined && first !== view && !(Number.isInteger(first.index) && first.index === view.index)) return WORDS.repeatedEdit;
   return null;

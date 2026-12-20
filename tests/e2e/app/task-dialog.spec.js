@@ -12,7 +12,7 @@
 //   D7      task.css without the textarea's `max-height`;  D12  task.css without `overflow-wrap: anywhere`
 //   D8      `putPlan` not cleaning the id of the put that failed;  D8b  `saveTask` not cleaning up after a failed list write
 //   D8c     `filesRefusal` never refusing (the chooser opens)
-//   D9      the dialog never in view mode (D9b too)
+//   D9      the dialog never in view mode (D9b too);  D9c  `editReason` answering null for an id-less task with an exact twin
 //   D10     list.js not sending the focus to `#list` when the opener is gone
 //   D11     the target sent as `{ index }` instead of `{ json }`;  D11c  saveTask's id-less scan stopping at `views.length`
 
@@ -534,6 +534,25 @@ test('D9b. a task that shares an earlier task\'s id opens View task with its rea
   await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
   await expect(dialog.locator('p.task-reason')).toHaveCount(0);
   await expect(fieldsOf(dialog).save).toBeVisible();
+});
+
+test('D9c. an id-less task with an exactly identical twin opens View task with its reason, on either card, and writes nothing; a lone id-less task edits', async ({ page }) => {
+  const { id, ...anon } = item('x', 'Twin', { description: 'same' });
+  const { id: id2, ...lone } = item('y', 'Lone');
+  await open(page, [anon, { ...anon }, lone]);
+  const seeded = await rawList(page);
+  for (const nth of [0, 1]) {
+    const dialog = await openEdit(page, 'Twin', { nth });
+    await expect(dialog).toHaveAccessibleName(TASK_WORDS.viewTitle);
+    await expect(dialog.locator('p.task-reason')).toHaveText(WORDS.identicalTwinEdit);
+    await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(dialog).toHaveCount(0);
+  }
+  expect(await rawList(page)).toBe(seeded);
+  const dialog = await openEdit(page, 'Lone');
+  await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
 test('D10. the focus goes back to Edit after Close and after Save, and to the list when a Save hides the card under a search', async ({ page }) => {

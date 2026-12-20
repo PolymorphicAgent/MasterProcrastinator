@@ -4,7 +4,7 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): undated sorted first in `dueAsc`;
 // the sort applied to Completed; the old `id#n` keys without escaping; a RegExp-based match (the `(` case); a kept-only Undo result that shows
 // `Undone. ...`; a delete `noop` with `skipped` that shows nothing; v1.3.7 (item 7): `editReason` answering `repeatedEdit` for the FIRST occurrence of
-// an id; `resultText` checking the store's causes before a `stage: 'files'` failure's own (a files failure showing `WORDS.full`).
+// an id; fix1 (FX7-4): `editReason` answering null for an id-less view with an exact twin; `resultText` checking the store's causes before a `stage: 'files'` failure's own (a files failure showing `WORDS.full`).
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -72,6 +72,7 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.added('x'), 'Added “x”');
     assert.equal(WORDS.saved('x'), 'Saved “x”');
     assert.equal(WORDS.repeatedEdit, "This task shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.identicalTwinEdit, "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
     assert.equal(WORDS.filesDown, "File storage isn't available right now, so files can't be added.");
     assert.equal(WORDS.fileNotStored, "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved.");
@@ -769,10 +770,19 @@ describe('editReason (v1.3.7, item 7)', () => {
     assert.equal(editReason(views[3], { views, state: READY }), WORDS.repeatedEdit);
   });
 
-  test('an id-less view is editable, even twin of another one', () => {
-    const views = [noId({}, 0), noId({}, 1)];
-    assert.equal(editReason(views[0], { views, state: READY }), null);
-    assert.equal(editReason(views[1], { views, state: READY }), null);
+  test('an id-less view is editable; one that another id-less view is exactly like gives identicalTwinEdit, both of the twins (changes on purpose in v1.3.7 fix1, FX7-4)', () => {
+    const lone = [noId({ title: 'a' }, 0), noId({ title: 'b' }, 1)];
+    assert.equal(editReason(lone[0], { views: lone, state: READY }), null);
+    assert.equal(editReason(lone[1], { views: lone, state: READY }), null);
+    const views = [noId({ title: 'same' }, 0), view({}, 1), noId({ title: 'same' }, 2), noId({ title: 'other' }, 3)];
+    assert.equal(editReason(views[0], { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[2], { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[1], { views, state: READY }), null, 'an id is not a twin');
+    assert.equal(editReason(views[3], { views, state: READY }), null);
+    const copy = noId({ title: 'same' }, 2); // a fresh view of the same item
+    assert.equal(editReason(copy, { views, state: READY }), WORDS.identicalTwinEdit);
+    assert.equal(editReason(views[0], { views, state: NEWER }), WORDS.readOnly['schema-newer'], 'the store\'s reason comes first');
+    assert.equal(editReason(noId({ title: 'same' }, 9), { views, state: READY }), null, 'a view that is not in views has no twin to find');
   });
 
   test('a view that is a fresh copy of the first occurrence (same index) is still the first', () => {
