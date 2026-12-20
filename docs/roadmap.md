@@ -983,12 +983,14 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
   fixture data (§6), from v1.3.1 on.
 - **Banner:** "Preview: changes here don't affect your real tasks", with "Reset from real data" and "Open the real app".
 - Files deleted later in the real app may show as missing in the preview.
-- **After the switch-over** (the lifecycle is built in v1.3.8 and tested on `/real.html`; the switch-over only adds the
-  Welcome offer):
+- **After the switch-over** (the lifecycle is built in v1.3.8 and tested on `/real.html`; the switch-over turns the
+  lifecycle and the Welcome offer on at the root):
   - the real app checks whether a preview copy exists without creating one: `indexedDB.databases()` where available,
     otherwise an open of `mpPreview` that aborts its upgrade when `oldVersion` is 0;
   - the Welcome dialog offers to delete the preview copy;
-  - otherwise it is deleted automatically 30 days later. The deletion date lives in `mpPreview`'s own `kv` store;
+  - otherwise it is deleted automatically 30 days later. The deletion date lives in `mpPreview`'s own `kv` store; it is
+    `preview.deleteAfter` in `kv`, written by the first real-mode load that finds the copy (30 days from then); a load at
+    or after it deletes the database unless a preview tab holds `mp.preview`, which postpones it;
   - until then Settings › Data lists it with Export and Delete;
   - a browser that is always sent to `/v1/` (`mp.classic` `'1'`, A12) never runs this lifecycle, so its preview copy
     stays until the user opens the new version (then the 30 days start, or the Welcome offers to delete it) or clears
@@ -3257,6 +3259,9 @@ classic. While waiting, the switch-over (on its role-named branch, §2.8) and v1
 5. Particle smoothness on your own machines.
 6. If Firefox and WebKit couldn't be installed: the same short Safari/Firefox list as CP-1, on `/next.html`. (Not
    needed: both were installed on 2026-12-05.)
+7. In Settings › Data at `/next.html`: export (Ctrl+S) and open the file; import it back with Merge (nothing changes)
+   and with Replace, then Undo; restore a backup. These act on the preview's copy only; real data first meets them at
+   CP-2b.
 
 **CP-2b (after the switch-over): the switch-over.** Only once the CP-1 deploy has been live for 14 days. If CP-2a
 needed no fixes and those 14 days have passed, CP-2b can follow CP-2a's sign-off in the same sitting. While waiting,
