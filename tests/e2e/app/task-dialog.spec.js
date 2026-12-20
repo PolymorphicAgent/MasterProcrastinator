@@ -478,7 +478,8 @@ test('D6. (B9) attachments: a removal then Cancel changes nothing; a removal plu
 
   // Undo: every field but updatedAt as before the save; the two new records stay, queued for 24 h, none deleted
   await undoButton(page).click();
-  await expect.poll(async () => (await storedList(page)).find((t) => t.id === 't_one').attachments.length, 'the Undo wrote').toBe(3);
+  // the Save already left three attachments, so the length cannot tell the Undo's write: the restored first one (a.txt, not c.txt) can
+  await expect.poll(async () => (await storedList(page)).find((t) => t.id === 't_one').attachments.map((a) => a.name).join(), 'the Undo wrote').toBe('a.txt,b.txt,c.txt');
   const back = (await storedList(page)).find((t) => t.id === 't_one');
   expect(without(back, 'updatedAt')).toBe(without(ONE, 'updatedAt'));
   await storeIdle(page);
