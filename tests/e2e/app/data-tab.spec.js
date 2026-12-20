@@ -49,10 +49,14 @@ async function expectDisabled(button, reason) {
   await expect(button).toHaveAttribute('title', reason);
   await expect(button).toHaveAccessibleDescription(reason);
   await expect(button).not.toHaveAttribute('disabled', /.*/);
+  // it looks disabled too: dimmed, with the not-allowed cursor (FX8-6)
+  await expect(button).toHaveCSS('opacity', '0.5');
+  await expect(button).toHaveCSS('cursor', 'not-allowed');
 }
 const expectEnabled = async (button) => {
   await expect(button).not.toHaveAttribute('aria-disabled', 'true');
   await expect(button).not.toHaveAttribute('title', /.+/);
+  await expect(button).toHaveCSS('opacity', '1');
 };
 
 test('T1. the Data tab shows Storage, Export, Import, Completed tasks and Backups in that order, and Preview copy last only when a copy exists @smoke', async ({ page, context, browserName }, testInfo) => {

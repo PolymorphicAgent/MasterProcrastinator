@@ -1057,6 +1057,9 @@ function dataCssProblems(css) {
   need('.backup-main', ['min-width: 0', 'overflow-wrap: anywhere']);
   need('.notice-text, .notice-note', ['min-width: 0', 'overflow-wrap: anywhere']);
   need('.import-lines p, .import-body p', ['overflow-wrap: anywhere']);
+  // a control disabled with a reason is dimmed and shows the not-allowed cursor, in the panel, the notices and the data dialogs; the hover does not brighten it
+  need('.data-panel button[aria-disabled="true"], .data-panel .switch input[aria-disabled="true"], .notice button[aria-disabled="true"], .notice a[aria-disabled="true"], .mp-dialog .dlg-actions button[aria-disabled="true"]',
+    ['opacity: .5', 'cursor: not-allowed', 'filter: none']);
   // a backup row is one line that wraps at a narrow width
   need('.backup-row', ['display: flex', 'flex-wrap: wrap']);
   // the notice: classic's translucent panel with a 4 px --warn left border, --danger for a write failure
@@ -1076,6 +1079,7 @@ function dataCssProblems(css) {
   const forced = mq('(forced-colors: active)');
   if (forced.length !== 1) out.push('the forced-colors block is missing or repeated');
   else if (!squash(forced[0]).includes('.meter i { background: Highlight;')) out.push('the forced-colors block does not repaint the meter fill');
+  else if (!squash(forced[0]).includes('color: GrayText; border-color: GrayText;')) out.push('the forced-colors block does not repaint a disabled control');
   const narrow = mq('(max-width: 640px)');
   if (narrow.length !== 1) out.push('the 640 px block is missing or repeated');
   for (const r of rules) if (/#app\b/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to #app`);
@@ -1092,7 +1096,7 @@ describe('the data sheet (v1.3.8, item 22)', () => {
 
   test('no weight 500, no url(, no gradient, no color literal (system colors aside)', () => {
     assert.doesNotMatch(data, /font-weight\s*:\s*500|url\(|gradient/);
-    assert.deepEqual(colorProblems(data.replace(/CanvasText|Highlight|Mark/g, '')), []);
+    assert.deepEqual(colorProblems(data.replace(/CanvasText|Highlight|Mark|GrayText/g, '')), []);
   });
 
   test('every class the Data tab, the notices and the dialogs emit has a rule (the sheet and the modules agree)', () => {

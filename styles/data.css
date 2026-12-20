@@ -326,6 +326,18 @@ dialog.mp-restore {
   }
 }
 
+/* A control that is disabled with a reason (aria-disabled, the Data tab's, the notices' and the data dialogs' own, like menus and the task dialog) is dimmed and shows
+   it: the reason is in its title and description, and a sighted touch or keyboard user sees a button that will not act. Hover does not brighten it. */
+.data-panel button[aria-disabled="true"],
+.data-panel .switch input[aria-disabled="true"],
+.notice button[aria-disabled="true"],
+.notice a[aria-disabled="true"],
+.mp-dialog .dlg-actions button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .meter i {
     transition: none;
@@ -340,6 +352,15 @@ dialog.mp-restore {
 
   .meter i {
     background: Highlight;
+  }
+
+  .data-panel button[aria-disabled="true"],
+  .data-panel .switch input[aria-disabled="true"],
+  .notice button[aria-disabled="true"],
+  .notice a[aria-disabled="true"],
+  .mp-dialog .dlg-actions button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
   }
 
   .notice {
