@@ -2,11 +2,12 @@
 // the Active section (a `ul` of cards, the Active empty text) and the Completed accordion (`details.b-acc`), filtered and sorted by the search bar, and is
 // the one place that decides WHEN a draw may happen.
 //
-//   const list = createList(document, { store, files, sort, raster });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
+//   const list = createList(document, { store, files, sort, raster, onExport });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
 //   list.state()          frozen { query, sort, sortStored, searchOpen, deferred, active: [keys], completed: [keys] }
 //   list.openSearch(focus)  'search' or 'sort': opens the search bar and focuses its field or its select
 //   list.openNew()        opens the task dialog in New mode (＋ New and `N`) with this list's `report`; returns its handle
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
+//   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
 //
 // It subscribes to the store itself: a `change` of `tasks` whose `tasks().views` is a new array, and every `state` event that changes what a card shows
 // (a store state's phase, read-only reason, files, inline move or pending foreign write), redraw; `busy` is `aria-busy` and the class `busy` on `#list` at once.
@@ -80,6 +81,7 @@ export function createList(doc, options = {}) {
   if (typeof openTask !== 'function') throw typeError('openTask must be a function');
   const drag = options.drag ?? { createPointerDrag, dragActive, dropPlace };
   if (!hasFns(drag, ['createPointerDrag', 'dragActive', 'dropPlace'])) throw typeError('drag must hold the engine');
+  if (options.onExport !== undefined && typeof options.onExport !== 'function') throw typeError('onExport must be a function');
   const root = doc.getElementById('list');
   if (root === null) throw typeError('the page has no #list');
 
@@ -146,7 +148,7 @@ export function createList(doc, options = {}) {
     return { view: views[at], model: cardModel(views[at], { ...context(), key, repeat: repeatReasons(views)[at] }) };
   }
 
-  const actions = createActions(doc, { store, lookup, ask: options.ask });
+  const actions = createActions(doc, { store, lookup, ask: options.ask, onExport: options.onExport });
 
   const toast = (text) => showToast(doc, { text, kind: 'error' });
 
