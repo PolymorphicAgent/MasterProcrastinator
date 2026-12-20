@@ -2405,9 +2405,9 @@ table at the switch-over). The root stays classic until the switch-over.
     - double submit;
     - imported HTML and SVG files.
 - [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
-  - **Status (2026-12-20 13:21 UTC):** building on `v1.3.8-data-tab`. Plan done (no owner questions; 15 told fills in
-    `docs/decisions.md`); Parts 1 (core), 2 (pieces) and 3a (Data tab) done; Part 3b (the page: notices, old-tab question,
-    Welcome offer) running; then 4a and 4b (e2e), Integrate, review, fixes, Finalize.
+  - **Status (2026-12-20 14:20 UTC):** building on `v1.3.8-data-tab`. Plan done (no owner questions; 15 told fills in
+    `docs/decisions.md`); Parts 1 (core), 2 (pieces), 3a (Data tab), 3b (the page) and 4a (Data-tab e2e) done; Part 4b
+    (e2e of the page's changes) running; then Integrate, review, fixes, Finalize.
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
