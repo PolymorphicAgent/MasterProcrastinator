@@ -19,6 +19,12 @@
 // --bg and on --surface (3:1, non-text), and on the drop cell (`color-mix(in oklab, var(--accent) N%, var(--surface))`, N read from the sheet,
 // mixed here in oklab) its --text and --muted (4.5:1) and its --accent outline (3:1). F3's tint is 12%; at 40% --muted fails in Midnight and
 // Soft Light, which the planted case shows.
+//
+// v1.3.6 (Cards, item 15): `cardPairsOf` judges the list's card over each of the ten presets and both modes: `--card-bg` (the mode rule's, over the preset's
+// --surface) at the card's alpha (read from list.css: F3's 90%) over --bg; a card inside the Completed box (--surface-2 at the box's alpha over --bg, the
+// card over it); and --text, --muted, --link, --danger, --warn and --accent on both (4.5:1), the --focus ring on both (3:1), --text, --muted and the ring on
+// the box itself, and a completed title (--muted at the opacity list.css gives it, 1 when none) on the card. F3's `opacity: .85 * .8` on a completed card
+// would take --muted under 4.5:1, which the planted case shows.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -402,3 +408,104 @@ describe('the ten presets (v1.3.3, item 18)', () => {
   });
 });
 
+
+// ---------- v1.3.6: the list's card ----------
+
+/** `--card-bg` of a theme as [r, g, b]: `var(--surface)` or `color-mix(in oklab, var(--surface) N%, #rrggbb M%)` (the dark modes' rule). */
+export function cardBgOf(theme) {
+  const value = theme['--card-bg'];
+  if (value === undefined) throw new Error('token --card-bg is not defined');
+  const alias = /^var\((--[a-z0-9-]+)\)$/.exec(value);
+  if (alias !== null) return colorOf(theme, alias[1]);
+  const mix = /^color-mix\(in oklab, var\((--[a-z0-9-]+)\) (\d+)%, (#[0-9a-f]{6}) (\d+)%\)$/i.exec(value);
+  if (mix === null) throw new Error('--card-bg is not var(--x) or color-mix(in oklab, var(--x) N%, #rrggbb M%)');
+  return mixOklab(colorOf(theme, mix[1]), Number(mix[2]) / 100, hexOf(mix[3]));
+}
+
+/** The list sheet's numbers: the card's alpha, the Completed box's alpha and the opacity a completed title carries (1 when none), as fractions. */
+export function cardTints(listCss) {
+  const card = /(?:^|\})\s*\.card\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--card-bg\)\s+(\d+)%,\s*transparent\)/.exec(listCss);
+  if (card === null) throw new Error('the .card rule is not color-mix(in oklab, var(--card-bg) N%, transparent)');
+  const box = /(?:^|\})\s*\.b-acc\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--surface-2\)\s+(\d+)%,\s*transparent\)/.exec(listCss);
+  if (box === null) throw new Error('the .b-acc rule is not color-mix(in oklab, var(--surface-2) N%, transparent)');
+  const title = /\.card\.done \.title\s*\{([^}]*)\}/.exec(listCss);
+  const opacity = title === null ? null : /opacity:\s*([0-9.]+)/.exec(title[1]);
+  return Object.freeze({ card: Number(card[1]) / 100, box: Number(box[1]) / 100, titleOpacity: opacity === null ? 1 : Number(opacity[1]) });
+}
+
+/** The list card's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function cardPairsOf(theme, tints) {
+  const c = (name) => colorOf(theme, name);
+  const bg = c('--bg');
+  const card = over(cardBgOf(theme), tints.card, bg);
+  const box = over(c('--surface-2'), tints.box, bg);
+  const inBox = over(cardBgOf(theme), tints.card, box);
+  const out = [];
+  for (const [where, back] of [['the card', card], ['a card in the Completed box', inBox]]) {
+    for (const name of ['--text', '--muted', '--link', '--danger', '--warn', '--accent']) out.push([`${name} on ${where}`, 4.5, c(name), back]);
+    out.push([`--focus ring on ${where}`, 3, c('--focus'), back]);
+  }
+  out.push(['--text on the Completed box', 4.5, c('--text'), box]);
+  out.push(['--muted on the Completed box', 4.5, c('--muted'), box]);
+  out.push(['--focus ring on the Completed box', 3, c('--focus'), box]);
+  out.push([`a completed title (--muted at opacity ${tints.titleOpacity}) on the card`, 4.5, over(c('--muted'), tints.titleOpacity, card), card]);
+  out.push([`a completed title (--muted at opacity ${tints.titleOpacity}) on a card in the Completed box`, 4.5, over(c('--muted'), tints.titleOpacity, inBox), inBox]);
+  return out;
+}
+
+/** The card pairs of the themes that miss their ratio, as strings. */
+export function cardFailuresOf(themes, tints) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of cardPairsOf(theme, tints)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe("the list's card (v1.3.6, item 15)", () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const tints = cardTints(readSheet('list.css'));
+
+  test("the sheet's numbers are F3's (card 90%, box 55%, no opacity on a completed title), and the ten presets and both modes pass every card pair", () => {
+    assert.deepEqual({ ...tints }, { card: 0.9, box: 0.55, titleOpacity: 1 });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(cardFailuresOf(presets, tints), []);
+    assert.deepEqual(cardFailuresOf(modes, tints), []);
+  });
+
+  test('each theme is judged on 19 pairs, and the planner\'s numbers hold (Midnight --muted on the card is at least 6.4:1)', () => {
+    for (const theme of Object.values(presets)) assert.equal(cardPairsOf(theme, tints).length, 19);
+    const muted = cardPairsOf(modes.Midnight, tints).find((p) => p[0] === '--muted on the card');
+    assert.ok(contrast(muted[2], muted[3]) >= 6.4);
+  });
+
+  test('--card-bg is read as the mode rule gives it: --surface for a light preset, 85% over black for a dark one', () => {
+    assert.deepEqual(cardBgOf(presets['Soft Light']).map(Math.round), colorOf(presets['Soft Light'], '--surface'));
+    const dark = cardBgOf(presets.Midnight);
+    assert.ok(luminance(dark) < luminance(colorOf(presets.Midnight, '--surface')));
+    assert.throws(() => cardBgOf({ '--card-bg': 'red' }), /--card-bg/);
+  });
+
+  test('planted: F3\'s opacity of 0.6 on a completed title takes --muted under 4.5:1 in every preset', () => {
+    const f = cardFailuresOf(presets, { ...tints, titleOpacity: 0.6 });
+    assert.ok(f.length >= 10, f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Midnight: a completed title (--muted at opacity 0.6) on the card')), f.join('\n'));
+  });
+
+  test('planted: a dim --warn and a pale --link fail their card pairs by name', () => {
+    const f = cardFailuresOf({ Midnight: { ...presets.Midnight, '--warn': '#6b4a00' }, 'Soft Light': { ...presets['Soft Light'], '--link': '#9ab6f0' } }, tints);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --warn on the card')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Soft Light: --link on the card')), f.join('\n'));
+  });
+
+  test('a sheet whose card background is not a --card-bg mix throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => cardTints('.card { background: var(--surface); } .b-acc { background: color-mix(in oklab, var(--surface-2) 55%, transparent); }'), /\.card rule/);
+    assert.throws(() => cardTints('.card { background: color-mix(in oklab, var(--card-bg) 90%, transparent); }'), /\.b-acc rule/);
+    assert.equal(cardTints('.card { background: color-mix(in oklab, var(--card-bg) 90%, transparent); } .b-acc { background: color-mix(in oklab, var(--surface-2) 55%, transparent); } .card.done .title { opacity: .8; }').titleOpacity, 0.8);
+  });
+});

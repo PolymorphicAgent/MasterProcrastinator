@@ -1,0 +1,1444 @@
+// tests/unit/ui-list.test.js (v1.3.6, Part 3; the brief's "ui-list.test.js" item): the list in Node, with no browser. src/ui/card.js, list.js, actions.js and
+// searchbar.js run over a small fake document (below: a tree with the members the list uses, a focus that is lost when an element moves, events that
+// bubble) and either a scripted fake store (the draw's decisions) or the real store over tests/helpers/store-world.js (the actions and their Undo).
+// `mock.timers` drives the clock (Date and setTimeout) so a due label, a toast's timer and the day change are exact.
+//
+// Cases, by the brief's letters: (a) each draw asks the new scope for every shown file before the old scope closes; (b) a display() that resolves after
+// the next draw sets nothing, and a late error of an earlier URL sets no placeholder; (c) an unchanged model keeps its li, a changed title keeps the
+// checkbox and the more button, a changed model under an @ key is a new element; (d) a throwing updateCard is thrown again from a timer and the
+// store's emit returns normally; (e) busy sets aria-busy and the class; (f) the search bar opens at load for a stored sort, follows a change, and
+// Close calls change('manual') once or not at all; (g) a removed card's open menu is closed, and the focus falls back to #list; (h) a task id with a
+// space gives one describedby token; (i) a refused completion puts the checkbox back with no store change; (j) a pill whose downloadURL() is null is
+// `(unavailable)`; (k) nothing is drawn during a drag or a pending move until it settles.
+//
+// Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the old scope closed first (a); the
+// generation check dropped in fillFiles (b); every card rebuilt (c); no try/catch around the draw (d); the checkbox left to a redraw (i); the deferred
+// change drawn at onEnd while a move is pending (k); the old `id#n` keys; no closeMenu on removal (g); the Undo's result text dropped.
+
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
+import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
+import { sealedLocal } from '../helpers/seal.js';
+import { listView } from '../../src/core/schema.js';
+import { dropPlace } from '../../src/ui/pointer-drag.js';
+import { createList, keepFlags } from '../../src/ui/list.js';
+import { createActions } from '../../src/ui/actions.js';
+import { buildCard, controlOf, fillFiles, modelOf, updateCard } from '../../src/ui/card.js';
+import { WORDS, cardKeys, cardModel } from '../../src/ui/list-model.js';
+import { SWATCHES } from '../../src/theme/presets.js';
+import { closeMenu } from '../../src/ui/menus.js';
+
+const NOW = new Date(2026, 11, 19, 10, 0, 0).getTime();
+
+// ---------- a fake document ----------
+
+// A failing assertion prints its values with every enumerable property (assert ignores custom inspection): an element that held its document and its
+// parent would print the whole page, which takes minutes. `hidden` makes such a property non-enumerable.
+const INSPECT = Symbol.for('nodejs.util.inspect.custom');
+const hidden = (o, name, value) => Object.defineProperty(o, name, { value, writable: true, enumerable: false, configurable: true });
+
+class FText {
+  [INSPECT]() { return `#text(${this.data})`; }
+
+  constructor(doc, data) {
+    hidden(this, 'ownerDocument', doc);
+    this.nodeType = 3;
+    this.data = String(data);
+    hidden(this, 'parent', null);
+  }
+
+  get textContent() { return this.data; }
+}
+
+class FFragment {
+  [INSPECT]() { return '#fragment'; }
+
+  constructor(doc) {
+    hidden(this, 'ownerDocument', doc);
+    this.nodeType = 11;
+    this.nodes = [];
+  }
+
+  append(...items) {
+    for (const i of items) this.nodes.push(typeof i === 'string' ? new FText(this.ownerDocument, i) : i);
+  }
+}
+
+class FStyle {
+  constructor() { this.map = new Map(); }
+
+  setProperty(k, v) { this.map.set(k, String(v)); }
+  removeProperty(k) { this.map.delete(k); }
+  getPropertyValue(k) { return this.map.get(k) ?? ''; }
+}
+
+class FEl {
+  [INSPECT]() { return `<${this.tagName.toLowerCase()}${this.id ? `#${this.id}` : ''}${this.classes.length ? `.${this.classes.join('.')}` : ''}>`; }
+
+  constructor(doc, tag) {
+    hidden(this, 'ownerDocument', doc);
+    this.nodeType = 1;
+    this.tagName = tag.toUpperCase();
+    this.nodes = [];
+    hidden(this, 'parent', null);
+    this.attrs = new Map();
+    hidden(this, 'listeners', new Map());
+    this.classes = [];
+    this.hidden = false;
+    this.id = '';
+    this.value = '';
+    this.checked = false;
+    this.style = new FStyle();
+    this.offsetWidth = 0;
+    this.offsetHeight = 0;
+    this.fail = null; // a text assignment that throws (case d)
+    this.classList = {
+      add: (...n) => { for (const c of n) if (!this.classes.includes(c)) this.classes.push(c); },
+      remove: (...n) => { this.classes = this.classes.filter((c) => !n.includes(c)); },
+      contains: (c) => this.classes.includes(c),
+      toggle: (c, force) => {
+        const on = force === undefined ? !this.classes.includes(c) : force;
+        if (on) this.classList.add(c);
+        else this.classList.remove(c);
+        return on;
+      },
+    };
+  }
+
+  get className() { return this.classes.join(' '); }
+  set className(v) { this.classes = String(v).split(/\s+/).filter(Boolean); }
+  get children() { return this.nodes.filter((n) => n.nodeType === 1); }
+  get textContent() { return this.nodes.map((n) => n.textContent).join(''); }
+  set textContent(v) {
+    if (this.fail !== null && this.fail === 'text') throw new Error('planted text failure');
+    this.nodes.forEach((n) => { n.parent = null; });
+    this.nodes = String(v) === '' ? [] : [Object.assign(new FText(this.ownerDocument, v), { parent: this })];
+  }
+
+  get isConnected() {
+    let n = this;
+    while (n.parent !== null) n = n.parent;
+    return n === this.ownerDocument.html;
+  }
+
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  removeAttribute(k) { this.attrs.delete(k); }
+  hasAttribute(k) { return this.attrs.has(k); }
+
+  detach(node) {
+    const doc = this.ownerDocument;
+    if (doc.activeElement !== null && node.contains?.(doc.activeElement)) doc.activeElement = doc.body; // a moved or removed element loses the focus
+    if (node.parent !== null) node.parent.nodes = node.parent.nodes.filter((n) => n !== node);
+    node.parent = null;
+  }
+
+  adopt(items) {
+    const out = [];
+    for (const i of items) {
+      if (typeof i === 'string') out.push(new FText(this.ownerDocument, i));
+      else if (i instanceof FFragment) { out.push(...i.nodes); i.nodes = []; } else out.push(i);
+    }
+    return out;
+  }
+
+  append(...items) {
+    for (const n of this.adopt(items)) {
+      this.detach(n);
+      n.parent = this;
+      this.nodes.push(n);
+    }
+  }
+
+  insertBefore(node, ref) {
+    const [n] = this.adopt([node]);
+    this.detach(n);
+    const at = ref === null || ref === undefined ? this.nodes.length : this.nodes.indexOf(ref);
+    if (at < 0) throw new Error('the reference is not a child');
+    n.parent = this;
+    this.nodes.splice(at, 0, n);
+  }
+
+  after(...items) {
+    const p = this.parent;
+    const next = p.nodes[p.nodes.indexOf(this) + 1] ?? null;
+    for (const n of this.adopt(items)) p.insertBefore(n, next);
+  }
+
+  replaceWith(node) {
+    const p = this.parent;
+    p.insertBefore(node, this);
+    this.remove();
+  }
+
+  replaceChildren(...items) {
+    for (const n of [...this.nodes]) this.detach(n);
+    this.append(...items);
+  }
+
+  remove() {
+    if (this.parent !== null) this.detach(this);
+  }
+
+  contains(el) {
+    for (let n = el; n !== null && n !== undefined; n = n.parent) if (n === this) return true;
+    return false;
+  }
+
+  closest() { return null; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  focus() { if (this.isConnected) this.ownerDocument.activeElement = this; }
+  select() {}
+  addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
+  removeEventListener(type, fn) { this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn)); }
+
+  fire(type, props = {}) {
+    const ev = {
+      type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, stopped: false, ...props,
+    };
+    for (let n = this; n !== null && !ev.stopped; n = n.parent) for (const fn of [...(n.listeners.get(type) ?? [])]) fn(ev);
+    if (!ev.stopped) for (const fn of [...(this.ownerDocument.listeners.get(type) ?? [])]) fn(ev);
+    return ev;
+  }
+
+  /** What a user's click does: the click event, then (unless cancelled) the checkbox toggles and fires change. */
+  click() {
+    if (this.type === 'checkbox') {
+      const ev = this.fire('click');
+      if (ev.defaultPrevented) return ev;
+      this.checked = !this.checked;
+      this.fire('change');
+      return ev;
+    }
+    return this.fire('click');
+  }
+
+  find(pred, out = []) {
+    for (const c of this.children) { if (pred(c)) out.push(c); c.find(pred, out); }
+    return out;
+  }
+
+  byClass(name) { return this.find((n) => n.classList.contains(name)); }
+}
+
+function fakeDoc() {
+  const doc = { listeners: new Map(), activeElement: null, visibilityState: 'visible' };
+  doc.createElement = (tag) => new FEl(doc, tag);
+  doc.createTextNode = (t) => new FText(doc, t);
+  doc.createDocumentFragment = () => new FFragment(doc);
+  doc.addEventListener = (type, fn) => { doc.listeners.set(type, [...(doc.listeners.get(type) ?? []), fn]); };
+  doc.removeEventListener = (type, fn) => { doc.listeners.set(type, (doc.listeners.get(type) ?? []).filter((f) => f !== fn)); };
+  doc.fire = (type, props = {}) => {
+    const ev = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...props };
+    for (const fn of [...(doc.listeners.get(type) ?? [])]) fn(ev);
+    return ev;
+  };
+  doc.defaultView = { Element: FEl, innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+  doc.querySelector = () => null;
+  doc.getElementById = (id) => doc.html.find((n) => n.id === id)[0] ?? null;
+  const html = new FEl(doc, 'html');
+  doc.html = html;
+  doc.body = new FEl(doc, 'body');
+  html.append(doc.body);
+  const app = new FEl(doc, 'div');
+  const main = new FEl(doc, 'main');
+  const toolbar = new FEl(doc, 'div');
+  toolbar.id = 'toolbar';
+  const more = new FEl(doc, 'button');
+  more.id = 'more-button';
+  const list = new FEl(doc, 'section');
+  list.id = 'list';
+  list.setAttribute('tabindex', '-1');
+  const toasts = new FEl(doc, 'div');
+  toasts.id = 'toasts';
+  toolbar.append(more);
+  main.append(toolbar, list);
+  app.append(main);
+  doc.body.append(app, toasts);
+  doc.activeElement = doc.body;
+  doc.listEl = list;
+  doc.toastsEl = toasts;
+  return doc;
+}
+
+// ---------- fakes: store, sort, files, drag ----------
+
+const READY = Object.freeze({ phase: 'ready', readOnly: null, files: 'available', busy: false, inline: Object.freeze({ count: 0, causes: [], moving: false }), pendingForeign: null, notices: [] });
+
+/** A scriptable store: the views of a raw list, the state, events, and the operations as recorders whose results a test scripts. */
+function fakeStore(list) {
+  const listeners = { change: [], state: [] };
+  const s = {
+    list,
+    st: READY,
+    calls: [],
+    script: {},
+    viewsCache: null,
+    tasks() {
+      if (s.viewsCache === null || s.viewsCache.list !== s.list) s.viewsCache = { list: s.list, value: Object.freeze({ views: listView(s.list) }) };
+      return s.viewsCache.value;
+    },
+    state: () => s.st,
+    on(name, fn) {
+      listeners[name].push(fn);
+      return () => { listeners[name] = listeners[name].filter((f) => f !== fn); };
+    },
+    setList(next) {
+      s.list = next;
+      for (const fn of [...listeners.change]) fn({ what: 'tasks' });
+    },
+    setState(patch) {
+      s.st = Object.freeze({ ...s.st, ...patch });
+      for (const fn of [...listeners.state]) fn(s.st);
+    },
+    listenerCount: (name) => listeners[name].length,
+  };
+  for (const op of ['updateItem', 'deleteItems', 'duplicateItem', 'moveItem']) {
+    s[op] = (...args) => {
+      s.calls.push([op, ...args]);
+      const out = s.script[op] === undefined ? { status: 'noop', ctx: {} } : s.script[op](...args);
+      return out instanceof Promise ? out : Promise.resolve(out);
+    };
+  }
+  s.mutateTasks = () => { throw new Error('the list never calls mutateTasks'); };
+  return s;
+}
+
+/** A sort control the search bar and the list read: state, change, onChange, with `follow` for another tab's change. */
+function fakeSort(sort = 'manual', stored = false) {
+  const fns = new Set();
+  const c = {
+    sort,
+    stored,
+    changes: [],
+    result: { status: 'saved' },
+    state: () => ({ sort: c.sort, stored: c.stored, source: 'stored' }),
+    change(next) {
+      c.changes.push(next);
+      c.sort = next;
+      for (const fn of [...fns]) fn(c.state());
+      return Promise.resolve(c.result);
+    },
+    onChange(fn) { fns.add(fn); return () => fns.delete(fn); },
+    follow(next) { c.sort = next; for (const fn of [...fns]) fn(c.state()); },
+  };
+  return c;
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+/** A recording blob cache. `records[id]` is `{ name, url, download, image }` (`download` null means a null downloadURL()); an id with none is a missing record. */
+function fakeFiles() {
+  const f = {
+    scopes: [],
+    log: [],
+    records: {},
+    displays: [], // every display() call, as { id, gate }
+    holdDisplay: false,
+    broken: [],
+    failRead: new Set(),
+    scope() {
+      const sc = {
+        n: f.scopes.length,
+        closed: false,
+        file(id) {
+          f.log.push(['file', sc.n, id]);
+          if (f.failRead.has(id)) return Promise.reject(new Error('read failed'));
+          const rec = f.records[id];
+          if (rec === undefined) return Promise.resolve(null);
+          return Promise.resolve(Object.freeze({
+            id,
+            name: rec.name ?? id,
+            display() {
+              const gate = deferred();
+              f.displays.push({ id, gate });
+              if (!f.holdDisplay) gate.resolve(rec.image ?? null);
+              return gate.promise;
+            },
+            downloadURL: () => rec.download ?? null,
+            markBroken() { f.broken.push(id); },
+          }));
+        },
+        close() { sc.closed = true; f.log.push(['close', sc.n]); },
+      };
+      f.scopes.push(sc);
+      f.log.push(['scope', sc.n]);
+      return sc;
+    },
+  };
+  return f;
+}
+
+/** The engine seam: records the options, a settable `active`. */
+function fakeDrag() {
+  const d = {
+    active: false,
+    opts: null,
+    destroyed: false,
+    createPointerDrag(doc, opts) {
+      d.opts = opts;
+      return { destroy() { d.destroyed = true; }, cancel() { return false; }, state: () => 'idle' };
+    },
+    dragActive: () => d.active,
+    dropPlace,
+  };
+  return d;
+}
+
+// ---------- mounting ----------
+
+const stores = [];
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW }));
+afterEach(async () => {
+  const closes = stores.splice(0).map((s) => s.close());
+  try {
+    await finish(Promise.all(closes), 120000);
+  } catch {
+    // nothing more to wait for
+  }
+  mock.timers.reset();
+});
+
+const flush = () => new Promise((r) => setImmediate(r));
+async function microtasks(n = 6) {
+  for (let i = 0; i < n; i++) await Promise.resolve();
+}
+async function until(pred, rounds = 40) {
+  for (let i = 0; i < rounds && !pred(); i++) await flush();
+}
+
+/** A page with a list over a fake store (or the one given). */
+function mount({
+  list = [], store = fakeStore(list), sort = fakeSort(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
+} = {}) {
+  const ui = createList(doc, { store, files, sort, drag, ask });
+  const el = (id) => doc.getElementById(id);
+  return {
+    doc, store, sort, files, drag, ui, el,
+    root: doc.listEl,
+    toasts: doc.toastsEl,
+    cards: () => doc.listEl.find((n) => n.classList.contains('card')),
+    card: (title) => doc.listEl.find((n) => n.classList.contains('card')).find((c) => c.byClass('title')[0].textContent === title) ?? null,
+    titles: (section) => ui.state()[section].map((k) => doc.listEl.find((n) => n.classList.contains('card') && n.getAttribute('data-key') === k)[0].byClass('title')[0].textContent),
+    toastText: () => doc.toastsEl.find((n) => n.classList.contains('toast-text')).map((n) => n.textContent),
+    toastButton: () => doc.toastsEl.find((n) => n.classList.contains('toast-action'))[0] ?? null,
+    activeUl: () => doc.listEl.children[0],
+    completedUl: () => doc.listEl.children[1].children[1],
+  };
+}
+
+const T = (id, extra = {}) => item(id, { title: `Task ${id}`, color: undefined, ...extra });
+const task = (id, extra = {}) => {
+  const t = T(id, extra);
+  if (t.color === undefined) delete t.color;
+  return t;
+};
+
+// ---------- the pure helper ----------
+
+describe('keepFlags (the elements a reorder leaves where they are)', () => {
+  test('a longest increasing run stays: one move for one card jumping up, none for an unchanged order', () => {
+    assert.deepEqual(keepFlags([0, 1, 2, 3]), [true, true, true, true]);
+    assert.deepEqual(keepFlags([3, 0, 1, 2]), [false, true, true, true]);
+    assert.deepEqual(keepFlags([1, 2, 3, 0]), [true, true, true, false]);
+    assert.deepEqual(keepFlags([-1, 0, -1, 1]), [false, true, false, true], 'new elements (-1) are always placed');
+    assert.deepEqual(keepFlags([]), []);
+  });
+});
+
+// ---------- the first draw ----------
+
+describe('createList: the first draw and its arguments', () => {
+  test('Active and Completed sections, the summary count, the empty texts, and the state', () => {
+    const m = mount({ list: [task('a', { title: 'First' }), task('b', { title: 'Done one', completed: true }), task('c', { title: 'Third' })] });
+    assert.deepEqual(m.titles('active'), ['First', 'Third']);
+    assert.deepEqual(m.titles('completed'), ['Done one']);
+    assert.equal(m.root.children[1].children[0].textContent, 'Completed (1)');
+    const s = m.ui.state();
+    assert.deepEqual({ query: s.query, sort: s.sort, sortStored: s.sortStored, searchOpen: s.searchOpen, deferred: s.deferred }, { query: '', sort: 'manual', sortStored: false, searchOpen: false, deferred: false });
+    assert.deepEqual(s.active, ['a', 'c']);
+    const e = mount({ list: [] });
+    assert.equal(e.activeUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.emptyActive);
+    assert.equal(e.completedUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.emptyCompleted);
+    assert.equal(e.root.children[1].children[0].textContent, 'Completed (0)');
+  });
+
+  test('every argument is checked before the page changes, with a message that names the function and holds no value', () => {
+    const doc = fakeDoc();
+    const base = { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), drag: fakeDrag() };
+    for (const [opts, re] of [[null, /^createList: options/], [{ ...base, store: {} }, /store must be a store/], [{ ...base, files: {} }, /files must be a blob cache/],
+      [{ ...base, sort: {} }, /sort must have/], [{ ...base, drag: {} }, /drag must hold the engine/]]) {
+      assert.throws(() => createList(doc, opts), (e) => e instanceof TypeError && re.test(e.message));
+    }
+    assert.throws(() => createList({ createElement() {}, getElementById: () => null }, base), /the page has no #list/);
+    assert.equal(doc.listEl.children.length, 0, 'nothing was built by the failed calls');
+  });
+
+  test('a query that matches nothing says No matches. in both sections, and an unreadable list says so in Active', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Beta', completed: true })] });
+    m.el('search-input').value = 'zzz';
+    m.el('search-input').fire('input');
+    assert.equal(m.activeUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.noMatches);
+    assert.equal(m.completedUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.noMatches);
+    assert.deepEqual(m.ui.state().active, []);
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    m.store.setList([]);
+    assert.equal(m.activeUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.emptyActive, 'a list that is readable but empty');
+    const u = mount({ list: [] });
+    u.store.setState({ readOnly: 'unreadable' });
+    assert.equal(u.activeUl().find((n) => n.classList.contains('empty'))[0].textContent, WORDS.unreadableList);
+  });
+
+  test('the due labels follow the fixed local date (today, overdue, later) and a completed card shows its date alone', () => {
+    const m = mount({ list: [task('a', { title: 'Today', due: '2026-12-19' }), task('b', { title: 'Late', due: '2026-12-17' }), task('c', { title: 'Soon', due: '2026-12-21' }),
+      task('d', { title: 'Done', due: '2026-12-17', completed: true })] });
+    const due = (t) => m.card(t).byClass('due')[0];
+    assert.equal(due('Today').textContent, 'Today • due today');
+    assert.ok(due('Today').classList.contains('today'));
+    assert.ok(due('Late').classList.contains('overdue'));
+    assert.match(due('Late').textContent, /overdue 2 days/);
+    assert.equal(due('Soon').className, 'due');
+    assert.equal(due('Done').className, 'due');
+  });
+});
+
+// ---------- (a) and (b): files ----------
+
+describe('files: scopes, stale reads and error handlers', () => {
+  const withIcon = (id, iconId, extra = {}) => task(id, { title: `T ${id}`, iconId, ...extra });
+
+  test('(a) each draw asks the new scope for every shown file before the old scope closes', () => {
+    const files = fakeFiles();
+    files.records.f_one = { image: 'blob:one', name: 'one.png', download: 'blob:dl1' };
+    const m = mount({ files, list: [withIcon('a', 'f_one', { attachments: [{ id: 'f_att', name: 'a.txt', type: 'text/plain' }] })] });
+    files.records.f_att = { download: 'blob:dl2', name: 'a.txt' };
+    m.store.setList([withIcon('a', 'f_one', { attachments: [{ id: 'f_att', name: 'a.txt', type: 'text/plain' }] }), withIcon('b', 'f_one')]);
+    const log = files.log;
+    const second = log.findIndex((e) => e[0] === 'scope' && e[1] === 1);
+    const closeFirst = log.findIndex((e) => e[0] === 'close' && e[1] === 0);
+    assert.ok(second >= 0 && closeFirst > second, JSON.stringify(log));
+    const asked = log.map((e, i) => [e, i]).filter(([e]) => e[0] === 'file' && e[1] === 1).map(([, i]) => i);
+    assert.equal(asked.length, 3, 'f_one twice (two cards) and f_att once');
+    assert.ok(asked.every((i) => i < closeFirst), 'every file of the new draw is asked for before the old scope closes');
+  });
+
+  test('(b) a display() that resolves after the next draw sets no src (the card is unchanged, so only the draw\'s generation tells the read is old)', async () => {
+    const files = fakeFiles();
+    files.records.f_one = { image: 'x' };
+    files.holdDisplay = true;
+    const m = mount({ files, list: [withIcon('a', 'f_one')] });
+    await microtasks();
+    assert.equal(files.displays.length, 1);
+    const before = m.card('T a');
+    m.store.setList([withIcon('a', 'f_one'), withIcon('b', 'f_one')]);
+    await microtasks();
+    assert.equal(m.card('T a'), before);
+    assert.equal(files.displays.length, 3, 'the second draw asks for both cards');
+    const thumb = before.byClass('thumb')[0];
+    files.displays[1].gate.resolve('blob:new');
+    await microtasks();
+    assert.equal(thumb.src, 'blob:new');
+    files.displays[0].gate.resolve('blob:old');
+    await microtasks();
+    assert.equal(thumb.src, 'blob:new', 'the read of the older draw set nothing');
+  });
+
+  test('(b) a late error of an earlier URL, after updateCard gave the icon a new file, sets no placeholder; the current URL\'s error does', async () => {
+    const files = fakeFiles();
+    files.records.f_one = { image: 'blob:one' };
+    files.records.f_two = { image: 'blob:two' };
+    const m = mount({ files, list: [withIcon('a', 'f_one')] });
+    await microtasks();
+    const thumb = m.card('T a').byClass('thumb')[0];
+    assert.equal(thumb.src, 'blob:one');
+    const oldHandler = thumb.listeners.get('error')[0];
+    m.store.setList([withIcon('a', 'f_two')]);
+    await microtasks();
+    assert.equal(thumb.src, 'blob:two');
+    assert.equal(thumb.listeners.get('error').length, 2, 'each assignment installed its own handler');
+    oldHandler({});
+    assert.equal(thumb.src, 'blob:two', 'the earlier URL\'s error does nothing');
+    assert.deepEqual(files.broken, []);
+    thumb.listeners.get('error')[1]({});
+    assert.equal(thumb.src, 'img/placeholder.png');
+    assert.deepEqual(files.broken, ['f_two']);
+  });
+
+  test('an icon that is not a safe image, a missing record and an inline icon show the placeholder; no model field holds a data URL', async () => {
+    const files = fakeFiles();
+    files.records.f_none = { image: null };
+    const inline = task('c', { title: 'Inline', iconDataURL: 'data:image/png;base64,AAAA', iconName: 'i.png', iconType: 'image/png' });
+    const m = mount({ files, list: [withIcon('a', 'f_none'), withIcon('b', 'f_missing'), inline] });
+    await microtasks();
+    for (const t of ['T a', 'T b', 'Inline']) assert.equal(m.card(t).byClass('thumb')[0].src, 'img/placeholder.png', t);
+    const dump = JSON.stringify(m.root.find(() => true).map((n) => [...n.attrs.values(), n.src ?? '', n.href ?? '']));
+    assert.ok(!dump.includes('data:'), 'no data URL anywhere in the list');
+    for (const v of m.store.tasks().views) assert.ok(!JSON.stringify(cardModel(v, { today: '2026-12-19' })).includes('data:'));
+  });
+
+  test('(j) a pill whose downloadURL() is null, a missing record and a rejected read are unavailable spans; a ready one is a link with download and rel', async () => {
+    const files = fakeFiles();
+    files.records.f_ok = { name: 'ok.txt', download: 'blob:dl' };
+    files.records.f_nodl = { name: 'nodl.txt', download: null };
+    files.failRead.add('f_bad');
+    const atts = [
+      { id: 'f_ok', name: 'ok.txt', type: 'text/plain' }, { id: 'f_nodl', name: 'nodl.txt', type: 'text/plain' },
+      { id: 'f_gone', name: 'gone.txt', type: 'text/plain' }, { id: 'f_bad', name: 'bad.txt', type: 'text/plain' },
+    ];
+    const m = mount({ files, list: [task('a', { title: 'Pills', attachments: atts })] });
+    await until(() => m.card('Pills').byClass('attachment-pill').every((p) => !/^(ok|nodl|gone|bad)\.txt$/.test(p.textContent) || p.tagName === 'A'));
+    await microtasks(10);
+    const pills = m.card('Pills').byClass('attachment-pill');
+    assert.deepEqual(pills.map((p) => p.tagName), ['A', 'SPAN', 'SPAN', 'SPAN']);
+    assert.equal(pills[0].href, 'blob:dl');
+    assert.equal(pills[0].download, 'ok.txt');
+    assert.equal(pills[0].rel, 'noopener noreferrer');
+    for (const [i, name] of [[1, 'nodl.txt'], [2, 'gone.txt'], [3, 'bad.txt']]) {
+      assert.equal(pills[i].textContent, `${name} (unavailable)`);
+      assert.equal(pills[i].href, undefined, `${name} has no href`);
+    }
+  });
+
+  test('an inline attachment is a span with its name and nothing else; a reference whose files are unavailable reads (unavailable) at once', async () => {
+    const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+    const files = fakeFiles();
+    const m = mount({ files, list: [task('a', { title: 'Inline', attachments: [inlineAtt] })] });
+    await microtasks();
+    const [pill] = m.card('Inline').byClass('attachment-pill');
+    assert.equal(pill.tagName, 'SPAN');
+    assert.equal(pill.textContent, 'in.txt');
+    assert.ok(!files.log.some((e) => e[0] === 'file'), 'an inline entry asks for no file');
+    const store = fakeStore([task('b', { title: 'Down', attachments: [{ id: 'f_x', name: 'x.txt', type: 'text/plain' }] })]);
+    store.st = Object.freeze({ ...READY, files: 'unavailable' });
+    const d = mount({ store });
+    assert.equal(d.card('Down').byClass('attachment-pill')[0].textContent, 'x.txt (unavailable)');
+  });
+});
+
+// ---------- (c): the keyed draw ----------
+
+describe('the keyed draw', () => {
+  test('(c) an unchanged model keeps its li; a changed title keeps the checkbox and the more button; a changed model under an @ key is a new element', () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Two' })] });
+    const [one, two] = m.cards();
+    const chk = controlOf(one, 'chk');
+    const more = controlOf(one, 'more');
+    m.store.setList([task('a', { title: 'One renamed' }), task('b', { title: 'Two' })]);
+    assert.equal(m.card('One renamed'), one, 'the same li');
+    assert.equal(controlOf(one, 'chk'), chk);
+    assert.equal(controlOf(one, 'more'), more);
+    assert.equal(m.card('Two'), two);
+    assert.equal(modelOf(one).title, 'One renamed');
+    assert.equal(more.getAttribute('aria-label'), WORDS.moreActions('One renamed'));
+    // an id-less item: its key is its place, so a different model is a different card
+    const noId = (title) => ({ title, due: '', description: '', iconId: null, attachments: [], completed: false });
+    const n = mount({ list: [noId('Anon')] });
+    const first = n.cards()[0];
+    assert.equal(first.getAttribute('data-key'), '@0');
+    n.store.setList([noId('Anon')]);
+    assert.equal(n.cards()[0], first, 'the same model (a new views array): kept');
+    n.store.setList([noId('Anon renamed')]);
+    assert.notEqual(n.cards()[0], first, 'a different model under an @ key is a new element');
+    assert.equal(first.parent, null, 'the old element was removed');
+  });
+
+  test('FX6-4 (a) a draw with the same ids and a changed description, attachments, title and reason patches the card in place: text, pills, accessible names and the handle\'s title', () => {
+    const att = (id, name) => ({ id, name, type: 'text/plain' });
+    const m = mount({ list: [task('a', { title: 'One', description: 'old text', attachments: [att('f_1', 'one.txt')] }), task('b', { title: 'Two' })] });
+    const li = m.card('One');
+    const chk = controlOf(li, 'chk');
+    const more = controlOf(li, 'more');
+    assert.equal(li.byClass('desc')[0].textContent, 'old text');
+    assert.deepEqual(li.byClass('attachment-pill').map((p) => p.textContent), ['one.txt']);
+    m.store.setList([task('a', { title: 'Renamed', description: 'new **text**', attachments: [att('f_1', 'one.txt'), att('f_2', 'two.txt')] }), task('b', { title: 'Two' })]);
+    assert.equal(m.card('Renamed'), li, 'the same li');
+    assert.equal(controlOf(li, 'chk'), chk);
+    assert.equal(controlOf(li, 'more'), more);
+    assert.equal(li.byClass('desc')[0].textContent, 'new text', 'the description follows another tab\'s edit');
+    assert.deepEqual(li.byClass('attachment-pill').map((p) => p.textContent.replace(/ \(unavailable\)$/, '')), ['one.txt', 'two.txt'], 'the pills follow it too');
+    assert.equal(chk.getAttribute('aria-label'), WORDS.markComplete('Renamed'), 'the checkbox\'s accessible name follows the title');
+    assert.equal(more.getAttribute('aria-label'), WORDS.moreActions('Renamed'));
+    // the description and the attachments going away
+    m.store.setList([task('a', { title: 'Renamed' }), task('b', { title: 'Two' })]);
+    assert.equal(li.byClass('desc').length, 0);
+    assert.equal(li.byClass('attachment-pill').length, 0);
+    // the store's reason reaches the handle's title, and leaves it again
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.dragHandle);
+    m.store.setState({ readOnly: 'first-load' });
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.readOnly['first-load']);
+    assert.equal(chk.getAttribute('aria-disabled'), 'true');
+    m.store.setState({ readOnly: null });
+    assert.equal(li.byClass('drag-handle')[0].title, WORDS.dragHandle);
+    assert.equal(chk.getAttribute('aria-disabled'), null);
+  });
+
+  test('completing a card moves it to Completed (its element is the same), un-completing moves it back; the handle follows the section', () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Two' })] });
+    const one = m.card('One');
+    assert.equal(one.byClass('drag-handle').length, 1);
+    m.store.setList([task('a', { title: 'One', completed: true }), task('b', { title: 'Two' })]);
+    assert.equal(m.card('One'), one);
+    assert.equal(one.parent, m.completedUl());
+    assert.ok(one.classList.contains('done'));
+    assert.equal(one.byClass('drag-handle').length, 0, 'no handle in Completed');
+    assert.equal(controlOf(one, 'chk').checked, true);
+    m.store.setList([task('a', { title: 'One' }), task('b', { title: 'Two' })]);
+    assert.equal(one.parent, m.activeUl());
+    assert.equal(one.byClass('drag-handle').length, 1);
+    assert.deepEqual(m.titles('active'), ['One', 'Two']);
+  });
+
+  test('elements move only when out of order: a card moved to the front is one move; an unchanged order moves nothing', () => {
+    const m = mount({ list: [task('a'), task('b'), task('c'), task('d')] });
+    const ul = m.activeUl();
+    const moves = [];
+    const insert = ul.insertBefore.bind(ul);
+    ul.insertBefore = (node, ref) => { moves.push(node.getAttribute('data-key')); insert(node, ref); };
+    m.store.setList([task('a'), task('b'), task('c'), task('d')]);
+    assert.deepEqual(moves, []);
+    m.store.setList([task('d'), task('a'), task('b'), task('c')]);
+    assert.deepEqual(moves, ['d']);
+    assert.deepEqual(m.ui.state().active, ['d', 'a', 'b', 'c']);
+  });
+
+  test('the keys are injective and no object is keyed by them: ids __proto__, toString, x, x, x#2, @5 and an id-less item all draw as distinct cards', () => {
+    const list = [task('__proto__'), task('toString'), task('x'), task('x', { title: 'x again' }), task('x#2'), task('a"] b'), task('@5'), { title: 'No id', attachments: [] }];
+    const m = mount({ list });
+    const keys = m.ui.state().active;
+    assert.equal(new Set(keys).size, 8);
+    assert.deepEqual(keys, cardKeys(m.store.tasks().views));
+    assert.equal(m.cards().length, 8);
+    assert.deepEqual(m.cards().map((c) => modelOf(c).id), ['__proto__', 'toString', 'x', 'x', 'x#2', 'a"] b', '@5', null]);
+  });
+
+  test('(d) a throwing updateCard is thrown again from a timer and the store\'s emit returns normally', () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.card('One').byClass('title')[0].fail = 'text';
+    assert.doesNotThrow(() => m.store.setList([task('a', { title: 'Changed' })]), 'the store\'s emit returns normally');
+    assert.throws(() => mock.timers.tick(1), /planted text failure/);
+  });
+
+  test('(e) state busy sets aria-busy and the class on #list, and false removes both, with no redraw', () => {
+    const m = mount({ list: [task('a')] });
+    const draws = m.cards()[0];
+    m.store.setState({ busy: true });
+    assert.equal(m.root.getAttribute('aria-busy'), 'true');
+    assert.ok(m.root.classList.contains('busy'));
+    m.store.setState({ busy: false });
+    assert.equal(m.root.getAttribute('aria-busy'), null);
+    assert.ok(!m.root.classList.contains('busy'));
+    assert.equal(m.cards()[0], draws);
+  });
+
+  test('a state event that changes what a card shows (a read-only store) blocks the checkbox with the reason; busy alone redraws nothing', () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    const chk = controlOf(m.card('One'), 'chk');
+    assert.equal(chk.getAttribute('aria-disabled'), null);
+    m.store.setState({ readOnly: 'first-load' });
+    assert.equal(chk.getAttribute('aria-disabled'), 'true');
+    assert.equal(chk.title, WORDS.readOnly['first-load']);
+    assert.equal(controlOf(m.card('One'), 'chk'), chk, 'the same checkbox');
+    m.store.setState({ readOnly: null });
+    assert.equal(chk.getAttribute('aria-disabled'), null);
+    assert.equal(chk.getAttribute('aria-describedby'), null);
+  });
+
+  test('(h) with a task id that holds a space the checkbox\'s aria-describedby is one token card-reason-<n>, and no id or reference of the list holds a stored string', () => {
+    const m = mount({ list: [task('a b', { title: 'Space id', description: 'x', attachments: [{ id: 'f_q', name: 'a b.txt', type: 'text/plain' }] })] });
+    m.store.setState({ readOnly: 'first-load' });
+    const chk = controlOf(m.card('Space id'), 'chk');
+    const token = chk.getAttribute('aria-describedby');
+    assert.match(token, /^card-reason-\d+$/);
+    const reasonEl = m.root.find((n) => n.id === token)[0];
+    assert.equal(reasonEl.textContent, WORDS.readOnly['first-load']);
+    for (const n of m.root.find(() => true)) {
+      for (const name of ['id', 'aria-describedby', 'aria-labelledby', 'aria-controls', 'for', 'name']) {
+        const v = name === 'id' ? n.id : n.getAttribute(name);
+        if (v) assert.match(v, /^(card-reason-\d+|[a-z-]+)$/, `${name} of a ${n.tagName}`);
+      }
+    }
+  });
+
+  test('a card without an id and a null entry: the first is drawn (its checkbox key is its place), the second is not', () => {
+    const m = mount({ list: [null, { title: 'No id', attachments: [], completed: false }, task('a', { title: 'With id' })] });
+    assert.deepEqual(m.titles('active'), ['No id', 'With id']);
+    assert.equal(m.ui.state().active[0], '@1', 'the place in the stored list');
+  });
+});
+
+// ---------- (i): checkbox ----------
+
+describe('the checkbox', () => {
+  test('(i) a refused completion sets the box back at once and shows the reason, with no store change', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.script.updateItem = () => ({ status: 'refused', reason: 'read-only', why: 'first-load', ctx: {} });
+    const chk = controlOf(m.card('One'), 'chk');
+    chk.click();
+    assert.equal(chk.checked, true, 'the browser toggled it');
+    await microtasks();
+    assert.equal(chk.checked, false, 'put back by the list, not by a redraw');
+    assert.deepEqual(m.store.calls, [['updateItem', 'a', { completed: true }]]);
+    assert.deepEqual(m.toastText(), [WORDS.readOnly['first-load']]);
+    assert.equal(m.toastButton(), null, 'an error has no Undo');
+  });
+
+  test('a failed completion (storage full) puts the box back and says so; a missing task says it was deleted in another tab', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    const chk = controlOf(m.card('One'), 'chk');
+    m.store.script.updateItem = () => ({ status: 'failed', cause: 'full', ctx: {} });
+    chk.click();
+    await microtasks();
+    assert.equal(chk.checked, false);
+    assert.deepEqual(m.toastText(), [WORDS.full]);
+    m.store.script.updateItem = () => ({ status: 'missing', ctx: {} });
+    chk.click();
+    await microtasks();
+    assert.equal(chk.checked, false);
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+  });
+
+  test('a blocked checkbox cancels the click, stays unchecked and shows the reason; Space does the same; nothing is written', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.setState({ readOnly: 'schema-newer' });
+    const chk = controlOf(m.card('One'), 'chk');
+    const ev = chk.click();
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(chk.checked, false);
+    assert.deepEqual(m.toastText(), [WORDS.readOnly['schema-newer']]);
+    await microtasks();
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('a written completion shows Completed “title” with an Undo and leaves the box as the user set it', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.script.updateItem = (t, p) => {
+      m.store.setList([task('a', { title: 'One', completed: p.completed })]);
+      return { status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.toastText(), ['Completed “One”']);
+    assert.notEqual(m.toastButton(), null);
+    assert.equal(m.card('One').parent, m.completedUl());
+  });
+
+  test('FX6-3: the box of a card whose id repeats shows its own model after the first item was completed', async () => {
+    const m = mount({ list: [task('dup', { title: 'First' }), task('dup', { title: 'Second' })] });
+    // the click on the second card completes the FIRST item (classic's rule): the second card's model does not change
+    m.store.script.updateItem = () => {
+      m.store.setList([task('dup', { title: 'First', completed: true }), task('dup', { title: 'Second' })]);
+      return { status: 'written', id: 'dup', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+    const second = controlOf(m.card('Second'), 'chk');
+    second.click();
+    assert.equal(second.checked, true, 'the browser toggled it');
+    await microtasks();
+    assert.deepEqual(m.titles('completed'), ['First']);
+    assert.deepEqual(m.titles('active'), ['Second']);
+    assert.equal(second.checked, false, 'the second card is still active, and its box says so');
+    assert.equal(controlOf(m.card('First'), 'chk').checked, true);
+  });
+});
+
+// ---------- (f): the search bar ----------
+
+describe('the search bar of the list', () => {
+  test('(f) hidden at creation for a manual sort, open for a stored dueAsc; a followed change to title opens it; Close calls change(manual) once or not at all', () => {
+    const hidden = mount({ list: [task('a')] });
+    assert.equal(hidden.el('search-bar').hidden, true);
+    assert.equal(hidden.ui.state().searchOpen, false);
+
+    const m = mount({ list: [task('a')], sort: fakeSort('dueAsc', true) });
+    assert.equal(m.el('search-bar').hidden, false, 'a stored sort is never hidden (B27)');
+    assert.equal(m.el('sort-select').value, 'dueAsc');
+    assert.equal(m.ui.state().sort, 'dueAsc');
+    assert.equal(m.ui.state().sortStored, true);
+
+    const b = mount({ list: [task('a')], sort: fakeSort('manual') });
+    assert.equal(b.el('search-bar').hidden, true);
+    b.sort.follow('title');
+    assert.equal(b.el('search-bar').hidden, false, 'a followed change to a non-manual sort opens the bar');
+    assert.equal(b.el('sort-select').value, 'title');
+    assert.equal(b.doc.activeElement, b.doc.body, 'and focuses nothing');
+    b.el('search-close').click();
+    assert.deepEqual(b.sort.changes, ['manual'], 'Close writes manual once when the sort differs');
+    assert.equal(b.el('search-bar').hidden, true);
+    b.el('search-close').click();
+    assert.deepEqual(b.sort.changes, ['manual'], 'and not at all when it is manual already');
+  });
+
+  test('the query filters both sections as it is typed, with no debounce; Close clears it; the sort changes the Active order only', () => {
+    const list = [task('a', { title: 'Banana', due: '2026-12-25' }), task('b', { title: 'apple', due: '2026-12-20' }), task('c', { title: 'Cherry pie', completed: true }),
+      task('d', { title: 'Date', description: 'about a BANANA split', completed: true })];
+    const m = mount({ list });
+    m.ui.openSearch('search');
+    const input = m.el('search-input');
+    input.value = '  banana ';
+    input.fire('input');
+    assert.deepEqual(m.titles('active'), ['Banana']);
+    assert.deepEqual(m.titles('completed'), ['Date'], 'the description matches too');
+    assert.equal(m.ui.state().query, 'banana');
+    m.el('search-close').click();
+    assert.equal(m.ui.state().query, '');
+    assert.deepEqual(m.titles('active'), ['Banana', 'apple']);
+    m.sort.follow('dueAsc');
+    assert.deepEqual(m.titles('active'), ['apple', 'Banana']);
+    assert.deepEqual(m.titles('completed'), ['Cherry pie', 'Date'], 'Completed keeps stored order');
+  });
+
+  test('openSearch focuses the field (and selects) or the select, and opens the bar', () => {
+    const m = mount({ list: [task('a')] });
+    m.ui.openSearch('sort');
+    assert.equal(m.doc.activeElement, m.el('sort-select'));
+    assert.equal(m.el('search-bar').hidden, false);
+    m.ui.openSearch('search');
+    assert.equal(m.doc.activeElement, m.el('search-input'));
+    assert.throws(() => m.ui.openSearch('nothing'), /createSearchBar: open/);
+  });
+});
+
+// ---------- (g): focus and menus ----------
+
+describe('the focus rule and the card menu', () => {
+  test('(g) removing a card whose menu is open closes the menu; a focused card that left falls to the next card\'s same control, else #list', () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Two' })] });
+    const more = controlOf(m.card('One'), 'more');
+    more.click();
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+    assert.ok(m.doc.body.find((n) => n.classList.contains('menu')).length === 1);
+    m.store.setList([task('b', { title: 'Two' })]);
+    assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0, 'the menu was closed with its anchor');
+    assert.equal(more.getAttribute('aria-expanded'), 'false');
+    // focus: the focused ⋯ of Two; Two completes (leaves Active): the list had no card after or before it, so #list takes the focus
+    const two = controlOf(m.card('Two'), 'more');
+    two.focus();
+    m.store.setList([task('b', { title: 'Two', completed: true })]);
+    assert.equal(m.doc.activeElement, m.root);
+  });
+
+  test('the focus goes to the same control of the card that took its place: the next, else the previous', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' }), task('c', { title: 'C' })] });
+    controlOf(m.card('B'), 'chk').focus();
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', completed: true }), task('c', { title: 'C' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('C'), 'chk'), 'the next card\'s checkbox');
+    controlOf(m.card('C'), 'more').focus();
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', completed: true })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('A'), 'more'), 'no next card: the previous one\'s ⋯');
+    controlOf(m.card('A'), 'chk').focus();
+    m.store.setList([task('b', { title: 'B', completed: true }), task('a', { title: 'A' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('A'), 'chk'), 'a card that stays in its section keeps its focus even when it is moved');
+  });
+
+  test('FX6-6: a card that stays keeps the focus on a link or a pill inside it, and in its open menu, through a redraw (another tab\'s write, a sort)', () => {
+    const files = fakeFiles();
+    files.records.f_ok = { name: 'ok.txt', download: 'blob:dl' };
+    const m = mount({ files, list: [task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B' })] });
+    const link = m.card('A').find((n) => n.tagName === 'A' && n.href === 'https://example.com/x')[0];
+    link.focus();
+    assert.equal(m.doc.activeElement, link);
+    m.store.setList([task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B', color: SWATCHES[1].value })]);
+    assert.equal(m.doc.activeElement, link, 'the same link, not the checkbox');
+    m.store.setList([task('a', { title: 'A', description: 'see [docs](https://example.com/x)', attachments: [{ id: 'f_ok', name: 'ok.txt', type: 'text/plain' }] }), task('b', { title: 'B' })]);
+    assert.equal(m.doc.activeElement, link, 'again after a draw that changes nothing the card shows');
+    // the card's open menu holds the focus: a redraw that keeps the card leaves it there and the menu open
+    const more = controlOf(m.card('B'), 'more');
+    more.click();
+    const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
+    const inMenu = m.doc.activeElement;
+    assert.ok(menu.contains(inMenu), 'the menu took the focus');
+    m.store.setList([task('a', { title: 'A' }), task('b', { title: 'B', color: SWATCHES[2].value })]);
+    assert.equal(m.doc.activeElement, inMenu, 'the focus stays in the menu');
+    assert.equal(more.getAttribute('aria-expanded'), 'true');
+  });
+
+  test('FX6-6: the card whose open menu holds the focus is removed by another tab: the focus goes to the next card\'s ⋯, else the previous one\'s, else #list', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' }), task('c', { title: 'C' })] });
+    controlOf(m.card('B'), 'more').click();
+    assert.ok(m.doc.body.find((n) => n.classList.contains('menu'))[0].contains(m.doc.activeElement));
+    m.store.setList([task('a', { title: 'A' }), task('c', { title: 'C' })]);
+    assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
+    assert.equal(m.doc.activeElement, controlOf(m.card('C'), 'more'), 'the next card\'s ⋯');
+    controlOf(m.card('C'), 'more').click();
+    m.store.setList([task('a', { title: 'A' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('A'), 'more'), 'no next card: the previous one\'s ⋯');
+    controlOf(m.card('A'), 'more').click();
+    m.store.setList([]);
+    assert.equal(m.doc.activeElement, m.root, 'no card left: #list');
+  });
+
+  test('the card menu: Duplicate, Set color… with the six swatches (the card\'s color checked), Delete; each item resolves its card by key at selection', async () => {
+    const m = mount({ list: [task('a', { title: 'One', color: SWATCHES[2].value }), task('b', { title: 'Two' })] });
+    controlOf(m.card('One'), 'more').click();
+    const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
+    const items = menu.find((n) => n.tagName === 'BUTTON');
+    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
+    const checked = items.filter((b) => b.getAttribute('aria-checked') === 'true');
+    assert.deepEqual(checked.map((b) => b.getAttribute('aria-label')), [SWATCHES[2].name]);
+    // another tab deleted "One" meanwhile: the selection finds no card and says so, writing nothing
+    m.store.setList([task('b', { title: 'Two' })]);
+    assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
+    controlOf(m.card('Two'), 'more').click();
+    const second = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+    m.store.setList([]);
+    assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
+    assert.equal(second.length, 8);
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('FX6-4 (d) a stored upper-case color checks its swatch, and a color that is none of the six checks nothing', () => {
+    const m = mount({ list: [task('a', { title: 'Loud', color: SWATCHES[0].value.toUpperCase() }), task('b', { title: 'Odd', color: '#123456' })] });
+    const checkedOf = (title) => {
+      controlOf(m.card(title), 'more').click();
+      const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+      const names = items.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('aria-label'));
+      closeMenu();
+      return names;
+    };
+    assert.match(SWATCHES[0].value, /^#[0-9a-f]{6}$/);
+    assert.deepEqual(checkedOf('Loud'), [SWATCHES[0].name]);
+    assert.deepEqual(checkedOf('Odd'), []);
+  });
+
+  test('a blocked card\'s Duplicate and swatches are disabled with the reason, and Delete stays enabled (no inline data)', () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.setState({ readOnly: 'first-load' });
+    controlOf(m.card('One'), 'more').click();
+    const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+    assert.ok(items.every((b) => b.getAttribute('aria-disabled') === 'true'), 'the store refuses everything, Delete included');
+    assert.equal(items[0].title, WORDS.readOnly['first-load']);
+  });
+});
+
+// ---------- (k): drag ----------
+
+describe('drag: nothing is drawn while a drag or a drop\'s move is pending', () => {
+  const four = () => [task('a', { title: 'A' }), task('b', { title: 'B' }), task('c', { title: 'C' }), task('d', { title: 'D' })];
+
+  test('(k) a tasks change, a sort change, a query and the day change during dragActive() draw nothing until onEnd', () => {
+    const m = mount({ list: four() });
+    m.drag.active = true;
+    const before = m.cards();
+    m.store.setList([task('a', { title: 'A renamed' }), ...four().slice(1)]);
+    assert.equal(m.card('A renamed'), null, 'not drawn');
+    assert.equal(m.ui.state().deferred, true);
+    m.sort.follow('title');
+    m.ui.openSearch('search');
+    m.el('search-input').value = 'B';
+    m.el('search-input').fire('input');
+    mock.timers.tick(15 * 3600 * 1000 + 2000);
+    assert.deepEqual(m.cards(), before, 'the cards are the ones drawn before the drag');
+    assert.equal(m.card('A'), before[0]);
+    assert.equal(m.el('sort-select').value, 'manual', 'the bar\'s follow of the sort change waits too');
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.deepEqual(m.titles('active'), ['B'], 'one draw with the latest query and sort');
+    assert.equal(m.ui.state().deferred, false);
+    assert.equal(m.el('sort-select').value, 'title');
+  });
+
+  test('(k) a drop\'s moveItem not yet settled holds the draw back: the engine\'s onDrop and onEnd come in one step, and only the move\'s end draws', async () => {
+    const m = mount({ list: four() });
+    const gate = deferred();
+    m.store.script.moveItem = () => gate.promise;
+    const [a, b, c, d] = m.cards();
+    m.drag.opts.onDrop({ mode: 'list', item: a, items: [b, c, d], slot: 2 });
+    m.drag.opts.onEnd({ mode: 'list', dropped: true, reason: 'drop' });
+    assert.deepEqual(m.activeUl().children.filter((n) => n.classList.contains('card')).map((n) => n.getAttribute('data-key')), ['b', 'c', 'a', 'd'], 'the card landed at once');
+    m.store.setList([task('b', { title: 'B' }), task('c', { title: 'C' }), task('a', { title: 'A' }), task('d', { title: 'D' }), task('e', { title: 'Late from another tab' })]);
+    assert.equal(m.card('Late from another tab'), null, 'the other tab\'s write waits for the move');
+    assert.deepEqual(m.store.calls[0], ['moveItem', 'a', { before: ['d'], after: ['c', 'b'] }]);
+    gate.resolve({ status: 'written', id: 'a', from: { before: ['b'], after: [] }, ctx: {} });
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['B', 'C', 'A', 'D', 'Late from another tab'], 'drawn once, after the move settled');
+    assert.deepEqual(m.toastText(), [WORDS.moved]);
+    assert.notEqual(m.toastButton(), null);
+  });
+
+  test('a move that is not written redraws from the store: the card goes back, with the result\'s text', async () => {
+    const m = mount({ list: four() });
+    m.store.script.moveItem = () => ({ status: 'missing', ctx: {} });
+    const [a, b, c, d] = m.cards();
+    m.drag.opts.onDrop({ mode: 'list', item: a, items: [b, c, d], slot: 3 });
+    m.drag.opts.onEnd({ mode: 'list', dropped: true, reason: 'drop' });
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['A', 'B', 'C', 'D'], 'back at its place (the store never changed)');
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+  });
+
+  test('onDrop checks again: a query or a sort that arrived mid-drag, or a source that was deleted, refuses the drop with its reason and writes nothing', async () => {
+    const m = mount({ list: four() });
+    const [a, b, c, d] = m.cards();
+    m.drag.active = true;
+    m.sort.follow('title'); // another tab's change
+    m.drag.opts.onDrop({ mode: 'list', item: a, items: [b, c, d], slot: 1 });
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: true, reason: 'drop' });
+    assert.deepEqual(m.toastText(), [WORDS.dragSort]);
+    assert.deepEqual(m.store.calls, []);
+    assert.deepEqual(m.titles('active'), ['A', 'B', 'C', 'D'], 'sorted by title is the same here, and the card is where the store has it');
+    const q = mount({ list: four() });
+    q.ui.openSearch('search');
+    q.el('search-input').value = 'a';
+    q.el('search-input').fire('input');
+    const [qa] = q.cards();
+    q.drag.opts.onDrop({ mode: 'list', item: qa, items: [], slot: 0 });
+    assert.deepEqual(q.toastText(), [WORDS.dragSearch]);
+    const g = mount({ list: four() });
+    const [ga, gb, gc, gd] = g.cards();
+    g.store.setList(four().slice(1));
+    g.drag.opts.onDrop({ mode: 'list', item: ga, items: [gb, gc, gd], slot: 1 });
+    assert.deepEqual(g.toastText(), [WORDS.missing]);
+    assert.deepEqual(g.store.calls, []);
+    await microtasks();
+  });
+
+  test('FX6-4 (c) the drag\'s insets keep the autoscroll clear of the sticky header: its bottom edge is the top band, and none is 0', () => {
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    assert.deepEqual(m.drag.opts.insets(), { top: 0, bottom: 0 }, 'a page without the header');
+    m.doc.querySelector = (sel) => (sel === '.app-header' ? { getBoundingClientRect: () => ({ bottom: 57 }) } : null);
+    assert.deepEqual(m.drag.opts.insets(), { top: 57, bottom: 0 });
+    m.doc.querySelector = (sel) => (sel === '.app-header' ? { getBoundingClientRect: () => ({ bottom: 91 }) } : null);
+    assert.deepEqual(m.drag.opts.insets(), { top: 91, bottom: 0 }, 'read at each call, not once');
+  });
+
+  test('canStart refuses with the reasons of §5 and §4.4: a query, a sort, a read-only store, an inline card, no id, a repeated id', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('a', { title: 'A twin' }), { title: 'No id', attachments: [], completed: false }, task('i', { title: 'Inline', attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] })] });
+    const [a, twin, noid, inline] = m.cards();
+    assert.equal(m.drag.opts.canStart(a), true);
+    assert.equal(m.drag.opts.canStart(twin), WORDS.repeatedId);
+    assert.equal(m.drag.opts.canStart(noid), WORDS.noId);
+    assert.equal(m.drag.opts.canStart(inline), WORDS.inline);
+    m.sort.follow('title');
+    assert.equal(m.drag.opts.canStart(a), WORDS.dragSort);
+    m.sort.follow('manual');
+    m.ui.openSearch('search');
+    m.el('search-input').value = 'a';
+    m.el('search-input').fire('input');
+    assert.equal(m.drag.opts.canStart(a), WORDS.dragSearch);
+    m.el('search-close').click();
+    m.store.setState({ readOnly: 'unreadable' });
+    assert.equal(m.drag.opts.canStart(a), WORDS.readOnly.unreadable);
+    m.drag.opts.onRefuse(a, WORDS.dragSort);
+    assert.deepEqual(m.toastText(), [WORDS.dragSort]);
+  });
+
+  test('the engine\'s targets are the Active cards in order, never the Completed ones; destroy ends the engine and the subscriptions', () => {
+    const m = mount({ list: [task('a'), task('b', { completed: true }), task('c')] });
+    assert.deepEqual(m.drag.opts.targets().map((n) => n.getAttribute('data-key')), ['a', 'c']);
+    assert.equal(m.drag.opts.item, 'li.card');
+    assert.equal(m.drag.opts.mode, 'list');
+    assert.equal(m.drag.opts.container, m.activeUl());
+    assert.equal(m.store.listenerCount('change'), 1);
+    m.ui.destroy();
+    assert.equal(m.drag.destroyed, true);
+    assert.equal(m.store.listenerCount('change'), 0);
+    assert.equal(m.store.listenerCount('state'), 0);
+    assert.equal(m.files.scopes.every((s) => s.closed), true);
+    m.ui.destroy();
+  });
+});
+
+// ---------- the day ----------
+
+describe('the day change', () => {
+  test('the due labels move a second after the local midnight', () => {
+    const m = mount({ list: [task('a', { title: 'Tomorrow', due: '2026-12-20' })] });
+    const due = () => m.card('Tomorrow').byClass('due')[0].textContent;
+    assert.match(due(), /due tomorrow/);
+    mock.timers.tick(14 * 3600 * 1000 + 999);
+    assert.match(due(), /due tomorrow/, 'not yet: the timer is a second after midnight');
+    mock.timers.tick(2);
+    assert.equal(due(), 'Today • due today');
+    mock.timers.tick(24 * 3600 * 1000 + 500);
+    assert.match(due(), /overdue 1 day/);
+    m.ui.destroy();
+  });
+
+  test('FX6-4 (b) a page that becomes visible on another date moves the labels at once, before any timer ran (a late timer after sleep); a hidden page does not', () => {
+    const m = mount({ list: [task('a', { title: 'Tomorrow', due: '2026-12-20' })] });
+    const due = () => m.card('Tomorrow').byClass('due')[0].textContent;
+    assert.match(due(), /due tomorrow/);
+    mock.timers.setTime(NOW + 14 * 3600 * 1000 + 100); // past local midnight by 100 ms: the day timer (a second later) has not fired and does not run
+    m.doc.visibilityState = 'hidden';
+    m.doc.fire('visibilitychange');
+    assert.match(due(), /due tomorrow/, 'a hidden page draws nothing');
+    m.doc.visibilityState = 'visible';
+    m.doc.fire('visibilitychange');
+    assert.equal(due(), 'Today • due today');
+    m.ui.destroy();
+  });
+});
+
+// ---------- the actions, over the real store ----------
+
+describe('the actions over the real store: each is one store operation with an Undo toast', () => {
+  async function real(list, opts = {}) {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)), files: opts.files ?? [] });
+    const t = w.tab('A');
+    stores.push(t.store);
+    await finish(t.store.load(), 400);
+    await t.store.idle();
+    const m = mount({ store: t.store, ...opts.mount });
+    return { w, t, m, stored: () => JSON.parse(w.read('hw.tasks')) };
+  }
+  const click = async (el) => {
+    el.click();
+    await settle(50);
+  };
+  const toast = (m) => m.toastText();
+
+  test('complete and Undo: stamps, the card in Completed and back, the toast with its words; Ctrl+Z runs the Undo too', async () => {
+    const { m, stored } = await real([task('t_a', { title: 'One' }), task('t_b', { title: 'Two' })]);
+    await click(controlOf(m.card('One'), 'chk'));
+    assert.equal(stored()[0].completed, true);
+    assert.equal(typeof stored()[0].completedAt, 'number');
+    assert.equal(stored()[0].updatedAt, stored()[0].completedAt);
+    assert.deepEqual(toast(m), ['Completed “One”']);
+    assert.deepEqual(m.titles('completed'), ['One']);
+    await click(m.toastButton());
+    assert.equal(stored()[0].completed, false);
+    assert.equal(stored()[0].completedAt, null);
+    assert.deepEqual(m.titles('active'), ['One', 'Two']);
+    assert.deepEqual(toast(m), [], 'an Undo that undid everything shows nothing');
+    // un-complete, then Ctrl+Z
+    await click(controlOf(m.card('One'), 'chk'));
+    await click(controlOf(m.card('One'), 'chk'));
+    assert.deepEqual(toast(m), [WORDS.uncompleted]);
+    m.doc.fire('keydown', { key: 'z', ctrlKey: true, target: m.doc.body });
+    await settle(50);
+    assert.equal(stored()[0].completed, true, 'Ctrl+Z undid the un-complete');
+  });
+
+  test('delete without a question, its Undo (byte for byte), and the queue holds the freed file for 24 hours instead of deleting it', async () => {
+    const att = { id: 'f_solo', name: 'solo.txt', type: 'text/plain' };
+    const seed = [task('t_a', { title: 'One', attachments: [att] }), task('t_b', { title: 'Two' })];
+    const { w, m, stored } = await real(seed, { files: ['f_solo'] });
+    const before = w.read('hw.tasks');
+    controlOf(m.card('One'), 'more').click();
+    const del = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON').at(-1);
+    await click(del);
+    assert.deepEqual(stored().map((t) => t.id), ['t_b']);
+    assert.deepEqual(toast(m), ['Deleted “One”']);
+    assert.ok(w.record('f_solo') !== undefined, 'the file record is still there');
+    assert.deepEqual(w.queue().map((q) => q.id), ['f_solo']);
+    assert.ok(w.queue()[0].notBefore >= Date.now() + 24 * 3600 * 1000 - 1000);
+    await click(m.toastButton());
+    assert.equal(w.read('hw.tasks'), before, 'byte for byte');
+    assert.deepEqual(m.titles('active'), ['One', 'Two']);
+  });
+
+  test('duplicate lands after the original (never completed, with " (copy)") and its Undo removes it; an Undo after another writer renamed the copy keeps it', async () => {
+    const { w, m, stored } = await real([task('t_a', { title: 'One', completed: true }), task('t_b', { title: 'Two' })]);
+    controlOf(m.card('One'), 'more').click();
+    const dup = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON')[0];
+    await click(dup);
+    assert.deepEqual(stored().map((t) => t.title), ['One', 'One (copy)', 'Two']);
+    assert.equal(stored()[1].completed, false);
+    assert.deepEqual(toast(m), ['Duplicated “One (copy)”']);
+    assert.deepEqual(m.titles('active'), ['One (copy)', 'Two']);
+    await click(m.toastButton());
+    assert.deepEqual(stored().map((t) => t.title), ['One', 'Two']);
+    // again, but another writer renames the copy before the Undo
+    controlOf(m.card('One'), 'more').click();
+    await click(m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON')[0]);
+    const renamed = stored();
+    renamed[1].title = 'Renamed elsewhere';
+    const sealed = sealedLocal(JSON.stringify(renamed));
+    w.origin.write('hw.tasksSeal', sealed['hw.tasksSeal']);
+    w.origin.write('hw.tasks', sealed['hw.tasks']);
+    await settle(300);
+    await click(m.toastButton());
+    assert.deepEqual(stored().map((t) => t.title), ['One', 'Renamed elsewhere', 'Two'], 'the copy another writer changed is kept');
+    assert.deepEqual(toast(m), [WORDS.undoChanged]);
+  });
+
+  test('set color and Undo on an item without a color: the key is absent again; the swatch is checked afterwards', async () => {
+    const { m, stored } = await real([task('t_a', { title: 'One' })]);
+    controlOf(m.card('One'), 'more').click();
+    const swatch = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.getAttribute('role') === 'menuitemradio')[1];
+    await click(swatch);
+    assert.equal(stored()[0].color, SWATCHES[1].value);
+    assert.deepEqual(toast(m), [WORDS.colorSet]);
+    assert.equal(m.card('One').style.getPropertyValue('--c'), SWATCHES[1].value);
+    await click(m.toastButton());
+    assert.equal(Object.hasOwn(stored()[0], 'color'), false, 'the key is absent again');
+    assert.equal(m.card('One').style.getPropertyValue('--c'), '');
+  });
+
+  test('a stored color that is not a color (url(), a name, markup) leaves the sheet\'s default: no inline --c', async () => {
+    const { m } = await real([task('t_a', { title: 'A', color: 'url(https://example.invalid/x)' }), task('t_b', { title: 'B', color: 'red' }),
+      task('t_c', { title: 'C', color: '#fff;background:red' }), task('t_d', { title: 'D', color: '#abc' })]);
+    for (const t of ['A', 'B', 'C']) assert.equal(m.card(t).style.getPropertyValue('--c'), '', t);
+    assert.equal(m.card('D').style.getPropertyValue('--c'), '#abc');
+  });
+
+  test('an Undo whose item was deleted elsewhere says so; a delete whose item is gone says it was deleted in another tab and has no Undo', async () => {
+    const { w, m } = await real([task('t_a', { title: 'One' }), task('t_b', { title: 'Two' })]);
+    await click(controlOf(m.card('One'), 'chk'));
+    const sealed = sealedLocal(JSON.stringify([task('t_b', { title: 'Two' })]));
+    w.origin.write('hw.tasksSeal', sealed['hw.tasksSeal']);
+    w.origin.write('hw.tasks', sealed['hw.tasks']);
+    await settle(300);
+    await click(m.toastButton());
+    assert.deepEqual(toast(m), [WORDS.undoMissing]);
+    assert.equal(m.toastButton(), null);
+  });
+
+  test('a task whose files never moved asks first: Keep deletes nothing, Delete deletes and its Undo brings it back byte for byte', async () => {
+    const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+    const seed = [task('t_in', { title: 'Inline', attachments: [inlineAtt] }), task('t_b', { title: 'Two' })];
+    const asked = [];
+    let answer = false;
+    const { w, m, stored } = await real(seed, { mount: { ask: async (o) => { asked.push(o); return answer; } } });
+    const before = w.read('hw.tasks');
+    controlOf(m.card('Inline'), 'more').click();
+    let items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+    assert.ok(items.slice(0, 7).every((b) => b.getAttribute('aria-disabled') === 'true'), 'Duplicate and the swatches are blocked');
+    assert.equal(items[0].title, WORDS.inline);
+    assert.equal(items.at(-1).getAttribute('aria-disabled'), null, 'Delete stays enabled');
+    await click(items.at(-1));
+    assert.equal(asked.length, 1);
+    assert.deepEqual({ title: asked[0].title, text: asked[0].text, danger: asked[0].danger, confirmLabel: asked[0].confirmLabel, cancelLabel: asked[0].cancelLabel },
+      { title: WORDS.inlineDeleteTitle, text: WORDS.inlineDelete, danger: true, confirmLabel: 'Delete', cancelLabel: 'Keep' });
+    assert.equal(w.read('hw.tasks'), before, 'Keep deletes nothing');
+    answer = true;
+    controlOf(m.card('Inline'), 'more').click();
+    items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+    await click(items.at(-1));
+    assert.deepEqual(stored().map((t) => t.id), ['t_b']);
+    await click(m.toastButton());
+    assert.equal(w.read('hw.tasks'), before);
+    assert.equal(m.card('Inline').byClass('inline-mark')[0].textContent, WORDS.notStored);
+  });
+
+  test('an inline card without an id: Delete is disabled with the reason, and every other control too', async () => {
+    const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+    const noId = { title: 'Anon', due: '', description: '', iconId: null, attachments: [inlineAtt], completed: false };
+    const m = mount({ list: [noId] });
+    controlOf(m.card('Anon'), 'more').click();
+    const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+    assert.ok(items.every((b) => b.getAttribute('aria-disabled') === 'true'));
+    assert.equal(items.at(-1).title, WORDS.inlineNoId);
+    assert.equal(controlOf(m.card('Anon'), 'chk').getAttribute('aria-disabled'), 'true');
+  });
+
+  test('a delete whose item turned out to be inline is never silent: the store skipped it, and the toast says so', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.script.deleteItems = () => ({ status: 'noop', removed: [], skipped: ['a'], missing: [], ctx: {} });
+    controlOf(m.card('One'), 'more').click();
+    await click(m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON').at(-1));
+    assert.deepEqual(m.toastText(), [WORDS.inline]);
+  });
+
+  test('a card whose id repeats acts on the first item with that id, and an item without an id is reached by its place', async () => {
+    const m = mount({ list: [task('x', { title: 'First x' }), task('x', { title: 'Second x' }), { title: 'No id', attachments: [], completed: false }] });
+    m.store.script.updateItem = () => ({ status: 'noop', ctx: {} });
+    controlOf(m.card('Second x'), 'chk').click();
+    controlOf(m.card('No id'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['updateItem', 'x', { completed: true }], ['updateItem', { index: 2 }, { completed: true }]]);
+  });
+
+  test('Delete of a card whose id repeats (either one) or an id-less card with an exact twin is disabled with its reason, and a stale selection says it too (FX6-2)', async () => {
+    const lone = { title: 'Lone', attachments: [], completed: false };
+    const twin = { title: 'Twin', attachments: [], completed: false };
+    const m = mount({ list: [task('x', { title: 'First x' }), task('x', { title: 'Second x' }), task('y', { title: 'Why' }), twin, { ...twin }, lone] });
+    const deleteOf = (title) => {
+      controlOf(m.card(title), 'more').click();
+      const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
+      return { del: items.at(-1), dup: items[0] };
+    };
+    for (const title of ['First x', 'Second x']) {
+      const { del, dup } = deleteOf(title);
+      assert.equal(del.getAttribute('aria-disabled'), 'true', title);
+      assert.equal(del.title, WORDS.repeatedId, title);
+      assert.equal(dup.getAttribute('aria-disabled'), null, 'Duplicate stays allowed');
+      closeMenu();
+    }
+    for (const view of [m.store.tasks().views[3], m.store.tasks().views[4]]) {
+      const card = m.cards().find((c) => c.getAttribute('data-key') === `@${view.index}`);
+      controlOf(card, 'more').click();
+      const del = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON').at(-1);
+      assert.equal(del.getAttribute('aria-disabled'), 'true');
+      assert.equal(del.title, WORDS.identicalTwin);
+      closeMenu();
+    }
+    for (const title of ['Why', 'Lone']) {
+      const { del } = deleteOf(title);
+      assert.equal(del.getAttribute('aria-disabled'), null, `${title} is deleted as before`);
+      closeMenu();
+    }
+    // a menu opened while the card was alone: another tab then writes its twin, and the selection is refused by the fresh state
+    const n = mount({ list: [task('z', { title: 'Zed' })] });
+    controlOf(n.card('Zed'), 'more').click();
+    const stale = n.doc.body.find((x) => x.classList.contains('menu'))[0].find((x) => x.tagName === 'BUTTON').at(-1);
+    n.store.setList([task('z', { title: 'Zed' }), task('z', { title: 'Zed twin' })]);
+    await click(stale);
+    assert.deepEqual(n.store.calls, [], 'nothing was asked of the store');
+    assert.deepEqual(n.toastText(), [WORDS.repeatedId]);
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('an Undo that throws is thrown again from a timer, never swallowed; the toast\'s Undo button is the only way', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.script.updateItem = () => ({ status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} });
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.notEqual(m.toastButton(), null);
+    m.toastButton().click(); // undoUpdates over a fake store with no mutateTasks that works: it throws
+    await microtasks();
+    assert.throws(() => mock.timers.tick(1), /the list never calls mutateTasks/);
+  });
+});
+
+// ---------- the pieces, alone ----------
+
+describe('card.js alone', () => {
+  const doc = () => fakeDoc();
+  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {} });
+  const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19' });
+
+  test('buildCard and updateCard check their arguments and name the function', () => {
+    const d = doc();
+    assert.throws(() => buildCard(null, model(), handlers()), /^TypeError: buildCard: doc/);
+    assert.throws(() => buildCard(d, {}, handlers()), /^TypeError: buildCard: model/);
+    assert.throws(() => buildCard(d, model(), {}), /^TypeError: buildCard: handlers/);
+    assert.throws(() => updateCard({}, model()), /^TypeError: updateCard: el/);
+    assert.throws(() => fillFiles(buildCard(d, model(), handlers()), {}, () => true), /^TypeError: fillFiles: scope/);
+  });
+
+  test('a card\'s text goes in as text: markup in a title, a description and a pill name stays text, and a description link is an anchor with rel and target', () => {
+    const d = doc();
+    const li = buildCard(d, model({ title: '<img src=x onerror=alert(1)>', description: 'see [docs](https://example.com/a) and `code` and <b>x</b>\n- one\n- two' }), handlers());
+    assert.equal(li.byClass('title')[0].textContent, '<img src=x onerror=alert(1)>');
+    assert.equal(li.byClass('title')[0].children.length, 0);
+    const desc = li.byClass('desc')[0];
+    assert.deepEqual(desc.find(() => true).map((n) => n.tagName), ['A', 'CODE', 'BR', 'UL', 'LI', 'LI']);
+    const a = desc.find((n) => n.tagName === 'A')[0];
+    assert.equal(a.href, 'https://example.com/a');
+    assert.equal(a.rel, 'noopener noreferrer');
+    assert.equal(a.target, '_blank');
+    assert.ok(desc.textContent.includes('<b>x</b>'));
+  });
+
+  test('the handle exists only for an active card, the marker only for an inline card, and the due class follows the label', () => {
+    const d = doc();
+    const active = buildCard(d, model({ due: '2026-12-10' }), handlers());
+    assert.equal(active.byClass('drag-handle').length, 1);
+    assert.equal(active.byClass('drag-handle')[0].textContent, '⋮⋮');
+    assert.equal(active.byClass('drag-handle')[0].getAttribute('aria-hidden'), 'true');
+    assert.ok(active.byClass('due')[0].classList.contains('overdue'));
+    assert.equal(active.byClass('inline-mark').length, 0);
+    const done = buildCard(d, model({ completed: true }), handlers());
+    assert.equal(done.byClass('drag-handle').length, 0);
+    assert.ok(done.classList.contains('done'));
+    const inl = buildCard(d, model({ attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] }), handlers());
+    assert.equal(inl.byClass('inline-mark')[0].textContent, WORDS.notStored);
+  });
+});

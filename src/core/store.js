@@ -4,7 +4,7 @@
 //
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
-//     operations `addItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
+//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
@@ -46,7 +46,7 @@ import { openFileStore } from './db.js';
 import { newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
-import { KEYS, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
+import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
 
 export const BUSY_AFTER_MS = 1000;
@@ -1759,6 +1759,38 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * v1.3.6 (B13, roadmap §4.3): a copy of one item, right after the original. The copy is never completed (classic's rule): a fresh `t_` id,
+   * `createdAt = updatedAt` = now, `completed: false`, `completedAt: null`, the title plus `' (copy)'` (`'(copy)'` for a title that is not
+   * a string), and every other field byte for byte (the copy shares the original's files, §4.8) but a leftover legacy inline icon beside a
+   * stored icon, which is not copied (`remove`). An item that holds inline data is `refused` / `inline`. Result extras: `id` (the copy's),
+   * `json` (the copy as written, for `undoDuplicate`'s compare-and-swap) and `source` (the original's id, or `null`).
+   */
+  async function duplicateItem(target) {
+    const t = resolveTarget('duplicateItem', target);
+    return saveTasks((list, ctx, extras) => {
+      const at = t === GONE ? -1 : findAt(list, t);
+      if (at === null) return unprintable();
+      if (at < 0) return early('missing');
+      const item = list[at];
+      const id = stringId(item);
+      if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
+      const now = Date.now();
+      const title = typeof item.title === 'string' ? `${item.title} (copy)` : '(copy)';
+      let copy;
+      try {
+        copy = patchItem(item, { id: newTaskId(), title, completed: false, createdAt: now, updatedAt: now, completedAt: null }, { remove: [...LEGACY_INLINE] });
+      } catch (err) {
+        throw renamed('duplicateItem', err);
+      }
+      const json = printable(copy);
+      if (json === null) return unprintable();
+      list.splice(at + 1, 0, copy);
+      Object.assign(extras, { id: copy.id, json, source: id });
+      return list;
+    });
+  }
+
   async function updateItem(target, patch, opts = {}) {
     const t = resolveTarget('updateItem', target);
     if (!isObj(patch)) throw fail('updateItem', 'patch must be an object');
@@ -2637,6 +2669,7 @@ export function createStore(options) {
     on,
     mutateTasks,
     addItem,
+    duplicateItem,
     updateItem,
     deleteItems,
     reinsertItems,

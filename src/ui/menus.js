@@ -1,14 +1,20 @@
 // Menus of the new app (roadmap section 7 v1.3.2; the brief's item 15): the WAI-ARIA menu-button pattern, text only.
 //
 //   const m = openMenu(document, anchorButton, items, { focus: 'first' | 'last', onClose(reason) });   m.element, m.close()
-//   items: '-' (a separator), { heading }, or { label, hint, onSelect, disabled, reason, danger, checked }
+//   items: '-' (a separator), { heading }, { label, hint, onSelect, disabled, reason, danger, checked }, or (v1.3.6) a swatch item
+//          { swatch, label, onSelect, checked, disabled, reason }: `swatch` a stored color (#rgb or #rrggbb), `label` its name
 //   closeMenu()  isMenuOpen(anchor)  menuStep(count, index, key)
 //
+// A swatch item (F3's `.sws`, v1.3.6) is a `button` with `role="menuitemradio"`, `aria-checked` and `aria-label` = its label, painted by
+// `applyUserColor` (`--c`, `--on-c`) and holding a `✓` (`aria-hidden`, shown only when checked, so the choice is not color alone). Consecutive swatch
+// items share one `div.sws` row (`role="none"`) inside the current group; they are in the one Arrow order, and a disabled one refuses with its reason.
 // Every label, hint, heading and reason is put in the page with `textContent`. A disabled item takes the focus like the others and refuses
 // activation; its reason is its title and, through `aria-describedby` on a hidden node outside the button, its description. Enter activates
 // on keydown, Space on keyup (so the keyup of the Space that activated never lands on the anchor). Tab and Shift+Tab close the menu and move
 // the focus to the anchor without cancelling the key, so the browser moves on from the anchor. Reasons given to `onClose`: select, escape,
 // tab, outside, replaced, resize, scroll, closed.
+
+import { applyUserColor, isUserColor } from '../theme/usercolor.js';
 
 const KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
 
@@ -37,6 +43,7 @@ function checkItems(items) {
       if (typeof it.heading !== 'string') throw new TypeError(`openMenu: items[${i}].heading must be a string`);
       return;
     }
+    if ('swatch' in it && !isUserColor(it.swatch)) throw new TypeError(`openMenu: items[${i}].swatch must be a color (#rgb or #rrggbb)`);
     if (typeof it.label !== 'string') throw new TypeError(`openMenu: items[${i}].label must be a string`);
     if (typeof it.onSelect !== 'function') throw new TypeError(`openMenu: items[${i}].onSelect must be a function`);
     if (it.hint !== undefined && typeof it.hint !== 'string') throw new TypeError(`openMenu: items[${i}].hint must be a string`);
@@ -83,13 +90,16 @@ export function openMenu(doc, anchor, items, options = {}) {
   const buttons = [];
   const reasons = [];
   let group = null;
+  let swatchRow = null; // the open `div.sws`: consecutive swatch items share it
   items.forEach((it, i) => {
     if (it === '-') {
       menu.append(doc.createElement('hr'));
       group = null;
+      swatchRow = null;
       return;
     }
     if ('heading' in it) {
+      swatchRow = null;
       group = doc.createElement('div');
       group.setAttribute('role', 'group');
       const labelId = `mp-menu-${n}-lbl-${i}`;
@@ -106,26 +116,40 @@ export function openMenu(doc, anchor, items, options = {}) {
     const b = doc.createElement('button');
     b.type = 'button';
     b.tabIndex = -1;
-    const checkable = it.checked !== undefined;
-    b.setAttribute('role', checkable ? 'menuitemcheckbox' : 'menuitem');
-    if (checkable) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
-    if (it.danger === true) b.className = 'danger';
-    const label = doc.createElement('span');
-    if (checkable) {
-      // The mark is inside the label (F3), and an unchecked item has the same mark hidden, so the labels of a checkable menu line up.
+    const isSwatch = 'swatch' in it;
+    if (isSwatch) {
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', it.checked === true ? 'true' : 'false');
+      b.setAttribute('aria-label', it.label);
+      applyUserColor(b, it.swatch);
+      // The mark is always there and hidden when unchecked (the choice is not color alone, and the swatch never changes size).
       const mark = doc.createElement('span');
-      mark.className = it.checked ? 'check-mark' : 'check-mark off';
+      mark.className = it.checked === true ? 'sw-mark' : 'sw-mark off';
       mark.setAttribute('aria-hidden', 'true');
-      mark.textContent = '✓ ';
-      label.append(mark);
-    }
-    label.append(doc.createTextNode(it.label));
-    b.append(label);
-    if (typeof it.hint === 'string') {
-      const hint = doc.createElement('span');
-      hint.className = 'hint';
-      hint.textContent = it.hint;
-      b.append(hint);
+      mark.textContent = '✓';
+      b.append(mark);
+    } else {
+      const checkable = it.checked !== undefined;
+      b.setAttribute('role', checkable ? 'menuitemcheckbox' : 'menuitem');
+      if (checkable) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
+      if (it.danger === true) b.className = 'danger';
+      const label = doc.createElement('span');
+      if (checkable) {
+        // The mark is inside the label (F3), and an unchecked item has the same mark hidden, so the labels of a checkable menu line up.
+        const mark = doc.createElement('span');
+        mark.className = it.checked ? 'check-mark' : 'check-mark off';
+        mark.setAttribute('aria-hidden', 'true');
+        mark.textContent = '✓ ';
+        label.append(mark);
+      }
+      label.append(doc.createTextNode(it.label));
+      b.append(label);
+      if (typeof it.hint === 'string') {
+        const hint = doc.createElement('span');
+        hint.className = 'hint';
+        hint.textContent = it.hint;
+        b.append(hint);
+      }
     }
     if (it.disabled === true) {
       b.setAttribute('aria-disabled', 'true');
@@ -141,7 +165,18 @@ export function openMenu(doc, anchor, items, options = {}) {
       }
     }
     b.addEventListener('click', () => activate(b, it));
-    (group ?? menu).append(b);
+    if (isSwatch) {
+      if (swatchRow === null) {
+        swatchRow = doc.createElement('div');
+        swatchRow.className = 'sws';
+        swatchRow.setAttribute('role', 'none');
+        (group ?? menu).append(swatchRow);
+      }
+      swatchRow.append(b);
+    } else {
+      swatchRow = null;
+      (group ?? menu).append(b);
+    }
     buttons.push({ b, it });
   });
   for (const r of reasons) menu.append(r);

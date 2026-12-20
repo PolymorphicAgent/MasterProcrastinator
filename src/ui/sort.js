@@ -1,0 +1,144 @@
+// src/ui/sort.js (v1.3.6, item 10; roadmap sections 4.5 and 5): the page's one sort controller. It reads the effective sort (the stored
+// `sort` of `mp.settings`, else classic's `hw.sort` seeded when shown, `sortOf`), follows another tab's and classic's changes, and stores a
+// user's change through the store. The model is src/fx/control.js, which does the same for the particle values.
+//
+// It never writes at creation, at a refresh or on an event: only `change` writes, and only through `store.mutateKey` (so `mp.settings` keeps
+// its one writer, store.js, and its read-modify-write; `hw.sort` is read inside the apply, in the store's synchronous in-lock step, so it is
+// fresh, and is never written). A refusal or a failure is a result, never a throw or a rejection. No DOM, no storage word (the mode's own
+// `local` is passed in: preview mode passes the copy's, never the real adapter), no log. A caller's mistake is a TypeError that names the
+// function and the argument, never a value.
+//
+//   const sort = createSortControl({ local });
+//   sort.state()     frozen { sort, stored, source }: `sort` one of manual, dueAsc, dueDesc, title; `stored` whether `mp.settings` holds it
+//                    (false: seeded from `hw.sort` or the default); `source` is 'stored' or 'page' (shown before its save settled)
+//   sort.change(s)   shows `s` at once (source 'page'), then writes; resolves { status: 'saved' | 'unchanged' | 'page-only' | 'failed', cause? }
+//   sort.connect(store), sort.refresh(), sort.onChange(fn) -> unsubscribe (fn gets the new state, only when something shown changed)
+
+import { KEYS, SORTS, SORT_SEED_KEY, readVerdict, sortOf, sortPatch } from '../core/schema.js';
+
+export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
+
+const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
+
+const typeError = (fn, what) => new TypeError(`${fn}: ${what}`);
+const hasFunctions = (v, names) => v !== null && typeof v === 'object' && names.every((n) => typeof v[n] === 'function');
+const throwLater = (err) => setTimeout(() => { throw err; });
+
+/** What the store's `mutateKey` result means to the page: `{ status: 'saved' | 'unchanged' }` or `{ status: 'failed', cause }`. */
+function statusOf(res) {
+  if (res === null || typeof res !== 'object') return Object.freeze({ status: 'failed', cause: 'unexpected' });
+  if (res.status === 'written') return Object.freeze({ status: 'saved' });
+  if (res.status === 'noop') return Object.freeze({ status: 'unchanged' });
+  if (res.status === 'refused' && typeof res.reason === 'string') return Object.freeze({ status: 'failed', cause: res.reason });
+  if (res.status === 'failed' && typeof res.cause === 'string') return Object.freeze({ status: 'failed', cause: res.cause });
+  return Object.freeze({ status: 'failed', cause: 'unexpected' });
+}
+
+export function createSortControl(options) {
+  if (options === null || typeof options !== 'object') throw typeError('createSortControl', 'options must be an object');
+  const { local } = options;
+  if (!hasFunctions(local, ['get', 'onChange'])) throw typeError('createSortControl', 'local must have get and onChange');
+
+  let store = null;
+  let shown = Object.freeze({ sort: 'manual', stored: false, source: 'stored' });
+  let inflight = 0;
+  let stale = false;
+  const listeners = new Set();
+
+  const read = (key) => {
+    try {
+      const v = local.get(key);
+      return typeof v === 'string' ? v : null;
+    } catch {
+      return null; // a read that throws counts as absent
+    }
+  };
+
+  function readSettings() {
+    const verdict = readVerdict(KEYS.settings, read(KEYS.settings));
+    return verdict.state === 'unreadable' ? {} : verdict.value;
+  }
+
+  const state = () => shown;
+
+  function notify() {
+    for (const fn of [...listeners]) {
+      try {
+        fn(shown);
+      } catch (err) {
+        throwLater(err);
+      }
+    }
+  }
+
+  /** Make `next` (a sort, and whether storage holds it) the page's value, from `source`; the listeners hear of it only when something shown changed. */
+  function show(sort, stored, source) {
+    const changed = sort !== shown.sort || stored !== shown.stored || source !== shown.source;
+    if (!changed) return;
+    shown = Object.freeze({ sort, stored, source });
+    notify();
+  }
+
+  /** Read what storage says now and show it. Writes nothing. */
+  function refresh() {
+    const v = sortOf(readSettings(), read(SORT_SEED_KEY));
+    show(v.sort, v.stored, 'stored');
+  }
+
+  function connect(s) {
+    if (!hasFunctions(s, ['mutateKey'])) throw typeError('connect', 'store must have a mutateKey function');
+    store = s;
+  }
+
+  async function save(sort) {
+    inflight += 1;
+    let result;
+    try {
+      const res = await store.mutateKey(KEYS.settings, (raw) => sortPatch(raw, read(SORT_SEED_KEY), sort), { name: 'sort' });
+      result = statusOf(res);
+    } catch {
+      result = Object.freeze({ status: 'failed', cause: 'unexpected' }); // never a rejection
+    } finally {
+      inflight -= 1;
+    }
+    // The control's own writes fire no storage event in this page: show what storage holds now (the change, or a later write by another tab).
+    if (inflight === 0) {
+      const wasStale = stale;
+      if (result.status !== 'failed' || wasStale) {
+        stale = false;
+        try {
+          refresh();
+        } catch (err) {
+          throwLater(err);
+        }
+      }
+    }
+    return result;
+  }
+
+  function change(sort) {
+    if (typeof sort !== 'string' || !SORTS.includes(sort)) throw typeError('change', `sort must be one of ${SORTS.join(', ')}`);
+    show(sort, shown.stored, 'page'); // a bad sort was a TypeError above, before anything changed
+    if (store === null) return Promise.resolve(Object.freeze({ status: 'page-only' }));
+    return save(sort);
+  }
+
+  function onChange(fn) {
+    if (typeof fn !== 'function') throw typeError('onChange', 'fn must be a function');
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  }
+
+  refresh();
+  local.onChange((e) => {
+    const key = e === null || typeof e !== 'object' ? undefined : e.key;
+    if (key !== null && key !== undefined && !FOLLOWED_KEYS.includes(key)) return;
+    if (inflight > 0) {
+      stale = true; // applied when the write settles, so the select never jumps back while the page's own write waits for the lock
+      return;
+    }
+    refresh();
+  });
+
+  return Object.freeze({ state, change, connect, refresh, onChange });
+}

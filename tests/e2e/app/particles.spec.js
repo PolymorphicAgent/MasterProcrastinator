@@ -174,7 +174,10 @@ test('Q1. the field at load: shown, behind the page, running, ripples on a click
     return { position: cs.position, zIndex: cs.zIndex, pointerEvents: cs.pointerEvents };
   });
   expect(style).toEqual({ position: 'fixed', zIndex: '-1', pointerEvents: 'none' });
-  const view = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: document.documentElement.clientHeight }));
+  // Changes on purpose in v1.3.6: `html { scrollbar-gutter: stable }` (styles/list.css) takes the gutter out of the layout box a fixed canvas fills
+  // (1430 of 1440 in Chromium), so the canvas fills <html>'s box, which the gutter does not belong to, and its full height.
+  const view = await page.evaluate(() => ({ w: document.documentElement.getBoundingClientRect().width, h: document.documentElement.clientHeight, cw: document.documentElement.clientWidth }));
+  expect(view.w, 'the layout box is the viewport less at most a 24 px gutter').toBeGreaterThanOrEqual(view.cw - 24);
   const box = await canvas.boundingBox();
   expect(box).toEqual({ x: 0, y: 0, width: view.w, height: view.h });
 
@@ -202,7 +205,8 @@ test('Q1. the field at load: shown, behind the page, running, ripples on a click
   expect((await particlesState(page)).ripples).toBe(0);
   expect((await particlesState(page)).frames - before).toBeGreaterThanOrEqual(89);
 
-  expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
+  // (v1.3.6: the layout box of <html>, which the scrollbar gutter is not part of, as above)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth === Math.round(document.documentElement.getBoundingClientRect().width))).toBe(true);
   await page.waitForTimeout(1000); // a negative check: nothing is written later either
   expect(await storedSettings(page)).toBeNull();
   const w = await writesOf(page);

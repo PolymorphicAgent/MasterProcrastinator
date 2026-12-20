@@ -33,6 +33,8 @@
 // order (io.js's exportDataIn), and one field of each of the other formats changed (the conflict copy's `importedFrom` key, the theme copy's name suffix, the
 // imported attachment's key order). v1.3.3's (brief item 2): the seen keys written out (`mp.welcomed` `'1'`, `mp.lastSeenVersion` the given version's text);
 // the version written as `v1.3.3`, `mp.welcomed` written as `'true'` and the two written in the other order each fail the last describe.
+// v1.3.6's (brief item 1): the duplicate's title suffix `' (copy)'` (`'(copy)'` for a title that is not a string) and `SORT_SEED_KEY` written out; the
+// suffix changed to ` (Copy)` or `-copy` and the empty-title case written as `'(copy)'` each fail the last describe.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -51,7 +53,7 @@ import { ALIGN_BUDGET_CELLS, EXPORT_FORMAT, EXPORT_VERSION, GROUP_SIZE_LIMIT, IM
 import { STORAGE_DEADLINE_MS } from '../../src/core/storage.js';
 import { THEME_VALUE_MAX } from '../../src/core/themeschema.js';
 import { FIRST_LOAD_KINDS, ROLL_OFF_KINDS, SCHEMA, createFirstLoad } from '../../src/core/migrate.js';
-import { KEYS, PLACE_IDS_MAX } from '../../src/core/schema.js';
+import { KEYS, PLACE_IDS_MAX, SORTS, SORT_SEED_KEY } from '../../src/core/schema.js';
 import {
   BUSY_AFTER_MS, FOREIGN_SEALS_MAX, GROUP_KEYS, INLINE_CAUSE_ORDER, LOCK_WAIT_MS, RAW_EXPORT_KEYS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf,
 } from '../../src/core/store.js';
@@ -762,5 +764,48 @@ describe('the seen keys of v1.3.3 (roadmap section 4.5 and 4.12; brief item 2), 
   test('the key names are written out', () => {
     // the stored names are part of the frozen formats of roadmap 4.12: a change says why in its progress file
     assert.deepEqual(KEYS_OF_SEEN(), ['mp.welcomed', 'mp.lastSeenVersion']);
+  });
+});
+
+describe('the duplicate of v1.3.6 (roadmap section 4.3; brief item 1) and the sort\'s seed key, written out', () => {
+  const opened = [];
+  afterEach(async () => {
+    const closes = opened.splice(0).map((st) => st.close());
+    try {
+      await worldFinish(Promise.all(closes), 120000);
+    } catch {
+      // nothing more to wait for
+    }
+  });
+
+  async function duplicated(raw) {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(raw)) });
+    const t = w.tab('A');
+    opened.push(t.store);
+    await worldFinish(t.store.load(), 400);
+    const res = await worldFinish(t.store.duplicateItem('t_a'));
+    return { w, res };
+  }
+
+  test('the copy\'s title is the original\'s plus " (copy)" (a space, lower case, round brackets); the stored copy\'s keys are the original\'s, in its order', async () => {
+    const { w, res } = await duplicated([item('t_a', { title: 'Essay' })]);
+    assert.equal(res.status, 'written');
+    const copy = JSON.parse(w.read('hw.tasks'))[1];
+    assert.equal(copy.title, 'Essay (copy)', 'the duplicate\'s title suffix is " (copy)"');
+    assert.deepEqual(Object.keys(copy), ['id', 'title', 'due', 'description', 'color', 'iconId', 'attachments', 'completed', 'createdAt', 'updatedAt', 'completedAt']);
+    assert.equal(copy.completed, false, 'the duplicate is never completed');
+    assert.equal(copy.completedAt, null);
+  });
+
+  test('an empty title gives " (copy)" and a title that is not a string gives exactly "(copy)"', async () => {
+    const empty = await duplicated([item('t_a', { title: '' })]);
+    assert.equal(JSON.parse(empty.w.read('hw.tasks'))[1].title, ' (copy)', 'the empty title: the suffix alone, with its space');
+    const odd = await duplicated([item('t_a', { title: 3 })]);
+    assert.equal(JSON.parse(odd.w.read('hw.tasks'))[1].title, '(copy)', 'a title that is not a string: "(copy)" with no leading space');
+  });
+
+  test('the sort\'s names and the key it is seeded from', () => {
+    assert.deepEqual([...SORTS], ['manual', 'dueAsc', 'dueDesc', 'title']);
+    assert.equal(SORT_SEED_KEY, 'hw.sort');
   });
 });

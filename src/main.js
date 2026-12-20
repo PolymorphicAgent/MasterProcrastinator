@@ -1,5 +1,5 @@
 // The new app's boot (roadmap section 3, "Modules", and section 4.10; v1.3.1). The page's one module: it runs when it is imported and
-// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, particles, cause } and never rejects.
+// exports `boot`, a promise that resolves a frozen { status, mode, version, build, store, preview, theme, firstLoad, particles, list, cause } and never rejects.
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -27,6 +27,10 @@ import { createThemeEngine, THEME_NOT_SAVED } from './theme/engine.js';
 import { openSettings } from './ui/settings/dialog.js';
 import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
+import { createBlobCache } from './core/blobs.js';
+import { raster } from './ui/raster.js';
+import { createSortControl } from './ui/sort.js';
+import { createList } from './ui/list.js';
 import { runFirstLoad } from './ui/firstload.js';
 import { version, build } from './version.js';
 
@@ -59,6 +63,21 @@ if (mode === 'real') banner.hide(); // the real app has no preview banner
 // only). The shell's header, strip and toolbar are static markup that this fills and wires.
 const theme = createThemeEngine(document);
 
+/**
+ * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then Settings. "Filter…" opens the
+ * search bar like "Search tasks…" until v1.4.0's type filter points it at the type select.
+ */
+function moreItems(settings) {
+  return [
+    { heading: 'Where did these go?' },
+    { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
+    { label: 'Filter…', hint: 'by text', onSelect: () => S.list.openSearch('search') },
+    { label: 'Sort…', hint: 'manual by default', onSelect: () => S.list.openSearch('sort') },
+    '-',
+    { label: 'Settings', onSelect: settings },
+  ];
+}
+
 /** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing). */
 function showFailure(res) {
   if (res.status === 'failed') showToast(document, { text: THEME_NOT_SAVED, kind: 'error' });
@@ -84,6 +103,8 @@ const S = {
   resetting: false,
   preview: null,
   particles: null,
+  sort: null,
+  list: null,
 };
 
 function setBootStatus(status) {
@@ -106,6 +127,7 @@ function result(status, extra = {}) {
     theme,
     firstLoad: extra.firstLoad ?? null,
     particles: extra.particles ?? null,
+    list: extra.list ?? null,
     cause: extra.cause ?? null,
   });
 }
@@ -356,8 +378,20 @@ async function start() {
     onSettings: settings,
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
-      : openMenu(document, anchor, [{ label: 'Settings', onSelect: settings }], { focus })),
+      : openMenu(document, anchor, moreItems(settings), { focus })),
   });
+  // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort control over the mode's own
+  // `local` (never the real adapter in preview mode), and the list, which builds the search bar and subscribes to the store itself.
+  const files = createBlobCache({
+    readRecord: (id) => {
+      const fileStore = store.fileStore();
+      return fileStore === null ? Promise.reject(new Error('files')) : fileStore.get(id);
+    },
+    raster,
+  });
+  S.sort = createSortControl({ local });
+  S.sort.connect(store);
+  S.list = createList(document, { store, files, sort: S.sort });
   // The first-load dialogs (real mode only: `firstLoadPlan` row 1 gives preview nothing); it never rejects.
   const firstLoad = runFirstLoad(document, { mode, store, local, version });
 
@@ -386,7 +420,7 @@ async function start() {
     store.maintain().catch(throwLater);
   }, PERIOD_MS);
 
-  return result('ready', { store, preview, firstLoad, particles: S.particles });
+  return result('ready', { store, preview, firstLoad, particles: S.particles, list: S.list });
 }
 
 async function run() {
@@ -408,7 +442,7 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh()]) {
     try {
       refresh();
     } catch (error) {

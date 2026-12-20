@@ -83,6 +83,10 @@
 //             is `pointermove`, `touchstart`, `touchmove`, `touchend`, `touchcancel`, `dragstart`, `dragenter`, `dragover`, `dragleave`, `dragend` or
 //             `draggable`, no `.scrollBy(` call and no `.draggable` property (comment-stripped code). `pointerdown`, `pointerup`, `pointercancel` and
 //             `drop` stay allowed. The engine file exists and holds `'pointermove'`, so the rule is not vacuous (checked below). v1.3.5 also lists the engine in PREVIEW_FILES.
+//   list      (v1.3.6, brief "Changed, unit") every list write is a store operation with an Undo: no `mutateTasks(` call (by name or `x['mutateTasks'](`)
+//             in src/ui/. Over the eight files of the list (src/ui/{list,list-model,card,actions,searchbar,sort,md-dom}.js and src/theme/usercolor.js, which
+//             are also in PREVIEW_FILES): no `setAttribute('style'`, no `.cssText`, no `setAttribute('href'` or `setAttribute('src'`, a `.href =` assignment
+//             only in md-dom.js and card.js, a `.src =` assignment only in card.js. md-dom.js holds no HTML sink (the sink rule, with a planted case).
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -548,6 +552,9 @@ const PREVIEW_FILES = [
   'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js',
   // v1.3.5 (skipped while missing)
   'src/ui/pointer-drag.js',
+  // v1.3.6: the list and its pieces
+  'src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
+  'src/theme/usercolor.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1587,5 +1594,110 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
   test("this file's header names the pointer rule", () => {
     const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 140).join('\n').replace(/\n\/\/\s*/g, ' ');
     assert.match(head, /pointer {3}\(v1\.3\.5, brief item 15\) one pointer engine/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.3.6 (Part 3): the list rules.
+
+/** The eight files of the list and its pieces. */
+const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
+  'src/theme/usercolor.js'];
+/** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
+const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
+const SRC_FILES = ['src/ui/card.js'];
+
+/** [{ file, rule }] for every `mutateTasks(` call in src/ui/. */
+function mutateTasksCalls(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (!file.startsWith('src/ui/')) continue;
+    const code = stripComments(text);
+    if (/\bmutateTasks\s*\(|\[\s*(['"`])mutateTasks\1\s*\]\s*\(/.test(code)) found.push({ file, rule: 'mutateTasks' });
+  }
+  return found;
+}
+
+/** [{ file, rule }] for the list files' forbidden ways to put markup, styles, links and pictures on the page. */
+function listUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (!LIST_FILES.includes(file)) continue;
+    const code = stripComments(text);
+    if (/setAttribute\s*\(\s*(['"`])style\1/i.test(code)) found.push({ file, rule: "setAttribute('style')" });
+    if (/\.\s*cssText\b/.test(code)) found.push({ file, rule: 'cssText' });
+    if (/setAttribute\s*\(\s*(['"`])href\1/i.test(code)) found.push({ file, rule: "setAttribute('href')" });
+    if (/setAttribute\s*\(\s*(['"`])src\1/i.test(code)) found.push({ file, rule: "setAttribute('src')" });
+    if (!HREF_FILES.includes(file) && /\.\s*href\s*=(?!=)/.test(code)) found.push({ file, rule: '.href =' });
+    if (!SRC_FILES.includes(file) && /\.\s*src\s*=(?!=)/.test(code)) found.push({ file, rule: '.src =' });
+  }
+  return found;
+}
+
+describe('list: every write is a store operation, and the list files put no markup, style string or link by attribute (v1.3.6)', () => {
+  test('the real tree: no mutateTasks call in src/ui/, and no forbidden use in the eight list files', () => {
+    const sources = readSources();
+    assert.deepEqual(mutateTasksCalls(sources), []);
+    assert.deepEqual(listUses(sources), []);
+  });
+
+  test('the eight files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
+    const sources = readSources();
+    for (const f of LIST_FILES) {
+      assert.ok(Object.hasOwn(sources, f), f);
+      assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
+    }
+    assert.ok(/\.href\s*=/.test(stripComments(sources['src/ui/md-dom.js'])) && /\.href\s*=/.test(stripComments(sources['src/ui/card.js'])));
+    assert.ok(/\.src\s*=/.test(stripComments(sources['src/ui/card.js'])));
+  });
+
+  test('planted: a mutateTasks call in src/ui/ fails (by name, by bracket), a comment, a store method of another name and src/core pass', () => {
+    assert.deepEqual(mutateTasksCalls({ 'src/ui/list.js': 'store.mutateTasks((list) => list);' }), [{ file: 'src/ui/list.js', rule: 'mutateTasks' }]);
+    assert.equal(mutateTasksCalls({ 'src/ui/settings/x.js': "store['mutateTasks'](fn);" }).length, 1);
+    assert.equal(mutateTasksCalls({ 'src/ui/a.js': 'await mutateTasks (fn);' }).length, 1);
+    assert.deepEqual(mutateTasksCalls({ 'src/ui/a.js': '// store.mutateTasks(fn) is not for the UI\nstore.updateItem(id, patch);' }), []);
+    assert.deepEqual(mutateTasksCalls({ 'src/core/undo.js': 'await store.mutateTasks(fn, { name });' }), []);
+  });
+
+  test('planted: a style string, cssText, a link or a picture set by attribute, and a .href or .src assignment out of place, fail', () => {
+    const plant = (text, file = 'src/ui/list.js') => listUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant("el.setAttribute('style', 'color: red');"), ["setAttribute('style')"]);
+    assert.deepEqual(plant('el.setAttribute("Style", x);'), ["setAttribute('style')"]);
+    assert.deepEqual(plant('el.style.cssText = x;'), ['cssText']);
+    assert.deepEqual(plant("a.setAttribute('href', u);", 'src/ui/card.js'), ["setAttribute('href')"]);
+    assert.deepEqual(plant("img.setAttribute('src', u);", 'src/ui/card.js'), ["setAttribute('src')"]);
+    assert.deepEqual(plant('a.href = url;'), ['.href =']);
+    assert.deepEqual(plant('img.src = url;', 'src/ui/md-dom.js'), ['.src =']);
+    assert.deepEqual(plant('img.src = url;', 'src/ui/actions.js'), ['.src =']);
+    assert.deepEqual(plant('a.href = url;', 'src/theme/usercolor.js'), ['.href =']);
+  });
+
+  test('planted: the allowed places, comparisons, comments and other files pass', () => {
+    assert.deepEqual(listUses({ 'src/ui/md-dom.js': 'a.href = token.href;' }), []);
+    assert.deepEqual(listUses({ 'src/ui/card.js': 'a.href = url; img.src = url;' }), []);
+    assert.deepEqual(listUses({ 'src/ui/list.js': 'if (a.href === b.href) {} if (img.src !== x) {} // a.href = 1\nconst src = 1;' }), []);
+    assert.deepEqual(listUses({ 'src/ui/pointer-drag.js': "el.setAttribute('style', x); a.href = u;" }), [], 'only the eight files are judged');
+    assert.deepEqual(listUses({ 'src/ui/menus.js': 'b.src = u;' }), []);
+  });
+
+  test('md-dom.js holds no HTML sink: the sink rule fails a planted one there and passes the real file', () => {
+    const sources = readSources();
+    assert.deepEqual(sinkUses({ 'src/ui/md-dom.js': sources['src/ui/md-dom.js'] }), []);
+    assert.deepEqual(sinkUses({ 'src/ui/md-dom.js': `${sources['src/ui/md-dom.js']}\nel.innerHTML = text;` }), [{ file: 'src/ui/md-dom.js', rule: 'innerHTML' }]);
+    assert.equal(sinkUses({ 'src/ui/md-dom.js': 'el.insertAdjacentHTML("beforeend", x);' }).length, 1);
+  });
+
+  test('planted: a draggable property or attribute in a list file fails the pointer rule; the colors rule fails a literal color there', () => {
+    assert.deepEqual(dragUses({ 'src/ui/list.js': 'li.draggable = true;' }).map((u) => u.rule), ['draggable property']);
+    assert.deepEqual(dragUses({ 'src/ui/card.js': "li.setAttribute('draggable', 'true');" }).map((u) => u.rule), ['literal']);
+    assert.equal(dragUses({ 'src/ui/list.js': "li.addEventListener('dragstart', f);" }).length, 1);
+    assert.equal(colorLiterals({ 'src/ui/card.js': "el.style.setProperty('--c', '#7c3aed');" }).length, 1);
+    assert.equal(colorLiterals({ 'src/theme/usercolor.js': "const c = 'rgb(1, 2, 3)';" }).length, 1);
+    assert.deepEqual(colorLiterals({ 'src/theme/presets.js': "const c = '#7c3aed';" }), [], 'presets.js stays the one exemption');
+  });
+
+  test("this file's header names the list rule", () => {
+    const head = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(0, 150).join('\n').replace(/\n\/\/\s*/g, ' ');
+    assert.match(head, /list {6}\(v1\.3\.6, brief "Changed, unit"\) every list write is a store operation with an Undo/);
   });
 });

@@ -16,6 +16,11 @@
 // bubble, and layout.css the `.particles` canvas rule; `particleCssProblems` below asserts them, on planted sheets too.
 // Changes on purpose in v1.3.5: overlays.css ends with the "Pointer drag (v1.3.5)" block (item 9: the handle, the faded source, the ghost, the
 // drop line, the drop cell, the forced-colors rules); `dragCssProblems` below asserts it, on planted sheets too.
+// Changes on purpose in v1.3.6 (Part 2): overlays.css holds the `.menu .sws` rules of the menus' swatch items (item 15), before the toasts;
+// `swatchCssProblems` below asserts them, on planted sheets too.
+// Changes on purpose in v1.3.6 (Part 3): styles/ holds nine sheets (`list.css`, linked after `forms.css` and before `overlays.css`: the card, its action
+// bar, the Completed accordion, the empty texts and the search bar) and `listCssProblems` below asserts its rules, on planted sheets too; layout.css makes
+// `.app-status` visually hidden.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -26,9 +31,9 @@ import { REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'overlays.css', 'preview.css', 'settings.css', 'tokens.css'];
+const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'tokens.css'];
 /** The order next.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'overlays.css', 'settings.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'overlays.css', 'settings.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -121,7 +126,7 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the eight sheets, and next.html links them in order after the vendored fonts', () => {
+  test('holds exactly the nine sheets, and next.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -583,7 +588,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the eight sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the nine sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -640,5 +645,272 @@ describe('the pointer drag judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(good.replace('var(--accent) 12%, var(--surface)', 'var(--accent) 40%, var(--surface)')).includes(
       ':root [data-drop-target] lacks background: color-mix(in oklab, var(--accent) 12%, var(--surface))'));
     assert.ok(problems(good.replace('outline: 2px dashed var(--accent);', '')).includes(':root [data-drop-target] lacks outline: 2px dashed var(--accent)'));
+  });
+});
+
+// ---------- v1.3.6: the swatch rows of the menus ----------
+
+/** What the brief's item 15 fixes in overlays.css for `.menu .sws` and its swatch buttons: [] when all hold. `css` has its comments removed. */
+function swatchCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/g, (m) => (m.includes('.sws') ? '' : m)));
+  const bodyOf = (selector) => rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (selector, decls) => {
+    const body = bodyOf(selector);
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  need('.menu .sws', ['display: flex', 'gap: 8px', 'flex-wrap: wrap', 'padding: 8px 10px']);
+  need('.menu .sws button', [
+    '--c: var(--primary)', '--on-c: var(--on-primary)', 'width: 26px', 'height: 26px', 'padding: 0', 'border-radius: 50%', 'background: var(--c)',
+    'border: 2px solid var(--surface)',
+  ]);
+  // The menu's own hover and focus tint must never cover the color: the swatch keeps its background there (and comes later in the sheet).
+  need('.menu .sws button:hover, .menu .sws button:focus-visible', ['background: var(--c)']);
+  need('.menu .sws .sw-mark', ['color: var(--on-c)']);
+  need('.menu .sws .sw-mark.off', ['visibility: hidden']);
+  const at = (needle) => css.indexOf(needle);
+  if (!(at('.menu .sws button {') > at('.menu button:hover'))) out.push('the swatch rule comes before the menu hover rule');
+  // The focus ring of base.css stays: nothing here removes an outline.
+  for (const r of rules.filter((x) => x.selector.includes('.sws'))) {
+    if (/outline\s*:\s*(none|0)\b/.test(r.body)) out.push(`${squash(r.selector)} removes the outline`);
+    if (/\bopacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+  }
+  const forced = mediaBlocks(css, '(forced-colors: active)').filter((b) => b.includes('.sws'));
+  if (forced.length !== 1) out.push('the forced-colors block of the swatches is missing or repeated');
+  else {
+    const body = squash(rulesOf(forced[0]).filter((r) => squash(r.selector) === '.menu .sws button').map((r) => r.body).join(' '));
+    for (const d of ['forced-color-adjust: none', 'border-color: CanvasText']) if (!body.includes(`${d};`)) out.push(`forced-colors: .menu .sws button lacks ${d}`);
+  }
+  return out;
+}
+
+describe('the menus\' swatch rows (v1.3.6, item 15)', () => {
+  const overlays = readSheet('overlays.css');
+
+  test('overlays.css holds every declaration of the swatch rules', () => {
+    assert.deepEqual(swatchCssProblems(overlays), []);
+  });
+
+  test('the swatch rules add no color literal, url( or gradient, and the sheet is still free of every problem of item 2', () => {
+    const block = overlays.slice(overlays.indexOf('.menu .sws {'), overlays.indexOf('.toast {'));
+    assert.ok(block.length > 100);
+    assert.deepEqual(colorProblems(block), []);
+    assert.doesNotMatch(block, /url\(|gradient|#[0-9a-f]{3}/i);
+    assert.deepEqual(sheetProblems('overlays.css', overlays, TOKENS()), []);
+  });
+
+  test('--c and --on-c are declared in overlays.css itself (the sheet need not borrow them)', () => {
+    const own = declaredVars(overlays);
+    assert.ok(own.has('--c') && own.has('--on-c'));
+  });
+});
+
+describe('the swatch judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('overlays.css');
+  const problems = (css) => swatchCssProblems(css);
+  test('the real sheet passes', () => {
+    assert.deepEqual(problems(good), []);
+  });
+  test('without --on-c declared on the button, and without --c', () => {
+    const noOn = good.replace('  --on-c: var(--on-primary);\n  display: grid;', '  display: grid;');
+    assert.notEqual(noOn, good);
+    assert.deepEqual(problems(noOn), ['.menu .sws button lacks --on-c: var(--on-primary)']);
+    const noC = good.replace('  --c: var(--primary);\n  --on-c', '  --on-c');
+    assert.notEqual(noC, good);
+    assert.deepEqual(problems(noC), ['.menu .sws button lacks --c: var(--primary)']);
+  });
+  test('a size other than 26 px, a square button and a border that is not the surface ring', () => {
+    assert.ok(problems(good.replace('  width: 26px;', '  width: 24px;')).includes('.menu .sws button lacks width: 26px'));
+    assert.ok(problems(good.replace('  border-radius: 50%;\n  background: var(--c);', '  border-radius: 6px;\n  background: var(--c);')).includes('.menu .sws button lacks border-radius: 50%'));
+    assert.ok(problems(good.replace('border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', 'border: 2px solid var(--border);\n}\n\n.menu .sws button:hover')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+  });
+  test('the hover rule that no longer keeps the color is found', () => {
+    const planted = good.replace('.menu .sws button:focus-visible {\n  background: var(--c);\n}', '.menu .sws button:focus-visible {\n  filter: none;\n}');
+    assert.notEqual(planted, good);
+    assert.deepEqual(problems(planted), ['.menu .sws button:hover, .menu .sws button:focus-visible lacks background: var(--c)']);
+  });
+  test('an outline: none, an opacity, and the mark shown when unchecked', () => {
+    const outline = good.replace('  border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', '  border: 2px solid var(--surface);\n  outline: none;\n}\n\n.menu .sws button:hover');
+    assert.notEqual(outline, good);
+    assert.deepEqual(problems(outline), ['.menu .sws button removes the outline']);
+    const opacity = good.replace('  line-height: 1;\n  font-weight: 600;', '  line-height: 1;\n  opacity: 0.8;\n  font-weight: 600;');
+    assert.notEqual(opacity, good);
+    assert.deepEqual(problems(opacity), ['.menu .sws .sw-mark sets an opacity']);
+    assert.deepEqual(problems(good.replace('visibility: hidden;\n}\n\n@media (forced-colors: active) {\n  .menu .sws', 'visibility: visible;\n}\n\n@media (forced-colors: active) {\n  .menu .sws')),
+      ['.menu .sws .sw-mark.off lacks visibility: hidden']);
+  });
+  test('the forced-colors block dropped, and its border color dropped', () => {
+    const none = good.replace(/@media \(forced-colors: active\) \{\n  \.menu \.sws button \{[\s\S]*?\n\}\n/, '');
+    assert.notEqual(none, good);
+    assert.deepEqual(problems(none), ['the forced-colors block of the swatches is missing or repeated']);
+    const noBorder = good.replace('    border-color: CanvasText;\n', '');
+    assert.notEqual(noBorder, good);
+    assert.deepEqual(problems(noBorder), ['forced-colors: .menu .sws button lacks border-color: CanvasText']);
+  });
+  test('a swatch rule placed before the menu hover rule loses the cascade tie and is found', () => {
+    const moved = good.replace('.menu button:hover,\n.menu button:focus-visible {', '.menu .sws button {\n  display: grid;\n}\n\n.menu button:hover,\n.menu button:focus-visible {');
+    assert.notEqual(moved, good);
+    assert.deepEqual(problems(moved), ['the swatch rule comes before the menu hover rule']);
+  });
+  test('a #fff background on the swatch fails the colour rule', () => {
+    const planted = good.replace('  background: var(--c);\n  color: var(--on-c);', '  background: #fff;\n  color: var(--on-c);');
+    assert.notEqual(planted, good);
+    assert.deepEqual(colorProblems(planted.slice(planted.indexOf('.menu .sws {'), planted.indexOf('.toast {'))), ['hex #fff']);
+  });
+});
+
+// ---------- v1.3.6: the list's sheet ----------
+
+/** What the brief's item 15 fixes in list.css: [] when all hold. `css` has its comments removed. */
+function listCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css);
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (selector, decls) => {
+    const body = bodyOf(plain, selector);
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  for (const r of rules) if (/#app\b/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to #app`);
+  need('.card', ['--c: var(--primary)', '--on-c: var(--on-primary)', 'min-width: 0', 'overflow-wrap: anywhere', 'backdrop-filter: blur(4px)',
+    'background: color-mix(in oklab, var(--card-bg) 90%, transparent)']);
+  need('.card .strip', ['background: var(--c)']);
+  need('.card .content', ['min-width: 0']);
+  need('.card .row', ['min-width: 0']);
+  need('.card .title', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.card .desc', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.card .attachment-pill', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.card .due.overdue', ['color: var(--danger)', 'font-weight: 600']);
+  need('.card .due.today', ['color: var(--warn)', 'font-weight: 600']);
+  need('.card.done .title', ['text-decoration: line-through', 'color: var(--muted)']);
+  need('.card .acts', ['position: absolute', 'top: -15px', 'right: 14px', 'opacity: 0', 'pointer-events: none']);
+  need('.b-acc .card .acts', ['bottom: -15px']);
+  need('.card:hover .acts, .card:focus-within .acts', ['opacity: 1', 'pointer-events: auto']);
+  // FX6-5: the bar stays while its own menu is open (its own rule, so a browser without :has() keeps the hover rule), and no hover chrome shows in a drag
+  need('.card .acts:has(button[aria-expanded="true"])', ['opacity: 1', 'pointer-events: auto']);
+  need('[data-dragging] .card .acts', ['opacity: 0', 'pointer-events: none']);
+  need('[data-dragging] .card:hover', ['border-color: var(--border)']);
+  // the accordion's arrow is decoration: the plain declaration first (the fallback), then the same glyph with an empty alternative text
+  const arrow = bodyOf(plain, '.b-acc summary::after');
+  const plainAt = arrow.indexOf('content: "▸";');
+  const altAt = arrow.indexOf('content: "▸" / "";');
+  if (plainAt < 0 || altAt < 0 || plainAt > altAt) out.push('.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""');
+  need('.card .inline-mark', ['font-size: 12px', 'color: var(--warn)', 'border: 1px dashed var(--border)']);
+  need('.b-acc summary', ['font-weight: 600']);
+  need('.empty', ['color: var(--muted)', 'text-align: center']);
+  need('.searchbar', ['display: flex', 'flex-wrap: wrap']);
+  need('html', ['scrollbar-gutter: stable']);
+  const handle = /width:\s*(\d+)px/.exec(bodyOf(plain, '.card .drag-handle'));
+  if (handle === null || Number(handle[1]) < 24) out.push('the handle is under 24 px wide');
+  // A completed card is never faded: no opacity on it or on a part of it (an opacity takes --muted under 4.5:1).
+  for (const r of rules) {
+    if (/\.done\b/.test(r.selector) && /\bopacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+    if (/\.drag-handle\b/.test(r.selector) && /\bopacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+  }
+  const mq = (q) => mediaBlocks(css, q);
+  if (mq('(prefers-reduced-motion: reduce)').length !== 1) out.push('the reduced-motion block is missing or repeated');
+  else {
+    const body = squash(rulesOf(mq('(prefers-reduced-motion: reduce)')[0]).map((r) => r.body).join(' '));
+    if (!body.includes('transition: none;')) out.push('the reduced-motion block does not end the transitions');
+  }
+  const forced = mq('(forced-colors: active)');
+  if (forced.length !== 1) out.push('the forced-colors block is missing or repeated');
+  else {
+    const strip = squash(rulesOf(forced[0]).filter((r) => squash(r.selector) === '.card .strip').map((r) => r.body).join(' '));
+    if (!strip.includes('forced-color-adjust: none;')) out.push('forced-colors: .card .strip lacks forced-color-adjust: none');
+    const card = squash(rulesOf(forced[0]).filter((r) => squash(r.selector) === '.card').map((r) => r.body).join(' '));
+    if (!card.includes('border-color: CanvasText;')) out.push('forced-colors: .card lacks border-color: CanvasText');
+  }
+  // the shown-at-hover rule also holds where there is no hover
+  const touch = mq('(hover: none)');
+  if (touch.length !== 1 || !squash(touch[0]).includes('opacity: 1;')) out.push('the (hover: none) block does not show the action bar');
+  return out;
+}
+
+describe('the list sheet (v1.3.6, item 15)', () => {
+  const list = readSheet('list.css');
+
+  test('list.css holds every rule of the brief, and is free of the problems of item 2', () => {
+    assert.deepEqual(listCssProblems(list), []);
+    assert.deepEqual(sheetProblems('list.css', list, TOKENS()), []);
+  });
+
+  test('no weight 500, no url(, no gradient, no color literal; the card background is a token mix', () => {
+    assert.doesNotMatch(list, /font-weight\s*:\s*500|url\(|gradient/);
+    assert.deepEqual(colorProblems(list.replace(/CanvasText/g, '')), []);
+  });
+
+  test('overlays.css makes the swatch circles 26 px (the menus half) and list.css does not repeat them', () => {
+    assert.doesNotMatch(list, /\.sws/);
+  });
+
+  test('layout.css makes .app-status visually hidden and keeps it in the accessibility tree', () => {
+    const body = squash(rulesOf(readSheet('layout.css')).filter((r) => squash(r.selector) === '.app-status').map((r) => r.body).join(' '));
+    for (const d of ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)']) assert.ok(body.includes(`${d};`), d);
+    assert.doesNotMatch(body, /display:\s*none|visibility:\s*hidden/);
+  });
+});
+
+describe('the list judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('list.css');
+  const problems = (css) => listCssProblems(css);
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('a card selector scoped to #app fails', () => {
+    assert.deepEqual(problems(swap('.card:hover {', '#app .card:hover {')), ['#app .card:hover is scoped to #app']);
+  });
+
+  test('--c or --on-c no longer declared on the card fails', () => {
+    assert.deepEqual(problems(swap('  --c: var(--primary);\n  --on-c: var(--on-primary);\n  position: relative;', '  position: relative;')),
+      ['.card lacks --c: var(--primary)', '.card lacks --on-c: var(--on-primary)']);
+  });
+
+  test('an opacity on a completed card (the F3 fade) fails', () => {
+    assert.deepEqual(problems(swap('.card.done .title {', '.card.done {\n  opacity: .85;\n}\n\n.card.done .title {')), ['.card.done sets an opacity']);
+  });
+
+  test('an opacity on the handle fails, and a handle under 24 px fails', () => {
+    assert.ok(problems(swap('  width: 24px;\n  margin: -4px 0;', '  width: 18px;\n  margin: -4px 0;')).includes('the handle is under 24 px wide'));
+    assert.ok(problems(swap('  margin: -4px 0;\n  color: var(--muted);', '  margin: -4px 0;\n  opacity: .7;\n  color: var(--muted);')).includes('.card .drag-handle sets an opacity'));
+  });
+
+  test('an action bar that is hit-testable at rest fails', () => {
+    assert.ok(problems(swap('  opacity: 0;\n  pointer-events: none;\n  transition: opacity .15s;', '  opacity: 0;\n  transition: opacity .15s;')).includes('.card .acts lacks pointer-events: none'));
+  });
+
+  test('FX6-5: the bar rule of an open menu, the drag rules and the accordion arrow\'s empty alternative text are pinned', () => {
+    assert.ok(problems(swap('.card .acts:has(button[aria-expanded="true"]) {\n  opacity: 1;\n  pointer-events: auto;', '.card .acts:has(button[aria-expanded="true"]) {\n  pointer-events: auto;')).includes('.card .acts:has(button[aria-expanded="true"]) lacks opacity: 1'));
+    assert.ok(problems(swap('[data-dragging] .card .acts {', '[data-dragging] .card .actions {')).includes('[data-dragging] .card .acts has no rule'));
+    assert.ok(problems(swap('[data-dragging] .card:hover {\n  border-color: var(--border);', '[data-dragging] .card:hover {\n  border-color: var(--primary);')).includes('[data-dragging] .card:hover lacks border-color: var(--border)'));
+    const noAlt = problems(swap('  content: "▸" / "";\n', ''));
+    assert.deepEqual(noAlt, ['.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""']);
+    assert.deepEqual(problems(swap('  content: "▸";\n  content: "▸" / "";\n', '  content: "▸" / "";\n  content: "▸";\n')), ['.b-acc summary::after lacks content: "▸" followed by content: "▸" / ""'], 'the fallback goes first');
+  });
+
+  test('scrollbar-gutter dropped, the reduced-motion block dropped and the forced-colors block dropped fail', () => {
+    assert.ok(problems(swap('  scrollbar-gutter: stable;\n', '  overflow-y: scroll;\n')).includes('html lacks scrollbar-gutter: stable'));
+    assert.ok(problems(good.replace(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}\n/, '')).includes('the reduced-motion block is missing or repeated'));
+    assert.ok(problems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
+  });
+
+  test('a long word that can widen the card (min-width or overflow-wrap dropped) fails', () => {
+    assert.ok(problems(swap('.card .title {\n  margin: 0;\n  min-width: 0;', '.card .title {\n  margin: 0;')).includes('.card .title lacks min-width: 0'));
+    assert.ok(problems(swap('  overflow-wrap: anywhere;\n  text-decoration: none;', '  text-decoration: none;')).includes('.card .attachment-pill lacks overflow-wrap: anywhere'));
+  });
+
+  test('the weight 500 of F3 and a color literal fail the sheet judge', () => {
+    assert.deepEqual(sheetProblems('list.css', swap('font-weight: 600;\n}\n\n.card .due.today', 'font-weight: 500;\n}\n\n.card .due.today'), TOKENS()), ['font-weight 500']);
+    assert.ok(sheetProblems('list.css', swap('color: var(--warn);\n  border: 1px dashed', 'color: #f59e0b;\n  border: 1px dashed'), TOKENS()).some((p) => /hex #f59e0b/.test(p)));
   });
 });

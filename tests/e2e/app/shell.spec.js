@@ -169,6 +169,10 @@ async function columnMetrics(page) {
     return {
       innerWidth,
       clientWidth: document.documentElement.clientWidth,
+      // v1.3.6: `html { scrollbar-gutter: stable }` reserves a gutter that Chromium lays the page out without (1430 of 1440), so the column is
+      // centred in the page's own layout box, which is what `<html>`'s box is, not in `clientWidth`
+      layoutLeft: document.documentElement.getBoundingClientRect().left,
+      layoutWidth: document.documentElement.getBoundingClientRect().width,
       scrollWidth: document.documentElement.scrollWidth,
       mainWidth: main.width,
       mainLeft: main.left,
@@ -183,7 +187,8 @@ function expectColumn(m, label, viewportWidth) {
   expect(m.innerWidth, `${label}: the page grew the viewport (something is wider than the screen)`).toBe(viewportWidth);
   const want = Math.min(760, Math.max(300, 0.92 * m.innerWidth));
   expect(Math.abs(m.mainWidth - want), `${label}: .f-main is ${m.mainWidth}px, expected ${want}`).toBeLessThanOrEqual(1);
-  expect(Math.abs(m.mainLeft - (m.clientWidth - m.mainWidth) / 2), `${label}: .f-main is centred`).toBeLessThanOrEqual(1);
+  expect(m.layoutWidth, `${label}: the layout box is the viewport less at most a 24 px gutter`).toBeGreaterThanOrEqual(m.clientWidth - 24);
+  expect(Math.abs(m.mainLeft - (m.layoutLeft + (m.layoutWidth - m.mainWidth) / 2)), `${label}: .f-main is centred in the layout box`).toBeLessThanOrEqual(1);
   expect(m.rail, `${label}: the rail`).toBe('none');
   expect(m.scrollWidth, `${label}: nothing overflows`).toBeLessThanOrEqual(m.innerWidth);
   for (const b of m.boxes) {
@@ -404,12 +409,15 @@ test('10. "New task" says it is not built yet; the settings button and the menu 
   await expect(dialog).toHaveCount(0);
   await expect(settingsButton, 'the focus is back on the opener').toBeFocused();
 
-  // the menu button, by keyboard: the one item, Settings, has the focus; Enter closes the menu, the focus is back on the button, then Settings opens
+  // the menu button, by keyboard (v1.3.6: four items, Search, Filter, Sort and Settings, the first has the focus; End reaches Settings, the last): Enter
+  // closes the menu, the focus is back on the button, then Settings opens
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('menuitem')).toHaveCount(1);
+  await expect(page.getByRole('menuitem')).toHaveCount(4);
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
@@ -422,6 +430,7 @@ test('10. "New task" says it is not built yet; the settings button and the menu 
   // reopened by keyboard, Space on Settings: after the key is released the menu is gone and exactly one dialog is open (the keyup did not click the button again)
   await more.focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.down('Space');
   await page.keyboard.up('Space');
@@ -465,5 +474,5 @@ test('10. "New task" says it is not built yet; the settings button and the menu 
   await expect(menu).toHaveCount(0);
   // ArrowDown opens it with the first
   await page.keyboard.press('ArrowDown');
-  await expect(settingsItem).toBeFocused();
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
 });

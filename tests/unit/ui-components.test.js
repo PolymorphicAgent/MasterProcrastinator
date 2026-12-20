@@ -8,12 +8,14 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): `menuStep` skipping an item
 // (ArrowDown from 0 giving 2: the table fails), the timer's `resume` restarting from `ms` instead of the time left (the "time left" case
-// fails), and no upper bound on `ms` (the 2 ** 31 case fails).
+// fails), and no upper bound on `ms` (the 2 ** 31 case fails). v1.3.6 (swatch items of `openMenu`, item 7): a swatch with `role="menuitem"`,
+// every swatch in its own row, a disabled swatch that still activates, `onSelect` called with the color, `applyUserColor` not called, and a
+// swatch check that lets a name through.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { DISMISS, confirmDialog, openDialog, topDialog, trapStep } from '../../src/ui/dialogs.js';
-import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, showToast } from '../../src/ui/toasts.js';
+import { ACTION_TOAST_MS, MAX_TIMER_MS, TOAST_MS, createToastTimer, isTextEntry, showToast } from '../../src/ui/toasts.js';
 import { closeMenu, isMenuOpen, menuStep, openMenu } from '../../src/ui/menus.js';
 import { createSelect } from '../../src/ui/select.js';
 
@@ -83,6 +85,26 @@ describe('menuStep', () => {
     assert.match(problem(() => menuStep(3, 0, undefined)), /menuStep: key/);
     assert.match(problem(() => menuStep(-1, 0, 'Home')), /menuStep: count/);
     assert.match(problem(() => menuStep(3, -5, 'Home')), /menuStep: index/);
+  });
+});
+
+describe('isTextEntry: where Ctrl+Z is the control\'s own (FX6-1)', () => {
+  test('a checkbox, radio, button and the like leave the key to the toast; a text field keeps it', () => {
+    const input = (type) => ({ tagName: 'INPUT', type, isContentEditable: false });
+    for (const type of ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image', 'hidden']) {
+      assert.equal(isTextEntry(input(type)), false, type);
+    }
+    for (const type of ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week', 'TEXT']) {
+      assert.equal(isTextEntry(input(type)), true, type);
+    }
+    assert.equal(isTextEntry({ tagName: 'INPUT' }), true, 'an untyped input is a text field');
+    assert.equal(isTextEntry({ tagName: 'INPUT', type: '' }), true);
+    assert.equal(isTextEntry({ tagName: 'TEXTAREA' }), true);
+    assert.equal(isTextEntry({ tagName: 'SELECT' }), true);
+    assert.equal(isTextEntry({ tagName: 'DIV', isContentEditable: true }), true);
+    for (const other of [{ tagName: 'BUTTON' }, { tagName: 'A' }, { tagName: 'BODY' }, {}, null, undefined, 'INPUT', 5]) {
+      assert.equal(isTextEntry(other), false, String(other?.tagName ?? other));
+    }
   });
 });
 
@@ -248,6 +270,17 @@ describe('the components check their arguments before the first DOM access', () 
     for (const flag of ['disabled', 'danger', 'checked']) {
       assert.match(problem(() => openMenu(doc, anchor, [{ label: 'a', onSelect() {}, [flag]: 'yes' }])), new RegExp(`openMenu: items\\[0\\]\\.${flag}`));
     }
+    // A swatch item (v1.3.6): the swatch is a stored color, the rest is checked as for the other kinds
+    const sw = { swatch: '#7c3aed', label: 'Purple', onSelect() {} };
+    for (const bad of [undefined, '', '#abcd', '#aabbccdd', 'red', 'rgb(1,2,3)', '#fff;background:red', 5, null]) {
+      assert.match(problem(() => openMenu(doc, anchor, ['-', { ...sw, swatch: bad }])), /openMenu: items\[1\]\.swatch must be a color/, String(bad));
+    }
+    assert.match(problem(() => openMenu(doc, anchor, [{ ...sw, label: 5 }])), /openMenu: items\[0\]\.label/);
+    assert.match(problem(() => openMenu(doc, anchor, [{ swatch: '#fff', label: 'x' }])), /openMenu: items\[0\]\.onSelect/);
+    assert.match(problem(() => openMenu(doc, anchor, [{ ...sw, reason: 5 }])), /openMenu: items\[0\]\.reason/);
+    for (const flag of ['disabled', 'checked']) {
+      assert.match(problem(() => openMenu(doc, anchor, [{ ...sw, [flag]: 'yes' }])), new RegExp(`openMenu: items\\[0\\]\\.${flag}`));
+    }
     assert.match(problem(() => openMenu(doc, anchor, [], { focus: 'middle' })), /openMenu: focus/);
     assert.match(problem(() => openMenu(doc, anchor, [], { onClose: 5 })), /openMenu: onClose/);
   });
@@ -294,6 +327,8 @@ describe('the components check their arguments before the first DOM access', () 
       () => showToast(doc, { text: 'x', timeoutMs: SECRET }),
       () => openMenu(doc, anchor, [{ label: SECRET }]),
       () => openMenu(doc, anchor, [{ heading: { toString: () => SECRET } }]),
+      () => openMenu(doc, anchor, [{ swatch: SECRET, label: 'x', onSelect() {} }]),
+      () => openMenu(doc, anchor, [{ swatch: { toString: () => SECRET }, label: 'x', onSelect() {} }]),
       () => openMenu(doc, anchor, [], { focus: SECRET }),
       () => createSelect(doc, { options: [o[0], o[0]], label: SECRET }),
       () => createSelect(doc, { options: o, value: `${SECRET}!`, label: SECRET }),
@@ -302,5 +337,231 @@ describe('the components check their arguments before the first DOM access', () 
       () => menuStep(3, 0, SECRET),
     ];
     for (const attempt of attempts) assert.doesNotMatch(problem(attempt), new RegExp(SECRET));
+  });
+});
+
+// ---------- swatch items of openMenu (v1.3.6, item 7), over a fake document that holds what the menu builds ----------
+
+class MenuEl {
+  constructor(doc, tag) {
+    this.ownerDocument = doc;
+    this.tag = tag;
+    this.nodes = [];
+    this.attrs = new Map();
+    this.listeners = new Map();
+    this.props = new Map();
+    this.className = '';
+    this.id = '';
+    this.title = '';
+    this.hidden = false;
+    this.type = '';
+    this.tabIndex = 0;
+    this.parent = null;
+    this.text = null;
+    this.style = {
+      setProperty: (name, value) => { this.props.set(name, value); },
+      removeProperty: (name) => { this.props.delete(name); },
+    };
+  }
+
+  get children() { return this.nodes.filter((n) => n instanceof MenuEl); }
+  get textContent() { return this.text !== null ? this.text : this.nodes.map((n) => (typeof n === 'string' ? n : n.textContent)).join(''); }
+  set textContent(v) { this.text = String(v); this.nodes = []; }
+  get offsetWidth() { return 100; }
+  get offsetHeight() { return 100; }
+  get isConnected() { return this.ownerDocument.body.contains(this); }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  getBoundingClientRect() { return { left: 10, top: 10, right: 40, bottom: 40, width: 30, height: 30 }; }
+  closest() { return null; }
+  append(...items) {
+    for (const it of items) {
+      if (typeof it !== 'string' && it instanceof MenuEl) { it.remove(); it.parent = this; }
+      this.nodes.push(it);
+    }
+  }
+  remove() {
+    if (this.parent === null) return;
+    this.parent.nodes.splice(this.parent.nodes.indexOf(this), 1);
+    this.parent = null;
+  }
+  contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; }
+  addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
+  removeEventListener(type, fn) { this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn)); }
+  focus() { this.ownerDocument.activeElement = this; }
+  fire(type, event = {}) {
+    const ev = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...event };
+    for (const fn of this.listeners.get(type) ?? []) fn(ev);
+    return ev;
+  }
+  all(pred, out = []) {
+    for (const n of this.children) { if (pred(n)) out.push(n); n.all(pred, out); }
+    return out;
+  }
+}
+
+function menuWorld() {
+  const win = { Element: MenuEl, innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+  const doc = { defaultView: win, activeElement: null, addEventListener() {}, removeEventListener() {} };
+  doc.createElement = (tag) => new MenuEl(doc, tag);
+  doc.createTextNode = (text) => String(text);
+  doc.body = new MenuEl(doc, 'body');
+  const anchor = new MenuEl(doc, 'button');
+  anchor.setAttribute('aria-label', 'More actions');
+  doc.body.append(anchor);
+  return { doc, win, anchor };
+}
+
+const COLORS = [['Purple', '#7c3aed'], ['Mint', '#6ee7b7'], ['Blue', '#60a5fa']];
+const swatchItems = (picked, checked = null) => COLORS.map(([label, swatch]) => ({
+  swatch, label, checked: checked === swatch, onSelect: (...args) => picked.push([label, args.length]),
+}));
+const buttonsOf = (menu) => menu.all((n) => n.tag === 'button');
+
+describe('openMenu: swatch items', () => {
+  test('a heading, three swatches, a separator and Delete: one group holding one .sws row of menuitemradio buttons', () => {
+    const { doc, anchor } = menuWorld();
+    const picked = [];
+    const m = openMenu(doc, anchor, [{ heading: 'Set color…' }, ...swatchItems(picked, '#6ee7b7'), '-', { label: 'Delete', danger: true, onSelect() {} }]);
+    const menu = m.element;
+    assert.deepEqual(menu.children.map((c) => c.tag), ['div', 'hr', 'button']);
+    const group = menu.children[0];
+    assert.equal(group.getAttribute('role'), 'group');
+    assert.deepEqual(group.children.map((c) => c.className), ['lbl', 'sws']);
+    const row = group.children[1];
+    assert.equal(row.getAttribute('role'), 'none');
+    assert.equal(row.children.length, 3);
+    const [purple, mint, blue] = row.children;
+    for (const b of row.children) {
+      assert.equal(b.tag, 'button');
+      assert.equal(b.getAttribute('role'), 'menuitemradio');
+      assert.equal(b.type, 'button');
+      assert.equal(b.tabIndex, -1);
+    }
+    assert.deepEqual(row.children.map((b) => b.getAttribute('aria-label')), ['Purple', 'Mint', 'Blue']);
+    assert.deepEqual(row.children.map((b) => b.getAttribute('aria-checked')), ['false', 'true', 'false']);
+    assert.equal(purple.props.get('--c'), '#7c3aed');
+    assert.equal(purple.props.get('--on-c'), '#ffffff');
+    assert.equal(mint.props.get('--c'), '#6ee7b7');
+    assert.equal(mint.props.get('--on-c'), '#000000');
+    assert.equal(blue.props.get('--c'), '#60a5fa');
+    // the mark: aria-hidden, a check, hidden unless checked
+    const marks = row.children.map((b) => b.children[0]);
+    assert.ok(marks.every((x) => x.getAttribute('aria-hidden') === 'true' && x.textContent === '✓'));
+    assert.deepEqual(marks.map((x) => x.className), ['sw-mark off', 'sw-mark', 'sw-mark off']);
+    m.close();
+  });
+
+  test('swatch items with no heading sit in a row directly under the menu; a separator or another item ends a row', () => {
+    const { doc, anchor } = menuWorld();
+    const picked = [];
+    const sw = swatchItems(picked);
+    const m = openMenu(doc, anchor, [sw[0], sw[1], '-', sw[2], { label: 'Between', onSelect() {} }, sw[0], sw[1]]);
+    assert.deepEqual(m.element.children.map((c) => c.className || c.tag), ['sws', 'hr', 'sws', 'button', 'sws']);
+    assert.deepEqual(m.element.children.filter((c) => c.className === 'sws').map((r) => r.children.length), [2, 1, 2]);
+    m.close();
+  });
+
+  test('a checked undefined swatch has aria-checked false, and an item that is not a swatch has no swatch role or row', () => {
+    const { doc, anchor } = menuWorld();
+    const m = openMenu(doc, anchor, [{ swatch: '#f59e0b', label: 'Amber', onSelect() {} }, { label: 'Plain', onSelect() {} }, { label: 'Tick', checked: true, onSelect() {} }]);
+    const [amber, plain, tick] = buttonsOf(m.element);
+    assert.equal(amber.getAttribute('aria-checked'), 'false');
+    assert.equal(plain.getAttribute('role'), 'menuitem');
+    assert.equal(plain.getAttribute('aria-checked'), null);
+    assert.equal(plain.props.has('--c'), false);
+    assert.equal(tick.getAttribute('role'), 'menuitemcheckbox');
+    m.close();
+  });
+
+  test('Arrow, Home and End go through swatches and the other items in the one DOM order, wrapping', () => {
+    const { doc, anchor } = menuWorld();
+    const picked = [];
+    const m = openMenu(doc, anchor, [{ label: 'Duplicate', onSelect() {} }, { heading: 'Set color…' }, ...swatchItems(picked), '-', { label: 'Delete', onSelect() {} }]);
+    const all = buttonsOf(m.element);
+    assert.equal(all.length, 5);
+    assert.equal(doc.activeElement, all[0]);
+    const key = (k) => m.element.fire('keydown', { key: k });
+    const seen = [];
+    for (let i = 0; i < 5; i++) { key('ArrowDown'); seen.push(all.indexOf(doc.activeElement)); }
+    assert.deepEqual(seen, [1, 2, 3, 4, 0]);
+    key('End');
+    assert.equal(all.indexOf(doc.activeElement), 4);
+    key('ArrowUp');
+    assert.equal(all.indexOf(doc.activeElement), 3);
+    key('Home');
+    assert.equal(all.indexOf(doc.activeElement), 0);
+    key('ArrowUp');
+    assert.equal(all.indexOf(doc.activeElement), 4, 'wraps up from the first to the last');
+    m.close();
+  });
+
+  test('a click, Enter and Space call onSelect with no argument and close the menu; the color is the caller\'s closure', () => {
+    for (const how of ['click', 'Enter', 'Space']) {
+      const { doc, anchor } = menuWorld();
+      const picked = [];
+      const closes = [];
+      const m = openMenu(doc, anchor, swatchItems(picked), { onClose: (r) => closes.push(r) });
+      const mint = buttonsOf(m.element)[1];
+      if (how === 'click') mint.fire('click');
+      else {
+        mint.focus();
+        if (how === 'Enter') m.element.fire('keydown', { key: 'Enter' });
+        else {
+          m.element.fire('keydown', { key: ' ' });
+          m.element.fire('keyup', { key: ' ' });
+        }
+      }
+      assert.deepEqual(picked, [['Mint', 0]], how);
+      assert.deepEqual(closes, ['select'], how);
+      assert.equal(doc.body.contains(m.element), false);
+    }
+  });
+
+  test('a disabled swatch takes the focus, carries its reason as title and description, and refuses activation with the menu open', () => {
+    const { doc, anchor } = menuWorld();
+    const picked = [];
+    const closes = [];
+    const items = [
+      { swatch: '#7c3aed', label: 'Purple', disabled: true, reason: 'Not now', onSelect: () => picked.push('purple') },
+      { swatch: '#6ee7b7', label: 'Mint', disabled: true, onSelect: () => picked.push('mint') },
+    ];
+    const m = openMenu(doc, anchor, items, { onClose: (r) => closes.push(r) });
+    const [purple, mint] = buttonsOf(m.element);
+    assert.equal(purple.getAttribute('aria-disabled'), 'true');
+    assert.equal(purple.title, 'Not now');
+    const describedBy = purple.getAttribute('aria-describedby');
+    const reason = m.element.all((n) => n.id === describedBy)[0];
+    assert.equal(reason.textContent, 'Not now');
+    assert.equal(reason.hidden, true);
+    assert.equal(reason.parent, m.element, 'the reason node sits outside the buttons');
+    assert.equal(mint.getAttribute('aria-describedby'), null);
+    assert.equal(doc.activeElement, purple, 'a disabled swatch takes the focus');
+    purple.fire('click');
+    m.element.fire('keydown', { key: 'Enter' });
+    m.element.fire('keydown', { key: ' ' });
+    m.element.fire('keyup', { key: ' ' });
+    mint.fire('click');
+    assert.deepEqual(picked, []);
+    assert.deepEqual(closes, []);
+    assert.equal(doc.body.contains(m.element), true);
+    m.close();
+  });
+
+  test('every swatch of SWATCHES is accepted by openMenu and gets a color and a readable text color', async () => {
+    const { SWATCHES } = await import('../../src/theme/presets.js');
+    const { textOn } = await import('../../src/theme/engine.js');
+    const { doc, anchor } = menuWorld();
+    const m = openMenu(doc, anchor, SWATCHES.map((s) => ({ swatch: s.value, label: s.name, onSelect() {} })));
+    const bs = buttonsOf(m.element);
+    assert.equal(bs.length, 6);
+    bs.forEach((b, i) => {
+      assert.equal(b.props.get('--c'), SWATCHES[i].value);
+      assert.equal(b.props.get('--on-c'), textOn(SWATCHES[i].value));
+      assert.equal(b.getAttribute('aria-label'), SWATCHES[i].name);
+    });
+    m.close();
   });
 });
