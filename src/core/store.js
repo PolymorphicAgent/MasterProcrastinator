@@ -1812,6 +1812,12 @@ export function createStore(options) {
       if (Object.hasOwn(fields, name)) throw fail('addItem', `fields must not name ${name}`);
     }
     checkPlaceOption('addItem', place);
+    // v1.3.7 (fix1, FX7-3): `place.top === true` puts the item at index 0 of the fresh list inside the lock, whatever the list starts with (an item with
+    // no id cannot be named in `before`); `top` stands alone.
+    if (Object.hasOwn(place, 'top')) {
+      if (typeof place.top !== 'boolean') throw fail('addItem', 'place.top must be a boolean');
+      if (place.top && (place.before !== undefined || place.after !== undefined)) throw fail('addItem', 'place.top stands alone');
+    }
     checkOptionsObject('addItem', opts);
     for (const name of Object.keys(opts)) {
       if (name !== 'from' && name !== 'attachmentChanges') throw fail('addItem', 'options names an option that is not from or attachmentChanges');
@@ -1844,7 +1850,8 @@ export function createStore(options) {
       const item = patchItem(base, { createdAt: now, updatedAt: now, completedAt: base.completed === true ? now : null });
       const json = printable(item);
       if (json === null) return unprintable();
-      insertAt(list, item, place);
+      if (place.top === true) list.splice(0, 0, item);
+      else insertAt(list, item, { before: place.before, after: place.after });
       extras.id = item.id;
       extras.json = json;
       return list;

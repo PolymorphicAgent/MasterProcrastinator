@@ -4,6 +4,7 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   D1, D3  `changedFields` sending the color always (a new task gets a color; a stored #abc is rewritten as #aabbcc)
+//   D1b     the new task's place a list of ids again (an id-less first item is skipped: the task lands after it)
 //   D2      `patchItem` rebuilding the item from the fields it knows (the fields no version knows are lost)
 //   D4      `titleError` answering null
 //   D5      the icon removal without `LEGACY_INLINE` (the store refuses: guard 2)
@@ -115,6 +116,19 @@ test('D1. ＋ New: the title has the focus; Save puts the task first with its st
   expect(Object.hasOwn(made, 'color'), 'an untouched color writes no color: the card follows the theme').toBe(false);
   await undoButton(page).click();
   await expect.poll(() => rawList(page), 'the Undo leaves hw.tasks byte for byte the seed').toBe(seeded);
+});
+
+test('D1b. ＋ New puts the task first when the list starts with id-less tasks and a non-object entry (an index 0 in the lock, not a place by ids)', async ({ page }) => {
+  const { id, ...idless } = item('x', 'Nameless');
+  await open(page, [idless, null, item('t_a', 'Alpha'), item('t_b', 'Bravo')]);
+  await newButton(page).click();
+  const dialog = taskDialog(page);
+  await fieldsOf(dialog).title.fill('Brand new');
+  await fieldsOf(dialog).save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toastOf(page)).toHaveText(`${WORDS.added('Brand new')}Undo`);
+  const list = await storedList(page);
+  expect(list.map((t) => (t === null ? null : t.title))).toEqual(['Brand new', 'Nameless', null, 'Alpha', 'Bravo']);
 });
 
 test('D2. Edit (the bar\'s first button) on a classic-edited profile changes only the title and updatedAt; Undo restores every field but updatedAt @smoke', SMOKE, async ({ page }, testInfo) => {

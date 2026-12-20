@@ -228,6 +228,44 @@ describe('attachmentChanges: the argument checks', () => {
   });
 });
 
+describe('addItem: place.top', () => {
+  const anon = (title) => ({ title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1, updatedAt: 1, completedAt: null });
+
+  test('top puts the item at index 0 of the fresh list: before id-less items, a non-object entry and ids alike (mutation: top ignored)', async () => {
+    for (const start of [[anon('one'), anon('two')], [anon('one'), item('t_a')], [null, anon('one')], ['x', item('t_a')], []]) {
+      const w = storeWorld({ initial: sealedLocal(JSON.stringify(start)) });
+      const a = await openTab(w);
+      const r = await finish(a.store.addItem({ title: 'NEW' }, { top: true }));
+      assert.equal(r.status, 'written');
+      const list = readList(w);
+      assert.equal(list[0].id, r.id);
+      assert.equal(list[0].title, 'NEW');
+      assert.deepEqual(list.slice(1), start, 'the rest is as it was, in order');
+    }
+  });
+
+  test('top works with from (Save as new) and resolves against the list the lock reads, not the shown one', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(anon('one'), item('t_a'))) });
+    const a = await openTab(w);
+    otherTab(w, [item('t_z'), anon('one'), item('t_a')]);
+    await settle(500);
+    otherTab(w, [anon('p'), item('t_z'), anon('one'), item('t_a')]);
+    const r = await finish(a.store.addItem({ title: 'COPY' }, { top: true }, { from: JSON.stringify(item('t_src', { title: 'Src' })) }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(readList(w).map((x) => x.title), ['COPY', 'p', 't_z', 'one', 't_a']);
+  });
+
+  test('a place that is not an object, top that is not a boolean or that is beside before or after is a TypeError naming addItem', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))) });
+    const a = await openTab(w);
+    for (const place of [null, { top: 1 }, { top: 'yes' }, { top: true, before: ['t_a'] }, { top: true, after: [] }]) {
+      await assert.rejects(a.store.addItem({}, place), (err) => err instanceof TypeError && /^addItem: /.test(err.message), JSON.stringify(place));
+    }
+    assert.equal((await finish(a.store.addItem({ title: 'ok' }, { top: false }))).status, 'written', 'top false is the end, as no place');
+    assert.equal(readList(w).at(-1).title, 'ok');
+  });
+});
+
 describe('addItem: from', () => {
   const SRC = item('t_src', {
     title: 'Source', due: '2026-12-24', description: 'd', color: '#112233', iconId: 'f_icon0000001', attachments: [A1, A2], completed: false, createdAt: NOW - 90_000,

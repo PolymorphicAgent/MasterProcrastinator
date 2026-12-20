@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { listView } from '../../src/core/schema.js';
 import { openTaskDialog, taskDialogState } from '../../src/ui/dialog-task.js';
 import { WORDS } from '../../src/ui/list-model.js';
-import { TASK_WORDS as W, topPlace } from '../../src/ui/task-model.js';
+import { TASK_WORDS as W } from '../../src/ui/task-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 
 // ---------- a fake document ----------
@@ -458,14 +458,12 @@ describe('saving: the changed fields, the target, the in-flight flag', () => {
     assert.deepEqual(g.saves[0].fields, { color: '#ff0000' });
   });
 
-  test('New sends the fields that differ from the empty snapshot, no color for an untouched one, and the top place from the fresh views', async () => {
+  test('New sends the fields that differ from the empty snapshot, no color for an untouched one, and the top place { top: true } (the store puts it at index 0 of the fresh list)', async () => {
     const f = open({ view: null, list: [raw('a'), raw('b')] });
     f.title.value = ' Buy milk ';
-    f.store.list = [raw('c'), raw('a'), raw('b')]; // another tab added one meanwhile: the place is read at the attempt
     await f.save();
     assert.equal(f.saves.length, 1);
-    assert.deepEqual(f.saves[0], { mode: 'new', from: null, fields: { title: 'Buy milk' }, removeIds: [], files: { icon: null, attachments: [] }, place: topPlace(f.store.tasks().views) });
-    assert.deepEqual(f.saves[0].place.before, ['c', 'a', 'b']);
+    assert.deepEqual(f.saves[0], { mode: 'new', from: null, fields: { title: 'Buy milk' }, removeIds: [], files: { icon: null, attachments: [] }, place: { top: true } });
     assert.equal(f.rec.closed, 'saved');
     assert.equal(f.reports.length, 1);
     assert.equal(f.reports[0][1], 'add');
@@ -969,7 +967,7 @@ describe('the question: a task another tab deleted', () => {
     assert.equal(f.reports.length, 0);
   });
 
-  test('Save as new sends from (the source\'s JSON), the changed fields, the staged files, the removals and topPlace; written closes both and reports Added with undoAdd', async () => {
+  test('Save as new sends from (the source\'s JSON), the changed fields, the staged files, the removals and the top place; written closes both and reports Added with undoAdd', async () => {
     const { f, staged } = await toQuestion();
     f.store.list = [raw('n1'), raw('n2')];
     const question = f.dialogs.opened[1];
@@ -980,7 +978,7 @@ describe('the question: a task another tab deleted', () => {
     assert.equal(req.from, JSON.stringify({ ...raw('a', { createdAt: 5, unknownThing: { keep: true } }) }));
     assert.deepEqual(req.fields, { title: 'Draft title' });
     assert.deepEqual(req.files, { icon: null, attachments: [staged] });
-    assert.deepEqual(req.place, topPlace(f.store.tasks().views));
+    assert.deepEqual(req.place, { top: true });
     assert.equal(question.closed, 'saved');
     assert.equal(f.rec.closed, 'saved');
     assert.equal(f.reports.length, 1);

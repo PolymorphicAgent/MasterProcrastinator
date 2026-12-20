@@ -1,5 +1,5 @@
 // src/ui/task-model.js (v1.3.7, item 8; roadmap sections 4.4 and 7): everything the task dialog decides that needs no DOM. Pure: it imports
-// `schema.js`'s `PLACE_IDS_MAX` and the theme presets' `SWATCHES` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
+// the theme presets' `SWATCHES` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
 // stays a string here: the dialog puts it in the page with `textContent` or as an attribute value.
 //
 //   TASK_WORDS                  every sentence the dialog shows (frozen; tests import them instead of copying; a later version changes one here only)
@@ -7,14 +7,12 @@
 //   controlValues(view)         what the controls get at open: { title, due, description, color }
 //   changedFields(snapshot, values)  the fields whose control value differs from the snapshot: { title?, due?, description?, color? }
 //   titleError(values)          TASK_WORDS.titleNeeded for an empty (trimmed) title, else null
-//   topPlace(views)             { before: the first PLACE_IDS_MAX string ids of `views` in index order }: the place of a new task at the top
 //
 // The snapshot is what the controls hold right after the open assigned them (the dialog reads it back from the controls: a color input turns `#abc` into
 // `#aabbcc`, a date input turns an invalid date into ''), so an untouched field is never written. A TypeError names the function and the argument, never a value.
 //
 // It must never: hold a data URL, a file id or a URL, or put a stored value in an error message.
 
-import { PLACE_IDS_MAX } from '../core/schema.js';
 import { SWATCHES } from '../theme/presets.js';
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
@@ -118,18 +116,4 @@ export function changedFields(snapshot, values) {
 export function titleError(values) {
   if (!isObj(values) || typeof values.title !== 'string') throw fail('titleError', 'values.title must be a string');
   return values.title.trim() === '' ? TASK_WORDS.titleNeeded : null;
-}
-
-/**
- * The place of a new task at the top of the list, `moveInList`'s format: `{ before }` holds the first PLACE_IDS_MAX string ids of `views`, in the order given
- * (the store's index order). A view without a string id is skipped. Frozen.
- */
-export function topPlace(views) {
-  if (!Array.isArray(views)) throw fail('topPlace', 'views must be an array');
-  const before = [];
-  for (const view of views) {
-    if (before.length >= PLACE_IDS_MAX) break;
-    if (isObj(view) && typeof view.id === 'string' && view.id !== '') before.push(view.id);
-  }
-  return Object.freeze({ before: Object.freeze(before) });
 }

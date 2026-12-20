@@ -34,7 +34,7 @@ import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
 import { openDialog, topDialog } from './dialogs.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
-import { TASK_WORDS as W, changedFields, controlValues, sizeOf, titleError, topPlace } from './task-model.js';
+import { TASK_WORDS as W, changedFields, controlValues, sizeOf, titleError } from './task-model.js';
 import { showToast } from './toasts.js';
 
 const typeError = (what) => new TypeError(`openTaskDialog: ${what}`);
@@ -442,7 +442,7 @@ export function openTaskDialog(doc, options = {}) {
     const files = stagedFiles();
     const request = mode === 'edit'
       ? { mode: 'edit', target: targetOf(), fields, removeIds: [...staged.removeIds], files }
-      : { mode: 'new', from: null, fields, removeIds: [], files, place: topPlace(store.tasks().views) };
+      : { mode: 'new', from: null, fields, removeIds: [], files, place: { top: true } };
     const action = mode === 'edit' ? 'edit' : 'add';
     const { result, error } = await run(request);
     if (error !== undefined) {
@@ -475,7 +475,7 @@ export function openTaskDialog(doc, options = {}) {
     question.setBusy(true);
     handle.setBusy(true);
     const request = {
-      mode: 'new', from: source.json, fields: changedFields(snapshot, readValues()), removeIds: [...staged.removeIds], files: stagedFiles(), place: topPlace(store.tasks().views),
+      mode: 'new', from: source.json, fields: changedFields(snapshot, readValues()), removeIds: [...staged.removeIds], files: stagedFiles(), place: { top: true },
     };
     const { result, error } = await run(request);
     if (error !== undefined) {

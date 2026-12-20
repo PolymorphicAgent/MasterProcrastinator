@@ -56,6 +56,10 @@ function checkRequest(request) {
     for (const side of ['before', 'after']) {
       if (isObj(place) && place[side] !== undefined && !Array.isArray(place[side])) throw fail(`request.place.${side} must be an array`);
     }
+    if (isObj(place) && Object.hasOwn(place, 'top')) {
+      if (typeof place.top !== 'boolean') throw fail('request.place.top must be a boolean');
+      if (place.top && (place.before !== undefined || place.after !== undefined)) throw fail('request.place.top stands alone');
+    }
   }
   if (from !== null) {
     if (typeof from !== 'string') throw fail('request.from must be a string or null');
@@ -186,7 +190,7 @@ async function attempt(store, req) {
  *     id that more than one item holds (it must still be the first item with that id and still print as `json`, else `missing`); `remove` the names of
  *     removable fields; `fields` the fields to change.
  *   - `mode: 'new'`: `from` a JSON string of one stored item (Save as new) or `null`; `fields` the new item's fields (over the source's); `place`
- *     where it goes (`addItem`'s place).
+ *     where it goes (`addItem`'s place: `{ before, after }`, or `{ top: true }` for index 0 of the fresh list).
  *   - `removeIds`: the ids of stored attachments to remove; `files`: `{ icon: Blob | 'remove' | null, attachments: [Blob] }` (a `File` is a Blob
  *     with a `name`).
  * Resolves the store's result plus `fileIds` (see the header). A malformed request rejects with a TypeError.

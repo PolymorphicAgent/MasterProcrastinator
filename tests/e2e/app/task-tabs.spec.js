@@ -5,6 +5,7 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TT1   Save as new ignoring `from` (the copy loses the seed's description and its unknown field)
+//   TT1c  the new task's place a list of ids again (it lands after the id-less first task)
 //   TT1b  no in-flight flag on the question (two clicks make two tasks and two sets of records)
 //   TT5b  the dialog sending a repeated id's target as the id alone (the twin that now holds the id is renamed)
 //   TT7   `patch.attachments` built from the dialog's view instead of `attachmentChanges` (the store refuses a list that would drop the attachment another tab added: the Save fails and the dialog stays)
@@ -56,15 +57,15 @@ async function tabA(page, list, { files = [], config = null } = {}) {
 }
 
 /** A has Alpha open in the dialog with a changed title and one staged file; B deletes Alpha from its menu; A's Save asks. Resolves `{ b, dialog, question, before }`. */
-async function deletedUnderA(page, context) {
-  await tabA(page, SEED(), { config: {} });
+async function deletedUnderA(page, context, list = SEED()) {
+  await tabA(page, list, { config: {} });
   const b = await openV2(context);
   const dialog = await openEdit(page, 'Alpha');
   await fieldsOf(dialog).title.fill('Alpha edited');
   await pickFiles(page, TASK_WORDS.addFiles, textFile('staged.txt'));
   const menu = await openCardMenu(b, 'Alpha');
   await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-  await expect.poll(() => storedTitles(b)).toEqual(['Bravo', 'Charlie']);
+  await expect.poll(() => storedTitles(b)).toEqual(list.map((t) => t.title).filter((t) => t !== 'Alpha'));
   const before = await realRecordIds(page);
   await fieldsOf(dialog).save.click();
   const question = questionOf(page);
@@ -92,6 +93,15 @@ test('TT1. A edits a task that B deleted: Save asks; Save as new adds it first w
   expect(made.completedAt).toBeNull();
   expect(made.attachments.map((a) => a.name)).toEqual(['staged.txt']);
   expect(await realRecordIds(page), "the staged file's record is stored").toContain(made.attachments[0].id);
+});
+
+test('TT1c. Save as new adds the task first when the list starts with an id-less task', async ({ page, context }) => {
+  const { id, ...idless } = item('x', 'Nameless');
+  const { dialog, question } = await deletedUnderA(page, context, [idless, ...SEED()]);
+  await question.getByRole('button', { name: TASK_WORDS.saveAsNew, exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  expect(await storedTitles(page)).toEqual(['Alpha edited', 'Nameless', 'Bravo', 'Charlie']);
 });
 
 test('TT1b. two clicks on Save as new in one task add one task and one set of records', async ({ page, context }) => {

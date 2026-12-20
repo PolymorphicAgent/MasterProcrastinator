@@ -141,6 +141,17 @@ describe('saveTask: the puts and the one store call', () => {
     assert.deepEqual(r3.fileIds, []);
   });
 
+  test('new with place.top lands at index 0 even when the list starts with id-less items, for New and for Save as new', async () => {
+    const anon = (title) => ({ title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1, updatedAt: 1, completedAt: null });
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify([anon('one'), anon('two'), item('t_a')])) });
+    const a = await openTab(w);
+    const r1 = await finish(saveTask(a.store, { mode: 'new', fields: { title: 'NEW' }, place: { top: true } }));
+    const r2 = await finish(saveTask(a.store, { mode: 'new', from: JSON.stringify(item('t_gone', { title: 'Gone' })), fields: { title: 'COPY' }, place: { top: true } }));
+    assert.equal(r1.status, 'written');
+    assert.equal(r2.status, 'written');
+    assert.deepEqual(readList(w).map((x) => x.title), ['COPY', 'NEW', 'one', 'two', 't_a']);
+  });
+
   test('removeIds go through attachmentChanges: the stored file is released (queued 24 h), another tab\'s added entry is kept', async () => {
     const w = storeWorld({ initial: sealedLocal(listOf(item('t_a', { attachments: [refOf(ATT)] }))), files: [ATT, ATT2] });
     const a = await openTab(w);
@@ -470,6 +481,7 @@ describe('saveTask: the attempt is counted, and the request is checked whole bef
     ['edit with { id } alone', edit({ id: 't_a' })], ['edit with { id, json, x }', edit({ id: 't_a', json: '{}', x: 1 })], ['edit with { id: "", json }', edit({ id: '', json: '{}' })],
     ['edit with { id: 5, json }', edit({ id: 5, json: '{}' })], ['edit with { id, json: "" }', edit({ id: 't_a', json: '' })],
     ['edit with from', edit('t_a', { from: '{}' })], ['edit with place', edit('t_a', { place: {} })], ['new with a target', { mode: 'new', target: 't_a' }],
+    ['new with place.top 1', { mode: 'new', place: { top: 1 } }], ['new with place.top beside before', { mode: 'new', place: { top: true, before: [] } }],
     ['new with a bad place', { mode: 'new', place: [] }], ['new with a bad place side', { mode: 'new', place: { before: 'x' } }],
     ['new with remove names', { mode: 'new', remove: ['dueTime'] }],
     ['from that is not JSON', { mode: 'new', from: 'nope {' }], ['from that is an array', { mode: 'new', from: '[]' }], ['from that is a number', { mode: 'new', from: '5' }],

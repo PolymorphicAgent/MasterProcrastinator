@@ -1,14 +1,13 @@
 // Unit tests of src/ui/task-model.js (v1.3.7, item 8): everything the task dialog decides that needs no DOM. Pure, in Node.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): an untrimmed title compare in
-// `changedFields` (a title with a trailing space counts as changed), a `titleError` that does not trim (a blank title passes), `topPlace` without the
-// PLACE_IDS_MAX cap, `sizeOf` showing `1024 KB`, an untouched color sent (`changedFields` comparing with the first swatch instead of the snapshot).
+// `changedFields` (a title with a trailing space counts as changed), a `titleError` that does not trim (a blank title passes), `sizeOf` showing `1024 KB`, an untouched color sent (`changedFields` comparing with the first swatch instead of the snapshot).
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { PLACE_IDS_MAX, itemView } from '../../src/core/schema.js';
+import { itemView } from '../../src/core/schema.js';
 import { SWATCHES } from '../../src/theme/presets.js';
-import { TASK_WORDS, changedFields, controlValues, sizeOf, titleError, topPlace } from '../../src/ui/task-model.js';
+import { TASK_WORDS, changedFields, controlValues, sizeOf, titleError } from '../../src/ui/task-model.js';
 
 const view = (raw, index = 0) => itemView({ id: `t_${index}`, title: 'T', ...raw }, index);
 const SNAP = Object.freeze({ title: 'Alpha', due: '2026-12-19', description: 'd', color: '#7c3aed' });
@@ -16,7 +15,7 @@ const SNAP = Object.freeze({ title: 'Alpha', due: '2026-12-19', description: 'd'
 describe('importing the module in Node', () => {
   test('it loads with no document and exports what the dialog uses', () => {
     assert.equal(typeof globalThis.document, 'undefined');
-    for (const f of [sizeOf, controlValues, changedFields, titleError, topPlace]) assert.equal(typeof f, 'function');
+    for (const f of [sizeOf, controlValues, changedFields, titleError]) assert.equal(typeof f, 'function');
     assert.equal(Object.isFrozen(TASK_WORDS), true);
   });
 });
@@ -160,41 +159,5 @@ describe('titleError', () => {
 
   test('a bad argument is a TypeError naming titleError', () => {
     for (const bad of [null, undefined, {}, { title: 5 }, 'x']) assert.throws(() => titleError(bad), /^TypeError: titleError: /);
-  });
-});
-
-describe('topPlace', () => {
-  const ids = (n, from = 0) => Array.from({ length: n }, (_, i) => view({}, from + i));
-
-  test('the string ids in the order given, as `before`', () => {
-    const place = topPlace(ids(3));
-    assert.deepEqual({ ...place, before: [...place.before] }, { before: ['t_0', 't_1', 't_2'] });
-    assert.equal(Object.isFrozen(place), true);
-    assert.equal(Object.isFrozen(place.before), true);
-  });
-
-  test('an empty list gives an empty `before`', () => {
-    assert.deepEqual([...topPlace([]).before], []);
-  });
-
-  test('a view without a string id is skipped', () => {
-    const views = [itemView({ title: 'no id' }, 0), view({}, 1), itemView({ id: '', title: 'empty id' }, 2), { id: 5 }, null, view({}, 5)];
-    assert.deepEqual([...topPlace(views).before], ['t_1', 't_5']);
-  });
-
-  test('at most PLACE_IDS_MAX ids: the first fifty', () => {
-    assert.equal(PLACE_IDS_MAX, 50);
-    const before = [...topPlace(ids(80)).before];
-    assert.equal(before.length, 50);
-    assert.equal(before[0], 't_0');
-    assert.equal(before[49], 't_49');
-    // id-less views do not use up the cap
-    const mixed = [...Array.from({ length: 60 }, (_, i) => (i % 2 === 0 ? itemView({ title: 'x' }, i) : view({}, i)))];
-    assert.equal(topPlace(mixed).before.length, 30);
-    assert.equal(topPlace([...ids(10), ...mixed]).before.length, 40);
-  });
-
-  test('a non-array is a TypeError naming topPlace', () => {
-    for (const bad of [null, undefined, {}, 'x']) assert.throws(() => topPlace(bad), /^TypeError: topPlace: views must be an array$/);
   });
 });
