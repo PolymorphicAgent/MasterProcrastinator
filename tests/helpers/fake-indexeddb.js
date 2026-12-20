@@ -48,6 +48,11 @@
 //   - fake.seed(name, version, layout, records): layout is an array of { name, keyPath } (a bare string is a store with
 //     keyPath 'id'); records is an array of [store, value] pairs, or of { store, value } objects, or of bare values when
 //     the layout has one store, or an object { store: [values] }. It replaces a database that has no open connection.
+//   - createFakeIndexedDB({ databases: true }) (v1.3.8) gives the factory the browsers' `databases()` (the existing databases as
+//     `{ name, version }`; `fake.onDatabases` is a fault rule: error or never); without it the factory has none, as an older browser.
+//     `factory().deleteDatabase(name)` follows the browsers' rules: the open connections get 'versionchange' (newVersion null), then
+//     'blocked' while any stays open, and the delete waits for them to close (one that never closes leaves it pending); a missing
+//     database succeeds. `fake.onDelete(name)` is its fault rule (error, never or late, as `onOpen`). Deletes and opens of a name queue.
 //   - fake.connections(name): { name, version, closed, connection } for every connection ever opened, in order (a
 //     late success that the adapter closed shows closed: true). fake.records(name, store) throws a plain Error for a
 //     database or store that does not exist.
@@ -603,7 +608,7 @@ function recordPairs(records, layout) {
   return out;
 }
 
-export function createFakeIndexedDB() {
+export function createFakeIndexedDB({ databases: hasDatabases = false } = {}) {
   const dbs = new Map(); // name -> DbState (only the databases that exist)
   const queues = new Map(); // name -> { busy, items }
   const connectionLog = new Map(); // name -> FakeConnection[] (every connection ever made)
@@ -613,6 +618,8 @@ export function createFakeIndexedDB() {
   const fake = {
     onOpen: null,
     onRequest: null,
+    onDelete: null,
+    onDatabases: null,
     log,
   };
   const ctx = { fake, log, nextSeq: () => ++seq };
@@ -697,15 +704,50 @@ export function createFakeIndexedDB() {
     proceed();
   }
 
-  function enqueueOpen(name, version, req) {
+  // deleteDatabase (v1.3.8): runs in the name's queue like an open. The other connections get 'versionchange' (newVersion null), then
+  // 'blocked' while any stays open; the delete waits for them to close, and a connection that never closes leaves it pending (as in the
+  // browsers). Deleting a database that does not exist succeeds.
+  function runDelete(name, req, done) {
+    const existing = dbs.get(name);
+    const succeed = () => {
+      queueMicrotask(() => {
+        req.readyState = 'done';
+        req._result = undefined;
+        req._error = null;
+        callHandler(req.onsuccess, makeEvent('success', req));
+      });
+    };
+    if (!existing) {
+      succeed();
+      done();
+      return;
+    }
+    const proceed = () => {
+      dbs.delete(name);
+      succeed();
+      done();
+    };
+    if (existing.connections.size > 0) {
+      for (const other of [...existing.connections]) {
+        callHandler(other.onversionchange, makeEvent('versionchange', other, { oldVersion: existing.version, newVersion: null }));
+      }
+      if (existing.connections.size > 0) {
+        callHandler(req.onblocked, makeEvent('blocked', req, { oldVersion: existing.version, newVersion: null }));
+      }
+    }
+    existing.waiter = proceed;
+    existing.tryProceed();
+  }
+
+  function enqueueOpen(name, version, req, run = runOpen) {
     if (!queues.has(name)) queues.set(name, { busy: false, items: [] });
     const q = queues.get(name);
-    q.items.push({ version, req });
+    q.items.push({ version, req, run });
     const drain = () => {
       if (q.busy || q.items.length === 0) return;
-      const { version: v, req: r } = q.items.shift();
+      const { version: v, req: r, run: runner } = q.items.shift();
       q.busy = true;
-      runOpen(name, v, r, () => {
+      runner(name, v, r, () => {
         q.busy = false;
         drain();
       });
@@ -735,6 +777,32 @@ export function createFakeIndexedDB() {
         queueMicrotask(() => enqueueOpen(n, version, req));
         return req;
       },
+      deleteDatabase(name) {
+        const n = String(name);
+        const req = new FakeRequest(null, null);
+        const rule = checkRule(fake.onDelete ? fake.onDelete(n) : undefined, 'open');
+        const kind = rule ? rule.kind : undefined;
+        if (kind === 'never') return req;
+        if (kind === 'error') {
+          failOpen(req, dom(rule.name, 'The delete failed.'));
+          return req;
+        }
+        const enqueue = () => enqueueOpen(n, 0, req, (nm, _v, r, done) => runDelete(nm, r, done));
+        if (kind === 'late') setTimeout(enqueue, rule.afterMs);
+        else queueMicrotask(enqueue);
+        return req;
+      },
+      ...(hasDatabases
+        ? {
+          // The browsers' `databases()`: the databases that exist, as `{ name, version }`. A fault rule (`fake.onDatabases`) rejects or never settles.
+          databases() {
+            const rule = checkRule(fake.onDatabases ? fake.onDatabases() : undefined, 'open');
+            if (rule && rule.kind === 'never') return new Promise(() => {});
+            if (rule && rule.kind === 'error') return Promise.reject(dom(rule.name, 'databases() failed.'));
+            return Promise.resolve([...dbs.values()].map((d) => ({ name: d.name, version: d.version })));
+          },
+        }
+        : {}),
     };
   };
 
