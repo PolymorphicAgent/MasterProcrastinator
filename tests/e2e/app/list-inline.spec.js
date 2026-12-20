@@ -13,6 +13,7 @@
 //   LI3  Keep answered like Delete (the card is deleted)
 //   LI4  the inline reason given to every card (the plain card is blocked)
 //   LI5  the moving texts dropped (the marker and the reason stay the not-stored ones)
+//   LI6  (v1.3.8) `onExport` not passed to `createActions` (the question has two buttons); Export closing the question; the focus on Delete; Esc deleting
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -22,7 +23,7 @@ import { sealedLocal } from '../../helpers/seal.js';
 import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { fakeLog, fakes, heldCount, legacy, releaseHeld } from '../classic/inline-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
-import { cardOfApp, cardTitles, noWebGL, openCardMenu, seedApp, storeIdle, storedList, waitBooted } from './support.js';
+import { cardOfApp, cardTitles, downloadOf, noWebGL, openCardMenu, seedApp, storeIdle, storedList, waitBooted } from './support.js';
 
 test.beforeEach(async ({ context, browserName }) => {
   test.skip(browserName === 'webkit', "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only there and nothing moves");
@@ -99,6 +100,8 @@ test('LI1. inline cards say their files are not in storage and block every contr
     await expect(box).toHaveAttribute('title', WORDS.inline);
     await expect(box).toHaveAccessibleDescription(WORDS.inline);
     await expect(card.locator('.drag-handle')).toHaveAttribute('title', WORDS.inline);
+    // (v1.3.8: the notice above the list makes the page longer, so the card can be left behind the sticky header by the earlier scroll: bring it to the middle first)
+    await box.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await box.click({ force: true });
     await expect(toastOf(page)).toHaveText(WORDS.inline);
     await expect(box).not.toBeChecked();
@@ -145,6 +148,8 @@ test('LI2. a confirmed Delete removes the inline card with an Undo that brings i
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(WORDS.inlineDelete);
   await expect(dialog.getByRole('button', { name: WORDS.inlineDeleteCancel, exact: true })).toBeFocused(); // the safe answer holds the focus
+  // Changes on purpose in v1.3.8: Export joins the question as its middle button (Keep and Delete were the two)
+  await expect(dialog.locator('.dlg-actions button')).toHaveText([WORDS.inlineDeleteCancel, 'Export', WORDS.inlineDeleteConfirm]);
   expect(await rawList(page), 'nothing is deleted before the answer').toBe(seeded);
   await dialog.getByRole('button', { name: WORDS.inlineDeleteConfirm, exact: true }).click();
   await expect(toastOf(page)).toHaveText(`${WORDS.deleted(ICON_TITLE)}Undo`);
@@ -223,4 +228,30 @@ test('LI5. while the files move the cards say so and refuse with that reason; on
   await expect(toastOf(page)).toHaveText(`${WORDS.completed(ICON_TITLE)}Undo`);
   await titlesAre(page, 'completed', [ICON_TITLE, PLAIN_TITLE]);
   expect((await fakeLog(page, 'deletes')).filter((id) => String(id).startsWith('f_')), 'the move deleted no file record').toEqual([]);
+});
+
+test('LI6. the question has Export: it downloads every task with its files and the question stays open, Keep keeps the focus, Esc deletes nothing (v1.3.8)', async ({ page }) => {
+  await open(page, { putFail: 'files' });
+  const seeded = await rawList(page);
+  const menu = await openCardMenu(page, ICON_TITLE);
+  await itemMenu(menu, 'Delete').click();
+  const dialog = askDialog(page);
+  await expect(dialog).toBeVisible();
+  const keep = dialog.getByRole('button', { name: WORDS.inlineDeleteCancel, exact: true });
+  await expect(keep).toBeFocused();
+  // Export: a download of the whole list, the inline files included (they were never in storage), and the question is still there with the focus where it was left
+  const got = await downloadOf(page, () => dialog.getByRole('button', { name: 'Export', exact: true }).click());
+  expect(got.name).toMatch(/^todo-list-\d{4}-\d{2}-\d{2}\.json$/);
+  const exported = JSON.parse(got.text);
+  expect(exported.tasks.map((t) => t.title)).toEqual(JSON.parse(seeded).map((t) => t.title));
+  await expect(dialog, 'Export leaves the question open').toBeVisible();
+  await expect(toastOf(page)).toContainText('Exported todo-list-');
+  expect(await rawList(page), 'nothing is deleted by Export').toBe(seeded);
+  // Esc is the safe answer: nothing is deleted
+  await keep.focus();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await storeIdle(page);
+  expect(await rawList(page)).toBe(seeded);
+  await titlesAre(page, 'active', [ICON_TITLE, ONLY_TITLE]);
 });

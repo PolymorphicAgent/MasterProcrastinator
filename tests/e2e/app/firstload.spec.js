@@ -12,7 +12,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   F1   `NOT_COUNTED_KEYS` of migrate.js without `mp.lastSeenVersion` (the reload lists a `b_daily_` record); the About body without `tabindex` (caught at the
 //        check that the body holds the focus after two Tabs, before PageDown)
-//   F2   Welcome's `mark` without `welcomed` (`mp.welcomed` stays absent)
+//   F2   Welcome's `mark` without `welcomed` (`mp.welcomed` stays absent); (v1.3.8) a fourth paragraph or buttons drawn with no copy (`prepare` offering without the `present` check)
 //   F3   `markSeen` not run on close (the reload shows the notes again)
 //   F4   row 3 of `firstLoadPlan` removed
 //   F5   `returning` read from `lastLoadedVersion` (a parse that throws)
@@ -127,6 +127,10 @@ test('F2. a returning user is welcomed once @smoke', async ({ page }, testInfo) 
   await expect(dialog).toBeVisible();
   await expect(anyDialog(page), 'Welcome alone').toHaveCount(1);
   expect(await seenOf(page), 'nothing is marked while the dialog is open').toEqual({});
+  // v1.3.8 (item 19): with no preview copy Welcome's body is v1.3.3's, three paragraphs and no offer (data-copy.spec.js C6 has the copy's)
+  await expect(dialog.locator('.dlg-body p')).toHaveCount(3);
+  await expect(dialog.locator('.welcome-copy')).toHaveCount(0);
+  await expect(dialog.getByRole('button')).toHaveCount(2); // the cross and Get started: no Export it or Delete it now
   await dialog.getByRole('button', { name: 'Get started', exact: true }).click();
   await expect(anyDialog(page)).toHaveCount(0);
   expect(await firstLoadOf(page)).toEqual({ shown: 'welcome', why: 'returning', saved: true });
