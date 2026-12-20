@@ -16,7 +16,7 @@
 //       remembered ids
 //   7   `:root`'s `color-scheme: normal`
 //   8   `startToday` without the re-arm at midnight (the last step stays Sat, Dec 5)
-//   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` showing no toast; `onSettings` opening nothing
+//   10  `onMore` without the `isMenuOpen` toggle (the second click leaves the menu open); `onNew` opening no dialog (v1.3.7); `onSettings` opening nothing
 //       (v1.3.3: the dialog's role and name fail); the menu's Settings item opening nothing; the dialog not closed by Esc; the focus not back on
 //       the opener
 
@@ -26,7 +26,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, untestable, waitBooted } from './support.js';
+import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, taskDialog, untestable, waitBooted } from './support.js';
 
 // v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
 // field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
@@ -385,12 +385,8 @@ test.describe('the date in the strip', () => {
   });
 });
 
-test('10. "New task" says it is not built yet; the settings button and the menu open Settings @smoke', async ({ page }) => {
+test('10. "New task" opens the New dialog (v1.3.7); the settings button and the menu open Settings @smoke', async ({ page }) => {
   await openReady(page);
-  const words = await page.evaluate(async () => {
-    const { NOT_YET_NEW } = await import('/src/main.js');
-    return { NOT_YET_NEW };
-  });
   const toasts = page.locator('.toast');
   const menu = page.locator('.menu');
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -399,10 +395,15 @@ test('10. "New task" says it is not built yet; the settings button and the menu 
   const settingsItem = page.getByRole('menuitem', { name: 'Settings', exact: true });
   const newButton = page.getByRole('button', { name: 'New task', exact: true });
 
-  // "New task" shows one toast in #toasts, and the settings button opens the dialog instead of a toast
+  // "New task" opens the New dialog (v1.3.7: it said "not built yet" before) and no toast; Esc closes it with the focus back on the button; the settings
+  // button opens its own dialog instead of a toast
   await newButton.click();
-  await expect(toasts).toHaveCount(1);
-  await expect(page.locator('#toasts .toast')).toHaveText(words.NOT_YET_NEW);
+  await expect(taskDialog(page)).toBeVisible();
+  await expect(taskDialog(page)).toHaveAccessibleName('New task');
+  await expect(toasts).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(taskDialog(page)).toHaveCount(0);
+  await expect(newButton, 'the focus is back on the opener').toBeFocused();
   await settingsButton.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');

@@ -765,6 +765,8 @@ test('L12. the action bar is hidden and cannot be hit at rest, shows on hover an
   const card = cardOfApp(page, 'Alpha').first();
   const acts = card.locator('.acts');
   const more = card.getByRole('button', { name: 'More actions for Alpha', exact: true });
+  // v1.3.7: the bar's first button is Edit (before ⋯), and it is the one `read` measures
+  await expect(acts.getByRole('button').first()).toHaveAccessibleName('Edit Alpha');
   const read = () => acts.evaluate((el) => {
     const cs = getComputedStyle(el);
     const btn = el.querySelector('button').getBoundingClientRect();
