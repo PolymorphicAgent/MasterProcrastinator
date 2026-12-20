@@ -330,6 +330,14 @@ test('I7. a saved list that can not be read: Merge is disabled with its reason, 
   const record = (await readFiles(page)).find((f) => f.id === ids[0]);
   const backup = JSON.parse(Buffer.from(record.base64, 'base64').toString('utf8'));
   expect(backup.keys['hw.tasks'], 'the safety backup holds the unreadable list as the raw string').toBe(object.raw);
+
+  // Undo can't put an unreadable list back: it says so and names the backup, and never "Undone." (FX8-1)
+  const afterReplace = await rawOf(page, 'hw.tasks');
+  await undoButton(page).click();
+  await expect(page.locator('.toast').last()).toContainText("Couldn't undo your tasks");
+  await expect(page.locator('.toast').last()).toContainText("The 'Before an import' backup in Settings › Data holds it.");
+  await expect(page.locator('.toast').filter({ hasText: 'Undone.' })).toHaveCount(0);
+  expect(await rawOf(page, 'hw.tasks'), 'nothing was changed by the Undo').toBe(afterReplace);
 });
 
 test('I8. a saved group that can not be read keeps its box unticked and disabled, and the import leaves it as it is', async ({ page, browserName }) => {

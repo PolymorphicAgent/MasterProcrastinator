@@ -271,6 +271,9 @@ export const DATA_WORDS = Object.freeze({
   foreignShadowAsk: 'Keep the stored list to go on.',
   // results
   undone: 'Undone.',
+  undoUnsure: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The safety backup saved first holds it.",
+  undoUnsureImport: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The 'Before an import' backup in Settings › Data holds it.",
+  undoUnsureRestore: "Couldn't undo your tasks: the list from before can't be read, so it wasn't put back. The 'Before a restore' backup in Settings › Data holds it.",
   undoneKept: 'Undone. Changes made elsewhere were kept.',
   alreadyUndone: 'Already undone.',
   undoNothing: 'Nothing was undone: the changes were made again elsewhere.',
@@ -739,10 +742,17 @@ export function restoreOutcome(result, label) {
 /** The label a restore's toast names: `Before 1.3.7, Dec 20, 2026, 14:03` (from a backup record or a preview's `backup`). */
 export const restoreLabel = (rec) => labelWhen(rec);
 
-/** The outcome of `io.undo`'s result (an import's or a restore's record): `Undone.`, `Undone. Changes made elsewhere were kept.`, or an error sentence. */
-export function undoOutcome(result) {
+/**
+ * The outcome of `io.undo`'s result (an import's or a restore's record, whose `kind` is `'import'` or `'restore'`): `Undone.`, `Undone. Changes made
+ * elsewhere were kept.`, or an error sentence. A nested part that was skipped (the list from before can't be read) or that has an unknown status is
+ * never a success: it names the safety backup instead.
+ */
+export function undoOutcome(result, kind) {
   if (!isObj(result) || !isStr(result.status)) throw fail('undoOutcome', 'result must be a result');
   const kept = Array.isArray(result.kept) && result.kept.length > 0;
+  if ((result.status === 'written' || result.status === 'noop') && undoPartsUnsure(result)) {
+    return outcome('error', kind === 'import' ? DATA_WORDS.undoUnsureImport : kind === 'restore' ? DATA_WORDS.undoUnsureRestore : DATA_WORDS.undoUnsure);
+  }
   switch (result.status) {
     case 'written': return outcome('info', kept ? DATA_WORDS.undoneKept : DATA_WORDS.undone);
     case 'noop': return kept ? outcome('error', DATA_WORDS.undoNothing) : outcome('info', DATA_WORDS.undone);
@@ -751,6 +761,14 @@ export function undoOutcome(result) {
     case 'refused': return outcome('error', reasonText(result.reason, result));
     default: return outcome('error', refusalText(result));
   }
+}
+
+const UNDO_PART_OK = Object.freeze(['written', 'noop']);
+
+/** True when the tasks part or a group part of an Undo's result has a status that is not `written` or `noop` (skipped, or one this version doesn't know). */
+function undoPartsUnsure(result) {
+  const groups = isObj(result.groups) ? Object.values(result.groups) : [];
+  return [result.tasks, ...groups].some((p) => isObj(p) && !UNDO_PART_OK.includes(p.status));
 }
 
 function failedPartCause(result) {

@@ -164,7 +164,7 @@ export function createNotices(doc, options) {
 
   async function undoRun(record) {
     try {
-      const out = undoOutcome(await io.undo(record));
+      const out = undoOutcome(await io.undo(record), record.kind);
       say(out.text, out.kind);
     } catch (error) {
       throwLater(error);

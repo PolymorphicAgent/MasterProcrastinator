@@ -658,6 +658,31 @@ describe('outcomes of a restore and an undo', () => {
     assert.equal(undoOutcome({ status: 'partial', tasks: { status: 'written' }, groups: { tiles: { status: 'failed', cause: 'lock-wait' } } }).text, 'Partly undone: another tab of the app is busy.');
     for (const r of [{ status: 'written', kept: [] }, { status: 'noop', kept: [] }]) assert.equal(undoOutcome(r).undo, false, 'an Undo\'s own result carries no Undo');
   });
+
+  test('undo: a skipped or unknown nested status is never "Undone.": an error that names the safety backup (FX8-1)', () => {
+    const skipped = { status: 'skipped', reason: 'unreadable' };
+    const shapes = [
+      { status: 'noop', tasks: skipped, groups: {}, kept: [] },
+      { status: 'written', tasks: skipped, groups: { themes: { status: 'written' } }, kept: [] },
+      { status: 'written', tasks: skipped, groups: { themes: { status: 'written' } }, kept: [{ group: 'tiles', why: 'changed' }] },
+      { status: 'written', tasks: { status: 'written' }, groups: { tiles: { status: 'zzz-new-status' } }, kept: [] },
+      { status: 'noop', tasks: { status: 'zzz-new-status' }, groups: {}, kept: [] },
+    ];
+    for (const r of shapes) {
+      for (const kind of [undefined, 'import', 'restore']) {
+        const out = undoOutcome(r, kind);
+        assert.equal(out.kind, 'error', JSON.stringify(r));
+        assert.doesNotMatch(out.text, /^Undone/, out.text);
+        assert.match(out.text, /backup/);
+        assert.ok(!out.text.includes('zzz') && !out.text.includes('skipped'));
+        assert.equal(out.undo, false);
+      }
+    }
+    assert.match(undoOutcome(shapes[0], 'import').text, /'Before an import' backup/);
+    assert.match(undoOutcome(shapes[0], 'restore').text, /'Before a restore' backup/);
+    assert.equal(undoOutcome({ status: 'noop', tasks: { status: 'noop' }, groups: { tiles: { status: 'noop' } }, kept: [] }, 'import').text, 'Undone.');
+    assert.equal(undoOutcome({ status: 'written', tasks: { status: 'noop' }, groups: { tiles: { status: 'written' } }, kept: [] }, 'import').text, 'Undone.');
+  });
 });
 
 describe('export sentences', () => {

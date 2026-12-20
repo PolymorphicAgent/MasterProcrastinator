@@ -184,7 +184,7 @@ function openPlanDialog(doc, env, cfg, first) {
 
   async function undoRun(record) {
     try {
-      const out = undoOutcome(await io.undo(record));
+      const out = undoOutcome(await io.undo(record), record.kind);
       toast(doc, { text: out.text, kind: out.kind });
     } catch (error) {
       throwLater(error);
