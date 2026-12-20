@@ -620,7 +620,9 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
   - Classic waits while a dialog has unsaved input, and applies the change when the dialog closes. Its listener acts
     only on the keys it owns.
 - **Saving a draft whose item another tab deleted:** v2 offers "Save as new" or "Discard". Classic asks whether to
-  save it as a new task.
+  save it as a new task. v2's Save as new (v1.3.7) keeps every field of the copy read when the dialog opened, with a
+  fresh `id`, `createdAt = updatedAt = now`, `completedAt` now when it is completed, at the top of the list; Discard
+  writes nothing.
 - **The seal** (`hw.tasksSeal`, §4.1) catches old code.
   - **Writing.** Every 1.1+ writer writes the new seal, then `hw.tasks`. If the `hw.tasks` write fails, it puts the old
     seal back.
@@ -831,7 +833,9 @@ never deletes events.
   those written for a save that then didn't commit (a failed or expired put, a refused commit, a commit that classic's
   inline gate declines or that a failed Put back write drops, a cancelled save-as-new; `sync-save-as-new` pins it;
   a save whose own `hw.tasks` write fails is not among them: its change stays on screen (§4.11), so classic from
-  v1.1.3 queues its new records like any release); those written by an import or restore
+  v1.1.3 queues its new records like any release; in v2, the records of a dialog save whose result is anything but
+  written, a failed `hw.tasks` write included (v2 rolls back, §4.11), and every attempt puts its files afresh
+  (v1.3.7)); those written by an import or restore
   attempt that ended before it wrote `hw.tasks` (it failed, was refused, or the user cancelled at its question); and,
   after a failure past that commit, the records the action wrote that nothing it wrote references.
   - An action that stops using a file appends `{id, notBefore: now + 24 h}` to `mp.pendingDeletes` (**frozen** format).
@@ -2500,7 +2504,7 @@ table at the switch-over). The root stays classic until the switch-over.
     | Particles on/off and count | On/off, the Amount bar, Max |
     | About, What's new, first-visit About | The same |
     | Version choice (A12): Stay on 1.1 or move | About's "Always open classic"; at `/v1/`, the same choice in the present tense |
-    | Keys: `N`, Enter | `N`, Ctrl+Enter, Ctrl+S, Esc |
+    | Keys: `N`, Enter | `N`, Enter in the title or date, Ctrl+Enter, Ctrl+S, Esc |
 
   - **Rollback (§2.9):** the steps back to 1.1 are recorded. An e2e test serves classic 1.1 from the signed-off CP-1
     commit (tag `v1.1`, `/__dev/ref/cp1/`) over new-app data and checks that it renders and edits correctly. The
