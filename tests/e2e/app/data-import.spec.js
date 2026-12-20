@@ -360,6 +360,7 @@ test('I9. a file the preview counted on that is gone at the click: the dialog co
   // meanwhile: another tab adds a task, and the stored file the plan keeps is removed
   expect(await addItem(other, 'Added meanwhile')).toBe('written');
   await storeIdle(other);
+  await expect.poll(() => titlesOf(page), 'this page has heard about the added task (a `storage` event)').toContain('Added meanwhile');
   await page.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('masterProcrastinator');
     open.onsuccess = () => {
