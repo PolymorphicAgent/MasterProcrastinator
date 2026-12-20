@@ -1,0 +1,223 @@
+/* The task dialog of the new app (F3's `#dlgTask` without the fields of later versions, roadmap section 7 v1.3.7): the form grid, the color input, the
+   icon and the attachment rows. Theme variables only (every color is a token of tokens.css), no url(). The dialog frame, its head and its action bar are
+   overlays.css's; the text fields are forms.css's. */
+.fgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.span2 {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 560px) {
+  .fgrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A long name, title or value never widens the dialog. */
+.mp-task .fgrid > *,
+.mp-task .task-files li,
+.mp-task .attachment-pill,
+.mp-task .row-inline > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-inline {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* O4: base.css' thin scrollbar applies to the textarea (F3's ::-webkit-scrollbar block is not ported: Chromium ignores it beside scrollbar-width). */
+.mp-task textarea {
+  min-height: 96px;
+  max-height: 260px;
+  resize: vertical;
+  overflow-y: auto;
+  line-height: 1.45;
+}
+
+input[type="color"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 44px;
+  height: 36px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+input[type="color"]::-moz-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+input[type="color"]:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.mp-task .field small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.mp-task input[readonly],
+.mp-task textarea[readonly] {
+  cursor: default;
+}
+
+/* The icon: a 34 px picture, its caption, then the buttons. */
+.task-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  object-fit: cover;
+  background: color-mix(in oklab, var(--surface-2) 70%, transparent);
+}
+
+.task-icon-caption {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mp-task button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+/* The attachments: one row per file, a stored file's pill or a staged file's picture, name, size and the word new, and a button of at least 24 px. */
+.task-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.task-files[hidden] {
+  display: none;
+}
+
+.task-files li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.task-files li > :first-child {
+  flex: 1 1 auto;
+}
+
+.mp-task .attachment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--link);
+  background: color-mix(in oklab, var(--surface) 85%, transparent);
+  text-decoration: none;
+}
+
+.mp-task span.attachment-pill {
+  color: var(--muted);
+}
+
+.mp-task .attachment-pill img,
+.task-file-pic {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.task-file-name {
+  flex: 1 1 8rem;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.task-file-size,
+.task-file-badge,
+.task-file-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-file-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+}
+
+.task-files .icon-btn {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.task-files li.removing .attachment-pill,
+.task-files li.removing .attachment-pill img {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.task-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.task-reason {
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-task * {
+    transition: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  input[type="color"] {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+
+  .task-reason {
+    border-left-color: CanvasText;
+  }
+
+  .task-files li.removing .attachment-pill {
+    text-decoration: line-through;
+  }
+}

@@ -25,6 +25,11 @@
 // card over it); and --text, --muted, --link, --danger, --warn and --accent on both (4.5:1), the --focus ring on both (3:1), --text, --muted and the ring on
 // the box itself, and a completed title (--muted at the opacity list.css gives it, 1 when none) on the card. F3's `opacity: .85 * .8` on a completed card
 // would take --muted under 4.5:1, which the planted case shows.
+//
+// v1.3.7 (Task dialog, item 17): `taskPairsOf` judges the task dialog over each of the ten presets and both modes: --text, --muted, --link, --danger and --warn
+// on the dialog's --surface (4.5:1; --warn is also the reason's left border, 3:1), the --focus ring (3:1), and on an attachment pill (task.css: its base token
+// at N% over --surface, read from the sheet) --link, --muted (a removing row is --muted, struck through, with no opacity) and the ring. A `--muted` that is fine
+// on the dialog but not on a solid --surface-2 pill would fail, which the planted case shows.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -507,5 +512,77 @@ describe("the list's card (v1.3.6, item 15)", () => {
     assert.throws(() => cardTints('.card { background: var(--surface); } .b-acc { background: color-mix(in oklab, var(--surface-2) 55%, transparent); }'), /\.card rule/);
     assert.throws(() => cardTints('.card { background: color-mix(in oklab, var(--card-bg) 90%, transparent); }'), /\.b-acc rule/);
     assert.equal(cardTints('.card { background: color-mix(in oklab, var(--card-bg) 90%, transparent); } .b-acc { background: color-mix(in oklab, var(--surface-2) 55%, transparent); } .card.done .title { opacity: .8; }').titleOpacity, 0.8);
+  });
+});
+
+// ---------- v1.3.7: the task dialog ----------
+
+/** The pill's tint of task.css: `{ base: '--surface' | '--surface-2', alpha }` read from `.mp-task .attachment-pill`'s background; a throw for any other rule. */
+export function taskTints(taskCss) {
+  const m = /\.mp-task \.attachment-pill\s*\{[^}]*background:\s*color-mix\(in oklab, var\((--surface(?:-2)?)\) (\d+)%, transparent\)/.exec(taskCss);
+  if (m === null) throw new Error('the .mp-task .attachment-pill rule is not a color-mix of --surface or --surface-2');
+  return Object.freeze({ base: m[1], alpha: Number(m[2]) / 100 });
+}
+
+/** The task dialog's pairs, for one theme: [label, ratio, foreground, background]. */
+export function taskPairsOf(theme, tints) {
+  const c = (name) => colorOf(theme, name);
+  const dialog = c('--surface');
+  const pill = over(c(tints.base), tints.alpha, dialog);
+  const out = [];
+  for (const name of ['--text', '--muted', '--link', '--danger', '--warn']) out.push([`${name} on the dialog`, 4.5, c(name), dialog]);
+  out.push(['--warn (the reason\'s border) as a non-text part on the dialog', 3, c('--warn'), dialog]);
+  out.push(['--focus ring on the dialog', 3, c('--focus'), dialog]);
+  out.push(['--link on an attachment pill', 4.5, c('--link'), pill]);
+  out.push(['--muted on an attachment pill (a file without a link, a removing row)', 4.5, c('--muted'), pill]);
+  out.push(['--focus ring on an attachment pill', 3, c('--focus'), pill]);
+  return out;
+}
+
+/** The task dialog's pairs that miss their ratio, as strings. */
+export function taskFailuresOf(themes, tints) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of taskPairsOf(theme, tints)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the task dialog (v1.3.7, item 17)', () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const tints = taskTints(readSheet('task.css'));
+
+  test('the pill is --surface at 85% over the dialog, and the ten presets and both modes pass every pair of the dialog', () => {
+    assert.deepEqual({ ...tints }, { base: '--surface', alpha: 0.85 });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(taskFailuresOf(presets, tints), []);
+    assert.deepEqual(taskFailuresOf(modes, tints), []);
+  });
+
+  test('each theme is judged on 10 pairs', () => {
+    for (const theme of Object.values(presets)) assert.equal(taskPairsOf(theme, tints).length, 10);
+  });
+
+  test('planted: a --muted that is fine on the dialog but not on a --surface-2 pill fails by name, and passes with the real (--surface) pill', () => {
+    const theme = { Midnight: { ...presets.Midnight, '--muted': '#8390a5' } };
+    assert.deepEqual(taskFailuresOf(theme, tints), []);
+    const f = taskFailuresOf(theme, { base: '--surface-2', alpha: 1 });
+    assert.ok(f.some((l) => l.startsWith('Midnight: --muted on an attachment pill')), f.join('\n'));
+  });
+
+  test('planted: a dim --warn border and a pale --link fail their pairs by name', () => {
+    const f = taskFailuresOf({ Midnight: { ...presets.Midnight, '--warn': '#2a2a2a' }, 'Soft Light': { ...presets['Soft Light'], '--link': '#9ab6f0' } }, tints);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --warn (the reason')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Soft Light: --link on the dialog')), f.join('\n'));
+  });
+
+  test('a sheet whose pill background is not a surface mix throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => taskTints('.mp-task .attachment-pill { background: var(--surface); }'), /attachment-pill/);
+    assert.deepEqual({ ...taskTints('.mp-task .attachment-pill { background: color-mix(in oklab, var(--surface-2) 50%, transparent); }') }, { base: '--surface-2', alpha: 0.5 });
   });
 });

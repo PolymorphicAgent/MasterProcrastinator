@@ -21,6 +21,8 @@
 // Changes on purpose in v1.3.6 (Part 3): styles/ holds nine sheets (`list.css`, linked after `forms.css` and before `overlays.css`: the card, its action
 // bar, the Completed accordion, the empty texts and the search bar) and `listCssProblems` below asserts its rules, on planted sheets too; layout.css makes
 // `.app-status` visually hidden.
+// Changes on purpose in v1.3.7: styles/ holds ten sheets (`task.css`, linked after `list.css` and before `overlays.css`: the task dialog's form grid, color input,
+// icon and attachment rows) and `taskCssProblems` below asserts its rules, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -31,9 +33,9 @@ import { REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'tokens.css'];
+const SHEETS = ['base.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
 /** The order next.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'overlays.css', 'settings.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'overlays.css', 'settings.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -126,7 +128,7 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the nine sheets, and next.html links them in order after the vendored fonts', () => {
+  test('holds exactly the ten sheets, and next.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -588,7 +590,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the nine sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the ten sheets are unchanged in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -912,5 +914,99 @@ describe('the list judge, on planted sheets (it can fail)', () => {
   test('the weight 500 of F3 and a color literal fail the sheet judge', () => {
     assert.deepEqual(sheetProblems('list.css', swap('font-weight: 600;\n}\n\n.card .due.today', 'font-weight: 500;\n}\n\n.card .due.today'), TOKENS()), ['font-weight 500']);
     assert.ok(sheetProblems('list.css', swap('color: var(--warn);\n  border: 1px dashed', 'color: #f59e0b;\n  border: 1px dashed'), TOKENS()).some((p) => /hex #f59e0b/.test(p)));
+  });
+});
+
+// ---------- v1.3.7: the task dialog's sheet ----------
+
+/** What the brief's item 17 fixes in task.css: [] when all hold. `css` has its comments removed. */
+function taskCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css);
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (selector, decls) => {
+    const body = bodyOf(plain, selector);
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  need('.fgrid', ['display: grid', 'grid-template-columns: 1fr 1fr', 'gap: 14px']);
+  need('.span2', ['grid-column: 1 / -1']);
+  // O4: the textarea's bounds; base.css' thin scrollbar applies, so no scrollbar rule of its own (F3's ::-webkit-scrollbar block is not ported)
+  need('.mp-task textarea', ['min-height: 96px', 'max-height: 260px', 'resize: vertical', 'overflow-y: auto', 'line-height: 1.45']);
+  if (/::-webkit-scrollbar|scrollbar-width|scrollbar-color/.test(css)) out.push('task.css sets a scrollbar of its own');
+  // a long name wraps instead of widening the dialog (a 300-character name at 320 px)
+  need('.mp-task .fgrid > *, .mp-task .task-files li, .mp-task .attachment-pill, .mp-task .row-inline > *', ['min-width: 0', 'overflow-wrap: anywhere']);
+  need('.task-icon', ['width: 34px', 'height: 34px']);
+  need('.task-files .icon-btn', ['min-width: 28px', 'min-height: 28px']);
+  need('.task-error', ['color: var(--danger)']);
+  need('.task-reason', ['color: var(--text)', 'border-left: 3px solid var(--warn)']);
+  for (const sel of ['.task-files .icon-btn']) {
+    const m = /min-width:\s*(\d+)px/.exec(bodyOf(plain, sel));
+    const h = /min-height:\s*(\d+)px/.exec(bodyOf(plain, sel));
+    if (m === null || h === null || Number(m[1]) < 24 || Number(h[1]) < 24) out.push(`${sel} is under 24 px`);
+  }
+  const mq = (q) => mediaBlocks(css, q);
+  const narrow = mq('(max-width: 560px)');
+  if (narrow.length !== 1) out.push('the 560 px block is missing or repeated');
+  else if (!squash(rulesOf(narrow[0]).filter((r) => squash(r.selector) === '.fgrid').map((r) => r.body).join(' ')).includes('grid-template-columns: 1fr;')) {
+    out.push('the 560 px block does not make one column');
+  }
+  const motion = mq('(prefers-reduced-motion: reduce)');
+  if (motion.length !== 1) out.push('the reduced-motion block is missing or repeated');
+  else if (!squash(motion[0]).includes('transition: none;')) out.push('the reduced-motion block does not end the transitions');
+  const forced = mq('(forced-colors: active)');
+  if (forced.length !== 1) out.push('the forced-colors block is missing or repeated');
+  else if (!squash(forced[0]).includes('forced-color-adjust: none;')) out.push('the forced-colors block lacks forced-color-adjust: none');
+  for (const r of rules) if (/#app\b/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to #app`);
+  return out;
+}
+
+describe('the task sheet (v1.3.7, item 17)', () => {
+  const task = readSheet('task.css');
+
+  test('task.css holds every rule of the brief, and is free of the problems of item 2', () => {
+    assert.deepEqual(taskCssProblems(task), []);
+    assert.deepEqual(sheetProblems('task.css', task, TOKENS()), []);
+  });
+
+  test('no weight 500, no url(, no gradient, no color literal (system colors aside)', () => {
+    assert.doesNotMatch(task, /font-weight\s*:\s*500|url\(|gradient/);
+    assert.deepEqual(colorProblems(task.replace(/CanvasText/g, '')), []);
+  });
+});
+
+describe('the task judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('task.css');
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('a textarea without its bounds, or with a scrollbar rule of its own, fails', () => {
+    assert.ok(taskCssProblems(swap('  max-height: 260px;\n', '')).includes('.mp-task textarea lacks max-height: 260px'));
+    assert.ok(taskCssProblems(swap('  min-height: 96px;\n', '  min-height: 40px;\n')).includes('.mp-task textarea lacks min-height: 96px'));
+    assert.ok(taskCssProblems(`${good}\ntextarea::-webkit-scrollbar { width: 8px; }\n`).includes('task.css sets a scrollbar of its own'));
+    assert.ok(taskCssProblems(swap('  overflow-y: auto;\n  line-height', '  line-height')).includes('.mp-task textarea lacks overflow-y: auto'));
+  });
+
+  test('the one-column rule at 560 px, the gap and the 24 px targets are pinned', () => {
+    assert.ok(taskCssProblems(swap('@media (max-width: 560px) {\n  .fgrid {\n    grid-template-columns: 1fr;\n  }\n}\n', '')).includes('the 560 px block is missing or repeated'));
+    assert.ok(taskCssProblems(swap('  gap: 14px;\n}\n\n.span2', '  gap: 10px;\n}\n\n.span2')).includes('.fgrid lacks gap: 14px'));
+    assert.ok(taskCssProblems(swap('  min-width: 28px;\n  min-height: 28px;', '  min-width: 20px;\n  min-height: 20px;')).includes('.task-files .icon-btn is under 24 px'));
+  });
+
+  test('a long word that can widen the dialog (min-width or overflow-wrap dropped), and a missing reduced-motion or forced-colors block, fail', () => {
+    assert.ok(taskCssProblems(swap('  min-width: 0;\n  overflow-wrap: anywhere;\n}\n\n.row-inline', '  overflow-wrap: anywhere;\n}\n\n.row-inline'))
+      .includes('.mp-task .fgrid > *, .mp-task .task-files li, .mp-task .attachment-pill, .mp-task .row-inline > * lacks min-width: 0'));
+    assert.ok(taskCssProblems(good.replace(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}\n/, '')).includes('the reduced-motion block is missing or repeated'));
+    assert.ok(taskCssProblems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
+  });
+
+  test('a color literal fails the sheet judge', () => {
+    assert.ok(sheetProblems('task.css', swap('color: var(--danger);\n  font-size: 13px;', 'color: #f87171;\n  font-size: 13px;'), TOKENS()).some((p) => /hex #f87171/.test(p)));
   });
 });

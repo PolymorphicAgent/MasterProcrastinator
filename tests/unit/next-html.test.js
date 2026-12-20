@@ -4,6 +4,7 @@
 //
 // Changes on purpose in v1.3.2: the page is the shell (header, progress, toolbar, layout, footer, #toasts) with v1.3.1's banner and fallback kept;
 // the one absolute-URL exception is the footer's first <span>, which must equal classic's byte for byte and which every other check runs without.
+// Changes on purpose in v1.3.7: the page links a tenth sheet (`styles/task.css`, after `list.css` and before `overlays.css`), eleven stylesheet links with the fonts.
 // Changes on purpose in v1.3.6: the page links a ninth sheet (`styles/list.css`, after `forms.css`) and holds `<section id="list" class="v-list"
 // aria-label="Tasks" tabindex="-1">` right after #boot-fallback inside <main> (still 8 buttons and 4 `hidden` attributes); `listProblems` below judges
 // it, on planted pages too.
@@ -81,7 +82,7 @@ describe('next.html', () => {
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
-      ...['tokens', 'base', 'layout', 'header', 'forms', 'overlays', 'settings', 'preview'].map((n) => `styles/${n}.css`),
+      ...['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'preview'].map((n) => `styles/${n}.css`),
     ]) {
       assert.ok(refs.includes(r), r);
     }
@@ -260,7 +261,7 @@ describe('the page judge, on planted pages (it can fail)', () => {
 
 // ---------- v1.3.6: the list's section and sheet ----------
 
-const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'overlays', 'settings', 'preview'];
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'preview'];
 
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
@@ -281,7 +282,7 @@ function listProblems(page) {
 }
 
 describe('the list section (v1.3.6, item 20)', () => {
-  test('the real page holds #list after #boot-fallback and the nine sheets in order', () => {
+  test('the real page holds #list after #boot-fallback and the ten sheets (eleven stylesheet links with the fonts) in order', () => {
     assert.deepEqual(listProblems(read()), []);
   });
 
@@ -297,6 +298,12 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.ok(listProblems(html.replace(link, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${link}  <link rel="stylesheet" href="styles/settings.css" />\n`))
       .some((p) => p.startsWith('the sheets are not linked in order')));
     assert.ok(listProblems(html.replace(link, '')).some((p) => p.startsWith('the sheets are not linked in order')));
+    const task = '  <link rel="stylesheet" href="styles/task.css" />\n';
+    assert.ok(html.includes(task));
+    assert.ok(listProblems(html.replace(task, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'task.css is required');
+    assert.ok(listProblems(html.replace(task, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${task}  <link rel="stylesheet" href="styles/settings.css" />\n`))
+      .some((p) => p.startsWith('the sheets are not linked in order')), 'task.css after overlays.css fails');
+    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 11, 'the fonts and the ten sheets');
   });
 
   test('planted: a ninth button or a fifth hidden attribute fails', () => {
