@@ -7,7 +7,8 @@
 //   K1   `wireNewKey` without `preventDefault()` (the title holds `n`)
 //   K2a  `newKeyAllowed` comparing `e.key.toLowerCase()` (Shift+N opens)
 //   K2b  the `dialog[open]` guard, the `menuOpen` guard and the `dragActive` guard dropped
-//   K2c  `live` always true (a page that is not ready opens a dialog)
+//   K2c  an `N` listener wired before ready (a page that is not ready toasts or opens a dialog; it is wired in the same synchronous step as `createList`, so
+//        `live` and `S.dead` after ready are covered by tests/unit/ui-keyboard.test.js only)
 //   K4   Enter saving from any input (the description saves, Enter on Cancel...)
 //   K6   the in-flight flag and `setBusy` set after the first `await` (both double submits make two tasks)
 //   K6b  Escape closing a busy dialog (the keydown not prevented and the `cancel` listener ignoring `busy`: dialogs.js has three layers, one alone is not seen)

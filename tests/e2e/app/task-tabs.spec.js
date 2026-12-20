@@ -5,8 +5,10 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TT1   Save as new ignoring `from` (the copy loses the seed's description and its unknown field)
+//   TT1d  Save as new sending no `removeIds` (the copy keeps the attachment marked ✕)
 //   TT1c  the new task's place a list of ids again (it lands after the id-less first task)
 //   TT1b  no in-flight flag on the question (two clicks make two tasks and two sets of records)
+//   TT5   the edit resolved by an index (or the JSON of the entry at the open-time index) instead of the id: Bravo, now at Charlie's old index, is renamed
 //   TT5b  the dialog sending a repeated id's target as the id alone (the twin that now holds the id is renamed)
 //   TT7   `patch.attachments` built from the dialog's view instead of `attachmentChanges` (the store refuses a list that would drop the attachment another tab added: the Save fails and the dialog stays)
 
@@ -57,8 +59,8 @@ async function tabA(page, list, { files = [], config = null } = {}) {
 }
 
 /** A has Alpha open in the dialog with a changed title and one staged file; B deletes Alpha from its menu; A's Save asks. Resolves `{ b, dialog, question, before }`. */
-async function deletedUnderA(page, context, list = SEED()) {
-  await tabA(page, list, { config: {} });
+async function deletedUnderA(page, context, list = SEED(), { files = [], stage = null } = {}) {
+  await tabA(page, list, { files, config: {} });
   const b = await openV2(context);
   const dialog = await openEdit(page, 'Alpha');
   await fieldsOf(dialog).title.fill('Alpha edited');
@@ -67,6 +69,7 @@ async function deletedUnderA(page, context, list = SEED()) {
   await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
   await expect.poll(() => storedTitles(b)).toEqual(list.map((t) => t.title).filter((t) => t !== 'Alpha'));
   const before = await realRecordIds(page);
+  if (stage !== null) await stage(dialog);
   await fieldsOf(dialog).save.click();
   const question = questionOf(page);
   await expect(question).toBeVisible();
@@ -93,6 +96,21 @@ test('TT1. A edits a task that B deleted: Save asks; Save as new adds it first w
   expect(made.completedAt).toBeNull();
   expect(made.attachments.map((a) => a.name)).toEqual(['staged.txt']);
   expect(await realRecordIds(page), "the staged file's record is stored").toContain(made.attachments[0].id);
+});
+
+test('TT1d. a stored attachment marked ✕ before Save as new is not in the copy; the other stored attachment and the staged file are', async ({ page, context }) => {
+  const ref = (id, name) => ({ id, name, type: 'text/plain' });
+  const list = SEED();
+  list[0].attachments = [ref('f_tt1dgone01', 'gone.txt'), ref('f_tt1dkeep01', 'keep.txt')];
+  const files = [{ id: 'f_tt1dgone01', name: 'gone.txt', type: 'text/plain', text: 'g' }, { id: 'f_tt1dkeep01', name: 'keep.txt', type: 'text/plain', text: 'k' }];
+  const { dialog, question } = await deletedUnderA(page, context, list, { files, stage: (d) => d.getByRole('button', { name: TASK_WORDS.removeFile('gone.txt'), exact: true }).click() });
+  await expect(dialog.locator('.task-file.removing')).toHaveCount(1);
+  await question.getByRole('button', { name: TASK_WORDS.saveAsNew, exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  const made = (await storedList(page))[0];
+  expect(made.title).toBe('Alpha edited');
+  expect(made.attachments.map((a) => a.name), 'the marked one is gone, the unmarked one stays, the staged one is added').toEqual(['keep.txt', 'staged.txt']);
 });
 
 test('TT1c. Save as new adds the task first when the list starts with an id-less task', async ({ page, context }) => {
@@ -181,18 +199,23 @@ test('TT4. classic deletes the task: A\'s Save as new adds it and classic shows 
   await expect.poll(() => classicTitles(classic)).toEqual(['Alpha edited', 'Charlie']);
 });
 
-test('TT5. B reorders while A\'s dialog is open: A\'s edit lands by id and B\'s order stays', async ({ page, context }) => {
-  await tabA(page, [item('t_a', 'Alpha'), item('t_b', 'Bravo'), item('t_c', 'Charlie'), item('t_d', 'Delta')]);
+test('TT5. B reorders so that the edited task changes its index while A\'s dialog is open: A\'s edit lands on that task by id and B\'s order stays', async ({ page, context }) => {
+  const seed = [item('t_a', 'Alpha'), item('t_b', 'Bravo', { description: 'bravo kept' }), item('t_c', 'Charlie'), item('t_d', 'Delta')];
+  await tabA(page, seed);
   const b = await openV2(context);
-  const dialog = await openEdit(page, 'Alpha');
-  await fieldsOf(dialog).title.fill('Alpha edited');
-  await dragCard(b, 'Delta', 'Bravo');
-  await expect.poll(() => storedTitles(b)).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);
+  const dialog = await openEdit(page, 'Charlie');
+  await fieldsOf(dialog).title.fill('Charlie edited');
+  await dragCard(b, 'Delta', 'Alpha');
+  await expect.poll(() => storedTitles(b)).toEqual(['Delta', 'Alpha', 'Bravo', 'Charlie']);
+  await expect.poll(() => cardTitles(page, 'active'), 'A shows B\'s order behind the dialog: Charlie is now at index 3').toEqual(['Delta', 'Alpha', 'Bravo', 'Charlie']);
   await fieldsOf(dialog).save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(toastOf(page)).toHaveText(`${WORDS.saved('Alpha edited')}Undo`);
-  expect(await storedTitles(page)).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
-  await expect.poll(() => cardTitles(page, 'active')).toEqual(['Alpha edited', 'Delta', 'Bravo', 'Charlie']);
+  await expect(toastOf(page)).toHaveText(`${WORDS.saved('Charlie edited')}Undo`);
+  const list = await storedList(page);
+  expect(list.map((t) => t.title)).toEqual(['Delta', 'Alpha', 'Bravo', 'Charlie edited']);
+  expect(list.map((t) => t.id)).toEqual(['t_d', 't_a', 't_b', 't_c']);
+  expect(JSON.stringify(list[2]), 'Bravo, which now holds the index Charlie had, is unchanged byte for byte').toBe(JSON.stringify(seed[1]));
+  await expect.poll(() => cardTitles(page, 'active')).toEqual(['Delta', 'Alpha', 'Bravo', 'Charlie edited']);
 });
 
 test('TT5b. two tasks share an id and another writer deletes the first while A\'s dialog is open on it: A\'s Save asks, and the twin is not renamed', async ({ page, context }) => {

@@ -5,7 +5,8 @@
 // Focus, Esc and the real `<dialog>` stay in the e2e specs.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): no in-flight flag; no flag on the question; the target
-// sent as `{ index }`; the scope never closed; Enter on any input saves.
+// sent as `{ index }`; the scope never closed; Enter on any input saves; (fix1) Save as new with `removeIds: []`; the icon input not reset after a pick; the in-flight guard
+// dropped from a stored row's ✕; only the clicked row marked for a shared file id; no focus move after a staged row's ✕; `close` not forgetting the dialog at once.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -817,6 +818,47 @@ describe('icon and attachments: staged until Save', () => {
     assert.equal(f.saves[0].fields.iconId, undefined);
   });
 
+  test('the icon chooser input is reset after a pick, so the same file can be picked twice (a browser fires no change for an identical selection)', async () => {
+    const f = open({ list: [raw('a')] });
+    await microtasks();
+    const pic = file('same.png', 'image/png');
+    pick(f.iconInput(), [pic]);
+    assert.equal(f.iconInput().files.length, 0, 'reset right after the pick');
+    assert.equal(f.element.byClass('task-icon-caption')[0].textContent, 'same.png');
+    f.btn(W.removeIcon).click(); // drops the staged file
+    assert.equal(f.element.byClass('task-icon-caption')[0].textContent, W.noIcon);
+    pick(f.iconInput(), [pic]);
+    assert.equal(f.iconInput().files.length, 0);
+    assert.equal(f.element.byClass('task-icon-caption')[0].textContent, 'same.png', 'the same file staged again');
+    f.title.value = 'x';
+    await f.save();
+    assert.equal(f.saves[0].files.icon, pic);
+  });
+
+  test('a removal ✕ on a stored row is refused while an attempt runs: the row and the request keep the state the attempt has', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const ref = (id, name) => ({ id, name, type: 'text/plain' });
+    const f = open({
+      list: [raw('a', { attachments: [ref('f_one1', 'one.txt'), ref('f_two2', 'two.txt')] })],
+      records: { f_one1: { id: 'f_one1', name: 'one.txt' }, f_two2: { id: 'f_two2', name: 'two.txt' } },
+      save: async () => { await gate; return { status: 'failed', cause: 'full', ctx: {}, fileIds: [] }; },
+    });
+    await microtasks();
+    f.btnByLabel(W.removeFile('one.txt')).click();
+    f.title.value = 'x';
+    const attempt = f.save();
+    assert.deepEqual(f.saves[0].removeIds, ['f_one1']);
+    f.btnByLabel(W.removeFile('two.txt')).click(); // busy: refused
+    f.btnByLabel(W.keepFile('one.txt')).click(); // busy: refused
+    const rows = f.rows();
+    assert.deepEqual(rows.map((r) => r.classList.contains('removing')), [true, false], 'the rows show what the request has');
+    release();
+    await attempt;
+    f.btnByLabel(W.removeFile('two.txt')).click(); // free again
+    assert.deepEqual(rows.map((r) => r.classList.contains('removing')), [true, true]);
+  });
+
   test('Remove icon on a staged file only drops it (the stored icon is back); Keep icon takes a removal back; a removal is sent as \'remove\'', async () => {
     const f = open({ list: world(), records });
     await microtasks();
@@ -988,6 +1030,7 @@ describe('the question: a task another tab deleted', () => {
   async function toQuestion(extra = {}) {
     const f = open({ list: [raw('a', { createdAt: 5, unknownThing: { keep: true } })], save: (req, gates) => (f?.saves.length === 1 ? missing : extra.second?.(req, gates) ?? { status: 'written', id: 't_new', json: '{}', ctx: {}, fileIds: [] }), ...extra.open });
     f.title.value = 'Draft title';
+    if (extra.stage !== undefined) extra.stage(f);
     const staged = file('keep.txt');
     pick(f.filesInput(), [staged]);
     await f.save();
@@ -1040,6 +1083,20 @@ describe('the question: a task another tab deleted', () => {
     assert.equal(f.reports.length, 1);
     assert.equal(f.reports[0][1], 'add');
     assert.equal(f.reports[0][3].name, 'undoAdd');
+  });
+
+  test('Save as new sends the stored attachments marked ✕ in removeIds (and the unmarked one is not named)', async () => {
+    const ref = (id, name) => ({ id, name, type: 'text/plain' });
+    const { f } = await toQuestion({
+      open: {
+        list: [raw('a', { attachments: [ref('f_gone1', 'gone.txt'), ref('f_keep1', 'keep.txt')] })],
+        records: { f_gone1: { id: 'f_gone1', name: 'gone.txt' }, f_keep1: { id: 'f_keep1', name: 'keep.txt' } },
+      },
+      stage: (g) => g.btnByLabel(W.removeFile('gone.txt')).click(),
+    });
+    await f.dialogs.opened[1].click('new');
+    assert.deepEqual(f.saves[0].removeIds, ['f_gone1'], 'the first attempt named it');
+    assert.deepEqual(f.saves[1].removeIds, ['f_gone1'], 'and so does Save as new');
   });
 
   test('(DS2) Save as new is one Save attempt: two clicks in one tick make one save call, and Discard, ✕ and Esc do nothing until it has a result', async () => {
