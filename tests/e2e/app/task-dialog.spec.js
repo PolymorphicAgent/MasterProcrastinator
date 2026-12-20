@@ -539,6 +539,10 @@ test('D8. a file put that fails keeps the draft and the list, cleans the record 
   expect(await realRecordIds(page)).toEqual(seededIds);
   // the draft saves once the disk has room
   await setFake(page, { putFail: null });
+  // v1.3.8: fileFull is longer (it points to Settings > Data), so on a phone the error toast is taller than the space under the dialog and covers Save; the pointer
+  // left over Save would hover the toast (which pauses its timer), so it is moved away and the toast is let go before Save is clicked again.
+  await page.mouse.move(0, 0);
+  await expect(toastOf(page)).toHaveCount(0);
   await f.save.click();
   await expect(dialog).toHaveCount(0);
   const saved = (await storedList(page)).find((t) => t.id === 't_a');
