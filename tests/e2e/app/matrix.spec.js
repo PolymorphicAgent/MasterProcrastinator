@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes): every preset in fifteen scenes, in the three Chromium projects, so the parent's look review in
-// Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Three tests per preset per project (90 runs, fifteen PNGs per preset per project: 450), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 three data scenes): every preset in eighteen scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Four tests per preset per project (120 runs, eighteen PNGs per preset per project: 540), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts, the end of every
@@ -22,22 +22,32 @@
 // and attachment" with one removal staged: the struck row and its `removed on Save`) and `task-view` (`v1-classic-legacy-inline` under
 // `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
 //
+// The fourth (`... in the data scenes`, v1.3.8) has three, on /real.html, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
+// of its own but the `shadow` copy, dated by the fixed clock): `data-tab` (Settings › Data scrolled to Backups: three backups seeded with `seedBackup`, a preview copy row from
+// `seedPreviewDb` with its deletion date, the storage readout of `fakeStorage` with 12,345,678 of 1,000,000,000 bytes, not persistent, and the switch), `data-import` (the import
+// dialog of `v2-export-v2.json` over the eight tasks of `v2-classic-edited`) and `data-notices` (the list of `v1-classic-legacy-inline` under `putFail: 'files'` with three notices at
+// once: the inline one, the group notice of a malformed `mp.tiles` seeded raw, and the marker notice of a seeded `hw.tasksSealBroken` beside a `shadow` record). A notice that one
+// deterministic seed can not reach beside those three is left out: the first-load, read-only, write-failed, `backup-failed` and old-tab notices (data-notices.spec.js and
+// data-foreign.spec.js have them).
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
 // frame before the texture's `onLoad` would draw blank points with additive blending). The field's layout is the same in every PNG, so the look
 // review compares presets and runs.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { seed } from '../../helpers/seed.js';
+import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
 import { fakes } from '../classic/inline-support.js';
 import {
-  dragCard, imagesSettled, openCardMenu, openEdit, particlesState, seedApp, taskDialog, themeState, waitBooted,
+  dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, particlesState, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState, waitBooted,
 } from './support.js';
 
 guard();
@@ -249,6 +259,72 @@ const DIALOG_SCENES = [
   },
 ];
 
+/** A migrated profile: the schema is 2 and this build is the last one that took a backup, so the first load takes none but the `shadow` copy. */
+const migrated = () => ({ 'hw.schema': '2', 'mp.lastBackupBuild': stampOf().build, 'mp.lastBackupVersion': stampOf().version });
+const DAY = 86400000;
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
+
+/**
+ * The data scenes (v1.3.8), on /real.html: Settings › Data, the import dialog and the notices. Every number and date is fixed (the header says how): backups are seeded
+ * records with fixed dates, the storage readout is `fakeStorage`'s, the preview copy's deletion date is fixed, and the clock is the matrix's.
+ */
+const DATA_SCENES = [
+  {
+    name: 'data-tab',
+    seedIt: async (page, id) => {
+      const { list } = await seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id, ...migrated() } });
+      await seedBackup(page, [
+        { kind: 'pre2', createdAt: at(1, 9, 30), app: '1.3.0', tasks: list.slice(0, 1) },
+        { kind: 'prerelease', createdAt: at(15, 14, 5), app: '1.3.6', tasks: list.slice(0, 2) },
+        { kind: 'daily', createdAt: at(19, 8, 0), app: '1.3.6', tasks: list },
+      ]);
+      await seedPreviewDb(page, { kv: { 'hw.tasks': '[]', 'preview.copiedAt': String(NOW.getTime() - 3 * DAY), 'preview.deleteAfter': String(NOW.getTime() + 12 * DAY) } });
+      await fakeStorage(page, { usage: 12_345_678, quota: 1_000_000_000, persisted: false });
+    },
+    reach: async (page) => {
+      const dialog = await openData(page, 'copy');
+      await expect(dialog.locator('.backup-row')).toHaveCount(4); // the three seeded and the automatic copy
+      await expect(dialog.locator('.copy-text')).toBeVisible();
+      await expect(dialog.getByRole('switch', { name: 'Include attachments in exports', exact: true })).toBeChecked();
+      await expect(dialog.locator('.meter')).toBeVisible();
+      await expect(dialog).toContainText('Used on this device: 11.8 MB of 953.7 MB');
+      await expect(dialog).toContainText('Persistent storage: not granted');
+      // the backups' counts are in, and the panel is scrolled so that Backups and the copy row are in the shot
+      await expect(dialog.locator('.backup-count')).toHaveText(['3 tasks', '3 tasks', '2 tasks', '1 task']); // newest first: the automatic copy, daily, prerelease, pre2
+      await dialog.locator('.copy-text').scrollIntoViewIfNeeded(); // the end of the panel: the backups above it, then the copy row
+    },
+  },
+  {
+    name: 'data-import',
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, ...migrated() } }),
+    reach: async (page) => {
+      const dialog = await openData(page, 'import');
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), dialog.getByRole('button', { name: 'Import a file…', exact: true }).click()]);
+      await chooser.setFiles({ name: 'v2-export-v2.json', mimeType: 'application/json', buffer: fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v2-export-v2.json')) });
+      const imp = page.locator('dialog.mp-import');
+      await expect(imp).toBeVisible();
+      await expect(imp.getByRole('heading', { name: 'Import v2-export-v2.json', exact: true })).toBeVisible();
+      await expect(imp.getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: 'data-notices',
+    seedIt: async (page, id) => {
+      const { list } = await seedApp(page, 'v1-classic-legacy-inline', {
+        local: { [ACTIVE]: id, ...migrated(), 'mp.tiles': '{"colors": ["#fff"', 'hw.tasksSealBroken': String(at(18, 16, 45)) },
+      });
+      await seedBackup(page, [{ kind: 'shadow', createdAt: at(18, 9, 10), app: '1.3.6', tasks: list.slice(0, 1) }]);
+      await fakes(page, { putFail: 'files' });
+    },
+    reach: async (page) => {
+      await expect(page.locator('#notices [data-notice]')).toHaveCount(3);
+      await expect(page.locator('#notices [data-notice="inline"]')).toBeVisible();
+      await expect(page.locator('#notices [data-notice="group:mp.tiles"]')).toBeVisible();
+      await expect(page.locator('#notices [data-notice="marker"]')).toBeVisible();
+    },
+  },
+];
+
 /**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
@@ -350,5 +426,12 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(110_000);
     await prepare(page);
     for (const scene of DIALOG_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {
+    // three scenes of one load each (Settings › Data with its backups and copy row, the import dialog, and the list with three notices)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of DATA_SCENES) await appScene(page, testInfo, id, scene);
   });
 }
