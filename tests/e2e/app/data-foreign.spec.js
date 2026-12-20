@@ -24,9 +24,12 @@ import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import { cardOfApp, downloadOf, noWebGL, seedList, storedList, waitBooted } from './support.js';
 import { openA, taskWrites } from './tabs-support.js';
 
-test.beforeEach(async ({ context }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'classic 1.0 runs in Chromium only, in the desktop project (list-tabs.spec.js LT7 and store.spec.js say why)');
+test.beforeEach(async ({ context }) => {
   await noWebGL(context);
+});
+
+test.beforeEach(async ({ browserName }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop' || browserName !== 'chromium', 'classic 1.0 runs in Chromium only, in the desktop project (list-tabs.spec.js LT7 and store.spec.js say why)');
 });
 
 guard();
