@@ -117,7 +117,7 @@ test('TT2. Discard writes nothing, leaves no record and closes both dialogs', as
   expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
   expect(await storedTitles(page)).toEqual(['Bravo', 'Charlie']);
   await expect.poll(() => realRecordIds(page), 'the first attempt\'s record was cleaned up').toEqual(before);
-  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'Discard says nothing').toBe(0);
 });
 
 test('TT3. Esc on the question goes back to the draft, with Save enabled; a second Save asks again', async ({ page, context }) => {

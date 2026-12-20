@@ -235,7 +235,8 @@ test('K2c. n does nothing before the page is ready, shows the reason on a read-o
   await page.keyboard.press('n');
   await newButton(page).click();
   await expect(taskDialog(page)).toHaveCount(0);
-  await expect(page.locator('.toast')).toHaveCount(0);
+  // an immediate count, not a retrying one: a toast that shows and ends within the retry window must still fail the test
+  expect(await page.locator('.toast').count(), 'no toast before ready').toBe(0);
   await expect(page.locator('html')).toHaveAttribute('data-mp-boot', 'booting');
   await page.close();
 
@@ -275,7 +276,7 @@ test('K3. Esc closes New and Edit without a write, whatever was typed', async ({
   await storeIdle(page);
   expect(await taskWrites(page)).toEqual([]);
   expect(await rawList(page)).toBe(seeded);
-  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(await page.locator('.toast').count(), 'Esc says nothing').toBe(0);
 });
 
 test('K4. Enter in the title or the date saves once; in the description it adds a line; on Cancel or ✕ it closes without a write; in a composition it saves nothing; it never activates Cancel', async ({ page }) => {

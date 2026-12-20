@@ -173,7 +173,8 @@ test('D3. nothing changed: Save and Cancel close with no write and no toast; a s
   let dialog = await openEdit(page, 'Alpha');
   await fieldsOf(dialog).save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.toast'), 'an unchanged Save says nothing').toHaveCount(0);
+  // an immediate count, not a retrying one: a toast that shows and ends within the retry window must still fail the test
+  expect(await page.locator('.toast').count(), 'an unchanged Save says nothing').toBe(0);
   dialog = await openEdit(page, 'Alpha');
   await fieldsOf(dialog).cancel.click();
   await expect(dialog).toHaveCount(0);
