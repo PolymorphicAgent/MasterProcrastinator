@@ -7,7 +7,16 @@
 //   d.element, d.body (the .dlg-body: a caller adds its own nodes), d.result (a promise of the settled value), d.close(value)
 //   d.setBusy(on)  a boolean: while on, `aria-busy="true"` on the dialog, every action button and the close button `aria-disabled="true"` with
 //                  their clicks ignored, and the dialog behaves as a non-dismissible one (Esc, `cancel`, a close request); `d.close()` from
-//                  code still closes. Off restores all of it. `aria-disabled`, not `disabled`: a focused Save keeps the focus.
+//                  code still closes. Off restores all of it: each action goes back to its own state (an action that was disabled before stays
+//                  disabled). `aria-disabled`, not `disabled`: a focused Save keeps the focus.
+//   d.setAction(value, { disabled, reason, hidden })  (v1.3.8, item 11b) changes one action after open; each field is optional and keeps its value when
+//                  absent. An unknown value or a wrongly typed field is a TypeError.
+//
+// An action is `{ label, value, kind, closes, disabled, reason, hidden }` (v1.3.8, item 11b: the last three are new and optional, so a caller that passes none
+// behaves as before). `disabled: true` needs a non-empty `reason`: the button is disabled with a reason as menus.js does it (`aria-disabled="true"`, the
+// reason as `title` and, through `aria-describedby`, a hidden node's text; its clicks are ignored and it keeps the focus, never the `disabled` attribute).
+// `hidden: true` leaves the button out of the page's flow, the Tab order and the focus (a data dialog declares every action it can ever show at open, and
+// shows one by `setAction`).
 //   const yes = await confirmDialog(document, { title, text, confirmLabel, cancelLabel, danger, initialFocus });
 //   topDialog()  the top open dialog this module made (its element) or null; the toasts and the menus host use it.
 //   trapStep(count, index, shift)  the pure step of the Tab trap.
@@ -126,6 +135,16 @@ function unlisten(doc) {
   listening.delete(doc);
 }
 
+/** The `disabled`, `reason` and `hidden` of an action (or of a `setAction` change): types, and a reason whenever the result is disabled (`name` names the field's owner). */
+function checkActionState(a, fn, name, previous = { disabled: false, reason: '' }) {
+  if (a.disabled !== undefined) checkBoolean(a.disabled, fn, `${name}.disabled`);
+  if (a.hidden !== undefined) checkBoolean(a.hidden, fn, `${name}.hidden`);
+  if (a.reason !== undefined) checkString(a.reason, fn, `${name}.reason`);
+  const disabled = a.disabled ?? previous.disabled;
+  const reason = a.reason ?? previous.reason;
+  if (disabled && reason === '') throw new TypeError(`${fn}: ${name}.reason must be a non-empty string when the action is disabled`);
+}
+
 function checkActions(actions, fn) {
   if (!Array.isArray(actions)) throw new TypeError(`${fn}: actions must be an array`);
   const seen = new Set();
@@ -140,11 +159,12 @@ function checkActions(actions, fn) {
     if (a.kind !== undefined && !KINDS.includes(a.kind)) throw new TypeError(`${fn}: actions[${i}].kind must be primary, secondary or danger`);
     if (a.closes !== undefined) checkBoolean(a.closes, fn, `actions[${i}].closes`);
     if (a.closes === false) needsHandler = true;
+    checkActionState(a, fn, `actions[${i}]`);
   });
   return { values: seen, needsHandler };
 }
 
-/** Open a modal dialog; see the header. Returns a frozen { element, body, result, close(value = DISMISS), setBusy(on) }. */
+/** Open a modal dialog; see the header. Returns a frozen { element, body, result, close(value = DISMISS), setBusy(on), setAction(value, change) }. */
 export function openDialog(doc, options = {}) {
   checkDoc(doc, 'openDialog');
   if (options === null || typeof options !== 'object') throw new TypeError('openDialog: options must be an object');
@@ -211,6 +231,8 @@ export function openDialog(doc, options = {}) {
 
   dialog.append(head, body);
   const buttons = new Map();
+  /** value -> { disabled, reason, hidden, why }: each action's own state (setBusy restores from it). */
+  const states = new Map();
   if (actions.length > 0 || note !== '') {
     const bar = doc.createElement('div');
     bar.className = 'dlg-actions';
@@ -228,6 +250,12 @@ export function openDialog(doc, options = {}) {
       b.textContent = a.label;
       buttons.set(a.value, b);
       bar.append(b);
+      // the node `aria-describedby` points at while the action is disabled (menus.js' rule); hidden, outside the button
+      const why = doc.createElement('span');
+      why.hidden = true;
+      why.id = `mp-dlg-${n}-reason-${buttons.size}`;
+      bar.append(why);
+      states.set(a.value, { disabled: a.disabled === true, reason: a.reason ?? '', hidden: a.hidden === true, why });
     }
     dialog.append(bar);
   }
@@ -244,11 +272,12 @@ export function openDialog(doc, options = {}) {
     frame.resolve = resolve;
   });
 
+  const isShown = (value) => !states.get(value).hidden;
   const applyInitialFocus = () => {
     let target = null;
-    if (initialFocus === 'first') target = candidatesOf(body)[0] ?? buttons.values().next().value ?? heading;
+    if (initialFocus === 'first') target = candidatesOf(body)[0] ?? [...buttons.entries()].find(([value]) => isShown(value))?.[1] ?? heading;
     else if (initialFocus === 'title') target = heading;
-    else target = buttons.get(initialFocus);
+    else target = isShown(initialFocus) ? buttons.get(initialFocus) : heading;
     target.focus();
   };
 
@@ -277,26 +306,55 @@ export function openDialog(doc, options = {}) {
     frame.resolve(value);
   }
 
+  /** Put one action's own state in the page: hidden, `aria-disabled` (its own disabled or the dialog's busy), `title` and the description. */
+  function paint(value) {
+    const b = buttons.get(value);
+    const st = states.get(value);
+    b.hidden = st.hidden;
+    if (st.disabled || frame.busy) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+    if (st.disabled) {
+      b.title = st.reason;
+      st.why.textContent = st.reason;
+      b.setAttribute('aria-describedby', st.why.id);
+    } else {
+      b.removeAttribute('title');
+      st.why.textContent = '';
+      b.removeAttribute('aria-describedby');
+    }
+  }
+
   function setBusy(on) {
     checkBoolean(on, 'setBusy', 'on');
     if (frame.settled) return;
     frame.busy = on;
-    const controls = [...buttons.values()];
-    if (closeX !== null) controls.push(closeX);
-    if (on) {
-      dialog.setAttribute('aria-busy', 'true');
-      for (const b of controls) b.setAttribute('aria-disabled', 'true');
-    } else {
-      dialog.removeAttribute('aria-busy');
-      for (const b of controls) b.removeAttribute('aria-disabled');
+    if (on) dialog.setAttribute('aria-busy', 'true');
+    else dialog.removeAttribute('aria-busy');
+    for (const value of buttons.keys()) paint(value);
+    if (closeX !== null) {
+      if (on) closeX.setAttribute('aria-disabled', 'true');
+      else closeX.removeAttribute('aria-disabled');
     }
   }
 
-  const handle = Object.freeze({ element: dialog, body, result, close: (value = DISMISS) => finish(value), setBusy });
+  function setAction(value, change) {
+    if (typeof value !== 'string' || !buttons.has(value)) throw new TypeError('setAction: value must be the value of an action of this dialog');
+    if (change === null || typeof change !== 'object') throw new TypeError('setAction: the change must be an object');
+    const st = states.get(value);
+    checkActionState(change, 'setAction', 'change', st);
+    if (frame.settled) return;
+    if (change.disabled !== undefined) st.disabled = change.disabled;
+    if (change.reason !== undefined) st.reason = change.reason;
+    if (change.hidden !== undefined) st.hidden = change.hidden;
+    paint(value);
+  }
+
+  for (const value of buttons.keys()) paint(value);
+  const handle = Object.freeze({ element: dialog, body, result, close: (value = DISMISS) => finish(value), setBusy, setAction });
 
   for (const a of actions) {
     buttons.get(a.value).addEventListener('click', () => {
-      if (frame.busy) return;
+      if (frame.busy || states.get(a.value).disabled) return;
       if (a.closes === false) {
         try {
           const out = onAction(a.value, handle);

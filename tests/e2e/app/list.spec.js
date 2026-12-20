@@ -399,7 +399,7 @@ test('L6. set colour from the swatches and Undo: a colour that was absent is rem
 
 // ---------- L7: the toolbar menu ----------
 
-test('L7. the toolbar menu: Search, Filter, Sort and Settings, by mouse and by keyboard @smoke', async ({ page }) => {
+test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings, by mouse and by keyboard @smoke', async ({ page }) => {
   await seedApp(page, 'v1-classic-shared-files');
   await openList(page);
   const more = page.getByRole('button', { name: 'More options', exact: true });
@@ -413,7 +413,9 @@ test('L7. the toolbar menu: Search, Filter, Sort and Settings, by mouse and by k
   // the mouse
   await more.click();
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveCount(4);
+  // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
+  await expect(menu.getByRole('menuitem')).toHaveCount(5);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Search tasks…search bar', 'Filter…by text', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
   await expect(item(/^Search tasks…/)).toHaveText('Search tasks…search bar');
   await expect(item(/^Filter…/)).toHaveText('Filter…by text');
@@ -466,6 +468,10 @@ test('L7. the toolbar menu: Search, Filter, Sort and Settings, by mouse and by k
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('ArrowUp');
+  await expect(item('Settings')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(item(/^Export all tasks/)).toBeFocused(); // v1.3.8: the item before Settings
+  await page.keyboard.press('ArrowDown');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(item(/^Search tasks…/)).toBeFocused();

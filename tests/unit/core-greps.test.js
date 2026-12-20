@@ -6,8 +6,9 @@
 //             adapters, so no module can bypass the lock helper or the adapter's event filter;
 //   no DOM    no `document` or `window` identifier in src/core/ outside adapters.js (§3: pure logic has no DOM access); `navigator`
 //             stays allowed (v1.2.5's core/storage.js needs navigator.storage);
-//   the open  adapters.js holds exactly one `.open(` call, of the form `<identifier>.open(<identifier>, 1)`, and no deleteDatabase
-//             (§4.1: v2 opens the files database only with the literal 1; v1.2.2 keeps this grep);
+//   the open  adapters.js holds exactly one `.open(` call of the form `<identifier>.open(<identifier>, 1)` (every other `.open(` there passes an
+//             options object), exactly one `deleteDatabase(` whose argument is `PREVIEW_DB`, and the only `databases(` call (§4.1: v2 opens the
+//             files database only with the literal 1; v1.2.2 keeps this grep; v1.3.8 changes it on purpose for the preview copy's lifecycle, §4.10);
 //   ids       src/core/ids.js has no Math.random;
 //   versioned no file of src/ but adapters.js has an `.open(` call whose second argument is a number literal (v1.2.2: db.js opens through the
 //   open      adapters, which always pass the literal 1);
@@ -87,6 +88,12 @@
 //             in src/ui/. Over the eight files of the list (src/ui/{list,list-model,card,actions,searchbar,sort,md-dom}.js and src/theme/usercolor.js, which
 //             are also in PREVIEW_FILES): no `setAttribute('style'`, no `.cssText`, no `setAttribute('href'` or `setAttribute('src'`, a `.href =` assignment
 //             only in md-dom.js and card.js, a `.src =` assignment only in card.js. md-dom.js holds no HTML sink (the sink rule, with a planted case).
+//   data      (v1.3.8, item 6) in the fixed list DATA_FILES (data-model, download, exporter, notices, foreign, import, settings/data; missing files
+//             skipped): `createObjectURL`, `new Blob(` and `.href =` only in download.js, except `.href = 'v1/'` (that exact literal) in notices.js;
+//             `.download =` only in download.js; no FileReader, readAsDataURL, `blob:` or `data:` literal, window.open, `.target =`, location writes,
+//             `setAttribute('href'|'src'|'style'`, `.cssText` or `.innerHTML`. Also v1.3.8: createPreviewCopyAdapter( only in adapters.js' definition
+//             and src/main.js, the copy adapter's `.remove(` only in previewcopy.js inside the `locks.request(LOCK_PREVIEW, { ifAvailable: true }, ...)`
+//             callback, and the new files in PREVIEW_FILES.
 //             v1.3.7 adds src/ui/{dialog-task,task-model,keyboard}.js to those files and to PREVIEW_FILES (src/core/tasksave.js joins PREVIEW_FILES).
 //   task      (v1.3.7, brief "Changed, unit") the task dialog and its sequence make no URL and open no page: in src/ui/dialog-task.js, src/ui/task-model.js,
 //             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
@@ -185,16 +192,90 @@ function domUses(sources) {
   return found;
 }
 
-/** The problems of the open rule in `adapters` (the text of adapters.js): [] when it holds exactly one `<id>.open(<id>, 1)` and no deleteDatabase. */
+/**
+ * The problems of the open rule in `adapters` (the text of adapters.js). Changes on purpose in v1.3.8 (the preview copy's lifecycle, §4.10):
+ * it holds exactly one `<id>.open(<id>, 1)` (the one versioned open; every other `.open(` there passes an options object, as the preview
+ * copy adapter's calls through `createIdbAdapter` do), exactly one `deleteDatabase(` whose argument is `PREVIEW_DB` (and no other use of
+ * the word), and exactly one `databases(` call.
+ */
 function openProblems(adapters) {
   const code = stripComments(adapters);
   const problems = [];
-  const calls = code.match(/\.open\s*\(/g) ?? [];
-  if (calls.length !== 1) problems.push(`${calls.length} .open( calls, expected exactly 1`);
   const literal = code.match(/\b[A-Za-z_$][\w$]*\.open\(\s*[A-Za-z_$][\w$]*\s*,\s*1\s*\)/g) ?? [];
   if (literal.length !== 1) problems.push(`${literal.length} calls of the form <identifier>.open(<identifier>, 1), expected exactly 1`);
-  if (/deleteDatabase/.test(code)) problems.push('deleteDatabase');
+  const others = (code.match(/\.open\s*\(/g) ?? []).length - literal.length;
+  const withOptions = (code.match(/\.open\s*\([^,()]+,\s*\{/g) ?? []).length;
+  if (others !== withOptions) problems.push(`${others - withOptions} .open( calls that are neither the versioned open nor given an options object`);
+  const deletes = code.match(/\bdeleteDatabase\b/g) ?? [];
+  const goodDeletes = code.match(/\.deleteDatabase\(\s*PREVIEW_DB\s*\)/g) ?? [];
+  if (deletes.length !== 1 || goodDeletes.length !== 1) problems.push('deleteDatabase: expected exactly one call, with the argument PREVIEW_DB');
+  const lists = code.match(/\bdatabases\s*\(/g) ?? [];
+  if (lists.length !== 1) problems.push(`${lists.length} databases( calls, expected exactly 1`);
   return problems;
+}
+
+/** [{ file, rule }] for every `deleteDatabase` word and every `databases(` call outside adapters.js (v1.3.8). */
+function databaseCalls(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === ADAPTERS) continue;
+    const code = stripComments(text);
+    if (/\bdeleteDatabase\b/.test(code)) found.push({ file, rule: 'deleteDatabase' });
+    if (/\bdatabases\s*\(/.test(code)) found.push({ file, rule: 'databases(' });
+  }
+  return found;
+}
+
+const MAIN = 'src/main.js';
+const PREVIEWCOPY = 'src/core/previewcopy.js';
+
+/** The number of `createPreviewCopyAdapter(` calls in `code`, minus the definition (`function createPreviewCopyAdapter(`). */
+const adapterConstructions = (code) => (code.match(/\bcreatePreviewCopyAdapter\s*\(/g) ?? []).length - (code.match(/\bfunction\s+createPreviewCopyAdapter\s*\(/g) ?? []).length;
+
+/**
+ * [{ file, rule }] for the preview copy adapter's construction and removal (v1.3.8, item 6): `createPreviewCopyAdapter(` is called only in
+ * src/main.js, at most once there (exactly once as soon as main.js builds the copy with `createPreviewCopy(`); a `.remove(` on the copy adapter
+ * (the name `copyAdapter`, or a name assigned from `createPreviewCopyAdapter(`, also by a bracket or a destructuring) only in
+ * src/core/previewcopy.js, once, inside the callback of `locks.request(LOCK_PREVIEW, { ifAvailable: true }, ...)`.
+ */
+function copyAdapterUses(sources) {
+  const found = [];
+  const names = new Set(['copyAdapter']);
+  for (const text of Object.values(sources)) {
+    for (const m of stripComments(text).matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*createPreviewCopyAdapter\s*\(/g)) names.add(m[1]);
+  }
+  const alt = [...names].map((n) => n.replace(/\$/g, '\\$')).join('|');
+  const removeCall = new RegExp(`\\b(?:${alt})\\s*(?:\\.\\s*remove\\s*\\(|\\[\\s*['"\`]remove['"\`]\\s*\\]|\\.\\s*remove\\b(?!\\s*\\())`, 'g');
+  const destructure = new RegExp(`\\}\\s*=\\s*(?:${alt})\\b`);
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    if (file !== ADAPTERS) {
+      const n = adapterConstructions(code);
+      if (n > 0 && file !== MAIN) found.push({ file, rule: 'createPreviewCopyAdapter( outside src/main.js' });
+      if (file === MAIN && n > 1) found.push({ file, rule: 'createPreviewCopyAdapter( more than once in src/main.js' });
+      if (file === MAIN && /\bcreatePreviewCopy\s*\(/.test(code) && n !== 1) found.push({ file, rule: 'src/main.js builds the copy without exactly one createPreviewCopyAdapter(' });
+    }
+    if (file === ADAPTERS) continue;
+    const removes = [...code.matchAll(removeCall)];
+    if (removes.length > 0 && file !== PREVIEWCOPY) found.push({ file, rule: 'copy adapter remove outside src/core/previewcopy.js' });
+    if (file !== PREVIEWCOPY && destructure.test(code)) found.push({ file, rule: 'copy adapter destructured' });
+    if (file === PREVIEWCOPY) {
+      if (removes.length !== 1) {
+        found.push({ file, rule: `${removes.length} copy adapter remove calls, expected exactly 1` });
+        continue;
+      }
+      let inside = false;
+      for (const m of code.matchAll(/\.request\s*\(/g)) {
+        const open = m.index + m[0].length - 1;
+        const args = argumentText(code, open);
+        if (!/^\s*LOCK_PREVIEW\s*,\s*\{\s*ifAvailable\s*:\s*true\s*\}\s*,/.test(args)) continue;
+        const start = open + 1;
+        if (removes[0].index >= start && removes[0].index < start + args.length) inside = true;
+      }
+      if (!inside) found.push({ file, rule: 'copy adapter remove outside the locks.request(LOCK_PREVIEW, { ifAvailable: true }, ...) callback' });
+    }
+  }
+  return found;
 }
 
 /** Uses of Math.random in the text of ids.js. */
@@ -562,6 +643,9 @@ const PREVIEW_FILES = [
   'src/theme/usercolor.js',
   // v1.3.7: the task dialog, its pieces and its save sequence
   'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js', 'src/core/tasksave.js',
+  // v1.3.8: the Data tab and every surface over stored data (skipped while missing; Part 1 writes the whole list, the later parts only create the files)
+  'src/core/previewcopy.js', 'src/ui/data-model.js', 'src/ui/download.js', 'src/ui/exporter.js', 'src/ui/notices.js', 'src/ui/foreign.js',
+  'src/ui/import.js', 'src/ui/settings/data.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -778,28 +862,79 @@ describe('no DOM in src/core/ outside adapters.js', () => {
   });
 });
 
-describe('the open: adapters.js opens the files database only with the literal 1 and never deletes a database', () => {
-  test('adapters.js holds exactly one .open( call, of the form <identifier>.open(<identifier>, 1), and no deleteDatabase', () => {
+describe('the open: adapters.js opens the files database only with the literal 1, and deletes only mpPreview (v1.3.8 changes this on purpose)', () => {
+  test('adapters.js holds exactly one <identifier>.open(<identifier>, 1), exactly one deleteDatabase( of PREVIEW_DB and the only databases( call', () => {
     assert.deepEqual(openProblems(readSources()[ADAPTERS]), []);
   });
 
-  test('no other file of src/ has a deleteDatabase', () => {
-    for (const [file, text] of Object.entries(readSources())) {
-      if (file === ADAPTERS) continue;
-      assert.doesNotMatch(stripComments(text), /\bdeleteDatabase\b/, file);
-    }
+  test('no other file of src/ has a deleteDatabase or a databases( call', () => {
+    assert.deepEqual(databaseCalls(readSources()), []);
   });
 
-  test('planted sources: a variable version, a second open, a deleteDatabase and a missing open fail; a comment about them does not', () => {
-    assert.deepEqual(openProblems('const r = factory.open(name, 1);'), []);
-    assert.deepEqual(openProblems('const r = factory.open(name, 1); // factory.open(name, version) and deleteDatabase\n/* x.open(a, 2) */'), []);
-    assert.equal(openProblems('const r = factory.open(name, version);').length, 1);
-    assert.equal(openProblems('const r = factory.open(name, 2);').length, 1);
-    assert.equal(openProblems('const r = factory.open(name);').length, 1);
-    assert.equal(openProblems('const r = factory.open(name, 1); const q = factory.open(other, 1);').length, 2);
-    assert.equal(openProblems('const r = factory.open(name, 1); const q = f.open(a, v);').length, 1);
-    assert.deepEqual(openProblems('const r = factory.open(name, 1); factory.deleteDatabase(name);'), ['deleteDatabase']);
-    assert.equal(openProblems('const nothing = 1;').length, 2);
+  test('planted sources: a variable version, a second versioned open, a second or another deleteDatabase, a second databases( and a missing open fail; a comment about them does not', () => {
+    const base = 'const r = factory.open(name, 1); f.deleteDatabase(PREVIEW_DB); const l = f.databases();';
+    assert.deepEqual(openProblems(base), []);
+    assert.deepEqual(openProblems(`${base} // factory.open(name, version) and f.deleteDatabase(FILES_DB) and x.databases()\n/* x.open(a, 2) */`), []);
+    assert.deepEqual(openProblems(`${base} const o = idb.open(PREVIEW_DB, { timeoutMs, create: false });`), [], 'the preview copy adapter opens through createIdbAdapter with an options object');
+    assert.equal(openProblems(base.replace('open(name, 1)', 'open(name, version)')).length, 2, 'a variable version is not the versioned open and has no options object');
+    assert.equal(openProblems(base.replace('open(name, 1)', 'open(name, 2)')).length, 2);
+    assert.equal(openProblems(base.replace('factory.open(name, 1);', 'factory.open(name);')).length, 2);
+    assert.equal(openProblems(`${base} const q = factory.open(other, 1);`).length, 1, 'a second versioned open');
+    assert.equal(openProblems(`${base} const q = f.open(a, v);`).length, 1, 'an open with a variable second argument');
+    assert.equal(openProblems(`${base} f.deleteDatabase(PREVIEW_DB);`).length, 1, 'a second deleteDatabase');
+    assert.equal(openProblems(base.replace('deleteDatabase(PREVIEW_DB)', 'deleteDatabase(FILES_DB)')).length, 1, 'a deleteDatabase of another database');
+    assert.equal(openProblems(base.replace('deleteDatabase(PREVIEW_DB)', "deleteDatabase('mpPreview')")).length, 1, 'the argument is the constant, not a literal');
+    assert.equal(openProblems(base.replace('f.deleteDatabase(PREVIEW_DB);', '')).length, 1, 'no deleteDatabase at all');
+    assert.equal(openProblems(`${base} const m = f.databases();`).length, 1, 'a second databases(');
+    assert.equal(openProblems(base.replace('const l = f.databases();', '')).length, 1, 'no databases( at all');
+    assert.equal(openProblems('const nothing = 1;').length, 3);
+  });
+
+  test('planted sources: a deleteDatabase or a databases( in db.js or a ui file fails; a comment passes', () => {
+    assert.deepEqual(databaseCalls({ [DB]: 'f.deleteDatabase(PREVIEW_DB);' }), [{ file: DB, rule: 'deleteDatabase' }]);
+    assert.deepEqual(databaseCalls({ [DB]: 'f.deleteDatabase(name);' }), [{ file: DB, rule: 'deleteDatabase' }]);
+    assert.deepEqual(databaseCalls({ [DB]: 'const l = await indexedDB.databases();' }), [{ file: DB, rule: 'databases(' }]);
+    assert.deepEqual(databaseCalls({ 'src/ui/x.js': 'x.databases ();' }), [{ file: 'src/ui/x.js', rule: 'databases(' }]);
+    assert.deepEqual(databaseCalls({ [DB]: '// f.deleteDatabase(x) and x.databases()\n/* deleteDatabase */ const databases = 1;' }), []);
+    assert.deepEqual(databaseCalls({ [ADAPTERS]: 'f.deleteDatabase(PREVIEW_DB); f.databases();' }), [], 'adapters.js is judged by openProblems');
+  });
+});
+
+describe('the preview copy adapter: built once in src/main.js, removed only inside mp.preview in previewcopy.js (v1.3.8, item 6)', () => {
+  const LOCKED = "await adapters.locks.request(LOCK_PREVIEW, { ifAvailable: true }, async (lock) => { if (lock === null) return 1; await copyAdapter.remove(); });";
+
+  test('the real tree passes, and adapters.js defines createPreviewCopyAdapter and previewcopy.js removes (the rules are not vacuous)', () => {
+    const sources = readSources();
+    assert.deepEqual(copyAdapterUses(sources), []);
+    assert.match(stripComments(sources[ADAPTERS]), /\bfunction\s+createPreviewCopyAdapter\s*\(/);
+    assert.match(stripComments(sources[PREVIEWCOPY]), /\bcopyAdapter\s*\.\s*remove\s*\(/);
+    assert.match(stripComments(sources[PREVIEWCOPY]), /\.request\s*\(\s*LOCK_PREVIEW\s*,\s*\{\s*ifAvailable\s*:\s*true\s*\}/);
+  });
+
+  test('planted: a second construction in src/ui/ or in main.js fails; the one in main.js passes (the definition in adapters.js never counts)', () => {
+    assert.deepEqual(copyAdapterUses({ [MAIN]: 'const copyAdapter = createPreviewCopyAdapter();' }), []);
+    assert.deepEqual(copyAdapterUses({ [ADAPTERS]: 'export function createPreviewCopyAdapter({ factory } = {}) { return 1; }' }), []);
+    assert.deepEqual(copyAdapterUses({ 'src/ui/settings/data.js': 'const c = createPreviewCopyAdapter();' }).map((u) => u.rule), ['createPreviewCopyAdapter( outside src/main.js']);
+    assert.deepEqual(copyAdapterUses({ [MAIN]: 'const a = createPreviewCopyAdapter(); const b = createPreviewCopyAdapter();' }).map((u) => u.rule), ['createPreviewCopyAdapter( more than once in src/main.js']);
+    assert.equal(copyAdapterUses({ [MAIN]: 'const copy = createPreviewCopy({ adapters });' }).length, 1, 'main.js builds the copy but not its adapter');
+    assert.deepEqual(copyAdapterUses({ [MAIN]: 'const copyAdapter = createPreviewCopyAdapter(); const copy = createPreviewCopy({ copyAdapter });' }), []);
+  });
+
+  test('planted: a remove outside previewcopy.js, before the request, a second one, or by bracket, rename or destructuring, fails; the real shape passes', () => {
+    assert.deepEqual(copyAdapterUses({ [PREVIEWCOPY]: LOCKED }), []);
+    assert.deepEqual(copyAdapterUses({ [PREVIEWCOPY]: `await copyAdapter.remove(); ${LOCKED.replace('await copyAdapter.remove();', '')}` }).map((u) => u.rule),
+      ['copy adapter remove outside the locks.request(LOCK_PREVIEW, { ifAvailable: true }, ...) callback']);
+    assert.equal(copyAdapterUses({ [PREVIEWCOPY]: `${LOCKED} await copyAdapter.remove();` }).length, 1, 'a second remove');
+    assert.equal(copyAdapterUses({ [PREVIEWCOPY]: LOCKED.replace('{ ifAvailable: true }', '{}') }).length, 1, 'a request without ifAvailable is not the one');
+    assert.equal(copyAdapterUses({ [PREVIEWCOPY]: LOCKED.replace('LOCK_PREVIEW', 'LOCK_TASKS') }).length, 1, 'another lock is not the one');
+    assert.deepEqual(copyAdapterUses({ 'src/ui/settings/data.js': 'await copyAdapter.remove();' }).map((u) => u.rule), ['copy adapter remove outside src/core/previewcopy.js']);
+    assert.equal(copyAdapterUses({ 'src/ui/x.js': "await copyAdapter['remove']();" }).length, 1);
+    assert.equal(copyAdapterUses({ 'src/ui/x.js': 'const go = copyAdapter.remove; go();' }).length, 1);
+    assert.equal(copyAdapterUses({ 'src/ui/x.js': 'const { remove } = copyAdapter; remove();' }).length, 1);
+    const renamed = { [MAIN]: 'const gone = createPreviewCopyAdapter();', 'src/ui/x.js': 'await gone.remove();' };
+    assert.deepEqual(copyAdapterUses(renamed).map((u) => u.file), ['src/ui/x.js'], 'a name assigned from createPreviewCopyAdapter( is the copy adapter too');
+    assert.deepEqual(copyAdapterUses({ 'src/ui/x.js': 'local.remove(key); store.remove(id); copyAdapterX.remove(1);\n// copyAdapter.remove()' }), [], 'other removes and comments pass');
+    assert.deepEqual(copyAdapterUses({ [PREVIEWCOPY]: '// copyAdapter.remove() inside the lock only\nconst x = 1;' }).map((u) => u.rule), ['0 copy adapter remove calls, expected exactly 1']);
   });
 });
 
@@ -1580,6 +1715,28 @@ describe('v1.3.4 skeleton: the preview files and the colors rule hold the new fx
   });
 });
 
+describe('v1.3.8 skeleton: the preview files hold the Data tab\'s modules (item 6)', () => {
+  test('PREVIEW_FILES holds every new src/ file of items 4 and 7 to 22 (skipped while missing); a planted one that names a storage API is found', () => {
+    const files = ['src/core/previewcopy.js', 'src/ui/data-model.js', 'src/ui/download.js', 'src/ui/exporter.js', 'src/ui/notices.js', 'src/ui/foreign.js',
+      'src/ui/import.js', 'src/ui/settings/data.js'];
+    for (const f of files) assert.ok(PREVIEW_FILES.includes(f), f);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-greps-'));
+    try {
+      assert.deepEqual(previewFileStorageWords(root), [], 'missing files are skipped');
+      fs.mkdirSync(path.join(root, 'src/core'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'src/ui/settings'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'src/core/previewcopy.js'), '// it never reads indexedDB itself\n');
+      fs.writeFileSync(path.join(root, 'src/ui/settings/data.js'), 'const lock = navigator.locks;\n');
+      fs.writeFileSync(path.join(root, 'src/ui/notices.js'), 'export const ok = 1;\n');
+      assert.deepEqual(previewFileStorageWords(root), [
+        { file: 'src/core/previewcopy.js', text: 'indexedDB' }, { file: 'src/ui/settings/data.js', text: 'navigator.locks' },
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
   test('PREVIEW_FILES holds src/ui/pointer-drag.js (skipped while missing); a planted one that names a storage API is found', () => {
     assert.ok(PREVIEW_FILES.includes('src/ui/pointer-drag.js'));
@@ -1660,6 +1817,132 @@ function taskUses(sources) {
   }
   return found;
 }
+
+/**
+ * The Data files (v1.3.8, item 6): the fixed list the data rule judges; a file that does not exist yet is skipped (Parts 1 and 2 run in
+ * parallel, the later parts create the rest). `keyboard.js` stays in TASK_FILES.
+ */
+const DATA_FILES = [
+  'src/ui/data-model.js', 'src/ui/download.js', 'src/ui/exporter.js', 'src/ui/notices.js', 'src/ui/foreign.js', 'src/ui/import.js', 'src/ui/settings/data.js',
+];
+const DOWNLOAD = 'src/ui/download.js';
+const NOTICES = 'src/ui/notices.js';
+
+/**
+ * [{ file, rule }] for the Data files' forbidden ways to make a URL, read a file's bytes or open a page. `createObjectURL`, `new Blob(` and `.href =`
+ * only in src/ui/download.js (the one object URL of an export), except `.href = 'v1/'` (that exact string literal as the whole right-hand side) in
+ * src/ui/notices.js (the classic link); `.download =` only in download.js; nowhere `FileReader`, `readAsDataURL`, a literal starting `blob:` or
+ * `data:`, `window.open`, `.target =`, `location.assign|replace|href` (a reload is `location.reload()`, main.js only), `setAttribute('href'|'src'|
+ * 'style'`, `.cssText`, `.innerHTML` (a bracket write of `href`, `download`, `target`, `innerHTML` or `cssText` too).
+ */
+function dataUses(sources) {
+  const found = [];
+  const names = [
+    ['FileReader', /\bFileReader\b/], ['readAsDataURL', /\breadAsDataURL\b/],
+    ['window.open', /\bwindow\s*\.\s*open\s*\(/], ['.target =', /\.\s*target\s*=(?!=)/], ['location.assign', /\blocation\s*\.\s*assign\b/],
+    ['location.replace', /\blocation\s*\.\s*replace\b/], ['location.href', /\blocation\s*\.\s*href\b/],
+    ["setAttribute('href')", /\.setAttribute\s*\(\s*(['"`])href\1/i], ["setAttribute('src')", /\.setAttribute\s*\(\s*(['"`])src\1/i],
+    ["setAttribute('style')", /\.setAttribute\s*\(\s*(['"`])style\1/i], ['cssText', /\bcssText\b/], ['innerHTML', /\binnerHTML\b/],
+    ['bracket write', /\[\s*(['"`])(?:href|download|target|innerHTML|cssText)\1\s*\]\s*=(?!=)/],
+  ];
+  for (const [file, text] of Object.entries(sources)) {
+    if (!DATA_FILES.includes(file)) continue;
+    const code = stripComments(text);
+    for (const [rule, re] of names) if (re.test(code)) found.push({ file, rule });
+    if (literalTexts(code).some((lit) => /^(?:blob|data):/.test(lit))) found.push({ file, rule: 'blob: or data: literal' });
+    if (file !== DOWNLOAD) {
+      if (/\bcreateObjectURL\b/.test(code)) found.push({ file, rule: 'createObjectURL' });
+      if (/\bnew\s+Blob\s*\(/.test(code)) found.push({ file, rule: 'new Blob(' });
+      if (/\.\s*download\s*\+?=(?!=)/.test(code)) found.push({ file, rule: '.download =' });
+      for (const m of code.matchAll(/\.\s*href\s*\+?=(?!=)([^;\n]*)/g)) {
+        if (file === NOTICES && /^\s*'v1\/'\s*$/.test(m[1])) continue;
+        found.push({ file, rule: '.href =' });
+      }
+    }
+  }
+  return found;
+}
+
+describe('data: one object URL and one download link, in src/ui/download.js; no other way to make a URL, read a file or open a page (v1.3.8, item 6)', () => {
+  test('the real tree: no forbidden use in the Data files that exist', () => {
+    assert.deepEqual(dataUses(readSources()), []);
+  });
+
+  test('every Data file is in PREVIEW_FILES; download.js holds the one object URL (skipped while download.js is missing: Integrate checks it runs)', (t) => {
+    for (const f of DATA_FILES) assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
+    for (const f of ['src/core/previewcopy.js']) assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
+    const sources = readSources();
+    if (!Object.hasOwn(sources, DOWNLOAD)) {
+      t.skip('src/ui/download.js does not exist yet');
+      return;
+    }
+    assert.match(stripComments(sources[DOWNLOAD]), /\bcreateObjectURL\b/);
+    assert.match(stripComments(sources[DOWNLOAD]), /\.\s*download\s*=/);
+  });
+
+  test('planted: createObjectURL, new Blob( and .href = outside download.js fail; the same in download.js pass', () => {
+    const plant = (text, file) => dataUses({ [file]: text }).map((u) => u.rule);
+    for (const file of DATA_FILES.filter((f) => f !== DOWNLOAD)) {
+      assert.deepEqual(plant('const u = URL.createObjectURL(b);', file), ['createObjectURL'], file);
+      assert.deepEqual(plant('const b = new Blob([x]);', file), ['new Blob('], file);
+      assert.deepEqual(plant('a.download = name;', file), ['.download ='], file);
+    }
+    assert.deepEqual(plant('a.href = url;', 'src/ui/exporter.js'), ['.href =']);
+    assert.deepEqual(plant('a.href=url;', 'src/ui/settings/data.js'), ['.href =']);
+    assert.deepEqual(plant('a.href += x;', 'src/ui/import.js'), ['.href =']);
+    assert.deepEqual(plant('const u = URL.createObjectURL(b); const b = new Blob([x]); a.href = u; a.download = n;', DOWNLOAD), []);
+  });
+
+  test("planted: link.href = url in notices.js fails, link.href = 'v1/' there passes; the exception is that exact literal and that file only", () => {
+    const plant = (text, file = NOTICES) => dataUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant('link.href = url;'), ['.href =']);
+    assert.deepEqual(plant("link.href = 'v1/';"), []);
+    assert.deepEqual(plant("link.href = 'v1/'\nlink.className = 'x';"), []);
+    assert.deepEqual(plant("link.href = 'v1/' + x;"), ['.href =']);
+    assert.deepEqual(plant("link.href = 'v1/x';"), ['.href =']);
+    assert.deepEqual(plant('link.href = "v1/";'), ['.href =']);
+    assert.deepEqual(plant("link.href = 'v1/' || url;"), ['.href =']);
+    assert.deepEqual(plant("link.href = 'v1/';", 'src/ui/exporter.js'), ['.href ='], 'only notices.js has the exception');
+    assert.deepEqual(plant("link.href = 'v1/';", 'src/ui/settings/data.js'), ['.href =']);
+    assert.deepEqual(plant("if (a.href === b.href) {} if (a.href !== 'v1/') {}"), [], 'a comparison is no assignment');
+  });
+
+  test("planted: 'blob:' + x and a data: template fail anywhere in the Data files, a mention in the middle of a string passes", () => {
+    const plant = (text, file) => dataUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant("const u = 'blob:' + x;", 'src/ui/settings/data.js'), ['blob: or data: literal']);
+    assert.deepEqual(plant('const u = `data:text/plain,${x}`;', 'src/ui/import.js'), ['blob: or data: literal']);
+    assert.deepEqual(plant("const u = 'blob:' + x;", DOWNLOAD), ['blob: or data: literal'], 'not even download.js builds one by hand');
+    assert.deepEqual(plant('const s = "no blob: or data: here";', 'src/ui/data-model.js'), []);
+  });
+
+  test('planted: each other banned name fails in every Data file, comments and other files pass', () => {
+    const at = (...parts) => parts.join('.'); // built, so specs-grep.test.js does not read them as navigation of this file
+    const cases = [
+      ['const r = new FileReader(); r.readAsDataURL(f);', ['FileReader', 'readAsDataURL']],
+      [`${at('window', 'open')}(u, '_blank');`, ['window.open']],
+      ["a.target = '_blank';", ['.target =']],
+      [`${at('location', 'assign')}(u);`, ['location.assign']],
+      [`${at('location', 'replace')}(u);`, ['location.replace']],
+      [`${at('location', 'href')} = u;`, ['location.href', '.href =']],
+      ["a.setAttribute('href', u);", ["setAttribute('href')"]],
+      ['img.setAttribute("src", u);', ["setAttribute('src')"]],
+      ["el.setAttribute('style', 'color: red');", ["setAttribute('style')"]],
+      ['el.style.cssText = x;', ['cssText']],
+      ['el.innerHTML = x;', ['innerHTML']],
+      ["a['href'] = u;", ['bracket write']],
+      ["a['download'] = n;", ['bracket write']],
+    ];
+    for (const file of DATA_FILES) {
+      for (const [text, rules] of cases) {
+        const expected = file === DOWNLOAD ? rules.filter((r) => r !== '.href =') : rules; // download.js may assign .href (its one link), not through location
+        assert.deepEqual(dataUses({ [file]: text }).map((u) => u.rule), expected, `${file}: ${text}`);
+      }
+    }
+    assert.deepEqual(dataUses({ 'src/ui/settings/data.js': '// no createObjectURL, no FileReader, el.innerHTML or an open call here\nif (e.target === x) {} const t = e.target;' }), []);
+    assert.deepEqual(dataUses({ 'src/ui/card.js': 'a.href = u; el.innerHTML = x; const b = new Blob([1]);' }), [], 'only the Data files are judged');
+    assert.deepEqual(dataUses({ 'src/ui/keyboard.js': 'a.href = u;' }), [], 'keyboard.js stays in TASK_FILES');
+  });
+});
 
 describe('list: every write is a store operation, and the list files put no markup, style string or link by attribute (v1.3.6)', () => {
   test('the real tree: no mutateTasks call in src/ui/, and no forbidden use in the eleven list files', () => {

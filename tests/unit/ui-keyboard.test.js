@@ -3,10 +3,12 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): `e.key.toLowerCase() === 'n'`
 // (Shift+N opens a dialog), the field rule replaced by toasts.js' `isTextEntry` (a focused card checkbox opens one), `live` not consulted, `preventDefault`
 // dropped, `off()` not removing the listener.
+// v1.3.8 (item 10), the export key: the N guards reused (a focused field blocks Ctrl+S), `preventDefault` skipped on a repeat or when `live()` is false,
+// Alt or Shift accepted, Meta refused, `key` compared case-sensitively (Caps Lock `S` refused), `off()` not removing the listener.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { newKeyAllowed, wireNewKey } from '../../src/ui/keyboard.js';
+import { exportKeyAllowed, newKeyAllowed, wireExportKey, wireNewKey } from '../../src/ui/keyboard.js';
 
 const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
@@ -46,10 +48,12 @@ const FREE = Object.freeze({ dragActive: () => false, menuOpen: () => false });
 const allowed = (e, d = doc(), guards = FREE) => newKeyAllowed(e, d, guards);
 
 describe('importing the module in Node', () => {
-  test('it loads with no document and exports its two functions', () => {
+  test('it loads with no document and exports its four functions', () => {
     assert.equal(typeof globalThis.document, 'undefined');
     assert.equal(typeof newKeyAllowed, 'function');
     assert.equal(typeof wireNewKey, 'function');
+    assert.equal(typeof exportKeyAllowed, 'function');
+    assert.equal(typeof wireExportKey, 'function');
   });
 });
 
@@ -227,6 +231,139 @@ describe('wireNewKey', () => {
   test('nothing is added to the window when an argument is bad', () => {
     const win = fakeWin();
     assert.throws(() => wireNewKey(doc(), win, { onNew: () => {}, live: () => true }), TypeError);
+    assert.equal(win.listeners.size, 0);
+  });
+});
+
+// ---------- v1.3.8, item 10: the export key ----------
+
+const sEvent = (over = {}) => ({
+  key: 's', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false, keyCode: 83, defaultPrevented: false, target: BODY,
+  ...over,
+});
+
+describe('exportKeyAllowed: the table', () => {
+  test('Ctrl+S and Cmd+S match; Caps Lock S (key S, no Shift) matches too', () => {
+    assert.equal(exportKeyAllowed(sEvent()), true, 'Ctrl+S');
+    assert.equal(exportKeyAllowed(sEvent({ ctrlKey: false, metaKey: true })), true, 'Cmd+S');
+    assert.equal(exportKeyAllowed(sEvent({ key: 'S' })), true, 'Caps Lock');
+    assert.equal(exportKeyAllowed(sEvent({ ctrlKey: true, metaKey: true })), true, 'both');
+  });
+
+  test('a plain s, Shift, Alt and AltGr (Ctrl+Alt) do not match', () => {
+    assert.equal(exportKeyAllowed(sEvent({ ctrlKey: false })), false, 'plain s');
+    assert.equal(exportKeyAllowed(sEvent({ shiftKey: true, key: 'S' })), false, 'Ctrl+Shift+S');
+    assert.equal(exportKeyAllowed(sEvent({ altKey: true })), false, 'Ctrl+Alt+S');
+    assert.equal(exportKeyAllowed(sEvent({ altKey: true, ctrlKey: false, metaKey: true })), false, 'Cmd+Alt+S');
+    assert.equal(exportKeyAllowed(sEvent({ shiftKey: true, ctrlKey: false, metaKey: true, key: 'S' })), false, 'Cmd+Shift+S');
+  });
+
+  test('other keys do not match', () => {
+    for (const key of ['n', 'a', 'Enter', 'Control', 'Meta', 's ', 'ś', 'Dead', 'Unidentified', undefined]) assert.equal(exportKeyAllowed(sEvent({ key })), false, String(key));
+  });
+
+  test('a key another handler already handled does not match', () => {
+    assert.equal(exportKeyAllowed(sEvent({ defaultPrevented: true })), false);
+  });
+
+  test('no field, dialog, menu, drag or IME guard: it matches from an input, a textarea, a contenteditable and inside a dialog', () => {
+    for (const tag of ['input', 'textarea', 'select']) assert.equal(exportKeyAllowed(sEvent({ target: el(tag) })), true, tag);
+    assert.equal(exportKeyAllowed(sEvent({ target: el('div', { attrs: { contenteditable: 'true' } }) })), true, 'contenteditable');
+    assert.equal(exportKeyAllowed(sEvent({ isComposing: true, keyCode: 229 })), true, 'an IME key');
+    assert.equal(exportKeyAllowed(sEvent({ repeat: true })), true, 'a repeat still matches (it is prevented, not acted on)');
+  });
+
+  test('a bad event is a TypeError naming the function', () => {
+    assert.throws(() => exportKeyAllowed(null), /^TypeError: exportKeyAllowed: e must be an event$/);
+    assert.throws(() => exportKeyAllowed('s'), /^TypeError: exportKeyAllowed: e must be an event$/);
+  });
+});
+
+describe('wireExportKey', () => {
+  function fakeWin() {
+    const listeners = new Set();
+    return {
+      listeners,
+      addEventListener(type, fn) {
+        assert.equal(type, 'keydown');
+        listeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        assert.equal(type, 'keydown');
+        listeners.delete(fn);
+      },
+    };
+  }
+  const press = (win, e) => {
+    const calls = { prevented: 0 };
+    const fake = { ...e, preventDefault() { calls.prevented++; } };
+    for (const fn of [...win.listeners]) fn(fake);
+    return calls.prevented;
+  };
+  const wire = (over = {}) => {
+    const win = fakeWin();
+    const seen = { exports: 0 };
+    const off = wireExportKey(doc(), win, { onExport: () => { seen.exports++; }, live: () => true, ...over });
+    return { win, seen, off };
+  };
+
+  test('one keydown listener; Ctrl+S prevents the default and calls onExport once', () => {
+    const { win, seen } = wire();
+    assert.equal(win.listeners.size, 1);
+    assert.equal(press(win, sEvent()), 1);
+    assert.equal(seen.exports, 1);
+  });
+
+  test('it fires from a focused field and over an open dialog (no N guard is reused)', () => {
+    const win = fakeWin();
+    const seen = { exports: 0 };
+    wireExportKey(doc({ openDialogs: 1, activeElement: el('input') }), win, { onExport: () => { seen.exports++; }, live: () => true });
+    assert.equal(press(win, sEvent({ target: el('textarea') })), 1);
+    assert.equal(seen.exports, 1);
+  });
+
+  test('a repeat is prevented (no Save Page dialog) but exports nothing', () => {
+    const { win, seen } = wire();
+    assert.equal(press(win, sEvent({ repeat: true })), 1);
+    assert.equal(seen.exports, 0);
+  });
+
+  test('live() false: the default is still prevented, nothing is exported; asked at each key', () => {
+    let live = false;
+    const { win, seen } = wire({ live: () => live });
+    assert.equal(press(win, sEvent()), 1);
+    assert.equal(seen.exports, 0);
+    live = true;
+    assert.equal(press(win, sEvent()), 1);
+    assert.equal(seen.exports, 1);
+  });
+
+  test('keys that do not match do nothing: plain s, Ctrl+Shift+S, Ctrl+Alt+S, an already handled key', () => {
+    const { win, seen } = wire();
+    assert.equal(press(win, sEvent({ ctrlKey: false })), 0);
+    assert.equal(press(win, sEvent({ shiftKey: true, key: 'S' })), 0);
+    assert.equal(press(win, sEvent({ altKey: true })), 0);
+    assert.equal(press(win, sEvent({ defaultPrevented: true })), 0);
+    assert.equal(seen.exports, 0);
+  });
+
+  test('off() removes the listener', () => {
+    const { win, seen, off } = wire();
+    off();
+    assert.equal(win.listeners.size, 0);
+    assert.equal(press(win, sEvent()), 0);
+    assert.equal(seen.exports, 0);
+  });
+
+  test('bad arguments are TypeErrors naming wireExportKey, and nothing is added', () => {
+    const ok = { onExport: () => {}, live: () => true };
+    assert.throws(() => wireExportKey(null, fakeWin(), ok), /^TypeError: wireExportKey: doc must be a document$/);
+    assert.throws(() => wireExportKey(doc(), {}, ok), /^TypeError: wireExportKey: win must be a window$/);
+    assert.throws(() => wireExportKey(doc(), fakeWin(), null), /^TypeError: wireExportKey: /);
+    const win = fakeWin();
+    for (const name of ['onExport', 'live']) {
+      assert.throws(() => wireExportKey(doc(), win, { ...ok, [name]: undefined }), new RegExp(`^TypeError: wireExportKey: ${name} must be a function$`), name);
+    }
     assert.equal(win.listeners.size, 0);
   });
 });

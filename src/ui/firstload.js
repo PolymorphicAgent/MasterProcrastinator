@@ -4,6 +4,11 @@
 //
 //   const r = await runFirstLoad(document, { mode, store, local, version });   // a frozen { shown, why, saved }, never a rejection
 //
+// v1.3.8 (item 19): `options.previewCopy` is the page's preview copy (core/previewcopy.js; `null` in preview mode and when the page has none). Welcome awaits its
+// `status()` before it opens and, when a copy is `present`, its body gains a fourth paragraph with two buttons in the text: "Export it" (`exportCopy()`, then the
+// download) and "Delete it now" (the copy question of settings/data.js, stacked over Welcome; the copy is deleted only on its confirm). Closing Welcome never
+// deletes anything. `dialogs` (`{ openDialog, confirmDialog }`), `toast` and `save` are the test seams of v1.3.7's L5 (the page passes none).
+//
 // `shown` is 'about', 'welcome', 'whatsnew' or null; `why` is the plan's reason, or 'unavailable' (a file could not be fetched: nothing is marked, it
 // shows on a later load), 'busy' (a dialog or the menu was open when this one would open: nothing is marked) or 'error'; `saved` is whether the
 // mark landed (written or already there), false when it did not, null when there was nothing to mark. v2 writes neither `noFirstVisit` nor
@@ -11,8 +16,12 @@
 
 import { KEYS } from '../core/schema.js';
 import { firstLoadPlan } from '../core/whatsnew.js';
-import { openDialog, topDialog } from './dialogs.js';
+import { DATA_WORDS, copyDeleteOutcome, copyExportOutcome, exportGaps, exported, welcomeCopyText } from './data-model.js';
+import { confirmDialog, openDialog, topDialog } from './dialogs.js';
+import { saveFile } from './download.js';
 import { fetchAbout, fetchNotes, renderProjectMarkdown } from './project-md.js';
+import { askDeleteCopy } from './settings/data.js';
+import { showToast } from './toasts.js';
 
 const NO_FIRST_VISIT = 'noFirstVisit';
 
@@ -57,7 +66,97 @@ function makeScrollable(d) {
   d.body.setAttribute('aria-labelledby', d.element.getAttribute('aria-labelledby'));
 }
 
-function welcomeBody(doc) {
+/**
+ * The fourth paragraph of Welcome when the preview copy is present (item 19): its text, "Export it" and "Delete it now". The buttons are disabled while one
+ * action runs (`aria-disabled`, clicks ignored). Failures say their sentence in the paragraph; a deletion says "The preview copy is deleted." and takes the
+ * buttons away.
+ */
+function copyOffer(doc, env, status) {
+  const { copy, dialogs, toast, save } = env;
+  const p = doc.createElement('p');
+  p.className = 'welcome-copy';
+  p.tabIndex = -1;
+  const text = doc.createElement('span');
+  text.className = 'welcome-copy-text';
+  text.setAttribute('role', 'status');
+  text.textContent = welcomeCopyText(status.deleteAfter);
+  const exportBtn = doc.createElement('button');
+  exportBtn.type = 'button';
+  exportBtn.className = 'ghost-btn small';
+  exportBtn.textContent = DATA_WORDS.copyExportIt;
+  const deleteBtn = doc.createElement('button');
+  deleteBtn.type = 'button';
+  deleteBtn.className = 'ghost-btn small danger-btn';
+  deleteBtn.textContent = DATA_WORDS.copyDeleteIt;
+  p.append(text, ' ', exportBtn, ' ', deleteBtn);
+
+  let working = false;
+  const buttons = [exportBtn, deleteBtn];
+  const setWorking = (on) => {
+    working = on;
+    for (const b of buttons) {
+      if (on) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    }
+  };
+
+  async function exportIt() {
+    let res;
+    try {
+      res = await copy.exportCopy();
+    } catch (err) {
+      throwLater(err);
+      res = { status: 'failed', cause: 'unavailable' };
+    }
+    if (res.status === 'ok') {
+      save(doc, res.blob, res.name);
+      toast(doc, { text: exported(res.name), kind: 'info' });
+      const gaps = exportGaps({ unreadable: res.unreadable, skipped: res.skipped });
+      if (gaps !== null) {
+        dialogs.openDialog(doc, { title: gaps.title, content: [...gaps.paragraphs], actions: [{ label: DATA_WORDS.close, value: 'close', kind: 'primary' }], className: 'mp-gaps' });
+      }
+      return;
+    }
+    text.textContent = copyExportOutcome(res).text;
+  }
+
+  async function deleteIt() {
+    let yes;
+    try {
+      yes = await askDeleteCopy(doc, dialogs);
+    } catch (err) {
+      throwLater(err);
+      return;
+    }
+    if (yes !== true) return;
+    text.textContent = DATA_WORDS.copyDeleting;
+    let res;
+    try {
+      res = await copy.remove();
+    } catch (err) {
+      throwLater(err);
+      res = { status: 'failed', cause: 'unavailable' };
+    }
+    const out = copyDeleteOutcome(res);
+    text.textContent = out.text;
+    if (res.status === 'deleted') {
+      exportBtn.remove();
+      deleteBtn.remove();
+      p.focus();
+    }
+  }
+
+  const wire = (btn, fn) => btn.addEventListener('click', () => {
+    if (working) return;
+    setWorking(true);
+    fn().then(undefined, throwLater).then(() => setWorking(false));
+  });
+  wire(exportBtn, exportIt);
+  wire(deleteBtn, deleteIt);
+  return p;
+}
+
+function welcomeBody(doc, offer) {
   const p1 = doc.createElement('p');
   p1.textContent = WELCOME_TEXT.first;
   const p2 = doc.createElement('p');
@@ -67,28 +166,41 @@ function welcomeBody(doc) {
   link.href = 'v1/';
   link.textContent = WELCOME_TEXT.thirdLink;
   p3.append(WELCOME_TEXT.thirdBefore, link, WELCOME_TEXT.thirdAfter);
-  return [p1, p2, p3];
+  return offer === null ? [p1, p2, p3] : [p1, p2, p3, offer];
 }
 
-/** What the dialog of `plan` needs before it can open: null for Welcome, the rendered Markdown for About and What's new. Rejects on a failed fetch. */
-async function prepare(doc, plan) {
-  if (plan.show === 'welcome') return null;
+/**
+ * What the dialog of `plan` needs before it can open: for Welcome the preview copy's offer paragraph or null (the copy's `status()` never rejects; a copy
+ * that is not `present` offers nothing), the rendered Markdown for About and What's new. Rejects on a failed fetch.
+ */
+async function prepare(doc, plan, env) {
+  if (plan.show === 'welcome') {
+    if (env.copy === null) return null;
+    let status;
+    try {
+      status = await env.copy.status();
+    } catch (err) {
+      throwLater(err);
+      return null;
+    }
+    return status !== null && typeof status === 'object' && status.state === 'present' ? copyOffer(doc, env, status) : null;
+  }
   if (plan.show === 'about') return renderProjectMarkdown(doc, await fetchAbout(), { headingOffset: 1, dropTitle: true });
   const texts = await Promise.all(plan.minors.map((m) => fetchNotes(m)));
   return texts.map((t) => renderProjectMarkdown(doc, t, { headingOffset: 2 }));
 }
 
-function open(doc, plan, prepared) {
+function open(doc, plan, prepared, env) {
   const base = { dismissible: true, initialFocus: 'title' };
   if (plan.show === 'about') {
-    const d = openDialog(doc, { ...base, title: 'About Master Procrastinator', className: 'mp-about', content: [prepared], actions: [{ label: 'Get started', value: 'start', kind: 'primary' }] });
+    const d = env.dialogs.openDialog(doc, { ...base, title: 'About Master Procrastinator', className: 'mp-about', content: [prepared], actions: [{ label: 'Get started', value: 'start', kind: 'primary' }] });
     makeScrollable(d);
     return d;
   }
   if (plan.show === 'welcome') {
-    return openDialog(doc, { ...base, title: WELCOME_TEXT.title, className: 'mp-welcome', content: welcomeBody(doc), actions: [{ label: 'Get started', value: 'start', kind: 'primary' }] });
+    return env.dialogs.openDialog(doc, { ...base, title: WELCOME_TEXT.title, className: 'mp-welcome', content: welcomeBody(doc, prepared), actions: [{ label: 'Get started', value: 'start', kind: 'primary' }] });
   }
-  const d = openDialog(doc, { ...base, title: "What's new", className: 'mp-whatsnew', content: prepared, actions: [{ label: 'Done', value: 'done', kind: 'primary' }] });
+  const d = env.dialogs.openDialog(doc, { ...base, title: "What's new", className: 'mp-whatsnew', content: prepared, actions: [{ label: 'Done', value: 'done', kind: 'primary' }] });
   makeScrollable(d);
   return d;
 }
@@ -97,9 +209,19 @@ export async function runFirstLoad(doc, options) {
   try {
     if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw new TypeError('runFirstLoad: doc must be a document');
     if (options === null || typeof options !== 'object') throw new TypeError('runFirstLoad: options must be an object');
-    const { mode, store, local, version } = options;
+    const { mode, store, local, version, previewCopy = null, dialogs = { openDialog, confirmDialog }, toast = showToast, save = saveFile } = options;
     if (store === null || typeof store !== 'object' || typeof store.run !== 'function') throw new TypeError('runFirstLoad: store must be a store');
     if (local === null || typeof local !== 'object' || typeof local.get !== 'function') throw new TypeError('runFirstLoad: local must be an adapter');
+
+    if (previewCopy !== null && (typeof previewCopy !== 'object' || ['status', 'remove', 'exportCopy'].some((n) => typeof previewCopy[n] !== 'function'))) {
+      throw new TypeError('runFirstLoad: previewCopy must be a preview copy or null');
+    }
+    if (dialogs === null || typeof dialogs !== 'object' || typeof dialogs.openDialog !== 'function' || typeof dialogs.confirmDialog !== 'function') {
+      throw new TypeError('runFirstLoad: dialogs must have openDialog and confirmDialog');
+    }
+    if (typeof toast !== 'function') throw new TypeError('runFirstLoad: toast must be a function');
+    if (typeof save !== 'function') throw new TypeError('runFirstLoad: save must be a function');
+    const env = { copy: previewCopy, dialogs, toast, save };
 
     const noFirstVisit = readRaw(local, NO_FIRST_VISIT);
     const welcomed = readRaw(local, KEYS.welcomed);
@@ -114,14 +236,14 @@ export async function runFirstLoad(doc, options) {
 
     let prepared;
     try {
-      prepared = await prepare(doc, plan);
+      prepared = await prepare(doc, plan, env);
     } catch {
       return result(null, 'unavailable', null); // a file could not be fetched (or is not fit to show): nothing is marked, it comes back on a later load
     }
     // The user opened Settings or the menu while the files were loading: a modal over an open menu would leave the menu in the inert page.
     if (topDialog() !== null || doc.querySelector('.menu[role="menu"]') !== null) return result(null, 'busy', null);
 
-    const d = open(doc, plan, prepared);
+    const d = open(doc, plan, prepared, env);
     await d.result; // the action, the cross and Esc all end here
     return result(plan.show, plan.why, await markSeen(store, plan.mark));
   } catch (err) {

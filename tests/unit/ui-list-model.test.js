@@ -53,7 +53,8 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.readOnly['first-load'], "A safety backup couldn't be saved, so nothing can be changed.");
     assert.equal(WORDS.foreign, 'Another tab running an older version changed your tasks. Close it and reload this page.');
     assert.equal(WORDS.reload, 'This page has stopped saving. Reload it.');
-    assert.equal(WORDS.full, "Couldn't save: browser storage is full. Nothing was changed. Export your tasks from the classic version to keep a copy.");
+    // Changes on purpose in v1.3.8 (item 11): `full` and `fileFull` point to the Data tab's Export and Storage instead of the classic version.
+    assert.equal(WORDS.full, "Couldn't save: browser storage is full. Nothing was changed. Export your tasks (Ctrl+S) to keep a copy.");
     assert.equal(WORDS.lockWait, "Couldn't save: another tab is busy. Try again in a moment.");
     assert.equal(WORDS.stale, "Couldn't save: this tab couldn't read your latest tasks. Try again.");
     assert.equal(WORDS.failed, "Couldn't save your change. Try again, or reload the page.");
@@ -75,8 +76,17 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.identicalTwinEdit, "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
     assert.equal(WORDS.filesDown, "File storage isn't available right now, so files can't be added.");
     assert.equal(WORDS.fileNotStored, "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
-    assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved.");
+    assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved. Settings › Data shows what uses the space.");
     assert.match(WORDS.inlineDelete, /^This task holds files that couldn't be moved into storage\. Deleting it deletes them too, for good once the Undo is gone\./);
+    // Changes on purpose in v1.3.8 (item 11): the question's last sentence
+    assert.match(WORDS.inlineDelete, / To keep a copy, export your tasks first\.$/);
+    assert.doesNotMatch(WORDS.inlineDelete, /classic/);
+    // v1.3.8 (item 11): Clear completed
+    assert.equal(WORDS.cleared(1, 0), 'Cleared 1 completed task');
+    assert.equal(WORDS.cleared(3, 0), 'Cleared 3 completed tasks');
+    assert.equal(WORDS.cleared(3, 2), "Cleared 3 completed tasks; 2 kept: their files aren't in storage yet");
+    assert.equal(WORDS.cleared(1, 1), "Cleared 1 completed task; 1 kept: their files aren't in storage yet");
+    assert.equal(WORDS.nothingToClear, 'Nothing to clear.');
   });
 });
 
@@ -654,7 +664,7 @@ describe('resultText: errors', () => {
   });
 
   test('a refusal or failure of an Undo shows that error\'s text', () => {
-    for (const action of ['undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval']) {
+    for (const action of ['undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear']) {
       assert.equal(err({ status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }, action).text, WORDS.readOnly.unreadable, action);
       assert.equal(err({ status: 'failed', cause: 'full', ctx: {} }, action).text, WORDS.full, action);
     }
@@ -729,6 +739,52 @@ describe('resultText: an Undo\'s own result (item 21\'s four rows)', () => {
     const out = resultText('undoDuplicate', { status: 'noop', removed: [], kept: ['a'], missing: [] }, 't');
     assert.equal(out.undo, false);
     assert.equal(resultText('undoMoves', { status: 'written', moved: ['a'], skipped: ['b'], missing: [] }, 't').undo, false);
+  });
+});
+
+describe('resultText: Clear completed and its Undo (v1.3.8, item 11)', () => {
+  const shown = (action, result) => {
+    const out = resultText(action, result, 'ignored');
+    return out === null ? null : { text: out.text, kind: out.kind, undo: out.undo };
+  };
+
+  test('ACTIONS gains clear and undoClear, after edit and after undoRemoval', () => {
+    assert.ok(ACTIONS.includes('clear') && ACTIONS.includes('undoClear'));
+    assert.ok(ACTIONS.indexOf('clear') > ACTIONS.indexOf('edit'));
+    assert.ok(ACTIONS.indexOf('undoClear') > ACTIONS.indexOf('undoRemoval'));
+  });
+
+  test('written: the count with Undo; the held ones named; one task is singular; the title is never used', () => {
+    assert.deepEqual(shown('clear', { status: 'written', removed: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], skipped: [], missing: [] }), { text: 'Cleared 3 completed tasks', kind: 'info', undo: true });
+    assert.deepEqual(shown('clear', { status: 'written', removed: [{ id: 'a' }], skipped: [], missing: [] }), { text: 'Cleared 1 completed task', kind: 'info', undo: true });
+    assert.deepEqual(shown('clear', { status: 'written', removed: [{ id: 'a' }, { id: 'b' }], skipped: ['x', 'y', 'z'], missing: [] }), {
+      text: "Cleared 2 completed tasks; 3 kept: their files aren't in storage yet", kind: 'info', undo: true,
+    });
+  });
+
+  test('noop: Nothing to clear., an info with no Undo, also when only held tasks were skipped', () => {
+    assert.deepEqual(shown('clear', { status: 'noop', removed: [], skipped: [], missing: [] }), { text: 'Nothing to clear.', kind: 'info', undo: false });
+    assert.deepEqual(shown('clear', { status: 'noop', removed: [], skipped: ['x'], missing: [] }), { text: 'Nothing to clear.', kind: 'info', undo: false });
+  });
+
+  test('a refusal, a failure and missing are the store\'s error texts, as for every action', () => {
+    assert.equal(shown('clear', { status: 'failed', cause: 'full', ctx: {} }).text, WORDS.full);
+    assert.equal(shown('clear', { status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }).text, WORDS.readOnly.unreadable);
+    assert.equal(shown('clear', { status: 'refused', reason: 'foreign-pending', ctx: {} }).text, WORDS.foreign);
+    assert.equal(shown('clear', { status: 'failed', cause: 'full', ctx: {} }).kind, 'error');
+  });
+
+  test('undoClear follows undoRemoval\'s rows exactly', () => {
+    const some = { text: WORDS.undoSome, kind: 'info', undo: false };
+    assert.equal(shown('undoClear', { status: 'written', reinserted: ['a', 'b'], skipped: [] }), null, 'all back shows nothing');
+    assert.deepEqual(shown('undoClear', { status: 'written', reinserted: ['a'], skipped: ['b'] }), some);
+    assert.deepEqual(shown('undoClear', { status: 'noop', reinserted: [], skipped: ['a', 'b'] }), { text: WORDS.undoBack, kind: 'info', undo: false });
+    assert.equal(shown('undoClear', { status: 'noop', reinserted: [], skipped: [] }), null);
+    for (const result of [
+      { status: 'written', reinserted: ['a'], skipped: [] }, { status: 'written', reinserted: ['a'], skipped: ['b'] },
+      { status: 'noop', reinserted: [], skipped: ['a'] }, { status: 'noop', reinserted: [], skipped: [] },
+    ]) assert.deepEqual(shown('undoClear', result), shown('undoRemoval', result), JSON.stringify(result));
+    assert.equal(shown('undoClear', { status: 'failed', cause: 'full', ctx: {} }).text, WORDS.full);
   });
 });
 

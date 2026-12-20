@@ -11,13 +11,13 @@
 //      `exportItems` (what an export writes for an item, the rules of classic's `buildExportTasks`). These are functions of their
 //      arguments: they reach no storage and no store, only the blobs they are given (digests and blob reads are async).
 //   2. The actions (items 14 to 21, appended by the later parts): `createIO({ store, local, app, build, ... })` with `exportData`,
-//      `exportBackup`, `backupSummary`, `previewImport`, `applyImport`, `previewRestore`, `applyRestore` and `undo`. Every write
+//      `exportBackup`, `exportPreviewCopy` (v1.3.8), `backupSummary`, `previewImport`, `applyImport`, `previewRestore`, `applyRestore` and `undo`. Every write
 //      there runs inside `store.run` (never the lock itself), through `tx`, `createBackup`, `protectFiles` and `putPlan`/`cleanUp`.
 //
 // What it must never do: log, call `alert`, `confirm` or `prompt`, touch `document` or `window`, reach `localStorage` or
 // `indexedDB` (the adapters do) or the browser's storage estimate (`storage.js` does), write a storage key itself (it writes
 // only through `tx`, `createBackup`, `protectFiles` and the file store through `putPlan` and `cleanUp`), take the lock itself, read a backup's blob
-// outside `exportBackup`, `backupSummary` and `previewRestore`, put a stored value or a file's content into an error, a result's
+// outside `exportBackup`, `backupSummary` and `previewRestore` (and the preview copy's own keys and files, which `exportPreviewCopy` reads through the copy it is given), put a stored value or a file's content into an error, a result's
 // `reason` or a count (results carry statuses, reasons, causes, counts, ids and field names), recurse over data (canonical forms
 // and walks use an explicit stack: a stored value may be nested deep), spread a stored array into a call's arguments, copy a
 // field with `Object.assign` (a key named `__proto__` stays data: `Object.defineProperty`), or write an item through
@@ -1286,19 +1286,41 @@ const fileValue = (settings, field) => (field.startsWith('particles.') ? setting
 const viewValue = (view, field) => (field.startsWith('particles.') ? view.particles[field.slice('particles.'.length)] : view[field]);
 
 /**
+ * The particle fields a settings patch writes when any particle leaf changes (v1.3.8, D4-2): the whole snapshot of what the page shows,
+ * as `particlesPatch` writes it: every field that is not stored (the seed of classic's keys), every stored field whose stored value
+ * differs from the shown one, and every field the change moved. `cur` is `particlesOf`'s view, `moved` the changed leaves by name.
+ */
+function particleSnapshot(localSettings, cur, moved, clampCount) {
+  const p = isObj(localSettings.particles) ? localSettings.particles : {};
+  const next = { on: cur.on, count: cur.count, max: cur.max };
+  for (const name of Object.keys(moved)) next[name] = moved[name];
+  if (clampCount && next.count > next.max) next.count = next.max;
+  const fields = {};
+  for (const name of ['on', 'count', 'max']) {
+    if (!cur.stored[name] || p[name] !== cur[name] || next[name] !== cur[name]) fields[name] = next[name];
+  }
+  return fields;
+}
+
+/**
  * The settings box (§4.13): every leaf field of `SETTINGS_FIELDS` but the two defaults and `particles` itself that the file holds,
  * through `clampSetting`; an unusable value is listed in `invalid`, a `particles.max` above `userMax` in `ignored`, a
- * `particles.count` above the max that results is clamped to it, and a value equal to the stored one is no change. Unknown fields of
- * the file are never imported. Returns `{ patch, value, changes: [{ field, value }], ignored, invalid }`.
+ * `particles.count` above the max that results is clamped to it, and a value equal to the one the page shows is no change. The
+ * particle leaves are compared with `particlesOf(localSettings, classicRaws)` (v1.3.8, D4-2: what Settings shows, classic's keys
+ * seeding what `mp.settings` doesn't store), and when any changes the patch carries the whole particle snapshot, as `particlesPatch` does.
+ * Unknown fields of the file are never imported. Returns `{ patch, value, changes: [{ field, value }], ignored, invalid }`.
  */
-export function importSettings(localSettings, settings, userMax) {
+export function importSettings(localSettings, settings, userMax, classicRaws = {}) {
   if (!isObj(localSettings)) throw fail('importSettings', 'localSettings must be an object');
   if (!isObj(settings)) throw fail('importSettings', 'settings must be an object');
   if (!Number.isSafeInteger(userMax) || userMax < 0) throw fail('importSettings', 'userMax must be a non-negative integer');
+  if (!isObj(classicRaws)) throw fail('importSettings', 'classicRaws must be an object');
   const view = settingsView(localSettings);
+  const cur = particlesOf(localSettings, classicRaws);
   const changes = [];
   const ignored = [];
   const invalid = [];
+  const moved = {};
   let takenMax = null;
   if (fileHas(settings, 'particles.max')) {
     const v = clampSetting('particles.max', fileValue(settings, 'particles.max'));
@@ -1319,9 +1341,15 @@ export function importSettings(localSettings, settings, userMax) {
       if (v === undefined) { invalid.push(field); continue; }
       if (field === 'particles.count' && v > resultMax) v = resultMax;
     }
-    if (v === viewValue(view, field)) continue;
-    setField(acc, field, v);
+    const isParticle = field.startsWith('particles.');
+    if (v === (isParticle ? cur[field.slice('particles.'.length)] : viewValue(view, field))) continue;
+    if (isParticle) moved[field.slice('particles.'.length)] = v;
+    else setField(acc, field, v);
     changes.push({ field, value: v });
+  }
+  if (Object.keys(moved).length > 0) {
+    const fields = particleSnapshot(localSettings, cur, moved, true);
+    for (const name of Object.keys(fields)) setField(acc, `particles.${name}`, fields[name]);
   }
   const patch = patchOf(acc);
   return { patch, value: settingsAfter(localSettings, patch), changes, ignored, invalid };
@@ -1387,20 +1415,33 @@ export function restoreDefaults(localSettings, backupSettings) {
   return { patch, value: settingsAfter(localSettings, patch), changes };
 }
 
-/** The other fields of a backup's `mp.settings` (each present and valid by `SETTINGS_FIELDS`; the particle fields one by one) over the local ones. `{ patch, value, changes }`. */
-export function restoreSettings(localSettings, backupSettings) {
+/**
+ * The other fields of a backup's `mp.settings` (each present and valid by `SETTINGS_FIELDS`; the particle fields one by one) over the local
+ * ones. The particle leaves are compared with what the page shows, `particlesOf(localSettings, classicRaws)`, and when any changes the patch
+ * carries the whole particle snapshot (v1.3.8, D4-2). `{ patch, value, changes }`.
+ */
+export function restoreSettings(localSettings, backupSettings, classicRaws = {}) {
   if (!isObj(localSettings)) throw fail('restoreSettings', 'localSettings must be an object');
   if (!isObj(backupSettings)) throw fail('restoreSettings', 'backupSettings must be an object');
+  if (!isObj(classicRaws)) throw fail('restoreSettings', 'classicRaws must be an object');
   const view = settingsView(localSettings);
+  const cur = particlesOf(localSettings, classicRaws);
   const acc = emptyPatch();
   const changes = [];
+  const moved = {};
   for (const field of SETTINGS_LEAVES) {
     if (!fileHas(backupSettings, field)) continue;
     const v = fileValue(backupSettings, field);
     if (!SETTINGS_FIELDS[field].valid(v)) continue;
-    if (v === viewValue(view, field)) continue;
-    setField(acc, field, v);
+    const isParticle = field.startsWith('particles.');
+    if (v === (isParticle ? cur[field.slice('particles.'.length)] : viewValue(view, field))) continue;
+    if (isParticle) moved[field.slice('particles.'.length)] = v;
+    else setField(acc, field, v);
     changes.push({ field, value: v });
+  }
+  if (Object.keys(moved).length > 0) {
+    const fields = particleSnapshot(localSettings, cur, moved, false);
+    for (const name of Object.keys(fields)) setField(acc, `particles.${name}`, fields[name]);
   }
   const patch = patchOf(acc);
   return { patch, value: settingsAfter(localSettings, patch), changes };
@@ -1732,24 +1773,19 @@ async function readBackup(ctx, id) {
 
 const BACKUP_NAME_RE = /^todo-backup-[a-z0-9]+-\d{4}-\d{2}-\d{2}\.json$/;
 
-/** Item 16 (`exportBackup`) past the argument check. */
-async function exportBackupIn(ctx, id) {
-  const refusal = phaseRefusal(ctx.store);
-  if (refusal !== null) return refusal;
-  const read = await readBackup(ctx, id);
-  if (read.out !== undefined) return read.out;
-  const { rec, keys } = read;
-  const now = Date.now();
+/**
+ * The export of a set of stored keys, shared by `exportBackup` (a backup's keys) and `exportPreviewCopy` (the preview copy's): the
+ * standard export v2 of `keys`' tasks, themes, tiles and settings with the files `files.get` gives, or §4.12's raw export when `keys`'
+ * `hw.tasks` does not parse. `name` is the standard file's name. No new format: a `failed` result carries `unavailable`.
+ */
+async function exportKeysIn(ctx, keys, files, name, now) {
   const verdict = readVerdict(KEYS.tasks, keys[KEYS.tasks] ?? null);
   if (verdict.state === 'unreadable') {
-    // A way out (§4.4): the backup's unreadable `hw.tasks` leaves the browser as §4.12's frozen raw export.
+    // A way out (§4.4): the unreadable `hw.tasks` leaves the browser as §4.12's frozen raw export.
     const raw = rawExportOf((key) => (typeof keys[key] === 'string' ? keys[key] : null), now);
     if (raw === null) return { status: 'failed', cause: 'unavailable' };
     return { status: 'ok', raw: true, name: raw.name, blob: new Blob([raw.text], { type: 'application/json' }) };
   }
-  const parsed = parseBackupId(id);
-  const name = typeof rec.name === 'string' && BACKUP_NAME_RE.test(rec.name) ? rec.name : `todo-backup-${parsed.kind}-${localDate(parsed.createdAt)}.json`;
-  const files = ctx.store.fileStore();
   try {
     const built = await buildExportFile({
       app: ctx.app,
@@ -1766,6 +1802,38 @@ async function exportBackupIn(ctx, id) {
   } catch {
     return { status: 'failed', cause: 'unavailable' };
   }
+}
+
+/** Item 16 (`exportBackup`) past the argument check. */
+async function exportBackupIn(ctx, id) {
+  const refusal = phaseRefusal(ctx.store);
+  if (refusal !== null) return refusal;
+  const read = await readBackup(ctx, id);
+  if (read.out !== undefined) return read.out;
+  const { rec, keys } = read;
+  const now = Date.now();
+  const parsed = parseBackupId(id);
+  const name = typeof rec.name === 'string' && BACKUP_NAME_RE.test(rec.name) ? rec.name : `todo-backup-${parsed.kind}-${localDate(parsed.createdAt)}.json`;
+  return exportKeysIn(ctx, keys, ctx.store.fileStore(), name, now);
+}
+
+/**
+ * v1.3.8 (item 3): the export of the preview copy, seen from real mode (`copy` is db.js's `openPreviewCopy` result). Exactly
+ * `exportBackup`'s path over the copy's stored keys, its files read through `copy.get` (the copy's own, then the real store's): the
+ * copy's `hw.tasks` and three groups; `todo-preview-copy-YYYY-MM-DD.json`, or §4.12's raw export when its `hw.tasks` does not parse.
+ * Writes nothing. `failed` carries a cause; a bad `copy` is a TypeError.
+ */
+async function exportPreviewCopyIn(ctx, copy) {
+  const now = Date.now();
+  let entries;
+  try {
+    entries = await copy.entries();
+  } catch (err) {
+    return { status: 'failed', cause: causeOfError(err) };
+  }
+  const keys = {};
+  for (const pair of entries) if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') defineData(keys, pair[0], pair[1]);
+  return exportKeysIn(ctx, keys, { get: (fileId) => copy.get(fileId) }, `todo-preview-copy-${localDate(now)}.json`, now);
 }
 
 /** Item 16's `backupSummary` past the argument check: the item count of a backup, no file record read, nothing written. */
@@ -1920,7 +1988,7 @@ function decideTasks(prep, known, mode, list, ids) {
 }
 
 /** The outcomes of the three groups (themes; tiles and the defaults; settings) of the ticked boxes, each on the side it is given. */
-function decideGroups(prep, known, boxes, side, ids, taskFiles, userMax) {
+function decideGroups(prep, known, boxes, side, ids, taskFiles, userMax, classicRaws = {}) {
   const out = { themes: null, tiles: null, defaults: null, settings: null, settingsPatch: null, settingsValue: null, files: [] };
   if (boxes.themes && prep.themes !== null && side.themes.state !== 'malformed') {
     out.themes = importThemes(side.themes.value, prep.themes.list, { newThemeId: ids.newThemeId });
@@ -1933,7 +2001,7 @@ function decideGroups(prep, known, boxes, side, ids, taskFiles, userMax) {
     const reusable = out.tiles === null ? taskFiles : [...taskFiles, ...out.tiles.files];
     out.defaults = importDefaults(side.settings.value, prep.defaults, known, ids, reusable);
   }
-  if (boxes.settings && prep.settings !== null && settingsOk) out.settings = importSettings(side.settings.value, prep.settings, userMax);
+  if (boxes.settings && prep.settings !== null && settingsOk) out.settings = importSettings(side.settings.value, prep.settings, userMax, classicRaws);
   const patch = combineSettingsPatches(out.defaults === null ? null : out.defaults.patch, out.settings === null ? null : out.settings.patch);
   out.settingsPatch = patch;
   out.settingsValue = patch === null ? null : settingsAfter(side.settings.value, patch);
@@ -2075,7 +2143,7 @@ async function previewImportIn(ctx, text) {
   const userMax = userParticleMax(side.settings.state === 'malformed' ? {} : side.settings.value, classicRaws);
   const merge = local.readable ? decideTasks(prep, known, 'merge', local.list, ids) : null;
   const replace = decideTasks(prep, known, 'replace', local.list, ids);
-  const groupsOf = (tasks) => decideGroups(prep, known, all, side, ids, tasks === null ? [] : filesOfPrepared(tasks.needs), userMax);
+  const groupsOf = (tasks) => decideGroups(prep, known, all, side, ids, tasks === null ? [] : filesOfPrepared(tasks.needs), userMax, classicRaws);
   const mergeGroups = merge === null ? null : groupsOf(merge);
   const replaceGroups = groupsOf(replace);
   const modePreview = (tasks, groups) => {
@@ -2187,7 +2255,7 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
   const list = readable ? R.verdict.value : null;
   const tasks = decideTasks(prep, known, mode, list, ids);
   const taskFiles = filesOfPrepared(tasks.needs);
-  const groups = decideGroups(prep, known, boxes, side, ids, taskFiles, userMax);
+  const groups = decideGroups(prep, known, boxes, side, ids, taskFiles, userMax, classicRaws ?? {});
   const putFiles = uniqueFiles(taskFiles, groups.files);
   let tasksChanged = tasks.changed;
   if (mode === 'replace') {
@@ -2395,7 +2463,7 @@ async function importInLock(ctx, tx, plan, mode, boxes, estimate, cleanups) {
       const idsG = idsFor(c2);
       const reusable = [...taskFiles, ...tilesWritten];
       const d = boxes.tiles && prep.defaults !== null ? importDefaults(value, prep.defaults, known, idsG, reusable) : null;
-      const sOut = boxes.settings && prep.settings !== null ? importSettings(value, prep.settings, userParticleMax(value, classicRaws ?? {})) : null;
+      const sOut = boxes.settings && prep.settings !== null ? importSettings(value, prep.settings, userParticleMax(value, classicRaws ?? {}), classicRaws ?? {}) : null;
       if (c2.missing === true) return null;
       const patch = combineSettingsPatches(d === null ? null : d.patch, sOut === null ? null : sOut.patch);
       return settingsAfter(value, patch);
@@ -2686,7 +2754,7 @@ function restoreListOf(plan, tasks, patched) {
 }
 
 /** The outcomes of the three groups of the ticked boxes on the local sides given (a side that is `malformed` is never touched). */
-function decideRestoreGroups(plan, side, boxes) {
+function decideRestoreGroups(plan, side, boxes, classicRaws = {}) {
   const b = plan.groups;
   const out = { themes: null, activeTheme: null, tiles: null, defaults: null, settings: null, settingsPatch: null };
   if (boxes.themes && b.themes.usable && side.themes.state !== 'malformed') {
@@ -2696,7 +2764,7 @@ function decideRestoreGroups(plan, side, boxes) {
   if (boxes.tiles && b.tiles.usable && side.tiles.state !== 'malformed') out.tiles = restoreTiles(side.tiles.value, b.tiles.value);
   const settingsOk = side.settings.state !== 'malformed';
   if (boxes.tiles && b.settings.usable && settingsOk) out.defaults = restoreDefaults(side.settings.value, b.settings.value);
-  if (boxes.settings && b.settings.usable && settingsOk) out.settings = restoreSettings(side.settings.value, b.settings.value);
+  if (boxes.settings && b.settings.usable && settingsOk) out.settings = restoreSettings(side.settings.value, b.settings.value, classicRaws);
   out.settingsPatch = combineSettingsPatches(out.defaults === null ? null : out.defaults.patch, out.settings === null ? null : out.settings.patch);
   return out;
 }
@@ -2772,7 +2840,7 @@ async function previewRestoreIn(ctx, id) {
     }
     if (count > 0) missingFiles.push({ index: i, id: typeof entry.id === 'string' ? entry.id : null, count });
   }
-  const out = decideRestoreGroups(plan, side, { themes: true, tiles: true, settings: true });
+  const out = decideRestoreGroups(plan, side, { themes: true, tiles: true, settings: true }, classicRawsOf((k) => ctx.local.get(k)));
   const sizeOk = groupSizeGuard(restoreGroupValues(out, side.settings.state === 'malformed' ? {} : side.settings.value));
   const preview = freezeDeep({
     backup,
@@ -2841,6 +2909,7 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
   };
   let R;
   let activeNow = null;
+  let classicRaws = null;
   try {
     R = tx.readTasks();
     for (const { group, key } of wanted) {
@@ -2849,6 +2918,7 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
       side[key === KEYS.settings ? 'settings' : group] = s;
     }
     if (boxes.themes && b.themes.usable) activeNow = localAdapter.get(KEYS.activeTheme);
+    if (boxes.settings && b.settings.usable) classicRaws = classicRawsOf((k) => localAdapter.get(k), true);
   } catch (err) {
     if (err instanceof ReadOnlyError) throw err;
     return { status: 'failed', cause: 'unavailable' };
@@ -2858,7 +2928,7 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
     if (side[name].state === 'skip') side[name] = { state: 'ok', value: name === 'themes' ? [] : {} };
   }
   const tasks = decideRestoreTasks(plan, readable ? R.verdict.value : null);
-  const groups = decideRestoreGroups(plan, side, boxes);
+  const groups = decideRestoreGroups(plan, side, boxes, classicRaws ?? {});
   let tasksChanged;
   if (tasks.moves.length > 0 || !readable) {
     tasksChanged = true;
@@ -3040,7 +3110,7 @@ async function restoreInLock(ctx, tx, plan, boxes, cleanups) {
   if (groups.settingsPatch !== null) {
     const w = await writeGroup(tx, KEYS.settings, 'settings', (value) => {
       const d = boxes.tiles && b.settings.usable ? restoreDefaults(value, b.settings.value) : null;
-      const s = boxes.settings && b.settings.usable ? restoreSettings(value, b.settings.value) : null;
+      const s = boxes.settings && b.settings.usable ? restoreSettings(value, b.settings.value, classicRaws ?? {}) : null;
       return settingsAfter(value, combineSettingsPatches(d === null ? null : d.patch, s === null ? null : s.patch));
     });
     const viaTiles = boxes.tiles && groups.defaults !== null && groups.defaults.patch !== null;
@@ -3095,7 +3165,7 @@ const isFn = (v) => typeof v === 'function';
 
 /**
  * `createIO({ store, local, app, build, storage, newFileId, newTaskId, newThemeId })` (item 14): the actions for one store, a frozen `{
- * exportData, exportBackup, backupSummary, previewImport, applyImport, previewRestore, applyRestore, undo }`. `store` has `run`,
+ * exportData, exportBackup, exportPreviewCopy, backupSummary, previewImport, applyImport, previewRestore, applyRestore, undo }`. `store` has `run`,
  * `track`, `tasks`, `group`, `state` and `fileStore`; `local` is the adapter the store was made over (only its `get`, for a
  * preview's four classic keys); `app` is a version and `build` a non-empty string (both the store's own); `storage` is a
  * `createStorageInfo()` result (made at the first use by default); the three id makers default to `ids.js`'s and item 12's.
@@ -3147,6 +3217,10 @@ export function createIO(options) {
     async exportBackup(id) {
       if (!isBackupId(id)) throw fail('exportBackup', 'id must be a backup id');
       return store.track(exportBackupIn(ctx, id), 'export');
+    },
+    async exportPreviewCopy(copy) {
+      if (!isObj(copy) || !isFn(copy.entries) || !isFn(copy.get)) throw fail('exportPreviewCopy', 'copy must be a preview copy');
+      return store.track(exportPreviewCopyIn(ctx, copy), 'export');
     },
     async backupSummary(id) {
       if (!isBackupId(id)) throw fail('backupSummary', 'id must be a backup id');

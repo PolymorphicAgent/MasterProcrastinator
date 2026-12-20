@@ -27,6 +27,7 @@ import { buildCard, controlOf, fillFiles, modelOf, updateCard } from '../../src/
 import { WORDS, cardKeys, cardModel } from '../../src/ui/list-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 import { closeMenu } from '../../src/ui/menus.js';
+import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0).getTime();
 
@@ -1552,5 +1553,85 @@ describe('card.js alone', () => {
     assert.ok(done.classList.contains('done'));
     const inl = buildCard(d, model({ attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] }), handlers());
     assert.equal(inl.byClass('inline-mark')[0].textContent, WORDS.notStored);
+  });
+});
+
+// ---------- v1.3.8, item 21: the inline Delete question with an Export button ----------
+//
+// Mutations (shown once in a scratch copy, never committed): the Export button closing the question; Delete's answer taken from Export; the focus on Delete;
+// onExport ignored (no third button); a non-function onExport accepted.
+
+describe('the inline Delete question (v1.3.8, item 21)', () => {
+  const INLINE = { id: 'a', index: 0, title: 'Inline', holdsInline: true };
+  function asking({ onExport } = {}) {
+    const dom = createFakeUiDom();
+    const toasts = dom.doc.createElement('div');
+    toasts.id = 'toasts';
+    dom.doc.body.append(toasts);
+    const calls = [];
+    const store = {
+      tasks: () => ({ views: [INLINE] }),
+      updateItem: async () => ({ status: 'noop' }),
+      deleteItems: async (targets, opts) => { calls.push({ targets, opts }); return { status: 'written', removed: [{ id: 'a', json: '{"title":"Inline"}', before: [], after: [] }], skipped: [], missing: [] }; },
+      duplicateItem: async () => ({ status: 'noop' }),
+      moveItem: async () => ({ status: 'noop' }),
+    };
+    const lookup = () => ({ view: INLINE, model: { deleteReason: null, reason: null } });
+    const actions = createActions(dom.doc, { store, lookup, ...(onExport === undefined ? {} : { onExport }) });
+    const dialog = () => dom.dialogs()[0] ?? null;
+    const button = (label) => dialog().byTag('button').find((b) => b.textContent === label);
+    return { dom, actions, calls, dialog, button };
+  }
+
+  test('with onExport the question is a dialog: Keep (the focus), Export, Delete', async () => {
+    const t = asking({ onExport: () => {} });
+    const done = t.actions.remove('k');
+    assert.deepEqual(t.dialog().byTag('button').map((b) => b.textContent), ['Keep', 'Export', 'Delete']);
+    assert.equal(t.dom.doc.activeElement, t.button('Keep'));
+    assert.equal(t.button('Delete').className, 'danger-btn');
+    assert.equal(t.dialog().byTag('h2')[0].textContent, WORDS.inlineDeleteTitle);
+    t.button('Keep').click();
+    assert.equal(await done, null);
+    assert.deepEqual(t.calls, []);
+  });
+
+  test('Export runs onExport and leaves the question open; Delete then deletes with confirmedInline', async () => {
+    let exports = 0;
+    const t = asking({ onExport: () => { exports += 1; } });
+    const done = t.actions.remove('k');
+    t.button('Export').click();
+    t.button('Export').click();
+    await settle(5);
+    assert.equal(exports, 2, 'each click runs the exporter (its own single flight decides)');
+    assert.ok(t.dialog() !== null, 'the question stays');
+    assert.deepEqual(t.calls, []);
+    t.button('Delete').click();
+    const result = await done;
+    assert.equal(result.status, 'written');
+    assert.deepEqual(t.calls, [{ targets: ['a'], opts: { confirmedInline: ['a'] } }]);
+  });
+
+  test('Esc (the dialog\'s cancel) answers Keep: nothing is deleted', async () => {
+    const t = asking({ onExport: () => {} });
+    const done = t.actions.remove('k');
+    t.dialog().fire('cancel');
+    assert.equal(await done, null);
+    assert.deepEqual(t.calls, []);
+  });
+
+  test('without onExport the question is the two-button confirm of v1.3.7', async () => {
+    const t = asking();
+    const done = t.actions.remove('k');
+    assert.deepEqual(t.dialog().byTag('button').map((b) => b.textContent), ['Keep', 'Delete']);
+    t.button('Keep').click();
+    await done;
+  });
+
+  test('a non-function onExport is a TypeError naming the function and the field, in createActions and in createList', () => {
+    const dom = createFakeUiDom();
+    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {} };
+    assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
+    const m = { doc: fakeDoc() };
+    assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
   });
 });

@@ -17,6 +17,10 @@
 //     and puts the new entries and `preview.copiedAt`: the preview database holds the old copy whole or the new one whole, never a mix.
 //     It needs `mpPreview`'s `batch`, which no other database has, so nothing here can clear `masterProcrastinator`. In real mode `kv`
 //     and `replacePreview` are `null`.
+//   - openPreviewCopy(copyAdapter, { files }) (v1.3.8, §4.10 "After the switch-over"): REAL mode's view of the preview's `mpPreview`, opened
+//     through `createPreviewCopyAdapter` (never creating it): `null` when there is none, else a frozen `{ entries, get, deleteAfter,
+//     setDeleteAfter, close }`. It writes one record, `preview.deleteAfter` in `kv`, its meta key's one writer; the copy's tasks, files and
+//     settings are only read (a stored record that is not `{ key: string, value: string }` is skipped, never a throw).
 //   - putDeadlineMs(size): the deadline of a put of a Blob of `size` bytes.
 //
 // It is the one module that puts and deletes records (the grep of tests/unit/core-greps.test.js), through the adapters of adapters.js:
@@ -31,7 +35,7 @@
 
 import { FILES_DB, FILES_STORE, KV_STORE, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB } from './adapters.js';
 import { isFileId, parseBackupId } from './ids.js';
-import { COPIED_AT_KEY, PREVIEW_META_PREFIX, isCopiedKey } from './preview.js';
+import { COPIED_AT_KEY, DELETE_AFTER_KEY, PREVIEW_META_PREFIX, copyFromKv, deleteAfterOf, isCopiedKey } from './preview.js';
 
 export const FILE_PUT_STEP_BYTES = 10 * 1024 * 1024;
 
@@ -287,4 +291,66 @@ export async function openFileStore(adapters, { timeoutMs = OPEN_TIMEOUT_MS } = 
   }
 
   return Object.freeze({ mode, get, putFile, putBackup, delete: del, listBackupIds, kv, replacePreview, close });
+}
+
+/**
+ * The preview copy seen from real mode (v1.3.8, item 2). `copyAdapter` is `createPreviewCopyAdapter`'s (or a test's), `files` the real
+ * file store (`openFileStore`'s result) or `null`. Resolves `null` when the copy has no database; else a frozen:
+ *   - `entries()`: the copy's records as frozen `[key, value]` pairs sorted by key (`copyFromKv`'s: meta keys left out, the keys the
+ *     preview's store wrote kept, `mp.settings` among them); a record that is not `{ key: string, value: string }` is skipped;
+ *   - `get(id)`: the copy's own `files` record (a file or a `b_` backup), else, for a file id only, the real store's record (read-only,
+ *     the other direction of preview mode's `get`); `undefined` when neither has it;
+ *   - `deleteAfter()`: the date of `preview.deleteAfter` as a safe non-negative integer, or `null` (absent, or not such a string);
+ *   - `setDeleteAfter(ms)`: that date, one `batch` put into `kv` (a TypeError unless `ms` is a safe non-negative integer);
+ *   - `close()`.
+ * Every call has the adapter's deadline (10 s, or `options.deadlineMs`); a failure is the browser's error, unchanged.
+ */
+export async function openPreviewCopy(copyAdapter, options) {
+  if (!isAdapter(copyAdapter)) throw fail('openPreviewCopy', 'copyAdapter must be a preview copy adapter');
+  if (options === null || typeof options !== 'object') throw fail('openPreviewCopy', 'options must be an object');
+  const { files } = options;
+  if (files !== null && !(files !== undefined && typeof files === 'object' && typeof files.get === 'function')) {
+    throw fail('openPreviewCopy', 'options.files must be a file store or null');
+  }
+  const own = await copyAdapter.open();
+  if (own === null) return null;
+  const limit = (o) => {
+    const opts = optionsOf('copy', o);
+    return opts.deadlineMs === undefined ? OP_DEADLINE_MS : opts.deadlineMs;
+  };
+
+  async function entries(o = {}) {
+    const deadlineMs = limit(o);
+    const keys = await own.keys(KV_STORE, { deadlineMs });
+    const records = await Promise.all(keys.map((key) => own.get(KV_STORE, key, { deadlineMs })));
+    const valid = [];
+    for (const record of records) {
+      if (record !== null && typeof record === 'object' && typeof record.key === 'string' && typeof record.value === 'string') {
+        valid.push({ key: record.key, value: record.value });
+      }
+    }
+    return copyFromKv(valid).entries;
+  }
+
+  async function get(id, o = {}) {
+    if (typeof id !== 'string' || id === '') throw fail('copy.get', 'id must be a non-empty string');
+    const deadlineMs = limit(o);
+    const found = await own.get(FILES_STORE, id, { deadlineMs });
+    if (found !== undefined) return found;
+    if (isFileId(id) && files !== null) return files.get(id, { deadlineMs });
+    return undefined;
+  }
+
+  async function deleteAfter(o = {}) {
+    const record = await own.get(KV_STORE, DELETE_AFTER_KEY, { deadlineMs: limit(o) });
+    return record !== null && typeof record === 'object' ? deleteAfterOf(record.value) : null;
+  }
+
+  async function setDeleteAfter(ms, o = {}) {
+    if (!isCount(ms)) throw fail('copy.setDeleteAfter', 'ms must be a non-negative safe integer');
+    const deadlineMs = limit(o);
+    await own.batch([KV_STORE], [{ op: 'put', store: KV_STORE, record: { key: DELETE_AFTER_KEY, value: String(ms) } }], { deadlineMs });
+  }
+
+  return Object.freeze({ entries, get, deleteAfter, setDeleteAfter, close: () => own.close() });
 }

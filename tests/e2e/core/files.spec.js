@@ -58,7 +58,8 @@ test('the page loads every module with no console error, and window.__files has 
   expect(await page.evaluate(() => Object.keys(window.__files).sort())).toEqual(['adapters', 'backups', 'blobs', 'db', 'ids', 'raster', 'raw', 'ready', 'refs']);
   const raw = await page.evaluate(() => Object.keys(window.__files.raw).sort());
   expect(raw).toEqual(['canStoreBlob', 'dbVersion', 'holdStore', 'memoryStorage', 'neverFactory', 'previewEnv', 'realEnv', 'records', 'reset']);
-  expect(await page.evaluate(() => Object.keys(window.__files.db).sort())).toEqual(['FILE_PUT_STEP_BYTES', 'openFileStore', 'putDeadlineMs']);
+  // Changes on purpose in v1.3.8 (item 2): openPreviewCopy joins db.js' exports.
+  expect(await page.evaluate(() => Object.keys(window.__files.db).sort())).toEqual(['FILE_PUT_STEP_BYTES', 'openFileStore', 'openPreviewCopy', 'putDeadlineMs']);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------

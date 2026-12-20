@@ -101,7 +101,8 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   const links = page.locator('.app-footer > span').first().locator('a');
   await expect(links).toHaveCount(3);
   for (let i = 0; i < 3; i++) await expect(links.nth(i)).toHaveAttribute('target', '_blank');
-  await expect(page.locator('.app-footer .sub')).toHaveText('N new task • Esc close');
+  // Changes on purpose in v1.3.8: the footer gains its third hint, "Ctrl+S export" (Ctrl+S exports from anywhere)
+  await expect(page.locator('.app-footer .sub')).toHaveText('N new task • Ctrl+S export • Esc close');
 
   expect(await page.locator('aside.rail').evaluate((el) => getComputedStyle(el).display)).toBe('none');
 
@@ -410,13 +411,14 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(dialog).toHaveCount(0);
   await expect(settingsButton, 'the focus is back on the opener').toBeFocused();
 
-  // the menu button, by keyboard (v1.3.6: four items, Search, Filter, Sort and Settings, the first has the focus; End reaches Settings, the last): Enter
+  // the menu button, by keyboard (v1.3.8: five items, Search, Filter, Sort, Export all tasks and Settings, the first has the focus; End reaches Settings, the last;
+  // v1.3.6 had four, without Export): Enter
   // closes the menu, the focus is back on the button, then Settings opens
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('menuitem')).toHaveCount(4);
+  await expect(page.getByRole('menuitem')).toHaveCount(5); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
   await expect(page.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();

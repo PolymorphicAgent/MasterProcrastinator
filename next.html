@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="styles/task.css" />
   <link rel="stylesheet" href="styles/overlays.css" />
   <link rel="stylesheet" href="styles/settings.css" />
+  <link rel="stylesheet" href="styles/data.css" />
   <link rel="stylesheet" href="styles/preview.css" />
   <script type="module" src="src/main.js"></script>
 </head>
@@ -68,6 +69,9 @@
           </div>
         </div>
         <p id="app-status" class="app-status"></p>
+        <section id="notices" class="notices" aria-label="Notices" hidden>
+          <div class="notices-live" role="status" aria-live="polite"></div>
+        </section>
         <div id="boot-fallback" class="boot-fallback">
           <p>The new version is loading. If nothing happens, <a href="./">open the real app</a>.</p>
           <noscript><p>The new version needs JavaScript.</p></noscript>
@@ -78,7 +82,7 @@
     </div>
     <footer class="app-footer">
       <span>A sub-site of <a href="https://polimorph.dev" target="_blank" rel="noopener">polimorph.dev</a> • Static • Open source on <a href="https://github.com/PolymorphicAgent/MasterProcrastinator" target="_blank" rel="noopener">github</a> • <a href="https://github.com/PolymorphicAgent/MasterProcrastinator/issues" target="_blank" rel="noopener">Report a bug or request a feature</a></span>
-      <span class="sub"><kbd>N</kbd> new task • <kbd>Esc</kbd> close</span>
+      <span class="sub"><kbd>N</kbd> new task • <kbd>Ctrl</kbd>+<kbd>S</kbd> export • <kbd>Esc</kbd> close</span>
     </footer>
   </div>
   <div id="toasts" class="toast-host" role="status" aria-live="polite"></div>

@@ -489,7 +489,9 @@ describe('tiles and defaults, settings, and the "Never" keys (item 20)', () => {
       const { r } = await run(a, BID(), { settings: true });
       assert.equal(r.status, 'written', JSON.stringify(r));
       const s = readJSON(w, 'mp.settings');
-      assert.deepEqual(s, { view: 'calendar', sort: 'title', defaultColor: '#000000', particles: { count: 100, max: 3000 } });
+      // Changes on purpose in v1.3.8 (D4-2): a changed particle leaf writes the whole snapshot of what the page shows, so the `on` that
+      // this profile never stored (shown: on) is written with count and max.
+      assert.deepEqual(s, { view: 'calendar', sort: 'title', defaultColor: '#000000', particles: { count: 100, max: 3000, on: true } });
       assert.equal('futureSetting' in s, false, 'unknown fields of the backup are not restored');
       assert.equal('toolbarSearch' in s, false, 'an invalid value is not restored');
     }
@@ -497,7 +499,31 @@ describe('tiles and defaults, settings, and the "Never" keys (item 20)', () => {
       const { w, a } = await setup();
       const { r } = await run(a, BID(), { tiles: true, settings: true });
       assert.equal(r.status, 'written');
-      assert.deepEqual(readJSON(w, 'mp.settings'), { view: 'calendar', sort: 'title', defaultColor: '#10b981', defaultIconId: 'f_ceicon01', particles: { count: 100, max: 3000 } });
+      assert.deepEqual(readJSON(w, 'mp.settings'), { view: 'calendar', sort: 'title', defaultColor: '#10b981', defaultIconId: 'f_ceicon01', particles: { count: 100, max: 3000, on: true } });
+    }
+  });
+
+  // v1.3.8, D4-2: the restore compares the particle leaves with what the page shows (classic's keys seed what mp.settings doesn't store).
+  test('classic\'s keys off and 20,000 with no stored particles: a backup holding off and 20,000 changes nothing; one with the particles on writes the whole snapshot', async () => {
+    const classic = { 'hw.particles': '0', 'hw.particlesCount': '20000' };
+    {
+      const w = world({ ...sealedLocal(LIST), ...classic }, [], [backupWith({ 'hw.tasks': j(LIST), 'mp.settings': j({ particles: { on: false, count: 20000, max: 20000 } }) })]);
+      const a = boot(w);
+      await a.load();
+      const p = await preview(a, BID());
+      assert.deepEqual(p.preview.groups.settings.changes, [], 'the preview lists nothing');
+      const { r } = await run(a, BID(), { settings: true });
+      assert.equal(r.status, 'noop', JSON.stringify(r));
+      assert.equal(w.read('mp.settings'), null, 'no mp.settings was written');
+    }
+    {
+      const w = world({ ...sealedLocal(LIST), ...classic }, [], [backupWith({ 'hw.tasks': j(LIST), 'mp.settings': j({ particles: { on: true } }) })]);
+      const a = boot(w);
+      await a.load();
+      const { p, r } = await run(a, BID(), { settings: true });
+      assert.deepEqual(p.preview.groups.settings.changes, [{ field: 'particles.on', value: true }]);
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      assert.deepEqual(readJSON(w, 'mp.settings'), { particles: { on: true, count: 20000, max: 20000 } });
     }
   });
 

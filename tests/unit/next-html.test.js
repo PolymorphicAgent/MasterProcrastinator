@@ -5,6 +5,9 @@
 // Changes on purpose in v1.3.2: the page is the shell (header, progress, toolbar, layout, footer, #toasts) with v1.3.1's banner and fallback kept;
 // the one absolute-URL exception is the footer's first <span>, which must equal classic's byte for byte and which every other check runs without.
 // Changes on purpose in v1.3.7: the page links a tenth sheet (`styles/task.css`, after `list.css` and before `overlays.css`), eleven stylesheet links with the fonts.
+// Changes on purpose in v1.3.8: the page links a twelfth stylesheet (`styles/data.css`, after `settings.css` and before `preview.css`: eleven sheets and the fonts, so
+// twelve links), holds `<section id="notices" class="notices" aria-label="Notices" hidden>` with its polite live region after #app-status and before #boot-fallback
+// (the fifth `hidden` attribute; `noticesProblems` below judges it, on planted pages too), and the footer's hints read `N new task • Ctrl+S export • Esc close`.
 // Changes on purpose in v1.3.6: the page links a ninth sheet (`styles/list.css`, after `forms.css`) and holds `<section id="list" class="v-list"
 // aria-label="Tasks" tabindex="-1">` right after #boot-fallback inside <main> (still 8 buttons and 4 `hidden` attributes); `listProblems` below judges
 // it, on planted pages too.
@@ -82,7 +85,7 @@ describe('next.html', () => {
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
-      ...['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'preview'].map((n) => `styles/${n}.css`),
+      ...['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'data', 'preview'].map((n) => `styles/${n}.css`),
     ]) {
       assert.ok(refs.includes(r), r);
     }
@@ -109,18 +112,18 @@ describe('next.html', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'notices',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
   });
 
-  test('#preview-reset, #preview-confirm, #preview-reload and #particles carry hidden, and nothing else but them does (v1.3.4: the canvas is the fourth)', () => {
+  test('#preview-reset, #preview-confirm, #preview-reload, #particles and #notices carry hidden, and nothing else but them does (v1.3.4: the canvas; v1.3.8: the notices)', () => {
     const html = read();
-    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles']) {
+    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles', 'notices']) {
       assert.match(html, new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*\\shidden(?:\\s|>)`), id);
     }
-    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 4);
+    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 5);
   });
 
   test('v1.3.4: the particle canvas is static markup, the first child of <body>, the only <canvas>, aria-hidden and hidden', () => {
@@ -176,7 +179,7 @@ describe('next.html', () => {
   test("the footer: classic's first span byte for byte, once, and the shortcut hints", () => {
     const html = read();
     assert.equal(count(html, classicFooterSpan()), 1);
-    assert.match(html, /<span class="sub"><kbd>N<\/kbd> new task • <kbd>Esc<\/kbd> close<\/span>\s*<\/footer>/);
+    assert.match(html, /<span class="sub"><kbd>N<\/kbd> new task • <kbd>Ctrl<\/kbd>\+<kbd>S<\/kbd> export • <kbd>Esc<\/kbd> close<\/span>\s*<\/footer>/);
   });
 
   test('#boot-fallback is inside <main class="f-main">, after #app-status', () => {
@@ -261,7 +264,7 @@ describe('the page judge, on planted pages (it can fail)', () => {
 
 // ---------- v1.3.6: the list's section and sheet ----------
 
-const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'preview'];
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'data', 'preview'];
 
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
@@ -277,12 +280,12 @@ function listProblems(page) {
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
   if ((page.match(/<button\b/g) || []).length !== 8) out.push('the page does not hold exactly 8 buttons');
-  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 4) out.push('the page does not hold exactly 4 hidden attributes');
+  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 5) out.push('the page does not hold exactly 5 hidden attributes');
   return out;
 }
 
 describe('the list section (v1.3.6, item 20)', () => {
-  test('the real page holds #list after #boot-fallback and the ten sheets (eleven stylesheet links with the fonts) in order', () => {
+  test('the real page holds #list after #boot-fallback and the eleven sheets (twelve stylesheet links with the fonts) in order', () => {
     assert.deepEqual(listProblems(read()), []);
   });
 
@@ -303,12 +306,46 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.ok(listProblems(html.replace(task, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'task.css is required');
     assert.ok(listProblems(html.replace(task, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${task}  <link rel="stylesheet" href="styles/settings.css" />\n`))
       .some((p) => p.startsWith('the sheets are not linked in order')), 'task.css after overlays.css fails');
-    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 11, 'the fonts and the ten sheets');
+    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 12, 'the fonts and the eleven sheets');
   });
 
-  test('planted: a ninth button or a fifth hidden attribute fails', () => {
+  test('planted: a ninth button or a sixth hidden attribute fails', () => {
     const html = read();
     assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 8 buttons'));
     assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
+  });
+});
+
+// ---------- v1.3.8: the notices area and the footer ----------
+
+/** The problems of the notices markup in one page's text: [] when all hold (so the test can be run on planted pages). */
+function noticesProblems(page) {
+  const out = [];
+  const section = '<section id="notices" class="notices" aria-label="Notices" hidden>\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>';
+  if (count(page, section) !== 1) out.push('the #notices section is missing, repeated or changed');
+  const main = /<main class="f-main">([\s\S]*?)<\/main>/.exec(page);
+  if (main === null) return [...out, 'no <main>'];
+  const inner = main[1];
+  const at = inner.indexOf('id="notices"');
+  if (at === -1 || at < inner.indexOf('id="app-status"') || at > inner.indexOf('id="boot-fallback"')) out.push('#notices is not after #app-status and before #boot-fallback');
+  if ((page.match(/aria-live="polite"/g) || []).length !== 3) out.push('the page does not hold exactly 3 polite live regions (the banner status, the notices and the toasts)');
+  if (count(page, '<kbd>Ctrl</kbd>+<kbd>S</kbd> export') !== 1) out.push("the footer does not hint Ctrl+S's export");
+  return out;
+}
+
+describe('the notices area and the footer (v1.3.8, item 22)', () => {
+  test('the real page holds #notices between #app-status and #boot-fallback, hidden, with its polite live region', () => {
+    assert.deepEqual(noticesProblems(read()), []);
+  });
+
+  test('planted: a missing, moved or visible #notices, a missing live region and a footer without the hint fail', () => {
+    const html = read();
+    const section = '        <section id="notices" class="notices" aria-label="Notices" hidden>\n          <div class="notices-live" role="status" aria-live="polite"></div>\n        </section>\n';
+    assert.ok(html.includes(section));
+    assert.ok(noticesProblems(html.replace(section, '')).includes('the #notices section is missing, repeated or changed'));
+    assert.ok(noticesProblems(html.replace(' hidden>\n          <div class="notices-live"', '>\n          <div class="notices-live"')).includes('the #notices section is missing, repeated or changed'));
+    assert.ok(noticesProblems(html.replace(' role="status" aria-live="polite"></div>\n        </section>', '></div>\n        </section>')).includes('the #notices section is missing, repeated or changed'));
+    assert.ok(noticesProblems(html.replace(section, '').replace('        <section id="list"', `${section}        <section id="list"`)).includes('#notices is not after #app-status and before #boot-fallback'));
+    assert.ok(noticesProblems(html.replace('<kbd>Ctrl</kbd>+<kbd>S</kbd> export • ', '')).includes("the footer does not hint Ctrl+S's export"));
   });
 });

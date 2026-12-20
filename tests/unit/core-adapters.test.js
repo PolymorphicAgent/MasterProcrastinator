@@ -9,7 +9,7 @@ import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
 import {
   DB_LAYOUTS, FILES_DB, FILES_STORE, KV_STORE, LOCK_TASKS, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB, ReadOnlyError, assertHeld,
-  createAdapters, createIdbAdapter, createLocalAdapter, createLocks, isHeld, withTasksLock,
+  createAdapters, createIdbAdapter, createLocalAdapter, createLocks, createPreviewCopyAdapter, isHeld, withTasksLock,
 } from '../../src/core/adapters.js';
 
 const LAYOUT = [{ name: 'files', keyPath: 'id' }];
@@ -1278,5 +1278,200 @@ describe('withTasksLock, isHeld and assertHeld (v1.2.2, brief item 3)', () => {
     gate2.resolve();
     await realHeld;
     assert.deepEqual(log, ['preview start', 'real start', 'preview end']);
+  });
+});
+
+// v1.3.8 (brief item 1): the preview copy adapter, real mode's view of mpPreview (§4.10 "After the switch-over").
+describe('createPreviewCopyAdapter (v1.3.8, item 1)', () => {
+  const seedPreview = (fake) => fake.seed(PREVIEW_DB, 1, DB_LAYOUTS[PREVIEW_DB], [['kv', { key: 'hw.tasks', value: '[]' }]]);
+  /** An adapter over a fake with (databases: true) or without the browsers' `databases()`; `calls` records every factory call. */
+  function setup({ databases = true } = {}) {
+    const fake = createFakeIndexedDB({ databases });
+    const raw = fake.factory();
+    const calls = [];
+    const factory = {
+      open: (name, version) => { calls.push(['open', name, version]); return raw.open(name, version); },
+      deleteDatabase: (name) => { calls.push(['deleteDatabase', name]); return raw.deleteDatabase(name); },
+    };
+    if (databases) factory.databases = () => { calls.push(['databases']); return raw.databases(); };
+    return { fake, raw, factory, calls, adapter: createPreviewCopyAdapter({ factory }) };
+  }
+  const settled = async (promise) => {
+    const t = track(promise);
+    await settle();
+    return t;
+  };
+
+  test('it is a frozen { exists, open, remove }; a bad factory is a TypeError; createAdapters stays as it was', () => {
+    const { adapter } = setup();
+    assert.deepEqual(Object.keys(adapter), ['exists', 'open', 'remove']);
+    assert.equal(Object.isFrozen(adapter), true);
+    for (const bad of [null, 5, 'indexedDB']) assert.throws(() => createPreviewCopyAdapter({ factory: bad }), (e) => e instanceof TypeError && /createPreviewCopyAdapter/.test(e.message));
+    assert.doesNotThrow(() => createPreviewCopyAdapter());
+    assert.deepEqual(Object.keys(createAdapters({ mode: 'real' })), ['mode', 'local', 'idb', 'preview', 'locks']);
+  });
+
+  test('exists with databases(): false with no database, true once mpPreview exists; it lists, opens nothing and creates nothing', async () => {
+    const { fake, adapter, calls } = setup();
+    const none = await settled(adapter.exists());
+    assert.deepEqual([none.state, none.value], ['resolved', false]);
+    assert.deepEqual(fake.names(), []);
+    seedPreview(fake);
+    const some = await settled(adapter.exists());
+    assert.deepEqual([some.state, some.value], ['resolved', true]);
+    assert.deepEqual(calls, [['databases'], ['databases']], 'no open and no delete');
+    assert.equal(fake.log.length, 0, 'no transaction at all');
+    fake.seed(FILES_DB, 1, DB_LAYOUTS[FILES_DB], []);
+    const other = await settled(setup().adapter.exists());
+    assert.equal(other.value, false, 'only the name mpPreview counts');
+  });
+
+  test('exists without databases() (an older browser): the aborted-upgrade open says false and creates nothing; true when it exists, and the handle is closed', async () => {
+    const { fake, adapter, calls } = setup({ databases: false });
+    const none = await settled(adapter.exists());
+    assert.deepEqual([none.state, none.value], ['resolved', false]);
+    assert.deepEqual(fake.names(), [], 'the abort left no database (the fake lists none)');
+    const again = await settled(adapter.exists());
+    assert.equal(again.value, false, 'a second check sees the same: nothing was created');
+    seedPreview(fake);
+    const some = await settled(adapter.exists());
+    assert.deepEqual([some.state, some.value], ['resolved', true]);
+    assert.deepEqual(calls.map((c) => c[0]), ['open', 'open', 'open']);
+    assert.ok(calls.every((c) => c[1] === PREVIEW_DB && c[2] === 1), 'always the literal 1');
+    assert.deepEqual(fake.connections(PREVIEW_DB).map((c) => c.closed), [true, true, true], 'every connection it opened (the two aborted ones too) is closed');
+    assert.deepEqual(fake.names(), [PREVIEW_DB]);
+    assert.equal(fake.records(PREVIEW_DB, 'kv').length, 1, 'the records are untouched');
+  });
+
+  test('exists: a timeout rejects TimeoutError (both ways), a browser error is that error, and a bad timeoutMs is a TypeError', async () => {
+    for (const databases of [true, false]) {
+      const { fake, adapter } = setup({ databases });
+      if (databases) fake.onDatabases = () => ({ kind: 'never' });
+      else fake.onOpen = () => ({ kind: 'never' });
+      const t = track(adapter.exists({ timeoutMs: 800 }));
+      await settle(799);
+      assert.equal(t.state, 'pending', `${databases}: not yet`);
+      await settle(1);
+      assert.equal(t.state, 'rejected');
+      assert.equal(t.error.name, 'TimeoutError');
+      const { fake: fake2, adapter: adapter2 } = setup({ databases });
+      if (databases) fake2.onDatabases = () => ({ kind: 'error', name: 'SecurityError' });
+      else fake2.onOpen = () => ({ kind: 'error', name: 'SecurityError' });
+      const e = await settled(adapter2.exists());
+      assert.equal(e.state, 'rejected');
+      assert.equal(e.error.name, 'SecurityError');
+    }
+    for (const timeoutMs of [0, -1, '5', NaN]) await assert.rejects(setup().adapter.exists({ timeoutMs }), TypeError, String(timeoutMs));
+  });
+
+  test('exists with no indexedDB at all rejects NotSupportedError, and the factory is looked up at each call', async () => {
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    try {
+      delete globalThis.indexedDB;
+      const adapter = createPreviewCopyAdapter();
+      await assert.rejects(adapter.exists(), (e) => e.name === 'NotSupportedError');
+      const fake = createFakeIndexedDB({ databases: true });
+      seedPreview(fake);
+      Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: fake.factory() });
+      const t = await settled(adapter.exists());
+      assert.equal(t.value, true, 'the page\'s indexedDB, read at call time');
+    } finally {
+      if (had) Object.defineProperty(globalThis, 'indexedDB', had);
+      else delete globalThis.indexedDB;
+    }
+  });
+
+  test('open: null when there is no database (and none is created), else a writable mpPreview handle with batch', async () => {
+    const { fake, adapter } = setup();
+    const none = await settled(adapter.open());
+    assert.deepEqual([none.state, none.value], ['resolved', null]);
+    assert.deepEqual(fake.names(), []);
+    seedPreview(fake);
+    const some = await settled(adapter.open());
+    assert.equal(some.state, 'resolved');
+    assert.equal(some.value.name, PREVIEW_DB);
+    assert.equal(some.value.readOnly, false);
+    assert.equal(typeof some.value.batch, 'function');
+    const put = await settled(some.value.batch(['kv'], [{ op: 'put', store: 'kv', record: { key: 'preview.deleteAfter', value: '1' } }]));
+    assert.equal(put.state, 'resolved');
+    some.value.close();
+    const timeout = setup();
+    timeout.fake.onOpen = () => ({ kind: 'never' });
+    const t = track(timeout.adapter.open({ timeoutMs: 100 }));
+    await settle(100);
+    assert.equal(t.error.name, 'TimeoutError');
+  });
+
+  test('remove: the one deleteDatabase, only of mpPreview; it resolves, the database is gone, and deleting a missing one succeeds', async () => {
+    const { fake, adapter, calls } = setup();
+    seedPreview(fake);
+    const done = await settled(adapter.remove());
+    assert.equal(done.state, 'resolved');
+    assert.deepEqual(fake.names(), []);
+    assert.deepEqual(calls, [['deleteDatabase', PREVIEW_DB]]);
+    const again = await settled(adapter.remove());
+    assert.equal(again.state, 'resolved', 'a second delete of a missing database succeeds');
+    fake.seed(FILES_DB, 1, DB_LAYOUTS[FILES_DB], [['files', rec('f_keep')]]);
+    seedPreview(fake);
+    await settled(adapter.remove());
+    assert.deepEqual(fake.names(), [FILES_DB], 'masterProcrastinator is never deleted');
+    await assert.rejects(adapter.remove({ timeoutMs: 0 }), TypeError);
+  });
+
+  test('remove: an open handle of this adapter closes on versionchange, so the delete is not blocked', async () => {
+    const { fake, adapter } = setup();
+    seedPreview(fake);
+    const handle = (await settled(adapter.open())).value;
+    const done = await settled(adapter.remove());
+    assert.equal(done.state, 'resolved');
+    assert.deepEqual(fake.connections(PREVIEW_DB).map((c) => c.closed), [true]);
+    assert.equal(handle.name, PREVIEW_DB);
+  });
+
+  test('remove: a blocked delete keeps waiting (no outcome) until the other connection closes, then resolves', async () => {
+    const { fake, raw, adapter } = setup();
+    seedPreview(fake);
+    const req = raw.open(PREVIEW_DB, 1);
+    await settle();
+    const other = req.result; // a connection that ignores versionchange, as a page that is not closing
+    const t = track(adapter.remove());
+    await settle(5000);
+    assert.equal(t.state, 'pending', 'blocked is not an outcome');
+    assert.deepEqual(fake.names(), [PREVIEW_DB]);
+    other.close();
+    await settle();
+    assert.equal(t.state, 'resolved');
+    assert.deepEqual(fake.names(), []);
+  });
+
+  test('remove: a connection that never closes leaves the request pending, and the deadline rejects TimeoutError (10 s by default)', async () => {
+    const { fake, raw, adapter } = setup();
+    seedPreview(fake);
+    raw.open(PREVIEW_DB, 1);
+    await settle();
+    const t = track(adapter.remove());
+    await settle(OP_DEADLINE_MS - 1);
+    assert.equal(t.state, 'pending');
+    await settle(1);
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'TimeoutError');
+    assert.deepEqual(fake.names(), [PREVIEW_DB], 'the database is still there');
+    const custom = setup();
+    seedPreview(custom.fake);
+    custom.raw.open(PREVIEW_DB, 1);
+    await settle();
+    const c = track(custom.adapter.remove({ timeoutMs: 250 }));
+    await settle(250);
+    assert.equal(c.error.name, 'TimeoutError');
+  });
+
+  test('remove: a browser error of the request is that error', async () => {
+    const { fake, adapter } = setup();
+    seedPreview(fake);
+    fake.onDelete = () => ({ kind: 'error', name: 'SecurityError' });
+    const t = await settled(adapter.remove());
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'SecurityError');
+    assert.deepEqual(fake.names(), [PREVIEW_DB]);
   });
 });

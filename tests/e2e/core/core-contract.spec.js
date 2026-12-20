@@ -32,10 +32,11 @@ test('the page loads every core module with no console error', { tag: '@smoke' }
   const exported = await page.evaluate(() => Object.keys(window.__core.adapters).sort());
   // Changes on purpose in v1.2.2: PREVIEW_DB, KV_STORE, assertHeld, isHeld and withTasksLock join the v1.2.1 exports.
   // Changes on purpose in v1.2.3: FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX and StaleReadError (the fresh-read guard) join them.
+  // Changes on purpose in v1.3.8: createPreviewCopyAdapter (the preview copy's lifecycle, item 1) joins them.
   expect(exported).toEqual([
     'DB_LAYOUTS', 'FILES_DB', 'FILES_STORE', 'FRESH_READ_MS', 'KV_STORE', 'LOCK_GEN_KEY', 'LOCK_PREVIEW', 'LOCK_RECEIPT_PREFIX', 'LOCK_TASKS',
     'OPEN_TIMEOUT_MS', 'OP_DEADLINE_MS', 'PREVIEW_DB', 'ReadOnlyError', 'StaleReadError', 'assertHeld', 'createAdapters', 'createIdbAdapter',
-    'createLocalAdapter', 'createLocks', 'fnv1a32', 'isHeld', 'locks', 'sealOf', 'withTasksLock',
+    'createLocalAdapter', 'createLocks', 'createPreviewCopyAdapter', 'fnv1a32', 'isHeld', 'locks', 'sealOf', 'withTasksLock',
   ]);
 });
 

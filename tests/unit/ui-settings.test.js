@@ -37,9 +37,10 @@ import {
   ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
 } from '../../src/ui/settings/about.js';
 import {
-  DATA_TEXT_AFTER, DATA_TEXT_BEFORE, DATA_TEXT_LINK, GENERAL_TEXT, NOTIFICATIONS_TEXT, SETTINGS_TABS, openSettings,
+  DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SETTINGS_TABS, openSettings,
 } from '../../src/ui/settings/dialog.js';
 import { WELCOME_TEXT, runFirstLoad } from '../../src/ui/firstload.js';
+import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
 // ---------- a fake document ----------
 
@@ -914,6 +915,17 @@ describe('openSettings and the particles section', () => {
     assert.match(problem(() => openSettings(doc, { ...base, mode: 'other' })), /openSettings: mode/);
   });
 
+  // v1.3.8 (item 12): `data` is required and checked after `particles`; `tab` and `focus` are checked before the page is touched.
+  test('data, tab and focus are checked as the other options, before the page is touched', () => {
+    const doc = fakeDoc();
+    const base = { theme: fakeEngine(), version: '1.3.8', mode: 'real', particles: fakeControl() };
+    assert.equal(problem(() => openSettings(doc, base)), "openSettings: data must be the Data tab's surfaces");
+    assert.equal(problem(() => openSettings(doc, { ...base, data: null })), "openSettings: data must be the Data tab's surfaces");
+    assert.equal(problem(() => openSettings(doc, { ...base, data: {}, tab: 'nope' })), 'openSettings: tab must be the id of a tab');
+    assert.equal(problem(() => openSettings(doc, { ...base, data: {}, focus: 'about' })), 'openSettings: focus must be storage, export, import or backups');
+    assert.deepEqual(DATA_FOCUS, ['storage', 'export', 'import', 'backups']);
+  });
+
   // The dialog itself needs a real DOM (the e2e settings spec reads the panel); this pins the one place its source puts the two sections and
   // the one place it ends the particle subscription.
   test('the source appends .appearance then .particle-settings to the Appearance panel in one call, and disposes the section when the dialog closes', () => {
@@ -946,7 +958,7 @@ describe('the exported texts are the brief\'s', () => {
     assert.equal(`${EDITOR_NOTE_BEFORE}${EDITOR_NOTE_LINK}${EDITOR_NOTE_AFTER}`, 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use the classic version.');
     assert.equal(GENERAL_TEXT, 'More settings arrive in later versions: the date a task was created, a default color and icon, and where the search and sort tools live.');
     assert.equal(NOTIFICATIONS_TEXT, 'Reminders need a reminder server. They arrive in version 1.8.');
-    assert.equal(`${DATA_TEXT_BEFORE}${DATA_TEXT_LINK}${DATA_TEXT_AFTER}`, 'Export, import, backups and storage arrive in a later version. Until then, use the classic version.');
+    // Changes on purpose in v1.3.8: the Data tab's placeholder text and its pin are gone (the panel is settings/data.js: ui-data.test.js).
     assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
     assert.equal(WELCOME_TEXT.title, 'Welcome to the new look');
     assert.equal(WELCOME_TEXT.first, 'Master Procrastinator has a new look. Your tasks, themes and settings are all here: this version uses the same data on this device.');
@@ -961,6 +973,91 @@ describe('the exported texts are the brief\'s', () => {
     assert.match(problem(() => openSettings(doc, { theme: null, version: '1.3.3', mode: 'real' })), /openSettings: theme/);
     assert.match(problem(() => openSettings(doc, { theme: {}, version: 3, mode: 'real' })), /openSettings: version/);
     assert.match(problem(() => openSettings(doc, { theme: {}, version: '1.3.3', mode: 'other' })), /openSettings: mode/);
+  });
+});
+
+// ---------- openSettings over the fake dialog surface (v1.3.8, item 12) ----------
+
+describe('openSettings with the Data tab', () => {
+  const dataSurfaces = () => {
+    const subs = { n: 0, off: 0 };
+    const st = { phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] };
+    return {
+      subs,
+      data: {
+        store: {
+          state: () => st,
+          tasks: () => ({ raw: '[]', views: [] }),
+          group: () => ({ raw: null, state: 'absent' }),
+          on: () => { subs.n += 1; return () => { subs.off += 1; }; },
+          mutateKey: async () => ({ status: 'noop' }),
+          clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }),
+          listBackups: async () => ({ complete: true, backups: [], unreadable: [] }),
+          deleteBackup: async () => ({ status: 'missing' }),
+        },
+        io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+        exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+        storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+        copy: null,
+      },
+    };
+  };
+  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', particles: fakeControl(), data: s.data, ...extra });
+  const hiddenPanels = (w) => Object.fromEntries(SETTINGS_TABS.map((t) => [t.id, w.doc.getElementById(`settings-panel-${t.id}`).hidden]));
+
+  test('the Data panel is the built tab; tab and focus select Data and focus the section heading; lastTab follows; close disposes it', async () => {
+    const w = createFakeUiDom();
+    const s = dataSurfaces();
+    const d = open(w, { tab: 'data', focus: 'backups' }, s);
+    assert.equal(hiddenPanels(w).data, false);
+    assert.equal(hiddenPanels(w).general, true);
+    assert.equal(w.doc.activeElement.id, 'data-backups');
+    assert.equal(w.doc.getElementById('settings-panel-data').byClass('data-panel').length, 1);
+    assert.equal(s.subs.n, 2, 'the Data tab subscribed to the store');
+    d.close();
+    await d.result;
+    assert.equal(s.subs.off, 2, 'its dispose joined the teardown');
+    // lastTab followed: the next plain open starts on Data
+    const again = open(w);
+    assert.equal(hiddenPanels(w).data, false);
+    again.close();
+    await again.result;
+  });
+
+  test('`focus` alone implies the Data tab; no deep link focuses the selected tab', async () => {
+    const w = createFakeUiDom();
+    const d = open(w, { tab: 'general' });
+    assert.equal(w.doc.activeElement.id, 'settings-tab-general');
+    d.close();
+    await d.result;
+    const e = open(w, { focus: 'storage' });
+    assert.equal(hiddenPanels(w).data, false);
+    assert.equal(w.doc.activeElement.id, 'data-storage');
+    e.close();
+    await e.result;
+  });
+
+  test('a second openSettings while one is open returns it, selects the tab and moves the focus (the defence)', async () => {
+    const w = createFakeUiDom();
+    const d = open(w, { tab: 'general' });
+    const second = open(w, { tab: 'data', focus: 'backups' });
+    assert.equal(second, d, 'the open one');
+    assert.equal(w.doc.body.byTag('dialog').length, 1);
+    assert.equal(hiddenPanels(w).data, false);
+    assert.equal(hiddenPanels(w).general, true);
+    assert.equal(w.doc.activeElement.id, 'data-backups');
+    open(w, { focus: 'export' });
+    assert.equal(w.doc.activeElement.id, 'data-export');
+    open(w, { tab: 'appearance' });
+    assert.equal(hiddenPanels(w).appearance, false);
+    open(w);
+    assert.equal(hiddenPanels(w).appearance, false, 'no deep link changes nothing');
+    d.close();
+    await d.result;
+    const next = open(w);
+    assert.equal(hiddenPanels(w).appearance, false, 'lastTab followed the deep link of the open dialog');
+    next.close();
+    await next.result;
   });
 });
 

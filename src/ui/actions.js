@@ -8,7 +8,7 @@
 //   set colour               store.updateItem(target, { color })              Undo: undoUpdates(store, [result])
 //   move                     store.moveItem(target, place)                    Undo: undoMoves(store, [result])
 //
-//   const actions = createActions(doc, { store, lookup, ask });
+//   const actions = createActions(doc, { store, lookup, ask, onExport });
 //   actions.complete(key, checked), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
 //                            each resolves the store's result, or null (the item is not found, or an error was thrown again from a timer); never rejects
 //   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: Duplicate, Set color… with the six swatches, Delete
@@ -16,13 +16,16 @@
 //
 // `lookup(key)` gives `{ view, model }` for a card key from the FRESH views, or null: an action finds its item at the click, never from a held view. The target
 // is the view's id, or `{ index }` for a view without a string id; a card whose id repeats (or an id-less card with an exact twin) is not deleted here (`repeatReasons`); the other actions on it act on the first item with that id (classic's rule). The toast names
-// the item the result names (the removed entry's JSON, or the fresh view found by `result.id`), never the clicked card's. `ask` (default `confirmDialog`)
-// is the inline delete's question. An Undo runs in a function that catches its own rejection and throws it again from a timer, and shows its own result's
+// the item the result names (the removed entry's JSON, or the fresh view found by `result.id`), never the clicked card's. `ask` is the inline delete's
+// question (a test seam): by default `confirmDialog`, or, when `onExport` is given (v1.3.8, item 21: the page's one exporter), the same question as a dialog
+// with a third button, Export, between Keep (the focus) and Delete: it runs `onExport` and leaves the question open, so a person can keep a copy of the
+// files that never moved before deleting the task. An Undo runs in a function that catches its own rejection and throws it again from a timer, and shows its own result's
 // text. Nothing here writes storage or calls `mutateTasks`; no browser dialog is called.
 
 import { SWATCHES } from '../theme/presets.js';
 import { undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../core/undo.js';
-import { confirmDialog } from './dialogs.js';
+import { DATA_WORDS } from './data-model.js';
+import { confirmDialog, openDialog } from './dialogs.js';
 import { openMenu, closeMenu, isMenuOpen } from './menus.js';
 import { showToast } from './toasts.js';
 import { WORDS, resultText } from './list-model.js';
@@ -44,10 +47,33 @@ function titleOfJson(json) {
   }
 }
 
+/**
+ * The inline delete's question with an Export button (v1.3.8, item 21): Keep has the focus, Export runs `onExport` and leaves the question open, Delete is
+ * the danger button. Resolves true only for Delete. `opts` is what `confirmDialog` takes.
+ */
+function askWithExport(doc, opts, onExport) {
+  const handle = openDialog(doc, {
+    title: opts.title,
+    content: opts.text,
+    className: 'mp-confirm',
+    closeButton: false,
+    actions: [
+      { label: opts.cancelLabel, value: 'keep' },
+      { label: DATA_WORDS.export, value: 'export', closes: false },
+      { label: opts.confirmLabel, value: 'delete', kind: opts.danger === true ? 'danger' : 'primary' },
+    ],
+    onAction: (value) => (value === 'export' ? onExport() : undefined),
+    initialFocus: 'keep',
+  });
+  return handle.result.then((value) => value === 'delete');
+}
+
 export function createActions(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('createActions', 'doc must be a document');
   if (!isObj(options)) throw typeError('createActions', 'options must be an object');
-  const { store, lookup, ask = (opts) => confirmDialog(doc, opts) } = options;
+  const { store, lookup, onExport } = options;
+  if (onExport !== undefined && typeof onExport !== 'function') throw typeError('createActions', 'onExport must be a function');
+  const ask = options.ask ?? (typeof onExport === 'function' ? (opts) => askWithExport(doc, opts, onExport) : (opts) => confirmDialog(doc, opts));
   if (!isObj(store) || ['tasks', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem'].some((n) => typeof store[n] !== 'function')) {
     throw typeError('createActions', 'store must be a store');
   }

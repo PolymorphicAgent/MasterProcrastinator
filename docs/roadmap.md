@@ -984,12 +984,14 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
   fixture data (§6), from v1.3.1 on.
 - **Banner:** "Preview: changes here don't affect your real tasks", with "Reset from real data" and "Open the real app".
 - Files deleted later in the real app may show as missing in the preview.
-- **After the switch-over** (the lifecycle is built in v1.3.8 and tested on `/real.html`; the switch-over only adds the
-  Welcome offer):
+- **After the switch-over** (the lifecycle is built in v1.3.8 and tested on `/real.html`; the switch-over turns the
+  lifecycle and the Welcome offer on at the root):
   - the real app checks whether a preview copy exists without creating one: `indexedDB.databases()` where available,
     otherwise an open of `mpPreview` that aborts its upgrade when `oldVersion` is 0;
   - the Welcome dialog offers to delete the preview copy;
-  - otherwise it is deleted automatically 30 days later. The deletion date lives in `mpPreview`'s own `kv` store;
+  - otherwise it is deleted automatically 30 days later. The deletion date lives in `mpPreview`'s own `kv` store; it is
+    `preview.deleteAfter` in `kv`, written by the first real-mode load that finds the copy (30 days from then); a load at
+    or after it deletes the database unless a preview tab holds `mp.preview`, which postpones it;
   - until then Settings › Data lists it with Export and Delete;
   - a browser that is always sent to `/v1/` (`mp.classic` `'1'`, A12) never runs this lifecycle, so its preview copy
     stays until the user opens the new version (then the 30 days start, or the Welcome offers to delete it) or clears
@@ -1201,7 +1203,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 15 scenes x 3 widths of PNGs (450: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 19 scenes x 3 widths of PNGs (570: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2404,11 +2406,7 @@ table at the switch-over). The root stays classic until the switch-over.
     - every guard (typing, modifiers, repeat, IME, an open dialog);
     - double submit;
     - imported HTML and SVG files.
-- [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
-  - **Status (2026-12-20 23:55 UTC):** finalizing `v1.3.8-data-tab`. Fix loop 1 done: 12 of 13 items confirmed fixed (the
-    13th, a line in What's new, goes into Finalize's docs); unit 4783, server 459, e2e passing apart from one load-related
-    failure that passes alone; matrix 19 scenes, 570 PNGs. Finalize (docs, stamp 1.3.8, tests, matrix) running; then the merge
-    and CP-2a.
+- [x] **v1.3.8 — Data tab** ★ 🚩 CP-2a
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
@@ -3262,6 +3260,9 @@ classic. While waiting, the switch-over (on its role-named branch, §2.8) and v1
 5. Particle smoothness on your own machines.
 6. If Firefox and WebKit couldn't be installed: the same short Safari/Firefox list as CP-1, on `/next.html`. (Not
    needed: both were installed on 2026-12-05.)
+7. In Settings › Data at `/next.html`: export (Ctrl+S) and open the file; import it back with Merge (nothing changes)
+   and with Replace, then Undo; restore a backup. These act on the preview's copy only; real data first meets them at
+   CP-2b.
 
 **CP-2b (after the switch-over): the switch-over.** Only once the CP-1 deploy has been live for 14 days. If CP-2a
 needed no fixes and those 14 days have passed, CP-2b can follow CP-2a's sign-off in the same sitting. While waiting,

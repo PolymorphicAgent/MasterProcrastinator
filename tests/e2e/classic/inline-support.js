@@ -9,6 +9,9 @@
 //                (the numbering counts every put of the document, in call order)
 //   (v1.3.6) putFail: 'files'  every put whose record id starts with `f_` throws the same error (a `b_` backup succeeds, so the new app's `pre2` passes and the
 //                inline move's file puts fail: the cards of legacy inline data stay inline)
+//   (v1.3.8) putFail: 'backups'  every put whose record id starts with `b_` (a backup of the new app) throws the same error; a file put and every other
+//                write succeed (the safety backups fail, so a restore, an import or a first load meets "Couldn't save a safety backup"). Switch it on with
+//                `setFake` after the load to let the first load's own backups pass.
 //   putAbortQuota  the real put succeeds, then its transaction is aborted and its `error` is a QuotaExceededError DOMException
 //                (what a browser reports when the disk is full): the classifier must say "full"
 //   neverPut     every readwrite transaction is a stub that never settles (wrapping `put` alone would let the empty transaction commit)
@@ -72,7 +75,7 @@ export async function fakes(page, config = {}) {
       if (off()) return put.apply(this, args);
       F.putCalls += 1;
       const key = args[0] && args[0].id;
-      if (F.putFail === 'all' || (F.putFail === 'files' && String(key).startsWith('f_')) || (Array.isArray(F.putFail) && F.putFail.includes(F.putCalls))) throw quota();
+      if (F.putFail === 'all' || (F.putFail === 'files' && String(key).startsWith('f_')) || (F.putFail === 'backups' && String(key).startsWith('b_')) || (Array.isArray(F.putFail) && F.putFail.includes(F.putCalls))) throw quota();
       F.puts.push(key);
       if (window.__onPut) window.__onPut(String(key)); // a test that must know from outside the page (while a dialog blocks it) exposes this
       try { if (F.holdComplete !== 'files' || String(key).startsWith('f_')) this.transaction.__isPut = true; } catch (e) { /* not a real transaction */ }

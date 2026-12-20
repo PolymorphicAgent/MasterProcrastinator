@@ -8,6 +8,8 @@
 //     several puts, deletes and clears over its stores in ONE transaction (the copy of the real profile, and Reset, are written whole or not
 //     at all, §4.10). Any other database refuses it with a TypeError, a read-only handle with a ReadOnlyError, so no code path can clear, or
 //     write several records of, classic's `masterProcrastinator`.
+//   - createPreviewCopyAdapter (v1.3.8): `{ exists, open, remove }` over `mpPreview` for REAL mode's preview-copy lifecycle (§4.10): the
+//     one `deleteDatabase` and the one `databases` call of `src/`; `exists` and `open` never create the database.
 //   - ReadOnlyError and the `readOnly` form of both adapters (preview mode refuses every write before the browser).
 //   - createAdapters({ mode }): the real adapters, or the read-only ones over the same browser objects plus the preview's own
 //     writable adapter over `mpPreview` (v1.2.2, §4.10).
@@ -25,7 +27,7 @@
 // Node. It never reads a field of an item or a setting: the schema (schema.js) and later modules do that.
 //
 // It must never: open the database with any version but the literal 1 (v2 never upgrades classic's database, §4.1), call
-// the browser's deleteDatabase, add a field to a record, check an id's shape, or list by itself (those rules are db.js's,
+// the browser's deleteDatabase (only `createPreviewCopyAdapter`'s `remove` does, and only for `mpPreview`), add a field to a record, check an id's shape, or list by itself (those rules are db.js's,
 // v1.2.2); store anything but a string in localStorage; write at all when it is read-only; abort a clean-up delete; touch
 // the DOM (it only listens for `storage` events on the object it was given); log; or put a stored value into an error.
 // Timers and the clock are the globals setTimeout, clearTimeout and Date.now(), looked up at call time.
@@ -498,6 +500,100 @@ export function createIdbAdapter({ factory, readOnly = false, names = [FILES_DB]
   }
 
   return Object.freeze({ kind: 'idb', readOnly: Boolean(readOnly), open });
+}
+
+/**
+ * v1.3.8 (§4.10, "After the switch-over"): the preview copy's lifecycle, seen from REAL mode. `createAdapters` is unchanged (its
+ * `preview` stays `null` in real mode); only real-mode code builds this one. A frozen `{ exists, open, remove }` over `factory`
+ * (default: the page's `indexedDB`, looked up at each call):
+ *   - `exists({ timeoutMs })` -> `true | false`, and NEVER creates the database: the browser's list of databases when it has one,
+ *     else an open that creates nothing (an aborted first upgrade leaves no database). A timeout rejects `TimeoutError`.
+ *   - `open({ timeoutMs })` -> a writable handle of `mpPreview` (with `batch`), or `null` when there is none (nothing is created).
+ *   - `remove({ timeoutMs })` -> the one `deleteDatabase` of `src/`, only ever for `mpPreview`: resolves on success, keeps waiting when
+ *     it is blocked (an open preview page closes its handle on `versionchange`), rejects `TimeoutError` at the deadline (the request
+ *     can't be cancelled and may still finish later, which is harmless: deleting a missing database succeeds).
+ */
+export function createPreviewCopyAdapter({ factory } = {}) {
+  if (factory !== undefined && (factory === null || typeof factory !== 'object')) throw fail('createPreviewCopyAdapter', 'factory must be an IndexedDB factory');
+  const idb = createIdbAdapter({ factory, names: [PREVIEW_DB] });
+  const factoryNow = () => {
+    const f = factory ?? globalThis.indexedDB;
+    if (!f) throw new DOMException('IndexedDB is not available', 'NotSupportedError');
+    return f;
+  };
+
+  async function exists({ timeoutMs = OPEN_TIMEOUT_MS } = {}) {
+    checkDeadline('previewCopy.exists', timeoutMs);
+    const f = factoryNow();
+    if (typeof f.databases !== 'function') {
+      const handle = await idb.open(PREVIEW_DB, { timeoutMs, create: false });
+      if (handle === null) return false;
+      handle.close();
+      return true;
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+      const end = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        fn(value);
+      };
+      if (timeoutMs !== Infinity) {
+        timer = setTimeout(() => {
+          timer = null;
+          end(reject, timeoutError('previewCopy.exists'));
+        }, timeoutMs);
+      }
+      let listing;
+      try {
+        listing = Promise.resolve(f.databases());
+      } catch (err) {
+        end(reject, err);
+        return;
+      }
+      listing.then(
+        (list) => end(resolve, Array.isArray(list) && list.some((d) => d !== null && typeof d === 'object' && d.name === PREVIEW_DB)),
+        (err) => end(reject, err),
+      );
+    });
+  }
+
+  function open({ timeoutMs = OPEN_TIMEOUT_MS } = {}) {
+    return idb.open(PREVIEW_DB, { timeoutMs, create: false });
+  }
+
+  function remove({ timeoutMs = OP_DEADLINE_MS } = {}) {
+    return new Promise((resolve, reject) => {
+      checkDeadline('previewCopy.remove', timeoutMs);
+      const f = factoryNow();
+      let settled = false;
+      let timer = null;
+      const end = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        fn(value);
+      };
+      const request = f.deleteDatabase(PREVIEW_DB);
+      request.onsuccess = () => end(resolve, undefined);
+      request.onerror = (event) => {
+        if (typeof event?.preventDefault === 'function') event.preventDefault();
+        end(reject, request.error);
+      };
+      // `blocked` is not an outcome: the request goes on waiting for the other connections to close.
+      request.onblocked = () => {};
+      if (timeoutMs !== Infinity) {
+        timer = setTimeout(() => {
+          timer = null;
+          end(reject, timeoutError('previewCopy.remove'));
+        }, timeoutMs);
+      }
+    });
+  }
+
+  return Object.freeze({ exists, open, remove });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

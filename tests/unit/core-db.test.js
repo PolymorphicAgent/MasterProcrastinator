@@ -8,9 +8,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb.js';
-import { FILES_DB, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB, createIdbAdapter } from '../../src/core/adapters.js';
-import { FILE_PUT_STEP_BYTES, openFileStore, putDeadlineMs } from '../../src/core/db.js';
-import { COPIED_AT_KEY } from '../../src/core/preview.js';
+import { DB_LAYOUTS, FILES_DB, OPEN_TIMEOUT_MS, OP_DEADLINE_MS, PREVIEW_DB, createIdbAdapter, createPreviewCopyAdapter } from '../../src/core/adapters.js';
+import { FILE_PUT_STEP_BYTES, openFileStore, openPreviewCopy, putDeadlineMs } from '../../src/core/db.js';
+import { COPIED_AT_KEY, DELETE_AFTER_KEY } from '../../src/core/preview.js';
 
 const NOW = 1_800_000_000_000;
 const MIB = 1024 * 1024;
@@ -906,5 +906,143 @@ describe('get: deadlines and errors', () => {
   test('the record is returned as stored, with no check of its fields', async () => {
     const { files } = await setup('real', { seedReal: [{ id: 'f_odd', blob: 'not a blob', name: 5, extra: true }] });
     assert.deepEqual(await done(files.get('f_odd')), { id: 'f_odd', blob: 'not a blob', name: 5, extra: true });
+  });
+});
+
+// v1.3.8 (brief item 2): the preview copy seen from real mode. Mutations shown in a scratch copy (the Log names them): `get` falling back for a `b_`
+// key; the fallback test written `id.startsWith('f_')`.
+describe('openPreviewCopy (v1.3.8, item 2)', () => {
+  const PREVIEW_LAYOUT = DB_LAYOUTS[PREVIEW_DB];
+  const kv = (key, value) => ['kv', { key, value }];
+  /** A fake with the copy seeded (when `records` is given) and the real database seeded with `real` file records; the copy adapter and the real store over it. */
+  async function copyWorld({ records = null, real = [], files = true } = {}) {
+    const fake = createFakeIndexedDB({ databases: true });
+    if (records !== null) fake.seed(PREVIEW_DB, 1, PREVIEW_LAYOUT, records);
+    fake.seed(FILES_DB, 1, LAYOUT, real.map((r) => ['files', r]));
+    const copyAdapter = createPreviewCopyAdapter({ factory: fake.factory() });
+    const realStore = files ? await done(openFileStore({ mode: 'real', idb: createIdbAdapter({ factory: fake.factory() }), preview: null })) : null;
+    return { fake, copyAdapter, realStore };
+  }
+  const writes = (fake) => fake.log.filter((e) => e.mode === 'readwrite' && e.db === PREVIEW_DB);
+
+  test('there is no copy: it resolves null, and nothing is created', async () => {
+    const { fake, copyAdapter, realStore } = await copyWorld();
+    assert.equal(await done(openPreviewCopy(copyAdapter, { files: realStore })), null);
+    assert.deepEqual(fake.names(), [FILES_DB]);
+  });
+
+  test('it is a frozen { entries, get, deleteAfter, setDeleteAfter, close }; its arguments are checked', async () => {
+    const { copyAdapter, realStore } = await copyWorld({ records: [kv('hw.tasks', '[]')] });
+    const copy = await done(openPreviewCopy(copyAdapter, { files: realStore }));
+    assert.deepEqual(Object.keys(copy), ['entries', 'get', 'deleteAfter', 'setDeleteAfter', 'close']);
+    assert.equal(Object.isFrozen(copy), true);
+    copy.close();
+    for (const bad of [undefined, null, {}, 5, { open: 1 }]) {
+      await assert.rejects(openPreviewCopy(bad, { files: null }), (e) => e instanceof TypeError && /openPreviewCopy/.test(e.message), String(bad));
+    }
+    for (const options of [undefined, null, {}, { files: 5 }, { files: {} }]) {
+      await assert.rejects(openPreviewCopy(copyAdapter, options), (e) => e instanceof TypeError && /openPreviewCopy/.test(e.message), JSON.stringify(options));
+    }
+    assert.equal(await done(openPreviewCopy(copyAdapter, { files: null })).then((c) => { c.close(); return 'ok'; }), 'ok', 'files may be null');
+  });
+
+  test('entries: [key, value] pairs by key, meta keys skipped, the preview store\'s own keys kept; a record that is not { key: string, value: string } is skipped, never a throw; nothing is written', async () => {
+    const { fake, copyAdapter, realStore } = await copyWorld({
+      records: [
+        kv('hw.tasks', '[{"id":"t_1"}]'), kv('mp.settings', '{"view":"list"}'), kv(COPIED_AT_KEY, '1700000000000'), kv(DELETE_AFTER_KEY, '1800000000000'),
+        kv('preview.other', 'x'), ['kv', { key: 'bad.number', value: 5 }], ['kv', { key: 'bad.null', value: null }], ['kv', { key: 'bad.missing' }],
+        ['kv', { key: 'bad.object', value: { a: 1 } }], kv('hw.sort', 'manual'),
+      ],
+    });
+    const copy = await done(openPreviewCopy(copyAdapter, { files: realStore }));
+    const entries = await done(copy.entries());
+    assert.deepEqual(entries.map((e) => [...e]), [['hw.sort', 'manual'], ['hw.tasks', '[{"id":"t_1"}]'], ['mp.settings', '{"view":"list"}']]);
+    assert.equal(Object.isFrozen(entries) && entries.every((e) => Object.isFrozen(e)), true);
+    assert.equal(writes(fake).length, 0, 'a read');
+    copy.close();
+  });
+
+  test('get: the copy\'s own record (a file or a b_ backup), else the real store\'s record for a file id only; undefined when neither has it', async () => {
+    const own = { id: 'f_own', blob: blob('own'), name: 'own.txt', type: 'text/plain' };
+    const shared = { id: 'f_shared', blob: blob('real'), name: 'real.txt', type: 'text/plain' };
+    const both = { id: 'f_both', blob: blob('their'), name: 'their.txt', type: 'text/plain' };
+    const realBoth = { id: 'f_both', blob: blob('real-both'), name: 'real-both.txt', type: 'text/plain' };
+    const backup = { id: 'b_daily_1', blob: blob('b'), name: 'b.json', type: 'application/json' };
+    const realBackup = { id: 'b_daily_2', blob: blob('rb'), name: 'rb.json', type: 'application/json' };
+    const { copyAdapter, realStore } = await copyWorld({
+      records: [kv('hw.tasks', '[]'), ['files', own], ['files', both], ['files', backup]],
+      real: [shared, realBoth, realBackup, { id: 'f_X!', blob: blob('odd'), name: 'odd', type: 'text/plain' }],
+    });
+    const copy = await done(openPreviewCopy(copyAdapter, { files: realStore }));
+    assert.equal((await done(copy.get('f_own'))).name, 'own.txt');
+    assert.equal((await done(copy.get('f_both'))).name, 'their.txt', 'the copy\'s own record wins');
+    assert.equal((await done(copy.get('f_shared'))).name, 'real.txt', 'a file id the copy lacks falls back to the real store');
+    assert.equal((await done(copy.get('b_daily_1'))).name, 'b.json', 'the copy\'s own backup');
+    assert.equal(await done(copy.get('b_daily_2')), undefined, 'a b_ key never falls back to the real store');
+    assert.equal(await done(copy.get('f_X!')), undefined, 'an id that is not a file id never falls back');
+    assert.equal(await done(copy.get('f_missing')), undefined);
+    for (const bad of ['', 5, null, undefined, {}]) await assert.rejects(copy.get(bad), (e) => e instanceof TypeError && /copy\.get/.test(e.message), String(bad));
+    copy.close();
+    const noFiles = await done(openPreviewCopy(copyAdapter, { files: null }));
+    assert.equal(await done(noFiles.get('f_shared')), undefined, 'with no real store there is nothing to fall back to');
+    noFiles.close();
+  });
+
+  test('deleteAfter: the date as a safe non-negative integer, else null (absent, not a decimal string, over 16 digits, unsafe, a non-string)', async () => {
+    const dateOf = async (records) => {
+      const { copyAdapter } = await copyWorld({ records, files: false });
+      const copy = await done(openPreviewCopy(copyAdapter, { files: null }));
+      try {
+        return await done(copy.deleteAfter());
+      } finally {
+        copy.close();
+      }
+    };
+    assert.equal(await dateOf([kv('hw.tasks', '[]')]), null, 'absent');
+    assert.equal(await dateOf([kv(DELETE_AFTER_KEY, '1800000000000')]), 1800000000000);
+    assert.equal(await dateOf([kv(DELETE_AFTER_KEY, '0')]), 0);
+    for (const bad of ['', 'abc', '1.5', '-1', '01', ' 5', '5 ', '1e9', '0x10', '99999999999999999', '9007199254740993', 'null', '١٢٣']) {
+      assert.equal(await dateOf([kv(DELETE_AFTER_KEY, bad)]), null, JSON.stringify(bad));
+    }
+    assert.equal(await dateOf([['kv', { key: DELETE_AFTER_KEY, value: 1800000000000 }]]), null, 'a number is not the string');
+  });
+
+  test('setDeleteAfter: one batch put of String(ms) into kv, nothing else touched; a TypeError for anything but a safe non-negative integer; a deadline of 10 s', async () => {
+    const { fake, copyAdapter, realStore } = await copyWorld({ records: [kv('hw.tasks', '[1]'), kv(COPIED_AT_KEY, '1700000000000')] });
+    const copy = await done(openPreviewCopy(copyAdapter, { files: realStore }));
+    await done(copy.setDeleteAfter(1800000000000));
+    const w = writes(fake);
+    assert.equal(w.length, 1, 'one transaction');
+    assert.deepEqual(w[0].ops, ['put']);
+    assert.equal(w[0].store, 'kv');
+    assert.deepEqual(fake.records(PREVIEW_DB, 'kv').map(([k, v]) => [k, v.value]), [
+      ['hw.tasks', '[1]'], [COPIED_AT_KEY, '1700000000000'], [DELETE_AFTER_KEY, '1800000000000'],
+    ]);
+    assert.equal(await done(copy.deleteAfter()), 1800000000000);
+    await done(copy.setDeleteAfter(0));
+    assert.equal(await done(copy.deleteAfter()), 0);
+    for (const bad of [-1, 1.5, NaN, Infinity, '5', null, undefined, 2 ** 53, {}]) {
+      await assert.rejects(copy.setDeleteAfter(bad), (e) => e instanceof TypeError && /copy\.setDeleteAfter/.test(e.message), String(bad));
+    }
+    assert.equal(writes(fake).length, 2, 'a refused call wrote nothing');
+    fake.onRequest = ({ op }) => (op === 'put' ? { kind: 'never' } : undefined);
+    const t = track(copy.setDeleteAfter(5));
+    await settle(OP_DEADLINE_MS - 1);
+    assert.equal(t.state, 'pending');
+    await settle(1);
+    assert.equal(t.state, 'rejected');
+    assert.equal(t.error.name, 'TimeoutError');
+    copy.close();
+  });
+
+  test('close closes its connection; real mode\'s file store still has kv and replacePreview null', async () => {
+    const { fake, copyAdapter, realStore } = await copyWorld({ records: [kv('hw.tasks', '[]')] });
+    assert.equal(realStore.kv, null);
+    assert.equal(realStore.replacePreview, null);
+    const copy = await done(openPreviewCopy(copyAdapter, { files: realStore }));
+    assert.deepEqual(fake.connections(PREVIEW_DB).map((c) => c.closed), [false]);
+    copy.close();
+    assert.deepEqual(fake.connections(PREVIEW_DB).map((c) => c.closed), [true]);
+    realStore.close();
   });
 });

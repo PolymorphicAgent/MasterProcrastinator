@@ -693,9 +693,16 @@ describe('themes, tiles, defaults and settings (item 12 through the apply)', () 
       const p = await preview(a, text);
       assert.deepEqual(p.preview.groups.settings.ignored, taken ? [] : ['particles.max']);
       const r = await apply(a, p.plan, { mode: 'merge', tiles: false, themes: false, settings: true });
+      // Changes on purpose in v1.3.8 (D4-2): the particle leaves are compared with what the page shows. With classic's max 2000 the page
+      // shows count 2000 already (the seeded default 5000, clamped), so the file's count (40,000, clamped to 2,000) is no change at all.
+      if (!taken) {
+        assert.equal(r.status, 'noop');
+        assert.equal(readJSON(w, 'mp.settings'), null);
+        return;
+      }
       assert.equal(r.status, 'written');
       const settings = readJSON(w, 'mp.settings');
-      assert.equal(settings.particles.max, taken ? fileMax : undefined);
+      assert.equal(settings.particles.max, fileMax);
       assert.equal(settings.particles.count, Math.min(40000, expectMax), 'the count is clamped to the max that results');
     });
   }
