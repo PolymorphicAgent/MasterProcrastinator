@@ -5,6 +5,9 @@
 //
 //   const d = openDialog(document, { title, content, actions, note, onAction, closeButton, dismissible, initialFocus, className });
 //   d.element, d.body (the .dlg-body: a caller adds its own nodes), d.result (a promise of the settled value), d.close(value)
+//   d.setBusy(on)  a boolean: while on, `aria-busy="true"` on the dialog, every action button and the close button `aria-disabled="true"` with
+//                  their clicks ignored, and the dialog behaves as a non-dismissible one (Esc, `cancel`, a close request); `d.close()` from
+//                  code still closes. Off restores all of it. `aria-disabled`, not `disabled`: a focused Save keeps the focus.
 //   const yes = await confirmDialog(document, { title, text, confirmLabel, cancelLabel, danger, initialFocus });
 //   topDialog()  the top open dialog this module made (its element) or null; the toasts and the menus host use it.
 //   trapStep(count, index, shift)  the pure step of the Tab trap.
@@ -19,7 +22,7 @@ const KINDS = ['primary', 'secondary', 'danger'];
 const CANDIDATES = 'button, [href], input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]';
 
 let counter = 0;
-/** The open dialogs of this module, bottom to top: { doc, dialog, title, host, dismissible, settled, initialFocus, resolve, opener }. */
+/** The open dialogs of this module, bottom to top: { doc, dialog, title, host, dismissible, busy, settled, initialFocus, resolve, opener }. */
 const frames = [];
 /** doc -> the keydown listener this module put on it while it has a dialog. */
 const listening = new Map();
@@ -91,7 +94,7 @@ function onKeydown(e) {
   if (top === null) return;
   if (e.key === 'Escape') {
     // Preventing this keydown stops the close request in every engine (preventing `cancel` alone fails at the second Esc).
-    if (!top.dismissible) e.preventDefault();
+    if (!top.dismissible || top.busy) e.preventDefault();
     return;
   }
   if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -141,7 +144,7 @@ function checkActions(actions, fn) {
   return { values: seen, needsHandler };
 }
 
-/** Open a modal dialog; see the header. Returns a frozen { element, body, result, close(value = DISMISS) }. */
+/** Open a modal dialog; see the header. Returns a frozen { element, body, result, close(value = DISMISS), setBusy(on) }. */
 export function openDialog(doc, options = {}) {
   checkDoc(doc, 'openDialog');
   if (options === null || typeof options !== 'object') throw new TypeError('openDialog: options must be an object');
@@ -235,7 +238,7 @@ export function openDialog(doc, options = {}) {
   dialog.append(host);
 
   const frame = {
-    doc, dialog, title: heading, host, dismissible, settled: false, initialFocus, resolve: null, opener: doc.activeElement,
+    doc, dialog, title: heading, host, dismissible, busy: false, settled: false, initialFocus, resolve: null, opener: doc.activeElement,
   };
   const result = new Promise((resolve) => {
     frame.resolve = resolve;
@@ -274,10 +277,26 @@ export function openDialog(doc, options = {}) {
     frame.resolve(value);
   }
 
-  const handle = Object.freeze({ element: dialog, body, result, close: (value = DISMISS) => finish(value) });
+  function setBusy(on) {
+    checkBoolean(on, 'setBusy', 'on');
+    if (frame.settled) return;
+    frame.busy = on;
+    const controls = [...buttons.values()];
+    if (closeX !== null) controls.push(closeX);
+    if (on) {
+      dialog.setAttribute('aria-busy', 'true');
+      for (const b of controls) b.setAttribute('aria-disabled', 'true');
+    } else {
+      dialog.removeAttribute('aria-busy');
+      for (const b of controls) b.removeAttribute('aria-disabled');
+    }
+  }
+
+  const handle = Object.freeze({ element: dialog, body, result, close: (value = DISMISS) => finish(value), setBusy });
 
   for (const a of actions) {
     buttons.get(a.value).addEventListener('click', () => {
+      if (frame.busy) return;
       if (a.closes === false) {
         try {
           const out = onAction(a.value, handle);
@@ -292,14 +311,18 @@ export function openDialog(doc, options = {}) {
       }
     });
   }
-  if (closeX !== null) closeX.addEventListener('click', () => finish(DISMISS));
+  if (closeX !== null) {
+    closeX.addEventListener('click', () => {
+      if (!frame.busy) finish(DISMISS);
+    });
+  }
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
-    if (dismissible) finish(DISMISS);
+    if (dismissible && !frame.busy) finish(DISMISS);
   });
   dialog.addEventListener('close', () => {
     if (frame.settled) return;
-    if (dismissible) {
+    if (dismissible && !frame.busy) {
       finish(DISMISS);
       return;
     }
