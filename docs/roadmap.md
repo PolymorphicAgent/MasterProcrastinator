@@ -2405,9 +2405,10 @@ table at the switch-over). The root stays classic until the switch-over.
     - double submit;
     - imported HTML and SVG files.
 - [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
-  - **Status (2026-12-20 15:19 UTC):** building on `v1.3.8-data-tab`. Plan done (no owner questions; 15 told fills in
-    `docs/decisions.md`); Parts 1 to 4b done (core, pieces, Data tab, the page, both e2e parts; matrix now 18 scenes,
-    540 PNGs); Integrate (full test run and matrix) running; then review, fixes, Finalize.
+  - **Status (2026-12-20 18:40 UTC):** reviewing `v1.3.8-data-tab`. Build done (Parts 1 to 4b and Integrate; unit 4778,
+    server 459, e2e passing apart from load-related failures that pass alone; matrix 540 PNGs). Two known bugs go to the fix
+    loop (the backup-failed notice is never drawn; Appearance shows imported themes only after a reload). Five Sonnet reviewers
+    and the Opus reviewer running; then fixes, Finalize.
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
