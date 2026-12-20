@@ -125,7 +125,7 @@ input[type="color"]:disabled {
   padding: 4px 0;
 }
 
-.task-files li > :first-child {
+.task-files li > .attachment-pill {
   flex: 1 1 auto;
 }
 
