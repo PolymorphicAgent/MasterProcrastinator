@@ -32,13 +32,12 @@ import { CLASSIC_URL } from '../../helpers/urls.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { KNOWN, png, waitForApp } from './files-support.js';
 import { gotoClassic } from './ready.js';
-import { canStoreBlob, createdURLs, getCounts, holdGets, liveURLs, releaseGets, watchFiles } from './files-view-support.js';
+import { canStoreBlob, createdURLs, getCounts, holdGets, hostileSeed, liveURLs, releaseGets, watchFiles } from './files-view-support.js';
 
 guard();
 
 const SMOKE = { tag: '@smoke' };
 const fixture = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-bug-b21.json', import.meta.url), 'utf8'));
-const hostile = JSON.parse(fs.readFileSync(new URL('../../fixtures/v1-hostile-files.json', import.meta.url), 'utf8'));
 const LOADED = classicVersion(); // classic's VERSION, so no version notes open
 
 const OPEN_TIMEOUT = 15_000; // per attempt: a loaded machine needs this (a 5 s wait once missed a slow popup, a 10 s one did too)
@@ -393,29 +392,6 @@ test('B21: the PDF pill opens in Chromium\'s viewer as application/pdf', { tag: 
 // ---------------------------------------------------------------------------------------------------------------------
 // The hostile fixtures (v1-hostile-files.json), seeded as stored files (an import of them is files-fixtures' business: it needs a
 // Blob store, and these are @smoke so WebKit runs the reduced check).
-
-/** The hostile fixture's tasks as classic stores them after an import: references, and one record per data URL. */
-function hostileSeed() {
-  const files = [];
-  const tasks = hostile.tasks.map((t, ti) => {
-    const out = { ...t, attachments: [] };
-    delete out.iconDataURL;
-    delete out.iconName;
-    delete out.iconType;
-    if (t.iconDataURL) {
-      const id = `f_hi${ti}`;
-      files.push({ id, name: t.iconName || 'icon', type: t.iconType, dataURL: t.iconDataURL });
-      out.iconId = id;
-    }
-    (t.attachments ?? []).forEach((a, ai) => {
-      const id = `f_ha${ti}x${ai}`;
-      files.push({ id, name: a.name, type: a.type, dataURL: a.dataURL });
-      out.attachments.push({ id, name: a.name, type: a.type });
-    });
-    return out;
-  });
-  return { local: { ...KNOWN, 'hw.tasks': tasks }, files };
-}
 
 async function bootHostile(page, watch = false) {
   await seed(page, hostileSeed());
