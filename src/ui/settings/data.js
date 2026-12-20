@@ -325,7 +325,7 @@ export function buildData(doc, options) {
     if (base !== null) return base;
     return completedNow().targets.length === 0 ? DATA_WORDS.nothingToClear : null;
   };
-  const clearBtn = button('danger-btn small', DATA_WORDS.clearCompleted, clearReasonOf, () => clearNow());
+  const clearBtn = button('ghost-btn small danger-btn', DATA_WORDS.clearCompleted, clearReasonOf, () => clearNow());
   const clearCell = make('span');
   clearCell.append(clearBtn.el, clearBtn.why);
   const completedRowEl = kv(completedText, clearCell);

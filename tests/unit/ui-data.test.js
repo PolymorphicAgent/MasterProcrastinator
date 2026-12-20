@@ -396,6 +396,7 @@ describe('Completed tasks (item 17)', () => {
     const data = w.build();
     const b = btn(data, 'Clear completed');
     assert.equal(textOf(data), 'Completed tasks: 0');
+    assert.deepEqual(b.className.split(' ').sort(), ['danger-btn', 'ghost-btn', 'small'], "F3's ghost danger button (FX8-9)");
     assert.equal(off(b), true);
     assert.equal(b.getAttribute('title'), 'Nothing to clear.');
     w.w.views = [
