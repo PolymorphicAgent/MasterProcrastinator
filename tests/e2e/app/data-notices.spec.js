@@ -15,6 +15,7 @@
 //   N7  the marker notice without its two dates; the sentence of a seal mismatch with no copy naming one; Manage backups offered with no copy
 //   N8  the inline Delete question's Export closing it, or the focus not on Keep
 //   N9  `#notices` above the toolbar (the recorded boxes move when it appears)
+//   N10 `noticeView` switching on the notice's `kind` again (the store's `backup-failed:<kind>` notices carry the backup's kind there, so none was drawn)
 
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
@@ -381,4 +382,26 @@ test('N9. a notice appears under the toolbar and moves nothing above it', async 
   const list = await page.locator('#list').boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
   expect(box.y + box.height).toBeLessThanOrEqual(list.y + 0.5);
+});
+
+test('N10. a safety backup that could not be saved: the notice names the cause, Export downloads the list, Manage backups opens Data, and Dismiss removes only that notice (FX8-12)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  // a migrated profile whose last backed-up build is an older one: this load takes a `prerelease` (and the `shadow` copy), and every backup put fails
+  const { list } = await seedApp(page, FIXTURE, { local: { 'hw.schema': '2', 'mp.lastBackupBuild': 'an-older-build', 'mp.lastBackupVersion': '1.3.0' } });
+  await fakes(page, { putFail: 'backups' });
+  await openReal(page);
+  const notice = noticeOf(page, 'backup-failed:prerelease');
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('.notice-text')).toHaveText("Couldn't save a safety backup: storage is full.");
+  await expect(notice).not.toHaveClass(/danger/);
+  await expect(notice.getByRole('button')).toHaveText(['Export', 'Manage backups', 'Dismiss']);
+  const got = await downloadOf(page, () => button(notice, 'Export').click());
+  expect(got.name).toBe(`todo-list-${TODAY}.json`);
+  expect(JSON.parse(got.text).tasks.map((t) => t.id)).toEqual(list.map((t) => t.id));
+  await expectOpensData(page, notice, 'Manage backups', 'backups');
+  const others = await page.locator('#notices [data-notice^="backup-failed:"]').count();
+  expect(others, 'the shadow copy failed to save too').toBeGreaterThanOrEqual(2);
+  await button(notice, 'Dismiss').click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator('#notices [data-notice^="backup-failed:"]')).toHaveCount(others - 1);
 });

@@ -881,7 +881,9 @@ function inlineView(n) {
 export function noticeView(notice, state = {}) {
   if (!isObj(notice)) throw fail('noticeView', 'notice must be an object');
   if (state !== undefined && !isObj(state)) throw fail('noticeView', 'state must be an object');
-  switch (notice.kind) {
+  // the store's `backup-failed:<kind>` notices carry the backup's own `kind` in their data (it overwrites `kind`): that notice is known by its id
+  const kind = isStr(notice.id) && notice.id.startsWith('backup-failed:') ? 'backup-failed' : notice.kind;
+  switch (kind) {
     case 'read-only': return readOnlyView(notice);
     case 'inline': return inlineView(notice);
     case 'files': return view(`File storage isn't available (${causeText(notice.cause)}), so files can't be shown or added. Reload to try again.`, [DISMISS], true);

@@ -803,9 +803,14 @@ describe('noticeView', () => {
     assert.equal(full.actions[0].label, 'Export now');
     const other = noticeView({ id: 'write-failed', kind: 'write-failed', cause: 'unavailable', key: KEYS.tasks });
     assert.deepEqual(labels(other), ['export', 'dismiss']);
-    const backup = noticeView({ id: 'backup-failed:daily', kind: 'backup-failed', kind2: 'x', cause: 'full' });
-    assert.equal(backup.text, "Couldn't save a safety backup: storage is full.");
-    assert.deepEqual(labels(backup), ['export', 'backups', 'dismiss']);
+    // the store's own shape: `setNotice(id, 'backup-failed', { kind, cause })` leaves the backup's kind in `kind` (FX8-12); the id names the notice
+    for (const kind of ['daily', 'prerelease', 'shadow', 'foreign', 'pre2']) {
+      const backup = noticeView({ id: `backup-failed:${kind}`, kind, cause: 'full' });
+      assert.equal(backup.text, "Couldn't save a safety backup: storage is full.", kind);
+      assert.deepEqual(labels(backup), ['export', 'backups', 'dismiss'], kind);
+    }
+    assert.equal(noticeView({ id: 'backup-failed:daily', kind: 'backup-failed', cause: 'full' }).text, "Couldn't save a safety backup: storage is full.");
+    assert.equal(noticeView({ id: 'zzz', kind: 'daily', cause: 'full' }), null, 'a backup kind alone is not a notice');
   });
 
   test('foreign with one-click restore: Restore and Dismiss; the changed-since clause only for a number', () => {

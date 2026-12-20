@@ -13,7 +13,7 @@
 //   B5  Delete enabled under `schema-newer`; Restore not gated under `schema-newer`; Delete gated in `unreadable`
 //   B6  the backup gate skipped in `applyRestore`; Export now not shown
 //   B7b `openData` without the focus; the tab not selected when Settings was last on General
-// B7 is marked `test.fail()`: it found that no `backup-failed` notice is drawn (see its comment). Checked in a scratch copy with `noticeView` matching the notice's id: B7 then passes.
+//   B7  `noticeView` switching on the notice's `kind` again (the store's `backup-failed:<kind>` notices carry the backup's kind there: none was drawn before v1.3.8's fix loop 1)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -376,10 +376,6 @@ async function manageBackupsLands(page, notice) {
 
 test('B7. a safety backup that failed to save shows a notice whose Manage backups opens Settings on Data with the focus on Backups, also after Settings was last on General', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
-  // FOUND BY THIS TEST: `store.setNotice(id, 'backup-failed', { kind, cause })` spreads the data over `kind`, so the store's notice is `{ id: 'backup-failed:prerelease', kind:
-  // 'prerelease', cause }` and `noticeView` (which switches on `kind === 'backup-failed'`) draws nothing: no `backup-failed` notice has ever been visible. Reported to the parent in
-  // open_issues; `test.fail()` goes when `noticeView` (or `setNotice`) is fixed. B7b below proves the same navigation with a notice that is drawn.
-  test.fail(true, 'the store\'s backup-failed notices carry the backup\'s kind, so noticeView draws none');
   // a migrated profile whose last backed-up build is an older one: this load takes a `prerelease` and its put fails
   await seedApp(page, FIXTURE, { local: { 'hw.schema': '2', 'mp.lastBackupBuild': 'an-older-build', 'mp.lastBackupVersion': '1.3.0' } });
   await fakes(page, { putFail: 'backups' });

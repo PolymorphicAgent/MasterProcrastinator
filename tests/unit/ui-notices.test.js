@@ -223,7 +223,7 @@ describe('the kinds and their buttons', () => {
   });
 
   test('backup-failed: Export, Manage backups, Dismiss', () => {
-    const row = draw([{ id: 'backup-failed:shadow', kind: 'backup-failed', cause: 'full' }]).rows[0];
+    const row = draw([{ id: 'backup-failed:shadow', kind: 'shadow', cause: 'full' }]).rows[0]; // the store's shape: the backup's kind overwrites `kind` (FX8-12)
     assert.deepEqual(labels(row), ['Export', 'Manage backups', 'Dismiss']);
     assert.equal(row.className, 'notice');
   });
