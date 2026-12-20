@@ -282,6 +282,9 @@ export function openTaskDialog(doc, options = {}) {
     return down;
   }
 
+  /** Stored file id -> the `show(removing)` of every row that holds a reference with that id. */
+  const rowsById = new Map();
+
   /** A stored attachment's row; `index` pairs `model.attachments` with the view's references. */
   function storedRow(att, index) {
     const li = el(doc, 'li', 'task-file');
@@ -303,15 +306,21 @@ export function openTaskDialog(doc, options = {}) {
       note.hidden = true;
       const toggle = button(doc, '✕', 'ghost-btn small icon-btn');
       toggle.setAttribute('aria-label', W.removeFile(att.name));
+      // Staging is by file id and the store removes every reference with that id, so rows that share an id show one state: a click marks them all.
+      const show = (removing) => {
+        li.classList.toggle('removing', removing);
+        note.hidden = !removing;
+        toggle.textContent = removing ? '↶' : '✕';
+        toggle.setAttribute('aria-label', removing ? W.keepFile(att.name) : W.removeFile(att.name));
+      };
+      if (!rowsById.has(id)) rowsById.set(id, []);
+      rowsById.get(id).push(show);
       toggle.addEventListener('click', () => {
         if (inflight || toggle.getAttribute('aria-disabled') === 'true') return;
         const removing = !staged.removeIds.has(id);
         if (removing) staged.removeIds.add(id);
         else staged.removeIds.delete(id);
-        li.classList.toggle('removing', removing);
-        note.hidden = !removing;
-        toggle.textContent = removing ? '↶' : '✕';
-        toggle.setAttribute('aria-label', removing ? W.keepFile(att.name) : W.removeFile(att.name));
+        for (const showRow of rowsById.get(id)) showRow(removing);
       });
       li.append(note, toggle);
     }

@@ -855,6 +855,29 @@ describe('icon and attachments: staged until Save', () => {
     assert.deepEqual(f.saves[0].removeIds, ['f_two2'], 'only the marked row, by id');
   });
 
+  test('rows that share a file id show one state: marking one marks every row with that id (the store removes every reference with it), keeping one keeps them all', async () => {
+    const ref = (id, name) => ({ id, name, type: 'text/plain' });
+    const f = open({
+      list: [raw('a', { attachments: [ref('f_dup1', 'one.txt'), ref('f_dup1', 'copy.txt'), ref('f_solo', 'solo.txt')] })],
+      records: { f_dup1: { id: 'f_dup1', name: 'one.txt' }, f_solo: { id: 'f_solo', name: 'solo.txt' } },
+    });
+    await microtasks();
+    const rows = f.rows();
+    const marked = () => rows.map((r) => r.classList.contains('removing'));
+    f.btnByLabel(W.removeFile('one.txt')).click();
+    assert.deepEqual(marked(), [true, true, false], 'both rows of the shared id, not the other file');
+    assert.equal(rows[1].byClass('task-file-note')[0].hidden, false, 'the note shows on the second row too');
+    assert.equal(f.btnByLabel(W.keepFile('copy.txt')).textContent, '↶');
+    f.btnByLabel(W.keepFile('copy.txt')).click();
+    assert.deepEqual(marked(), [false, false, false], 'Keep on the other row takes both back');
+    assert.equal(rows[0].byClass('task-file-note')[0].hidden, true);
+    f.btnByLabel(W.removeFile('copy.txt')).click();
+    assert.deepEqual(marked(), [true, true, false]);
+    f.title.value = 'x';
+    await f.save();
+    assert.deepEqual(f.saves[0].removeIds, ['f_dup1'], 'the id is sent once');
+  });
+
   test('Add files… stages the picked files in order with name, size and new; ✕ drops one; the chooser input is reset; the request holds the files, never a preview key', async () => {
     const f = open({ list: world(), records });
     await microtasks();
