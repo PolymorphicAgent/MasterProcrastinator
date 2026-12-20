@@ -621,8 +621,12 @@ Classic (at the root until the switch-over, then at `/v1/`) and the new app run 
     only on the keys it owns.
 - **Saving a draft whose item another tab deleted:** v2 offers "Save as new" or "Discard". Classic asks whether to
   save it as a new task. v2's Save as new (v1.3.7) keeps every field of the copy read when the dialog opened, with a
-  fresh `id`, `createdAt = updatedAt = now`, `completedAt` now when it is completed, at the top of the list; Discard
-  writes nothing.
+  fresh `id`, `createdAt = updatedAt = now`, `completedAt` now when it is completed, at the top of the list (index 0 of the
+  fresh list, whatever it starts with: `place: { top: true }`); Discard writes nothing. A draft's target is its item's id; an item
+  with no id, or whose id an earlier item also holds, is found by its JSON as the dialog opened it, in the step that writes
+  (an id-less target after the file puts), so another tab's delete, reorder or rename of a twin never sends the edit to a
+  different item: if the first item with that id (or an id-less item with that JSON) is no longer the opened one, the draft
+  is treated as deleted.
 - **The seal** (`hw.tasksSeal`, §4.1) catches old code.
   - **Writing.** Every 1.1+ writer writes the new seal, then `hw.tasks`. If the `hw.tasks` write fails, it puts the old
     seal back.
@@ -1196,7 +1200,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 12 scenes x 3 widths of PNGs (360: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 15 scenes x 3 widths of PNGs (450: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2383,7 +2387,7 @@ table at the switch-over). The root stays classic until the switch-over.
     a reorder against a classic edit, a classic edit against a v2 delete, a v2 complete or duplicate against a classic
     edit, and another tab's write during a drag. (The new app has no edit dialog until v1.3.7, so its own edits are
     tested there.)
-- [ ] **v1.3.7 — Task dialog and attachments** ★
+- [x] **v1.3.7 — Task dialog and attachments** ★
   - Fields: title, date, description (thin scrollbar, O4), color, icon (with remove), and attachments, staged until Save (B9).
   - Edit joins the card action bar (F3 order: Edit first). An item whose inline files haven't moved (§4.4) opens
     read-only, with the reason.

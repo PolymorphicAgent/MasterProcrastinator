@@ -57,7 +57,7 @@ shadowPicker, triggers, app`):
 The new app (ES modules, no DOM in `src/core/`):
 
 - `next.html`: the page and its static shell; declares its mode with `<meta name="mp-mode">` (only `real` is real mode). `/real.html` is
-  the same bytes in real mode. `styles/*.css`: nine sheets; `tokens.css` is the only sheet with color literals.
+  the same bytes in real mode. `styles/*.css`: ten sheets; `tokens.css` is the only sheet with color literals.
 - `src/main.js`: the boot (theme engine, shell, preview copy, store, first load, particles, 20-minute tick).
 - `src/core/adapters.js`: **the only module that touches `localStorage`, `indexedDB` and `navigator.locks`**; also the lock token
   (`withTasksLock`), the fresh-read guard, `mpPreview` access.
@@ -68,8 +68,9 @@ The new app (ES modules, no DOM in `src/core/`):
   `mp.pendingDeletes` and `mp.protectedFiles`.
 - `src/core/migrate.js`, `inline.js`, `undo.js`: first-load steps (only `migrate.js` writes `hw.schema` and the build keys), the move of inline data, undo.
 - `src/core/io.js`, `themeschema.js`, `storage.js`: import, export, restore; theme validators; storage readout.
+- `src/core/tasksave.js`: `saveTask`, the one sequence of a task dialog's save (file puts, then one `updateItem` or `addItem`; the attempt's records kept only when written).
 - `src/core/time.js`, `markdown.js`, `preview.js`, `whatsnew.js`: dates and formats, user-text Markdown (tokens, never HTML), the preview's pieces, which first-load dialog shows.
-- `src/ui/`: shell, `dialogs.js`, `toasts.js`, `menus.js`, `select.js`, tabs, `project-md.js` (the one HTML sink), `firstload.js`, `settings/`, `raster.js`, `preview-banner.js`, `pointer-drag.js` (the one drag engine, pointer events only), and the list: `list.js`, `list-model.js` (`WORDS`, the pure rules), `card.js`, `actions.js`, `searchbar.js`, `sort.js`, `md-dom.js`.
+- `src/ui/`: shell, `dialogs.js`, `toasts.js`, `menus.js`, `select.js`, tabs, `project-md.js` (the one HTML sink), `firstload.js`, `settings/`, `raster.js`, `preview-banner.js`, `pointer-drag.js` (the one drag engine, pointer events only), and the list: `list.js`, `list-model.js` (`WORDS`, the pure rules), `card.js`, `actions.js`, `searchbar.js`, `sort.js`, `md-dom.js`; and the task dialog: `dialog-task.js`, `task-model.js` (`TASK_WORDS`), `keyboard.js` (`N`'s guards).
 - `src/theme/`: `presets.js` (the one `src/` file with color literals) `engine.js` (the theme engine; a pick is the only theme write) and `usercolor.js` (`applyUserColor`, the one helper for user colors).
 - `src/fx/`: `particles.js` (the one module that imports three.js) and `control.js` (the particle settings).
 - `src/ABOUT.md`, `src/version.js`, `version.json`: the new app's About text; the stamp's two files, written only by `tools/stamp.mjs`.
@@ -162,6 +163,7 @@ The new app:
 - **three.js is imported only by `src/fx/particles.js`, over the context that module made** (B5). The particle control writes only on a user's change, through `store.mutateKey`.
 - **One pointer engine:** every drag goes through `createPointerDrag` (`src/ui/pointer-drag.js`), which starts only from a `.drag-handle` and moves nothing of the caller's; no HTML5 drag and drop or second engine in `src/` (`core-greps.test.js`'s pointer rule).
 - **The list:** every write is a store operation with an Undo toast (never `mutateTasks` in `src/ui/`); user colors only through `applyUserColor`; every sentence is in `WORDS` (`moving` the marker, `movingReason` the reason); nothing is drawn during a drag; drag only in Active with Manual order and no search; Delete is refused for a repeated id or an identical id-less twin.
+- **The task dialog:** every save is one `saveTask` (changed fields only, attachment changes by id on the fresh item), guarded by one in-flight flag and `setBusy`; an item that can't change opens read-only; staged file changes happen only on Save; no file opens in a tab and the dialog holds no URL string; `TASK_WORDS` holds its sentences.
 - **WebGL in app specs:** every spec of `tests/e2e/app/` except `particles`, `settings`, `no-movement` and `matrix` has a file-level `noWebGL(context)` `beforeEach` (`app-webgl.test.js` fails otherwise).
 - Static imports in `src/` point at allowlisted, existing, same-case files. `next.html` and `src/` carry no `?v=`. `src/version.js` and `version.json` are written only by `tools/stamp.mjs`, run only by Finalize, never by hand.
 
@@ -196,7 +198,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: no browser, no server; guards, pure libs, core modules, repository hygiene |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker; `@matrix` is in neither |
-| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 12 scenes x 3 projects, 360 PNGs; Finalize of a UI version only |
+| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 15 scenes x 3 projects, 450 PNGs; Finalize of a UI version only |
 | `npx playwright test <files> --project=desktop --output=<dir>` | one spec in one project |
 | `npm run doctor` | machine report and the suggested `MP_WORKERS`; `-- --watch -- npm test` also reports free RAM and load failures |
 | `npm run stamp -- <X.Y.Z>`, `npm run check:stamp` | Finalize only |
