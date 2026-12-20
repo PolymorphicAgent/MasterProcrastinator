@@ -74,9 +74,10 @@ test('the page loads every module with no console error, and window.__store, raw
     same: true,
     phase: 'new', // make() builds the store and does not load it
     names: [
+      // Changes on purpose in v1.3.7: itemJSON joins the store's functions.
       // Changes on purpose in v1.3.6: duplicateItem joins the store's functions.
       // Changes on purpose in v1.2.4: moveInlineItem, trackInlineMove, listBackups, deleteBackup and noteBackupFailure join the store's functions.
-      'addItem', 'clearCompleted', 'close', 'deleteBackup', 'deleteItems', 'dismissNotice', 'duplicateItem', 'fileStore', 'group', 'idle', 'listBackups', 'load', 'maintain', 'moveInlineItem', 'moveItem',
+      'addItem', 'clearCompleted', 'close', 'deleteBackup', 'deleteItems', 'dismissNotice', 'duplicateItem', 'fileStore', 'group', 'idle', 'itemJSON', 'listBackups', 'load', 'maintain', 'moveInlineItem', 'moveItem',
       'mutateKey', 'mutateTasks', 'noteBackupFailure', 'on', 'pending', 'rawExport', 'reinsertItems', 'reportInlineFailure', 'resetGroup', 'resolveForeign', 'resync', 'run', 'state',
       'tasks', 'track', 'trackInlineMove', 'updateItem',
     ],
