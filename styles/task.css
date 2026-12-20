@@ -78,9 +78,29 @@ input[type="color"]:disabled {
   font-size: 12px;
 }
 
+/* View mode: the fields are text, not controls to type in (no fill, a dashed edge, no caret, no resize grip). */
 .mp-task input[readonly],
 .mp-task textarea[readonly] {
   cursor: default;
+  caret-color: transparent;
+  background: transparent;
+  border-style: dashed;
+  resize: none;
+}
+
+/* A field that failed its check: a token border (the error text sits right under it). */
+.mp-task [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+/* A color input always shows a color; an item with none follows the theme, and this says so until the user picks one. */
+.task-color-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-color-note[hidden] {
+  display: none;
 }
 
 /* The icon: a 34 px picture, its caption, then the buttons. */
@@ -117,16 +137,38 @@ input[type="color"]:disabled {
   display: none;
 }
 
+/* One line per file, the same width for every row: the pill is as wide as its name (ellipsized when the row is full), and the note and the button sit at
+   the end, so a removed row's note never changes the pill and the button never wraps under it. */
 .task-files li {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   padding: 4px 0;
 }
 
+/* A block, so that `text-overflow` works on its text (an inline-flex pill would leave the text in an anonymous item). */
 .task-files li > .attachment-pill {
-  flex: 1 1 auto;
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task-files li > .attachment-pill img {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+
+.task-files li > .task-file-note {
+  margin-left: auto;
+}
+
+.task-files li > .task-file-note[hidden] + .icon-btn {
+  margin-left: auto;
 }
 
 .mp-task .attachment-pill {
@@ -157,7 +199,11 @@ input[type="color"]:disabled {
 }
 
 .task-file-name {
-  flex: 1 1 8rem;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text);
   font-size: 13px;
 }
@@ -165,6 +211,8 @@ input[type="color"]:disabled {
 .task-file-size,
 .task-file-badge,
 .task-file-note {
+  flex: none;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
 }

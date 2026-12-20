@@ -32,6 +32,7 @@ export const TASK_WORDS = Object.freeze({
   due: 'Due date',
   color: 'Color',
   taskColor: 'Task color',
+  themeColor: 'Theme color',
   icon: 'Icon',
   description: 'Description',
   markdown: '(Markdown supported)',
@@ -53,6 +54,7 @@ export const TASK_WORDS = Object.freeze({
   note: 'Ctrl+Enter to save',
   // the icon and the rows
   currentIcon: 'Current icon',
+  iconNotShown: 'Icon not shown yet',
   noIcon: 'No icon',
   newBadge: 'new',
   removedOnSave: 'removed on Save',

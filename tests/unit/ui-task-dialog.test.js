@@ -692,6 +692,100 @@ describe('the keys', () => {
   });
 });
 
+describe('fix1 look and words (U7-1 to U7-5)', () => {
+  test('the title error sits in the grid right under the Title field, and the title is described by it while it shows (and not after)', async () => {
+    const f = open({ view: null });
+    const grid = f.element.byClass('fgrid')[0];
+    const kids = grid.children;
+    assert.equal(kids[0].tagName, 'LABEL');
+    assert.equal(kids[1], f.errorP(), 'the error is the second child: right under the Title');
+    assert.equal(kids[1].classList.contains('span2'), true);
+    assert.equal(f.errorP().id !== '', true);
+    assert.equal(f.title.getAttribute('aria-describedby'), null);
+    await f.save();
+    assert.equal(f.title.getAttribute('aria-describedby'), f.errorP().id);
+    assert.equal(f.title.getAttribute('aria-invalid'), 'true');
+    f.title.value = 'x';
+    f.title.fire('input');
+    assert.equal(f.title.getAttribute('aria-describedby'), null);
+    assert.equal(f.title.getAttribute('aria-invalid'), null);
+  });
+
+  test('an item without a color shows "Theme color" until the user picks one; any pick, even the shown purple, is written; an untouched color is never written', async () => {
+    const note = (f) => f.element.byClass('task-color-note')[0];
+    const f = open({ view: null });
+    assert.equal(note(f).textContent, W.themeColor);
+    assert.equal(note(f).hidden, false);
+    assert.equal(f.color.getAttribute('aria-describedby'), note(f).id);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(Object.hasOwn(f.saves[0].fields, 'color'), false, 'untouched: no color');
+    f.handle.close('x');
+    await microtasks();
+    // a deliberate pick of the very color the input shows
+    const g = open({ view: null });
+    g.title.value = 'T';
+    const shown = g.color.value;
+    g.color.value = shown;
+    g.color.fire('input');
+    assert.equal(note(g).hidden, true, 'a pick ends the caption');
+    assert.equal(g.color.getAttribute('aria-describedby'), null);
+    await g.save();
+    assert.equal(g.saves[0].fields.color, shown, 'written although equal to the shown value');
+    g.handle.close('x');
+    await microtasks();
+    // an edit of a task with no color: the same
+    const h = open({ list: [raw('a')] });
+    assert.equal(note(h).hidden, false);
+    h.color.value = h.color.value;
+    h.color.fire('change');
+    await h.save();
+    assert.deepEqual({ ...h.saves[0].fields }, { color: h.color.value });
+    h.handle.close('x');
+    await microtasks();
+    // a task that has a color: no caption, and touching it back to the same value writes nothing
+    const k = open({ list: [raw('a', { color: '#112233' })] });
+    assert.equal(note(k).hidden, true);
+    k.color.fire('input');
+    await k.save();
+    assert.equal(k.saves.length, 0, 'nothing changed: closed with no save');
+    assert.equal(k.rec.closed, 'unchanged');
+  });
+
+  test('Save as new carries a color the user picked for an item without one', async () => {
+    const { f } = await (async () => {
+      const g = open({ list: [raw('a')], save: (req) => (g?.saves.length === 1 ? { status: 'missing', fileIds: [] } : { status: 'written', id: 't_new', json: '{}', ctx: {}, fileIds: [] }) });
+      g.title.value = 'Draft';
+      g.color.fire('input');
+      await g.save();
+      return { f: g };
+    })();
+    await f.dialogs.opened[1].click('new');
+    assert.equal(f.saves[1].mode, 'new');
+    assert.equal(f.saves[1].fields.color, f.color.value);
+  });
+
+  test('while file storage is down the reason is on the page (the hint is shown); with files up it is hidden', async () => {
+    const down = open({ list: [raw('a')], state: { ...READY, files: 'unavailable' } });
+    const hint = down.element.byClass('hint-line')[0];
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.textContent, WORDS.filesDown);
+    assert.equal(down.btn(W.addFiles).getAttribute('aria-describedby'), hint.id);
+    down.handle.close('x');
+    await microtasks();
+    const up = open({ list: [raw('a')] });
+    assert.equal(up.element.byClass('hint-line')[0].hidden, true);
+  });
+
+  test('view mode has no Markdown hint beside the description (the field can\'t be typed in)', () => {
+    const f = open({ reason: WORDS.inline });
+    assert.equal(f.element.textContent.includes(W.markdown), false);
+    f.handle.close('x');
+    const g = open({});
+    assert.equal(g.element.textContent.includes(W.markdown), true);
+  });
+});
+
 describe('view mode', () => {
   test('every reason opens View task read-only: the reason first, describedby, no Save, no file buttons, a Close action, an empty note, no key saves', async () => {
     const f = open({ list: [raw('a', { iconId: 'f_icon1', attachments: [{ id: 'f_att1', name: 'doc.txt', type: 'text/plain' }] })], reason: WORDS.repeatedEdit, records: { f_icon1: { id: 'f_icon1', name: 'i.png' }, f_att1: { id: 'f_att1', name: 'doc.txt' } } });
@@ -742,6 +836,7 @@ describe('view mode', () => {
       assert.equal(String(n.src).includes('data:'), false);
     }
     assert.equal(f.element.byClass('task-icon')[0].src, 'img/placeholder.png');
+    assert.equal(f.element.byClass('task-icon-caption')[0].textContent, W.iconNotShown, 'the placeholder is not the task\'s icon: the caption says so');
     assert.equal(f.element.textContent.includes('SEVMTE8'), false);
   });
 });

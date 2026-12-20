@@ -943,6 +943,13 @@ function taskCssProblems(css) {
   need('.task-icon', ['width: 34px', 'height: 34px']);
   need('.task-files .icon-btn', ['min-width: 28px', 'min-height: 28px']);
   need('.task-error', ['color: var(--danger)']);
+  // fix1 (U7-1, U7-3, U7-4): an invalid field has a token border; an attachment row is one line (the pill sized to its name and ellipsized, the note and the
+  // button at the end); read-only text has no resize grip
+  need('.mp-task [aria-invalid="true"]', ['border-color: var(--danger)']);
+  need('.task-files li', ['display: flex', 'flex-wrap: nowrap']);
+  need('.task-files li > .attachment-pill', ['display: block', 'flex: 0 1 auto', 'min-width: 0', 'overflow: hidden', 'white-space: nowrap', 'text-overflow: ellipsis']);
+  need('.task-files li > .task-file-note', ['margin-left: auto']);
+  need('.mp-task input[readonly], .mp-task textarea[readonly]', ['resize: none']);
   need('.task-reason', ['color: var(--text)', 'border-left: 3px solid var(--warn)']);
   for (const sel of ['.task-files .icon-btn']) {
     const m = /min-width:\s*(\d+)px/.exec(bodyOf(plain, sel));
@@ -1004,6 +1011,16 @@ describe('the task judge, on planted sheets (it can fail)', () => {
       .includes('.mp-task .fgrid > *, .mp-task .task-files li, .mp-task .attachment-pill, .mp-task .row-inline > * lacks min-width: 0'));
     assert.ok(taskCssProblems(good.replace(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}\n/, '')).includes('the reduced-motion block is missing or repeated'));
     assert.ok(taskCssProblems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
+  });
+
+  test('an invalid field with no token border, an attachment row that wraps or whose pill grows or does not ellipsize, and read-only text with a resize grip, fail (fix1)', () => {
+    assert.ok(taskCssProblems(swap('[aria-invalid="true"] {\n  border-color: var(--danger);', '[aria-invalid="true"] {\n  border-color: var(--border);')).includes('.mp-task [aria-invalid="true"] lacks border-color: var(--danger)'));
+    assert.ok(taskCssProblems(good.replace('[aria-invalid="true"] {', '[aria-invalidx="true"] {')).includes('.mp-task [aria-invalid="true"] has no rule'));
+    assert.ok(taskCssProblems(swap('  flex-wrap: nowrap;\n  gap: 8px;', '  flex-wrap: wrap;\n  gap: 8px;')).includes('.task-files li lacks flex-wrap: nowrap'));
+    assert.ok(taskCssProblems(swap('  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;', '  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;')).includes('.task-files li > .attachment-pill lacks flex: 0 1 auto'));
+    assert.ok(taskCssProblems(swap('  text-overflow: ellipsis;\n}\n\n.task-files li > .attachment-pill img', '}\n\n.task-files li > .attachment-pill img')).includes('.task-files li > .attachment-pill lacks text-overflow: ellipsis'));
+    assert.ok(taskCssProblems(swap('.task-files li > .task-file-note {\n  margin-left: auto;\n}', '.task-files li > .task-file-note {\n  color: var(--muted);\n}')).includes('.task-files li > .task-file-note lacks margin-left: auto'));
+    assert.ok(taskCssProblems(swap('  border-style: dashed;\n  resize: none;', '  border-style: dashed;')).includes('.mp-task input[readonly], .mp-task textarea[readonly] lacks resize: none'));
   });
 
   test('a color literal fails the sheet judge', () => {

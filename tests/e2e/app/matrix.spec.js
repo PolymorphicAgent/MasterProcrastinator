@@ -18,7 +18,7 @@
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
 // the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
 // its calendar's).
-// The third (`... in the dialog scenes`, v1.3.7) has three, on /real.html: `task-new` (＋ New, empty), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// The third (`... in the dialog scenes`, v1.3.7) has three, on /real.html: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
 // and attachment" with one removal staged: the struck row and its `removed on Save`) and `task-view` (`v1-classic-legacy-inline` under
 // `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
 //
@@ -214,6 +214,11 @@ const DIALOG_SCENES = [
       await expect(dialog).toBeVisible();
       await expect(dialog).toHaveAccessibleName('New task');
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeFocused();
+      // Save with no title: the error sits under the field, which is marked (the look of fix1's U7-1), and the untouched color says it is the theme's
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(dialog.locator('.task-error')).toBeVisible();
+      await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveAttribute('aria-invalid', 'true');
+      await expect(dialog.locator('.task-color-note')).toBeVisible();
       await dialogPicturesSettled(page);
     },
   },

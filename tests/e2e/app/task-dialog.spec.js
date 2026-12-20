@@ -6,10 +6,13 @@
 //   D1, D3  `changedFields` sending the color always (a new task gets a color; a stored #abc is rewritten as #aabbcc)
 //   D1b     the new task's place a list of ids again (an id-less first item is skipped: the task lands after it)
 //   D2      `patchItem` rebuilding the item from the fields it knows (the fields no version knows are lost)
-//   D4      `titleError` answering null
+//   D4      `titleError` answering null;  D4b  the error back below the attachments, or without `[aria-invalid]`'s border rule, or without `aria-describedby`
+//   D3b     `colorTouched` ignored (a pick equal to the shown value is dropped), or the "Theme color" caption never hidden
+//   D13     task.css's rows wrapping again (`flex-wrap: wrap`, the pill growing); D9 also the `[readonly]` look removed; D8c the hint never shown
 //   D5      the icon removal without `LEGACY_INLINE` (the store refuses: guard 2)
 //   D6      `freedFiles` queueing a file another task still references; the new files put before the kept ones
-//   D7      task.css without the textarea's `max-height`;  D12  task.css without `overflow-wrap: anywhere`
+//   D7      task.css without the textarea's `max-height`;  D12  task.css without `overflow-wrap: anywhere` (the staged icon's long name), or a row's pill or staged
+//           name without `overflow: hidden`
 //   D8      `putPlan` not cleaning the id of the put that failed;  D8b  `saveTask` not cleaning up after a failed list write
 //   D8c     `filesRefusal` never refusing (the chooser opens)
 //   D9      the dialog never in view mode (D9b too);  D9c  `editReason` answering null for an id-less task with an exact twin
@@ -250,6 +253,117 @@ test('D4. an empty and a blank title say so, mark the field invalid, keep the di
 const pngFile = (name = 'new.png') => ({ name, mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
 const textFile = (name, text = name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text, 'utf8') });
 
+test('D4b. the title error is under the Title field, inside the body\'s visible area even with many attachments at 390x600, and the invalid field has the danger border', async ({ page }) => {
+  const names = Array.from({ length: 8 }, (_, i) => `attachment-${i + 1}.txt`);
+  const attachments = names.map((name, i) => ({ id: `f_d4b00000${i}`, name, type: 'text/plain' }));
+  const files = attachments.map((a) => ({ ...a, text: a.name }));
+  await open(page, [item('t_many', 'Many', { attachments })], { files });
+  await page.setViewportSize({ width: 390, height: 600 });
+  const dialog = await openEdit(page, 'Many');
+  const f = fieldsOf(dialog);
+  const body = dialog.locator('.dlg-body');
+  expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight), 'the body scrolls: the error below the attachments would be out of sight').toBe(true);
+  const validBorder = await f.due.evaluate((el) => getComputedStyle(el).borderTopColor);
+  await f.title.fill('');
+  await f.save.click();
+  await expect(f.error).toHaveText(TASK_WORDS.titleNeeded);
+  const [errBox, titleBox, dateBox, bodyBox] = await Promise.all([f.error, f.title, f.due, body].map((l) => l.boundingBox()));
+  expect(errBox.y, 'right under the Title field').toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
+  expect(errBox.y + errBox.height, 'and above the next field').toBeLessThanOrEqual(dateBox.y + 1);
+  expect(errBox.y, 'inside the body\'s visible area').toBeGreaterThanOrEqual(bodyBox.y);
+  expect(errBox.y + errBox.height).toBeLessThanOrEqual(bodyBox.y + bodyBox.height);
+  await expect(f.title).toHaveAttribute('aria-describedby', (await f.error.getAttribute('id')) ?? '');
+  const colors = await f.title.evaluate((el) => ({ border: getComputedStyle(el).borderTopColor, text: getComputedStyle(el.closest('.fgrid').querySelector('.task-error')).color }));
+  expect(colors.border, 'the invalid field\'s border is the danger token (the error text\'s color)').toBe(colors.text);
+  expect(colors.border).not.toBe(validBorder);
+  await f.title.fill('Fine');
+  await expect(f.title).not.toHaveAttribute('aria-describedby', /.+/);
+  expect(await f.title.evaluate((el) => getComputedStyle(el).borderTopColor)).not.toBe(colors.border);
+});
+
+test('D3b. a task without a color says "Theme color" until the user picks one; a pick of the very color the input shows is still written; an untouched color is not', async ({ page }) => {
+  await open(page, [item('t_nc', 'No color', { color: undefined }), item('t_hc', 'Has color', { color: '#336699' })]);
+  await newButton(page).click();
+  let dialog = taskDialog(page);
+  let f = fieldsOf(dialog);
+  const note = dialog.locator('.task-color-note');
+  await expect(note).toHaveText(TASK_WORDS.themeColor);
+  await expect(note).toBeVisible();
+  await expect(f.color).toHaveAccessibleDescription(TASK_WORDS.themeColor);
+  const shown = await f.color.inputValue();
+  await f.title.fill('Picked purple');
+  await f.color.fill(shown);
+  await expect(note, 'a pick ends the caption').toBeHidden();
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  let list = await storedList(page);
+  expect(list[0].title).toBe('Picked purple');
+  expect(list[0].color, 'written although it equals what the input showed').toBe(shown);
+
+  dialog = await openEdit(page, 'No color');
+  f = fieldsOf(dialog);
+  await expect(dialog.locator('.task-color-note')).toBeVisible();
+  await f.title.fill('No color renamed');
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  list = await storedList(page);
+  expect(Object.hasOwn(list.find((t) => t.id === 't_nc'), 'color'), 'untouched: still no color').toBe(false);
+
+  dialog = await openEdit(page, 'Has color');
+  await expect(dialog.locator('.task-color-note')).toBeHidden();
+  await fieldsOf(dialog).cancel.click();
+});
+
+test('D13. attachment rows are one line each of the same width: the pill is as wide as its name (ellipsized when long), the note and the button sit at the end, and marking a row changes no pill', async ({ page }) => {
+  const long = `${'Screenshot 2026-12-01 at 10.15.32 AM '.repeat(2)}.png`;
+  const names = ['a.txt', 'shared.txt', long];
+  const attachments = names.map((name, i) => ({ id: `f_d13000000${i}`, name, type: 'text/plain' }));
+  await open(page, [item('t_rows', 'Rows', { attachments })], { files: attachments.map((a) => ({ ...a, text: a.name })) });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const dialog = await openEdit(page, 'Rows');
+    const rows = dialog.locator('.task-files li');
+    await expect(rows).toHaveCount(3);
+    await expect(dialog.locator('.task-files a.attachment-pill')).toHaveCount(3);
+    const measure = () => rows.evaluateAll((lis) => lis.map((li) => {
+      const r = li.getBoundingClientRect();
+      const pill = li.querySelector('.attachment-pill').getBoundingClientRect();
+      const btn = li.querySelector('button').getBoundingClientRect();
+      const note = li.querySelector('.task-file-note');
+      return {
+        w: Math.round(r.width), h: Math.round(r.height), pill: Math.round(pill.width), pillRight: pill.right, btnLeft: btn.left, btnRight: btn.right, right: r.right,
+        btnInRow: btn.top >= r.top - 1 && btn.bottom <= r.bottom + 1, pillInRow: pill.top >= r.top - 1 && pill.bottom <= r.bottom + 1,
+        noteShown: note !== null && !note.hidden, noteLeft: note !== null && !note.hidden ? note.getBoundingClientRect().left : null,
+        clipped: li.querySelector('.attachment-pill').scrollWidth > li.querySelector('.attachment-pill').clientWidth + 1,
+        ellipsis: getComputedStyle(li.querySelector('.attachment-pill')).overflowX === 'hidden' && getComputedStyle(li.querySelector('.attachment-pill')).textOverflow === 'ellipsis',
+      };
+    }));
+    const before = await measure();
+    for (const m of before) {
+      expect(m.btnInRow && m.pillInRow, `${width}px: one line, the button beside its pill`).toBe(true);
+      expect(Math.abs(m.btnRight - m.right), 'the button ends the row').toBeLessThanOrEqual(2);
+      expect(m.pillRight, 'the pill ends before the button').toBeLessThanOrEqual(m.btnLeft + 1);
+    }
+    expect(new Set(before.map((m) => m.w)).size, 'every row is as wide as the others').toBe(1);
+    expect(new Set(before.map((m) => m.h)).size, 'and as high').toBe(1);
+    expect(before[0].pill, 'a short name gives a short pill').toBeLessThan(before[2].pill);
+    expect(before[0].pill, 'not the row\'s width').toBeLessThan(before[0].w / 2);
+    expect(before.map((m) => m.ellipsis), 'every pill clips with an ellipsis').toEqual([true, true, true]);
+    if (width === 390) expect(before[2].clipped, 'a long name is ellipsized, not wrapped').toBe(true);
+    // mark the middle row: its note shows at the end, no pill changes, no row changes width or height
+    await dialog.getByRole('button', { name: TASK_WORDS.removeFile('shared.txt'), exact: true }).click();
+    const after = await measure();
+    expect(after[1].noteShown).toBe(true);
+    expect(after[1].noteLeft, 'the note sits between the pill and the button').toBeGreaterThanOrEqual(after[1].pillRight);
+    expect(after[1].btnInRow && after[1].pillInRow).toBe(true);
+    expect(after.map((m) => m.pill), 'no pill changed').toEqual(before.map((m) => m.pill));
+    expect(after.map((m) => [m.w, m.h]), 'no row changed').toEqual(before.map((m) => [m.w, m.h]));
+    expect(Math.abs(after[1].btnRight - after[1].right)).toBeLessThanOrEqual(2);
+    await fieldsOf(dialog).cancel.click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test('D5. (B9) the icon: Upload then Cancel stores nothing; Upload and Save queues the old record; Remove icon clears a leftover inline icon; Keep icon takes it back', async ({ page }) => {
   const FILES = [{ id: 'f_oldicon01', name: 'old.png', type: 'image/png', base64: PNG }, { id: 'f_sharedico', name: 'dot.png', type: 'image/png', base64: PNG }];
   const LEFT = item('t_left', 'Leftover icon', { iconId: 'f_sharedico', iconDataURL: PNG_DATA, iconName: 'dot.png', iconType: 'image/png' });
@@ -475,6 +589,8 @@ test('D8c. file storage down on a migrated profile: Upload and Add files refuse 
     await expect(b).toHaveAccessibleDescription(WORDS.filesDown);
     await b.click({ force: true });
   }
+  await expect(dialog.locator('p.hint-line'), 'the reason is on the page, not only in a tooltip').toBeVisible();
+  await expect(dialog.locator('p.hint-line')).toHaveText(WORDS.filesDown);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(chooser, 'a forced activation opens no chooser').toBe(0);
 
@@ -505,6 +621,9 @@ test('D9. view mode: a newer schema opens the read-only dialog with its reason a
   await expect(dialog).toHaveAccessibleDescription(WORDS.readOnly['schema-newer']);
   const f = fieldsOf(dialog);
   for (const field of [f.title, f.due, f.description]) await expect(field).toHaveJSProperty('readOnly', true);
+  await expect(f.description, 'read-only text has no resize grip').toHaveCSS('resize', 'none');
+  await expect(f.title, 'and a dashed, unfilled edge: it does not look like a field to type in').toHaveCSS('border-top-style', 'dashed');
+  await expect(dialog.getByText(TASK_WORDS.markdown), 'no Markdown hint for text that cannot be typed').toHaveCount(0);
   await expect(f.color).toBeDisabled();
   const buttons = await dialog.getByRole('button').allTextContents();
   expect(buttons.sort(), 'Close (the action and the ✕) and nothing that changes anything').toEqual(['Close', '✕'].sort());
@@ -534,6 +653,8 @@ test('D9b. a task that shares an earlier task\'s id opens View task with its rea
   await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
   await expect(dialog.locator('p.task-reason')).toHaveCount(0);
   await expect(fieldsOf(dialog).save).toBeVisible();
+  await expect(fieldsOf(dialog).description, 'an editable textarea keeps its grip').toHaveCSS('resize', 'vertical');
+  await expect(fieldsOf(dialog).title).toHaveCSS('border-top-style', 'solid');
 });
 
 test('D9c. an id-less task with an exactly identical twin opens View task with its reason, on either card, and writes nothing; a lone id-less task edits', async ({ page }) => {
@@ -658,13 +779,16 @@ test('D12. a 300-character title and file name wrap: no horizontal overflow in t
     await page.setViewportSize({ width, height: 700 });
     const dialog = await openEdit(page, long);
     await pickFiles(page, TASK_WORDS.addFiles, textFile(`${'v'.repeat(300)}.txt`));
+    await pickFiles(page, TASK_WORDS.upload, { name: `${'i'.repeat(300)}.png`, mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
     await expect(dialog.locator('.task-file.new')).toHaveCount(1);
+    await expect(dialog.locator('.task-icon-caption')).toHaveText(`${'i'.repeat(300)}.png`);
     const over = await dialog.evaluate((el) => {
       const box = el.getBoundingClientRect();
+      const body = el.querySelector('.dlg-body');
       const wide = [...el.querySelectorAll('*')].filter((n) => n.getBoundingClientRect().right > box.right + 1 && getComputedStyle(n).position !== 'fixed').map((n) => n.className || n.tagName);
-      return { scroll: el.scrollWidth - el.clientWidth, page: Math.max(0, document.documentElement.scrollWidth - window.innerWidth), wide };
+      return { scroll: el.scrollWidth - el.clientWidth, body: body.scrollWidth - body.clientWidth, page: Math.max(0, document.documentElement.scrollWidth - window.innerWidth), wide };
     });
-    expect(over, `no overflow at ${width}px`).toEqual({ scroll: 0, page: 0, wide: [] });
+    expect(over, `no overflow at ${width}px`).toEqual({ scroll: 0, body: 0, page: 0, wide: [] });
     await fieldsOf(dialog).cancel.click();
     await expect(dialog).toHaveCount(0);
   }

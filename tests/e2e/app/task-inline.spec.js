@@ -51,6 +51,7 @@ test('TI1. Edit on an inline task opens View task with the reason; no inline fil
   await expect(dialog.locator('.task-files a')).toHaveCount(0);
   await expect(dialog.locator('.task-files')).toContainText('note.txt');
   await expect(dialog.locator('img.task-icon')).toHaveAttribute('src', 'img/placeholder.png');
+  await expect(dialog.locator('.task-icon-caption'), 'the placeholder is not the task\'s icon').toHaveText(TASK_WORDS.iconNotShown);
 
   // every attribute value and text node under the dialog: none holds a body or a data URL
   const seen = await dialog.evaluate((root) => {

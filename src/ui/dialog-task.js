@@ -132,7 +132,10 @@ export function openTaskDialog(doc, options = {}) {
   colorInput.setAttribute('aria-label', W.taskColor);
   const colorField = el(doc, 'div', 'field');
   const colorRow = el(doc, 'div', 'row-inline');
-  colorRow.append(colorInput);
+  // An item without a color follows the theme, but a color input always shows a color: until the user picks one it says so.
+  const colorNote = el(doc, 'span', 'task-color-note', W.themeColor);
+  colorNote.id = `task-color-note-${n}`;
+  colorRow.append(colorInput, colorNote);
   colorField.append(caption(doc, W.color), colorRow);
 
   const iconLabelId = `task-icon-label-${n}`;
@@ -158,7 +161,7 @@ export function openTaskDialog(doc, options = {}) {
   descInput.placeholder = W.descriptionPlaceholder;
   const descLabel = el(doc, 'label', 'field span2');
   const descCaption = caption(doc, `${W.description} `);
-  descCaption.append(el(doc, 'small', '', W.markdown));
+  if (mode !== 'view') descCaption.append(el(doc, 'small', '', W.markdown));
   descLabel.append(descCaption, descInput);
 
   const filesLabelId = `task-files-label-${n}`;
@@ -173,20 +176,22 @@ export function openTaskDialog(doc, options = {}) {
   filesInput.hidden = true;
   filesField.append(caption(doc, W.attachments, filesLabelId), filesList);
   const filesHintId = `task-files-hint-${n}`;
+  const filesHint = el(doc, 'p', 'hint-line', WORDS.filesDown);
+  filesHint.id = filesHintId;
+  filesHint.hidden = true;
   if (editable) {
     const addRow = el(doc, 'div', 'row-inline');
-    const hint = el(doc, 'p', 'hint-line', WORDS.filesDown);
-    hint.id = filesHintId;
-    hint.hidden = true;
-    addRow.append(addFilesBtn, filesInput, hint);
+    addRow.append(addFilesBtn, filesInput, filesHint);
     filesField.append(addRow);
   }
 
-  grid.append(titleLabel, dateLabel, colorField, iconField, descLabel, filesField);
-
-  const errorP = el(doc, 'p', 'task-error');
+  // The title's error sits right under the Title field (the body scrolls: an error below the attachments is out of sight).
+  const errorP = el(doc, 'p', 'task-error span2');
+  errorP.id = `task-error-${n}`;
   errorP.setAttribute('role', 'alert');
   errorP.hidden = true;
+
+  grid.append(titleLabel, errorP, dateLabel, colorField, iconField, descLabel, filesField);
 
   const content = [];
   let reasonP = null;
@@ -195,7 +200,7 @@ export function openTaskDialog(doc, options = {}) {
     reasonP.id = `task-reason-${n}`;
     content.push(reasonP);
   }
-  content.push(grid, errorP);
+  content.push(grid);
 
   // The values: the controls get them first, and what they hold now is the snapshot.
   const values = controlValues(view === null ? {} : view);
@@ -205,6 +210,20 @@ export function openTaskDialog(doc, options = {}) {
   colorInput.value = values.color;
   const readValues = () => ({ title: titleInput.value, due: dateInput.value, description: descInput.value, color: colorInput.value });
   const snapshot = readValues();
+  // `colorTouched`: the user picked a color (any pick, even the one shown). An item with no stored color gets it written then, whatever the value.
+  const hasColor = view !== null && typeof view.color === 'string' && view.color !== '';
+  let colorTouched = false;
+  const showColorNote = () => {
+    colorNote.hidden = hasColor || colorTouched;
+    if (colorNote.hidden) colorInput.removeAttribute('aria-describedby');
+    else colorInput.setAttribute('aria-describedby', colorNote.id);
+  };
+  showColorNote();
+  /** The fields to write now: the changed ones, plus the color when the user picked one for an item that had none (even the shown value). */
+  const fieldsNow = (now) => {
+    const fields = changedFields(snapshot, now);
+    return colorTouched && !hasColor && fields.color === undefined ? Object.freeze({ ...fields, color: now.color }) : fields;
+  };
   if (!editable) {
     titleInput.readOnly = true;
     dateInput.readOnly = true;
@@ -254,7 +273,7 @@ export function openTaskDialog(doc, options = {}) {
       text = W.currentIcon;
       handle = model.iconId === null ? null : handleOf(model.iconId);
     } else if (hasInlineIcon) {
-      text = W.currentIcon;
+      text = W.iconNotShown; // the picture is not in storage yet: the placeholder is not the task's icon
     }
     iconCaption.textContent = text;
     if (handle === null) showFile(iconImg, null);
@@ -268,6 +287,7 @@ export function openTaskDialog(doc, options = {}) {
 
   function filesRefusal() {
     const down = !filesUp();
+    filesHint.hidden = !down; // the reason is on the page, not only in a tooltip and the description
     for (const b of [uploadBtn, addFilesBtn]) {
       if (down) {
         b.setAttribute('aria-disabled', 'true');
@@ -378,12 +398,14 @@ export function openTaskDialog(doc, options = {}) {
   function showError(text) {
     errorP.textContent = text;
     errorP.hidden = false;
+    titleInput.setAttribute('aria-describedby', errorP.id);
   }
 
   function clearError() {
     errorP.textContent = '';
     errorP.hidden = true;
     titleInput.removeAttribute('aria-invalid');
+    titleInput.removeAttribute('aria-describedby');
   }
 
   /** The files of a request: the staged icon or its removal, and the staged attachments in order. */
@@ -452,7 +474,7 @@ export function openTaskDialog(doc, options = {}) {
       return;
     }
     clearError();
-    const fields = changedFields(snapshot, now);
+    const fields = fieldsNow(now);
     if (mode === 'edit' && Object.keys(fields).length === 0 && !stagedAnything()) {
       handle.close('unchanged');
       return;
@@ -495,7 +517,7 @@ export function openTaskDialog(doc, options = {}) {
     question.setBusy(true);
     handle.setBusy(true);
     const request = {
-      mode: 'new', from: source.json, fields: changedFields(snapshot, readValues()), removeIds: [...staged.removeIds], files: stagedFiles(), place: { top: true },
+      mode: 'new', from: source.json, fields: fieldsNow(readValues()), removeIds: [...staged.removeIds], files: stagedFiles(), place: { top: true },
     };
     const { result, error } = await run(request);
     if (error !== undefined) {
@@ -583,6 +605,12 @@ export function openTaskDialog(doc, options = {}) {
     titleInput.addEventListener('input', () => {
       if (titleInput.getAttribute('aria-invalid') === 'true') clearError();
     });
+    for (const type of ['input', 'change']) {
+      colorInput.addEventListener(type, () => {
+        colorTouched = true;
+        showColorNote();
+      });
+    }
 
     uploadBtn.addEventListener('click', () => {
       if (inflight || filesRefusal()) return;

@@ -533,6 +533,7 @@ export function taskPairsOf(theme, tints) {
   for (const name of ['--text', '--muted', '--link', '--danger', '--warn']) out.push([`${name} on the dialog`, 4.5, c(name), dialog]);
   out.push(['--warn (the reason\'s border) as a non-text part on the dialog', 3, c('--warn'), dialog]);
   out.push(['--focus ring on the dialog', 3, c('--focus'), dialog]);
+  out.push(['--danger (an invalid field\'s border) as a non-text part on the dialog', 3, c('--danger'), dialog]);
   out.push(['--link on an attachment pill', 4.5, c('--link'), pill]);
   out.push(['--muted on an attachment pill (a file without a link, a removing row)', 4.5, c('--muted'), pill]);
   out.push(['--focus ring on an attachment pill', 3, c('--focus'), pill]);
@@ -565,7 +566,7 @@ describe('the task dialog (v1.3.7, item 17)', () => {
   });
 
   test('each theme is judged on 10 pairs', () => {
-    for (const theme of Object.values(presets)) assert.equal(taskPairsOf(theme, tints).length, 10);
+    for (const theme of Object.values(presets)) assert.equal(taskPairsOf(theme, tints).length, 11);
   });
 
   test('planted: a --muted that is fine on the dialog but not on a --surface-2 pill fails by name, and passes with the real (--surface) pill', () => {
@@ -579,6 +580,12 @@ describe('the task dialog (v1.3.7, item 17)', () => {
     const f = taskFailuresOf({ Midnight: { ...presets.Midnight, '--warn': '#2a2a2a' }, 'Soft Light': { ...presets['Soft Light'], '--link': '#9ab6f0' } }, tints);
     assert.ok(f.some((l) => l.startsWith('Midnight: --warn (the reason')), f.join('\n'));
     assert.ok(f.some((l) => l.startsWith('Soft Light: --link on the dialog')), f.join('\n'));
+  });
+
+  test('planted (fix1): a --danger too close to the dialog fails the invalid field\'s border by name, beside the error text', () => {
+    const f = taskFailuresOf({ Midnight: { ...presets.Midnight, '--danger': '#2a3550' } }, tints);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --danger (an invalid field')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Midnight: --danger on the dialog')), f.join('\n'));
   });
 
   test('a sheet whose pill background is not a surface mix throws, so a changed rule is not judged on a stale number', () => {

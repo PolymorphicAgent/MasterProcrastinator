@@ -13,8 +13,8 @@ This is the new version of Master Procrastinator. It is still being built, so so
 - Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
 - A task whose files never moved into storage can only be deleted, after a question, until they have moved (one that also has no id can only be deleted in the classic version).
 - A task that shares its id with another, or has no id and exactly matches another, can't be deleted here; delete it in the classic version.
-- Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo.
-- A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here opens read-only, with the reason.
+- Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
+- A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
 
 ## Themes

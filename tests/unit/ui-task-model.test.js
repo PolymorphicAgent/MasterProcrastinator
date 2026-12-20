@@ -33,6 +33,7 @@ describe('TASK_WORDS: the brief\'s exact strings', () => {
     assert.equal(W.removeFile('a.txt'), 'Remove a.txt');
     assert.equal(W.keepFile('a.txt'), 'Keep a.txt');
     assert.deepEqual([W.currentIcon, W.noIcon, W.newBadge, W.removedOnSave], ['Current icon', 'No icon', 'new', 'removed on Save']);
+    assert.deepEqual([W.iconNotShown, W.themeColor], ['Icon not shown yet', 'Theme color']);
     assert.equal(W.note, 'Ctrl+Enter to save');
     assert.equal(W.taskColor, 'Task color');
     assert.equal(W.titleNeeded, 'Give the task a title.');
