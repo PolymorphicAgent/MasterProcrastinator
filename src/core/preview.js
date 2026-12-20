@@ -17,6 +17,8 @@
 
 export const PREVIEW_META_PREFIX = 'preview.';
 export const COPIED_AT_KEY = 'preview.copiedAt';
+/** v1.3.8 (§4.10): the kv meta key of the day real mode deletes the preview copy (ms since the epoch, a decimal string). `copyFromKv` skips it. */
+export const DELETE_AFTER_KEY = 'preview.deleteAfter';
 export const COPY_QUOTA = 5242880;
 export const WRITE_DELAY_MS = 500;
 export const WRITE_MAX_DELAY_MS = 2000;
@@ -66,6 +68,11 @@ export function copyEntriesOf(local) {
 }
 
 const COPIED_AT_RE = /^(0|[1-9][0-9]{0,15})$/;
+
+/** The date of `preview.deleteAfter` as a safe non-negative integer, or `null` for anything that is not such a decimal string. */
+export function deleteAfterOf(value) {
+  return typeof value === 'string' && COPIED_AT_RE.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
 
 /**
  * The copy as the preview database holds it. `entries` is what `files.kv.entries()` returns (`{ key, value }` records). Gives a frozen

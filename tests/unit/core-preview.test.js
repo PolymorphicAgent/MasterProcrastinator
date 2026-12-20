@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { createLocalAdapter } from '../../src/core/adapters.js';
 import {
-  COPIED_AT_KEY, COPY_QUOTA, PREVIEW_META_PREFIX, WRITE_DELAY_MS, WRITE_MAX_DELAY_MS, WRITE_RETRY_MS,
-  copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, isCopiedKey, modeOf,
+  COPIED_AT_KEY, COPY_QUOTA, DELETE_AFTER_KEY, PREVIEW_META_PREFIX, WRITE_DELAY_MS, WRITE_MAX_DELAY_MS, WRITE_RETRY_MS,
+  copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, deleteAfterOf, isCopiedKey, modeOf,
 } from '../../src/core/preview.js';
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
@@ -127,6 +127,16 @@ describe('copyFromKv', () => {
   test('a non-copied key the preview wrote (mp.settings, mp.pendingDeletes) is kept: the copy is whatever the preview wrote', () => {
     const got = copyFromKv([rec('mp.pendingDeletes', '[]'), rec('hw.schema', '2'), rec(COPIED_AT_KEY, '5')]);
     assert.deepEqual(got.entries, [['hw.schema', '2'], ['mp.pendingDeletes', '[]']]);
+  });
+
+  // v1.3.8 (item 2): the deletion date is a meta key, so the copy never carries it.
+  test('preview.deleteAfter is a meta key: copyFromKv leaves it out, and deleteAfterOf reads only a decimal safe integer', () => {
+    assert.equal(DELETE_AFTER_KEY, 'preview.deleteAfter');
+    assert.equal(DELETE_AFTER_KEY.startsWith(PREVIEW_META_PREFIX), true);
+    assert.deepEqual(copyFromKv([rec(COPIED_AT_KEY, '5'), rec(DELETE_AFTER_KEY, '1800000000000'), rec('hw.a', '1')]).entries, [['hw.a', '1']]);
+    assert.equal(deleteAfterOf('1800000000000'), 1800000000000);
+    assert.equal(deleteAfterOf('0'), 0);
+    for (const bad of ['-1', '1e3', '007', '', ' 5', '1.5', '12345678901234567', '9007199254740992', 'abc', 5, null, undefined]) assert.equal(deleteAfterOf(bad), null, String(bad));
   });
 
   test('no date, or a date that is not a decimal safe integer, means no copy exists (copiedAt null)', () => {
