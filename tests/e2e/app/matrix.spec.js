@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes): every preset in twelve scenes, in the three Chromium projects, so the parent's look review in Finalize sees all ten presets at
-// 1440, 1024 and 390 px (DoD 5). Two tests per preset per project (60 runs, twelve PNGs per preset per project: 360), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes): every preset in fifteen scenes, in the three Chromium projects, so the parent's look review in
+// Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Three tests per preset per project (90 runs, fifteen PNGs per preset per project: 450), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts, the end of every
@@ -18,6 +18,9 @@
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
 // the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
 // its calendar's).
+// The third (`... in the dialog scenes`, v1.3.7) has three, on /real.html: `task-new` (＋ New, empty), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// and attachment" with one removal staged: the struck row and its `removed on Save`) and `task-view` (`v1-classic-legacy-inline` under
+// `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -32,8 +35,9 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { seed } from '../../helpers/seed.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
+import { fakes } from '../classic/inline-support.js';
 import {
-  dragCard, imagesSettled, openCardMenu, particlesState, seedApp, themeState, waitBooted,
+  dragCard, imagesSettled, openCardMenu, openEdit, particlesState, seedApp, taskDialog, themeState, waitBooted,
 } from './support.js';
 
 guard();
@@ -180,6 +184,66 @@ const LIST_SCENES = [
   },
 ];
 
+/** The dialog's own pictures are in: every `<img>` of the open task dialog is `complete` and none has changed for five frames in a row. */
+function dialogPicturesSettled(page) {
+  return page.waitForFunction(() => {
+    const imgs = [...document.querySelectorAll('dialog[open] img')];
+    if (!imgs.every((i) => i.complete)) return false;
+    const now = imgs.map((i) => i.getAttribute('src')).join('\n');
+    if (window.__dlgSig !== now) {
+      window.__dlgSig = now;
+      window.__dlgStable = 0;
+      return false;
+    }
+    window.__dlgStable = (window.__dlgStable ?? 0) + 1;
+    return window.__dlgStable >= 5;
+  }, null, { polling: 'raf', timeout: 30_000 });
+}
+
+/**
+ * The dialog scenes (v1.3.7), on /real.html: the task dialog open in its three modes. `reach` ends with the dialog shown and its pictures in; the list under
+ * the dialog is settled by `appScene` as in every scene.
+ */
+const DIALOG_SCENES = [
+  {
+    name: 'task-new',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      await page.getByRole('button', { name: 'New task', exact: true }).click();
+      const dialog = taskDialog(page);
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAccessibleName('New task');
+      await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeFocused();
+      await dialogPicturesSettled(page);
+    },
+  },
+  {
+    name: 'task-edit',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const dialog = await openEdit(page, 'Shares icon and attachment');
+      await expect(dialog).toHaveAccessibleName('Edit task');
+      await dialog.getByRole('button', { name: 'Remove solo.txt', exact: true }).click();
+      await expect(dialog.locator('.task-files li.removing')).toHaveCount(1);
+      await expect(dialog.locator('.task-files a.attachment-pill')).toHaveCount(2);
+      await dialogPicturesSettled(page);
+    },
+  },
+  {
+    name: 'task-view',
+    seedIt: async (page, id) => {
+      await seedApp(page, 'v1-classic-legacy-inline', { local: { [ACTIVE]: id } });
+      await fakes(page, { putFail: 'files' });
+    },
+    reach: async (page) => {
+      const dialog = await openEdit(page, 'Inline icon and two attachments');
+      await expect(dialog).toHaveAccessibleName('View task');
+      await expect(dialog.locator('p.task-reason')).toBeVisible();
+      await dialogPicturesSettled(page);
+    },
+  },
+];
+
 /**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
@@ -274,5 +338,12 @@ for (const id of PRESET_THEME_IDS) {
       await page.keyboard.press('Escape');
       await page.mouse.up();
     }
+  });
+
+  test(`the ${id} preset in the dialog scenes @matrix`, async ({ page }, testInfo) => {
+    // three scenes of one load each (the New and Edit dialogs, and the read-only one over the inline fixture under a failing file put)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of DIALOG_SCENES) await appScene(page, testInfo, id, scene);
   });
 }
