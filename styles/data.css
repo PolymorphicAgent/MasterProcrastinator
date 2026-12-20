@@ -326,6 +326,19 @@ dialog.mp-restore {
   }
 }
 
+/* The answer of the persistent-storage Request, for a screen reader only: visually hidden, still in the accessibility tree (the shell's .app-status rule). */
+.persist-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* A control that is disabled with a reason (aria-disabled, the Data tab's, the notices' and the data dialogs' own, like menus and the task dialog) is dimmed and shows
    it: the reason is in its title and description, and a sighted touch or keyboard user sees a button that will not act. Hover does not brighten it. */
 .data-panel button[aria-disabled="true"],

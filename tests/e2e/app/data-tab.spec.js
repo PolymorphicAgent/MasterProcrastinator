@@ -124,9 +124,16 @@ test('T2. the storage readout: values with a meter, the request only on its clic
   await granted.goto(REAL_URL);
   expect(await waitBooted(granted)).toBe('ready');
   const grantedDialog = await openData(granted, 'storage');
-  await grantedDialog.getByRole('button', { name: 'Request', exact: true }).click();
+  await grantedDialog.getByRole('button', { name: 'Request', exact: true }).focus();
+  await granted.keyboard.press('Enter');
   await expect(grantedDialog).toContainText('Persistent storage: granted');
   await expect(grantedDialog.getByRole('button', { name: 'Request', exact: true })).toBeHidden();
+  // the focus stays in the dialog (on the readout, not on the page's body) and the answer is in a polite status region (FX8-7)
+  await expect.poll(() => granted.evaluate(() => {
+    const a = document.activeElement;
+    return a !== null && a.tagName === 'SPAN' && a.getAttribute('tabindex') === '-1' ? a.textContent : (a?.tagName ?? 'none');
+  })).toBe('Persistent storage: granted');
+  await expect(grantedDialog.locator('.persist-live[role="status"][aria-live="polite"]')).toHaveText('Persistent storage: granted');
   expect((await storageCalls(granted)).persist).toBe(1);
   await granted.close();
 

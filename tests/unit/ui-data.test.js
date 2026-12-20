@@ -221,6 +221,40 @@ describe('Storage (item 15)', () => {
   });
 });
 
+describe('the persistent-storage Request: focus and announcement (FX8-7)', () => {
+  test('when the Request button hides with its answer the focus moves to the readout, and the answer is said once in a polite status region', async () => {
+    const cases = [
+      [{ status: 'ok', persisted: true }, 'Persistent storage: granted', true],
+      [{ status: 'unavailable', cause: 'missing' }, "This browser can't keep the site's data for good.", true],
+      [{ status: 'ok', persisted: false }, 'The browser said no. It may allow it later, for example once the site is bookmarked or installed.', false],
+    ];
+    for (const [answer, text, moves] of cases) {
+      const w = world({ storage: { persist: answer } });
+      const data = w.build();
+      await settle();
+      const live = data.element.byClass('persist-live')[0];
+      assert.ok(live, 'the status region exists before any click');
+      assert.equal(live.getAttribute('role'), 'status');
+      assert.equal(live.getAttribute('aria-live'), 'polite');
+      assert.equal(live.textContent, '', 'silent until the answer');
+      const b = btn(data, 'Request');
+      b.focus();
+      b.click();
+      await settle();
+      assert.equal(live.textContent, text, JSON.stringify(answer));
+      const active = w.dom.doc.activeElement;
+      if (moves) {
+        assert.equal(b.parent.hidden, true);
+        assert.ok(active !== null && active !== b && !b.parent.contains(active), 'the focus is not in the hidden cell');
+        assert.equal(active.tabIndex, -1);
+        assert.ok(data.element.byClass('kv').some((row) => row.contains(active)), 'the focus stays in the Storage rows');
+      } else {
+        assert.equal(active, b, 'the button stays, so does the focus');
+      }
+    }
+  });
+});
+
 describe('Export and the switch (item 13)', () => {
   test('the button says Export all tasks with the dated file name; running shows Exporting… disabled with its reason and the click does nothing', async () => {
     const w = world();

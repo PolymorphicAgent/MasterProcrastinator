@@ -163,11 +163,15 @@ export function buildData(doc, options) {
   meter.append(meterFill);
   meter.hidden = true;
   const persistText = make('span');
+  persistText.tabIndex = -1; // takes the focus when the Request button hides with its answer
+  const persistLive = make('span', 'persist-live'); // the answer of a Request, announced politely: it exists from the start, so a change is read
+  persistLive.setAttribute('role', 'status');
+  persistLive.setAttribute('aria-live', 'polite');
   const request = button('ghost-btn small', DATA_WORDS.persistRequest, () => null, () => requestPersist());
   const persistCell = make('span');
   persistCell.append(request.el, request.why);
   persistCell.hidden = true;
-  const persistRow = kv(persistText, persistCell);
+  const persistRow = kv(persistText, persistCell, persistLive);
   persistRow.hidden = true;
   const persistNote = make('p', 'hint-line');
   persistNote.hidden = true;
@@ -205,6 +209,7 @@ export function buildData(doc, options) {
     working = false;
     if (disposed) return;
     const t = persistRequestText(res);
+    const hadFocus = persistCell.contains(doc.activeElement);
     if (t.granted) {
       persistText.textContent = DATA_WORDS.persistedGranted;
       persistCell.hidden = true;
@@ -215,6 +220,9 @@ export function buildData(doc, options) {
       persistCell.hidden = !t.canRequest;
       if (!t.canRequest) persistText.textContent = t.text;
     }
+    // the button that had the focus is hidden: the focus stays in the row, and the answer is said once
+    if (hadFocus && persistCell.hidden) persistText.focus();
+    persistLive.textContent = t.granted ? DATA_WORDS.persistedGranted : t.text;
     syncGates();
   }
   storage.estimate().then((est) => { if (!disposed) paintUsage(est); }, (error) => throwLater(error));
