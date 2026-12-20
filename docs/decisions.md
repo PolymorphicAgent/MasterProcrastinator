@@ -150,6 +150,14 @@ The roles in roadmap §2.2 follow from these; `docs/agents/README.md` has the wo
 
 The plan that follows from it is `docs/agents/new-machine.md` (setup, worker sizing, the hand-off steps) and roadmap §8, CP-1.
 
+### Roadmap status (2026-12-20)
+
+- "please keep the roadmap up to date, so I can keep track of progress"
+- **Parent's convention:** the open version's line in roadmap §7 carries a status line, `Status (YYYY-MM-DD HH:MM UTC):`, with
+  its stage (planning, building, reviewing, fixing, finalizing) and the part running. The parent updates it on `main` at each stage
+  change, in a commit that touches only that line (the one exception to "the merge is the only commit on `main`"). Finalize's tick
+  replaces it, and the parent drops it at the merge.
+
 ### Conventions the parent set
 
 - **Log times are UTC** in every progress file (`<yyyy-mm-dd hh:mm>`), so a log reads the same on any machine.

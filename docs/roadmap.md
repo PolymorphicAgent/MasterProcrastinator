@@ -51,7 +51,8 @@ Legend: ★ = high stakes, gets an Opus review (high effort) · 🚩 = checkpoin
 - **What lands where on `main`:**
   - The progress file with the brief is the **first** commit on the branch.
   - The Finalize step (§2.4) makes the **last** commits.
-  - The parent's `--no-ff` merge commit is the only commit made directly on `main`.
+  - The parent's `--no-ff` merge commit is the only commit made directly on `main`, except the parent's status line on the open
+    version's §7 entry (decisions.md, "Roadmap status").
 - Small, frequent commits. Each message ends with the agent's `Co-Authored-By` trailer.
 - **Tags** (annotated, in the existing `vX.Y` format of `v1.0`) mark only the public releases that change the hosting or
   the app generation: `v1.1` (homelab), `v1.3` (the new app) and `v2.0` (D7).
@@ -2404,6 +2405,9 @@ table at the switch-over). The root stays classic until the switch-over.
     - double submit;
     - imported HTML and SVG files.
 - [ ] **v1.3.8 — Data tab** ★ 🚩 CP-2a
+  - **Status (2026-12-20 11:20 UTC):** building on `v1.3.8-data-tab`. Plan done (no owner questions; 15 told fills in
+    `docs/decisions.md`); brief committed; Parts 1 (core) and 2 (pieces) running; then 3a, 3b, 4a, 4b and Integrate, review, fixes,
+    Finalize.
   - **Export:**
     - Ctrl+S anywhere (U8), and "Export all tasks (Ctrl+S)" in the toolbar ⋯;
     - single-flight with progress: one click, one download (O3);
