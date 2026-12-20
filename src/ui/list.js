@@ -1,10 +1,11 @@
-// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
+// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
 // the Active section (a `ul` of cards, the Active empty text) and the Completed accordion (`details.b-acc`), filtered and sorted by the search bar, and is
 // the one place that decides WHEN a draw may happen.
 //
-//   const list = createList(document, { store, files, sort });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control (src/ui/sort.js)
+//   const list = createList(document, { store, files, sort, raster });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
 //   list.state()          frozen { query, sort, sortStored, searchOpen, deferred, active: [keys], completed: [keys] }
 //   list.openSearch(focus)  'search' or 'sort': opens the search bar and focuses its field or its select
+//   list.openNew()        opens the task dialog in New mode (＋ New and `N`) with this list's `report`; returns its handle
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //
 // It subscribes to the store itself: a `change` of `tasks` whose `tasks().views` is a new array, and every `state` event that changes what a card shows
@@ -17,18 +18,21 @@
 // **The focus rule:** when the focused element was inside a card that left its section in a draw, the focus goes to the same control of the card that took its
 // place (`focusAfter`: the next card, else the previous), else to `#list`; the focus inside a card's open menu counts as that card's ⋯. A card that stays keeps the focus wherever it is (a link, a pill, its menu).
 // A card menu whose anchor is removed is closed.
+// **Edit** (v1.3.7): a card's Edit button looks the card up in the FRESH views and opens the task dialog (src/ui/dialog-task.js) with `editReason`; a card removed
+// while its dialog is open leaves the dialog alone, and when the dialog closes the focus goes to the Edit button it came from if that is still in the page, else `#list`.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
 //
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
-// the engine and the inline delete's question.
+// the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
 
 import { localDate } from '../core/time.js';
 import { createActions } from './actions.js';
+import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, focusAfter, repeatReasons, sameModel, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, repeatReasons, sameModel, storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
 import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
@@ -67,10 +71,13 @@ export function keepFlags(positions) {
 export function createList(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
-  const { store, files, sort } = options;
+  const { store, files, sort, raster } = options;
   if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem'])) throw typeError('store must be a store');
   if (!hasFns(files, ['scope'])) throw typeError('files must be a blob cache');
   if (!hasFns(sort, ['state', 'change', 'onChange'])) throw typeError('sort must have state, change and onChange');
+  if (!hasFns(raster, ['svg', 'bitmap'])) throw typeError('raster must have svg and bitmap');
+  const openTask = options.openTask ?? openTaskDialog;
+  if (typeof openTask !== 'function') throw typeError('openTask must be a function');
   const drag = options.drag ?? { createPointerDrag, dragActive, dropPlace };
   if (!hasFns(drag, ['createPointerDrag', 'dragActive', 'dropPlace'])) throw typeError('drag must hold the engine');
   const root = doc.getElementById('list');
@@ -154,12 +161,36 @@ export function createList(doc, options = {}) {
       });
     },
     onBlocked: (reason) => toast(reason),
+    onEdit: (key) => openEdit(key),
     onMenu: (anchor, key, opts) => {
       const menu = actions.openMenu(anchor, key, opts);
       if (menu !== null && menu !== undefined) menuEl = menu.element;
       return menu;
     },
   };
+
+  // ---------- the task dialog ----------
+  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to its Edit button, else to `#list`. */
+  function openEdit(key) {
+    const found = lookup(key);
+    if (found === null) {
+      toast(WORDS.missing);
+      return null;
+    }
+    const entry = cards.get(key);
+    const opener = entry === undefined ? null : controlOf(entry.li, 'edit');
+    const first = taskDialogState().open === null;
+    const reason = editReason(found.view, { views: store.tasks().views, state: stateOf() });
+    const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason });
+    if (first && handle !== null && handle !== undefined) {
+      handle.result.then(() => {
+        if (destroyed) return;
+        if (opener !== null && opener.isConnected === true) opener.focus();
+        else root.focus();
+      });
+    }
+    return handle;
+  }
 
   // ---------- the draw ----------
   const isCard = (el) => cardEls.has(el);
@@ -180,7 +211,7 @@ export function createList(doc, options = {}) {
     for (const [key, entry] of cards) {
       if (!entry.li.contains(active)) continue;
       const ul = entry.section === 'active' ? activeUl : completedUl;
-      return { key, section: entry.section, li: entry.li, el: active, menu: false, control: active === controlOf(entry.li, 'more') ? 'more' : 'chk', before: keyOrder(ul) };
+      return { key, section: entry.section, li: entry.li, el: active, menu: false, control: active === controlOf(entry.li, 'more') ? 'more' : active === controlOf(entry.li, 'edit') ? 'edit' : 'chk', before: keyOrder(ul) };
     }
     // The focus is in a card's open menu (a child of body): the card's own control for the focus rule is its ⋯.
     if (menuEl !== null && menuEl.contains(active)) {
@@ -467,6 +498,9 @@ export function createList(doc, options = {}) {
     },
     openSearch(focus) {
       bar.open(focus);
+    },
+    openNew() {
+      return openTask(doc, { store, raster, report: actions.report, view: null, reason: null });
     },
     destroy() {
       if (destroyed) return;

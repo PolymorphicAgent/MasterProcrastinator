@@ -87,6 +87,11 @@
 //             in src/ui/. Over the eight files of the list (src/ui/{list,list-model,card,actions,searchbar,sort,md-dom}.js and src/theme/usercolor.js, which
 //             are also in PREVIEW_FILES): no `setAttribute('style'`, no `.cssText`, no `setAttribute('href'` or `setAttribute('src'`, a `.href =` assignment
 //             only in md-dom.js and card.js, a `.src =` assignment only in card.js. md-dom.js holds no HTML sink (the sink rule, with a planted case).
+//             v1.3.7 adds src/ui/{dialog-task,task-model,keyboard}.js to those files and to PREVIEW_FILES (src/core/tasksave.js joins PREVIEW_FILES).
+//   task      (v1.3.7, brief "Changed, unit") the task dialog and its sequence make no URL and open no page: in src/ui/dialog-task.js, src/ui/task-model.js,
+//             src/ui/keyboard.js and src/core/tasksave.js (comment-stripped) no `createObjectURL`, `FileReader`, `readAsDataURL`, `new Blob(`, `window.open`,
+//             `.target =`, `location.assign`, `location.replace` or `location.href`, and no string or template literal that starts `blob:` or `data:`:
+//             a file is shown and downloaded only through the file handles of src/core/blobs.js and card.js' `showFile` and `filePill`.
 //
 // Mutations this file must fail on (v1.2.3; shown once in a scratch copy, never committed; the Log names them): a `local.set(KEYS.tasks, raw)` in
 // refs.js (store keys), a `confirm(` in store.js (dialogs), a `withTasksLock(fn, { mode, locks })` in refs.js (locks) and a
@@ -555,6 +560,8 @@ const PREVIEW_FILES = [
   // v1.3.6: the list and its pieces
   'src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
   'src/theme/usercolor.js',
+  // v1.3.7: the task dialog, its pieces and its save sequence
+  'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js', 'src/core/tasksave.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -1600,9 +1607,9 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // v1.3.6 (Part 3): the list rules.
 
-/** The eight files of the list and its pieces. */
+/** The eight files of the list and its pieces, and (v1.3.7) the three of the task dialog's UI. */
 const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
-  'src/theme/usercolor.js'];
+  'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js'];
 /** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
 const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
 const SRC_FILES = ['src/ui/card.js'];
@@ -1634,14 +1641,34 @@ function listUses(sources) {
   return found;
 }
 
+/** The four files of the task dialog and its save sequence (v1.3.7). */
+const TASK_FILES = ['src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js', 'src/core/tasksave.js'];
+
+/** [{ file, rule }] for the task files' forbidden ways to make a URL, read a file's bytes or open a page. */
+function taskUses(sources) {
+  const found = [];
+  const names = [
+    ['createObjectURL', /\bcreateObjectURL\b/], ['FileReader', /\bFileReader\b/], ['readAsDataURL', /\breadAsDataURL\b/], ['new Blob(', /\bnew\s+Blob\s*\(/],
+    ['window.open', /\bwindow\s*\.\s*open\s*\(/], ['.target =', /\.\s*target\s*=(?!=)/], ['location.assign', /\blocation\s*\.\s*assign\b/],
+    ['location.replace', /\blocation\s*\.\s*replace\b/], ['location.href', /\blocation\s*\.\s*href\b/],
+  ];
+  for (const [file, text] of Object.entries(sources)) {
+    if (!TASK_FILES.includes(file)) continue;
+    const code = stripComments(text);
+    for (const [rule, re] of names) if (re.test(code)) found.push({ file, rule });
+    if (literalTexts(code).some((lit) => /^(?:blob|data):/.test(lit))) found.push({ file, rule: 'blob: or data: literal' });
+  }
+  return found;
+}
+
 describe('list: every write is a store operation, and the list files put no markup, style string or link by attribute (v1.3.6)', () => {
-  test('the real tree: no mutateTasks call in src/ui/, and no forbidden use in the eight list files', () => {
+  test('the real tree: no mutateTasks call in src/ui/, and no forbidden use in the eleven list files', () => {
     const sources = readSources();
     assert.deepEqual(mutateTasksCalls(sources), []);
     assert.deepEqual(listUses(sources), []);
   });
 
-  test('the eight files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
+  test('the eleven files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
     const sources = readSources();
     for (const f of LIST_FILES) {
       assert.ok(Object.hasOwn(sources, f), f);
@@ -1676,7 +1703,9 @@ describe('list: every write is a store operation, and the list files put no mark
     assert.deepEqual(listUses({ 'src/ui/md-dom.js': 'a.href = token.href;' }), []);
     assert.deepEqual(listUses({ 'src/ui/card.js': 'a.href = url; img.src = url;' }), []);
     assert.deepEqual(listUses({ 'src/ui/list.js': 'if (a.href === b.href) {} if (img.src !== x) {} // a.href = 1\nconst src = 1;' }), []);
-    assert.deepEqual(listUses({ 'src/ui/pointer-drag.js': "el.setAttribute('style', x); a.href = u;" }), [], 'only the eight files are judged');
+    assert.deepEqual(listUses({ 'src/ui/pointer-drag.js': "el.setAttribute('style', x); a.href = u;" }), [], 'only the eleven files are judged');
+    assert.deepEqual(listUses({ 'src/ui/dialog-task.js': 'img.src = url;' }).map((u) => u.rule), ['.src ='], 'the dialog never assigns a picture itself');
+    assert.deepEqual(listUses({ 'src/ui/keyboard.js': 'a.href = u;' }).map((u) => u.rule), ['.href =']);
     assert.deepEqual(listUses({ 'src/ui/menus.js': 'b.src = u;' }), []);
   });
 
@@ -1694,6 +1723,35 @@ describe('list: every write is a store operation, and the list files put no mark
     assert.equal(colorLiterals({ 'src/ui/card.js': "el.style.setProperty('--c', '#7c3aed');" }).length, 1);
     assert.equal(colorLiterals({ 'src/theme/usercolor.js': "const c = 'rgb(1, 2, 3)';" }).length, 1);
     assert.deepEqual(colorLiterals({ 'src/theme/presets.js': "const c = '#7c3aed';" }), [], 'presets.js stays the one exemption');
+  });
+
+  test('the task rule: the dialog, its model, the keyboard and the save sequence make no URL and open no page (v1.3.7)', () => {
+    const sources = readSources();
+    assert.deepEqual(taskUses(sources), []);
+    for (const f of TASK_FILES) {
+      assert.ok(Object.hasOwn(sources, f), f);
+      assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
+    }
+  });
+
+  test('planted: each banned name, a blob: or data: literal and a location write fail the task rule, in every file of it', () => {
+    const plant = (text, file = 'src/ui/dialog-task.js') => taskUses({ [file]: text }).map((u) => u.rule);
+    const at = (...parts) => parts.join('.'); // the planted calls are built, so specs-grep.test.js does not read them as navigation of this file
+    assert.deepEqual(plant('const u = URL.createObjectURL(file);'), ['createObjectURL']);
+    assert.deepEqual(plant('const r = new FileReader(); r.readAsDataURL(f);', 'src/core/tasksave.js'), ['FileReader', 'readAsDataURL']);
+    assert.deepEqual(plant('const b = new Blob([x]);', 'src/ui/task-model.js'), ['new Blob(']);
+    assert.deepEqual(plant(`${at('window', 'open')}(x, '_blank');`, 'src/ui/keyboard.js'), ['window.open']);
+    assert.deepEqual(plant("a.target = '_blank';"), ['.target =']);
+    assert.deepEqual(plant(`${at('location', 'assign')}(x);`), ['location.assign']);
+    assert.deepEqual(plant(`${at('location', 'replace')}(x);`), ['location.replace']);
+    assert.deepEqual(plant(`${at('location', 'href')} = x;`), ['location.href']);
+    assert.deepEqual(plant("const u = 'blob:abc';"), ['blob: or data: literal']);
+    assert.deepEqual(plant('const u = `data:text/plain,${x}`;'), ['blob: or data: literal']);
+  });
+
+  test('planted: comments, a comparison of .target, an event target and other files pass the task rule', () => {
+    assert.deepEqual(taskUses({ 'src/ui/dialog-task.js': '// no createObjectURL, no new Blob( and no open call here\nif (e.target === x) {} const t = e.target; const s = "a blob: in the middle";' }), []);
+    assert.deepEqual(taskUses({ 'src/ui/card.js': 'a.target = "_blank"; const u = URL.createObjectURL(b);' }), [], 'only the four files are judged');
   });
 
   test("this file's header names the list rule", () => {

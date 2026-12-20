@@ -11,7 +11,7 @@
 // A caller's mistake rejects with a TypeError that names `saveTask` and the field, never a value; a storage failure is a result. A store call
 // that rejects after the puts is a store bug: it rejects here and deletes nothing more than `putPlan`'s own clean-ups.
 //
-// It must never: touch `localStorage`, `indexedDB` or `navigator.locks` (only the store and its file store do), open a file store of its own,
+// It must never: touch a browser storage API or the tasks lock (only the store and its file store do), open a file store of its own,
 // write `hw.tasks` or the deferred-delete queue (the store does), read a file's bytes, make a URL, touch the DOM, log, alert, confirm or prompt,
 // or put a stored value into an error message.
 
