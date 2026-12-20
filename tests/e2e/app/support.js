@@ -12,6 +12,9 @@ import { readLocal, seed } from '../../helpers/seed.js';
 import { sealedLocal } from '../../helpers/seal.js';
 import { SEED_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
+import { backupFileIds } from '../../../src/core/backups.js';
+import { backupIdOf } from '../../../src/core/ids.js';
+import { localDate } from '../../../src/core/time.js';
 import { LOADED } from '../classic/store-support.js';
 
 export { sealOf } from '../../helpers/seal.js';
@@ -617,4 +620,193 @@ export async function pickFiles(page, buttonName, files) {
     taskDialog(page).getByRole('button', { name: buttonName, exact: true }).click(),
   ]);
   await chooser.setFiles(files);
+}
+
+// ---------- v1.3.8: the Data tab's helpers ----------
+
+/** Run `fn(page)` on the blank seed page (`seed()`'s route), then take the route away again. Leaves `page` at SEED_URL. */
+async function onSeedPage(page, fn) {
+  const pattern = `**${SEED_URL}`;
+  await page.route(pattern, (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><title>seed</title>' }));
+  try {
+    await page.goto(SEED_URL);
+    return await fn(page);
+  } finally {
+    await page.unroute(pattern);
+  }
+}
+
+/**
+ * Put raw backup records into `masterProcrastinator`'s `files` store (§4.9's fields, the blob a JSON copy of `keys`), as the app wrote them. Call it after `seedApp`
+ * (its `seed()` clears the store) and before the first navigation; no app page is running. Each record: `{ kind, createdAt, app = '1.3.6', build = 'seed-build',
+ * keys = {}, tasks, fileIds }`: `tasks` (a list) is the shorthand for `keys['hw.tasks']` (the list's JSON) and its seal; a non-string value of `keys` is stored as JSON;
+ * `fileIds` defaults to what `backupFileIds(keys)` computes (the app's own rule). `raw` (an object) is put as it is instead, for a record the app can't read
+ * (`{ id: 'b_daily_1', blob: 'not a blob' }`). Where a Blob can't be stored (Playwright's WebKit) nothing is put. Resolves `{ blobs, ids }` (the ids in the order given;
+ * `ids` is empty without blobs). Leaves `page` at SEED_URL.
+ */
+export async function seedBackup(page, records) {
+  if (!Array.isArray(records)) throw new TypeError('seedBackup: records must be an array');
+  const planned = records.map((r) => {
+    if (r.raw !== undefined) return { raw: r.raw };
+    const { kind, createdAt, app = '1.3.6', build = 'seed-build', keys = {}, tasks, fileIds } = r;
+    const text = {};
+    for (const [k, v] of Object.entries(keys)) text[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    if (tasks !== undefined) {
+      text['hw.tasks'] = typeof tasks === 'string' ? tasks : JSON.stringify(tasks);
+      text['hw.tasksSeal'] = sealOf(text['hw.tasks']);
+    }
+    const json = JSON.stringify({ format: 'mp-backup', version: 1, kind, createdAt, app, build, keys: text });
+    return {
+      id: backupIdOf(kind, createdAt),
+      json,
+      name: `todo-backup-${kind}-${localDate(createdAt)}.json`,
+      type: 'application/json',
+      kind,
+      createdAt,
+      app,
+      build,
+      size: Buffer.byteLength(json, 'utf8'),
+      fileIds: fileIds ?? backupFileIds(text),
+    };
+  });
+  return onSeedPage(page, async (p) => {
+    if (!(await canStoreBlob(p))) return { blobs: false, ids: [] };
+    await p.evaluate(async (list) => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('masterProcrastinator', 1);
+        request.onupgradeneeded = () => {
+          if (!request.result.objectStoreNames.contains('files')) request.result.createObjectStore('files', { keyPath: 'id' });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('files', 'readwrite');
+        const os = tx.objectStore('files');
+        for (const r of list) {
+          if (r.raw !== undefined) os.put(r.raw);
+          else {
+            const { json, ...rest } = r;
+            os.put({ ...rest, blob: new Blob([json], { type: 'application/json' }) });
+          }
+        }
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, planned);
+    return { blobs: true, ids: planned.map((r) => (r.raw !== undefined ? r.raw.id : r.id)) };
+  });
+}
+
+/**
+ * Create the preview database `mpPreview` (the stores of adapters.js' layout: `kv` by `key`, `files` by `id`) and fill it, the way a preview page left it: `kv` a
+ * `{ key: value }` object of strings (`'hw.tasks'`, `'hw.tasksSeal'`, the groups, and the meta keys `'preview.copiedAt'` and `'preview.deleteAfter'`), `files` records in `seed()`'s
+ * file form (`{ id, name, type, text | base64 | bytes | dataURL }`; each stored as `{ id, blob, name, type }`). It takes no URL (the isolation rule: a helper never names the
+ * preview page): the page goes to SEED_URL, as `seed()` does. Where a Blob can't be stored the `files` are left out. Resolves `{ blobs }`. Leaves `page` at SEED_URL.
+ */
+export async function seedPreviewDb(page, { kv = {}, files = [] } = {}) {
+  const records = Object.entries(kv).map(([key, value]) => {
+    if (typeof value !== 'string') throw new TypeError('seedPreviewDb: every kv value must be a string');
+    return { key, value };
+  });
+  const filePlans = files.map((f) => {
+    if (typeof f.id !== 'string') throw new TypeError('seedPreviewDb: every file needs a string id');
+    const bytes = typeof f.base64 === 'string' ? Buffer.from(f.base64, 'base64')
+      : typeof f.text === 'string' ? Buffer.from(f.text, 'utf8')
+        : Array.isArray(f.bytes) || f.bytes instanceof Uint8Array ? Buffer.from(f.bytes)
+          : typeof f.dataURL === 'string' ? Buffer.from(f.dataURL.slice(f.dataURL.indexOf(',') + 1), 'base64') : Buffer.alloc(0);
+    const type = f.type ?? (typeof f.dataURL === 'string' ? /^data:([^;,]*)/.exec(f.dataURL)?.[1] : undefined) ?? 'application/octet-stream';
+    return { id: f.id, name: f.name ?? f.id, type, base64: bytes.toString('base64') };
+  });
+  return onSeedPage(page, async (p) => {
+    const blobs = await canStoreBlob(p);
+    await p.evaluate(async ({ kvRecords, fileRecords }) => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('mpPreview', 1);
+        request.onupgradeneeded = () => {
+          if (!request.result.objectStoreNames.contains('kv')) request.result.createObjectStore('kv', { keyPath: 'key' });
+          if (!request.result.objectStoreNames.contains('files')) request.result.createObjectStore('files', { keyPath: 'id' });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(['kv', 'files'], 'readwrite');
+        for (const r of kvRecords) tx.objectStore('kv').put(r);
+        for (const f of fileRecords) {
+          const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0));
+          tx.objectStore('files').put({ id: f.id, blob: new Blob([bytes], { type: f.type }), name: f.name, type: f.type });
+        }
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, { kvRecords: records, fileRecords: blobs ? filePlans : [] });
+    return { blobs };
+  });
+}
+
+/**
+ * Replace `navigator.storage` with a fake (an init script: call it before the first navigation; `window.__storageCalls` counts `estimate`, `persisted` and `persist`,
+ * `storageCalls(page)` reads them). `spec`: `usage` and `quota` (bytes, what `estimate()` answers), `persisted` (what `persisted()` answers), `persist` (what `persist()`
+ * answers; default `false`, a real headless browser's answer). Each of `estimate`, `persisted` and `persist` may instead be `'never'` (a promise that never settles: Firefox's
+ * `persist()` waits for a prompt), `'reject'` (rejects) or `'absent'` (the function is missing); `absent: true` removes `navigator.storage` altogether (a non-secure origin).
+ */
+export async function fakeStorage(page, spec = {}) {
+  await page.addInitScript((s) => {
+    const calls = (window.__storageCalls = { estimate: 0, persisted: 0, persist: 0 });
+    const answer = (name, mode, value) => {
+      if (mode === 'absent') return undefined;
+      return () => {
+        calls[name] += 1;
+        if (mode === 'never') return new Promise(() => {});
+        if (mode === 'reject') return Promise.reject(new Error('refused'));
+        return Promise.resolve(value);
+      };
+    };
+    const modeOf = (v) => (v === 'never' || v === 'reject' || v === 'absent' ? v : null);
+    const fake = {};
+    const estimate = answer('estimate', modeOf(s.estimate), { usage: s.usage ?? 0, quota: s.quota ?? 0 });
+    const persisted = answer('persisted', modeOf(s.persisted), s.persisted === true);
+    const persist = answer('persist', modeOf(s.persist), s.persist === true);
+    if (estimate) fake.estimate = estimate;
+    if (persisted) fake.persisted = persisted;
+    if (persist) fake.persist = persist;
+    Object.defineProperty(Navigator.prototype, 'storage', { configurable: true, get: () => (s.absent === true ? undefined : fake) });
+  }, spec);
+}
+
+/** What `fakeStorage` counted: `{ estimate, persisted, persist }` (the number of calls the page made). */
+export const storageCalls = (page) => page.evaluate(() => ({ ...window.__storageCalls }));
+
+const DATA_SECTIONS = Object.freeze(['storage', 'export', 'import', 'completed', 'backups', 'copy']);
+
+/**
+ * Open Settings (⚙️) on its Data tab (a click on the tab, as a user does) and, with `section` (`'storage'`, `'export'`, `'import'`, `'completed'`, `'backups'`, `'copy'`), wait
+ * for that section's heading (`#data-<section>`) to be shown. Resolves the dialog's locator.
+ */
+export async function openData(page, section) {
+  if (section !== undefined && !DATA_SECTIONS.includes(section)) throw new TypeError('openData: section must be one of the Data tab\'s sections');
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog).toBeVisible();
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Data', exact: true })).toHaveAttribute('aria-selected', 'true');
+  if (section !== undefined) await expect(dialog.locator(`#data-${section}`)).toBeVisible();
+  return dialog;
+}
+
+/**
+ * Run `run()` (the click or key press that exports) and wait for the download it starts: resolves `{ name, text }`, the suggested file name and the file's text
+ * (`JSON.parse(text)` is the export). A run that starts no download times out at the test's expect timeout.
+ */
+export async function downloadOf(page, run) {
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), run()]);
+  const stream = await download.createReadStream();
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return { name: download.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') };
 }
