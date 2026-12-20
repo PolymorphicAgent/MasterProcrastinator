@@ -315,6 +315,8 @@ test('I7. a saved list that can not be read: Merge is disabled with its reason, 
   const { dialog } = await pick(page, jsonFile('good.json', v2Text([exportTask('t_i7_a', 'Replaces the broken list')])));
   await expect(dialog).toContainText("Your saved tasks can't be read. Replace puts the file's tasks in their place; a safety backup keeps what is stored now.");
   await expect(dialog).not.toContainText('Merge:');
+  await expect(dialog).toContainText("Replace: the file's 1 task takes its place.");
+  await expect(dialog).not.toContainText('your 0 tasks'); // FX8-11
   const merge = action(dialog, 'Merge');
   await expect(merge).toHaveAttribute('aria-disabled', 'true');
   await expect(merge).toHaveAttribute('title', "Your saved tasks can't be read, so they can't be merged. Replace puts the file's tasks in their place.");

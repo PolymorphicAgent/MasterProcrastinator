@@ -312,6 +312,15 @@ describe('importSummary', () => {
     assert.equal(lines[2], "Replace: your 45 tasks become the file's 58.");
   });
 
+  test('over a list that can not be read the Replace line does not say "your 0 tasks" (FX8-11)', () => {
+    const lines = importSummary(previewOf({ merge: null, local: { readable: false, count: 0 }, replace: replacePart({ count: 1 }) }));
+    assert.equal(lines.at(-1), "Replace: the file's 1 task takes its place.");
+    const many = importSummary(previewOf({ merge: null, local: { readable: false, count: 0 }, replace: replacePart({ count: 58, keptInline: 2 }) }));
+    assert.equal(many.at(-1), "Replace: the file's 58 tasks take their place. 2 of yours whose files aren't in storage yet are kept.");
+    assert.ok(lines.every((l) => !/your 0 tasks/.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => l.includes("Your saved tasks can't be read.")), 'the unreadable sentence stays');
+  });
+
   test('zero parts are left out, one is singular', () => {
     const lines = importSummary(previewOf({
       merge: mergePart({ counts: { new: 1, updated: 0, conflicts: 0, unchanged: 1, keptNewer: 0, skippedInline: 0, skippedUnprintable: 0 } }),

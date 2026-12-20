@@ -429,7 +429,8 @@ function mergeLine(m) {
 function replaceLine(preview) {
   const r = preview.replace;
   const local = isObj(preview.local) ? preview.local : {};
-  const base = `Replace: your ${countOf(local.count, 'task')} become the file's ${num(r.count)}.`;
+  // a list that can't be read has no count to show: its line is the file's alone
+  const base = local.readable === false ? `Replace: the file's ${countOf(r.count, 'task')} ${r.count === 1 ? 'takes its' : 'take their'} place.` : `Replace: your ${countOf(local.count, 'task')} become the file's ${num(r.count)}.`;
   return isCount(r.keptInline) ? `${base} ${num(r.keptInline)} of yours whose files aren't in storage yet are kept.` : base;
 }
 
