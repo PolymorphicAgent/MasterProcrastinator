@@ -2,8 +2,8 @@
 // the store reports (files that never moved, a read-only store, a saved group that can't be read, a newer schema, a failed write, the old-tab and marker notices) with the
 // buttons that act on it. Real mode on /real.html with fixture data, no WebGL (`noWebGL`), the console guard with no allowance; the clock is fixed at NOW where a date is read.
 //
-// Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` fails and the store is read-only (`first-load`). The tests that need a writable store skip there (`NO_BLOB`);
-// N1's second half (`openMode: 'fail'` opens no database), N2 and N3's group notices (no write is needed to see them, but Reset writes) and N4 run where they can.
+// Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` fails and the store is read-only (`first-load`), so every test here skips there (`NO_BLOB`); no test is `@smoke`,
+// so Firefox and WebKit run none of them.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   N1  the inline notice's Export not wired; Manage backups opening Data on its first section; the `files` notice not drawn
