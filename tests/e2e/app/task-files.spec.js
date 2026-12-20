@@ -14,6 +14,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TF2  a staged picture made with `URL.createObjectURL(file)`;  a staged icon read with `FileReader.readAsDataURL(file)` and given to the icon
 //   TF1, TF3  `downloadURL()` of blobs.js making a copy typed by the record instead of `application/octet-stream`
+//   TF5  the staged row's ✕ removing the row with no focus move (the focus falls to the page)
 //   TF4  classic's `pillBlobType` giving a text file a copy typed text/html (the picked HTML then runs on the origin)
 
 import { test, expect } from '@playwright/test';
@@ -258,6 +259,23 @@ test('TF3. the v1.1.3 hostile pair through open, preview and download: nothing o
 
   await noScriptableUrl(page, 'the v1-bug-b21 pair');
   expect(await readLocal(page, ['B21_html_ran', 'B21_svg_ran']), 'neither file ran on the origin').toEqual({});
+});
+
+test('TF5. ✕ on a staged file with the keyboard keeps the focus in the dialog: the next row\'s button, else the previous row\'s, else Add files…', async ({ page }) => {
+  await open(page, [item('t_focus', 'Focus')], []);
+  const dialog = await openEdit(page, 'Focus');
+  await pickFiles(page, TASK_WORDS.addFiles, [1, 2, 3].map((n) => ({ name: `f${n}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`f${n}`) })));
+  await expect(dialog.locator('.task-file.new')).toHaveCount(3);
+  const x = (n) => dialog.getByRole('button', { name: TASK_WORDS.removeFile(`f${n}.txt`), exact: true });
+  await x(2).focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.locator('.task-file.new')).toHaveCount(2);
+  await expect(x(3), 'the next row').toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(x(1), 'no next row: the previous one').toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.locator('.task-file.new')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: TASK_WORDS.addFiles, exact: true }), 'no row left').toBeFocused();
 });
 
 test('TF4. (B21 across the apps) an HTML file picked as text/plain and an SVG with script picked as image/svg+xml, saved here, do not run when classic opens them', async ({ page, context }) => {

@@ -282,6 +282,9 @@ export function openTaskDialog(doc, options = {}) {
     return down;
   }
 
+  /** A row (`li`) -> its ✕ or ↶ button, for the focus move when a staged row goes. */
+  const rowButtons = new Map();
+
   /** Stored file id -> the `show(removing)` of every row that holds a reference with that id. */
   const rowsById = new Map();
 
@@ -323,6 +326,7 @@ export function openTaskDialog(doc, options = {}) {
         for (const showRow of rowsById.get(id)) showRow(removing);
       });
       li.append(note, toggle);
+      rowButtons.set(li, toggle);
     }
     return li;
   }
@@ -340,12 +344,19 @@ export function openTaskDialog(doc, options = {}) {
     drop.setAttribute('aria-label', W.removeFile(name));
     drop.addEventListener('click', () => {
       if (inflight) return;
+      // the row and its focused button go: the focus moves to the next row's button, else the previous row's, else Add files…
+      const rows = [...filesList.children];
+      const at = rows.indexOf(li);
+      const near = [...rows.slice(at + 1), ...rows.slice(0, at).reverse()].find((r) => rowButtons.has(r));
       staged.files = staged.files.filter((f) => f !== entry);
       records.delete(key);
+      rowButtons.delete(li);
       li.remove();
+      (near === undefined ? addFilesBtn : rowButtons.get(near)).focus();
       filesList.hidden = filesList.children.length === 0;
     });
     li.append(drop);
+    rowButtons.set(li, drop);
     return li;
   }
 

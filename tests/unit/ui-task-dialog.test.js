@@ -855,6 +855,26 @@ describe('icon and attachments: staged until Save', () => {
     assert.deepEqual(f.saves[0].removeIds, ['f_two2'], 'only the marked row, by id');
   });
 
+  test('✕ on a staged row moves the focus to the next row\'s button, else the previous row\'s, else Add files…', async () => {
+    const f = open({ list: [raw('a')] });
+    await microtasks();
+    pick(f.filesInput(), [file('a.txt'), file('b.txt'), file('c.txt')]);
+    f.btnByLabel(W.removeFile('b.txt')).click();
+    assert.equal(f.doc.activeElement, f.btnByLabel(W.removeFile('c.txt')), 'the next row');
+    f.btnByLabel(W.removeFile('c.txt')).click();
+    assert.equal(f.doc.activeElement, f.btnByLabel(W.removeFile('a.txt')), 'no next row: the previous');
+    f.btnByLabel(W.removeFile('a.txt')).click();
+    assert.equal(f.doc.activeElement, f.btn(W.addFiles), 'no row left: Add files…');
+    // beside a stored row the focus goes to that row's button
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [raw('a', { attachments: [{ id: 'f_one1', name: 'one.txt', type: 'text/plain' }] })], records: { f_one1: { id: 'f_one1', name: 'one.txt' } } });
+    await microtasks();
+    pick(g.filesInput(), [file('n.txt')]);
+    g.btnByLabel(W.removeFile('n.txt')).click();
+    assert.equal(g.doc.activeElement, g.btnByLabel(W.removeFile('one.txt')));
+  });
+
   test('rows that share a file id show one state: marking one marks every row with that id (the store removes every reference with it), keeping one keeps them all', async () => {
     const ref = (id, name) => ({ id, name, type: 'text/plain' });
     const f = open({
