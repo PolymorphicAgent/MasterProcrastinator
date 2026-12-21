@@ -114,6 +114,23 @@ describe('the build', () => {
     });
   });
 
+  // Changes on purpose at the switch-over (v1.3.9, item 20): js/ left SITE (classic's code is v1/ now, where `v1/js/a.js` is shipped and `js/a.js` is nothing),
+  // so a file under js/ never changes the build, and the root's next.html is no shipped file either.
+  // Mutation: js/ back in SITE (server/lib/allowlist.mjs): the equality fails.
+  test('a file under js/ or a next.html at the root (outside SITE since the switch-over) never changes it; one under v1/ does', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('js/a.js', 'export const a = 1;\r\n');
+      fx.write('css/a.css', 'body {}\n');
+      fx.write('next.html', '<!doctype html><title>preview</title>\n');
+      assert.equal(computeBuild(fx.dir), before);
+      assert.ok(!shippedFiles(fx.dir).some((f) => f.startsWith('js/') || f.startsWith('css/') || f === 'next.html'));
+      fx.write('v1/js/a.js', 'export const a = 1;\r\n');
+      assert.notEqual(computeBuild(fx.dir), before);
+      assert.ok(shippedFiles(fx.dir).includes('v1/js/a.js'));
+    });
+  });
+
   test('a changed file changes it, and the path is part of it (the same bytes under another name give another build)', async () => {
     await withFixture({}, (fx) => {
       const before = computeBuild(fx.dir);
