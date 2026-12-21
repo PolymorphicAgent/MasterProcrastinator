@@ -330,7 +330,8 @@ export function openDialog(doc, options = {}) {
     dialog.remove();
     unlisten(doc);
     if (canFocus(frame.opener)) frame.opener.focus();
-    else {
+    // the opener is gone, or took no focus (an element that is not focusable, such as the container WebKit on Windows reports after a click): the dialog below
+    if (doc.activeElement !== frame.opener || !canFocus(frame.opener)) {
       const below = topOf(doc);
       if (below !== null) below.title.focus();
     }
