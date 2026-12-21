@@ -3,7 +3,7 @@
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
-// preview database; real mode (the dev-only /real.html until the switch-over) works on the real storage through the store.
+// preview database; real mode (the page at / since the switch-over, `index.html`) works on the real storage through the store.
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
@@ -11,7 +11,8 @@
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
-// `mp.classic` (the version choice, D26) is never read or written here.
+// `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
+// away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
 
 import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
@@ -373,6 +374,13 @@ function openNew(store) {
 }
 
 async function start() {
+  // The leaving guard (v1.3.9, D26): src/boot/classic.js sets this marker right before it sends a browser that chose classic to /v1/. The browsers
+  // never run the module after that navigation starts, but that is loading behaviour, not a promise: a page that is leaving touches nothing, not even
+  // the adapters (the fallback stays shown).
+  if (html.hasAttribute('data-mp-leaving')) {
+    setBootStatus('leaving');
+    return result('leaving');
+  }
   const adapters = createAdapters({ mode });
   S.adapters = adapters;
   let local = adapters.local;
@@ -412,7 +420,7 @@ async function start() {
     }
   });
   // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
-  const settingsOptions = () => ({ theme, version, mode, particles: S.particles, data: S.data });
+  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });

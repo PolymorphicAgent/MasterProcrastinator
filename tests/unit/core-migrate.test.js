@@ -21,7 +21,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { FILES_DB, LOCK_GEN_KEY, PREVIEW_DB, createLocalAdapter, withTasksLock } from '../../src/core/adapters.js';
 import {
   FIRST_LOAD_KEYS, FIRST_LOAD_KINDS, NOT_COUNTED_KEYS, ROLL_OFF_KINDS, SCHEMA, backupCause, createFirstLoad, dailyDue, dailyTick, isEmptyProfile, isRollback,
@@ -49,7 +50,7 @@ afterEach(async () => {
 });
 
 const fixtureLocal = (name) => {
-  const fx = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+  const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', name), 'utf8'));
   return Object.fromEntries(Object.entries(fx.local).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
 };
 const listOf = (...items) => JSON.stringify(items);

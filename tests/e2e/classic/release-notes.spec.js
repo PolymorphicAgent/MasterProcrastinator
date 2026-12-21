@@ -17,7 +17,7 @@ import { guard } from '../../helpers/guard.js';
 import { classicVersion } from '../../helpers/classic-version.js';
 import { classicPath, REPO_ROOT } from '../../helpers/paths.js';
 import { readFiles, readLocal, seed } from '../../helpers/seed.js';
-import { CLASSIC_URL } from '../../helpers/urls.js';
+import { CLASSIC_URL, classicUrl } from '../../helpers/urls.js';
 import path from 'node:path';
 import { notesHeading, notesPath, watchVersionNotes } from './version-notes-support.js';
 import { LIVE1_URL, PNG_1X1, VERSION_1_0, openLive1, plainOriginPage, storedTasks, waitForLoaded } from './store-support.js';
@@ -26,13 +26,14 @@ guard();
 
 const dialog = (page) => page.locator('#readmeModal');
 const VERSION_JSON = () => JSON.stringify(classicVersion());
-const NOTES = () => fs.readFileSync(path.join(REPO_ROOT, notesPath()), 'utf8');
+// Changes on purpose at the switch-over (v1.3.9, item 20): classic is at /v1/, so the notes it fetches are /v1/version-readmes/1.1.md, read from v1/'s own copy.
+const NOTES = () => fs.readFileSync(classicPath(notesPath()), 'utf8');
 const ABOUT_H1 = () => /^# (.+)$/m.exec(fs.readFileSync(classicPath('ABOUT.md'), 'utf8'))[1].trim();
 
-/** Count every request for a path under /version-readmes/ (the watcher of version-notes-support.js sees only this version's file). */
+/** Count every request for a path under classic's /v1/version-readmes/ (the watcher of version-notes-support.js sees only this version's file). */
 const notesRequests = (page) => {
   const seen = [];
-  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p.startsWith('/version-readmes/')) seen.push(p); });
+  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p.startsWith(classicUrl('version-readmes/'))) seen.push(p); });
   return seen;
 };
 
@@ -42,7 +43,7 @@ async function expectNotesOnce(page, requests) {
   await expect(page.locator('#readmeContent h1')).toHaveText(notesHeading());
   await expect(page.locator('#readmeContent')).toContainText('reload');
   expect(requests).toHaveLength(1);
-  expect(new URL(requests[0]).pathname).toBe(`/${notesPath()}`);
+  expect(new URL(requests[0]).pathname).toBe(classicUrl(notesPath()));
 }
 
 async function closeAndReload(page, requests) {

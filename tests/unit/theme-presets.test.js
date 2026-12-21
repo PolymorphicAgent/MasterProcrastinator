@@ -44,7 +44,7 @@ const tokens = read('styles', 'tokens.css');
 const dark = rule(tokens, ':root');
 const light = { ...dark, ...rule(tokens, ':root[data-theme="light"]') };
 
-const lines = read('src', 'ABOUT.md').split('\n');
+const lines = read('ABOUT.md').split('\n');
 
 describe('the ten presets against their sources', () => {
   test('ids and order are PRESET_THEME_IDS, classic\'s and F3\'s', () => {
@@ -128,7 +128,7 @@ describe('the ten presets against their sources', () => {
   });
 });
 
-describe('aboutNudgeLines and src/ABOUT.md', () => {
+describe('aboutNudgeLines and ABOUT.md', () => {
   const nudgeLines = aboutNudgeLines(PRESETS);
 
   test("the generated lines are the brief's: one per preset with nudges, the button line and the danger line", () => {
@@ -139,9 +139,9 @@ describe('aboutNudgeLines and src/ABOUT.md', () => {
     assert.equal(nudgeLines[9], '- The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.');
   });
 
-  test('src/ABOUT.md holds them as one block, in order, under "Preset theme adjustments"', () => {
+  test('ABOUT.md holds them as one block, in order, under "Preset theme adjustments"', () => {
     const at = lines.indexOf(nudgeLines[0]);
-    assert.ok(at > 0, 'the first line is in src/ABOUT.md');
+    assert.ok(at > 0, 'the first line is in ABOUT.md');
     assert.deepEqual(lines.slice(at, at + nudgeLines.length), nudgeLines);
     assert.equal(lines[at - 2], '## Preset theme adjustments');
   });

@@ -20,7 +20,7 @@ const FILES = mods.allowlist.listSiteFiles(REPO_ROOT);
 const disk = (file) => fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')));
 
 /** What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw. */
-function world({ change = (req, res) => res } = {}) {
+function world({ change = (req, res) => res, switched = true } = {}) {
   const sec = mods.headers.securityHeaders({ production: true });
   const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
   const answer = (status, body, mime, cache, extra = {}) => ({
@@ -33,9 +33,17 @@ function world({ change = (req, res) => res } = {}) {
     calls.push(req);
     const p = req.path.split('?')[0];
     let res;
-    const file = p === '/' ? 'index.html' : FILES.find((f) => urlPathOf(f) === p);
+    const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : FILES.find((f) => urlPathOf(f) === p);
     if (req.base.startsWith('http://') && !req.base.includes('127.0.0.1')) {
       res = { status: 301, body: Buffer.alloc(0), headers: { location: `https://${new URL(req.base).hostname}${req.path}` } };
+    } else if (switched && p === '/next.html') {
+      // v1.3.9: the preview's old URL is a 308 to the root, its query kept, no-cache, no CSP.
+      const q = req.path.includes('?') ? req.path.slice(req.path.indexOf('?')) : '';
+      res = { status: 308, body: Buffer.alloc(0), headers: lower({ ...sec, 'Cache-Control': mods.headers.CACHE_DEFAULT, Location: `/${q}` }) };
+    } else if (p.startsWith('/v1/') && !file) {
+      // v1.3.9: a missing file under /v1/ is the server's /v1/ page, under the classic policy.
+      const mime = 'text/html; charset=utf-8';
+      res = answer(404, mods.v1page.V1_PAGE, mime, mods.headers.CACHE_DEFAULT, mods.headers.cspHeaders('v1/index.html', mime));
     } else if (p === '/sw.js') res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
     else if (p === '/api/health') res = answer(200, '{"ok":true,"reminders":"off"}', 'application/json; charset=utf-8', mods.headers.CACHE_API);
     else if (file) {
@@ -60,6 +68,8 @@ function world({ change = (req, res) => res } = {}) {
 
 const run = (transport, mode = 'origin', base = mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test') =>
   runChecks({ mode, base, repo: REPO_ROOT, transport, modules: mods });
+const runSwitch = (transport, mode = 'origin', modules = mods) =>
+  runChecks({ mode, base: mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test', repo: REPO_ROOT, transport, modules, ids: ['switch-over'] });
 const byId = (results, id) => results.find((r) => r.id === id);
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id);
 const setHeader = (res, name, value) => ({ ...res, headers: { ...res.headers, [name]: value } });
@@ -104,21 +114,26 @@ describe('parseArgs', () => {
 });
 
 describe('probesFromHtml', () => {
-  test('on the real index.html: the first script is a versioned vendor path, the first non-vendor script is js/globals.js', () => {
+  // Changes on purpose at the switch-over (v1.3.9): the root index.html is the new app's page, whose first script is its own boot script and
+  // whose first stylesheet is the vendored fonts; its first script outside vendor/ is the boot script again (no repeats), so two picks.
+  test('on the real index.html (the new app): the boot script first, the vendored fonts sheet, and no repeat', () => {
     const html = disk('index.html').toString('utf8');
     const probes = probesFromHtml(html);
-    assert.equal(probes.length, 3);
-    assert.ok(mods.headers.isVersionedVendorPath(probes[0].split('?')[0].slice(1)), probes[0]);
-    assert.match(probes[0], /\.js\?v=/);
-    assert.match(probes[1], /^\/css\/[^?]+\.css\?v=/);
-    assert.match(probes[2], /^\/js\/globals\.js\?v=/, 'the first script outside vendor/');
+    assert.deepEqual(probes, ['/src/boot/classic.js', '/vendor/fonts/2026-12-05/fonts.css']);
   });
-  // v1.3.8 (item 5): CP-2a deploys /next.html, so `cache-as-delivered` probes it too.
-  test('on the real next.html: the first script is src/main.js and the first stylesheet the fonts sheet under vendor/, no repeats', () => {
-    const probes = probesFromHtml(disk('next.html').toString('utf8'));
-    assert.equal(probes.length, 2, 'the first script and the first non-vendor script are both src/main.js');
-    assert.equal(probes[0], '/src/main.js');
-    assert.match(probes[1], /^\/vendor\/fonts\/[^/]+\/fonts\.css$/);
+  // v1.3.9 (item 7(a)): the base path of the page the HTML was delivered at.
+  test('on classic\'s page at /v1/ (v1/index.html): the three picks live under /v1/, as a browser resolves them', () => {
+    const probes = probesFromHtml(disk('v1/index.html').toString('utf8'), '/v1/');
+    assert.deepEqual(probes, ['/v1/vendor/three/0.149.0/build/three.min.js?v=1.1', '/v1/css/todo.css?v=1.1', '/v1/js/globals.js?v=1.1']);
+    assert.ok(mods.headers.isVersionedVendorPath(probes[0].split('?')[0].slice('/v1/'.length)), 'the first is a versioned vendor path under v1/');
+  });
+  test('the base path decides what a relative URL means and what counts as "outside vendor/"', () => {
+    const html = '<script src="../x.js?v=1"></script><link rel="stylesheet" href="./a.css"><script src="/y.js"></script><script src="vendor/l.js"></script><script src="js/m.js"></script>';
+    assert.deepEqual(probesFromHtml(html, '/v1/'), ['/x.js?v=1', '/v1/a.css', '/x.js?v=1'].filter((x, i, a) => a.indexOf(x) === i));
+    assert.deepEqual(probesFromHtml('<script src="vendor/l.js"></script><script src="js/m.js"></script>', '/v1/'), ['/v1/vendor/l.js', '/v1/js/m.js']);
+    assert.deepEqual(probesFromHtml('<script src="vendor/l.js"></script><script src="js/m.js"></script>'), ['/vendor/l.js', '/js/m.js'], 'the default base is the root');
+    assert.deepEqual(probesFromHtml('<script src="vendor/l.js"></script><script src="/v1/vendor/z.js"></script><script src="js/m.js"></script>', '/v1/'), ['/v1/vendor/l.js', '/v1/js/m.js'], 'a /v1/vendor/ script is never the "outside vendor" pick');
+    assert.deepEqual(probesFromHtml('<script src="//evil.example/x.js"></script><script src="https://e.example/y.js"></script>', '/v1/'), []);
   });
   test('planted HTML: a commented-out tag, rel=icon, another host, a module script', () => {
     const html = [
@@ -199,9 +214,13 @@ describe('the cache expectation, the bytes diagnosis and the probe builder', () 
     assert.ok(paths.includes('/real.html'), '/real.html is a fixed probe');
     assert.ok(paths.includes('/tools/'), '/tools/ is a probe');
     assert.ok(paths.some((p) => p.startsWith('/tools/') && p !== '/tools/'), 'one probe is a file under /tools/');
-    for (const fixed of ['/package.json', '/deploy/.env', '/.git/HEAD', '/__dev/fault', '/..%2fpackage.json', '/%2e%2e/package.json', '/js%5capp.js', '/index.html%00']) {
+    for (const fixed of ['/package.json', '/deploy/.env', '/.git/HEAD', '/__dev/fault', '/..%2fpackage.json', '/%2e%2e/package.json', '/index.html%00']) {
       assert.ok(paths.includes(fixed), fixed);
     }
+    // Changes on purpose at the switch-over (v1.3.9, item 7(c)): classic's old root paths are private probes (404), /next.html is not (it is a 308),
+    // and the encoded traversal probes start inside an allowed directory (/src/, /v1/) again.
+    for (const fixed of ['/js/app.js', '/css/styles.css', '/src/..%2f..%2fpackage.json', '/src%5cmain.js', '/v1/..%2f..%2fpackage.json']) assert.ok(paths.includes(fixed), fixed);
+    for (const gone of ['/js/..%2f..%2fpackage.json', '/js%5capp.js', '/next.html']) assert.ok(!paths.includes(gone), `${gone} is not a probe`);
     assert.equal(probes.find((p) => p.path === '/tools/')?.note, undefined, 'tools/ has files on disk, so no skip note');
     // a scratch repo: one dir with a file deep inside (the first sorted file), one without any file
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-probes-'));
@@ -266,7 +285,7 @@ describe('each check on canned responses', () => {
     assert.match(byId(only, 'csp').detail, /CSP_MODE is set to report-only/);
     const extra = await run(world({ change: (req, res) => (html(req) ? setHeader(res, 'content-security-policy', `${mods.headers.CLASSIC_CSP}; report-uri https://x.example/`) : res) }));
     assert.deepEqual(failing(extra), ['csp']);
-    const onJs = await run(world({ change: (req, res) => (req.path === '/js/app.js' ? setHeader(res, 'content-security-policy', 'default-src none') : res) }));
+    const onJs = await run(world({ change: (req, res) => (req.path === '/src/main.js' ? setHeader(res, 'content-security-policy', 'default-src none') : res) }));
     assert.deepEqual(failing(onJs), ['csp']);
   });
 
@@ -281,7 +300,7 @@ describe('each check on canned responses', () => {
   test('Clear-Site-Data and X-MP-Root on ANY response fetched fail security-headers, and the detail names the path (FX-1)', async () => {
     // The three paths above are not the only ones a browser would act on: a rule at the edge on /index.html or on the scripts
     // would delete every user's data. Each path below is one the run fetches for another check, never one of the three.
-    const wheres = ['/index.html', '/js/app.js', '/css/styles.css', '/api/health', '/vendor/MANIFEST.json'].filter((p) => p === '/api/health' || FILES.some((f) => urlPathOf(f) === p));
+    const wheres = ['/index.html', '/src/main.js', '/styles/base.css', '/api/health', '/vendor/MANIFEST.json'].filter((p) => p === '/api/health' || FILES.some((f) => urlPathOf(f) === p));
     assert.ok(wheres.length >= 4, 'the paths to plant exist');
     for (const mode of ['origin', 'public']) {
       for (const where of wheres) {
@@ -366,7 +385,7 @@ describe('each check on canned responses', () => {
   });
 
   test('the cache expectation: a changed Cache-Control, and a missing one, fail cache-control; an added max-age is named', async () => {
-    const r = await run(world({ change: (req, res) => (req.path === '/css/todo.css' ? setHeader(res, 'cache-control', 'no-cache, max-age=14400') : res) }));
+    const r = await run(world({ change: (req, res) => (req.path === '/styles/base.css' ? setHeader(res, 'cache-control', 'no-cache, max-age=14400') : res) }));
     assert.deepEqual(failing(r), ['cache-control']);
     assert.match(byId(r, 'cache-control').detail, /added max-age or s-maxage/);
     const vendor = FILES.find((f) => mods.headers.isVersionedVendorPath(f));
@@ -420,12 +439,12 @@ describe('each check on canned responses', () => {
   test('a TLS error fails the check that met it, and only that one', async () => {
     const inner = world();
     const transport = async (req) => {
-      if (req.path === '/js/app.js') throw Object.assign(new Error('certificate has expired for /secret/path'), { code: 'CERT_HAS_EXPIRED' });
+      if (req.path === '/src/main.js') throw Object.assign(new Error('certificate has expired for /secret/path'), { code: 'CERT_HAS_EXPIRED' });
       return inner(req);
     };
     const r = await run(transport);
     assert.deepEqual(failing(r).sort(), ['bytes', 'cache-control', 'content-type', 'csp']);
-    assert.match(byId(r, 'content-type').detail, /\/js\/app\.js: request failed \(CERT_HAS_EXPIRED\)/);
+    assert.match(byId(r, 'content-type').detail, /\/src\/main\.js: request failed \(CERT_HAS_EXPIRED\)/);
     assert.ok(!JSON.stringify(r).includes('secret'), 'the error message is never printed');
     const probe = async (req) => {
       if (req.path === '/package.json') throw Object.assign(new Error('x'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
@@ -496,29 +515,35 @@ describe('each check on canned responses', () => {
     assert.equal(byId(r, 'cache-as-delivered').ok, true);
     assert.match(byId(r, 'cache-as-delivered').detail, /cf-cache-status: DYNAMIC/);
     const asked = t.calls.map((c) => c.path);
-    assert.ok(asked.some((p) => /^\/js\/globals\.js\?v=/.test(p)), 'a probe with its query');
-    assert.ok(asked.some((p) => /^\/vendor\/.*\.js\?v=/.test(p)));
+    assert.ok(asked.some((p) => /^\/v1\/js\/globals\.js\?v=/.test(p)), 'a probe with its query');
+    assert.ok(asked.some((p) => /^\/v1\/vendor\/.*\.js\?v=/.test(p)));
     const added = await run(world({ change: (req, res) => (req.path === '/' ? setHeader(res, 'cache-control', 'no-cache, s-maxage=60') : res) }), 'public');
     assert.deepEqual(failing(added).sort(), ['cache-as-delivered', 'cache-control']);
     assert.match(byId(added, 'cache-as-delivered').detail, /added max-age or s-maxage/);
   });
 
-  // v1.3.8 (item 5)
-  test('cache-as-delivered also fetches /next.html and probes it and what it names, without repeats; a page that cannot be fetched is a problem', async () => {
+  // v1.3.9 (item 7(b)): /next.html is a 308 now, so it is no longer probed; classic's /v1/ page and what it names are.
+  test('cache-as-delivered fetches /v1/ and probes it and what it names (resolved against /v1/), without repeats, and no longer /next.html', async () => {
     const t = world();
     const r = await run(t, 'public');
-    assert.equal(byId(r, 'cache-as-delivered').ok, true);
-    const next = probesFromHtml(disk('next.html').toString('utf8'));
-    const expected = new Set(['/', '/index.html', ...probesFromHtml(disk('index.html').toString('utf8')), '/next.html', ...next]);
+    assert.equal(byId(r, 'cache-as-delivered').ok, true, JSON.stringify(byId(r, 'cache-as-delivered')));
+    const v1 = probesFromHtml(disk('v1/index.html').toString('utf8'), '/v1/');
+    assert.equal(v1.length, 3);
+    const expected = new Set(['/', '/index.html', ...probesFromHtml(disk('index.html').toString('utf8')), '/v1/', ...v1]);
     assert.match(byId(r, 'cache-as-delivered').detail, new RegExp(`^${expected.size} paths are delivered`));
     const asked = t.calls.map((c) => c.path);
-    for (const p of ['/next.html', '/src/main.js', next[1]]) assert.ok(asked.includes(p), `${p} was fetched`);
-    const gone = await run(world({ change: (req, res) => (req.path === '/next.html' ? { ...res, status: 404 } : res) }), 'public');
+    for (const p of ['/v1/', ...v1]) assert.ok(asked.includes(p), `${p} was fetched`);
+    const noNext = await run(world({ change: (req, res) => (req.path === '/next.html' ? { ...res, status: 308 } : res) }), 'public');
+    assert.equal(byId(noNext, 'cache-as-delivered').ok, true, 'a /next.html that is not a 200 is no problem of cache-as-delivered');
+    const gone = await run(world({ change: (req, res) => (req.path === '/v1/' ? { ...res, status: 404 } : res) }), 'public');
     assert.equal(byId(gone, 'cache-as-delivered').ok, false);
-    assert.match(byId(gone, 'cache-as-delivered').detail, /\/next\.html/);
-    const added = await run(world({ change: (req, res) => (req.path === '/src/main.js' ? setHeader(res, 'cache-control', 'public, max-age=60') : res) }), 'public');
-    assert.ok(failing(added).includes('cache-as-delivered'), 'what next.html names is judged too');
-    assert.match(byId(added, 'cache-as-delivered').detail, /\/src\/main\.js: delivered Cache-Control/);
+    assert.match(byId(gone, 'cache-as-delivered').detail, /\/v1\/: status 404, expected 200/);
+    const down = await run(world({ change: (req, res) => { if (req.path === '/v1/') throw new Error('boom'); return res; } }), 'public');
+    assert.equal(byId(down, 'cache-as-delivered').ok, false);
+    assert.match(byId(down, 'cache-as-delivered').detail, /\/v1\/: request failed/);
+    const added = await run(world({ change: (req, res) => (req.path === v1[2] ? setHeader(res, 'cache-control', 'public, max-age=60') : res) }), 'public');
+    assert.ok(failing(added).includes('cache-as-delivered'), 'what /v1/ names is judged too');
+    assert.match(byId(added, 'cache-as-delivered').detail, /\/v1\/js\/globals\.js\?v=1\.1: delivered Cache-Control/);
   });
 
   test('runChecks refuses a folder that is not the repository, naming the module and no path', async () => {
@@ -535,6 +560,124 @@ describe('each check on canned responses', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+// v1.3.9 (item 7(d)): the `switch-over` check's judge on canned responses. It is registered, and runs where a mode's list names it.
+describe('switch-over', () => {
+  const sw = (change) => world({ switched: true, change });
+  const only = async (t, mode, modules) => {
+    const r = await runSwitch(t, mode, modules);
+    assert.deepEqual(r.map((x) => x.id), ['switch-over']);
+    return r[0];
+  };
+  const on = (path_, fn) => (req, res) => (req.path === path_ ? fn(res) : res);
+
+  test('a correct server passes in both modes, and the three probes are asked (the page the check expects is mods.v1page\'s)', async () => {
+    for (const mode of ['origin', 'public']) {
+      const t = sw();
+      const r = await only(t, mode);
+      assert.equal(r.ok, true, r.detail);
+      assert.equal(r.warn, undefined);
+      const asked = t.calls.map((c) => c.path);
+      for (const p of ['/next.html', '/next.html?v2', '/v1/mp-check-host-missing']) assert.ok(asked.includes(p), `${p} was asked`);
+    }
+  });
+
+  test('a /next.html that is still a 200 page (the preview), a 301, a 404 and a failed request each fail', async () => {
+    const preview = await only(world({ switched: false })); // a world where /next.html is still not a route: the static 404
+    assert.equal(preview.ok, false, 'no 308');
+    assert.match(preview.detail, /\/next\.html: status 404, expected 308/);
+    const page = await only(sw(on('/next.html', (res) => ({ ...res, status: 200 }))));
+    assert.equal(page.ok, false, 'the preview page');
+    assert.match(page.detail, /\/next\.html: status 200, expected 308/);
+    const r301 = await only(sw(on('/next.html', (res) => ({ ...res, status: 301 }))));
+    assert.equal(r301.ok, false);
+    assert.match(r301.detail, /\/next\.html: status 301, expected 308/);
+    assert.match((await only(sw(on('/next.html', (res) => ({ ...res, status: 404 }))))).detail, /status 404, expected 308/);
+    const down = await only(sw((req, res) => { if (req.path === '/next.html') throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); return res; }));
+    assert.match(down.detail, /\/next\.html: request failed \(ECONNRESET\)/);
+  });
+
+  test('a 308 without no-cache, with a CSP, with a Report-Only CSP, or with another Location fails, each naming its own reason', async () => {
+    const cases = [
+      [(res) => setHeader(res, 'cache-control', 'public, max-age=60'), /\/next\.html: Cache-Control is public, max-age=60/],
+      [(res) => dropHeader(res, 'cache-control'), /\/next\.html: Cache-Control is , expected no-cache/],
+      [(res) => setHeader(res, 'content-security-policy', "default-src 'none'"), /\/next\.html: a CSP header is present/],
+      [(res) => setHeader(res, 'content-security-policy-report-only', "default-src 'none'"), /\/next\.html: a CSP header is present/],
+      [(res) => setHeader(res, 'location', '/index.html'), /\/next\.html: Location is \/index\.html, expected \//],
+      [(res) => setHeader(res, 'location', 'https://evil.example/'), /Location is https:\/\/evil\.example\/, expected \//],
+    ];
+    for (const [fn, message] of cases) {
+      const r = await only(sw(on('/next.html', fn)));
+      assert.equal(r.ok, false, String(message));
+      assert.match(r.detail, message);
+    }
+  });
+
+  test('/next.html?v2 must keep its query in Location', async () => {
+    const r = await only(sw(on('/next.html?v2', (res) => setHeader(res, 'location', '/'))));
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/next\.html\?v2: Location is \/, expected \/\?v2/);
+    assert.match((await only(sw(on('/next.html?v2', (res) => ({ ...res, status: 200 }))))).detail, /\/next\.html\?v2: status 200, expected 308/);
+  });
+
+  test('a missing file under /v1/ must answer 404 with the page: a plain-text 404, a 200, a changed or scripted page, another type or Cache-Control fail', async () => {
+    const miss = '/v1/mp-check-host-missing';
+    const plain = await only(sw(on(miss, (res) => ({ ...setHeader(res, 'content-type', 'text/plain; charset=utf-8'), body: Buffer.from('Not found\n') }))));
+    assert.equal(plain.ok, false);
+    assert.match(plain.detail, /Content-Type is text\/plain; charset=utf-8, expected text\/html/);
+    assert.match(plain.detail, /the body is not the server's \/v1\/ page/);
+    assert.match((await only(sw(on(miss, (res) => ({ ...res, status: 200 }))))).detail, /status 200, expected 404/);
+    const scripted = await only(sw(on(miss, (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', '<script>x()</script></body>')) }))));
+    assert.equal(scripted.ok, false);
+    assert.match(scripted.detail, /the body is not the server's \/v1\/ page \(injected markup \(<script added: <script>/);
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'cache-control', 'max-age=5'))))).detail, /Cache-Control is max-age=5, expected no-cache/);
+    assert.equal((await only(sw(on(miss, (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('Open the new version', 'Open the old version')) }))))).ok, false);
+  });
+
+  test('the page\'s CSP is judged against the classic policy: none, Report-Only alone, both, the new app\'s policy and an extra directive fail', async () => {
+    const miss = '/v1/mp-check-host-missing';
+    const exp = mods.headers.cspHeaders('v1/index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' })['Content-Security-Policy'];
+    assert.match((await only(sw(on(miss, (res) => dropHeader(res, 'content-security-policy'))))).detail, /no Content-Security-Policy header/);
+    const reportOnly = await only(sw(on(miss, (res) => setHeader(dropHeader(res, 'content-security-policy'), 'content-security-policy-report-only', exp))));
+    assert.equal(reportOnly.ok, false, 'a Report-Only header alone fails');
+    assert.match(reportOnly.detail, /Report-Only/);
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy-report-only', exp))))).detail, /Page Shield/);
+    const newApp = mods.headers.cspHeaders('index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' })['Content-Security-Policy'];
+    if (newApp !== exp) assert.equal((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy', newApp))))).ok, false, 'the new app\'s policy on the /v1/ page');
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy', `${exp}; report-uri https://x.example/r`))))).detail, /directives added: report-uri/);
+  });
+
+  test('the expected page comes from the repository\'s own modules, never from a literal in the tool', async () => {
+    const other = { ...mods, v1page: { ...mods.v1page, V1_PAGE: mods.v1page.V1_PAGE.replace("isn't available", "is gone") } };
+    const r = await only(sw(), 'origin', other);
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /the body is not the server's \/v1\/ page/);
+  });
+
+  test('Cloudflare Web Analytics\' beacon in the /v1/ page: a warning in public mode, a failure in origin mode; any other script still fails', async () => {
+    const beacon = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\'{"token":"x"}\'></script>';
+    const injected = (tail) => on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', `${beacon}${tail}</body>`)) }));
+    const pub = await only(sw(injected('')), 'public');
+    assert.equal(pub.ok, true, pub.detail);
+    assert.equal(pub.warn, true);
+    assert.match(pub.detail, /beacon/);
+    assert.equal((await only(sw(injected('')), 'origin')).ok, false);
+    assert.equal((await only(sw(injected('<script>evil()</script>')), 'public')).ok, false);
+    assert.equal((await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', '<script src="https://evil.example/x.js"></script></body>')) }))), 'public')).ok, false);
+  });
+
+  test('no detail holds a body, a CSP text or a path: a hostile page body is never echoed', async () => {
+    const r = await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from('SECRET-BODY-TEXT /srv/secret/x') }))));
+    assert.equal(r.ok, false);
+    assert.ok(!r.detail.includes('SECRET-BODY-TEXT') && !r.detail.includes('/srv/secret'), r.detail);
+  });
+
+  test('loadRepoModules loads server/lib/v1page.mjs as v1page, and runChecks names an unknown id', async () => {
+    assert.equal(typeof mods.v1page.V1_PAGE, 'string');
+    assert.equal(mods.v1page.V1_PAGE_LINK_HREF, '/?v2');
+    await assert.rejects(runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: REPO_ROOT, transport: world(), modules: mods, ids: ['nope'] }), (e) => e instanceof ToolError && /unknown check nope/.test(e.message));
   });
 });
 
@@ -557,6 +700,6 @@ describe('main', () => {
     await main(['--public', 'https://203.0.113.9', '--repo', REPO_ROOT], { transport: world(), out: (l) => out.push(l) });
     assert.match(out[0], /^warn public-host /);
     assert.ok(out.slice(1, -1).every((l) => /^(ok|FAIL) [a-z-]+ /.test(l)));
-    assert.match(out.at(-1), /^check-host public https:\/\/203\.0\.113\.9: 12 checks, 0 failed, 1 warnings$/);
+    assert.match(out.at(-1), /^check-host public https:\/\/203\.0\.113\.9: 13 checks, 0 failed, 1 warnings$/);
   });
 });

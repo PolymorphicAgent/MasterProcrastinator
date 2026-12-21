@@ -1,4 +1,4 @@
-// The new app's shell on /real.html (v1.3.2): the header, the progress strip, the toolbar row, the F3 column, the title in its reserved slot,
+// The new app's shell at `/` (v1.3.2): the header, the progress strip, the toolbar row, the F3 column, the title in its reserved slot,
 // the theme mode and Force Dark (basic), and the date in the strip. Real-mode tests (no isolation fixture: real storage is the point; the
 // preview's own shell test is shell-preview.spec.js). Every test runs after ready, with `guard()` and no allowance.
 //
@@ -41,7 +41,7 @@ const MIDNIGHT = [11, 18, 32];
 const SOFT_LIGHT = [246, 247, 251];
 
 /**
- * A fresh profile (the test's own empty context) with the seen keys (no first-load dialog opens, v1.3.3), opened on /real.html and waited until
+ * A fresh profile (the test's own empty context) with the seen keys (no first-load dialog opens, v1.3.3), opened at `/` and waited until
  * ready. `clear: false`: a test that seeded its profile first (test 2's `seedApp`) keeps it.
  */
 async function openReady(page) {

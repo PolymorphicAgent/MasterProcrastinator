@@ -31,14 +31,15 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicCommit, finish, item, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
 import { moveInlineFiles } from '../../src/core/inline.js';
 import { createFirstLoad } from '../../src/core/migrate.js';
 import { holdsInlineData, isObj, parseJSON } from '../../src/core/schema.js';
 
 const NOW = new Date(2026, 11, 15, 12, 0).getTime();
-const FIXTURES = classicPath('tests', 'fixtures');
+const FIXTURES = path.join(REPO_ROOT, 'tests', 'fixtures');
 const BUILD = 'build-rt';
 const APP = '1.3.0';
 

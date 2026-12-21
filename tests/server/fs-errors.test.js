@@ -5,6 +5,9 @@
 // functions are the ones paths.mjs calls at call time: fs.realpath.native on Windows (it keeps the canonical case) and
 // fs.promises.realpath elsewhere, and fs.promises.stat.
 //
+// Under /v1/ (v1.3.9, item 6) the 503, and the 500 of a root that never resolved, carry the /v1/ page of server/lib/v1page.mjs
+// under the classic CSP instead of the plain text, with the same status and headers; the log line is the same.
+//
 // The cases that read the file's bytes (readFile, opening a stream) belong to static.mjs (brief item 6) and are tested with it.
 
 import assert from 'node:assert/strict';
@@ -14,7 +17,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 import { createMpServer } from '../../server/lib/create-server.mjs';
+import { securityHeaders } from '../../server/lib/headers.mjs';
 import { MEMORY_FILE_LIMIT } from '../../server/lib/static.mjs';
+import { V1_PAGE } from '../../server/lib/v1page.mjs';
+
+const CLASSIC =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 const WIN = process.platform === 'win32';
 
@@ -81,13 +89,15 @@ describe('file-system errors while resolving a path', () => {
 
   before(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fserr-'));
-    fs.mkdirSync(path.join(base, 'js'));
+    fs.mkdirSync(path.join(base, 'src'));
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
-    fs.writeFileSync(path.join(base, 'js', 'app.js'), 'console.log(1);');
+    fs.writeFileSync(path.join(base, 'src', 'app.js'), 'console.log(1);');
+    fs.mkdirSync(path.join(base, 'v1'));
+    fs.writeFileSync(path.join(base, 'v1', 'app.js'), 'console.log(2);');
     ({ server } = createMpServer({ root: base, dev: false }));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
-    assert.equal((await get(port, '/js/app.js')).status, 200, 'warm-up: the real root is found and kept');
+    assert.equal((await get(port, '/src/app.js')).status, 200, 'warm-up: the real root is found and kept');
   });
   after(async () => {
     server.closeAllConnections();
@@ -113,7 +123,7 @@ describe('file-system errors while resolving a path', () => {
     test(`EBUSY once on ${name} is retried: 200, two calls, nothing logged`, async () => {
       capture();
       const calls = patched(patch(onAppJs, (n) => (n === 1 ? errorWith('EBUSY') : null)));
-      const r = await get(port, '/js/app.js');
+      const r = await get(port, '/src/app.js');
       assert.equal(r.status, 200);
       assert.equal(r.text, 'console.log(1);');
       assert.equal(calls.length, 2, 'the retry');
@@ -125,7 +135,7 @@ describe('file-system errors while resolving a path', () => {
         capture();
         const calls = patched(patch(onAppJs, () => errorWith(code)));
         const started = Date.now();
-        const r = await get(port, '/js/app.js');
+        const r = await get(port, '/src/app.js');
         assert.equal(r.status, 503);
         assert.equal(r.text, 'Service unavailable\n');
         assert.equal(r.headers['retry-after'], '1');
@@ -143,7 +153,7 @@ describe('file-system errors while resolving a path', () => {
       test(`${code} on ${name} is a plain 404 after one call: no retry, nothing logged`, async () => {
         capture();
         const calls = patched(patch(onAppJs, () => errorWith(code)));
-        const r = await get(port, '/js/app.js');
+        const r = await get(port, '/src/app.js');
         assert.equal(r.status, 404);
         assert.equal(r.text, 'Not found\n');
         assert.equal(calls.length, 1);
@@ -154,43 +164,83 @@ describe('file-system errors while resolving a path', () => {
     test(`a failing ${name} does not poison later requests, and HEAD gets the 503 without a body`, async () => {
       capture();
       const calls = patched(patch(onAppJs, () => errorWith('EBUSY')));
-      const head = await get(port, '/js/app.js', 'HEAD');
+      const head = await get(port, '/src/app.js', 'HEAD');
       assert.equal(head.status, 503);
       assert.equal(head.text, '');
       assert.equal(head.headers['retry-after'], '1');
       assert.equal(calls.length, 2);
       while (restores.length) restores.pop()();
-      assert.equal((await get(port, '/js/app.js')).status, 200);
-      assert.equal((await get(port, '/js/missing.js')).status, 404);
+      assert.equal((await get(port, '/src/app.js')).status, 200);
+      assert.equal((await get(port, '/src/missing.js')).status, 404);
     });
   }
+
+  test('under /v1/ the 503 is the /v1/ page: its status, Retry-After: 1, the classic CSP, the base headers; one line, the path never echoed', async () => {
+    capture();
+    const calls = patched(patchStat(onAppJs, () => errorWith('EIO')));
+    const want = securityHeaders({ production: true });
+    for (const method of ['GET', 'HEAD']) {
+      const r = await get(port, '/v1/app.js', method);
+      assert.equal(r.status, 503, method);
+      assert.equal(r.headers['retry-after'], '1', method);
+      assert.equal(r.headers['content-type'], 'text/html; charset=utf-8', method);
+      assert.equal(r.headers['content-security-policy'], CLASSIC, method);
+      assert.equal(r.headers['content-security-policy-report-only'], undefined, method);
+      assert.equal(r.headers['content-length'], String(Buffer.byteLength(V1_PAGE)), method);
+      assert.equal(r.headers['cache-control'], 'no-cache', method);
+      assert.equal(r.headers['x-mp-root'], undefined, `${method}: production sends no X-MP-Root`);
+      for (const [name, value] of Object.entries(want)) assert.equal(r.headers[name.toLowerCase()], value, `${method} ${name}`);
+      assert.equal(r.text, method === 'GET' ? V1_PAGE : '', method);
+    }
+    assert.equal(calls.length, 4, 'one call and one retry per request');
+    assert.deepEqual(logged, ['mp-server: file read failed (EIO)', 'mp-server: file read failed (EIO)']);
+    assert.doesNotMatch(JSON.stringify(logged), /secret-folder|app\.js/, 'the path is never echoed');
+    // the same fault outside /v1/ stays the plain 503
+    const plain = await get(port, '/src/app.js');
+    assert.equal(plain.status, 503);
+    assert.equal(plain.text, 'Service unavailable\n');
+    assert.equal(plain.headers['content-security-policy'], undefined);
+  });
+
+  test('a /v1/ file that goes away is the /v1/ page with a 404; once the fault is gone the file is served as itself', async () => {
+    capture();
+    patched(patchStat(onAppJs, () => errorWith('ENOENT')));
+    const gone = await get(port, '/v1/app.js');
+    assert.equal(gone.status, 404);
+    assert.equal(gone.text, V1_PAGE);
+    assert.deepEqual(logged, []);
+    while (restores.length) restores.pop()();
+    const ok = await get(port, '/v1/app.js');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.text, 'console.log(2);');
+  });
 
   test('the same error twice in a row, in two requests, gives two 503s and two lines (each request has its own retry)', async () => {
     capture();
     patched(patchStat(onAppJs, () => errorWith('EBUSY')));
-    assert.equal((await get(port, '/js/app.js')).status, 503);
-    assert.equal((await get(port, '/js/app.js')).status, 503);
+    assert.equal((await get(port, '/src/app.js')).status, 503);
+    assert.equal((await get(port, '/src/app.js')).status, 503);
     assert.deepEqual(logged, ['mp-server: file read failed (EBUSY)', 'mp-server: file read failed (EBUSY)']);
   });
 
   test('a directory redirect resolves through the same checks: EBUSY every time on its stat is 503, once is a 301', async () => {
     capture();
-    const isJsDir = (p) => /[\\/]js$/.test(String(p));
-    const calls = patched(patchStat(isJsDir, (n) => (n === 1 ? errorWith('EBUSY') : null)));
-    const r = await get(port, '/js');
+    const isSrcDir = (p) => /[\\/]src$/.test(String(p));
+    const calls = patched(patchStat(isSrcDir, (n) => (n === 1 ? errorWith('EBUSY') : null)));
+    const r = await get(port, '/src');
     assert.equal(r.status, 301);
-    assert.equal(r.headers.location, '/js/');
+    assert.equal(r.headers.location, '/src/');
     assert.equal(calls.length, 2);
     while (restores.length) restores.pop()();
-    patched(patchStat(isJsDir, () => errorWith('EPERM')));
-    assert.equal((await get(port, '/js')).status, 503);
+    patched(patchStat(isSrcDir, () => errorWith('EPERM')));
+    assert.equal((await get(port, '/src')).status, 503);
   });
 
   test('a request that the allowlist refuses never touches the file system, so no error can come from it', async () => {
     capture();
     const rp = patched(patchRealpath(() => true, () => errorWith('EBUSY')));
     const st = patched(patchStat(() => true, () => errorWith('EBUSY')));
-    for (const p of ['/package.json', '/server/x', '/.git/HEAD', '/js/..%2f..%2fx', '/js/a:b', '/%zz']) {
+    for (const p of ['/package.json', '/server/x', '/.git/HEAD', '/src/..%2f..%2fx', '/src/a:b', '/%zz']) {
       const r = await get(port, p);
       assert.ok([400, 404].includes(r.status), `${p} -> ${r.status}`);
     }
@@ -208,11 +258,11 @@ describe('file-system errors while resolving a path', () => {
       // every try at the root fails: 503 now ...
       let patch = patchRealpath(isRoot, () => errorWith('EBUSY'));
       restores.push(patch.restore);
-      assert.equal((await get(coldPort, '/js/app.js')).status, 503);
+      assert.equal((await get(coldPort, '/src/app.js')).status, 503);
       assert.deepEqual(logged, ['mp-server: file read failed (EBUSY)']);
       while (restores.length) restores.pop()();
       // ... and a good one right after: the failure was not remembered
-      assert.equal((await get(coldPort, '/js/app.js')).status, 200);
+      assert.equal((await get(coldPort, '/src/app.js')).status, 200);
       // a root that is not there yet is not remembered either
       const later = path.join(base, '..', `mp-later-${process.pid}`);
       const late = createMpServer({ root: later, dev: false });
@@ -221,6 +271,20 @@ describe('file-system errors while resolving a path', () => {
         const r1 = await get(late.server.address().port, '/');
         assert.equal(r1.status, 500);
         assert.equal(r1.text, 'Internal server error\n', 'a fixed body, no reason');
+        // under /v1/ the same 500 is the page, with the classic CSP and the base headers; HEAD has no body
+        const v1 = await get(late.server.address().port, '/v1/x');
+        assert.equal(v1.status, 500);
+        assert.equal(v1.text, V1_PAGE);
+        assert.equal(v1.headers['content-type'], 'text/html; charset=utf-8');
+        assert.equal(v1.headers['content-security-policy'], CLASSIC);
+        assert.equal(v1.headers['cache-control'], 'no-cache');
+        assert.equal(v1.headers['x-content-type-options'], 'nosniff');
+        assert.equal(v1.headers['strict-transport-security'], 'max-age=31536000');
+        assert.equal(v1.headers['x-mp-root'], undefined);
+        const v1Head = await get(late.server.address().port, '/v1/x', 'HEAD');
+        assert.equal(v1Head.status, 500);
+        assert.equal(v1Head.text, '');
+        assert.equal(v1Head.headers['content-length'], String(Buffer.byteLength(V1_PAGE)));
         fs.mkdirSync(later);
         fs.writeFileSync(path.join(later, 'index.html'), 'now it exists');
         assert.equal((await get(late.server.address().port, '/')).text, 'now it exists');
@@ -251,12 +315,12 @@ describe('file-system errors while a file is read', () => {
   let logged;
   const fresh = (bytes) => {
     const name = `rf-${++serial}.js`;
-    fs.writeFileSync(path.join(base, 'js', name), bytes);
-    return { name, url: `/js/${name}` };
+    fs.writeFileSync(path.join(base, 'src', name), bytes);
+    return { name, url: `/src/${name}` };
   };
   before(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fserr-read-'));
-    fs.mkdirSync(path.join(base, 'js'));
+    fs.mkdirSync(path.join(base, 'src'));
     fs.mkdirSync(path.join(base, 'img'));
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
     ({ server } = createMpServer({ root: base, dev: false }));

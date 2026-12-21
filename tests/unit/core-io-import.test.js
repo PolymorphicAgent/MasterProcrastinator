@@ -21,7 +21,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicCommit, classicLoad, finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
 import { ALIGN_BUDGET_CELLS, TASKS_SIZE_LIMIT, WORK, createIO, resetWork } from '../../src/core/io.js';
 import { createFirstLoad } from '../../src/core/migrate.js';
@@ -31,7 +32,7 @@ const NOW = new Date(2026, 11, 15, 12, 0).getTime();
 const DAY = 24 * 3600 * 1000;
 const APP = '1.3.0';
 const BUILD = 'build-io';
-const FIXTURES = classicPath('tests', 'fixtures');
+const FIXTURES = path.join(REPO_ROOT, 'tests', 'fixtures');
 const fixtureText = (name) => fs.readFileSync(`${FIXTURES}/${name}`, 'utf8');
 const fixture = (name) => JSON.parse(fixtureText(name));
 const asStored = (local) => Object.fromEntries(Object.entries(local).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));

@@ -87,8 +87,11 @@ Run both from the repository root on the homelab host: `tools/` is not in the im
    ```
 
    It compares every served file byte for byte with the checkout, and checks the Content-Types, the cache headers, the
-   security headers, the CSP, HSTS, that private paths answer 404, `/sw.js` and `/api/health`. It fails on purpose while
-   `CSP_MODE=report-only` is set.
+   security headers, the CSP, HSTS, that private paths answer 404, `/sw.js` and `/api/health`. Its `switch-over` check asks
+   for `/next.html` (it must answer `308` to `/`, with `Cache-Control: no-cache` and no CSP, and `/next.html?v2` must keep its
+   query: `Location: /?v2`) and for a file that doesn't exist under `/v1/` (it must answer 404 with the server's own `/v1/` page
+   byte for byte, as `text/html`, `no-cache` and the classic CSP): the two answers that keep the way back to the new version
+   and the way to classic open. It fails on purpose while `CSP_MODE=report-only` is set.
 
 2. **The container, from the inside** (`check-container`): the user isn't root, the data folder is writable and a new file
    there gets mode 0600, the path resolver refuses a symlink, the capabilities are gone and the app folder is read-only.
@@ -127,10 +130,13 @@ Before the cutover, check what Cloudflare does to the site on a hostname nobody 
    docker run --rm -v "$PWD":/repo:ro node:24.22.3-trixie-slim node /repo/tools/check-host.mjs --public https://mp-check.polimorph.dev --repo /repo
    ```
 
-   `--public` does everything origin mode does through Cloudflare, plus the `http` to `https` 301 on the same host, HSTS as
+   `--public` does everything origin mode does through Cloudflare (the `switch-over` check included, so it proves that the
+   edge passes the 308 and the `/v1/` page as the server sends them), plus the `http` to `https` 301 on the same host, HSTS as
    delivered, and `Cache-Control` as delivered on `/`, `/index.html` and one script and one stylesheet taken from the
-   served HTML. It fails if Cloudflare changed any HTML (an injected script or style, Cloudflare Fonts, Rocket Loader),
-   added a `max-age`, or put a challenge page in front of the check. `cf-cache-status` is printed, never failed.
+   served HTML, then on classic's page `/v1/` (it must answer 200) and the three files it names, taken from that page and
+   resolved against `/v1/` (a versioned vendor script, a stylesheet and the first script outside `vendor/`). It fails if
+   Cloudflare changed any HTML (an injected script or style, Cloudflare Fonts, Rocket Loader), added a `max-age`, or put a
+   challenge page in front of the check. `cf-cache-status` is printed, never failed.
 3. Fix what it names (the next section), then delete the temporary hostname.
 
 ## The cutover
@@ -169,9 +175,9 @@ added the header.
   - a **Single Redirect** rule built from the "Redirect from HTTP to HTTPS" template, scoped to this hostname (and the
     temporary one), status 301, query string kept.
 - **Cloudflare Web Analytics** stays on (the owner's choice, 2026-12-13: switching it off for one hostname is a paid
-  feature). Its automatic setup injects a `beacon.min.js` script into every page; classic's CSP blocks it, so it loads
-  nothing and sends nothing, and the console shows one CSP error. `check-host --public` takes exactly that tag out before
-  comparing and prints `bytes` as a `warn` line, not a failure.
+  feature). Its automatic setup injects a `beacon.min.js` script into every page; the site's CSP (the new app's at `/`,
+  classic's under `/v1/`) blocks it, so it loads nothing and sends nothing, and the console shows one CSP error.
+  `check-host --public` takes exactly that tag out before comparing and prints `bytes` as a `warn` line, not a failure.
 - **Off for this hostname:** Rocket Loader, Email Address Obfuscation, Zaraz,
   **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
   monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
@@ -211,6 +217,29 @@ the edge, so the edge may hold 1.1's copies, and a 1.0 page running a 1.1 script
 Coming back from the fallback, to the homelab:
 the first 1.1 load after the fallback shows the seal-broken notice and deletes no file for 24 h; that is expected.
 
+## Back to classic (rollback of the switch-over)
+
+The switch-over (v1.3.9) put the new app at `/` and classic 1.1 at `/v1/`. If the new app at `/` has to go, the way back is the
+usual one: **deploy `eb736a3` as it is** (CP-2a's commit, classic 1.1 at the root, the preview at `/next.html`), as in
+"Redeploying" below, and run the first pre-check from that checkout (its own tools check it, so there is no `switch-over` check
+in that run). Then Purge Everything in Cloudflare as a precaution, so that nothing of the new site's answers stays at the edge.
+
+- **What comes back.** Classic 1.1 is at `/` again and the preview is at `/next.html` again. `/v1/` is still classic's copy,
+  byte for byte the root. Open tabs move to the old pages on their next load.
+- **Data.** The new app's data is read and edited by classic 1.1 without loss (tested: classic 1.1 boots over data the new app
+  wrote, renders it and edits it). Backups the new app took (the `pre2` backup and the prerelease ones) stay in IndexedDB, in the
+  `files` store, and classic never lists them.
+- **A file that only a backup holds** stays: `mp.protectedFiles` names it, and classic 1.1's deferred deletion keeps a file
+  that name protects (tested, 25 hours after a task that used it was deleted).
+- **`mp.classic`** (the choice "Stay on 1.1") is left as it is. Classic 1.1 at the root never redirects, so while the rollback
+  stands the key does nothing, and it takes effect again when the switch-over is redeployed.
+- **`/next.html`** is a page again, no longer a 308. The 308 was sent with `Cache-Control: no-cache`, so a browser asks again
+  instead of remembering it. The preview copy has two cases. If the switch-over had not yet deleted the copy, it is still there,
+  and its `preview.deleteAfter` date stays, so after a redeploy of the switch-over that copy is deleted on schedule. If the
+  switch-over had deleted it, a copy is made again, from the real data, on the first open of `/next.html`, with no date, and the
+  redeploy dates it from its first find, 30 days later. Pressing "Reset from real data" in the restored preview replaces the copy
+  and gives it no date either, so the 30 days start again at the redeploy. The copy is only a copy: no real data is lost in any case.
+
 ## Redeploying
 
 `up -d` removes the old container with its log, so the shutdown line could no longer be read. Stop first and read it:
@@ -246,6 +275,8 @@ and run the first pre-check again. The 10 s `stop_grace_period` leaves the serve
 | `reachable` fails with `CERT_HAS_EXPIRED`, `ENOTFOUND` or `ECONNREFUSED` | `check-host --public` could not get `/` at all: the certificate, the DNS name or the tunnel is at fault, not a challenge | Fix the named cause; no other check runs until `/` answers |
 | `exec /usr/local/bin/node: operation not permitted` (or the same for Docker's init) in the logs, the container restarting | `no-new-privileges` (a `security_opt`) or `init` was added back: this host's Docker can't start a container's first process under `no-new-privileges` | Remove them; the compose file explains why neither is needed (`deploy-compose.test.js` guards this) |
 | A 502 from Cloudflare | The tunnel's service isn't `http://127.0.0.1:8385`, or the port isn't published (cloudflared runs on the host network and can't resolve `mp`) | Set the public hostname's service to `http://127.0.0.1:8385`; `docker port mp` must show `8080/tcp -> 127.0.0.1:8385` |
+| `check-host`'s `switch-over` fails on `/next.html` | The server isn't the switch-over build (an older checkout answers the preview page), or a Cloudflare rule rewrites the redirect (status, `Location`, or a cached copy) | Deploy the commit the parent named; remove the redirect or caching rule for this hostname; purge the cache |
+| `check-host`'s `switch-over` fails on `/v1/mp-check-host-missing` | The answer isn't the server's `/v1/` page: the edge replaced the 404 (a custom error page) or the body, or `CSP_MODE=report-only` is set | Turn off error-page rewriting for this hostname; comment out `CSP_MODE` and `up -d` again |
 | `check-container` fails `user`, `caps` or `read-only` | The compose file lost `user`, `cap_drop` or `read_only` | Restore them (`deploy-compose.test.js` guards this) |
 | `check-container` fails `data` with `EACCES` | The data folder isn't owned by 1000:1000 | `sudo chown 1000:1000 /mnt/sata512/mp/data` |
 | `reminders: misconfigured` in `check-host`'s `health` (from v1.8) | The reminders module is mounted but its settings are wrong | Read the container's log for the missing setting |

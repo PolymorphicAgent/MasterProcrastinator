@@ -76,12 +76,15 @@ describe('the app specs run without WebGL unless they are about the field', () =
     assert.deepEqual(folderProblems(files, KEEPS_WEBGL, NOT_BUILT_YET), [], REASON);
   });
 
-  test('the rule is not vacuous: the thirteen specs of the briefs are in the folder and are judged', () => {
+  // Changes on purpose at the switch-over (v1.3.9, item 19): the five preview specs (preview, shell-preview, themes-preview, list-preview and the two others) retired, so the
+  // specs of the briefs that remain are judged.
+  test('the rule is not vacuous: the specs of the briefs that remain are in the folder and are judged', () => {
     const files = readFolder();
     const judged = Object.keys(files).filter((n) => !KEEPS_WEBGL.includes(n)).sort();
-    for (const n of ['components', 'firstload', 'preview', 'real', 'shell-preview', 'shell', 'themes-preview', 'themes', 'list', 'list-files', 'list-inline', 'list-tabs', 'list-preview']) {
-      assert.ok(judged.includes(`${n}.spec.js`), n); // v1.3.6 adds the five list specs
+    for (const n of ['components', 'firstload', 'real', 'shell', 'themes', 'list', 'list-files', 'list-inline', 'list-tabs']) {
+      assert.ok(judged.includes(`${n}.spec.js`), n); // v1.3.6 adds the list specs
     }
+    for (const n of ['preview', 'shell-preview', 'themes-preview', 'list-preview', 'data-preview', 'task-preview']) assert.ok(!(`${n}.spec.js` in files), `${n} retired`);
   });
 
   test('the four that keep WebGL: those that exist are in the folder, and none of them is a stale name', () => {

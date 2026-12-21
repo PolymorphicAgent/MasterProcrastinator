@@ -11,6 +11,23 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 | CP-1 | `main` at 93d7f28 (site files as v1.1.6's merge 6bc70c5; the deploy fixes of 2026-12-13 on top), on the homelab with `deploy/README.md`; tag `v1.1` on the sign-off merge | 2026-12-13 | 2026-12-13 | `fix/v1.1.6-windows-repo-path`, `fix/cp1-deploy` (-2, -3), `fix/cp1-beacon` (-2) | Rollback: the Oracle host (classic 1.0), §2.9. Owner checks: tasks kept across the cutover, one console error (the Web Analytics beacon the CSP blocks, accepted), phone fine. `check-host --public` on todo.polimorph.dev: only the beacon's line break failed `bytes`, fixed in check-host (e7d75a3). Oracle retirement pending. |
 | CP-2a | `main` at eb736a3 (v1.3.8's merge 5b4b785 and the Windows fixes; stamp 1.3.8, build 2ae9b146deecd452), on the homelab with `deploy/README.md`; no tag (`v1.3` comes at CP-2b) | 2026-12-21 | 2026-12-21 | `fix/win-src-case`, `fix/win-webkit`, `fix/win-webkit-stamp` (before the message) | Rollback: CP-1's 93d7f28, §2.9. The owner: "this looks really good, I'd call this checkpoint clear!" On the homelab: the image built, the container healthy; `check-host --origin http://127.0.0.1:8385`: 11 checks, 0 failed; `check-container`: 6 checks, 0 failed, 1 note (PID 1 is the check in a `docker compose run`; the README's exec command shows `node server/mp-server.mjs`). `check-host --public https://todo.polimorph.dev` (pasted after the sign-off): 11 checks, 0 failed, 1 warning (`bytes`: Cloudflare Web Analytics' beacon in `/`, `/index.html`, `/next.html` and `/v1/index.html`, accepted 2026-12-13); `cache-as-delivered`, the `/next.html` probe's first real run: 8 paths with the server's Cache-Control, `cf-cache-status: DYNAMIC`. |
 
+## Before CP-2b
+
+### The CP-2b candidate (roadmap §8)
+
+- **2026-12-21:** v1.3.9, the switch-over, is done in its Finalize (branch `v1.3-switch-over`; Final ID v1.3.9, stamp
+  1.3.9), and its merge is the **CP-2b candidate**. Its checks so far: unit 4781, server 501, e2e 4324 listed (4100 passed, 223 skipped, one
+  WebKit load failure that passes alone, 3 of 3), the timing pass 30 passed and 2 skipped, the matrix 570 PNGs (`docs/progress/v1.3-switch-over.md`).
+  **Still to do before the message:** the parent's merge, and one `npm test` on the Windows side of the machine
+  (`docs/agents/new-machine.md` section 8).
+- **Rollback commit: `eb736a3`** (CP-2a's deploy: classic 1.1 at the root, the preview at `/next.html`, stamp 1.3.8), deployed as it is
+  (`deploy/README.md`, "Back to classic"; roadmap §2.9).
+- **Earliest deploy: 2026-12-27**, 14 days after CP-1's deploy of 2026-12-13 (roadmap §4.4). Steps (§8): the owner exports a backup, the named
+  commit is deployed, `check-host --public` runs (12 checks; `switch-over` ok, `bytes` the accepted beacon warning, now also on `/`), then the
+  owner opens the site once on each device and browser. **Then the tag `v1.3`** (annotated) on the signed-off merge commit.
+- **For the owner's look** (`docs/progress/v1.3-switch-over.md`, "Untestable here"): About's "Always open classic" (in no matrix PNG), `/v1/`'s
+  header link and the A12 patch (the header is 13 px taller from 981 px up), real Safari's first load, the first real load on each device.
+
 ## Before CP-2a
 
 ### The parent's checks before the CP-2a message (roadmap §8)

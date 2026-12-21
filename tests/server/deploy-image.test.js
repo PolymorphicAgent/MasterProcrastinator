@@ -4,8 +4,10 @@
 // filtered through the .dockerignore, and the tree is made read-only. The server then runs from it with the parsed CMD,
 // HOST=127.0.0.1 and PORT=0 (the image's own HOST would be 0.0.0.0), in production mode.
 //
-// It checks that the tree serves everything the page needs (every local URL of index.html, every CSS url(), ABOUT.md, the
-// version notes, /sw.js's tombstone), that the new app's page and files are served (next.html under the new-app CSP, version.json, src/, styles/) and what it must not serve is a 404 (/real.html, package.json), that the compose file's
+// It checks that the tree serves everything the page needs (every local URL of index.html, the new app's page at the root, and of classic's
+// v1/index.html under /v1/, every CSS url(), ABOUT.md, the version notes, /sw.js's tombstone), that the new app's page and files are served (the
+// root page under the new-app CSP, version.json, src/, styles/; /next.html a 308), and what it must not serve is a 404 (/js/app.js, /css/styles.css,
+// /real.html, package.json), that the compose file's
 // healthcheck command, run against it, says healthy and then unhealthy once it is stopped, and that a real SIGTERM ends it
 // with `mp-server: stopped` and exit 0 in time. POSIX only: a SIGTERM to a child on Windows ends it without running its
 // handlers, and the modes the test sets don't exist there. The real checks are the owner's pre-checks on the homelab.
@@ -31,7 +33,8 @@ import { REPO_ROOT, childEnv, request } from '../helpers/mpserver.js';
 // Spelled out on purpose: the test must not follow a mistake in server/lib/headers.mjs.
 const CLASSIC_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-import { classicPath } from '../helpers/paths.js';
+const NEWAPP_CSP = `${CLASSIC_CSP}; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`;
+import { APP_PAGE, classicPath } from '../helpers/paths.js';
 
 const POSIX = process.platform !== 'win32';
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -175,7 +178,7 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
 
   test('the tree is read-only (a write into it fails)', { skip: IS_ROOT && 'running as root: modes do not stop root' }, () => {
     assert.throws(() => fs.writeFileSync(path.join(appDir, 'x'), 'x'), { code: 'EACCES' });
-    assert.throws(() => fs.writeFileSync(path.join(appDir, 'js', 'x'), 'x'), { code: 'EACCES' });
+    assert.throws(() => fs.writeFileSync(path.join(appDir, 'src', 'x'), 'x'), { code: 'EACCES' });
     assert.throws(() => fs.appendFileSync(path.join(appDir, 'index.html'), 'x'), { code: 'EACCES' });
   });
 
@@ -186,26 +189,64 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
     assert.equal(fs.realpathSync(root), fs.realpathSync(appDir));
   });
 
-  test('/ and every local URL of index.html answer 200 with the file\'s own bytes', async () => {
-    const html = fs.readFileSync(classicPath('index.html'), 'utf8');
-    const urls = localUrls(html);
-    assert.ok(urls.length > 20, `only ${urls.length} local URLs found in index.html: the scan reads nothing`);
-    assert.ok(urls.some((u) => u.startsWith('js/')) && urls.some((u) => u.startsWith('css/')) && urls.some((u) => u.startsWith('vendor/')) && urls.some((u) => u.startsWith('img/')));
-    const root = await request(srv, '/');
-    assert.equal(root.status, 200);
-    assert.ok(root.body.equals(fs.readFileSync(classicPath('index.html'))));
+  // Changes on purpose at the switch-over (v1.3.9, item 20): the image holds no js/, css/ or next.html; / and /index.html are the new app's page under
+  // the new-app CSP, and classic's local URLs are requested under /v1/ and compared with v1/'s bytes.
+  test('/ and every local URL of index.html (the new app) answer 200 with the file\'s own bytes, the root under the new-app CSP', async () => {
+    const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
+    const urls = localUrls(html).filter((u) => !u.endsWith('/'));
+    assert.ok(urls.length > 15, `only ${urls.length} local URLs found in index.html: the scan reads nothing`);
+    assert.ok(urls.some((u) => u.startsWith('src/')) && urls.some((u) => u.startsWith('styles/')) && urls.some((u) => u.startsWith('vendor/')) && urls.some((u) => u.startsWith('img/')));
+    assert.ok(urls.includes('src/boot/classic.js'), 'the boot script');
+    for (const p of ['/', '/index.html']) {
+      const root = await request(srv, p);
+      assert.equal(root.status, 200, p);
+      assert.equal(root.headers['content-security-policy'], NEWAPP_CSP, p);
+      assert.ok(root.body.equals(fs.readFileSync(path.join(REPO_ROOT, APP_PAGE))), p);
+    }
     for (const u of urls) {
       const res = await request(srv, `/${u}`);
       assert.equal(res.status, 200, `GET /${u}`);
       assert.ok(res.body.equals(fs.readFileSync(path.join(REPO_ROOT, u.replace(/\?.*$/, '')))), `/${u} is not the file's bytes`);
     }
+    assert.equal((await request(srv, '/v1/')).status, 200, "the page's classic link leads to a page");
   });
 
-  test('every url() of every stylesheet the page loads (and of css/) answers 200', async () => {
+  test('/v1/ and every local URL of v1/index.html, requested under /v1/, answer 200 with the file\'s own bytes, the page under the classic CSP', async () => {
     const html = fs.readFileSync(classicPath('index.html'), 'utf8');
+    const urls = localUrls(html);
+    assert.ok(urls.length > 20, `only ${urls.length} local URLs found in v1/index.html: the scan reads nothing`);
+    assert.ok(urls.some((u) => u.startsWith('js/')) && urls.some((u) => u.startsWith('css/')) && urls.some((u) => u.startsWith('vendor/')) && urls.some((u) => u.startsWith('img/')));
+    for (const p of ['/v1/', '/v1/index.html']) {
+      const page = await request(srv, p);
+      assert.equal(page.status, 200, p);
+      assert.equal(page.headers['content-security-policy'], CLASSIC_CSP, p);
+      assert.ok(page.body.equals(fs.readFileSync(classicPath('index.html'))), p);
+    }
+    for (const u of urls) {
+      const target = new URL(u, 'http://image.invalid/v1/'); // as the browser resolves it (a `../?v2` link leads to the root page)
+      const res = await request(srv, `${target.pathname}${target.search}`);
+      assert.equal(res.status, 200, `GET ${target.pathname}`);
+      const rel = target.pathname.slice(1);
+      const file = rel === '' || rel.endsWith('/') ? `${rel}index.html` : rel;
+      assert.ok(res.body.equals(fs.readFileSync(path.join(REPO_ROOT, file))), `${target.pathname} is not the file's bytes`);
+    }
+  });
+
+  test('/js/app.js, /css/styles.css and /next.html: classic left the root (404) and the preview\'s page is a 308 to /', async () => {
+    for (const p of ['/js/app.js', '/css/styles.css', '/js/', '/css/']) assert.equal((await request(srv, p)).status, 404, p);
+    const next = await request(srv, '/next.html');
+    assert.equal(next.status, 308);
+    assert.equal(next.headers.location, '/');
+    assert.equal(next.headers['content-security-policy'], undefined);
+    assert.equal((await request(srv, '/next.html?v2')).headers.location, '/?v2');
+    for (const gone of ['js', 'css', 'next.html']) assert.ok(!fs.existsSync(path.join(appDir, gone)), `${gone} is not in the image tree`);
+  });
+
+  test('every url() of every stylesheet the pages load (the new app\'s styles/ and classic\'s v1/css/) answers 200', async () => {
     const sheets = new Set([
-      ...localUrls(html).map((u) => u.replace(/\?.*$/, '')).filter((u) => u.endsWith('.css')),
-      ...fs.readdirSync(classicPath('css')).filter((f) => f.endsWith('.css')).map((f) => `css/${f}`),
+      ...fs.readdirSync(path.join(REPO_ROOT, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`),
+      ...localUrls(fs.readFileSync(classicPath('index.html'), 'utf8')).map((u) => u.replace(/\?.*$/, '')).filter((u) => u.endsWith('.css')).map((u) => `v1/${u}`),
+      ...fs.readdirSync(classicPath('css')).filter((f) => f.endsWith('.css')).map((f) => `v1/css/${f}`),
     ]);
     let seen = 0;
     for (const sheet of sheets) {
@@ -232,21 +273,18 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
   });
 
   test('/package.json and /real.html answer 404, and so do the other private paths', async () => {
-    for (const p of ['/real.html', '/package.json', '/package-lock.json', '/tests/harness/sw-page.html', '/docs/', '/deploy/Dockerfile', '/.dockerignore', '/server/mp-server.mjs', '/__dev/fault']) {
+    for (const p of ['/real.html', '/js/app.js', '/css/styles.css', '/package.json', '/package-lock.json', '/tests/harness/sw-page.html', '/docs/', '/deploy/Dockerfile', '/.dockerignore', '/server/mp-server.mjs', '/__dev/fault']) {
       const res = await request(srv, p);
       assert.equal(res.status, 404, p);
     }
   });
 
-  test('the new app (v1.3.1): /next.html under the new-app CSP, /version.json, /src/main.js and /styles/preview.css answer 200; /real.html does not exist', async () => {
-    const page = await request(srv, '/next.html');
+  test('the new app (v1.3.1, at the root since v1.3.9): / under the new-app CSP, /version.json, /src/main.js and /styles/preview.css answer 200; /real.html does not exist', async () => {
+    const page = await request(srv, '/');
     assert.equal(page.status, 200);
     assert.match(page.headers['content-type'], /^text\/html; charset=utf-8$/);
-    assert.equal(
-      page.headers['content-security-policy'],
-      `${CLASSIC_CSP}; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`,
-    );
-    assert.ok(page.body.equals(fs.readFileSync(path.join(REPO_ROOT, 'next.html'))));
+    assert.equal(page.headers['content-security-policy'], NEWAPP_CSP);
+    assert.ok(page.body.equals(fs.readFileSync(path.join(REPO_ROOT, APP_PAGE))));
     const version = await request(srv, '/version.json');
     assert.equal(version.status, 200);
     assert.equal(version.headers['content-type'], 'application/json; charset=utf-8');
@@ -254,18 +292,11 @@ describe('the image tree, started as the image starts it', { skip: !POSIX && 'PO
     assert.equal(main.status, 200);
     assert.equal(main.headers['content-type'], 'text/javascript; charset=utf-8');
     assert.equal((await request(srv, '/styles/preview.css')).status, 200);
-    assert.equal((await request(srv, '/real.html')).status, 404, 'a dev-only route is no route in production');
+    assert.equal((await request(srv, '/src/boot/classic.js')).status, 200, 'the boot script');
+    assert.equal((await request(srv, '/real.html')).status, 404, 'retired at the switch-over: no route in any mode');
   });
 
-  test('every local URL of next.html and every url() of styles/*.css answer 200 with the file\'s own bytes', async () => {
-    const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
-    const urls = localUrls(html).filter((u) => u !== './');
-    assert.ok(urls.length >= 5 && urls.includes('src/main.js') && urls.includes('styles/preview.css'), `read ${urls.length} URLs of next.html`);
-    for (const u of urls) {
-      const res = await request(srv, `/${u}`);
-      assert.equal(res.status, 200, `GET /${u}`);
-      assert.ok(res.body.equals(fs.readFileSync(path.join(REPO_ROOT, u.replace(/\?.*$/, '')))), `/${u} is not the file's bytes`);
-    }
+  test('every url() of styles/*.css answers 200 with the file\'s own bytes', async () => {
     for (const sheet of fs.readdirSync(path.join(REPO_ROOT, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`)) {
       for (const u of cssUrls(fs.readFileSync(path.join(REPO_ROOT, sheet), 'utf8'), sheet)) {
         assert.equal((await request(srv, `/${u}`)).status, 200, `${sheet} refers to /${u}`);

@@ -1,6 +1,6 @@
 // The cards of tasks whose files never moved into storage (v1.3.6, item 16; roadmap section 4.4, B24): legacy items hold an icon and attachments inline
 // (`iconDataURL`, `attachments[].dataURL`). The store moves them into IndexedDB at ready; where that fails they stay inline, are read-only, and only
-// Delete (after its own confirmation, with an Undo) is offered. Real mode on /real.html, fixture `v1-classic-legacy-inline`, the file puts made to fail
+// Delete (after its own confirmation, with an Undo) is offered. Real mode at `/`, fixture `v1-classic-legacy-inline`, the file puts made to fail
 // (`fakes(page, { putFail: 'files' })`: every put of an `f_` record throws a quota error; the `b_pre2` backup is not one, so the store opens writable)
 // or held (`holdComplete: 'files'`). The three Chromium projects; WebKit cannot store the Blob that `pre2` needs, so the store is read-only there and
 // none of this would be reached (and its `@smoke` tests are list.spec.js').
@@ -55,7 +55,7 @@ function noIdItem() {
 }
 
 /**
- * Seed the fixture (with the id-less item when `withNoId`) and open /real.html with `config` for `fakes()`, the storage spy on, once ready. Resolves
+ * Seed the fixture (with the id-less item when `withNoId`) and open `/` with `config` for `fakes()`, the storage spy on, once ready. Resolves
  * the seeded list.
  */
 async function open(page, config, { withNoId = false } = {}) {

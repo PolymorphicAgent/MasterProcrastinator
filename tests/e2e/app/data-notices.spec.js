@@ -1,6 +1,6 @@
 // The notices under the toolbar in the new app's real mode (v1.3.8, items 14 and 21; roadmap sections 4.4, 4.9, 4.11, 4.12; owner decisions O3, D30, D31): one notice per state
 // the store reports (files that never moved, a read-only store, a saved group that can't be read, a newer schema, a failed write, the old-tab and marker notices) with the
-// buttons that act on it. Real mode on /real.html with fixture data, no WebGL (`noWebGL`), the console guard with no allowance; the clock is fixed at NOW where a date is read.
+// buttons that act on it. Real mode at `/` with fixture data, no WebGL (`noWebGL`), the console guard with no allowance; the clock is fixed at NOW where a date is read.
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` fails and the store is read-only (`first-load`), so every test here skips there (`NO_BLOB`); no test is `@smoke`,
 // so Firefox and WebKit run none of them.
@@ -59,7 +59,7 @@ const rawOf = async (page, key) => (await readLocal(page, [key]))[key] ?? null;
 const idsOfKind = async (page, kind) => (await realRecordIds(page)).filter((id) => id.startsWith(`b_${kind}_`));
 const ready = async (page) => expect(await waitBooted(page)).toBe('ready');
 
-/** Open /real.html at NOW and wait until it is booted (the store may be read-only: `ready` says the page is). */
+/** Open the root at NOW and wait until it is booted (the store may be read-only: `ready` says the page is). */
 async function openReal(page) {
   await page.clock.setFixedTime(NOW);
   await page.goto(REAL_URL);

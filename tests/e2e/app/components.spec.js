@@ -1,4 +1,4 @@
-// The new app's components on /real.html (v1.3.2, brief item 22): the dialog and the confirm (src/ui/dialogs.js), the toast (toasts.js), the menu
+// The new app's components at `/` (v1.3.2, brief item 22): the dialog and the confirm (src/ui/dialogs.js), the toast (toasts.js), the menu
 // (menus.js) and the styled select (select.js + styles/forms.css). Real-mode tests on a fresh profile, after ready; each drives the page's own
 // modules through `import('/src/ui/x.js')` in page.evaluate (the page's own instances, under the new-app CSP with Trusted Types) and real input
 // (page.keyboard, locator.click()). Handles a later step needs are kept on `window.__t`. A toast test installs `page.clock` before the goto and
@@ -49,7 +49,7 @@ test.beforeEach(async ({ context }) => {
 guard();
 
 /**
- * A fresh profile with the seen keys (no first-load dialog opens over the test's own, v1.3.3) on /real.html, waited until ready. With `clock`, the page's
+ * A fresh profile with the seen keys (no first-load dialog opens over the test's own, v1.3.3) at `/`, waited until ready. With `clock`, the page's
  * clock is installed before the goto and paused after ready (after the seed, whose page runs on the real clock).
  */
 async function openReady(page, { clock = false } = {}) {

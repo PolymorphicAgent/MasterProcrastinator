@@ -10,6 +10,10 @@
 // (a new notice, a new dialog) differs only there: read the diff images in <out>, and say in the progress file what
 // differs and why. From v1.3.3, `npm run test:matrix` covers every preset too; this tool stays the quick before/after.
 //
+// WHAT IT SHOOTS. Classic, at /v1/ (v1.3.9): from v1.3.0 every tree holds classic's snapshot there, and from the switch-over the
+// root is the new app, so the look check shows classic at the same address in both trees (a version that changes /v1/'s look, the
+// A12 patch, differs from the base only there). The new app's look is the screenshot matrix (`npm run test:matrix`).
+//
 // WHAT IT DOES. Each tree is served by its own server/mp-server.mjs --dev --port 0 (the port is read from the server's
 // start line, and the X-MP-Root header must name that tree, so a request can never reach the other checkout). Playwright
 // is imported from the head tree's node_modules. Pages are seeded from tests/fixtures/look-tasks.json (of the head
@@ -21,7 +25,7 @@
 // (the last three at 1440 and 1024 only).
 //   --scenario notices  adds the head's notice states (a broken seal, an unreadable hw.tasks, file storage unavailable, and
 //                       the last two together) in both themes at every --viewports width but 1024: screenshots and notices.json, no diff
-//                       (the base has no notice). It needs a head with js/store.js (v1.1.2 or later).
+//                       (the base has no notice). It needs a head with v1/js/store.js (v1.1.2 or later).
 // OUTPUT. <out> (default <head>/test-results-look/, which is git-ignored) gets the PNGs, summary.json, and each server's log.
 // Never put it under <head>/test-results/: the next `npm test` in that worktree empties that folder at start, and the diff
 // images must be read and described before then. summary.json and the first line also say which commit and branch each tree
@@ -44,6 +48,9 @@ import http from 'node:http';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
+
+/** The page that is shot in each tree: classic's, under /v1/ (the root is the new app from the switch-over). */
+export const LOOK_PAGE = '/v1/';
 
 const USAGE = 'usage: node tools/look.mjs --base <dir> --head <dir> [--out <dir>] [--scenario compare|notices|compare,notices] [--viewports 1440,1024,390,320] [--tolerance N] [--noise N]';
 
@@ -193,7 +200,7 @@ const VIEWPORTS = [
 const DEFAULT_VIEWPORTS = '1440,1024,390';
 const THEMES = ['midnight', 'soft-light'];
 
-async function seedPage(page, origin, tasks, theme, extra = {}) {
+export async function seedPage(page, origin, tasks, theme, extra = {}) {
   await page.route(`${origin}/__look_seed__`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>seed</title>' }));
   await page.goto(`${origin}/__look_seed__`);
   await page.evaluate(({ tasks, theme, extra }) => {
@@ -207,7 +214,7 @@ async function seedPage(page, origin, tasks, theme, extra = {}) {
     localStorage.setItem('hw.mp_active_theme_v1', theme);
     for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v);
   }, { tasks, theme, extra });
-  await page.goto(`${origin}/`);
+  await page.goto(`${origin}${LOOK_PAGE}`);
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(4500); // the title types and the layout settles
 }

@@ -1,35 +1,49 @@
 # Master Procrastinator
 A task manager that runs entirely in your browser. Your tasks and attachments are stored on this device and never sent anywhere.
 
+## The new version
+This is the new version of Master Procrastinator. It is still being built, so some things you know from the classic version arrive over the next updates. The classic version stays at [/v1/](v1/). Both versions use the same tasks on this device: a change in one shows in the other.
+
+To keep opening the classic version in this browser, turn on **Always open classic** in **Settings ⚙️ › About**; in the classic version, **Try the new version →** brings you back.
+
 ## Before you start
-1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Use **⭳ Export** regularly to save a backup file you can bring back with **⭡ Import**.
+1. **Your data lives in this browser.** If you clear your browser data, or switch browsers or devices, your tasks and attachments are gone. Save a backup file with **Export all tasks** (**Ctrl+S**, or ⌘S): in **Settings ⚙️ › Data** or the ⋯ menu.
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
-## What you can do
-- Add, edit, duplicate and delete tasks
-- Give a task a due date, an accent color and an icon
-- Attach files (images, documents, …)
-- Write descriptions with simple formatting: `**bold**`, `*italic*`, `` `code` ``, `- lists`, links
-- Drag tasks to reorder them, or drag them between Active and Completed
-- Tick a task's checkbox to complete it; the bar at the top shows your progress
-- Filter the list by title, or sort it by due date or title
-- Pick a color theme in Settings ⚙️, build your own in the theme editor there, or flip between light and dark with 🌗
-- Export everything (attachments included) to one file, and import it later
+## Your tasks
+- Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder.
+- Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
+- A task whose files never moved into storage can only be deleted, after a question, until they have moved (one that also has no id can only be deleted in the classic version).
+- A task that shares its id with another, or has no id and exactly matches another, can't be deleted here; delete it in the classic version.
+- Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
+- A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
+- Files download, and a picture shows only for real images.
 
-## Settings ⚙️
-- **Background particles:** switch them on or off, set how many there are (**Particle Amount**) and the most you allow (**Max**), or press **reset** for the default of 5,000 (or for Max, if Max is lower).
-- **Themes:** click a preset to apply it, or change the colors in the theme editor and save them as a custom theme. Changes preview live.
-- **Your version:** under "When the new version replaces this one:", choose **Move me to the new version** (the default) or **Stay on 1.1**. The new version isn't out yet. This choice applies to this browser only, and you can change it at any time.
+## Your data
+- **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
+- It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.
 
-## After an update
-When the app is updated, **reload this page and every other open tab of the site**. A tab opened before the update keeps running the old version, and it can overwrite newer tasks. If that happens, you're asked whether to put your own list back or keep the other tab's list.
+## Themes
+- Pick a theme in **Settings ⚙️ › Appearance**: the ten presets, and the custom themes you made in the classic version.
+- **🌗** switches between the last light theme and the last dark theme you used.
+- To make or change a custom theme, use the classic version for now. Editing arrives in version 1.6.
 
-## Shortcuts
-- **N**: new task (not while you're typing in a field)
-- **Enter**: save the task you're editing (outside the description box)
+## Background particles
+- The particle field behind the page is the classic one. Turn it on or off and set how many particles it draws in **Settings ⚙️ › Appearance**.
+- It stands still when your system asks for reduced motion. Without WebGL there is no particle field, and Settings says so.
 
-## Easter eggs
-There are a couple… (what is that background??? why is it a full-on physics simulation???)
+## Preset theme adjustments
+Some preset colors were adjusted a little so text reaches a contrast of 4.5:1 (WCAG AA):
+- **Midnight** `--muted`: `#8892a6` → `#9aa4b8`
+- **Soft Light** `--muted`: `#6b7280` → `#565d6b`; `--link`: `#2563eb` → `#2460e4`; `--accent`: `#10b981` → `#047857`
+- **Solar Warm** `--muted`: `#94a3b8` → `#b1bccb`
+- **Forest Night** `--muted`: `#6b8f71` → `#96af9a`
+- **Rose Garden** `--muted`: `#a78b97` → `#b097a1`
+- **Cyberpunk** `--muted`: `#888899` → `#9999a7`
+- **Coffee House** `--muted`: `#a89080` → `#b29c8e`
+- **Arctic Frost** `--muted`: `#64748b` → `#525f72`; `--link`: `#0284c7` → `#0273ad`; `--accent`: `#06b6d4` → `#04768a`
+- Buttons use black text where white text is below 4.5:1: Solar Warm (rest + hover); Ocean Depths (rest + hover); Forest Night (rest + hover); Rose Garden (hover); Cyberpunk (rest + hover); Arctic Frost (hover); High Contrast (rest + hover).
+- The color of delete and other destructive actions is lighter in Solar Warm and High Contrast: `#f87171` → `#fca5a5`.
 
 ## Found a bug or have an idea?
 [Open an issue on GitHub](https://github.com/PolymorphicAgent/MasterProcrastinator/issues) and tag it `bug` or `feature-request`.

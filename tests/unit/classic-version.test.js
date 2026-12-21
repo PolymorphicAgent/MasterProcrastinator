@@ -1,5 +1,5 @@
 // tests/helpers/classic-version.js: classic's VERSION read from js/globals.js of each classic folder (v1.3.0: the root and
-// v1/), and the fixture mapping.
+// v1/; since the switch-over only v1/), and the fixture mapping.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,11 +9,11 @@ import { classicVersion, knownUser, withCurrentVersion } from '../helpers/classi
 import { CLASSIC_DIRS, classicPathIn } from '../helpers/paths.js';
 
 describe('classicVersion', () => {
-  // FIRST test of the file, before anything fills the cache (node --test runs each file in its own process): the cache is
-  // keyed by folder, so a call for 'v1' and one for '.' each read their own globals.js. It loads its own instance of the
-  // helper (a query string makes a new module), so the fake 9.9 it caches never reaches the tests below.
-  // Mutation: one shared cache (`cached` as before), and this case fails.
-  test('each folder is read from its own file (the cache is keyed by dir)', async () => {
+  // Changes on purpose at the switch-over (v1.3.9): classic lives in one folder, `v1/`, so there is no second folder for the cache to be
+  // keyed against; what stays is that the version is read from that folder's own globals.js, the default is CLASSIC_DIR, and a folder
+  // that holds no classic (the root, which is the new app) is refused rather than read.
+  // Mutation: the default dir '.' (the root has no js/globals.js).
+  test('the default folder is v1 and its own globals.js is what is read; the root is no classic folder', async () => {
     const { classicVersion } = await import('../helpers/classic-version.js?own-cache');
     const v1Globals = classicPathIn('v1', 'js', 'globals.js');
     const real = fs.readFileSync;
@@ -22,11 +22,9 @@ describe('classicVersion', () => {
       return real(file, ...rest);
     });
     try {
+      assert.deepEqual(classicVersion(), { major: 9, minor: 9, ver: 9.9 });
       assert.deepEqual(classicVersion('v1'), { major: 9, minor: 9, ver: 9.9 });
-      const root = classicVersion('.');
-      assert.notDeepEqual(root, { major: 9, minor: 9, ver: 9.9 }, "'.' must not get v1's value from a shared cache");
-      assert.deepEqual(classicVersion('v1'), { major: 9, minor: 9, ver: 9.9 }, 'a second call for v1 still gives v1\'s value');
-      assert.deepEqual(classicVersion(), root, 'the default is the root');
+      assert.throws(() => classicVersion('.'), TypeError);
     } finally {
       spy.mock.restore();
     }

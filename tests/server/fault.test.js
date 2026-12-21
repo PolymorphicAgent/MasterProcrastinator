@@ -9,12 +9,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { V1_PAGE } from '../../server/lib/v1page.mjs';
 import { request, rawRequest, startServer } from '../helpers/mpserver.js';
 
 const DEV_HEADER = { 'X-MP-Dev': '1', 'Content-Type': 'application/json' };
 const body = (mode, on) => JSON.stringify({ mode, on });
 const post = (srv, b = body('dummy-sw', true), headers = DEV_HEADER, p = '/__dev/fault') => request(srv, p, { method: 'POST', headers, body: b });
 const isDummy = async (srv) => /dev fault worker \(dummy-sw\)/.test((await request(srv, '/sw.js')).text);
+const CLASSIC =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const noCors = (r) => assert.deepEqual(Object.keys(r.headers).filter((h) => h.startsWith('access-control-')), [], 'no Access-Control-* header');
 
 describe('/__dev/fault in dev', () => {
@@ -198,7 +201,7 @@ describe('/__dev/fault in production is no route at all', () => {
   let srv;
   before(async () => {
     site = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fault-prod-'));
-    fs.mkdirSync(path.join(site, 'js'));
+    fs.mkdirSync(path.join(site, 'src'));
     fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><title>x</title>');
     srv = await startServer({ dev: false, root: site });
   });
@@ -208,9 +211,9 @@ describe('/__dev/fault in production is no route at all', () => {
   });
 
   test('GET is the 404 of a missing file and POST the 405 of any POST, whatever the headers; nothing changes', async () => {
-    const missing = await request(srv, '/js/nothing');
+    const missing = await request(srv, '/src/nothing');
     assert.equal(missing.status, 404);
-    const aPost = await request(srv, '/js/nothing', { method: 'POST' });
+    const aPost = await request(srv, '/src/nothing', { method: 'POST' });
     assert.equal(aPost.status, 405);
     const before = await request(srv, '/sw.js');
     for (const headers of [{}, DEV_HEADER]) {
@@ -230,5 +233,116 @@ describe('/__dev/fault in production is no route at all', () => {
     const after = await request(srv, '/sw.js');
     assert.equal(after.headers.etag, before.headers.etag, 'the worker at /sw.js is still the tombstone');
     assert.doesNotMatch(after.text, /dummy-sw/);
+  });
+});
+
+// v1.3.9 (brief item 4): `v1-missing`. While it is on, a request under /v1/ that passes the method check is answered as a missing
+// file before the allowlist is asked, so it is the /v1/ page (server/lib/v1page.mjs) with a 404. It is what the e2e specs use to
+// show the page in a browser without removing a file of the repository's v1/.
+describe('the v1-missing fault', () => {
+  let site;
+  let srv;
+  let other;
+  const LOCAL = ['/v1', '/v1/', '/v1/index.html', '/v1/js/globals.js', '/v1/js/globals.js?v=1.1'];
+  const isPage = (r, method) => r.status === 404 && r.headers['content-type'] === 'text/html; charset=utf-8' && r.headers['content-security-policy'] === CLASSIC && (method === 'HEAD' ? r.body.length === 0 : r.text === V1_PAGE);
+  before(async () => {
+    site = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fault-v1-'));
+    fs.mkdirSync(path.join(site, 'v1', 'js'), { recursive: true });
+    fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><title>root</title>');
+    fs.writeFileSync(path.join(site, 'v1', 'index.html'), '<!doctype html><title>classic</title>');
+    fs.writeFileSync(path.join(site, 'v1', 'js', 'globals.js'), 'var x = 1;');
+    srv = await startServer({ dev: true, root: site });
+    other = await startServer({ dev: true, root: site });
+  });
+  after(async () => {
+    await srv.stop();
+    await other.stop();
+    fs.rmSync(site, { recursive: true, force: true });
+  });
+
+  test('204 on and off, 400 for another spelling of the name', async () => {
+    assert.equal((await post(srv, body('v1-missing', true))).status, 204);
+    assert.equal((await post(srv, body('v1-missing', true))).status, 204, 'on twice');
+    assert.equal((await post(srv, body('v1-missing', false))).status, 204);
+    assert.equal((await post(srv, body('v1-missing', false))).status, 204, 'off twice');
+    for (const mode of ['V1-MISSING', 'v1_missing', 'v1-missing ', 'v1']) assert.equal((await post(srv, body(mode, true))).status, 400, mode);
+  });
+
+  test('off, /v1/ is the classic page and the files; on, every path under /v1/ is the page with a 404 (GET and HEAD); off restores both', async () => {
+    const classic = await request(srv, '/v1/');
+    assert.equal(classic.status, 200);
+    assert.match(classic.text, /<title>classic<\/title>/);
+    assert.equal(classic.headers['content-security-policy'], CLASSIC);
+    assert.equal((await request(srv, '/v1/js/globals.js')).text, 'var x = 1;');
+    try {
+      assert.equal((await post(srv, body('v1-missing', true))).status, 204);
+      for (const p of LOCAL) {
+        for (const method of ['GET', 'HEAD']) assert.ok(isPage(await request(srv, p, { method }), method), `${method} ${p}`);
+      }
+      const r = await request(srv, '/v1/');
+      assert.equal(r.headers['content-security-policy-report-only'], undefined);
+      assert.equal(r.headers.etag, undefined);
+      assert.ok(r.headers['x-mp-root'], 'dev sends X-MP-Root');
+      // what is not under /v1/ is untouched
+      for (const p of ['/', '/index.html']) {
+        const root = await request(srv, p);
+        assert.equal(root.status, 200, p);
+        assert.match(root.text, /<title>root<\/title>/);
+      }
+      assert.equal((await request(srv, '/sw.js')).status, 200);
+      assert.equal(await isDummy(srv), false, '/sw.js is still the tombstone');
+      assert.equal((await request(srv, '/v10/')).text, 'Not found\n', 'another first segment is the plain 404');
+      // the method check comes first
+      const aPost = await request(srv, '/v1/', { method: 'POST', body: '' });
+      assert.equal(aPost.status, 405);
+      assert.equal(aPost.headers.allow, 'GET, HEAD');
+      assert.equal(aPost.text, 'Method not allowed\n');
+    } finally {
+      await post(srv, body('v1-missing', false));
+    }
+    const back = await request(srv, '/v1/');
+    assert.equal(back.status, 200);
+    assert.match(back.text, /<title>classic<\/title>/);
+    assert.equal(back.headers['content-security-policy'], CLASSIC, 'the CSP is back with the page');
+    assert.equal((await request(srv, '/v1/js/globals.js')).status, 200);
+  });
+
+  test('it is per process: the other server still serves /v1/, and it does not change dummy-sw', async () => {
+    try {
+      assert.equal((await post(srv, body('v1-missing', true))).status, 204);
+      assert.equal((await request(other, '/v1/')).status, 200);
+      assert.equal((await post(srv, body('dummy-sw', true))).status, 204);
+      assert.equal(await isDummy(srv), true);
+      assert.ok(isPage(await request(srv, '/v1/'), 'GET'), 'both are on');
+    } finally {
+      await post(srv, body('v1-missing', false));
+      await post(srv, body('dummy-sw', false));
+    }
+    assert.equal(await isDummy(srv), false);
+    assert.equal((await request(srv, '/v1/')).status, 200);
+  });
+});
+
+describe('the v1-missing fault in production is no route', () => {
+  let site;
+  let srv;
+  before(async () => {
+    site = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-fault-v1-prod-'));
+    fs.mkdirSync(path.join(site, 'v1'));
+    fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><title>root</title>');
+    fs.writeFileSync(path.join(site, 'v1', 'index.html'), '<!doctype html><title>classic</title>');
+    srv = await startServer({ dev: false, root: site });
+  });
+  after(async () => {
+    await srv.stop();
+    fs.rmSync(site, { recursive: true, force: true });
+  });
+
+  test('the POST is the 405 of any POST and /v1/ stays the classic page', async () => {
+    const p = await post(srv, body('v1-missing', true));
+    assert.equal(p.status, 405);
+    const r = await request(srv, '/v1/');
+    assert.equal(r.status, 200);
+    assert.match(r.text, /<title>classic<\/title>/);
   });
 });

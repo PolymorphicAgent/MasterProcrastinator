@@ -1,6 +1,6 @@
 // Export in the new app's real mode (v1.3.8, items 9, 10, 13, 22; roadmap sections 4.12, 4.13; owner decisions O3, U8, B7, D6): the Data tab's button, the toolbar's ⋯ item and
 // Ctrl+S from anywhere are one export (the page's single-flight exporter), the "Include attachments in exports" switch decides the files, and an export that
-// has to leave something out says so. Real mode on /real.html with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
+// has to leave something out says so. Real mode at `/` with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: the profile's file records cannot be seeded there and the store opens read-only (`first-load`), so the tests that
 // need stored files skip there (`NO_BLOB`), and E1, the one WebKit smoke case, runs reduced with an `untestable` annotation.
@@ -48,7 +48,7 @@ const slowReads = (page, ms) => page.addInitScript((delay) => {
   };
 }, ms);
 
-/** Seed the fixture and open /real.html (clock fixed to TODAY), once ready. Resolves the seeded list. */
+/** Seed the fixture and open `/` (clock fixed to TODAY), once ready. Resolves the seeded list. */
 async function open(page, { local = {}, config = null, slow = 0 } = {}) {
   const { list } = await seedApp(page, FIXTURE, { local });
   if (config !== null) await fakes(page, config);

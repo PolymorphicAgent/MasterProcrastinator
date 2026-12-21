@@ -79,6 +79,59 @@ describe('isolationDiff', () => {
     assert.deepEqual(isolationDiff(more, b), ['database removed: somethingElse']);
   });
 
+  // v1.3.9 (item 19): the snapshot gains `preview`, the same shape for `mpPreview` (a kv record's id is its key).
+  const kv = (key, value) => ({ store: 'kv', id: key, data: { key, value } });
+  const withPreview = (over = {}) => snap({ preview: { version: 1, stores: ['files', 'kv'], records: [kv('hw.tasks', '[]'), kv('preview.deleteAfter', '100')] }, ...over });
+
+  test('a snapshot with no preview member equals one whose mpPreview is absent (older callers, isolation.js)', () => {
+    assert.deepEqual(isolationDiff(snap(), snap({ preview: null })), []);
+    assert.deepEqual(isolationDiff(withPreview(), withPreview()), []);
+  });
+
+  test('only one mpPreview kv record changed: one line naming it, never its value', () => {
+    const b = withPreview();
+    const a = copy(b);
+    a.preview.records[1].data.value = 'SECRET-deleteAfter';
+    assert.deepEqual(isolationDiff(b, a), ['mpPreview record changed: kv/preview.deleteAfter (value)']);
+    const added = copy(b);
+    added.preview.records.push(kv('preview.copiedAt', 'SECRET-copied'));
+    assert.deepEqual(isolationDiff(b, added), ['mpPreview record added: kv/preview.copiedAt']);
+    assert.deepEqual(isolationDiff(added, b), ['mpPreview record removed: kv/preview.copiedAt']);
+    for (const line of [...isolationDiff(b, a), ...isolationDiff(b, added)]) assert.ok(!line.includes('SECRET'), line);
+  });
+
+  test('mpPreview created, deleted, its version, a store and a file blob are each named', () => {
+    const b = withPreview();
+    const none = withPreview({ preview: null });
+    assert.deepEqual(isolationDiff(none, b), ['database mpPreview created']);
+    assert.deepEqual(isolationDiff(b, none), ['database mpPreview deleted']);
+    const v = copy(b);
+    v.preview.version = 2;
+    assert.deepEqual(isolationDiff(b, v), ['database mpPreview version changed']);
+    const s = copy(b);
+    s.preview.stores.push('extra');
+    assert.deepEqual(isolationDiff(b, s), ['mpPreview store added: extra']);
+    const f = copy(b);
+    f.preview.records.push(rec('f_p'));
+    f.preview.records[2].store = 'files';
+    const g = copy(f);
+    g.preview.records[2].data.blob.sha256 = 'different';
+    assert.deepEqual(isolationDiff(f, g), ['mpPreview record changed: files/f_p (blob.sha256)']);
+  });
+
+  test('the mpPreview lines come after the masterProcrastinator ones, and both are kept when only the latter is gone', () => {
+    const b = withPreview();
+    const a = copy(b);
+    a.local.push(['hw.extra', 'x']);
+    a.db = null;
+    a.preview.records[0].data.value = '[1]';
+    assert.deepEqual(isolationDiff(b, a), [
+      'localStorage key added: hw.extra',
+      'database masterProcrastinator deleted',
+      'mpPreview record changed: kv/hw.tasks (value)',
+    ]);
+  });
+
   test('a value never appears in a line', () => {
     const b = snap();
     const a = copy(b);

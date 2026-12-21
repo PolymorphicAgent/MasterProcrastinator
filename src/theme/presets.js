@@ -297,7 +297,7 @@ export function presetById(id) {
 }
 
 /**
- * The Markdown lines of src/ABOUT.md's "Preset theme adjustments" list (item 6): one line per preset with nudges, then the button-text line,
+ * The Markdown lines of ABOUT.md's "Preset theme adjustments" list (item 6): one line per preset with nudges, then the button-text line,
  * then the danger line. Pure; the unit test holds the file to it.
  */
 export function aboutNudgeLines(presets) {

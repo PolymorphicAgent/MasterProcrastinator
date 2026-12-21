@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
 import { attachmentsInverse, undoAdd, undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
 import { patchItem } from '../../src/core/schema.js';
@@ -46,7 +47,7 @@ const listOf = (...items) => JSON.stringify(items);
 const readJSON = (w, key) => JSON.parse(w.read(key));
 const storeWrites = (w) => w.origin.log.filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY);
 const without = (o, ...names) => Object.fromEntries(Object.entries(o).filter(([k]) => !names.includes(k)));
-const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+const fixture = (name) => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', name), 'utf8'));
 const INL = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
 
 /** Another tab's write: the list with its seal, so every store adopts it. */

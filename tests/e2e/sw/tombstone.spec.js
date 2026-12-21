@@ -82,7 +82,7 @@ test.describe('the tombstone retires an installed worker', () => {
     // A request from a controlled page during the 10 s window is not held up by the activation: the tombstone has no fetch listener.
     // (WebKit holds the first request for the whole 10 s if the worker has one; Chromium and Firefox do not, so there the unit test
     // of the listeners is what pins it.)
-    const probe = await A.evaluate(() => window.__sw.probe('/js/app.js'));
+    const probe = await A.evaluate(() => window.__sw.probe('/v1/js/app.js'));
     expect(probe.status).toBe(200);
     expect(probe.ms, `a same-origin request from a controlled page took ${Math.round(probe.ms)} ms during the window`).toBeLessThan(2_000);
     expect(since(), 'the probe ran inside the 10 s window').toBeLessThan(T_NAV_MIN);

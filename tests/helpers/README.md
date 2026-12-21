@@ -933,30 +933,28 @@ See `docs/agents/new-machine.md` (setup, downloads asked once and run by the par
 ## Entry URLs and paths (`urls.js`, `paths.js`)
 
 - `page.goto(CLASSIC_URL)`, never `page.goto('/')`. Add a query or hash with `withQuery(CLASSIC_URL, { a: 1 })` and
-  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out. Since v1.3.0 `urls.js` also
-  exports `V1_URL` (`'/v1/'`, classic's snapshot; the switch-over makes `CLASSIC_URL` equal to it) and `CHARACTERIZATION_URLS`
-  (`Object.freeze([CLASSIC_URL, V1_URL])`, the URLs the characterization run covers; the switch-over makes it `[V1_URL]`). A spec
-  outside the characterized set keeps `CLASSIC_URL` and runs once.
+  `withHash(CLASSIC_URL, 'x')`. A URL starting with `/__dev/` or `/tests/harness/` may be written out. **Since the switch-over
+  (v1.3.9)** `CLASSIC_URL` is `'/v1/'` (classic 1.1 lives only there), `V1_URL` is the same value (kept as its own name for the specs that
+  say "the snapshot"), `CHARACTERIZATION_URLS` is `Object.freeze([V1_URL])` (the root half of the run retired) and `REAL_URL` is `'/'`
+  (the new app, in real mode). `PREVIEW_URL` and the dev-only `/real.html` are gone.
 - A test that requests classic's files over HTTP (`page.request.get`, a fetch of a script or stylesheet) takes the URL from
-  `classicUrl(rel, base = CLASSIC_URL)` in `urls.js`: `classicUrl('js/app.js')`, `classicUrl('css/')`, and
-  `classicUrl('js/app.js', V1_URL)` for `'/v1/js/app.js'`. It is a URL inside classic's folder and its default follows
-  `CLASSIC_URL`, so it moves to `/v1/` at the switch-over with it; a `base` other than `CLASSIC_URL` or `V1_URL` is a `TypeError`.
+  `classicUrl(rel, base = CLASSIC_URL)` in `urls.js`: `classicUrl('js/app.js')` is `'/v1/js/app.js'`, `classicUrl('css/')`, and
+  `classicUrl('js/app.js', V1_URL)` the same. A `base` other than `CLASSIC_URL` or `V1_URL` is a `TypeError`.
 - `SEED_URL` (`urls.js`) is the blank same-origin page that `seed()` serves through `page.route`; a spec has no reason to
   navigate to it itself.
-- Since v1.3.1 `urls.js` also exports `PREVIEW_URL` (`'/next.html'`: the new app in preview mode, retired by the switch-over) and
-  `REAL_URL` (`'/real.html'`: the new app in real mode, **dev server only**; the switch-over makes it `'/'`). They are string
-  exports, so `specs-grep.test.js` accepts them as `.goto` arguments; a spec never writes `/next.html` or `/real.html` out. See
-  "The new app's pages" below.
-- To read classic's files from disk (`index.html`, `js/`, `css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
-  Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root) and
-  `CLASSIC_DIR` (the folder holding classic, relative to it) are exported from `paths.js` too, for a helper that needs them.
-  Since v1.3.0 `paths.js` also has `V1_DIR` (`'v1'`), `CLASSIC_DIRS` (`Object.freeze(['.', 'v1'])`: every folder that holds a copy of
-  classic; the switch-over makes it `['v1']`) and `classicPathIn(dir, ...parts)`, the same as `classicPath` for a `dir` of
-  `CLASSIC_DIRS` (a `TypeError` for any other, so it can't read another folder); `classicPath(...)` is `classicPathIn(CLASSIC_DIR, ...)`.
-  A test whose subject is classic's served files loops `for (const dir of CLASSIC_DIRS)` (a `describe` per folder) and reads through
+- `REAL_URL` is a string export, so `specs-grep.test.js` accepts it as a `.goto` argument; a spec never writes `/` out as an entry URL. The one
+  exception is `switch-over.spec.js` S6, which probes the old root's `/js/app.js` and `/css/styles.css` (now 404) with a
+  `// paths-ok: S6 probes the old root on purpose (roadmap §7)` comment. See "The new app's pages" below.
+- To read classic's files from disk (`v1/index.html`, `v1/js/`, `v1/css/`): `readFileSync(classicPath('js', 'app.js'), 'utf8')`.
+  Never `readFileSync('index.html')` or a path you built from `'js'` yourself. `REPO_ROOT` (the worktree root),
+  `CLASSIC_DIR` (`'v1'`, the folder holding classic, relative to it) and **`APP_PAGE`** (`'index.html'`, the new app's page at the root) are
+  exported from `paths.js` too: read the new app's page as `path.join(REPO_ROOT, APP_PAGE)` (`specs-grep.test.js` accepts that, a literal
+  still fails). `paths.js` also has `V1_DIR` (`'v1'`), `CLASSIC_DIRS` (`Object.freeze(['v1'])`: the root half of the v1.3.0 loop is gone) and
+  `classicPathIn(dir, ...parts)`, the same as `classicPath` for a `dir` of `CLASSIC_DIRS` (a `TypeError` for any other, so it can't read
+  another folder); `classicPath(...)` is `classicPathIn(CLASSIC_DIR, ...)`.
+  A test whose subject is classic's served files loops `for (const dir of CLASSIC_DIRS)` (a `describe` per folder, now one) and reads through
   `classicPathIn(dir, ...)`; the helpers `loadUntrusted(dir)`, `loadStore({ ..., dir })` and `classicVersion(dir)` take the folder
-  (the version cache is a `Map` keyed by it). A behaviour test that loads classic into a vm keeps `classicPath`, since
-  `tests/unit/v1-snapshot.test.js` keeps `v1/` equal to the root until the switch-over.
+  (the version cache is a `Map` keyed by it). A test that reads a fixture reads `path.join(REPO_ROOT, 'tests', 'fixtures', ...)`, not `classicPath`.
 - `tests/unit/specs-grep.test.js` fails the unit run on either mistake, and says which file and line. It also catches a classic
   path built first and read later (`path.join(ROOT, 'js', 'app.js')`, `new URL('../js/x.js', import.meta.url)`), a read through
   an alias (`import { readFileSync as rd }`), a shell read (`execSync('type index.html')`), and a literal URL in
@@ -969,8 +967,9 @@ See `docs/agents/new-machine.md` (setup, downloads asked once and run by the par
 ## Characterized specs (v1.3.0)
 
 `tests/e2e/classic/`'s `tasks-*`, `files-*` and `look-*` specs and `smoke-engines`, `versioned-urls`, `blocked-network` and
-`version-notes` (22 files, listed by `tests/unit/characterization-set.test.js`) run once at `/` and once at `/v1/`. Each wraps its
-tests in `characterize` (`tests/helpers/characterize.js`):
+`version-notes` (22 files, listed by `tests/unit/characterization-set.test.js`) ran once at `/` and once at `/v1/` from v1.3.0; **since the
+switch-over (v1.3.9) they run at `/v1/` only** (`CHARACTERIZATION_URLS` is `[V1_URL]`; 813 tests). Each wraps its tests in `characterize`
+(`tests/helpers/characterize.js`):
 
 ```js
 import fs from 'node:fs';
@@ -982,20 +981,20 @@ import { boot } from './tasks-support.js';
 
 guard();                                      // at file level, outside characterize( (the set test checks it)
 
-characterize((base, dir) => {                 // once per entry of CHARACTERIZATION_URLS: describe 'at /' and 'at /v1/'
+characterize((base, dir) => {                 // once per entry of CHARACTERIZATION_URLS: describe 'at /v1/'
   test('a task survives a reload', async ({ page }) => {
     await boot(page, { tasks: [...], base }); // every navigation passes base
     await page.reload();
     ...
   });
   test('about is the file of this folder', async () => {
-    const about = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');   // dir: '.' or 'v1'
+    const about = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');   // dir: 'v1'
     ...
   });
 });
 ```
 
-- **Titles** are `at / > ...` and `at /v1/ > ...`. A `test.fail()` title still starts with its B-id; the describe is only a prefix.
+- **Titles** are `at /v1/ > ...` (`at / > ...` too from v1.3.0 to v1.3.8). A `test.fail()` title still starts with its B-id; the describe is only a prefix.
 - **`base` goes to every navigation**: `page.goto(base)` or `page.goto(withQuery(base, ...))`, `gotoClassic(page, base)` (`ready.js`),
   `boot(page, { ..., base })` and `bootFixture(page, name, extraLocal, base)` (`tasks-support.js`), `boot(page, { ..., base })` and
   `bootInline(page, name, base)` (`files-support.js`), `openClassic(context, { stale, base })` and `bootA(page, list, { ..., base })`
@@ -1004,7 +1003,7 @@ characterize((base, dir) => {                 // once per entry of CHARACTERIZAT
   requests follows the base too: `${base}ABOUT.md`, `${base}version-readmes/`, and a font pathname regex built with
   `escapeRegExp(base)`. `page.reload()` needs nothing.
 - **`classicDirOf(base)`** (`entry-check.js`, re-exported by `characterize.js`) is the folder of that classic: `V1_DIR` for `V1_URL`,
-  `CLASSIC_DIR` for `CLASSIC_URL`, else a `TypeError`; it is the `dir` that `characterize` passes. After the switch-over both
+  `CLASSIC_DIR` for `CLASSIC_URL`, else a `TypeError`; it is the `dir` that `characterize` passes. Since the switch-over both
   constants give `'v1'`.
 - **The entry check** (`entry-check.js`, pure, unit-tested by `tests/unit/entry-check.test.js`; `characterize.js` collects the
   main-frame navigations of every page of the test's context in a `beforeEach` and judges them in an `afterEach`, only for a test that
@@ -1029,57 +1028,59 @@ characterize((base, dir) => {                 // once per entry of CHARACTERIZAT
   `tasks-*`, `files-*` or `look-*` spec joins the set by its name and must be converted.
 - **A guard in a characterized spec**: `guard()` once at file level (`tasks-persistence.spec.js` has one, not ten); `specs-guard.test.js`
   sees only top-level calls.
-- **`tests/e2e/classic/v1-coexist.spec.js`** is not characterized (it imports `CLASSIC_URL` and `V1_URL` directly): classic at `/v1/` is
-  self-contained (a request recorder attached after `seed()` sees only `/v1/` paths), two tabs at `/` and `/v1/` share one list
-  (`openClassic(context, { base })`, no Put back question), the version notes show once across both paths, and a file stored at the root
-  shows at `/v1/`. Tests 2 to 4 begin with `expect(CLASSIC_URL).not.toBe(V1_URL)` because they need two paths.
+- **`tests/e2e/classic/v1-coexist.spec.js`** is not characterized: since the switch-over it is **one test**, classic at `/v1/` is
+  self-contained (a request recorder attached after `seed()` sees only `/v1/` paths). Its old tests 2 to 4 (two tabs at `/` and `/v1/`, the
+  version notes across both, a file stored at the root) needed two copies of classic and retired; the two-tab and side-by-side cases are
+  `list-tabs.spec.js`, `task-tabs.spec.js` and `switch-over.spec.js` S7 (the new app at `/`, classic at `/v1/`).
   **`tests/e2e/sw/tombstone-v1.spec.js`** (`@timing`, the `sw` project) opens a real `/v1/` page under a registered worker and checks
   that the tombstone neither navigates nor messages it.
 
 - A seed meant as "a known user, no version notes" takes classic's VERSION from `classic-version.js`
   (`knownUser()`, `classicVersion()`, and `withCurrentVersion(fixture)` for fixtures), never from a literal: v1.1.6 bumps VERSION.
 
-## The new app's pages (v1.3.1)
+## The new app's pages (v1.3.1, the root page since v1.3.9)
 
-`tests/e2e/app/` opens `PREVIEW_URL` (preview mode: a copy of the real profile in `mpPreview`) and `REAL_URL` (the same page in real
-mode, on the dev server only: `/real.html` is `next.html` with its one `<meta name="mp-mode" content="preview">` swapped for `real`).
-Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Types.
+`tests/e2e/app/` opens `REAL_URL` (`'/'`): the new app, `index.html`, in real mode under the new-app CSP with Trusted Types, running the
+page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/next.html`, preview mode: a copy of the real profile in
+`mpPreview`) **and `REAL_URL` was the dev-only `/real.html`** (`next.html` with its mode marker swapped); the switch-over (v1.3.9) made
+`index.html` the new app in real mode and retired both: no page declares preview mode, `/real.html` is a 404, `/next.html` is a 308 to `/`.
 
-- **The isolation fixture** (`tests/helpers/isolation.js`). A spec that names `PREVIEW_URL` imports `test` and `expect` from it, never
-  `test` from `@playwright/test`, and calls `isolation.begin(page)`; `tests/unit/preview-isolation.test.js` fails otherwise (it also
-  refuses `newContext(`, `browser.newPage(`, `launchPersistentContext(`, `connectOverCDP(`, the three `.launch` and `rawchrome.js` in such a
-  spec, and `PREVIEW_URL` in a helper but `urls.js` and `isolation.js`: a helper takes the URL from its caller). The fixture is
-  `{ auto: true }`, so every test of the spec is watched, whether or not it names `isolation`.
+- **The isolation fixture is gone** (`tests/helpers/isolation.js`, `tests/unit/preview-isolation.test.js` and the preview specs `preview`,
+  `themes-preview`, `data-preview`, `shell-preview`, `list-preview`, `task-preview`, `particles`' Q11 and `no-movement`'s test 2). Every spec of the
+  folder imports `test` and `expect` from `@playwright/test`. What stays of the preview: `data-copy.spec.js` (the copy's lifecycle in real
+  mode over a seeded `mpPreview`), the Welcome offer's cases, `seedPreviewDb`, and the unit tests of the dormant preview code.
+- **`snapshot(page, { preview = true })`** (`tests/helpers/snapshot.js`, v1.3.9; it was isolation.js' private `snapshotInPage`) reads, as plain
+  data, everything the origin stores: every `localStorage` entry, the names of the databases but `mpPreview`, `masterProcrastinator`'s version,
+  stores and records (a Blob as its size, type and SHA-256) and a `preview` member for `mpPreview` (`null` when it does not exist, else its
+  version, stores and records, each `kv` record by its `key`). **It never creates a database**: it opens one only when
+  `indexedDB.databases()` lists it, with no version, so no upgrade. `preview: false` leaves the member out. Call it from a page of the origin
+  (a page at `SEED_URL` is enough); `seedApp` leaves `page` there.
+- **`isolationDiff(before, after)`** (`tests/helpers/isolation-diff.js`, pure, unit-tested in `isolation-diff.test.js`) compares two snapshots:
+  one line per difference naming the key, record id, database or `version`, **never a value**; it compares `mpPreview` as well (a `kv` record
+  that changed is a line naming its key; an older snapshot without the member reads as `null`). S1, S2 and S9 of the switch-over use the pair:
+  S1 and S2 assert `isolationDiff(before, after)` is `[]` for a visit that must write nothing (an always-classic load of `/`, the leaving guard);
+  S9 compares against a literal table.
 
   ```js
-  import { test, expect } from '../../helpers/isolation.js';
-  import { PREVIEW_URL } from '../../helpers/urls.js';
+  import { snapshot } from '../../helpers/snapshot.js';
+  import { isolationDiff } from '../../helpers/isolation-diff.js';
 
-  test('...', async ({ page, context, isolation }) => {
-    await seedApp(page, 'v1-classic-shared-files');   // real storage; `page` stays at SEED_URL for the whole test
-    await isolation.begin(page);                      // the "before" snapshot, after seeding and before the first preview page
-    const p = await context.newPage();                // a preview (or classic) page is another page of the same context
-    await p.goto(PREVIEW_URL);
-    ...
-  });                                                 // teardown: every page closed, the "after" snapshot compared
+  const before = await snapshot(page);              // `page` at SEED_URL, after seeding
+  const p = await context.newPage();
+  await p.goto(REAL_URL);                           // the visit under test
+  ...
+  expect(isolationDiff(before, await snapshot(page))).toEqual([]);
   ```
-
-  `begin` and `pause` always snapshot from a page at `SEED_URL` (a page elsewhere is sent there the way `seed()` does), so `page` is never an
-  app page. The snapshot is every `localStorage` entry, the names of the databases but `mpPreview`, and `masterProcrastinator`'s version, stores
-  and records (a Blob as its size, type and SHA-256); it **never creates a database** (it opens `masterProcrastinator` only when
-  `indexedDB.databases()` lists it, with no version). The teardown fails on: a preview navigation before `begin`, or with no `begin` at all,
-  or while paused; any call the **spy** reported; and any `isolationDiff` line after the test (`tests/helpers/isolation-diff.js`, pure: one
-  line per difference, naming the key, record id, database or `version`, **never a value**). The spy is one init script on every page of the
-  context that acts only on a page whose path ends in `/next.html`: it wraps `Storage.prototype.setItem`, `removeItem` and `clear`,
-  `LockManager.prototype.request` for any name but `mp.preview`, `deleteDatabase`, `open` of `masterProcrastinator` with a version other than 1,
-  and a `readwrite` transaction on a `masterProcrastinator` connection, and reports the kind and the name (never a value) through an
-  `exposeBinding`. A test's own init script that replaces a wrapper (test 8b's broken `open`) never adds an allowance.
-- **`isolation.pause(page)`** brackets a real write a test makes on purpose between two preview phases (preview test 3's classic edit): close
-  every preview page first, `pause` (it checks that nothing real changed so far), make the real write in another page and close it, then
-  `begin` again for the new baseline. A preview navigation while paused fails the test.
-- **One context per test.** Use the test's own `context` (`context.newPage()` for a second tab); the fixture watches one context. A context
-  option comes from `test.use` in a `test.describe` (preview test 7b's `javaScriptEnabled: false`, which the fixture does not judge: no
-  script runs, so nothing can write).
+- **One context per test.** Use the test's own `context` (`context.newPage()` for a second tab). A context option comes from `test.use` in a
+  `test.describe`.
+- **The switch-over's specs (v1.3.9).** `switch-over.spec.js` (S1 the choice saved by classic 1.1's own radio at the `cp1` copy, then `REAL_URL`
+  ends at `V1_URL` with `/v1/` routed once to an empty page so the snapshot measures only the root visit; S2 the leaving guard with a routed boot
+  script that sets the marker and a spy over storage, `indexedDB` and `navigator.locks`; S3 and S3n `?v2`; S4, S4a and S4b About's switch,
+  also on a read-only and a `first-load` store; S5 and S5n a failed module load and no JavaScript; S6 the old root's 404s; S7 side by side; S8,
+  S8b and S8c rollback to the `cp1` copy), `firstload-fixtures.spec.js` (S9: one test per seedable fixture and per corrupt case, a literal
+  table keyed by `hw.schema` and the list's readability; a fixture holding `mp.classic: '1'` runs as it is and with the key left out),
+  `switch-over-fault.spec.js` (S10: the `swserver.js` fixture, `v1-missing` on) and, at `/v1/`, `tests/e2e/classic/version-choice.spec.js` (C1 to C9).
+  WebKit's stores open read-only `first-load` here, so a test that writes skips there (`NO_BLOB`).
 - **`seedApp(page, fixtureName, { local, files, seen })`** (`tests/e2e/app/support.js`) seeds a fixture as a known classic user's profile: its list
   **sealed** (`sealedLocal`), `noFirstVisit`, classic's own `lastLoadedVersion` and, from v1.3.3, **the seen keys** (below) (`LOADED` of `store-support.js`), so classic opened later in
   the same test loads it and writes nothing (the `v2-fixtures.spec.js` precedent; the fixtures themselves carry version 1.0 and no seal, which
@@ -1087,18 +1088,14 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   `untestable` or is skipped there with its reason). `seedLocalOnly` sets the same keys without opening IndexedDB at all (a profile with no
   `masterProcrastinator`: `seed()` would create it); **it drops every entry whose value is `null` or `undefined` before writing, as `seed()` does** (it calls
   `localStorage.setItem` itself, which would store the string `'null'`, a value that is not a version and another profile than the absent key a test means).
-- **Reading the boot.** `html[data-mp-boot]` leaves `booting` for `ready`, `second-tab`, `unsupported` or `failed` (`waitBooted`);
+- **Reading the boot.** `html[data-mp-boot]` leaves `booting` for `ready`, `second-tab`, `unsupported`, `leaving` (v1.3.9: the boot script's marker was set) or `failed` (`waitBooted`);
   `bootOf(page)` is `import('/src/main.js')` in `page.evaluate` (the page's own module instance) and its `boot` promise: `status`, `mode`,
-  `cause`, `version`, `build`. The same import gives `store` (`store.addItem(...)`, `store.tasks()`, `store.state()`, `store.idle()`) and
-  `preview` (`{ flush, reset, state }`) of a `ready` page. `#app-status` (`Loaded N items.`, plus ` Read-only (<reason>).`) and `#app`'s
+  `cause`, `version`, `build`. The same import gives `store` (`store.addItem(...)`, `store.tasks()`, `store.state()`, `store.idle()`) of a
+  `ready` page (it also gave `preview` (`{ flush, reset, state }`) of a preview page until v1.3.9). `#app-status` (`Loaded N items.`, plus ` Read-only (<reason>).`) and `#app`'s
   `data-count` are what the page shows.
-- **Never wait for the write-back's timer** (500 ms after a change, at most 2 s after the first of a burst): call `preview.flush()` through
-  the page (`flushPreview`), expect `written` or `idle`, and read the result. Quiet a page (`store.idle()`, `flush`, `preview.state()` is
-  `{ dirty: 0, writing: false, failed: null }`) before comparing `mpPreview` across a step.
-- **The raw readers** (`support.js`): `readPreview(page)` is `mpPreview`'s `kv` (key to value) and `files` (id, name, type, `createdAt`, size), opened
-  only when `indexedDB.databases()` lists it; `realRecordIds(page)` the real `files` store's ids, never creating it; `databaseNames`;
-  `waitPreviewLockFree` (`navigator.locks.query()` shows no held `mp.preview`: wait for it before opening the next preview page after a
-  `pagehide`).
+- **The raw readers** (`support.js`): `realRecordIds(page)` is the real `files` store's ids, never creating it; `databaseNames`; `seedPreviewDb(page,
+  { kv, files })` seeds the preview copy a user made at CP-2a (for `data-copy.spec.js`); to read `mpPreview` back use `snapshot(page).preview`.
+  The write-back helpers of the preview pages (`flushPreview`, `previewState`, `readPreview`, `waitPreviewLockFree`) retired with them at v1.3.9.
 - **The list's helpers (v1.3.6, `tests/e2e/app/support.js`).** `seedList(page, list, { local, files, seen })` seeds a known user whose list is an
   array (or an exact string), sealed, for a spec that builds its own items (files go in only where a Blob can be stored; resolves `{ blobs }`);
   `storedList(page)` and `storedSettings(page)` parse `hw.tasks` and `mp.settings` (or `null`); `cardOfApp(page, title)` is the `listitem` of `#list` whose
@@ -1118,21 +1115,20 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
   counting the `readwrite` transactions made after) and expects `failed` with cause `hidden`, nothing written after it and the next tab
   `ready`; that init script is a string (`addInitScript` of a function's `toString()`), because the page runs it before any module.
-- **Real-mode tests** open `REAL_URL` with `test` from `@playwright/test` (no preview page, no isolation fixture): the first-load steps run
+- **Real-mode tests** open `REAL_URL` (the root page) with `test` from `@playwright/test`: the first-load steps run
   on real fixture data, and classic opened in a second page shows what the store wrote. WebKit's `pre2` fails (no Blob), so its store is
   read-only `first-load`, which real test 1 asserts instead; `mp.protectedFiles` and `mp.lockGen` may be written there. Two `REAL_URL` pages
   of one context share the `mp.tasks` lock and the `storage` events; `holdStale(page)` (`store-support.js`) installed before the `goto` stops
   a page's `storage` events, so `pageshow` with `persisted` can be shown to `resync`; `page.clock.install()` drives the 20-minute tick.
 - **`tests/helpers/stamp-fixture.js`** (v1.3.1; Node only) is behind `stamp.test.js`, `stamp-agreement.test.js` and `stamp-checkout.test.js`:
-  `makeFixture({ git, files, gitattributes })` builds a small site-shaped tree in a temporary folder (`index.html`, `js/a.js`, `next.html`,
-  `src/main.js`, `src/version.js`, `version.json`, `styles/a.css`, `img/a.png` holding CR LF bytes) with the stamp CLI and git run as
+  `makeFixture({ git, files, gitattributes })` builds a small site-shaped tree in a temporary folder (`index.html`, `src/a.js` (the shipped-file
+  cases; one case keeps a `js/a.js` outside `SITE` to show it never changes `build`), `src/main.js`, `src/version.js`, `version.json`, `styles/a.css`, `img/a.png` holding CR LF bytes) with the stamp CLI and git run as
   `fx.cli()` and `fx.git()`. **Every git command and every stamp child runs with `GIT_CONFIG_NOSYSTEM=1`, an empty `GIT_CONFIG_GLOBAL` in the
   fixture's own folder, and an author and committer whose address has no dot**, so no user or system setting (`commit.gpgsign`,
   `core.hooksPath`, `init.templateDir`, `core.autocrlf`) applies. A test that runs git on a fixture uses `gitEnvFor`, never the process's
   own environment, and removes its folder with `fx.cleanup()`.
 - **The shell and the components (v1.3.2).** `shell.spec.js`, `components.spec.js` and `no-movement.spec.js` open `REAL_URL` on a fresh or
-  seeded profile (real-mode tests: `guard()` with no allowance, no isolation fixture); `shell-preview.spec.js` opens `PREVIEW_URL` under the
-  fixture. **A component is tested on `/real.html` through `import('/src/ui/x.js')` in `page.evaluate`**: the import gives the page's own module
+  seeded profile (real-mode tests: `guard()` with no allowance; v1.3.2's `shell-preview.spec.js` retired at v1.3.9). **A component is tested at `/` (`REAL_URL`) through `import('/src/ui/x.js')` in `page.evaluate`**: the import gives the page's own module
   instances (one `current` toast, one open menu, one dialog stack), under the new-app CSP with Trusted Types, so a component that reached for
   `innerHTML` fails the page. A handle a later step needs (a dialog's `result`, a toast's `closed`) is kept on `window.__t` and read back in the
   next `evaluate`; input is real (`page.keyboard`, `locator.click()`). **A toast test installs `page.clock` before the `goto` and pauses it
@@ -1157,9 +1153,8 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
   4.5:1 (text) or 3:1 (the ring) fails and names the pair. `ui-shell.test.js` and `ui-components.test.js` load the modules in Node with no
   `document` or `window` (a module that touches one at import fails), over a small fake document, with `mock.timers` for the date and the
   toast timer.
-- **Settings, themes and the first-load dialogs (v1.3.3).** `themes.spec.js`, `settings.spec.js` and `firstload.spec.js` open `REAL_URL` (real-mode tests, no
-  isolation fixture); `themes-preview.spec.js` opens `PREVIEW_URL` under the fixture (a preview pick must leave every real key and the real database as
-  they were: the isolation snapshots are that test). **The seen keys:** since v1.3.3 the new app opens a dialog on a profile that has not seen it, so
+- **Settings, themes and the first-load dialogs (v1.3.3).** `themes.spec.js`, `settings.spec.js` and `firstload.spec.js` open `REAL_URL` (real-mode tests;
+  v1.3.3's `themes-preview.spec.js` retired at v1.3.9). **The seen keys:** since v1.3.3 the new app opens a dialog on a profile that has not seen it, so
   `seenLocal()` (`{ 'mp.welcomed': '1', 'mp.lastSeenVersion': <the stamp's version> }`) is added by default: `seedApp` and `seedLocalOnly` take
   `seen = true` (a key of `local` wins and a `null` omits it; `seen: false` is a spec of the dialogs, which then seeds its own values), `seedSeen(page)`
   adds them to a profile that is already seeded (`clear: false`, so `shell.spec.js`'s `openReady` and `components.spec.js` keep what they seeded),
@@ -1209,12 +1204,12 @@ Both run the page's boot, `src/main.js`, under the new-app CSP with Trusted Type
     `runFor` the frames (a ripple lives 89 of them, 16 ms each), after **`lightField(page)`** (`change({ count: 200 }, { save: false })`: the page shows a
     light field, nothing is stored) has made a frame cheap once the default 5,000-point checks are done. Waiting for real software-WebGL frames
     failed at 14 workers in three projects (a loaded SwiftShader draws fewer than 9 a second). "Nothing written" is `STORAGE_SPY` (`store-support.js`) read
-    for `mp.settings` and classic's three particle keys; Q11 (preview) runs under the isolation fixture.
+    for `mp.settings` and classic's three particle keys (Q11, the preview's, retired at v1.3.9).
   - **`tests/helpers/classic-fn.js`**: `classicFunctionSource(file, name)` is the text of one `function name(...) { ... }` of a classic file, found by its
     matching braces without a parser (it refuses a brace in a string, template or comment, a regular-expression literal's brace is not handled, and a name
     that is missing or repeated), so a test can run classic's own code as the oracle of a port in a `vm` (`fx-particles-parity.test.js` cuts `animate` and
-    `repelParticles` out of `classicPath('js', 'particles.js')`: always a path from `paths.js`, never a literal root path, since the switch-over points
-    `CLASSIC_DIR` at `v1/`). `functionSourceOf(text, name)` is the same over a string, for its own planted cases.
+    `repelParticles` out of `classicPath('js', 'particles.js')`: always a path from `paths.js`, never a literal root path, since `CLASSIC_DIR` is `v1`
+    from the switch-over). `functionSourceOf(text, name)` is the same over a string, for its own planted cases.
 - **The unit judges of v1.3.3's files.** `theme-presets.test.js` holds the ten presets to classic's `PRESET_THEMES` (the file read through `classicPath` and
   its array evaluated in a `vm`) and to F3's rows read from `proposals/ui-proposals-r2.html`; `theme-engine.test.js` runs the engine over a fake document
   (a style map), a fake `local` and a fake store; `project-md.test.js` runs `marked` in Node (`projectMarkdownToHTML` is pure); `ui-settings.test.js` loads

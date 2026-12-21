@@ -11,8 +11,8 @@ standing instructions and open questions: `docs/decisions.md`. How agents are ru
 **Master Procrastinator**: a fully client-side task manager, live at <https://todo.polimorph.dev>. Vanilla HTML/CSS/JS with
 **no build step and no package manager**. Tasks live in `localStorage`, file blobs (icons, attachments) in IndexedDB. The owner
 built it in three weeks as a college freshman and uses it every day, so **real user data is at stake**: never change storage
-keys or data shapes without a migration. Two apps share one origin and one storage until the switch-over: classic (the root
-`index.html`, `js/`, `css/`, and a byte-for-byte copy in `v1/`) and the new app (`next.html`, `src/`, `styles/`).
+keys or data shapes without a migration. Two apps share one origin and one storage. **Since the switch-over (v1.3.9) the new app is the
+site**: the root `index.html` (real mode), `src/`, `styles/`. Classic 1.1 lives only in `v1/`, served at `/v1/`.
 
 ## Running it
 
@@ -27,11 +27,14 @@ node server/mp-server.mjs --dev --port 8080     # or: npm run serve
 - **Only an allowlist is served** (`server/lib/allowlist.mjs`: `SITE`, `DEV_ONLY`), in every mode. Everything else is a 404 and
   never says why. **A spec or test that needs a path outside the allowlist is a finding, never a new allowlist entry.**
   A version that adds a served path changes `allowlist.mjs`, `deploy/Dockerfile` and `.dockerignore` in one commit.
-- `--dev` is loopback only and adds `tests/harness/`, `/real.html` (the new app in real mode), `/__dev/fault` and `/__dev/ref/`.
-  Production mode is the same server without `--dev`.
+- `--dev` is loopback only and adds `tests/harness/`, `/__dev/fault` (modes `dummy-sw` and `v1-missing`) and `/__dev/ref/`
+  (`/real.html` retired at the switch-over: a 404). Production mode is the same server without `--dev`.
 - Every response carries the header set of `server/lib/headers.mjs`, dev included, so tests run under the production policy.
-  Classic gets the classic CSP (no inline script, nothing from another origin); `next.html` and `/real.html` get the stricter
-  new-app CSP with Trusted Types. `CSP_MODE` is `enforce` (default) or `report-only`; anything else exits 2.
+  The root page (`/` and `/index.html`, the new app) gets the stricter new-app CSP with Trusted Types; every other document, `/v1/`
+  included, gets the classic CSP (no inline script, nothing from another origin). `CSP_MODE` is `enforce` (default) or `report-only`;
+  anything else exits 2.
+- `/next.html` answers a 308 to `/` (the query kept, `no-cache`). A 404 or 5xx under `/v1/` is a fixed page (`server/lib/v1page.mjs`, no
+  script) whose one link opens the new version (`/?v2`), so a broken `/v1/` never strands a browser that chose classic.
 - `/sw.js` is a route: the root's `sw.js` if present, else the built-in tombstone that retires installed service workers.
 - `GET /api/health` answers `{"ok":true,"reminders":"off|on|misconfigured"}`; the optional `server/routes/reminders.mjs` arrives in v1.8.
 
@@ -39,10 +42,10 @@ Detail: docs/codebase.md, Running it.
 
 ## Layout
 
-Classic (plain globals, loaded in this order from `index.html`: `globals, store, untrusted, utils, slider, particles, themeSystem,
-shadowPicker, triggers, app`):
+Classic lives only in `v1/` (plain globals, loaded in this order from `v1/index.html`: `globals, store, untrusted, utils, slider, particles,
+themeSystem, shadowPicker, triggers, app`); the paths below are under `v1/`:
 
-- `index.html`: all classic markup, dialogs and the card template. Loads only local files from `vendor/`.
+- `v1/index.html`: all classic markup, dialogs and the card template. Loads only local files from `vendor/`.
 - `js/globals.js`: `VERSION`, `els`, `state`, IndexedDB constants, the three.js scene (renderer is `null` without WebGL).
 - `js/store.js`: classic's storage layer. **`tasksCommit` is the one function that writes `hw.tasks`**; also seal, load check, `storage`-event
   sync, Put back rule, file layer, `themesCommit`.
@@ -51,14 +54,15 @@ shadowPicker, triggers, app`):
 - `js/app.js`: `render()` (read-only), CRUD through `tasksCommit`, export, shortcuts, `initApp`.
 - `js/triggers.js`: button wiring, import, settings toggles, the `storage` listener.
 - `js/themeSystem.js`, `js/particles.js`, `js/slider.js`, `js/shadowPicker.js`: themes and editor, the three.js background, widgets.
-- `css/*.css`: one file per concern. `v1/`: classic's snapshot, served at `/v1/`, equal to the root classic.
-- `ABOUT.md`, `version-readmes/<major>.<minor>.md`: classic's About and "What's new" notes (from 1.3 the new app's notes live there too).
+- `css/*.css`: one file per concern. `v1/` holds its own `img/`, `vendor/`, `ABOUT.md` and `version-readmes/1.1.md`.
+- Root `ABOUT.md` and `version-readmes/<major>.<minor>.md` (from 1.3): the new app's About text and "What's new" notes.
 
 The new app (ES modules, no DOM in `src/core/`):
 
-- `next.html`: the page and its static shell; declares its mode with `<meta name="mp-mode">` (only `real` is real mode). `/real.html` is
-  the same bytes in real mode. `styles/*.css`: eleven sheets; `tokens.css` is the only sheet with color literals.
-- `src/main.js`: the boot (theme engine, shell, preview copy, store, first load, particles, 20-minute tick).
+- `index.html` (the root page): the new app's static shell; declares its mode with `<meta name="mp-mode" content="real">` (only `real` is
+  real mode; no page declares preview mode now). `styles/*.css`: eleven sheets; `tokens.css` is the only sheet with color literals.
+- `src/boot/classic.js`: the one plain script, first in `index.html`: if `mp.classic` is `'1'` and the URL has no `?v2`, `location.replace('v1/')`.
+- `src/main.js`: the boot (leaving guard, theme engine, shell, store, first load, particles, 20-minute tick; preview mode's code is dormant).
 - `src/core/adapters.js`: **the only module that touches `localStorage`, `indexedDB` and `navigator.locks`**; also the lock token
   (`withTasksLock`), the fresh-read guard, `mpPreview` access; **`deleteDatabase` appears only here, only for `mpPreview`** (`createPreviewCopyAdapter`, real mode's copy lifecycle).
 - `src/core/schema.js`, `ids.js`, `bus.js`, `semver.js`: parsing and views, ids, bus, versions. A view is never written.
@@ -73,12 +77,12 @@ The new app (ES modules, no DOM in `src/core/`):
 - `src/ui/`: shell, `dialogs.js`, `toasts.js`, `menus.js`, `select.js`, tabs, `project-md.js` (the one HTML sink), `firstload.js`, `settings/`, `raster.js`, `preview-banner.js`, `pointer-drag.js` (the one drag engine, pointer events only), and the list: `list.js`, `list-model.js` (`WORDS`, the pure rules), `card.js`, `actions.js`, `searchbar.js`, `sort.js`, `md-dom.js`; and the task dialog: `dialog-task.js`, `task-model.js` (`TASK_WORDS`), `keyboard.js` (`N`'s guards, Ctrl+S); and the Data surfaces: `data-model.js` (`DATA_WORDS`, every sentence), `download.js` (the one object URL), `exporter.js` (the one export), `notices.js`, `foreign.js` (the old-tab question), `import.js`, `settings/data.js`.
 - `src/theme/`: `presets.js` (the one `src/` file with color literals) `engine.js` (the theme engine; a pick is the only theme write) and `usercolor.js` (`applyUserColor`, the one helper for user colors).
 - `src/fx/`: `particles.js` (the one module that imports three.js) and `control.js` (the particle settings).
-- `src/ABOUT.md`, `src/version.js`, `version.json`: the new app's About text; the stamp's two files, written only by `tools/stamp.mjs`.
+- `src/version.js`, `version.json`: the stamp's two files, written only by `tools/stamp.mjs`.
 - `vendor/`: libraries and fonts copied from npm tarballs, never edited; `vendor/MANIFEST.json` lists every file.
 
 Server, tools and tests:
 
-- `server/mp-server.mjs`, `server/lib/`: the static server and its libraries.
+- `server/mp-server.mjs`, `server/lib/`: the static server and its libraries (`v1page.mjs`: the `/v1/` page).
 - `tools/`: `look.mjs` (the look check), `check-host.mjs`, `check-container.mjs`, `doctor.mjs`, `stamp.mjs` (Finalize only).
 - `deploy/`, `.dockerignore`: the production image and compose files. `package.json`, `playwright.config.js`: dev tooling only.
 - `tests/`: `unit/`, `server/`, `e2e/` (classic, core, app, infra, sw, helpers), `helpers/` (its README is the guide), `harness/`, `fixtures/`.
@@ -96,7 +100,9 @@ Detail: docs/codebase.md, Layout.
 - `hw.tasksSeal`: `"<length>:<8 hex>"` of the exact `hw.tasks` string. Writers write the seal first, then the list.
   `hw.tasksSealBroken`: a timestamp marker of a broken seal (a classic 1.0 tab wrote the list; also written by Keep).
 - `hw.sort`, `hw.particles`, `hw.particlesCount`, `hw.particlesMax` (capped at 1,000,000). `hw.autosaveAttachments` is old data, left alone.
-- `mp.classic`: `'1'` for "Stay on 1.1", written by classic's two radios only.
+- `mp.classic`: `'1'` for "stay on classic". Set by classic's "Stay on 1.1" radio and the new app's About "Always open classic" switch
+  (`src/ui/settings/about.js`); cleared by the other radio, classic's "Try the new version →" links and that switch. **Read only by
+  `src/boot/classic.js`**, never for a `?v2` load. Never exported or backed up.
 - `hw.mp_custom_themes_v1`, `hw.mp_active_theme_v1`: themes. The new app writes the active key only on a user's pick.
 - `mp.pendingDeletes` (`[{ id, notBefore }]`), `mp.protectedFiles` (`[id]`, v2 writes it): the deferred file deletion.
 - `mp.settings` (object), `mp.tiles` (`{ colors, icons }`): the new app's. Particle fields and `sort` are seeded from classic's `hw.particles*` and `hw.sort` until the first change (the new app never writes those).
@@ -122,7 +128,7 @@ Detail: docs/codebase.md, Data model.
 
 Classic:
 
-- **`hw.tasks` is written only by `tasksCommit`** (`js/store.js`; a unit test greps). `apply(list, ctx)` patches the freshly read list by id,
+- **`hw.tasks` is written only by `tasksCommit`** (`v1/js/store.js`; a unit test greps). `apply(list, ctx)` patches the freshly read list by id,
   never writes from `state.tasks`, never `await`s, `confirm`s or `alert`s between read and write, and never copies a task with
   `Object.assign` (spread or `defineData`, so `__proto__` stays data). `render()` only reads. Nothing writes on focus, visibility, unload or the tick.
 - `state.loaded` and `state.unreadable` gate every mutation. Classic's `storage` listener acts only on keys classic owns and calls
@@ -138,10 +144,10 @@ Classic:
 - **Task text is user content**: a description goes through `renderDescription`, a title, name, error or notice through `textContent`. Never raw strings to `innerHTML`.
 - **Stored and imported files are untrusted**: a kind comes from the bytes (`fileKind`), never `rec.type`. An `<img>` gets a `blob:` URL only for a
   sniffed safe image; SVG and odd images are rasterized; one object URL per file and type across draws (`listObjectURL`).
-- Classic exists twice (root and `v1/`): **a classic fix edits both copies in one commit** (`cp js/app.js v1/js/app.js`). `VERSION` is the same in both and `v1/` stays at 1.1.
-- Bump `VERSION` in `js/globals.js` and add `version-readmes/<major>.<minor>.md` for each user-visible release.
-- `index.html` loads only local files, has no inline event handler, and every local `<script src>` and stylesheet ends in `?v=<major>.<minor>` of `VERSION`
-  (all change together; a test fails otherwise). To change a library, pack it from npm, check its sha512 against the registry, add the files and manifest rows under `vendor/`.
+- Classic exists once, in `v1/`: **a classic fix edits `v1/` only** (the byte-equality test retired at the switch-over). `VERSION` in
+  `v1/js/globals.js` stays 1.1. A user-visible release of the new app adds `version-readmes/<major>.<minor>.md` (root) and the stamp's version.
+- `v1/index.html` loads only local files, has no inline event handler, and every local `<script src>` and stylesheet ends in `?v=<major>.<minor>` of `VERSION`
+  (all change together; a test fails otherwise; `index.html` of the new app carries no `?v=`). To change a library, pack it from npm, check its sha512 against the registry, add the files and manifest rows under `vendor/`.
 - **The app makes no network requests at all.** Anything that sends data must be opt-in, say so in the UI and the README.
 - Keep the original feel: typing and glitch title in Share Tech Mono, particles, translucent rounded panels. No frameworks, bundlers or runtime npm dependencies in the shipped site.
 - Theme colors come from CSS variables; never hard-code colors in new UI. The design reference is **F3 · Rail** in `proposals/ui-proposals-r2.html`. The new app's buttons are solid (U4).
@@ -155,7 +161,8 @@ The new app:
 - **A reference is never removed before it is protected.** `mp.protectedFiles` shrinks only on a complete view. A stored array is never spread into a call's arguments.
 - Only `store.js` writes `hw.tasks`, its seal, the marker, `mp.sealBrokenHandled`, the three group keys and (via `tx.setActiveTheme`) `hw.mp_active_theme_v1`, and `tx.markSeen` is the one writer of the seen keys. Only `migrate.js` writes the first-load keys. Only `adapters.js` writes `mp.lockGen`. `navigator.storage` only in `storage.js`. `io.js` writes only through `run`'s `tx`, `createBackup` and `putPlan`/`cleanUp`.
 - Inline data is never lost (D27); only `moveInlineItem` may pass the inline guard. An undo restores a field only while the item still holds what the action wrote.
-- **The page declares its mode.** Preview mode works on a copy and writes only `mpPreview`; it never takes `mp.tasks` or `mp.lockGen`. **Every preview e2e test uses the isolation fixture** (`tests/helpers/isolation.js`).
+- **The page declares its mode.** Preview mode (dormant since the switch-over: no page declares it) works on a copy and writes only `mpPreview`; it never takes `mp.tasks` or `mp.lockGen`. The isolation fixture and the preview e2e specs retired; `tests/helpers/snapshot.js` (every storage entry, `mpPreview` included) proves a visit wrote nothing.
+- **The boot script and the choice.** `src/boot/classic.js` is the only file of `src/boot/`, a plain script that reads only `localStorage.getItem('mp.classic')` (the storage rule's one named exception) and is the only file of `src/` that navigates (`location.replace('v1/')`; `core-greps`' navigation rule); `src/ui/settings/about.js` is the only other file that touches the key (`set(…, '1')` or `remove`; the choice rule). An always-classic visit writes nothing (S1, S2).
 - **New UI takes text, never HTML**: `textContent` or attribute values; no `alert`, `confirm`, `prompt`. HTML sinks, `createPolicy` and `fetch` appear only where `core-greps.test.js` allows (`project-md.js` is the one sink). No `eval`, no dynamic `import(`, `fetch` only to a same-origin literal URL.
 - Every color is a token of `styles/tokens.css` (no color literal elsewhere except `src/theme/presets.js`), no `url(` in `styles/`, font weights 400, 600 and 800 only. The focus ring is `var(--focus)`.
 - **A pick is the only theme write.** `attach`, `refresh` and `onChange` only read. A theme's name is text. An unknown active id shows Midnight and leaves the key alone.
@@ -191,7 +198,7 @@ Detail: docs/codebase.md, Known pitfalls.
 ## Testing
 
 Run from the repository root with Node 24 and the pinned dev dependency (`npm ci --offline`; never `npm install` something new, never
-`npx playwright install`). `npm test` takes about 22 minutes on the 28-CPU WSL machine with `MP_WORKERS=14`.
+`npx playwright install`). `npm test` takes about 18 minutes on the 28-CPU WSL machine with `MP_WORKERS=12` (the e2e first pass 15.5).
 
 | Command | What it runs |
 |---|---|
@@ -212,9 +219,11 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 - **The console guard** (`tests/helpers/guard.js`): call `guard()` at the top of a spec. It fails on any console error, page error, CSP violation or request to another origin.
   Allowances go in the spec that needs them, with a reason (`guard({ allow: [{ match, reason, kind }] })`). Never edit `guard.js` to allow something.
 - **Fixtures** (`tests/fixtures/v1-*.json`, `v2-*.json`) are data, never code, and may be hostile. Seed with `seed(page, { local, files })` then `page.goto(CLASSIC_URL)`.
-- **Entry URLs and paths.** Use `CLASSIC_URL`, `V1_URL`, `PREVIEW_URL`, `REAL_URL` from `tests/helpers/urls.js` (never `page.goto('/')`) and `classicPath()` / `classicPathIn()`
-  from `tests/helpers/paths.js` (never `readFileSync('index.html')`); `specs-grep.test.js` fails otherwise. Specs never write `PREVIEW_URL` or `REAL_URL` out.
-- **Characterization.** 22 classic specs wrap their tests in `characterize((base, dir) => ...)` and run at `/` and at `/v1/` (1,629 tests); every navigation passes `base`.
+- **Entry URLs and paths.** Use `CLASSIC_URL` (`'/v1/'`, the same as `V1_URL`) and `REAL_URL` (`'/'`, the new app) from `tests/helpers/urls.js` (never `page.goto('/')`), `classicPath()` /
+  `classicPathIn()` for classic's files (folder `v1`) and `APP_PAGE` (`'index.html'`, the new app's page) from `tests/helpers/paths.js` (never `readFileSync('index.html')`);
+  `specs-grep.test.js` fails otherwise. Specs never write `REAL_URL` out (`PREVIEW_URL` and `/real.html` are gone), except S6's two old-root literals (`// paths-ok:`).
+- **Characterization.** 22 classic specs wrap their tests in `characterize((base, dir) => ...)` and run at `/v1/` only (813 tests); every navigation passes `base`.
+- **The switch-over's specs** (`tests/e2e/app/`): `switch-over.spec.js` (S1 to S8c: the always-classic visit writes nothing, the leaving guard, `?v2`, About's switch, the failed module, side by side, rollback to the `cp1` copy), `firstload-fixtures.spec.js` (S9: the first real load from every fixture), `switch-over-fault.spec.js` (S10: the `/v1/` page), and `tests/e2e/classic/version-choice.spec.js` (C1 to C9).
   Behaviour that is a bug in roadmap §10 is a `test.fail()` titled with its B-id; anything odd that is not a numbered bug is pinned as it is. A spec never changes app code.
 - **Readiness.** Classic specs wait for the first render and `state.loaded` (`waitForApp`, `waitForLoaded`, `gotoClassic`). Classic's store, sync and rest specs use `noWebGL`.
 - Tests that copy or read the site's files iterate `SITE` or `listSiteFiles`. Service workers are allowed only in the `sw` project and `tests/e2e/sw/`.

@@ -92,9 +92,11 @@ describe("README.md's Development section (v1.1.6, item 16)", () => {
   test("the layout table names the folders and files the brief lists, and each one exists", () => {
     const readme = read('README.md');
     const layout = sectionOf(readme, 'Project layout');
-    for (const row of ['store', 'untrusted', 'server/', 'tests/', 'tools/', 'deploy/']) assert.ok(layout.includes(row), `the layout table has ${row}`);
-    for (const dir of ['server', 'tests', 'tools', 'deploy', 'js', 'css', 'vendor', 'version-readmes', 'proposals', 'docs']) assert.ok(exists(dir), dir);
-    assert.ok(exists('js/store.js') && exists('js/untrusted.js'));
+    // Changes on purpose at the switch-over (v1.3.9): classic's js/ and css/ are in v1/ (the table names them there), the root page is the new app's.
+    for (const row of ['store', 'untrusted', 'v1/', 'server/', 'tests/', 'tools/', 'deploy/']) assert.ok(layout.includes(row), `the layout table has ${row}`);
+    for (const dir of ['server', 'tests', 'tools', 'deploy', 'v1/js', 'v1/css', 'vendor', 'version-readmes', 'proposals', 'docs']) assert.ok(exists(dir), dir);
+    assert.ok(exists('v1/js/store.js') && exists('v1/js/untrusted.js') && exists('src/boot/classic.js'));
+    assert.ok(!exists('js') && !exists('css'), "classic's folders left the root");
   });
 
   test('sectionOf reads one section and stops at the next heading', () => {

@@ -22,7 +22,7 @@ export const PLACEHOLDER = '0000000000000000';
 export function fixtureFiles() {
   return {
     'index.html': '<!doctype html>\r\n<title>classic</title>\r\n',
-    'js/a.js': 'export const a = 1;\r\n// two lines\r\n',
+    'src/a.js': 'export const a = 1;\r\n// two lines\r\n',
     'next.html': '<!doctype html>\r\n<title>new</title>\r\n',
     'src/main.js': 'export const main = 1;\r\n',
     'styles/a.css': 'body {\r\n  margin: 0;\r\n}\r\n',

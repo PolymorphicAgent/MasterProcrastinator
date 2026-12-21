@@ -1,7 +1,7 @@
 // The task dialog beside other tabs (v1.3.7; roadmap section 4.4: a tab keeps only UI drafts, so a Save patches the FRESH item): a task another tab deleted is
 // offered Save as new (every field of the copy read at the open, a fresh id, at the top) or Discard; another tab's reorder, rename, added or removed
-// attachment is kept; the later save wins a field both changed. Two pages of one context: v2 and v2, and v2 and classic 1.1 at the root (`openClassic`, its
-// pages without WebGL). Real mode on /real.html, the three Chromium projects.
+// attachment is kept; the later save wins a field both changed. Two pages of one context: v2 and v2, and v2 and classic 1.1 at /v1/ (`CLASSIC_URL`, `openClassic`, its
+// pages without WebGL). Real mode at `/`, the three Chromium projects.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   TT1   Save as new ignoring `from` (the copy loses the seed's description and its unknown field)

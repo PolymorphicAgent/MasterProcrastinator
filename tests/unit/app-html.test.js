@@ -1,7 +1,11 @@
-// next.html (v1.3.1, item 1 and item 4's page test; v1.3.2, item 1 and item 20): the new app's page. It is markup only: one module script, no
+// index.html, the new app's page (v1.3.1, item 1 and item 4's page test; v1.3.2, item 1 and item 20; since the switch-over, v1.3.9, item 20, the root page,
+// read as APP_PAGE; this file was next-html.test.js). It is markup only: two scripts (the boot script, then the one module), no
 // inline script or handler, nothing from another origin, every reference relative and served, the one mode marker, the banner's, the shell's and the
 // fallback's ids and texts. The expectations are spelled out here on purpose.
 //
+// Changes on purpose at the switch-over (v1.3.9): the page is the root `index.html` (APP_PAGE) and declares `real` (one marker, the real one); the title is
+// "Master Procrastinator"; exactly two <script> elements, the first `src="src/boot/classic.js"` with no other attribute and before every stylesheet link, the
+// second the module; the fallback's and the banner's links are `v1/`; the footer span is compared with `v1/index.html`'s.
 // Changes on purpose in v1.3.2: the page is the shell (header, progress, toolbar, layout, footer, #toasts) with v1.3.1's banner and fallback kept;
 // the one absolute-URL exception is the footer's first <span>, which must equal classic's byte for byte and which every other check runs without.
 // Changes on purpose in v1.3.7: the page links a tenth sheet (`styles/task.css`, after `list.css` and before `overlays.css`), eleven stylesheet links with the fonts.
@@ -17,13 +21,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
 import { isAllowed } from '../../server/lib/allowlist.mjs';
-import { PREVIEW_MARKER, REAL_MARKER } from '../../server/lib/realpage.mjs';
-import { REPO_ROOT, classicPath } from '../helpers/paths.js';
+import { APP_PAGE, REPO_ROOT, classicPath } from '../helpers/paths.js';
 import { htmlReferences, localTarget, trackedFiles } from '../helpers/repo-lint.js';
 
-const read = () => fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
+const PREVIEW_MARKER = '<meta name="mp-mode" content="preview">';
+const REAL_MARKER = '<meta name="mp-mode" content="real">';
+const read = () => fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
 
-/** The first <span>...</span> of classic's footer in index.html: the page's one text with absolute URLs, copied byte for byte. */
+/** The first <span>...</span> of classic's footer in v1/index.html: the page's one text with absolute URLs, copied byte for byte. */
 const classicFooterSpan = () => {
   const m = fs.readFileSync(classicPath('index.html'), 'utf8').match(/<footer class="app-footer">\s*(<span>[\s\S]*?<\/span>)/);
   assert.ok(m, "index.html's footer span");
@@ -38,10 +43,14 @@ function pageProblems(page, { files = [], marker = true, footer = classicFooterS
   if (count(page, footer) !== 1) out.push(`the classic footer span occurs ${count(page, footer)} times`);
   const html = page.split(footer).join(''); // every other check runs on the page without that exact text
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  if ((html.match(/<script\b/gi) || []).length !== 1 || scripts.length !== 1) out.push('not exactly one <script>');
+  if ((html.match(/<script\b/gi) || []).length !== 2 || scripts.length !== 2) out.push('not exactly two <script> elements');
   else {
-    const [, attrs, body] = scripts[0];
-    if (!/^\s*type="module"\s+src="src\/main\.js"\s*$/.test(attrs)) out.push(`the script is not type="module" src="src/main.js" (${attrs.trim()})`);
+    const [[bootTag, bootAttrs, bootBody], [, attrs, body]] = scripts;
+    if (!/^\s*src="src\/boot\/classic\.js"\s*$/.test(bootAttrs)) out.push(`the first script is not src="src/boot/classic.js" with no other attribute (${bootAttrs.trim()})`);
+    if (bootBody !== '') out.push('the boot script has content');
+    const firstSheet = html.search(/<link\b[^>]*rel="stylesheet"/i);
+    if (firstSheet !== -1 && html.indexOf(bootTag) > firstSheet) out.push('the boot script comes after a stylesheet');
+    if (!/^\s*type="module"\s+src="src\/main\.js"\s*$/.test(attrs)) out.push(`the second script is not type="module" src="src/main.js" (${attrs.trim()})`);
     if (body !== '') out.push('the script has content');
   }
   for (const tag of html.matchAll(/<[a-z][^>]*>/gi)) {
@@ -59,21 +68,22 @@ function pageProblems(page, { files = [], marker = true, footer = classicFooterS
     if (target === null) continue;
     const bare = target === '.' || target === './' ? '' : target;
     if (!isAllowed(bare, { dev: false, caseInsensitive: false })) out.push(`${ref} is not served`);
-    else if (bare !== '' && files.length && !files.includes(bare)) out.push(`${ref} is no tracked file (exact case)`);
+    else if (bare !== '' && !bare.endsWith('/') && files.length && !files.includes(bare)) out.push(`${ref} is no tracked file (exact case)`);
   }
-  if (marker && count(html, PREVIEW_MARKER) !== 1) out.push(`the preview marker occurs ${count(html, PREVIEW_MARKER)} times`);
-  if (count(html, REAL_MARKER) !== 0) out.push('the real marker is present');
+  if (marker && count(html, REAL_MARKER) !== 1) out.push(`the real marker occurs ${count(html, REAL_MARKER)} times`);
+  if (count(html, PREVIEW_MARKER) !== 0) out.push('the preview marker is present');
+  if (!html.includes('<title>Master Procrastinator</title>')) out.push('the title is not "Master Procrastinator"');
   if ((html.match(/<meta\s+name="mp-mode"/g) || []).length !== 1) out.push('not exactly one mp-mode meta');
   return out;
 }
 
-describe('next.html', () => {
+describe('index.html, the new app', () => {
   let files;
   before(async () => {
     files = await trackedFiles();
   });
 
-  test('has no problems: one module script, no inline script or handler, no foreign URL outside the footer span, every reference relative, served and tracked', () => {
+  test('has no problems: the boot script and the one module script, no inline script or handler, no foreign URL outside the footer span, every reference relative, served and tracked', () => {
     assert.deepEqual(pageProblems(read(), { files }), []);
   });
 
@@ -81,7 +91,7 @@ describe('next.html', () => {
     const html = read().split(classicFooterSpan()).join('');
     const refs = htmlReferences(html);
     for (const r of [
-      'img/favicon.ico', 'img/1920.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/main.js', './',
+      'img/favicon.ico', 'img/1920.png', 'vendor/fonts/2026-12-05/fonts.css', 'src/boot/classic.js', 'src/main.js', 'v1/',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-400-normal.woff2',
       'vendor/@fontsource/inter/5.3.0/files/inter-latin-600-normal.woff2',
       'vendor/@fontsource/share-tech-mono/5.3.0/files/share-tech-mono-latin-400-normal.woff2',
@@ -91,7 +101,7 @@ describe('next.html', () => {
     }
     for (const r of refs) {
       const t = localTarget(r, '');
-      if (t === null || t === '.' || t === './' || t === '') continue;
+      if (t === null || t === '.' || t === './' || t === '' || t.endsWith('/')) continue;
       assert.ok(fs.statSync(path.join(REPO_ROOT, ...t.split('/'))).isFile(), r);
     }
   });
@@ -148,12 +158,12 @@ describe('next.html', () => {
   test('the banner text, the link texts and the fallback', () => {
     const html = read();
     assert.match(html, /<p class="preview-banner-text">Preview: changes here don't affect your real tasks<\/p>/);
-    assert.match(html, /<a id="preview-real-link" class="preview-link" href="\.\/">Open the real app<\/a>/);
+    assert.match(html, /<a id="preview-real-link" class="preview-link" href="v1\/">Open the real app<\/a>/);
     assert.match(html, />Reset from real data<\/button>/);
     assert.match(html, /<p id="preview-confirm-text">Replace this preview with a fresh copy of your real tasks\?<\/p>/);
     const fallback = html.match(/<div id="boot-fallback"[\s\S]*?<\/div>/)[0];
     assert.match(fallback, /<noscript>[\s\S]*The new version needs JavaScript\.[\s\S]*<\/noscript>/);
-    assert.match(fallback, /<a href="\.\/">open the real app<\/a>/);
+    assert.match(fallback, /<p>The new version is loading\. If nothing happens, <a href="v1\/">open the classic version<\/a>\.<\/p>/);
     assert.match(html, /<p id="preview-status" class="preview-status" role="status" aria-live="polite"><\/p>/);
   });
 
@@ -190,10 +200,16 @@ describe('next.html', () => {
     assert.equal(count(html, '<main'), 1);
   });
 
-  test('exactly the mode marker of the brief, once', () => {
+  test('exactly one mode marker, `real`, the title, and the boot script first after the meta tags', () => {
     const html = read();
-    assert.equal(html.split(PREVIEW_MARKER).length - 1, 1);
-    assert.equal(html.split(REAL_MARKER).length - 1, 0);
+    assert.equal(html.split(REAL_MARKER).length - 1, 1);
+    assert.equal(html.split(PREVIEW_MARKER).length - 1, 0);
+    assert.ok(html.includes('<title>Master Procrastinator</title>'));
+    const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
+    const lines = head.split('\n').map((l) => l.trim()).filter(Boolean);
+    const at = lines.indexOf('<script src="src/boot/classic.js"></script>');
+    assert.ok(at > 0, 'the boot script is in the head');
+    assert.ok(lines.slice(1, at).every((l) => l.startsWith('<meta ') || l.startsWith('<title>')), 'only meta tags (and the title) come before it');
   });
 
   test('LF line endings, indentation of two spaces', () => {
@@ -222,17 +238,21 @@ describe('the page judge, on planted pages (it can fail)', () => {
   const known = [...new Set(htmlReferences(good.split(classicFooterSpan()).join('')).map((r) => localTarget(r, '')).filter((t) => t))];
   const cases = [
     ['an inline onclick', swap('<div id="app" class="app" data-view="list">', '<div id="app" class="app" data-view="list" onclick="x()">'), /inline event handler/],
-    ['href="/" on the real-app link', swap('href="./">Open the real app', 'href="/">Open the real app'), /non-relative reference \//],
-    ['a second mode marker', swap('</head>', `${PREVIEW_MARKER}\n</head>`), /marker occurs 2 times/],
-    ["the marker spelled content='preview'", swap(PREVIEW_MARKER, "<meta name=\"mp-mode\" content='preview'>"), /marker occurs 0 times/],
-    ['a <script> without type', swap('<script type="module" src="src/main.js"></script>', '<script src="src/main.js"></script>'), /not type="module"/],
-    ['an inline script', swap('</body>', '<script type="module">1</script></body>'), /not exactly one <script>/],
+    ['href="/" on the classic link of the banner', swap('href="v1/">Open the real app', 'href="/">Open the real app'), /non-relative reference \//],
+    ['a second mode marker', swap('</head>', `${REAL_MARKER}\n</head>`), /marker occurs 2 times/],
+    ["the marker spelled content='real'", swap(REAL_MARKER, "<meta name=\"mp-mode\" content='real'>"), /marker occurs 0 times/],
+    ['a <script> without type for the module', swap('<script type="module" src="src/main.js"></script>', '<script src="src/main.js"></script>'), /not type="module"/],
+    ['an inline script', swap('</body>', '<script type="module">1</script></body>'), /not exactly two <script>/],
+    ['defer on the boot script', swap('<script src="src/boot/classic.js"></script>', '<script defer src="src/boot/classic.js"></script>'), /first script is not src/],
+    ['a ?v= on the boot script', swap('src/boot/classic.js"', 'src/boot/classic.js?v=1.3"'), /first script is not src/],
+    ['the boot script after a stylesheet', swap('  <script src="src/boot/classic.js"></script>\n', '').replace('</head>', '  <script src="src/boot/classic.js"></script>\n</head>'), /comes after a stylesheet/],
+    ['a preview title', swap('<title>Master Procrastinator</title>', '<title>Master Procrastinator (preview)</title>'), /title is not/],
     ['an iframe', swap('</body>', '<iframe src="x.html"></iframe></body>'), /<iframe/],
     ['a foreign URL', swap('href="img/favicon.ico"', 'href="https://x.test/f.ico"'), /http\(s\) URL/],
     ['an https link outside the footer span', swap('<p id="app-status" class="app-status"></p>', '<p id="app-status" class="app-status"><a href="https://x.test/">x</a></p>'), /http\(s\) URL|non-relative/],
     ['a changed character in the footer span', swap('Static', 'Statik'), /footer span occurs 0 times|http\(s\) URL/],
     ['a reference outside the allowlist', swap('href="img/favicon.ico"', 'href="docs/x.png"'), /not served/],
-    ['the real marker', swap(PREVIEW_MARKER, REAL_MARKER), /real marker is present|occurs 0 times/],
+    ['the preview marker', swap(REAL_MARKER, PREVIEW_MARKER), /preview marker is present|occurs 0 times/],
   ];
   for (const [name, html, re] of cases) {
     test(name, () => {

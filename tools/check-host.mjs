@@ -18,8 +18,12 @@
 // rule (Content-Type, Cache-Control, HSTS), cut to 100 printable characters. Never a body, a cookie, the X-MP-Root value
 // (a --dev server's folder), a CSP's text (only the names of the directives that differ), or an absolute path.
 //
-// `private-paths` probes the fixed private files, the encoded spellings, /__dev/ and /real.html (the dev server's real-mode
-// page, a 404 in production since v1.3.1), then each private directory (tests/, docs/, proposals/, tools/, node_modules/) and
+// `switch-over` (v1.3.9) checks the two answers that protect the way back: /next.html is a 308 to /, and a missing file under /v1/
+// is the server's /v1/ page. It is the last check of both lists (the 12th line of --public).
+//
+// `private-paths` probes the fixed private files (classic's old root `/js/app.js` and `/css/styles.css` and the retired dev page
+// `/real.html` are 404s since the switch-over), the encoded spellings (which start inside an allowed directory, `/src/` and `/v1/`),
+// /__dev/, then each private directory (tests/, docs/, proposals/, tools/, node_modules/) and
 // each DEV_ONLY entry with a directory probe and the first file under it.
 //
 // Importing this file prints nothing and starts nothing.
@@ -34,8 +38,8 @@ import zlib from 'node:zlib';
 export const USAGE = 'usage: node tools/check-host.mjs (--origin <http(s)://host[:port]> | --public <https://host>) [--repo <dir>] [--json]';
 
 /** The checks of each mode, in the order they run. A test pins these lists: a check that is dropped must fail it. */
-export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip']);
-export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered']);
+export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over']);
+export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'switch-over']);
 
 const USER_AGENT = 'mp-check-host/1';
 const TIMEOUT_MS = 15_000;
@@ -290,16 +294,18 @@ const attrOf = (tag, name) => {
 /**
  * The URLs (path and query) that `cache-as-delivered` probes, taken from the HTML that was delivered: the first same-origin
  * script, the first same-origin stylesheet and the first script outside vendor/, in that order, without repeats. Commented-out
- * tags, links that are not stylesheets (icons) and anything on another host are ignored.
+ * tags, links that are not stylesheets (icons) and anything on another host are ignored. `basePath` is the path the page was
+ * delivered at ('/' for the root page, '/v1/' for classic's): relative URLs resolve against it, as a browser would, and
+ * "outside vendor/" means outside `${basePath}vendor/`.
  */
-export function probesFromHtml(html) {
+export function probesFromHtml(html, basePath = '/') {
   const text = stripHtmlComments(String(html));
   const local = (raw) => {
     if (raw === undefined || raw === '') return null;
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) return null;
     let u;
     try {
-      u = new URL(raw, 'http://probe.invalid/');
+      u = new URL(raw, `http://probe.invalid${basePath}`);
     } catch {
       return null;
     }
@@ -317,14 +323,14 @@ export function probesFromHtml(html) {
     const p = local(attrOf(m[0], 'href'));
     if (p) sheets.push(p);
   }
-  const picked = [scripts[0], sheets[0], scripts.find((p) => !p.startsWith('/vendor/'))].filter(Boolean);
+  const picked = [scripts[0], sheets[0], scripts.find((p) => !p.startsWith(`${basePath}vendor/`))].filter(Boolean);
   return [...new Set(picked)];
 }
 
 const FIXED_PRIVATE = [
   '/package.json', '/package-lock.json', '/server/mp-server.mjs', '/deploy/.env', '/.git/HEAD', '/latest.json', '/.env',
-  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/', '/real.html',
-  '/..%2fpackage.json', '/%2e%2e/package.json', '/js/..%2f..%2fpackage.json', '/js%5capp.js', '/index.html%00',
+  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/', '/real.html', '/js/app.js', '/css/styles.css',
+  '/..%2fpackage.json', '/%2e%2e/package.json', '/src/..%2f..%2fpackage.json', '/src%5cmain.js', '/v1/..%2f..%2fpackage.json', '/index.html%00',
 ];
 const FIXED_PRIVATE_DIRS = ['tests/', 'docs/', 'proposals/', 'tools/', 'node_modules/'];
 
@@ -608,6 +614,55 @@ async function checkBytes({ files, f, mode }, repo) {
   return { id: 'bytes', ok: true, warn: true, detail: `${items.length} paths are byte for byte the repository's files once Cloudflare Web Analytics' beacon is taken out of ${beaconed.sort().join(' and ')} (accepted 2026-12-13: the CSP blocks it, one console error)` };
 }
 
+/** The path `switch-over` asks for: a file that never exists under /v1/, so the answer is the server's /v1/ page. */
+export const V1_MISSING_PATH = '/v1/mp-check-host-missing';
+
+/**
+ * v1.3.9, the switch-over: the two answers that protect the way back. `/next.html` is a 308 to `/` (its query kept, no-cache so a
+ * rollback to the preview shows again, no CSP of either kind), and a missing file under `/v1/` is the server's `/v1/` page
+ * (`mods.v1page.V1_PAGE`, byte for byte, as the edge delivers it: in public mode the accepted Cloudflare beacon tag is taken out
+ * first, as `bytes` does, and the result is a warning), with its text/html type, `no-cache` and the classic CSP, enforced.
+ */
+async function checkSwitchOver({ mode, f, mods }) {
+  const problems = [];
+  const redirect = async (p, location) => {
+    const r = await f.get(p);
+    if (!r.ok) return problems.push(FAILED(p, r));
+    if (r.res.status !== 308) return problems.push(`${p}: status ${r.res.status}, expected 308`);
+    if (hv(r.res, 'location') !== location) problems.push(`${p}: Location is ${show(hv(r.res, 'location'))}, expected ${location}`);
+    if (hv(r.res, 'cache-control') !== mods.headers.CACHE_DEFAULT) problems.push(`${p}: Cache-Control is ${show(hv(r.res, 'cache-control'))}, expected ${mods.headers.CACHE_DEFAULT}`);
+    if (hv(r.res, 'content-security-policy') !== undefined || hv(r.res, 'content-security-policy-report-only') !== undefined) problems.push(`${p}: a CSP header is present on the redirect`);
+  };
+  await redirect('/next.html', '/');
+  await redirect('/next.html?v2', '/?v2');
+  let beaconed = false;
+  const r = await f.get(V1_MISSING_PATH);
+  if (!r.ok) problems.push(FAILED(V1_MISSING_PATH, r));
+  else {
+    const p = V1_MISSING_PATH;
+    if (r.res.status !== 404) problems.push(`${p}: status ${r.res.status}, expected 404`);
+    if (!String(hv(r.res, 'content-type') ?? '').startsWith('text/html')) problems.push(`${p}: Content-Type is ${show(hv(r.res, 'content-type'))}, expected text/html`);
+    if (hv(r.res, 'cache-control') !== mods.headers.CACHE_DEFAULT) problems.push(`${p}: Cache-Control is ${show(hv(r.res, 'cache-control'))}, expected ${mods.headers.CACHE_DEFAULT}`);
+    const expected = mods.headers.cspHeaders('v1/index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' })['Content-Security-Policy'];
+    const why = judgeCsp({ enforced: hv(r.res, 'content-security-policy'), reportOnly: hv(r.res, 'content-security-policy-report-only'), expected });
+    if (why) problems.push(`${p}: ${why}`);
+    const want = Buffer.from(mods.v1page.V1_PAGE, 'utf8');
+    let body = r.res.body;
+    if (mode === 'public' && !body.equals(want)) {
+      const forms = stripCfBeacon(body);
+      const match = forms.find((x) => x.count > 0 && x.body.equals(want));
+      if (match) {
+        body = match.body;
+        beaconed = true;
+      }
+    }
+    if (!body.equals(want)) problems.push(`${p}: the body is not the server's /v1/ page (${diagnoseBytes(body, want, { isHtml: true })})`);
+  }
+  const v = verdict('switch-over', problems, 3, '/next.html answers 308 to / (query kept, no-cache, no CSP) and a missing file under /v1/ answers 404 with the server\'s /v1/ page, no-cache and the classic CSP');
+  if (!v.ok || !beaconed) return v;
+  return { ...v, warn: true, detail: `${v.detail}, once Cloudflare Web Analytics' beacon is taken out of the page (accepted 2026-12-13)` };
+}
+
 async function checkHealth({ f }) {
   const r = await f.get('/api/health');
   if (!r.ok) return fail('health', FAILED('/api/health', r));
@@ -702,11 +757,12 @@ async function checkCacheAsDelivered({ f, mods }) {
   const probes = ['/', '/index.html', ...probesFromHtml(home.res.body.toString('utf8'))];
   if (probes.length === 2) return fail('cache-as-delivered', 'no script or stylesheet was found in the delivered HTML to probe');
   const problems = [];
-  // v1.3.8 (CP-2a deploys /next.html): the new app's page and what it names are probed too, without repeats; a page that can't be fetched is a problem.
-  const next = await f.get('/next.html');
-  if (!next.ok) problems.push(FAILED('/next.html', next));
-  else if (next.res.status !== 200) problems.push(`/next.html: status ${next.res.status}, expected 200`);
-  else for (const p of ['/next.html', ...probesFromHtml(next.res.body.toString('utf8'))]) if (!probes.includes(p)) probes.push(p);
+  // v1.3.9 (the switch-over): classic lives at /v1/ now, so its page and what it names (resolved against /v1/) are probed too,
+  // without repeats; a /v1/ that can't be fetched, or that doesn't answer 200, is a problem.
+  const v1 = await f.get('/v1/');
+  if (!v1.ok) problems.push(FAILED('/v1/', v1));
+  else if (v1.res.status !== 200) problems.push(`/v1/: status ${v1.res.status}, expected 200`);
+  else for (const p of ['/v1/', ...probesFromHtml(v1.res.body.toString('utf8'), '/v1/')]) if (!probes.includes(p)) probes.push(p);
   const edge = new Set();
   for (const p of probes) {
     const r = await f.get(p);
@@ -737,6 +793,7 @@ const CHECKS = {
   'private-paths': checkPrivatePaths,
   'sw-js': checkSwJs,
   bytes: (ctx) => checkBytes(ctx, ctx.repo),
+  'switch-over': checkSwitchOver,
   health: checkHealth,
   etag: checkEtag,
   gzip: checkGzip,
@@ -747,7 +804,7 @@ const CHECKS = {
 /** Import the repository's own server modules by file URL (never printing the absolute path of a failure). */
 export async function loadRepoModules(repo) {
   const out = {};
-  for (const name of ['headers', 'allowlist', 'mime', 'tombstone']) {
+  for (const name of ['headers', 'allowlist', 'mime', 'tombstone', 'v1page']) {
     const rel = `server/lib/${name}.mjs`;
     try {
       out[name] = await import(pathToFileURL(path.join(repo, rel)).href);
@@ -760,11 +817,11 @@ export async function loadRepoModules(repo) {
 
 /**
  * Run every check of a mode. `mode` is 'origin' or 'public'; `base` is the origin of the URL (`https://host` or
- * `http://127.0.0.1:port`); `transport` defaults to node:http(s). Returns [{ id, ok, detail }]. In public mode a Cloudflare
+ * `http://127.0.0.1:port`); `transport` defaults to node:http(s); `ids` (tests only) replaces the mode's list of checks. Returns [{ id, ok, detail }]. In public mode a Cloudflare
  * challenge page (403 text/html on `/`, or cf-mitigated: challenge) is the one failure `challenge`, and no other check runs; a request
  * for `/` that fails (TLS, DNS, refused, timed out) is the one failure `reachable`, with its error code, and no other check runs.
  */
-export async function runChecks({ mode, base, repo, transport = httpTransport, modules }) {
+export async function runChecks({ mode, base, repo, transport = httpTransport, modules, ids: only = null }) {
   const ctx = await makeContext({ mode, base, repo, transport, modules });
   const results = [];
   if (mode === 'public') {
@@ -780,7 +837,9 @@ export async function runChecks({ mode, base, repo, transport = httpTransport, m
     }
   }
   // `security-headers` judges Clear-Site-Data and X-MP-Root on every response fetched, so it runs last; it keeps its place in the list.
-  const ids = mode === 'origin' ? ORIGIN_IDS : PUBLIC_IDS;
+  // `only` (the unit tests' way to run a check that is registered but not yet in a mode's list: v1.3.9's `switch-over`) names the checks to run.
+  const ids = only ?? (mode === 'origin' ? ORIGIN_IDS : PUBLIC_IDS);
+  for (const id of ids) if (!Object.hasOwn(CHECKS, id)) throw new ToolError(`unknown check ${show(id)}`);
   const byId = new Map();
   for (const id of ids) if (id !== 'security-headers') byId.set(id, await CHECKS[id](ctx));
   byId.set('security-headers', await CHECKS['security-headers'](ctx));

@@ -7,7 +7,7 @@
 // Fixed in v1.1.4: every button in Settings has type="button" (the custom tile's cross included, which would become the default
 // button once the others have a type), and the settings form's `submit` event is cancelled, so no Enter submits Settings, in a
 // text, number, radio or checkbox field. About opens over Settings; closing About returns to Settings. The fields that only
-// later items add are in the matrix too (the version radios, the Max field of B14).
+// later items add are in the matrix too (the version radios, patched at the switch-over, v1.3.9: "Open the new version" and "Stay on 1.1"; the Max field of B14).
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -57,7 +57,8 @@ const FIELDS = [
   ['a text field (#theme-name)', '#theme-name', async (l) => { await l.fill('typed'); }],
   ['the amount field (#particleCount), unchanged', '#particleCount', async () => {}],
   ['the particles checkbox', '#particlesToggle', async () => {}],
-  ['a radio (the version choice)', '#classicMove', async () => {}],
+  ['a radio (the version choice, "Open the new version")', '#classicMove', async () => {}],
+  ['the other radio ("Stay on 1.1")', '#classicStay', async () => {}],
   ['the Max field (#particleMax), unchanged', '#particleMax', async () => {}],
   ['a colour input', 'input[data-var="--text"]', async () => {}],
 ];

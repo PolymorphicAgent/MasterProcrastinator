@@ -22,7 +22,8 @@ describe('SITE and DEV_ONLY', () => {
     assert.deepEqual(
       SITE.map((e) => `${e.kind}:${e.path}`),
       [
-        'file:index.html', 'file:ABOUT.md', 'file:next.html', 'file:version.json', 'dir:js/', 'dir:css/', 'dir:img/', 'dir:vendor/',
+        // Changes on purpose at the switch-over (v1.3.9): next.html, js/ and css/ left the site.
+        'file:index.html', 'file:ABOUT.md', 'file:version.json', 'dir:img/', 'dir:vendor/',
         'dir:version-readmes/', 'dir:v1/', 'dir:src/', 'dir:styles/',
       ],
     );
@@ -48,11 +49,11 @@ describe('isAllowed', () => {
   test('listed files, listed directories (with or without the slash), and anything under a directory', () =>
     both((o, label) => {
       for (const p of [
-        'index.html', 'ABOUT.md', 'js', 'js/', 'css', 'css/', 'img', 'img/', 'vendor', 'vendor/', 'version-readmes', 'version-readmes/',
-        'js/app.js', 'js/sub/deep/x.js', 'css/styles.css', 'vendor/three/0.149.0/build/three.min.js', 'img/a.png', 'version-readmes/1.0.md',
+        'index.html', 'ABOUT.md', 'img', 'img/', 'vendor', 'vendor/', 'version-readmes', 'version-readmes/',
+        'src/main.js', 'src/sub/deep/x.js', 'styles/base.css', 'vendor/three/0.149.0/build/three.min.js', 'img/a.png', 'version-readmes/1.0.md',
         'v1', 'v1/', 'v1/index.html', 'v1/js/app.js', 'v1/vendor/three/0.149.0/build/three.min.js',
-        'next.html', 'version.json', 'src', 'src/', 'src/main.js', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
-        'js/sub/', 'js/nonexistent-file', // existence is the file system's business, not the allowlist's
+        'version.json', 'src', 'src/', 'src/core/store.js', 'styles', 'styles/', 'styles/preview.css',
+        'src/sub/', 'src/nonexistent-file', // existence is the file system's business, not the allowlist's
       ]) {
         assert.equal(isAllowed(p, o), true, `${label}: ${p}`);
       }
@@ -64,7 +65,7 @@ describe('isAllowed', () => {
         'package.json', 'package-lock.json', 'server', 'server/', 'server/mp-server.mjs', 'deploy', 'deploy/.env', 'tests', 'tests/',
         'tests/unit/x.test.js', 'tests/harness', 'tests/harness/page.html', 'docs', 'docs/decisions.md', 'proposals/x.html', '.git',
         '.git/HEAD', 'node_modules', 'node_modules/x/y.js', 'latest.json', 'README.md', 'CLAUDE.md', 'playwright.config.js', '.env',
-        '.gitignore', 'sw.js', 'real.html', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest',
+        '.gitignore', 'sw.js', 'real.html', 'next.html', 'js', 'js/', 'js/app.js', 'css', 'css/styles.css', 'next.htm', 'nextx.html', 'version.json/', 'stylesx/a.css', 'srcx/a.js', 'v10', 'v10/x', 'v1x/index.html', 'xv1/index.html', 'manifest.webmanifest',
       ]) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p}`);
       }
@@ -72,7 +73,7 @@ describe('isAllowed', () => {
 
   test('a name that merely starts like a listed one is not under it', () =>
     both((o, label) => {
-      for (const p of ['js2/a.js', 'jsx', 'css-old/x.css', 'index.html.bak', 'index.htm', 'ABOUT.md.bak', 'ABOUT.mdx', 'vendors/x.js', 'imgs/a.png', 'version-readmes-old/1.md', 'index.html2', 'v1old/index.html']) {
+      for (const p of ['src2/a.js', 'srcx', 'styles-old/x.css', 'index.html.bak', 'index.htm', 'ABOUT.md.bak', 'ABOUT.mdx', 'vendors/x.js', 'imgs/a.png', 'version-readmes-old/1.md', 'index.html2', 'v1old/index.html']) {
         assert.equal(isAllowed(p, o), false, `${label}: ${p}`);
       }
     }));
@@ -81,11 +82,11 @@ describe('isAllowed', () => {
     both((o, label) => {
       assert.equal(isAllowed('index.html/', o), false, label);
       assert.equal(isAllowed('ABOUT.md/', o), false, label);
-      assert.equal(isAllowed('js/', o), true, label);
+      assert.equal(isAllowed('src/', o), true, label);
     }));
 
   test('only the exact spelling in an exact-case file system, any case where the file system ignores case', () => {
-    for (const p of ['JS/app.js', 'Js', 'CSS/styles.css', 'INDEX.HTML', 'index.HTML', 'about.md', 'About.md', 'Vendor/x.js', 'IMG/', 'Version-Readmes/1.0.md']) {
+    for (const p of ['SRC/app.js', 'Src', 'STYLES/base.css', 'INDEX.HTML', 'index.HTML', 'about.md', 'About.md', 'Vendor/x.js', 'IMG/', 'Version-Readmes/1.0.md']) {
       assert.equal(isAllowed(p, EXACT), false, `exact: ${p}`);
       assert.equal(isAllowed(p, FOLDED), true, `case-insensitive: ${p}`);
     }
@@ -98,8 +99,8 @@ describe('isAllowed', () => {
 
   test('the default follows the platform (win32 and darwin ignore case)', () => {
     const folds = process.platform === 'win32' || process.platform === 'darwin';
-    assert.equal(isAllowed('JS/app.js'), folds);
-    assert.equal(isAllowed('js/app.js'), true);
+    assert.equal(isAllowed('SRC/main.js'), folds);
+    assert.equal(isAllowed('src/main.js'), true);
   });
 
   test('DEV_ONLY paths are allowed only with dev', () =>
@@ -128,12 +129,12 @@ describe('isAllowed', () => {
   test('it never trusts its input to be clean: dot-segments, empty segments, backslashes, control characters, non-strings', () =>
     both((o, label) => {
       for (const p of [
-        'js/../package.json', 'js/..', '../js/app.js', 'js/./app.js', './js/app.js', 'js//app.js', '/js/app.js', '/', '//', 'js\\app.js', 'js/app.js\0',
-        'js/a\nb.js', 'js/a\x7f.js', 'js/../../etc/passwd', 'vendor/..', 'tests/harness/../../package.json',
+        'src/../package.json', 'src/..', '../src/main.js', 'src/./main.js', './src/main.js', 'src//main.js', '/src/main.js', '/', '//', 'src\\main.js', 'src/main.js\0',
+        'src/a\nb.js', 'src/a\x7f.js', 'src/../../etc/passwd', 'vendor/..', 'tests/harness/../../package.json',
       ]) {
         assert.equal(isAllowed(p, { ...o, dev: true }), false, `${label}: ${JSON.stringify(p)}`);
       }
-      for (const p of [undefined, null, 0, {}, [], ['js/app.js']]) assert.equal(isAllowed(p, o), false, `${label}: ${String(p)}`);
+      for (const p of [undefined, null, 0, {}, [], ['src/main.js']]) assert.equal(isAllowed(p, o), false, `${label}: ${String(p)}`);
     }));
 });
 
@@ -156,13 +157,13 @@ describe('listSiteFiles', () => {
   test('lists the regular files SITE serves, sorted, and nothing else', () => {
     const base = tmp();
     for (const f of [
-      'index.html', 'ABOUT.md', 'js/b.js', 'js/a.js', 'js/sub/deep/c.js', 'css/s.css', 'img/i.png', 'vendor/x/1.0.0/x.js',
-      'version-readmes/1.0.md', 'src/m.js', 'styles/a.css', 'next.html', 'version.json',
-      // private or not listed: never in the list
-      'package.json', 'README.md', 'latest.json', 'server/mp-server.mjs', 'docs/a.md', 'tests/harness/p.html', '.env', 'node_modules/n/i.js', 'deploy/Dockerfile',
+      'index.html', 'ABOUT.md', 'src/b.js', 'src/a.js', 'src/sub/deep/c.js', 'styles/s.css', 'img/i.png', 'vendor/x/1.0.0/x.js',
+      'version-readmes/1.0.md', 'version.json',
+      // private or not listed (js/, css/ and next.html left the site at the switch-over): never in the list
+      'js/a.js', 'css/s.css', 'next.html', 'package.json', 'README.md', 'latest.json', 'server/mp-server.mjs', 'docs/a.md', 'tests/harness/p.html', '.env', 'node_modules/n/i.js', 'deploy/Dockerfile',
     ]) put(base, f);
     assert.deepEqual(listSiteFiles(base), [
-      'ABOUT.md', 'css/s.css', 'img/i.png', 'index.html', 'js/a.js', 'js/b.js', 'js/sub/deep/c.js', 'next.html', 'src/m.js', 'styles/a.css',
+      'ABOUT.md', 'img/i.png', 'index.html', 'src/a.js', 'src/b.js', 'src/sub/deep/c.js', 'styles/s.css',
       'vendor/x/1.0.0/x.js', 'version-readmes/1.0.md', 'version.json',
     ]);
   });
@@ -171,38 +172,40 @@ describe('listSiteFiles', () => {
     const base = tmp();
     const outside = tmp();
     put(outside, 'secret.txt');
-    for (const f of ['index.html', 'js/ok.js', 'js/.hidden.js', 'js/.dir/inner.js', 'js/short~1.js', 'js/a b.js', 'js/50%.js']) {
+    for (const f of ['index.html', 'src/ok.js', 'src/.hidden.js', 'src/.dir/inner.js', 'src/short~1.js', 'src/a b.js', 'src/50%.js']) {
       try {
         put(base, f);
       } catch {
         // a name the file system refuses is simply not made
       }
     }
-    fs.symlinkSync(outside, path.join(base, 'js', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
-    fs.symlinkSync(path.join(base, 'js'), path.join(base, 'css'), process.platform === 'win32' ? 'junction' : 'dir'); // a listed directory that is itself a link
+    fs.symlinkSync(outside, path.join(base, 'src', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(path.join(base, 'src'), path.join(base, 'styles'), process.platform === 'win32' ? 'junction' : 'dir'); // a listed directory that is itself a link
     const list = listSiteFiles(base);
-    assert.deepEqual(list, ['index.html', 'js/50%.js', 'js/a b.js', 'js/ok.js']);
+    assert.deepEqual(list, ['index.html', 'src/50%.js', 'src/a b.js', 'src/ok.js']);
   });
 
   test('a listed entry that is missing, or of the wrong kind, is skipped without an error', () => {
     const base = tmp();
-    put(base, 'js/x.js');
+    put(base, 'src/x.js');
     fs.mkdirSync(path.join(base, 'index.html')); // a directory where a file is listed
     put(base, 'ABOUT.md/inner.md'); // ditto
-    fs.writeFileSync(path.join(base, 'css'), 'a file where a directory is listed');
-    assert.deepEqual(listSiteFiles(base), ['js/x.js']);
+    fs.writeFileSync(path.join(base, 'styles'), 'a file where a directory is listed');
+    assert.deepEqual(listSiteFiles(base), ['src/x.js']);
     assert.deepEqual(listSiteFiles(path.join(base, 'does-not-exist')), []);
   });
 
   test('on this checkout it lists the files of the site and none of the private ones', () => {
     const list = listSiteFiles(REPO_ROOT);
     assert.deepEqual(list, [...list].sort());
-    for (const f of ['index.html', 'ABOUT.md', 'js/app.js', 'css/styles.css']) assert.ok(list.includes(f), f);
+    for (const f of ['index.html', 'ABOUT.md', 'src/main.js', 'styles/base.css']) assert.ok(list.includes(f), f);
     assert.ok(list.some((f) => f.startsWith('vendor/three/0.149.0/')), 'vendor/');
     assert.ok(list.some((f) => f.startsWith('version-readmes/')), 'version-readmes/');
     assert.ok(list.some((f) => f.startsWith('img/')), 'img/');
     assert.ok(list.includes('v1/index.html') && list.includes('v1/js/app.js'), 'v1/');
-    for (const f of ['src/main.js', 'next.html', 'version.json', 'styles/preview.css']) assert.ok(list.includes(f), f);
+    for (const f of ['src/main.js', 'version.json', 'styles/preview.css']) assert.ok(list.includes(f), f);
+    // Changes on purpose at the switch-over (v1.3.9): classic's js/ and css/ and the preview's next.html are no longer served.
+    for (const f of ['js/app.js', 'css/styles.css', 'next.html']) assert.ok(!list.includes(f), f);
     for (const f of list) {
       assert.equal(isAllowed(f), true, `${f} is listed but not allowed`);
       assert.ok(!f.split('/').some((s) => s.startsWith('.')), f);

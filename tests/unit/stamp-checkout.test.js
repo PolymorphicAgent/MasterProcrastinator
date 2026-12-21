@@ -50,7 +50,7 @@ test('a stamped, committed tree checked out into a fresh git worktree with CRLF 
     assert.equal(ok.code, 0, `${ok.stdout}${ok.stderr}`);
     assert.equal(ok.stdout, `stamp: ok 1.2.3 ${build}\n`);
 
-    fs.appendFileSync(path.join(second, 'js', 'a.js'), '// edited\r\n');
+    fs.appendFileSync(path.join(second, 'src', 'a.js'), '// edited\r\n');
     const bad = await fx.cli(['--check'], { root: second });
     assert.equal(bad.code, 1, `${bad.stdout}${bad.stderr}`);
     assert.match(bad.stderr, /build differs/);

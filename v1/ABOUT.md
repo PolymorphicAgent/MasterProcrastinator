@@ -19,7 +19,7 @@ A task manager that runs entirely in your browser. Your tasks and attachments ar
 ## Settings ⚙️
 - **Background particles:** switch them on or off, set how many there are (**Particle Amount**) and the most you allow (**Max**), or press **reset** for the default of 5,000 (or for Max, if Max is lower).
 - **Themes:** click a preset to apply it, or change the colors in the theme editor and save them as a custom theme. Changes preview live.
-- **Your version:** under "When the new version replaces this one:", choose **Move me to the new version** (the default) or **Stay on 1.1**. The new version isn't out yet. This choice applies to this browser only, and you can change it at any time.
+- **Your version:** under "When I open todo.polimorph.dev in this browser:", choose **Open the new version** (the default) or **Stay on 1.1**. This choice applies to this browser only, and you can change it at any time. **Try the new version →** (in the header, and under this choice) opens the new version now and chooses it for this browser.
 
 ## After an update
 When the app is updated, **reload this page and every other open tab of the site**. A tab opened before the update keeps running the old version, and it can overwrite newer tasks. If that happens, you're asked whether to put your own list back or keep the other tab's list.

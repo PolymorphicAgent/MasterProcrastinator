@@ -55,7 +55,7 @@ describe('hidden characters (R16)', () => {
 
   test('the scan sees the repository: it reaches the docs and the code it is about', () => {
     const files = sourceFiles(REPO_ROOT);
-    for (const expected of ['CLAUDE.md', 'js/untrusted.js', 'tests/helpers/README.md', 'tests/unit/hidden-chars.test.js']) {
+    for (const expected of ['CLAUDE.md', 'v1/js/untrusted.js', 'tests/helpers/README.md', 'tests/unit/hidden-chars.test.js']) {
       assert.ok(files.includes(expected), `${expected} is scanned`);
     }
     assert.ok(!files.some((f) => f.startsWith('vendor/') || f.startsWith('tests/fixtures/') || f.startsWith('node_modules/')));

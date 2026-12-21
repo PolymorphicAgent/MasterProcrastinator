@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { before, describe, test } from 'node:test';
-import { CLASSIC_DIRS, REPO_ROOT, classicPathIn } from '../helpers/paths.js';
+import { APP_PAGE, CLASSIC_DIRS, REPO_ROOT, classicPathIn } from '../helpers/paths.js';
 import { caseProblems, cssUrls, htmlReferences, jsPathLiterals, localTarget, trackedFiles } from '../helpers/repo-lint.js';
 
 const read = (repoPath) => fs.readFileSync(path.join(REPO_ROOT, repoPath), 'utf8');
@@ -34,7 +34,9 @@ for (const dir of CLASSIC_DIRS) describe(`classic in ${dir}: every local referen
   test("index.html's local src and href", () => {
     const refs = htmlReferences(fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8'))
       .map((ref) => ({ from: 'index.html', ref, target: localTarget(ref, CLASSIC) }))
-      .filter((r) => r.target !== null);
+      .filter((r) => r.target !== null)
+      // v1.3.9 (A12 patch): `../?v2` leaves /v1/ for the root, a folder that always exists (the same mapping as the new app's page below)
+      .map((r) => (r.target === '.' || r.target === './' ? { ...r, target: '' } : r));
     assert.ok(refs.some((r) => r.target.endsWith('js/app.js')) && refs.some((r) => r.target.endsWith('css/todo.css')), 'it saw the scripts and the stylesheets');
     judge('index.html', refs, 20);
   });
@@ -62,15 +64,15 @@ for (const dir of CLASSIC_DIRS) describe(`classic in ${dir}: every local referen
   });
 });
 
-// v1.3.1: the new app's page, beside classic's index.html. It sits at the root and is not one of CLASSIC_DIRS.
-describe("next.html: every local reference of the page matches a tracked path exactly (v1.3.1)", () => {
-  test("next.html's local src and href", async () => {
+// v1.3.1: the new app's page; since the switch-over (v1.3.9) the root index.html (APP_PAGE), which is not one of CLASSIC_DIRS.
+describe("index.html (the new app's page): every local reference of the page matches a tracked path exactly (v1.3.1)", () => {
+  test("the page's local src and href (src/boot/classic.js included)", async () => {
     const files = await trackedFiles();
-    const refs = htmlReferences(fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8'))
-      .map((ref) => ({ from: 'next.html', ref, target: localTarget(ref, '') }))
+    const refs = htmlReferences(fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8'))
+      .map((ref) => ({ from: APP_PAGE, ref, target: localTarget(ref, '') }))
       .filter((r) => r.target !== null)
       .map((r) => (r.target === '.' || r.target === './' ? { ...r, target: '' } : r));
-    assert.ok(refs.some((r) => r.target === 'src/main.js') && refs.some((r) => r.target === 'styles/preview.css'), 'it saw the script and the stylesheet');
+    assert.ok(refs.some((r) => r.target === 'src/main.js') && refs.some((r) => r.target === 'src/boot/classic.js') && refs.some((r) => r.target === 'styles/preview.css'), 'it saw the scripts and the stylesheet');
     assert.ok(refs.length >= 6, `read ${refs.length} references`);
     assert.deepEqual(caseProblems(refs, files), []);
   });

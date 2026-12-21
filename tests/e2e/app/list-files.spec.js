@@ -1,5 +1,5 @@
 // How the new app's cards show stored files (v1.3.6, item 13; roadmap sections 3 and 7, B21, B30): the icon and the attachment pills come from the blob
-// cache, which sniffs a file's kind from its bytes and never from its stored type or name. Real mode on /real.html with files seeded into IndexedDB, in the
+// cache, which sniffs a file's kind from its bytes and never from its stored type or name. Real mode at `/` with files seeded into IndexedDB, in the
 // three Chromium projects (the engines that run the Blob puts; the shown list's own `@smoke` checks are list.spec.js L1).
 //
 // What a test sees: an SVG icon is rasterized to a `data:image/png` URL (an off-screen Image, never in the document); a stored "PNG" whose bytes are HTML
@@ -111,7 +111,7 @@ test('F4. a pill downloads whatever it holds: its href is a copy typed applicati
   const [download] = await Promise.all([page.waitForEvent('download'), html.click()]);
   expect(download.suggestedFilename()).toBe('page.html');
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
-  expect(page.url(), 'the page stayed where it was').toContain('/real.html');
+  expect(new URL(page.url()).pathname, 'the page stayed where it was').toBe(REAL_URL);
   // the safe image's pill shows its own small picture
   await expect(png.locator('img')).toHaveAttribute('src', /^blob:/);
 });

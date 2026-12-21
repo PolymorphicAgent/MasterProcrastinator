@@ -2,7 +2,7 @@
 // `hw.sort` by the sort menu, `hw.particles` by its toggle (which no longer writes hw.tasks), `hw.autosaveAttachments` by nothing (v1.1.4, B7:
 // the checkbox is gone, and the stored key is left alone),
 // `hw.particlesCount` by the amount field and Reset, `hw.particlesMax` by the Max field (v1.1.4, B14), `mp.classic` by the version
-// radios (A12; settings-version-choice.spec.js), the active theme as in item 7 (rest-themes.spec.js). A load writes none of
+// radios (A12; version-choice.spec.js; since the switch-over, v1.3.9, also by the "Try the new version" links' click handler), the active theme as in item 7 (rest-themes.spec.js). A load writes none of
 // them, whatever they hold or lack: the widgets show the stored values before IndexedDB opens, so they never write a default.
 // B27 (the sort menu after a reload) is checked in tasks-order.spec.js and rest-drag.spec.js.
 //
@@ -63,6 +63,8 @@ test('a load with every setting stored writes nothing, and the widgets show what
   await expect(page.locator('#particleMax')).toHaveValue('9000');
   await page.locator('#settingsBtn').click();
   await expect(page.locator('#classicStay')).toBeChecked();
+  await expect(page.locator('fieldset.choice-field legend')).toHaveText('When I open todo.polimorph.dev in this browser:'); // the patched words (v1.3.9)
+  await expect(page.locator('fieldset.choice-field label')).toHaveText(['Open the new version', 'Stay on 1.1']);
   await page.locator('#closeSettingsBtn').click();
   expect(writes).toEqual([]); // opening and closing Settings writes nothing either
 });

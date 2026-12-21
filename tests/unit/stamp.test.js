@@ -67,7 +67,7 @@ describe('the build', () => {
       const crlf = computeBuild(fx.dir);
       fx.write('index.html', '<!doctype html>\n<title>classic</title>\n');
       fx.write('styles/a.css', 'body {\n  margin: 0;\n}\n');
-      fx.write('js/a.js', 'export const a = 1;\n// two lines\n');
+      fx.write('src/a.js', 'export const a = 1;\n// two lines\n');
       assert.equal(computeBuild(fx.dir), crlf);
     });
   });
@@ -75,7 +75,7 @@ describe('the build', () => {
   test('a lone CR in a text file stays, so it changes the build', async () => {
     await withFixture({}, (fx) => {
       const before = computeBuild(fx.dir);
-      fx.write('js/a.js', 'export const a = 1;\r// two lines\r\n');
+      fx.write('src/a.js', 'export const a = 1;\r// two lines\r\n');
       assert.notEqual(computeBuild(fx.dir), before);
     });
   });
@@ -111,6 +111,23 @@ describe('the build', () => {
       assert.equal(computeBuild(fx.dir), before);
       fx.write('styles/b.css', 'p { margin: 0; }\n');
       assert.notEqual(computeBuild(fx.dir), before);
+    });
+  });
+
+  // Changes on purpose at the switch-over (v1.3.9, item 20): js/ left SITE (classic's code is v1/ now, where `v1/js/a.js` is shipped and `js/a.js` is nothing),
+  // so a file under js/ never changes the build, and the root's next.html is no shipped file either.
+  // Mutation: js/ back in SITE (server/lib/allowlist.mjs): the equality fails.
+  test('a file under js/ or a next.html at the root (outside SITE since the switch-over) never changes it; one under v1/ does', async () => {
+    await withFixture({}, (fx) => {
+      const before = computeBuild(fx.dir);
+      fx.write('js/a.js', 'export const a = 1;\r\n');
+      fx.write('css/a.css', 'body {}\n');
+      fx.write('next.html', '<!doctype html><title>preview</title>\n');
+      assert.equal(computeBuild(fx.dir), before);
+      assert.ok(!shippedFiles(fx.dir).some((f) => f.startsWith('js/') || f.startsWith('css/') || f === 'next.html'));
+      fx.write('v1/js/a.js', 'export const a = 1;\r\n');
+      assert.notEqual(computeBuild(fx.dir), before);
+      assert.ok(shippedFiles(fx.dir).includes('v1/js/a.js'));
     });
   });
 
@@ -290,7 +307,7 @@ describe('checkStamp()', () => {
     await withFixture({}, async (fx) => {
       await stamp(fx.dir, '1.3.1');
       const stamped = readStamp(fx.dir);
-      for (const rel of ['src/version.js', 'version.json', 'index.html', 'js/a.js', 'next.html', 'src/main.js', 'styles/a.css']) {
+      for (const rel of ['src/version.js', 'version.json', 'index.html', 'src/a.js', 'next.html', 'src/main.js', 'styles/a.css']) {
         const text = fx.read(rel).toString('latin1').replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
         fx.write(rel, Buffer.from(text, 'latin1'));
       }
@@ -346,8 +363,8 @@ describe('the clean-tree check (a git fixture)', () => {
 
   test('a staged change, a deleted file and a renamed file are refused too', async () => {
     await withFixture({ git: true }, async (fx) => {
-      fx.write('js/a.js', 'export const a = 2;\n');
-      fx.git(['add', '--', 'js/a.js']);
+      fx.write('src/a.js', 'export const a = 2;\n');
+      fx.git(['add', '--', 'src/a.js']);
       assert.equal((await fx.cli(['1.3.1'])).code, 1, 'staged');
       fx.git(['reset', '-q', '--hard']);
       fs.rmSync(path.join(fx.dir, 'styles', 'a.css'));
@@ -355,10 +372,10 @@ describe('the clean-tree check (a git fixture)', () => {
       assert.equal(del.code, 1, 'deleted');
       assert.match(del.stderr, /styles\/a\.css/);
       fx.git(['reset', '-q', '--hard']);
-      fx.git(['mv', 'js/a.js', 'js/b.js']);
+      fx.git(['mv', 'src/a.js', 'src/b.js']);
       const mv = await fx.cli(['1.3.1']);
       assert.equal(mv.code, 1, 'renamed');
-      assert.match(mv.stderr, /js\/(a|b)\.js/);
+      assert.match(mv.stderr, /src\/(a|b)\.js/);
     });
   });
 

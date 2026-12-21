@@ -8,7 +8,7 @@
 // no @smoke). Every test there carries @timing, this one too although it waits for nothing: the folder runs in the second pass.
 //
 // The page is served under the classic CSP (the harness page of the fixture server), so an inline script and a request to another
-// host are what they would be in classic. The worker is a site file: /js/app.js registered as a worker script of scope /js/. It
+// host are what they would be in classic. The worker is a site file: /v1/js/app.js registered as a worker script of scope /v1/js/. It
 // uses the page's globals, so it throws a ReferenceError when a worker first runs it; no fault mode and no change to the tombstone
 // is needed. Mutations that fail here: attachGuard() made a no-op (both tests), an empty VIOLATION_REPORTER_SOURCE (the first),
 // watchWorkers() made a no-op (the second).
@@ -66,10 +66,10 @@ test.describe('the guard feed of a raw page', () => {
       await ctx.watchWorkers(g);
       // The page itself is not fed: whatever the guard lists came from the worker's own target.
       const page = await ctx.newPage(`${swServer.url}/tests/harness/sw-page.html?id=worker`);
-      const result = await page.evaluate('window.__sw.register("/js/app.js").then((ok) => "registered " + ok, (err) => "rejected: " + err.message)');
+      const result = await page.evaluate('window.__sw.register("/v1/js/app.js").then((ok) => "registered " + ok, (err) => "rejected: " + err.message)');
       expect(result, 'the worker script throws when it first runs, so the registration fails').toMatch(/^rejected: .*evaluation failed/);
       await expect.poll(() => g.problems(), { timeout: 10_000, message: "the worker's exception reached the guard" }).toEqual(
-        expect.arrayContaining([expect.objectContaining({ kind: 'page error', text: expect.stringMatching(/^ReferenceError: .* is not defined\n\s+at http:\/\/127\.0\.0\.1:\d+\/js\/app\.js/) })]),
+        expect.arrayContaining([expect.objectContaining({ kind: 'page error', text: expect.stringMatching(/^ReferenceError: .* is not defined\n\s+at http:\/\/127\.0\.0\.1:\d+\/v1\/js\/app\.js/) })]),
       );
     } finally {
       await raw.close();

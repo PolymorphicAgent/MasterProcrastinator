@@ -16,7 +16,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY, createLocks, withTasksLock } from '../../src/core/adapters.js';
 import { casPatch } from '../../src/core/inline.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SHADOW_DEBOUNCE_MS } from '../../src/core/store.js';
@@ -55,7 +56,7 @@ async function openTab(w, label = 'A', opts, hooks) {
 
 const listOf = (...items) => JSON.stringify(items);
 const L0 = listOf(item('t_a', { title: 'a' }), item('t_b', { title: 'b' }));
-const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+const fixture = (name) => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', name), 'utf8'));
 const INL = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
 const INL_RAW = JSON.stringify(INL);
 const nonShadow = (w) => w.backupKeys().filter((k) => !k.startsWith('b_shadow_'));

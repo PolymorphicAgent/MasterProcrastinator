@@ -7,9 +7,10 @@ import { DUMMY_SW_JS, FAULT_BODY_LIMIT, FAULT_MODES, createFaultState, hasDevHea
 import { TOMBSTONE_JS } from '../../server/lib/tombstone.mjs';
 
 describe('the mode table', () => {
-  test('v1.1.5 has one row, dummy-sw, whose worker only skips waiting and never claims', () => {
-    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw']);
+  test('two rows: dummy-sw, whose worker only skips waiting and never claims, and v1-missing (v1.3.9), which has no worker', () => {
+    assert.deepEqual(FAULT_MODES.map((m) => m.name), ['dummy-sw', 'v1-missing']);
     assert.equal(FAULT_MODES[0].swScript, DUMMY_SW_JS);
+    assert.equal('swScript' in FAULT_MODES[1], false, 'v1-missing serves no worker at /sw.js');
     assert.match(DUMMY_SW_JS, /addEventListener\('install'/);
     assert.match(DUMMY_SW_JS, /skipWaiting\(\)/);
     assert.doesNotMatch(DUMMY_SW_JS.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'), /claim|fetch|activate/);
@@ -92,6 +93,23 @@ describe('createFaultState', () => {
     assert.equal(s.has('dummy-sw'), true);
     s.set('dummy-sw', true);
     assert.equal(s.swScript(), DUMMY_SW_JS);
+  });
+
+  test('v1-missing is a switch of its own and never changes what /sw.js serves', () => {
+    const s = createFaultState();
+    assert.equal(s.has('v1-missing'), true);
+    assert.equal(s.has('V1-MISSING'), false);
+    assert.equal(s.isOn('v1-missing'), false);
+    s.set('v1-missing', true);
+    assert.equal(s.isOn('v1-missing'), true);
+    assert.equal(s.swScript(), null);
+    assert.deepEqual(s.active(), ['v1-missing']);
+    s.set('dummy-sw', true);
+    assert.equal(s.swScript(), DUMMY_SW_JS);
+    assert.deepEqual(s.active(), ['dummy-sw', 'v1-missing'], 'table order');
+    s.set('v1-missing', false);
+    assert.equal(s.isOn('v1-missing'), false);
+    assert.equal(createFaultState().isOn('v1-missing'), false, 'per state');
   });
 });
 

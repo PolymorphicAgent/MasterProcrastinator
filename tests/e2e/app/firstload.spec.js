@@ -1,5 +1,5 @@
 // The first-load dialogs of the new app (v1.3.3, the brief's item 25): About for a first-time visitor, "Welcome to the new look" for a returning user,
-// What's new after an update, and everything that must NOT open one. Real mode only (`/real.html`); the preview never shows one (themes-preview.spec.js
+// What's new after an update, and everything that must NOT open one. Real mode only (`/`); the preview never shows one (themes-preview.spec.js
 // P2). These are not preview tests: they use `test` from @playwright/test and need no isolation fixture (real storage is the point).
 //
 // `firstLoadOf(page)` (support.js) is `await boot.firstLoad` as plain data: the promise settles when the dialog it opened has closed (the keys are

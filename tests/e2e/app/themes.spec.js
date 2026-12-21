@@ -1,4 +1,4 @@
-// The theme engine on /real.html (v1.3.3, brief item 23, T1 to T10): the ten presets from their stored ids, a tile pick, B12's 🌗, an unknown or
+// The theme engine at `/` (v1.3.3, brief item 23, T1 to T10): the ten presets from their stored ids, a tile pick, B12's 🌗, an unknown or
 // invalid active id, a classic user's custom themes, classic side by side, a read-only store, a malformed `mp.settings`, id collisions and the
 // hostile themes of tests/fixtures/v1-hostile-themes.json. Real-mode tests (real storage is the point; the preview's own are themes-preview.spec.js),
 // each after ready, every one with `guard()` and no allowance.

@@ -252,7 +252,7 @@ describe('the module, in each state', () => {
         try {
           assert.equal(await health(srv), stateBody(expected));
           assert.equal((await request(srv, '/')).status, 200, 'the static site');
-          assert.equal((await request(srv, '/js/app.js')).status, 200);
+          assert.equal((await request(srv, '/src/main.js')).status, 200);
           // the routes answer only while the state is on
           const r = await request(srv, '/api/reminders/echo', { method: 'POST', body: 'x' });
           assert.equal(r.status, expected === 'on' ? 200 : 404);

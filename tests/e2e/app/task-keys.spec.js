@@ -1,6 +1,6 @@
 // The keys of the task dialog and the page's `N` (v1.3.7; roadmap section 7, O2, B10, B32): `n` opens New only where no field, dialog, menu or drag holds the
 // key; Esc closes without a write; Enter in the title or the date saves and anywhere else does what the browser does (Enter never activates Cancel);
-// Ctrl+Enter and Cmd+Enter save from anywhere; a Save is single-flight however it is started; Ctrl+Z in a field stays the field's. Real mode on /real.html,
+// Ctrl+Enter and Cmd+Enter save from anywhere; a Save is single-flight however it is started; Ctrl+Z in a field stays the field's. Real mode at `/`,
 // the three Chromium projects (K1 `@smoke` also in Firefox, and in WebKit reduced: its store is read-only there).
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
@@ -55,7 +55,7 @@ const textFile = (name, text = name) => ({ name, mimeType: 'text/plain', buffer:
 /** The number of `hw.tasks` writes the spy saw (a write of the list is one entry, its seal another). */
 const listWrites = async (page) => (await taskWrites(page)).filter((w) => w.key === 'hw.tasks').length;
 
-/** Seed `list` and open /real.html with the Storage spy (and `config` for `fakes()` when given), ready. Resolves `{ blobs }`. */
+/** Seed `list` and open `/` with the Storage spy (and `config` for `fakes()` when given), ready. Resolves `{ blobs }`. */
 async function open(page, list, { local = {}, config = null, files = [] } = {}) {
   const { blobs } = await seedList(page, list, { local, files });
   if (config !== null) await fakes(page, config);

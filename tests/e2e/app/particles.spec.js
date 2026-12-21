@@ -1,6 +1,5 @@
-// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14). Real-mode tests go to `/real.html`
-// on seeded profiles; Q11 opens the preview page under the isolation fixture (tests/helpers/isolation.js: `page` is the seed and snapshot page and
-// stays at SEED_URL, each preview page is another page of the context). This spec keeps WebGL (software, SwiftShader) except where a test says it
+// The particle background and Settings > Appearance > Background particles (v1.3.4, the brief's item 11, Q1 to Q14). Real-mode tests go to the root (`REAL_URL`)
+// on seeded profiles. Q11 (the preview's own particles) retired at the switch-over (v1.3.9, item 19: no page opens the preview). This spec keeps WebGL (software, SwiftShader) except where a test says it
 // runs without; the other app specs run without it (tests/unit/app-webgl.test.js). Every test calls `guard()` once, with no allowance: a console
 // error, a page error, a CSP violation or a request to another origin fails it.
 //
@@ -26,25 +25,23 @@
 //   Q8   colours read only at creation
 //   Q9   the control not following classic's keys (the first step fails); Q9b: `S.particles?.refresh()` or `theme.refresh()` dropped from the real-mode `pageshow` and `visibilitychange` handlers
 //   Q10  a refusal mapped to `saved`
-//   Q11  the control built over `adapters.local` in preview mode (the second open shows 9,000)
+//   Q11  retired at the switch-over
 //   Q12  the `context === null` check dropped (`makeRenderer(canvas, null)` runs, three logs its own error, the reason is 'renderer')
 //   Q13  no `try` around `makeRenderer` (a page error, and the boot is `failed`)
 //   Q14  `.sl` without its inline padding (the panel scrolls sideways at the 1,000,000 bubble); the forced-colors block dropped
 
 import { guard } from '../../helpers/guard.js';
-import { test, expect } from '../../helpers/isolation.js';
-import { PREVIEW_URL, REAL_URL } from '../../helpers/urls.js';
+import { test, expect } from '@playwright/test';
+import { REAL_URL } from '../../helpers/urls.js';
 import { readLocal } from '../../helpers/seed.js';
 import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { gotoClassic } from '../classic/ready.js';
 import {
-  flushPreview, noWebGL, openApp, openAppearance, particleControls, particlesState, readPreview, seedApp, seedFixtureLocal, seedKeys, untestable,
-  waitBooted, waitPreviewLockFree,
+  noWebGL, openAppearance, particleControls, particlesState, seedApp, seedFixtureLocal, seedKeys, untestable, waitBooted,
 } from './support.js';
 
 guard();
 
-const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the copy's pre2 fails and the preview store is read-only (first-load)";
 const NO_WEBGL_ENGINE = (engine) => `${engine} headless made no WebGL context here, so the field's own checks run as Q12's no-WebGL branch`;
 const MIDNIGHT = { h: 220, s: 0.9, l: 0.1, opacity: 0.22 };
 const SEED_KEYS = ['hw.particles', 'hw.particlesCount', 'hw.particlesMax'];
@@ -53,7 +50,7 @@ const SEED_KEYS = ['hw.particles', 'hw.particlesCount', 'hw.particlesMax'];
 const withoutWebGLProject = (testInfo) => testInfo.project.name !== 'nowebgl';
 const isEngineWithoutGuarantee = (testInfo) => testInfo.project.name === 'firefox' || testInfo.project.name === 'webkit';
 
-/** Seed `local` (with the seen keys), install the spy and open `/real.html`; resolves once the boot is `ready`. */
+/** Seed `local` (with the seen keys), install the spy and open the root; resolves once the boot is `ready`. */
 async function openReal(page, local = {}, { url = REAL_URL, fixture = null } = {}) {
   if (fixture === null) await seedKeys(page, local);
   else await seedFixtureLocal(page, fixture, { local });
@@ -645,61 +642,6 @@ test('Q10b. an unreadable mp.settings: the seed is shown, a change shows the toa
   expect(await particlesState(page)).toMatchObject({ count: 5000, source: 'page' });
   expect(await storedSettings(page)).toBe('{');
   expect((await writesOf(page)).settings).toEqual([]);
-});
-
-// ----- Q11 -----
-
-test('Q11. preview: the values come from the copy, a change reaches mpPreview only, and the copy outlives the real key @smoke', async ({ page, context, isolation }, testInfo) => {
-  const { blobs } = await seedApp(page, 'v1-classic-shared-files', { local: { 'hw.particlesCount': '7000' } });
-  await isolation.begin(page);
-
-  const p = await openApp(context, (pg) => pg.goto(PREVIEW_URL));
-  expect(await particlesState(p)).toMatchObject({ count: 7000, max: 10000, source: 'stored' });
-  const live = (await particlesState(p)).available;
-
-  if (live) {
-    const dialog = await openAppearance(p);
-    await particleControls(dialog).amount.fill('4000');
-    await pick(p, 'count').toBe(4000);
-  } else {
-    untestable(testInfo, NO_WEBGL_ENGINE(testInfo.project.name));
-  }
-
-  if (blobs) {
-    if (!live) {
-      const res = await p.evaluate(async () => (await (await (await import('/src/main.js')).boot).particles.change({ count: 4000 })).status);
-      expect(res).toBe('saved');
-    }
-    await expect.poll(async () => {
-      await flushPreview(p);
-      const kv = (await readPreview(p)).kv;
-      return kv['mp.settings'] ?? null;
-    }, 'the preview copy holds the change').not.toBeNull();
-    const kv = (await readPreview(p)).kv;
-    expect(JSON.parse(kv['mp.settings'])).toEqual({ particles: { on: true, count: 4000, max: 10000 } });
-    expect(kv['hw.particlesCount'], 'the copy keeps classic\'s key as it was').toBe('7000');
-  } else {
-    // Read-only (first-load): the change shows on the page, says it was not saved, and the copy holds no mp.settings.
-    untestable(testInfo, NO_BLOB);
-    if (live) {
-      const words = await p.evaluate(async () => (await import('/src/fx/control.js')).PARTICLES_NOT_SAVED);
-      await expect(p.locator('.toast')).toHaveText(words);
-    } else {
-      const res = await p.evaluate(async () => (await (await (await import('/src/main.js')).boot).particles.change({ count: 4000 })).status);
-      expect(res).toBe('failed');
-    }
-    await flushPreview(p);
-    expect(((await readPreview(p))?.kv ?? {})['mp.settings'] ?? null).toBeNull();
-  }
-
-  await p.close();
-  await waitPreviewLockFree(page);
-  await isolation.pause(page); // the fixture: the real storage is what it was
-  await page.evaluate(() => localStorage.setItem('hw.particlesCount', '9000'));
-  await isolation.begin(page);
-
-  const again = await openApp(context, (pg) => pg.goto(PREVIEW_URL));
-  await expect.poll(async () => (await particlesState(again)).count).toBe(blobs ? 4000 : 7000);
 });
 
 // ----- Q12 -----

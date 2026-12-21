@@ -12,7 +12,7 @@ import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
 import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, probesFromHtml, runChecks, urlPathOf } from '../../tools/check-host.mjs';
 import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
 
-const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip'];
+const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over'];
 
 let tmp;
 before(() => {
@@ -110,7 +110,7 @@ describe('check-host --origin on a production server over the repository', () =>
       assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT], { out: (l) => lines.push(l) }), 0);
       assert.equal(lines.length, EXPECTED_IDS.length + 1);
       EXPECTED_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^ok ${id} `)));
-      assert.match(lines.at(-1), /: 11 checks, 0 failed, 0 warnings$/);
+      assert.match(lines.at(-1), /: 12 checks, 0 failed, 0 warnings$/);
       const json = [];
       assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT, '--json'], { out: (l) => json.push(l) }), 0);
       assert.deepEqual(JSON.parse(json.join('\n')).map((r) => r.id), EXPECTED_IDS);
@@ -140,24 +140,23 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
       [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ (src/ is in SITE since v1.3.1, so it is no probe)
       '/__dev/fault': 405,
       '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
-      '/real.html': 200, // v1.3.1: the dev server's real-mode page
+      // Changes on purpose at the switch-over (v1.3.9): /real.html is retired (a 404 in every mode), so it is no longer a 200 probe here.
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
-    assert.equal(problems.length, 4, 'the probed harness file, /__dev/fault, the copy of 1.0 and /real.html');
+    assert.equal(problems.length, 3, 'the probed harness file, /__dev/fault and the copy of 1.0 (/real.html, /js/app.js and /css/styles.css are 404s since the switch-over)');
     assert.ok(!detail(r, 'security-headers').includes(REPO_ROOT), 'the folder X-MP-Root names is never printed');
   });
 
   test('a --dev server over a copy that is not a repository: the same ids, through the probed files and /__dev/fault, without git', async () => {
-    // The probed file of tests/harness (whichever sorts first today) is copied in, so it is a 200 probe; the copy holds next.html, so /real.html is one too.
+    // The probed file of tests/harness (whichever sorts first today) is copied in, so it is a 200 probe.
     const { script } = makeCopy(copyOf(HARNESS_PROBE));
     const { results: r, problems } = await checkProbes({ dev: true, script }, {
       [HARNESS_PROBE.urlPath]: 200,
       '/__dev/fault': 405,
-      '/real.html': 200,
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
-    assert.equal(problems.length, 3, 'the probed file, /__dev/fault and /real.html: no git history in the copy, so the probe of 1.0 is a 404');
+    assert.equal(problems.length, 2, 'the probed file and /__dev/fault: no git history in the copy, so the probe of 1.0 is a 404');
     namedInDetail(r, problems);
   });
 
@@ -180,10 +179,12 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     namedInDetail(r, problems);
   });
 
-  test('CSP_MODE=report-only: only csp, with the CSP_MODE text', async () => {
+  // Changes on purpose at the switch-over (v1.3.9): the `switch-over` check judges the /v1/ page's own policy, so a Report-Only server fails it as well.
+  test('CSP_MODE=report-only: csp and switch-over, each with the CSP_MODE text', async () => {
     const r = await check({ dev: false, env: { CSP_MODE: 'report-only' } });
-    assert.deepEqual(failing(r), ['csp']);
+    assert.deepEqual(failing(r), ['csp', 'switch-over']);
     assert.match(detail(r, 'csp'), /CSP_MODE is set to report-only/);
+    assert.match(detail(r, 'switch-over'), /CSP_MODE is set to report-only/);
   });
 
   test('a byte added to index.html in the served copy: only bytes (gzip compares with the identity body as served)', async () => {
@@ -241,9 +242,10 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
   });
 });
 
-// v1.3.8 (item 5): `cache-as-delivered` also fetches /next.html and probes it and what it names. It is a public-mode check; run in public mode
-// against a loopback server it judges only Cache-Control (the other ids of that run are not looked at here).
-describe('check-host cache-as-delivered probes /next.html (v1.3.8, item 5)', () => {
+// v1.3.9 (item 7(b)): `cache-as-delivered` also fetches classic's /v1/ and probes it and what it names (relative to /v1/); /next.html is a 308
+// then and is not probed. It is a public-mode check; run in public mode against a loopback server it judges only Cache-Control (the other
+// ids of that run are not looked at here).
+describe('check-host cache-as-delivered probes /v1/ (v1.3.9, item 7(b))', () => {
   const publicRun = async (startOptions) => {
     const srv = await startServer(startOptions);
     try {
@@ -255,21 +257,48 @@ describe('check-host cache-as-delivered probes /next.html (v1.3.8, item 5)', () 
   };
   const readSite = (file) => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 
-  test('against the dev server over the repository: ok, and the paths probed are the two fixed, the classic three and /next.html with what it names', async () => {
-    const classic = probesFromHtml(readSite('index.html'));
-    const next = probesFromHtml(readSite('next.html'));
-    assert.ok(next.includes('/src/main.js'), 'next.html names src/main.js');
-    assert.ok(next.some((p) => /^\/vendor\/fonts\/[^/]+\/fonts\.css$/.test(p)), 'and the fonts sheet');
-    const expected = new Set(['/', '/index.html', ...classic, '/next.html', ...next]);
+  test('against the dev server over the repository: ok, and the paths probed are the two fixed, the root page\'s picks and /v1/ with what it names', async () => {
+    const root = probesFromHtml(readSite('index.html'));
+    const v1 = probesFromHtml(readSite('v1/index.html'), '/v1/');
+    assert.deepEqual(v1, ['/v1/vendor/three/0.149.0/build/three.min.js?v=1.1', '/v1/css/todo.css?v=1.1', '/v1/js/globals.js?v=1.1']);
+    const expected = new Set(['/', '/index.html', ...root, '/v1/', ...v1]);
     const r = await publicRun({ dev: true });
     assert.equal(r.ok, true, r.detail);
     assert.match(r.detail, new RegExp(`^${expected.size} paths are delivered with the server's Cache-Control`));
   });
 
-  test('a production copy that does not serve /next.html: cache-as-delivered fails and names /next.html', async () => {
-    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'next.html')));
+  test('a production copy that does not serve /v1/: cache-as-delivered fails and names /v1/ (its answer is the 404 page)', async () => {
+    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'v1', 'index.html')));
     const r = await publicRun({ dev: false, script });
     assert.equal(r.ok, false);
-    assert.match(r.detail, /\/next\.html: /);
+    assert.match(r.detail, /\/v1\/: status 404, expected 200/);
+  });
+});
+
+// v1.3.9 (item 7(d)): the `switch-over` check against the repository's own server: the 308 for /next.html (the route of the switch commit) and
+// the /v1/ page (Part 1a) both pass, in both modes, over the dev server and over a production copy.
+describe('check-host switch-over against real servers (v1.3.9, item 7(d))', () => {
+  const run = async (startOptions, mode) => {
+    const srv = await startServer(startOptions);
+    try {
+      return (await runChecks({ mode, base: srv.url, repo: REPO_ROOT, ids: ['switch-over'] })).find((r) => r.id === 'switch-over');
+    } finally {
+      await srv.stop();
+    }
+  };
+
+  test('the dev server and a production copy: /next.html is the 308 and the /v1/ page is the one the check expects, byte for byte, with the classic CSP', async () => {
+    const { script } = makeCopy();
+    for (const [options, mode] of [[{ dev: true }, 'origin'], [{ dev: false, script }, 'origin'], [{ dev: false, script }, 'public']]) {
+      const r = await run(options, mode);
+      assert.equal(r.ok, true, r.detail);
+    }
+  });
+
+  test('a server with CSP_MODE=report-only sends the /v1/ page with a Report-Only policy: the check fails naming /v1/', async () => {
+    const { script } = makeCopy();
+    const r = await run({ dev: false, script, env: { CSP_MODE: 'report-only' } }, 'origin');
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/v1\/mp-check-host-missing: CSP_MODE is set to report-only/);
   });
 });
