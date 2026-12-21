@@ -191,11 +191,22 @@ describe('the README\'s phrases', () => {
       'made again, from the real data, on the first open of `/next.html`',
       '`preview.deleteAfter`',
       'deleted on schedule',
+      'The preview copy has two cases',
+      'If the switch-over had not yet deleted the copy, it is still there',
+      'If the switch-over had deleted it, a copy is made again',
+      'with no date',
+      'Pressing "Reset from real data" in the restored preview replaces the copy and gives it no date either',
       'Purge Everything',
     ]) assert.ok(back.includes(phrase), `the section says: ${phrase}`);
     assert.ok(README.indexOf('## Back to classic (rollback of the switch-over)') > README.indexOf('## Rollback\n'), 'it follows the Rollback section');
     assert.ok(README.indexOf('## Back to classic (rollback of the switch-over)') < README.indexOf('## Redeploying'), 'and comes before Redeploying, which it points to');
     assert.ok(back.includes('"Redeploying" below'));
+  });
+
+  test('the beacon sentence names both CSPs, the new app\'s at / and classic\'s under /v1/ (fix1, R9-1)', () => {
+    const flat = README.replace(/\s+/g, ' ');
+    assert.ok(flat.includes("the site's CSP (the new app's at `/`, classic's under `/v1/`) blocks it"));
+    assert.ok(!flat.includes("classic's CSP blocks it"));
   });
 
   test('the check-host paragraphs name the switch-over check and /v1/\'s probes, and the troubleshooting table has the switch-over rows', () => {

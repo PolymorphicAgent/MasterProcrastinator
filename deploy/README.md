@@ -175,9 +175,9 @@ added the header.
   - a **Single Redirect** rule built from the "Redirect from HTTP to HTTPS" template, scoped to this hostname (and the
     temporary one), status 301, query string kept.
 - **Cloudflare Web Analytics** stays on (the owner's choice, 2026-12-13: switching it off for one hostname is a paid
-  feature). Its automatic setup injects a `beacon.min.js` script into every page; classic's CSP blocks it, so it loads
-  nothing and sends nothing, and the console shows one CSP error. `check-host --public` takes exactly that tag out before
-  comparing and prints `bytes` as a `warn` line, not a failure.
+  feature). Its automatic setup injects a `beacon.min.js` script into every page; the site's CSP (the new app's at `/`,
+  classic's under `/v1/`) blocks it, so it loads nothing and sends nothing, and the console shows one CSP error.
+  `check-host --public` takes exactly that tag out before comparing and prints `bytes` as a `warn` line, not a failure.
 - **Off for this hostname:** Rocket Loader, Email Address Obfuscation, Zaraz,
   **Cloudflare Fonts** (it replaces the Google Fonts link with an inline `<style>`), **Page Shield** (client-side security
   monitoring: it adds a `Content-Security-Policy-Report-Only` header with a `report-uri` on another origin, so browsers
@@ -234,9 +234,11 @@ in that run). Then Purge Everything in Cloudflare as a precaution, so that nothi
 - **`mp.classic`** (the choice "Stay on 1.1") is left as it is. Classic 1.1 at the root never redirects, so while the rollback
   stands the key does nothing, and it takes effect again when the switch-over is redeployed.
 - **`/next.html`** is a page again, no longer a 308. The 308 was sent with `Cache-Control: no-cache`, so a browser asks again
-  instead of remembering it. A preview copy the switch-over deleted is made again, from the real data, on the first open of
-  `/next.html`. A `preview.deleteAfter` date that the switch-over already wrote stays, so after a redeploy of the switch-over
-  that copy is deleted on schedule.
+  instead of remembering it. The preview copy has two cases. If the switch-over had not yet deleted the copy, it is still there,
+  and its `preview.deleteAfter` date stays, so after a redeploy of the switch-over that copy is deleted on schedule. If the
+  switch-over had deleted it, a copy is made again, from the real data, on the first open of `/next.html`, with no date, and the
+  redeploy dates it from its first find, 30 days later. Pressing "Reset from real data" in the restored preview replaces the copy
+  and gives it no date either, so the 30 days start again at the redeploy. The copy is only a copy: no real data is lost in any case.
 
 ## Redeploying
 
