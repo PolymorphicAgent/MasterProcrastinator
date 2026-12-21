@@ -17,7 +17,7 @@ import { noWebGL } from './store-support.js';
 
 guard();
 
-const SEEDABLE = ['v2-classic-edited', 'v2-themes', 'v2-future', 'v2-future-values', 'v2-perm-items'];
+const SEEDABLE = ['v2-classic-edited', 'v2-events', 'v2-themes', 'v2-future', 'v2-future-values', 'v2-perm-items'];
 
 const readFixture = (name) => withCurrentVersion(JSON.parse(fs.readFileSync(new URL(`../../fixtures/${name}.json`, import.meta.url), 'utf8')));
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

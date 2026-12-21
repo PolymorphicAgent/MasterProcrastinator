@@ -75,6 +75,7 @@ const NOTHING_TO_SEED = {
 const AS_SEEDED = {
   'v1-classic-first-visit.json': 'empty', // local: {} (nothing at all)
   'v2-classic-edited.json': 'prerelease', // hw.schema '2' and no b_pre2 record
+  'v2-events.json': 'prerelease', // hw.schema '2' and no b_pre2 record, as v2-classic-edited
   'v2-future.json': 'schema-newer', // hw.schema '3'
 };
 

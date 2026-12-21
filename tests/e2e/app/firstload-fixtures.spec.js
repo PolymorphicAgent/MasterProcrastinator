@@ -73,6 +73,7 @@ const ROW_OF = Object.freeze({
   'v1-inline-near-quota': 'absent',
   'v1-inline-odd-shapes': 'absent',
   'v2-classic-edited': 'schema2',
+  'v2-events': 'schema2',
   'v2-future': 'newer',
   'v2-future-values': 'absent',
   'v2-perm-items': 'absent',
@@ -290,7 +291,7 @@ test('S9. every fixture and case has a row of the table, and the row follows fro
   expect(names.filter((n) => !(n in ROW_OF)), 'a fixture or case without a row').toEqual([]);
   expect(Object.keys(ROW_OF).filter((n) => !names.includes(n)), 'a row without a fixture or case').toEqual([]);
   for (const p of PROFILES) expect(rowOf(p.local), p.name).toBe(ROW_OF[p.name]);
-  expect(PROFILES.filter((p) => !p.name.startsWith(CORRUPT)).length, 'the seedable fixtures listed today').toBe(27);
+  expect(PROFILES.filter((p) => !p.name.startsWith(CORRUPT)).length, 'the seedable fixtures listed today').toBe(28);
   expect(PROFILES.filter((p) => p.name.startsWith(CORRUPT)).length, 'the corrupt cases').toBe(6);
 });
 

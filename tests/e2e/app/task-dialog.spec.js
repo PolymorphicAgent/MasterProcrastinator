@@ -150,7 +150,7 @@ test('D2. Edit (the bar\'s first button) on a classic-edited profile changes onl
   const f = fieldsOf(dialog);
   await expect(f.title).toHaveValue('Event with every v2 field');
   await f.title.fill('Event, renamed');
-  const before = Date.now();
+  const before = await page.evaluate(() => Date.now()); // the page's clock is fixed (openFixtureOf), not the test process's
   await f.save.click();
   await expect(dialog).toHaveCount(0);
   await expect(toastOf(page)).toHaveText(`${WORDS.saved('Event, renamed')}Undo`);
@@ -177,6 +177,8 @@ async function openFixtureOf(page) {
   const list = base.map((t) => (t.title === 'Event with every v2 field' ? { ...t, zzFuture: { nested: [1, 2, { a: 'b' }] }, aaNote: 'keep me' } : t));
   const { blobs } = await seedApp(page, 'v2-classic-edited', { local: sealedLocal(list) });
   await page.addInitScript(STORAGE_SPY);
+  // v1.4.0: the list is time-aware, and the fixture's events pass on 2026-12-22 15:00 and 2026-12-23 19:30: pin the date
+  await page.clock.setFixedTime(new Date(2026, 11, 20, 10, 0));
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
   return { blobs, list };

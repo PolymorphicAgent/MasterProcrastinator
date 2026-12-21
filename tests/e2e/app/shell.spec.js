@@ -114,6 +114,8 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
 test('2. progress and Active follow the store', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await seedApp(page, 'v2-classic-edited');
+  // v1.4.0: the list is time-aware (an event that is over is past), and the fixture's events pass on 2026-12-22 15:00: pin the date
+  await page.clock.setFixedTime(new Date(2026, 11, 20, 10, 0));
   await openReady(page);
 
   // the expected counts, from the fixture's list by the brief's rules, never from the page
