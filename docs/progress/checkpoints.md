@@ -18,8 +18,12 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 - **2026-12-21:** v1.3.9, the switch-over, is done in its Finalize (branch `v1.3-switch-over`; Final ID v1.3.9, stamp
   1.3.9), and its merge is the **CP-2b candidate**. Its checks so far: unit 4781, server 501, e2e 4324 listed (4100 passed, 223 skipped, one
   WebKit load failure that passes alone, 3 of 3), the timing pass 30 passed and 2 skipped, the matrix 570 PNGs (`docs/progress/v1.3-switch-over.md`).
-  **Still to do before the message:** the parent's merge, and one `npm test` on the Windows side of the machine
-  (`docs/agents/new-machine.md` section 8).
+  Merged to `main` as **870db17** (the CP-2b candidate; `check:stamp` ok 1.3.9 97bfa05cfd375592).
+- **2026-12-21, the Windows-side `npm test`** of 870db17 in the Windows clone (`docs/agents/new-machine.md` section 8), Node 24.21.0
+  for Windows, PowerShell, `MP_WORKERS=10`; no download. Unit 4771 passed and 4 skipped, server 485 passed and 2 skipped (the
+  POSIX-only cases), e2e 4324 listed: 4076 passed, 223 skipped and 25 failed (55.5 min). The 25 (23 in tablet, mostly classic store,
+  sync and file specs, timeouts of 30 s to 2 min) all passed when re-run at 4 workers: load. The timing pass, run alone: 30 passed
+  and 2 skipped. Nothing to fix.
 - **Rollback commit: `eb736a3`** (CP-2a's deploy: classic 1.1 at the root, the preview at `/next.html`, stamp 1.3.8), deployed as it is
   (`deploy/README.md`, "Back to classic"; roadmap §2.9).
 - **Earliest deploy: 2026-12-27**, 14 days after CP-1's deploy of 2026-12-13 (roadmap §4.4). Steps (§8): the owner exports a backup, the named
