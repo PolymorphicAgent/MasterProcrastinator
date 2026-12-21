@@ -212,7 +212,7 @@ characterize((base) => {
   test('a click anywhere on the page starts a ripple at the matching scene position, which ends by itself', async ({ page }) => {
     await boot(page, base, { 'hw.particlesCount': '200' });
     expect(await page.evaluate(() => ripples.length)).toBe(0);
-    const at = { x: 120, y: 60 };
+    const at = { x: 120, y: 500 }; // Changes on purpose at the switch-over: below the header, where at 390 px /v1/'s "Try the new version" link sits at y 60 (item 21)
     await page.mouse.click(at.x, at.y);
     const r = await page.evaluate(() => ({ ripple: { ...ripples[0] }, w: innerWidth, h: innerHeight, n: ripples.length }));
     expect(r.n).toBe(1);
