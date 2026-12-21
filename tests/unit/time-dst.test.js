@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
 import {
-  addDays, daysBetween, dayNumber, dueInstant, instantOf, localDate, localTime, reminderInstant, relativeDue,
+  addDays, daysBetween, dayNumber, dueInstant, eventEndInstant, instantOf, localDate, localTime, reminderInstant, relativeDue,
 } from '../../src/core/time.js';
 
 const pad = (n, width = 2) => String(n).padStart(width, '0');
@@ -146,6 +146,47 @@ function commonTests({ tz, transitions, extra = [] }) {
     }
   });
 
+  test('eventEndInstant: the end time, the start, or the end of the date, in local time', () => {
+    const day = '2026-12-19';
+    // an end time is that time on the date; an end alone ends there; a start alone ends at the start
+    assert.equal(local(eventEndInstant(day, '18:00', '19:30')), `${day} 19:30`);
+    assert.equal(local(eventEndInstant(day, '', '09:00')), `${day} 09:00`);
+    assert.equal(local(eventEndInstant(day, '14:00', '')), `${day} 14:00`);
+    // an end equal to the start is that instant
+    assert.equal(eventEndInstant(day, '14:00', '14:00'), instantOf(day, '14:00'));
+    // an end earlier than the start is the next day (an overnight event)
+    assert.equal(local(eventEndInstant(day, '23:00', '01:00')), `2026-12-20 01:00`);
+    assert.equal(local(eventEndInstant(day, '22:00', '21:59')), `2026-12-20 21:59`);
+    assert.equal(local(eventEndInstant('2026-12-31', '23:00', '01:00')), `2027-01-01 01:00`);
+    // a date alone ends at the next local midnight, never at the all-day 09:00
+    assert.equal(local(eventEndInstant(day, '', '')), `2026-12-20 00:00`);
+    assert.equal(eventEndInstant(day, '', ''), instantOf('2026-12-20', '00:00'));
+    assert.notEqual(eventEndInstant(day, '', ''), dueInstant(day, '', '09:00'));
+    // an invalid time counts as absent
+    assert.equal(eventEndInstant(day, '25:00', 'nope'), eventEndInstant(day, '', ''));
+  });
+
+  test('eventEndInstant: no next day after 9999-12-31 (null), and a time on that day still ends there', () => {
+    assert.equal(eventEndInstant('9999-12-31', '', ''), null);
+    assert.equal(eventEndInstant('9999-12-31', '23:00', '01:00'), null);
+    assert.equal(eventEndInstant('', '10:00', '11:00'), null);
+    assert.equal(local(eventEndInstant('9999-12-31', '10:00', '11:00')), '9999-12-31 11:00');
+  });
+
+  test('eventEndInstant: a date alone ends where the next date begins, on every transition day', () => {
+    const bad = [];
+    for (const t of transitions) {
+      for (const day of [addDays(t, -1), t, addDays(t, 1)]) {
+        if (day === '2011-12-29' || day === '2011-12-30') continue; // Apia's missing date has its own test
+        const end = eventEndInstant(day, '', '');
+        if (end !== instantOf(addDays(day, 1), '00:00')) bad.push(`${day}: ${local(end)}`);
+        if (!(end > instantOf(day, '00:00'))) bad.push(`${day}: end not after its own midnight`);
+        if (!(eventEndInstant(day, '23:59', '') < end)) bad.push(`${day}: 23:59 not before the end of the date`);
+      }
+    }
+    assert.deepEqual(bad.slice(0, 5), []);
+  });
+
   test('relativeDue counts days from the local date of a time on, and next to, every transition day', () => {
     const bad = [];
     for (const t of transitions) {
@@ -227,6 +268,18 @@ describe('New York', () => {
     assert.equal(instantOf(addDays('2026-11-01', 1), '00:00') - instantOf('2026-11-01', '00:00'), 25 * 3600000);
   });
 
+  test('eventEndInstant: an end in the spring-forward gap moves to 03:30; the overlap takes the earlier 01:30', () => {
+    assert.equal(local(eventEndInstant('2026-03-08', '', '02:30')), '2026-03-08 03:30');
+    assert.equal(eventEndInstant('2026-03-08', '', '02:30'), Date.UTC(2026, 2, 8, 7, 30));
+    assert.equal(eventEndInstant('2026-03-08', '02:30', ''), Date.UTC(2026, 2, 8, 7, 30));
+    assert.equal(eventEndInstant('2026-11-01', '', '01:30'), Date.UTC(2026, 10, 1, 5, 30));
+    // overnight across the spring-forward night: 23:00 on the 7th to 01:00 on the 8th (EST, it exists)
+    assert.equal(eventEndInstant('2026-03-07', '23:00', '01:00'), Date.UTC(2026, 2, 8, 6, 0));
+    // the end of the 23-hour and the 25-hour day
+    assert.equal(eventEndInstant('2026-03-08', '', ''), Date.UTC(2026, 2, 9, 4, 0));
+    assert.equal(eventEndInstant('2026-11-01', '', ''), Date.UTC(2026, 10, 2, 5, 0));
+  });
+
   test('a year below 100 stays itself', () => {
     const ms = instantOf('0050-06-15', '12:00');
     assert.equal(localDate(ms), '0050-06-15');
@@ -290,6 +343,14 @@ describe('Santiago', () => {
   test('"1 day before" a due on the day after the midnight gap keeps the wall-clock time', () => {
     assert.equal(local(reminderInstant('2026-09-07', '', 1440, '00:00')), '2026-09-06 01:00');
     assert.equal(local(reminderInstant('2026-09-07', '', 1440, '09:00')), '2026-09-06 09:00');
+  });
+
+  test('eventEndInstant: a date that ends at a midnight that does not exist ends at 01:00 of the next date', () => {
+    const end = eventEndInstant('2026-09-05', '', '');
+    assert.equal(local(end), '2026-09-06 01:00');
+    assert.equal(end, instantOf('2026-09-06', '00:00'));
+    // an overnight event ending at that missing 00:30 also moves forward
+    assert.equal(local(eventEndInstant('2026-09-05', '23:00', '00:30')), '2026-09-06 01:30');
   });
 
   commonTests(zone('America/Santiago'));

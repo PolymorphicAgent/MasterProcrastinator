@@ -12,7 +12,7 @@ const {
   isDate, isTime, dayNumber, dateOfDayNumber, addDays, daysBetween, weekday, monthOf, daysInMonth, shiftMonth,
   localDate, localTime, instantOf, relativeDue, dueState, formatDate, formatShortDate, formatWeekdayDate, formatTime,
   formatTimeRange, formatMonthTitle, formatWeekRange, weekStart, weekDates, daysFrom, monthGrid, allDayTimeOf, dueInstant,
-  reminderInstant,
+  reminderInstant, eventEndInstant,
 } = time;
 
 const EN_DASH = String.fromCharCode(0x2013);
@@ -527,6 +527,8 @@ describe('the error rule', () => {
       ['dueInstant (due)', (v) => dueInstant(v, '10:00', '09:00'), null],
       ['reminderInstant (due)', (v) => reminderInstant(v, '10:00', 60, '09:00'), null],
       ['reminderInstant (lead)', (v) => reminderInstant(date, '10:00', v, '09:00'), null],
+      ['eventEndInstant (due)', (v) => eventEndInstant(v, '10:00', '11:00'), null],
+      ['eventEndInstant (due, date-only)', (v) => eventEndInstant(v, '', ''), null],
     ];
     const odds = [...NON_STRINGS_AND_NUMBERS, ...ODD_STRINGS, '2026-02-29', '25:00'];
     for (const [name, call, empty] of rows) {
@@ -581,6 +583,22 @@ describe('the error rule', () => {
     assert.deepEqual(weekDates('0001-01-01'), []);
     assert.equal(weekStart('0001-01-01'), '');
     assert.equal(reminderInstant('0001-01-01', '10:00', 1440, '09:00'), null);
+    // an event's end: a date-only or an overnight event on 9999-12-31 has no next day (null), the others end that day
+    assert.equal(eventEndInstant('9999-12-31', '', ''), null);
+    assert.equal(eventEndInstant('9999-12-31', '23:00', '01:00'), null);
+    assert.equal(typeof eventEndInstant('9999-12-31', '23:00', '23:30'), 'number');
+    assert.equal(typeof eventEndInstant('9999-12-31', '23:00', ''), 'number');
+  });
+
+  test('eventEndInstant reads a time that is no time as absent, and never throws', () => {
+    const odds = [...NON_STRINGS_AND_NUMBERS, ...ODD_STRINGS, '25:00', '9:30', '08:05:30'];
+    for (const v of odds) {
+      let a;
+      let b;
+      assert.doesNotThrow(() => { a = eventEndInstant('2026-12-19', v, ''); b = eventEndInstant('2026-12-19', '', v); }, typeof v);
+      assert.equal(a, eventEndInstant('2026-12-19', '', ''), `dueTime ${typeof v}`);
+      assert.equal(b, eventEndInstant('2026-12-19', '', ''), `endTime ${typeof v}`);
+    }
   });
 
   test('the code arguments throw TypeError', () => {
@@ -624,12 +642,13 @@ describe('the error rule', () => {
 // ---- the module's surface ---------------------------------------------------------------------------------------------------
 
 describe('the exports', () => {
-  test('exactly the names of items 2 to 6, and no default export', () => {
+  test('exactly the names of items 2 to 6 and v1.4.0\'s eventEndInstant, and no default export', () => {
     const names = [
       'isDate', 'isTime', 'dayNumber', 'dateOfDayNumber', 'addDays', 'daysBetween', 'weekday', 'monthOf', 'daysInMonth', 'shiftMonth',
       'localDate', 'localTime', 'instantOf', 'relativeDue', 'dueState', 'MONTH_NAMES', 'MONTH_NAMES_SHORT', 'WEEKDAY_NAMES_SHORT',
       'formatDate', 'formatShortDate', 'formatWeekdayDate', 'formatTime', 'formatTimeRange', 'formatMonthTitle', 'formatWeekRange',
       'weekStart', 'weekDates', 'daysFrom', 'monthGrid', 'DEFAULT_ALL_DAY_TIME', 'allDayTimeOf', 'dueInstant', 'reminderInstant',
+      'eventEndInstant',
     ];
     assert.deepEqual(Object.keys(time).sort(), [...names].sort());
     assert.equal('default' in time, false);

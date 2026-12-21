@@ -27,7 +27,7 @@ guard();
 
 const TIME_NAMES = [
   'DEFAULT_ALL_DAY_TIME', 'MONTH_NAMES', 'MONTH_NAMES_SHORT', 'WEEKDAY_NAMES_SHORT',
-  'addDays', 'allDayTimeOf', 'dateOfDayNumber', 'dayNumber', 'daysBetween', 'daysFrom', 'daysInMonth', 'dueInstant', 'dueState',
+  'addDays', 'allDayTimeOf', 'dateOfDayNumber', 'dayNumber', 'daysBetween', 'daysFrom', 'daysInMonth', 'dueInstant', 'dueState', 'eventEndInstant',
   'formatDate', 'formatMonthTitle', 'formatShortDate', 'formatTime', 'formatTimeRange', 'formatWeekRange', 'formatWeekdayDate',
   'instantOf', 'isDate', 'isTime', 'localDate', 'localTime', 'monthGrid', 'monthOf', 'reminderInstant', 'relativeDue', 'shiftMonth',
   'weekDates', 'weekStart', 'weekday',
@@ -50,7 +50,7 @@ test('the page loads both modules with no console error, and they export exactly
   expect(names.md).toEqual(MD_NAMES);
   expect(names.time).not.toContain('default');
   expect(names.md).not.toContain('default');
-  expect(TIME_NAMES.length).toBe(33);
+  expect(TIME_NAMES.length).toBe(34);
 });
 
 // ---------- parity with classic's links, in this engine ----------
