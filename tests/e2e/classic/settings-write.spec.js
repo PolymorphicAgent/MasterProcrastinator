@@ -2,7 +2,7 @@
 // try/catch, and a handler changes its state only when the write worked. With a localStorage that refuses every write, each settings
 // control goes back to the value it showed before, the state, the scene and the list stay as they were, the save-failure message
 // shows once for the action, and nothing is logged (the guard fails on a console error). The Max field is here too (and the case of
-// a second write that fails after the first worked); the version radios are in settings-version-choice.spec.js.
+// a second write that fails after the first worked); the version radios are in version-choice.spec.js.
 
 import { expect, test } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';

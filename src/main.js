@@ -3,7 +3,7 @@
 //
 // The page declares its mode (`<meta name="mp-mode">`, read by `modeOf`: only the exact content `real` is real mode, anything else is the
 // preview, the mode that cannot touch real data). Preview mode works on a copy of the real profile held in memory and written back to the
-// preview database; real mode (the dev-only /real.html until the switch-over) works on the real storage through the store.
+// preview database; real mode (the page at / since the switch-over, `index.html`) works on the real storage through the store.
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,

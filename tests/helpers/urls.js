@@ -1,6 +1,6 @@
 // Entry URLs. Every `page.goto` in a spec takes its URL from here (a unit test greps for violations), so that a move of the
-// pages only edits this file (roadmap §6). v1.3.0 added V1_URL and CHARACTERIZATION_URLS; v1.3.1 added PREVIEW_URL and REAL_URL;
-// the switch-over (v1.3.9) made classic `/v1/`, the new app `/` and retired PREVIEW_URL. A characterized spec gets its base
+// pages only edits this file (roadmap §6). v1.3.0 added V1_URL and CHARACTERIZATION_URLS; v1.3.1 added the preview's entry URL and REAL_URL;
+// the switch-over (v1.3.9) made classic `/v1/`, the new app `/` and retired the preview's. A characterized spec gets its base
 // (an entry of CHARACTERIZATION_URLS) from `characterize()` (characterize.js), not from this file.
 
 /** Classic: it lives at `/v1/` since the switch-over (v1.3.9). */

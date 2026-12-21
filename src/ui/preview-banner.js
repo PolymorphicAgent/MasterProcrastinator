@@ -1,4 +1,4 @@
-// The preview banner (roadmap section 4.10; v1.3.1): the markup is next.html's (static, shown before this module runs); this module wires
+// The preview banner (roadmap section 4.10; v1.3.1): the markup is index.html's (static, shown before this module runs); this module wires
 // it. DOM only: every text goes through `textContent`, no HTML is ever built, and it reaches no storage and no network.
 //
 //   const banner = wirePreviewBanner(document, { onReset });

@@ -514,7 +514,7 @@ describe('urls.js and paths.js', () => {
     assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'v1', 'index.html'));
     assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'v1', 'js', 'app.js'));
   });
-  // Changes on purpose at the switch-over: PREVIEW_URL is retired with the preview and REAL_URL becomes '/' (docs/progress/v1.3.1.md, Pins).
+  // Changes on purpose at the switch-over: the preview's entry URL is retired with the preview and REAL_URL becomes '/' (docs/progress/v1.3.1.md, Pins).
   test('the new app\'s entry URL (v1.3.1; the switch-over, v1.3.9: the root) and its page', async () => {
     assert.equal(REAL_URL, '/');
     assert.equal(APP_PAGE, 'index.html');

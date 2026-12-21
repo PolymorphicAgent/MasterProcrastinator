@@ -1,7 +1,7 @@
 // The new app's list beside other tabs (v1.3.6, items 17 to 19; roadmap section 4.4: a tab keeps only UI drafts): every action finds its item at the click
 // on the FRESH list, so another tab's write is kept and a task another tab deleted is `missing`; an Undo is a compare-and-swap per field, so it never
 // overwrites what another tab changed since; a tab that heard of another tab's write mid-drag draws it only after the drop. Two pages of one context:
-// v2 and v2, v2 and classic 1.1 (at the root, `openClassic`, its pages without WebGL) and, desktop only, v2 and classic 1.0.
+// v2 and v2, v2 and classic 1.1 (at /v1/ (`CLASSIC_URL`), `openClassic`, its pages without WebGL) and, desktop only, v2 and classic 1.0.
 //
 // `holdStale` (an init script) keeps a page from hearing `storage` events: its list stays as it was drawn while storage moves on, which is the
 // state of a page behind a background tab or a missed event. Real mode at `/`; the three Chromium projects.

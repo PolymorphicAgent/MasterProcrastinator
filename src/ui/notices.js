@@ -4,7 +4,7 @@
 //
 //   const notices = createNotices(document, { store, io, exporter, openData, reload, dialogs, toast, save });   notices.dispose()
 //
-// `#notices` is static markup of next.html (a `<section>` holding a `div[role="status"][aria-live="polite"]`, made here when it is missing), so a new
+// `#notices` is static markup of index.html (a `<section>` holding a `div[role="status"][aria-live="polite"]`, made here when it is missing), so a new
 // notice is announced once. One row (`.notice`) per drawn notice: `p.notice-text`, the buttons, and for the first-load notice its backups as rows with Delete.
 // A row is keyed by the notice's id and redrawn only when its words change; the area is `hidden` when it holds nothing. The words are `data-model.js`'s
 // (`noticeView`, `groupNoticeView`, ...), from store data only: never a stored value. `foreign-unsaved` is not drawn (the old-tab question is its surface).
