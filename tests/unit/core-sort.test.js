@@ -7,7 +7,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, patchSettings, seedSettings, settingsView, sortOf, sortPatch } from '../../src/core/schema.js';
+import {
+  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, sortOf, sortPatch,
+} from '../../src/core/schema.js';
 
 describe('the constants', () => {
   test('SORTS is the four sorts, frozen, and the one list SETTINGS_FIELDS.sort and seedSettings use; SORT_SEED_KEY is hw.sort', () => {
@@ -91,5 +93,63 @@ describe('sortPatch', () => {
   test('the new app never writes hw.sort: the patch holds mp.settings fields only', () => {
     const out = sortPatch({}, 'title', 'dueAsc');
     assert.deepEqual(Object.keys(out), ['sort']);
+  });
+});
+
+// ---------- the type filter (v1.4.0, brief item 2; roadmap section 4.5 "filterType") ----------
+
+describe('FILTER_TYPES and filterTypeOf', () => {
+  test('FILTER_TYPES is All, Tasks, Events, frozen, and the one list SETTINGS_FIELDS.filterType accepts', () => {
+    assert.deepEqual([...FILTER_TYPES], ['all', 'tasks', 'events']);
+    assert.ok(Object.isFrozen(FILTER_TYPES));
+    for (const t of FILTER_TYPES) assert.equal(SETTINGS_FIELDS.filterType.valid(t), true, t);
+    assert.equal(SETTINGS_FIELDS.filterType.valid('Events'), false);
+  });
+
+  test('a stored valid type is the user\'s (stored: true); nothing stored shows all (stored: false)', () => {
+    for (const t of FILTER_TYPES) assert.deepEqual({ ...filterTypeOf({ filterType: t }) }, { type: t, stored: true }, t);
+    assert.deepEqual({ ...filterTypeOf({}) }, { type: 'all', stored: false });
+    assert.deepEqual({ ...filterTypeOf({ sort: 'title', particles: {} }) }, { type: 'all', stored: false });
+  });
+
+  test('an unknown stored value shows all, is not stored, and is never an inherited key', () => {
+    for (const bad of ['', 'Events', 'note', 'task', null, 5, true, ['events'], {}]) {
+      assert.deepEqual({ ...filterTypeOf({ filterType: bad }) }, { type: 'all', stored: false }, JSON.stringify(bad));
+    }
+    assert.deepEqual({ ...filterTypeOf(Object.create({ filterType: 'events' })) }, { type: 'all', stored: false });
+  });
+
+  test('the result is frozen, and a non-object raw is a TypeError naming the function', () => {
+    assert.ok(Object.isFrozen(filterTypeOf({})));
+    for (const bad of [null, undefined, 'x', 5, []]) assert.throws(() => filterTypeOf(bad), (e) => e instanceof TypeError && /^filterTypeOf: /.test(e.message));
+  });
+});
+
+describe('filterTypePatch', () => {
+  test('the type the page already shows is null, stored or default', () => {
+    assert.equal(filterTypePatch({}, 'all'), null, 'the default: the first change writes only a different type');
+    assert.equal(filterTypePatch({ filterType: 'events' }, 'events'), null);
+    assert.equal(filterTypePatch({ filterType: 'bogus' }, 'all'), null, 'an invalid stored value shows all');
+  });
+
+  test('another type is the patched settings: filterType set, every other field and unknown field kept, key order kept', () => {
+    const raw = { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, filterType: 'tasks' };
+    const out = filterTypePatch(raw, 'events');
+    assert.deepEqual(out, { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, filterType: 'events' });
+    assert.deepEqual(Object.keys(out), Object.keys(raw));
+    assert.equal(raw.filterType, 'tasks', 'raw is not changed');
+    assert.deepEqual(filterTypePatch({}, 'tasks'), { filterType: 'tasks' });
+    assert.deepEqual(filterTypePatch({ filterType: 'events' }, 'all'), { filterType: 'all' }, 'back to all is a change when events is stored');
+    assert.deepEqual(filterTypePatch({ filterType: 'bogus' }, 'events'), { filterType: 'events' });
+    assert.deepEqual(filterTypePatch({}, 'tasks'), patchSettings({}, { filterType: 'tasks' }));
+    assert.equal(settingsView(filterTypePatch({}, 'events')).filterType, 'events');
+  });
+
+  test('a type outside the three is a TypeError naming the function and not the value; a view is not a raw', () => {
+    for (const bad of ['', 'bogus', 'Events', null, undefined, 5, {}, ['events']]) {
+      assert.throws(() => filterTypePatch({}, bad), (e) => e instanceof TypeError && /^filterTypePatch: /.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.throws(() => filterTypePatch(null, 'events'), TypeError);
+    assert.throws(() => filterTypePatch(settingsView({}), 'events'), (e) => e instanceof TypeError && /filterTypePatch/.test(e.message));
   });
 });

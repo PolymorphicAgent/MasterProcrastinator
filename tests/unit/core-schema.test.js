@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
   DROPPED_KEYS, ITEM_FIELDS, KEYS, KEY_RULES, LEGACY_INLINE, SETTINGS_FIELDS, clampSetting, holdsInlineData, inlineIconOf,
-  isInlineAttachment, itemView, listView, parseJSON, patchItem, patchSettings, patchTiles, readVerdict, seedSettings,
+  isEventOver, isInlineAttachment, isPastEvent, itemView, listView, parseJSON, patchItem, patchSettings, patchTiles, readVerdict, seedSettings,
   settingsView, tilesView,
 } from '../../src/core/schema.js';
 
@@ -1176,5 +1176,105 @@ describe('a view is not a raw value', () => {
         assert.equal(holdsInlineData(raw), v.holdsInline, name);
       }
     }
+  });
+});
+
+// ---------- events: over and past (v1.4.0, brief item 2) ----------
+//
+// Mutations this block must fail on (shown once in a scratch copy, never committed): `>` for `>=` (the `now === end` row);
+// events found by `raw.kind !== 'task'` (the `kind: 'note'` rows: here, the view's own kind).
+
+describe('isEventOver and isPastEvent', () => {
+  const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
+  const ev = (fields) => itemView({ id: 'e', title: 'E', kind: 'event', ...fields }, 0);
+
+  test('an event is over from its end: now === end is over, one millisecond earlier is not', () => {
+    const timed = ev({ due: '2026-12-19', dueTime: '14:00', endTime: '16:00' });
+    assert.equal(isEventOver(timed, at(2026, 12, 19, 16, 0)), true);
+    assert.equal(isEventOver(timed, at(2026, 12, 19, 16, 0) - 1), false);
+    assert.equal(isEventOver(timed, at(2026, 12, 19, 16, 0) + 1), true);
+    const startOnly = ev({ due: '2026-12-19', dueTime: '14:00' });
+    assert.equal(isEventOver(startOnly, at(2026, 12, 19, 14, 0)), true);
+    assert.equal(isEventOver(startOnly, at(2026, 12, 19, 14, 0) - 1), false);
+    const endOnly = ev({ due: '2026-12-19', endTime: '09:00' });
+    assert.equal(isEventOver(endOnly, at(2026, 12, 19, 10, 0)), true);
+    assert.equal(isEventOver(endOnly, at(2026, 12, 19, 8, 59)), false);
+    const dateOnly = ev({ due: '2026-12-19' });
+    assert.equal(isEventOver(dateOnly, at(2026, 12, 20, 0, 0)), true);
+    assert.equal(isEventOver(dateOnly, at(2026, 12, 20, 0, 0) - 1), false);
+    assert.equal(isEventOver(dateOnly, at(2026, 12, 19, 23, 59)), false);
+  });
+
+  test('an overnight event is over at the next day\'s end time, not before it starts', () => {
+    const night = ev({ due: '2026-12-19', dueTime: '22:00', endTime: '01:00' });
+    assert.equal(isEventOver(night, at(2026, 12, 19, 22, 30)), false);
+    assert.equal(isEventOver(night, at(2026, 12, 20, 0, 59)), false);
+    assert.equal(isEventOver(night, at(2026, 12, 20, 1, 0)), true);
+  });
+
+  test('an undated event is never over, a date past 9999-12-31 has no end, and past means dismissed once an event is dismissed', () => {
+    const undated = ev({ due: '', dueTime: '09:30' });
+    assert.equal(undated.undated, true);
+    assert.equal(isEventOver(undated, at(2030, 1, 1)), false);
+    assert.equal(isPastEvent(undated, at(2030, 1, 1)), false);
+    assert.equal(isPastEvent(ev({ due: '', completed: true, completedAt: 5 }), 0), true, 'a dismissed undated event is past');
+    assert.equal(isEventOver(ev({ due: '9999-12-31' }), at(2030, 1, 1)), false, 'no next day, no end');
+    assert.equal(isPastEvent(ev({ due: '9999-12-31', completed: true }), 0), true);
+  });
+
+  test('isPastEvent: dismissed or over; a future event that is not dismissed is not past', () => {
+    const now = at(2026, 12, 19, 10, 0);
+    assert.equal(isPastEvent(ev({ due: '2026-12-22' }), now), false);
+    assert.equal(isPastEvent(ev({ due: '2026-12-22', completed: true, completedAt: 1 }), now), true, 'dismissed upcoming');
+    assert.equal(isPastEvent(ev({ due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }), now), true, 'over');
+    assert.equal(isPastEvent(ev({ due: '2026-12-10', completed: true }), now), true, 'dismissed and over');
+    assert.equal(isPastEvent(ev({ due: '2026-12-19', dueTime: '14:00', endTime: '16:00' }), now), false);
+  });
+
+  test('a task, an unknown kind and a completed task are never over or past', () => {
+    const now = at(2030, 1, 1);
+    for (const raw of [
+      { kind: 'task', due: '2020-01-01' }, { due: '2020-01-01' }, { kind: 'task', due: '2020-01-01', completed: true },
+      { kind: 'note', due: '2020-01-01' }, { kind: 'note', due: '2020-01-01', completed: true }, { kind: null, due: '2020-01-01', completed: true },
+    ]) {
+      const v = itemView({ id: 'x', ...raw }, 0);
+      assert.equal(v.kind, 'task', JSON.stringify(raw));
+      assert.equal(isEventOver(v, now), false, JSON.stringify(raw));
+      assert.equal(isPastEvent(v, now), false, JSON.stringify(raw));
+    }
+  });
+
+  test('only the view kind \'event\' is an event: a hand-made view of another kind is not (the rule is not "not a task")', () => {
+    const now = at(2030, 1, 1);
+    for (const kind of ['note', '', null, undefined, 'Event', 5]) {
+      const v = { kind, due: '2020-01-01', dueTime: '', endTime: '', completed: true };
+      assert.equal(isEventOver(v, now), false, String(kind));
+      assert.equal(isPastEvent(v, now), false, String(kind));
+    }
+  });
+
+  test('a time that is no time counts as absent, as the view shows it', () => {
+    const v = ev({ due: '2026-12-19', dueTime: '9:30', endTime: '25:00' });
+    assert.equal(isEventOver(v, at(2026, 12, 19, 23, 59)), false);
+    assert.equal(isEventOver(v, at(2026, 12, 20, 0, 0)), true);
+  });
+
+  test('a non-object view or a now that is no finite number is a TypeError naming the function and the argument', () => {
+    const v = ev({ due: '2026-12-19' });
+    for (const [name, fn] of [['isEventOver', isEventOver], ['isPastEvent', isPastEvent]]) {
+      for (const bad of [null, undefined, 'x', 5, [], [v]]) {
+        assert.throws(() => fn(bad, 0), (e) => e instanceof TypeError && e.message.startsWith(`${name}: view`), `${name} view ${typeof bad}`);
+      }
+      for (const bad of [undefined, null, '5', NaN, Infinity, -Infinity, {}, [], true, 10n]) {
+        assert.throws(() => fn(v, bad), (e) => e instanceof TypeError && e.message.startsWith(`${name}: now`), `${name} now ${typeof bad}`);
+      }
+    }
+  });
+
+  test('itemView is unchanged: no over or past field, and the key set is the one before v1.4.0', () => {
+    assert.deepEqual(Object.keys(itemView({ kind: 'event' }, 0)), [
+      'id', 'kind', 'title', 'description', 'location', 'color', 'iconId', 'due', 'dueTime', 'endTime', 'reminders', 'importedFrom', 'completed',
+      'completedAt', 'createdAt', 'updatedAt', 'attachments', 'unknown', 'index', 'inlineIcon', 'holdsInline', 'undated', 'clearable', 'clearHeld',
+    ]);
   });
 });
