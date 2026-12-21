@@ -14,6 +14,13 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): the old scope closed first (a); the
 // generation check dropped in fillFiles (b); every card rebuilt (c); no try/catch around the draw (d); the checkbox left to a redraw (i); the deferred
 // change drawn at onEnd while a move is pending (k); the old `id#n` keys; no closeMenu on removal (g); the Undo's result text dropped.
+//
+// v1.4.0 (Part 3, items 8 to 10), the event rows at the end of the file; mutations shown once, never committed: `done` on an event card; an unguarded
+// `parts.chk` in updateCard; Dismiss left out of setBlocked; no rebuild on a change of kind or past; the focus not handed from a removed Restore to Edit;
+// the mark, the tag and the location not patched; a new Restore left unblocked; dismiss without the repeated-id check, on a non-event view, writing the wrong
+// flag; Restore without the over check; complete accepting an event; the timer armed only at midnight or without its second; `chk` recorded for Dismiss;
+// the old `chk` fallback in restoreFocus; no visibilitychange handler; onClock not called on a wake; Completed counting events; the type filter not hiding
+// its sections or not deferred during a drag or left out of dragContext; the clock making a store call.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -1895,5 +1902,442 @@ describe('event cards (item 8)', () => {
     assert.equal(li.style.getPropertyValue('--c'), '#336699');
     updateCard(li, eventModel({ color: '#aa0000', completed: false }));
     assert.equal(li.style.getPropertyValue('--c'), '#aa0000');
+  });
+});
+
+describe('Dismiss and Restore (item 9): each is one updateItem with an Undo toast', () => {
+  async function real(list) {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)), files: [] });
+    const t = w.tab('A');
+    stores.push(t.store);
+    await finish(t.store.load(), 400);
+    await t.store.idle();
+    const m = mount({ store: t.store });
+    return { w, t, m, stored: () => JSON.parse(w.read('hw.tasks')) };
+  }
+  const click = async (el) => {
+    el.click();
+    await settle(50);
+  };
+
+  test('Dismiss over the real store: completed and completedAt are stamped, the card moves to Past as Dismissed, the toast says so with Undo, and Undo gives completed and completedAt back with a fresh updatedAt', async () => {
+    const seeded = ev('t_e', { title: 'Team sync', x_future: { a: 1 }, reminders: [10] });
+    const { m, stored } = await real([task('t_a', { title: 'Task' }), seeded]);
+    assert.deepEqual(m.titles('active'), ['Task', 'Team sync']);
+    await click(controlOf(m.card('Team sync'), 'dismiss'));
+    const after = stored()[1];
+    assert.equal(after.completed, true);
+    assert.equal(typeof after.completedAt, 'number');
+    assert.equal(after.updatedAt, after.completedAt);
+    assert.deepEqual({ ...after, completed: seeded.completed, completedAt: seeded.completedAt, updatedAt: seeded.updatedAt }, seeded, 'nothing else changed');
+    assert.deepEqual(m.toastText(), ['Dismissed “Team sync”']);
+    assert.deepEqual(m.titles('past'), ['Team sync']);
+    assert.equal(m.card('Team sync').byClass('evtag')[0].textContent, 'Dismissed');
+    assert.deepEqual(m.titles('active'), ['Task']);
+    mock.timers.tick(1000);
+    await click(m.toastButton());
+    const undone = stored()[1];
+    assert.equal(undone.completed, false);
+    assert.equal(undone.completedAt, null, 'as it was seeded');
+    assert.ok(undone.updatedAt >= after.updatedAt, 'an undo is a content change: a fresh stamp, no earlier than the dismiss\'s');
+    assert.deepEqual({ ...undone, updatedAt: seeded.updatedAt }, seeded, 'every other field equals the seeded item');
+    assert.deepEqual(m.titles('active'), ['Task', 'Team sync']);
+  });
+
+  test('Restore over the real store: a dismissed upcoming event is Active again with completedAt cleared, the toast says Restored with Undo, and Undo dismisses it again', async () => {
+    const seeded = ev('t_e', { title: 'Later', due: '2026-12-22', completed: true, completedAt: NOW - 5000 });
+    const { m, stored } = await real([seeded]);
+    assert.deepEqual(m.titles('past'), ['Later']);
+    await click(controlOf(m.card('Later'), 'restore'));
+    assert.equal(stored()[0].completed, false);
+    assert.equal(stored()[0].completedAt, null);
+    assert.deepEqual(m.toastText(), ['Restored “Later”']);
+    assert.deepEqual(m.titles('active'), ['Later']);
+    assert.deepEqual(m.titles('past'), []);
+    await click(m.toastButton());
+    assert.equal(stored()[0].completed, true);
+    assert.equal(stored()[0].completedAt, NOW - 5000);
+    assert.deepEqual(m.titles('past'), ['Later']);
+  });
+
+  test('a card whose id repeats writes nothing and shows the repeated-id reason: the first item with the id may be a task or another event', () => {
+    for (const list of [[task('t_x', { title: 'Task twin' }), ev('t_x', { title: 'Event twin' })], [ev('t_x', { title: 'Event twin' }), ev('t_x', { title: 'Other twin' })]]) {
+      const m = mount({ list });
+      controlOf(m.card('Event twin'), 'dismiss').click();
+      assert.deepEqual(m.store.calls, [], 'nothing was written');
+      assert.deepEqual(m.toastText(), [WORDS.repeatedId]);
+      assert.equal(m.toastButton(), null);
+    }
+    const a = ev(undefined, { title: 'Twin' });
+    delete a.id;
+    const m = mount({ list: [a, { ...a }] });
+    controlOf(m.cards()[0], 'dismiss').click();
+    assert.deepEqual(m.store.calls, []);
+    assert.deepEqual(m.toastText(), [WORDS.identicalTwin]);
+  });
+
+  test('a view that is not an event is never dismissed or restored (no write, no toast), and complete refuses an event the same way', async () => {
+    const doc = fakeDoc();
+    const calls = [];
+    const store = {
+      tasks: () => ({ views: listView([task('a', { title: 'A task' }), ev('b', { title: 'An event' })]) }),
+      updateItem: (...a) => { calls.push(a); return Promise.resolve({ status: 'written', id: 'a', ctx: {} }); },
+      deleteItems() {}, duplicateItem() {}, moveItem() {},
+    };
+    const views = store.tasks().views;
+    const lookup = (key) => {
+      const view = views[key === 'a' ? 0 : 1];
+      return { view, model: cardModel(view, { today: '2026-12-19', now: NOW, key }) };
+    };
+    const actions = createActions(doc, { store, lookup });
+    assert.equal(await actions.dismiss('a'), null);
+    assert.equal(await actions.restore('a'), null);
+    assert.equal(await actions.complete('b', true), null);
+    assert.equal(await actions.complete('b', false), null);
+    assert.deepEqual(calls, []);
+    assert.equal(doc.toastsEl.children.length, 0, 'no toast');
+    const written = await actions.dismiss('b');
+    assert.equal(written.status, 'written');
+    assert.deepEqual(calls, [['b', { completed: true }]]);
+    assert.equal(doc.toastsEl.children.length, 1, 'a written dismiss does toast');
+  });
+
+  test('Restore writes nothing once the event is over (it went over between the draw and the click): the clock\'s draw takes the button away', () => {
+    const m = mount({ list: [ev('t_e', { title: 'Gone soon', completed: true, completedAt: NOW - 1000 })] });
+    const restore = controlOf(m.card('Gone soon'), 'restore');
+    assert.ok(restore !== null, 'it can be restored at 10:00');
+    mock.timers.setTime(NOW + 7 * HOUR); // 17:00, the end (16:00) has passed; no timer ran
+    restore.click();
+    assert.deepEqual(m.store.calls, []);
+    assert.deepEqual(m.toastText(), []);
+    m.ui.destroy();
+  });
+
+  test('Dismiss and Restore call updateItem with the card\'s id and toast with an Undo button; a refusal shows the store\'s reason with none', async () => {
+    const m = mount({ list: [ev('t_e', { title: 'One' })] });
+    m.store.script.updateItem = (id, fields) => {
+      m.store.setList([ev('t_e', { title: 'One', completed: fields.completed })]);
+      return { status: 'written', id, ctx: {} };
+    };
+    controlOf(m.card('One'), 'dismiss').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['updateItem', 't_e', { completed: true }]]);
+    assert.deepEqual(m.toastText(), ['Dismissed “One”']);
+    assert.notEqual(m.toastButton(), null);
+    controlOf(m.card('One'), 'restore').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls.at(-1), ['updateItem', 't_e', { completed: false }]);
+    assert.deepEqual(m.toastText(), ['Restored “One”']);
+    m.store.script.updateItem = () => ({ status: 'refused', reason: 'read-only', why: 'first-load', ctx: {} });
+    controlOf(m.card('One'), 'dismiss').click();
+    await microtasks();
+    assert.deepEqual(m.toastText(), [WORDS.readOnly['first-load']]);
+    assert.equal(m.toastButton(), null);
+  });
+});
+
+describe('the list with events (item 10): three sections, the clock, the focus rule', () => {
+  const mixed = () => [
+    task('t1', { title: 'Task one' }),
+    task('t2', { title: 'Task done', completed: true }),
+    ev('e1', { title: 'Today event' }),
+    ev('e2', { title: 'Over event', due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }),
+    ev('e3', { title: 'Dismissed later', due: '2026-12-22', completed: true, completedAt: NOW }),
+    ev('e4', { title: 'Dismissed old', due: '2026-12-10', completed: true, completedAt: NOW }),
+    task('n1', { title: 'Note done', kind: 'note', completed: true }),
+    task('n2', { title: 'Note open', kind: 'note' }),
+    ev('e5', { title: 'Undated', due: '', dueTime: '09:30' }),
+  ];
+  const detailsOf = (m, i) => m.root.children[i];
+  const emptyOf = (ul) => ul.find((n) => n.classList.contains('empty'))[0];
+
+  test('three sections in order: Active (tasks, unknown kinds and events not past), Completed (completed tasks only), Past & dismissed events; each with its count, label and structure', () => {
+    const m = mount({ list: mixed() });
+    assert.equal(m.root.children.length, 3);
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cards active-cards', 'b-acc', 'b-acc']);
+    assert.equal(m.activeUl().getAttribute('aria-label'), 'Active tasks and events');
+    assert.equal(m.completedUl().getAttribute('aria-label'), 'Completed tasks');
+    assert.equal(m.pastUl().getAttribute('aria-label'), 'Past and dismissed events');
+    assert.equal(m.pastUl().className, 'cards past-cards');
+    assert.deepEqual(m.titles('active'), ['Task one', 'Today event', 'Note open', 'Undated']);
+    assert.deepEqual(m.titles('completed'), ['Task done', 'Note done']);
+    assert.deepEqual(m.titles('past'), ['Over event', 'Dismissed later', 'Dismissed old'], 'stored order');
+    assert.equal(detailsOf(m, 1).children[0].textContent, 'Completed (2)');
+    assert.equal(detailsOf(m, 2).children[0].textContent, 'Past & dismissed events (3)');
+    assert.deepEqual(m.ui.state().past, ['e2', 'e3', 'e4']);
+    assert.equal(m.card('Dismissed later').classList.contains('done'), false, 'a dismissed event is never struck through');
+    assert.equal(m.card('Over event').byClass('drag-handle').length, 0);
+    assert.equal(m.card('Today event').byClass('drag-handle').length, 1);
+    const e = mount({ list: [] });
+    assert.equal(emptyOf(e.pastUl()).textContent, WORDS.emptyPast);
+    assert.equal(e.root.children[2].children[0].textContent, 'Past & dismissed events (0)');
+  });
+
+  test('a query or a type filter turns the Past empty text into No matches.; each count stays the unfiltered size', () => {
+    const m = mount({ list: mixed() });
+    m.el('search-input').value = 'zzz';
+    m.el('search-input').fire('input');
+    assert.equal(emptyOf(m.pastUl()).textContent, WORDS.noMatches);
+    assert.equal(detailsOf(m, 2).children[0].textContent, 'Past & dismissed events (3)');
+    assert.equal(detailsOf(m, 1).children[0].textContent, 'Completed (2)');
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    m.filter.follow('tasks');
+    assert.equal(emptyOf(m.pastUl()).textContent, WORDS.noMatches);
+    assert.equal(detailsOf(m, 2).children[0].textContent, 'Past & dismissed events (3)', 'the section is hidden, its count is not filtered');
+  });
+
+  test('the query finds an event by its location, and never a task by a stored location', () => {
+    const m = mount({ list: [ev('e', { title: 'Sync', location: 'Atrium B' }), task('t', { title: 'Plain', location: 'Atrium B' })] });
+    m.el('search-input').value = 'atrium';
+    m.el('search-input').fire('input');
+    assert.deepEqual(m.titles('active'), ['Sync']);
+  });
+
+  test('the type filter: Events hides Completed, Tasks hides Past, All types shows both; the cards follow the type in every section', () => {
+    const m = mount({ list: mixed() });
+    const hiddenOf = () => [detailsOf(m, 1).hidden, detailsOf(m, 2).hidden];
+    assert.deepEqual(hiddenOf(), [false, false]);
+    m.filter.follow('events');
+    assert.deepEqual(hiddenOf(), [true, false]);
+    assert.deepEqual(m.titles('active'), ['Today event', 'Undated']);
+    assert.deepEqual(m.titles('past'), ['Over event', 'Dismissed later', 'Dismissed old']);
+    assert.deepEqual(m.titles('completed'), []);
+    m.filter.follow('tasks');
+    assert.deepEqual(hiddenOf(), [false, true]);
+    assert.deepEqual(m.titles('active'), ['Task one', 'Note open']);
+    assert.deepEqual(m.titles('completed'), ['Task done', 'Note done']);
+    assert.deepEqual(m.titles('past'), []);
+    assert.equal(m.ui.state().type, 'tasks');
+    m.filter.follow('all');
+    assert.deepEqual(hiddenOf(), [false, false]);
+    assert.equal(m.titles('active').length + m.titles('completed').length + m.titles('past').length, 9);
+  });
+
+  test('a stored type that is not All opens the bar at load; the bar\'s select and Close drive the filter control', async () => {
+    const m = mount({ list: mixed(), filter: fakeFilter('events') });
+    assert.equal(m.el('search-bar').hidden, false);
+    assert.equal(m.el('type-select').value, 'events');
+    assert.deepEqual(m.titles('active'), ['Today event', 'Undated']);
+    assert.deepEqual(m.filter.changes, [], 'nothing written at load');
+    m.el('search-close').fire('click');
+    assert.deepEqual(m.filter.changes, ['all']);
+    assert.equal(m.titles('active').length, 4);
+    const n = mount({ list: mixed() });
+    n.el('type-select').value = 'tasks';
+    n.el('type-select').fire('change');
+    assert.deepEqual(n.filter.changes, ['tasks']);
+    assert.deepEqual(n.titles('past'), []);
+    n.ui.openSearch('type');
+    assert.equal(n.doc.activeElement, n.el('type-select'));
+  });
+
+  test('drag: an Active event can start a drag with Manual order and All types, and the type filter refuses it with dragFilter; a followed type change during a drag is deferred', () => {
+    const m = mount({ list: [ev('e', { title: 'Ev' }), task('t', { title: 'Tk' })] });
+    const li = m.card('Ev');
+    assert.equal(m.drag.opts.canStart(li), true);
+    assert.deepEqual(m.drag.opts.targets().map((el) => modelOf(el).title), ['Ev', 'Tk']);
+    m.filter.follow('events');
+    assert.equal(m.drag.opts.canStart(m.card('Ev')), WORDS.dragFilter);
+    m.filter.follow('all');
+    m.drag.active = true;
+    m.filter.follow('tasks');
+    assert.equal(m.card('Ev') !== null, true, 'nothing is drawn during the drag');
+    assert.equal(m.ui.state().deferred, true);
+    assert.equal(m.el('type-select').value, 'all', 'the bar\'s follow waits too');
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.deepEqual(m.titles('active'), ['Tk']);
+    assert.equal(m.el('type-select').value, 'tasks');
+  });
+
+  test('the clock: a draw before and after an end moves the card to Past with onClock called, a Past event tag, and no store call of any kind', () => {
+    let clock = 0;
+    const m = mount({ list: [task('t', { title: 'Task' }), ev('e', { title: 'Meeting' })], onClock: () => { clock += 1; } });
+    assert.deepEqual(m.titles('active'), ['Task', 'Meeting']);
+    mock.timers.tick(6 * HOUR + 999); // 16:00:00.999 — the timer is a second after the end
+    assert.deepEqual(m.titles('active'), ['Task', 'Meeting']);
+    assert.equal(clock, 0);
+    mock.timers.tick(2);
+    assert.deepEqual(m.titles('active'), ['Task']);
+    assert.deepEqual(m.titles('past'), ['Meeting']);
+    assert.equal(m.card('Meeting').byClass('evtag')[0].textContent, 'Past event');
+    assert.equal(m.card('Meeting').className, 'card event past');
+    assert.equal(detailsOf(m, 2).children[0].textContent, 'Past & dismissed events (1)');
+    assert.equal(clock, 1);
+    assert.deepEqual(m.store.calls, [], 'the clock never writes');
+    m.ui.destroy();
+  });
+
+  test('the delay is the earlier of the next end and the next midnight, a second later: an end at 23:00 is armed for 23:00:01, an end tomorrow for midnight + 1 s', () => {
+    let clock = 0;
+    const m = mount({ list: [ev('late', { title: 'Late', dueTime: '21:00', endTime: '23:00' }), ev('next', { title: 'Tomorrow', due: '2026-12-20' })], onClock: () => { clock += 1; } });
+    mock.timers.tick(13 * HOUR + 999);
+    assert.equal(clock, 0);
+    assert.deepEqual(m.titles('active'), ['Late', 'Tomorrow']);
+    mock.timers.tick(2);
+    assert.equal(clock, 1, 'woken by the end at 23:00:01');
+    assert.deepEqual(m.titles('active'), ['Tomorrow']);
+    mock.timers.tick(HOUR); // 00:00:01 of the 20th: re-armed for the midnight
+    assert.equal(clock, 2);
+    assert.match(m.card('Tomorrow').byClass('due')[0].textContent, /^Sun, Dec 20/);
+    m.ui.destroy();
+  });
+
+  test('a list with no event is woken at midnight only, and a destroyed list is never woken', () => {
+    let clock = 0;
+    const m = mount({ list: [task('a', { title: 'A' })], onClock: () => { clock += 1; } });
+    mock.timers.tick(14 * HOUR + 999);
+    assert.equal(clock, 0);
+    mock.timers.tick(2);
+    assert.equal(clock, 1);
+    m.ui.destroy();
+    mock.timers.tick(48 * HOUR);
+    assert.equal(clock, 1);
+  });
+
+  test('visibility: a page that slept past an end catches up when it becomes visible (a hidden page does not), calls onClock and arms again', () => {
+    let clock = 0;
+    const m = mount({ list: [ev('e', { title: 'Meeting' })], onClock: () => { clock += 1; } });
+    mock.timers.setTime(NOW + 6 * HOUR + 100); // 16:00:00.1: no timer has run
+    m.doc.visibilityState = 'hidden';
+    m.doc.fire('visibilitychange');
+    assert.deepEqual(m.titles('active'), ['Meeting']);
+    assert.equal(clock, 0);
+    m.doc.visibilityState = 'visible';
+    m.doc.fire('visibilitychange');
+    assert.deepEqual(m.titles('past'), ['Meeting']);
+    assert.equal(clock, 1);
+    mock.timers.tick(14 * HOUR);
+    assert.equal(clock, 2, 'armed again (the midnight)');
+    m.ui.destroy();
+  });
+
+  test('a clock that fires during a drag is recorded and drawn at its end', () => {
+    const m = mount({ list: [ev('e', { title: 'Meeting' }), task('t', { title: 'Task' })] });
+    m.drag.active = true;
+    mock.timers.tick(6 * HOUR + 1500);
+    assert.deepEqual(m.titles('active'), ['Meeting', 'Task'], 'not drawn');
+    assert.equal(m.ui.state().deferred, true);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.deepEqual(m.titles('past'), ['Meeting']);
+    m.ui.destroy();
+  });
+
+  test('onClock is optional and a throwing one is rethrown from a timer, not into the clock', () => {
+    const m = mount({ list: [task('a', { title: 'A' })], onClock: () => { throw new Error('page failed'); } });
+    assert.throws(() => mock.timers.tick(14 * HOUR + 1500), /page failed/);
+    assert.equal(m.cards().length, 1);
+    m.ui.destroy();
+  });
+
+  test('focus: a Dismiss that moves a card out of Active gives the focus to the next card\'s Dismiss, else its Edit, else ⋯, else #list', () => {
+    const dismissAll = (m, list) => {
+      m.store.script.updateItem = (id) => {
+        m.store.setList(list.map((it) => (it.id === id ? { ...it, completed: true, completedAt: NOW } : it)));
+        return { status: 'written', id, ctx: {} };
+      };
+    };
+    const a = ev('a', { title: 'A' });
+    const b = ev('b', { title: 'B' });
+    const t = task('t', { title: 'T' });
+    let list = [a, b];
+    let m = mount({ list });
+    dismissAll(m, list);
+    controlOf(m.card('A'), 'dismiss').focus();
+    controlOf(m.card('A'), 'dismiss').click();
+    assert.deepEqual(m.titles('past'), ['A']);
+    assert.equal(m.doc.activeElement, controlOf(m.card('B'), 'dismiss'), 'the next event\'s Dismiss');
+    list = [a, t];
+    m = mount({ list });
+    dismissAll(m, list);
+    controlOf(m.card('A'), 'dismiss').focus();
+    controlOf(m.card('A'), 'dismiss').click();
+    assert.equal(m.doc.activeElement, controlOf(m.card('T'), 'edit'), 'a task has no Dismiss: its Edit');
+    list = [a];
+    m = mount({ list });
+    dismissAll(m, list);
+    controlOf(m.card('A'), 'dismiss').focus();
+    controlOf(m.card('A'), 'dismiss').click();
+    assert.equal(m.doc.activeElement, m.root, 'no other card: #list');
+  });
+
+  test('focus: completing a task whose next Active card is an event focuses the event\'s Edit (it has no checkbox), never #list', () => {
+    const m = mount({ list: [task('t', { title: 'T' }), ev('e', { title: 'E' })] });
+    controlOf(m.card('T'), 'chk').focus();
+    m.store.setList([task('t', { title: 'T', completed: true }), ev('e', { title: 'E' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('E'), 'edit'));
+    controlOf(m.card('E'), 'more').focus();
+    m.store.setList([task('t', { title: 'T' }), ev('e', { title: 'E' })]);
+    assert.equal(m.doc.activeElement, controlOf(m.card('E'), 'more'), 'a card that stays keeps its focus');
+  });
+
+  test('focus: a Restore whose next Past card has no Restore focuses that card\'s Edit; its own card keeps the focus when it stays in place', () => {
+    const a = ev('a', { title: 'A', due: '2026-12-22', completed: true, completedAt: NOW });
+    const b = ev('b', { title: 'B', due: '2026-12-10', completed: true, completedAt: NOW });
+    const m = mount({ list: [a, b] });
+    controlOf(m.card('A'), 'restore').focus();
+    m.store.setList([{ ...a, completed: false, completedAt: null }, b]);
+    assert.deepEqual(m.titles('past'), ['B']);
+    assert.equal(m.doc.activeElement, controlOf(m.card('B'), 'edit'));
+  });
+
+  test('focus: the clock moving the focused card hands the focus to the next card\'s same control; the clock removing a focused Restore hands it to Edit, and nothing throws', () => {
+    const m = mount({ list: [ev('a', { title: 'A' }), ev('b', { title: 'B', dueTime: '17:00', endTime: '18:00' })] });
+    controlOf(m.card('A'), 'dismiss').focus();
+    mock.timers.tick(6 * HOUR + 1500);
+    assert.deepEqual(m.titles('past'), ['A']);
+    assert.equal(m.doc.activeElement, controlOf(m.card('B'), 'dismiss'));
+    m.ui.destroy();
+    mock.timers.setTime(NOW);
+    const r = mount({ list: [ev('r', { title: 'R', completed: true, completedAt: NOW })] });
+    const restore = controlOf(r.card('R'), 'restore');
+    restore.focus();
+    mock.timers.tick(6 * HOUR + 1500);
+    assert.equal(controlOf(r.card('R'), 'restore'), null, 'over now: nothing to restore to');
+    assert.equal(r.doc.activeElement, controlOf(r.card('R'), 'edit'));
+    assert.deepEqual(r.store.calls, []);
+    r.ui.destroy();
+  });
+
+  test('a kind change in a redraw rebuilds the card in the same element (the focus on Edit when its control is gone); a title, location and reason change patch an event card', () => {
+    const m = mount({ list: [ev('x', { title: 'Old', location: 'Hall' })] });
+    const li = m.card('Old');
+    controlOf(li, 'dismiss').focus();
+    m.store.setList([ev('x', { title: 'New', location: 'Annex', description: 'd' })]);
+    assert.equal(m.card('New'), li, 'the same element');
+    assert.equal(li.byClass('loc')[0].textContent, '📍 Annex');
+    assert.equal(controlOf(li, 'dismiss').getAttribute('aria-label'), 'Dismiss New');
+    assert.equal(m.doc.activeElement, controlOf(li, 'dismiss'));
+    m.store.setState({ readOnly: 'schema-newer' });
+    assert.equal(controlOf(li, 'dismiss').getAttribute('aria-disabled'), 'true');
+    assert.equal(controlOf(li, 'dismiss').title, WORDS.readOnly['schema-newer']);
+    m.store.setState({ readOnly: null });
+    assert.equal(controlOf(li, 'dismiss').hasAttribute('aria-disabled'), false);
+    m.store.setList([task('x', { title: 'New' })]);
+    assert.equal(m.card('New'), li, 'still the same element');
+    assert.equal(li.className, 'card');
+    assert.equal(controlOf(li, 'dismiss'), null);
+    assert.ok(controlOf(li, 'chk') !== null);
+    assert.equal(m.doc.activeElement, controlOf(li, 'edit'), 'Dismiss is gone: Edit');
+  });
+
+  test('openNew passes the kind and today a page gives (＋ Event) and nothing extra for ＋ New', () => {
+    const m = mount({ list: [] });
+    m.ui.openNew();
+    assert.deepEqual(Object.keys(m.openTask.calls[0].opts).sort(), ['raster', 'reason', 'report', 'store', 'view']);
+    m.ui.openNew({ kind: 'event', today: '2026-12-19' });
+    assert.equal(m.openTask.calls[1].opts.kind, 'event');
+    assert.equal(m.openTask.calls[1].opts.today, '2026-12-19');
+    assert.equal(m.openTask.calls[1].opts.view, null);
+  });
+
+  test('a past card\'s Edit opens the dialog with its fresh view like any card; the draw reads no storage of any key: the fake store was never asked to write', () => {
+    const m = mount({ list: [ev('e', { title: 'Over', due: '2026-12-10' })] });
+    controlOf(m.card('Over'), 'edit').click();
+    assert.equal(m.openTask.calls.length, 1);
+    assert.equal(m.openTask.calls[0].opts.view.kind, 'event');
+    assert.deepEqual(m.store.calls, []);
   });
 });
