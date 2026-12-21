@@ -155,9 +155,15 @@ function tally({ resultA, resultB, finalValue }, { rounds }) {
   return { all, stale, inexact, handovers, rereads, twice, torn, aBehind, lost: 2 * rounds - finalValue.b };
 }
 
+// Every round costs the lock grant, the check's query, a receipt lock and the counter write, and the check's pause() timers wait for
+// the clock tick: on Windows (about 15 ms granularity) a guarded round took about 130 ms in WebKit (600 rounds in 79 s, a steady climb of
+// about 3.3 rounds per 100 ms, measured with a progress print; not a stall), against about 9 ms on Linux (5 s). Only the deadline is
+// sized for the platform; the rounds and every assertion are the same.
+const SLOW = process.platform === 'win32' ? 3 : 1;
+
 const KINDS = [
-  { kind: 'short', rounds: SHORT_ROUNDS, padUnits: 0, timeout: 60_000 },
-  { kind: 'padded', rounds: PADDED_ROUNDS, padUnits: PAD_UNITS, timeout: 120_000 },
+  { kind: 'short', rounds: SHORT_ROUNDS, padUnits: 0, timeout: 60_000 * SLOW },
+  { kind: 'padded', rounds: PADDED_ROUNDS, padUnits: PAD_UNITS, timeout: 120_000 * SLOW },
 ];
 
 for (const { kind, rounds, padUnits, timeout } of KINDS) {

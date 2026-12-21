@@ -308,6 +308,28 @@ test.describe('dialogs', () => {
     await page.evaluate(() => window.__t.below.close());
   });
 
+  test('D9b a click that does not focus its button (Safari, WebKit on Windows) still gets the focus back on close @smoke', async ({ page }) => {
+    await openReady(page);
+    await page.evaluate(async () => {
+      const { openDialog } = await import('/src/ui/dialogs.js');
+      const b = document.createElement('button');
+      b.id = 'ask10';
+      b.type = 'button';
+      b.textContent = 'Ask';
+      document.body.append(b);
+      b.addEventListener('mousedown', (e) => e.preventDefault()); // the button takes no focus on a click, as in Safari
+      b.addEventListener('click', () => {
+        window.__t = { d: openDialog(document, { title: 'Ten', content: 'x', actions: [{ label: 'OK', value: 'ok' }] }) };
+      });
+    });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.locator('#ask10').click();
+    await expect(page.locator('dialog.mp-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog.mp-dialog')).toHaveCount(0);
+    await expect(page.locator('#ask10')).toBeFocused();
+  });
+
   test('D7 text only: titles, content, labels, notes and toast text are never parsed as HTML @smoke', async ({ page }) => {
     await openReady(page, { clock: true });
     const img = '<img src=x onerror="window.__x=1">';

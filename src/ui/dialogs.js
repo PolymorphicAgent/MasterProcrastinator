@@ -52,6 +52,38 @@ function checkBoolean(value, fn, field) {
   if (typeof value !== 'boolean') throw new TypeError(`${fn}: ${field} must be a boolean`);
 }
 
+/** doc -> { el, at }: the control of the latest pointer click. Safari (macOS, iOS) and WebKit on Windows do not focus a button on click, so `activeElement` is then <body>. */
+const clicked = new WeakMap();
+const CLICK_MS = 1000;
+
+function onClick(e) {
+  const t = e.target;
+  const doc = e.currentTarget;
+  if (e.detail === 0 || t === null || typeof t.closest !== 'function') return; // a keyboard "click" focuses its own control
+  const el = t.closest('button, [href], input, select, textarea, summary, [tabindex]');
+  if (el !== null) clicked.set(doc, { el, at: Date.now() });
+}
+
+function trackClicks(doc) {
+  if (!clicked.has(doc)) {
+    clicked.set(doc, null);
+    doc.addEventListener('click', onClick, true);
+  }
+}
+
+// the click that opens the first dialog happens before any dialog exists: listen on the page's document from the import on
+if (typeof document === 'object' && document !== null && typeof document.addEventListener === 'function') trackClicks(document);
+
+/** The control to give the focus back to: the focused one, else (focus on <body> or a container) the control just clicked. */
+function openerOf(doc) {
+  trackClicks(doc);
+  const active = doc.activeElement;
+  // a container is no opener: after a click WebKit on Windows reports the dialog itself (or <body>) as the active element
+  if (active !== null && typeof active.matches === 'function' && active.matches(CANDIDATES)) return active;
+  const c = clicked.get(doc);
+  return c !== null && c !== undefined && Date.now() - c.at <= CLICK_MS ? c.el : null;
+}
+
 /** Can the focus go back to `el`? Connected, not disabled, not inside [inert] or a hidden element. */
 function canFocus(el) {
   if (el === null || el === undefined || typeof el.focus !== 'function' || el.isConnected !== true) return false;
@@ -266,7 +298,7 @@ export function openDialog(doc, options = {}) {
   dialog.append(host);
 
   const frame = {
-    doc, dialog, title: heading, host, dismissible, busy: false, settled: false, initialFocus, resolve: null, opener: doc.activeElement,
+    doc, dialog, title: heading, host, dismissible, busy: false, settled: false, initialFocus, resolve: null, opener: openerOf(doc),
   };
   const result = new Promise((resolve) => {
     frame.resolve = resolve;
@@ -299,7 +331,8 @@ export function openDialog(doc, options = {}) {
     dialog.remove();
     unlisten(doc);
     if (canFocus(frame.opener)) frame.opener.focus();
-    else {
+    // the opener is gone, or took no focus (an element that is not focusable, such as the container WebKit on Windows reports after a click): the dialog below
+    if (doc.activeElement !== frame.opener || !canFocus(frame.opener)) {
       const below = topOf(doc);
       if (below !== null) below.title.focus();
     }
