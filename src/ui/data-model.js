@@ -15,7 +15,7 @@
 //   Notices                         noticeView(notice, state), groupNoticeView(key), resetOutcome(result, key), deleteBackupOutcome(result),
 //                                   foreignAnswerOutcome(result)
 //   Storage                         storageUsage(estimate), persistedText(result), persistRequestText(result)
-//   Completed tasks                 completedRow({ count, held, shared })
+//   Completed tasks                 completedRow({ count, held, shared }), eventsRow({ count, held, shared }) (v1.4.0)
 //   The preview copy                copyRow(deleteAfter), welcomeCopyText(deleteAfter), copyDeleteOutcome(result), copyExportOutcome(result)
 //   The old-tab question            foreignQuestion(pendingForeign)
 //
@@ -182,6 +182,7 @@ export const DATA_WORDS = Object.freeze({
   includeAttachmentsMalformed: "Your saved settings can't be read, so this can't be changed. Reset them from the notice above the list.",
   importFile: 'Import a file…',
   clearCompleted: 'Clear completed',
+  clearEvents: 'Clear past & dismissed events',
   nothingToClear: 'Nothing to clear.',
   noBackups: 'No backups yet. One is saved before each update, import and restore, and once a day.',
   backupsUnlisted: (cause) => `Your backups can't be listed right now (${causeText(cause)}).`,
@@ -237,6 +238,7 @@ export const DATA_WORDS = Object.freeze({
   resetNoBackup: "Couldn't save the safety backup first, so nothing was reset.",
   // Clear completed
   completedRow: (n) => `Completed tasks: ${num(n)}`,
+  eventsRow: (n) => `Past & dismissed events: ${num(n)}`,
   // the preview copy
   copyTitle: 'Preview copy',
   copyExport: 'Export',
@@ -985,6 +987,15 @@ export function completedRow(parts) {
   const lines = [DATA_WORDS.completedRow(parts.count)];
   if (isCount(parts.held)) lines.push(`${num(parts.held)} stay: their files aren't in storage yet.`);
   if (isCount(parts.shared)) lines.push(`${num(parts.shared)} stay: they share an id with another task; the classic version can clear them.`);
+  return lines;
+}
+
+/** The lines of the Past & dismissed events row (v1.4.0, item 16): `{ count, held, shared }` (events that can be cleared, that hold unmoved files, that share an id). */
+export function eventsRow(parts) {
+  if (!isObj(parts)) throw fail('eventsRow', 'parts must be an object');
+  const lines = [DATA_WORDS.eventsRow(parts.count)];
+  if (isCount(parts.held)) lines.push(`${num(parts.held)} kept: their files aren't in storage yet.`);
+  if (isCount(parts.shared)) lines.push(`${num(parts.shared)} stay: they share an id with another item; the classic version can delete them.`);
   return lines;
 }
 

@@ -12,7 +12,7 @@ import { describe, test } from 'node:test';
 import { KEYS } from '../../src/core/schema.js';
 import {
   DATA_WORDS, FILES_QUESTION, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, causeText, completedRow, copyDeleteOutcome, copyExportOutcome, copyRow,
-  countOf, cutName, deleteBackupOutcome, exportFailed, exportGaps, exported, foreignAnswerOutcome, foreignQuestion, groupName, groupNoticeView, importGates, importGroups,
+  countOf, cutName, deleteBackupOutcome, eventsRow, exportFailed, exportGaps, exported, foreignAnswerOutcome, foreignQuestion, groupName, groupNoticeView, importGates, importGroups,
   importOutcome, importSummary, importTitle, indexList, inlineCauseText, nameList, noticeView, persistRequestText, persistedText, reasonText, refusalText, resetOutcome,
   resetQuestion, restoreGates, restoreGroups, restoreLabel, restoreOutcome, restoreSummary, settingsChange, shownApp, storageUsage, undoOutcome, welcomeCopyText,
 } from '../../src/ui/data-model.js';
@@ -996,6 +996,18 @@ describe('storage, completed tasks, the preview copy', () => {
     assert.deepEqual(completedRow({ count: 1, held: 0, shared: 3 }), ['Completed tasks: 1', '3 stay: they share an id with another task; the classic version can clear them.']);
     assert.equal(completedRow({ count: -1, held: 'x', shared: null })[0], 'Completed tasks: 0');
     assert.throws(() => completedRow(null), /^TypeError: completedRow: /);
+  });
+
+  test('eventsRow (v1.4.0, item 16): the count, then what is kept and why; the words are DATA_WORDS\'', () => {
+    assert.deepEqual(eventsRow({ count: 3, held: 0, shared: 0 }), ['Past & dismissed events: 3']);
+    assert.deepEqual(eventsRow({ count: 0, held: 2, shared: 0 }), ['Past & dismissed events: 0', "2 kept: their files aren't in storage yet."]);
+    assert.deepEqual(eventsRow({ count: 1, held: 0, shared: 3 }), ['Past & dismissed events: 1', '3 stay: they share an id with another item; the classic version can delete them.']);
+    assert.deepEqual(eventsRow({ count: 1, held: 1, shared: 1 }), ['Past & dismissed events: 1', "1 kept: their files aren't in storage yet.", '1 stay: they share an id with another item; the classic version can delete them.']);
+    assert.equal(eventsRow({ count: -1, held: 'x', shared: null })[0], 'Past & dismissed events: 0');
+    assert.equal(eventsRow({ count: 1234, held: 0, shared: 0 })[0], 'Past & dismissed events: 1,234');
+    assert.throws(() => eventsRow(null), /^TypeError: eventsRow: /);
+    assert.equal(DATA_WORDS.clearEvents, 'Clear past & dismissed events');
+    assert.equal(DATA_WORDS.eventsRow(2), 'Past & dismissed events: 2');
   });
 
   test('the preview copy: the row and the Welcome paragraph with a date, or "later" without one', () => {

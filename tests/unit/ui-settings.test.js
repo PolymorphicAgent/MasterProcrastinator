@@ -1015,7 +1015,7 @@ describe('openSettings with the Data tab', () => {
           group: () => ({ raw: null, state: 'absent' }),
           on: () => { subs.n += 1; return () => { subs.off += 1; }; },
           mutateKey: async () => ({ status: 'noop' }),
-          clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }),
+          clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }),
           listBackups: async () => ({ complete: true, backups: [], unreadable: [] }),
           deleteBackup: async () => ({ status: 'missing' }),
         },
@@ -1093,7 +1093,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
   });
   afterEach(() => { globalThis.fetch = realFetch; });
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },

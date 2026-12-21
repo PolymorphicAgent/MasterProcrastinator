@@ -9,23 +9,24 @@
 //
 // Sections, each an `h3.sec-title` (`tabindex="-1"`, so a deep link can focus it) with `.kv` rows: Storage (`#data-storage`: the usage readout with a meter,
 // the persistent-storage state with Request, always the Safari line), Export (`#data-export`: Export all tasks, the Include attachments switch), Import
-// (`#data-import`), Completed tasks (`#data-completed`: the count, Clear completed), Backups (`#data-backups`: the list, lazy counts, Restore, Export, Delete) and
+// (`#data-import`), Completed tasks (`#data-completed`: the count, Clear completed; v1.4.0: a second row, the past and dismissed events, Clear past & dismissed events), Backups (`#data-backups`: the list, lazy counts, Restore, Export, Delete) and
 // Preview copy (`#data-copy`, real mode, only while the copy is present). A control that can't work now is disabled with its reason (`aria-disabled`, the reason as
 // `title` and as a hidden `aria-describedby` text, clicks ignored, never the `disabled` attribute, so the focus stays).
 //
 // What writes: the switch, through `store.mutateKey` (only on a change); Clear completed, through `store.clearCompleted` (targets built at the click from the
-// fresh views, leaving out a repeated id and an id-less twin: Undo could not put them back); Delete a backup, through `store.deleteBackup`; the import and the
+// fresh views, leaving out a repeated id and an id-less twin: Undo could not put them back); Clear past & dismissed events, through `store.clearPastEvents`
+// (the same rule, built at the click from the fresh views and `Date.now()` with `isPastEvent`; the store checks again in its lock); Delete a backup, through `store.deleteBackup`; the import and the
 // restore, through import.js; the copy's deletion, through `copy.remove()` after the copy question. It reads the store's state, never a stored value but the
 // settings group's `includeAttachments`. Nothing here calls `setItem`, `mutateTasks` or a browser dialog, and nothing logs. A TypeError names the function and the
 // field; a TypeError out of a promise is rethrown from a timer, so the console guard sees it. One action runs at a time (`working`): a click while another runs is
 // ignored.
 
-import { KEYS, patchSettings, readVerdict, settingsView } from '../../core/schema.js';
+import { KEYS, isPastEvent, patchSettings, readVerdict, settingsView } from '../../core/schema.js';
 import { exportFileName } from '../../core/io.js';
 import { undoRemoval } from '../../core/undo.js';
 import {
   DATA_WORDS, backupAria, backupCountText, backupLabel, backupMadeBy, backupWhen, completedRow, copyDeleteOutcome, copyExportOutcome, copyRow, deleteBackupOutcome,
-  exportGaps, exported, persistRequestText, persistedText, refusalText, restoreLabel, storageUsage,
+  eventsRow, exportGaps, exported, persistRequestText, persistedText, refusalText, restoreLabel, storageUsage,
 } from '../data-model.js';
 import { confirmDialog as defaultConfirm, openDialog as defaultOpen } from '../dialogs.js';
 import { saveFile } from '../download.js';
@@ -65,7 +66,7 @@ export function buildData(doc, options) {
   const {
     store, io, exporter, storage, copy, mode, dialogs = { openDialog: defaultOpen, confirmDialog: defaultConfirm }, toast = showToast, save = saveFile,
   } = options;
-  if (!isObj(store) || !['state', 'tasks', 'group', 'on', 'mutateKey', 'clearCompleted', 'listBackups', 'deleteBackup'].every((n) => isFn(store[n]))) {
+  if (!isObj(store) || !['state', 'tasks', 'group', 'on', 'mutateKey', 'clearCompleted', 'clearPastEvents', 'listBackups', 'deleteBackup'].every((n) => isFn(store[n]))) {
     throw fail('store must be a store');
   }
   if (!isObj(io) || !['backupSummary', 'exportBackup'].every((n) => isFn(io[n]))) throw fail('io must be an io');
@@ -329,7 +330,17 @@ export function buildData(doc, options) {
   const clearCell = make('span');
   clearCell.append(clearBtn.el, clearBtn.why);
   const completedRowEl = kv(completedText, clearCell);
-  element.append(completedTitle, completedRowEl);
+  const eventsText = make('span', 'completed-text');
+  const clearEventsReasonOf = () => {
+    const base = storeReason(store.state());
+    if (base !== null) return base;
+    return eventsNow().targets.length === 0 ? DATA_WORDS.nothingToClear : null;
+  };
+  const clearEventsBtn = button('ghost-btn small danger-btn', DATA_WORDS.clearEvents, clearEventsReasonOf, () => clearEventsNow());
+  const clearEventsCell = make('span');
+  clearEventsCell.append(clearEventsBtn.el, clearEventsBtn.why);
+  const eventsRowEl = kv(eventsText, clearEventsCell);
+  element.append(completedTitle, completedRowEl, eventsRowEl);
 
   /** The completed tasks of the fresh views: the targets Clear completed would take, and the counts of those that stay. */
   function completedNow() {
@@ -347,31 +358,58 @@ export function buildData(doc, options) {
     });
     return { targets, held, shared };
   }
-  function paintCompleted() {
-    const c = completedNow();
-    completedText.replaceChildren();
-    completedRow({ count: c.targets.length, held: c.held, shared: c.shared }).forEach((line, i) => {
-      if (i > 0) completedText.append(make('br'));
-      completedText.append(line);
+  /** The past and dismissed events of the fresh views (`isPastEvent` at `Date.now()`): the targets Clear past & dismissed events would take, and those that stay. */
+  function eventsNow() {
+    const views = store.tasks().views;
+    const repeats = repeatReasons(views);
+    const now = Date.now();
+    const targets = [];
+    let held = 0;
+    let shared = 0;
+    views.forEach((view, i) => {
+      if (!isPastEvent(view, now)) return;
+      if (view.holdsInline === true) held += 1;
+      else if (repeats[i] === null) targets.push(typeof view.id === 'string' && view.id !== '' ? view.id : { index: view.index });
+      else shared += 1;
+    });
+    return { targets, held, shared };
+  }
+  function paintRow(node, lines) {
+    node.replaceChildren();
+    lines.forEach((line, i) => {
+      if (i > 0) node.append(make('br'));
+      node.append(line);
     });
   }
-  async function clearNow() {
+  function paintCompleted() {
+    const c = completedNow();
+    paintRow(completedText, completedRow({ count: c.targets.length, held: c.held, shared: c.shared }));
+    const e = eventsNow();
+    paintRow(eventsText, eventsRow({ count: e.targets.length, held: e.held, shared: e.shared }));
+  }
+  function clearNow() {
+    return clearWith('clear', (opts) => store.clearCompleted(opts), () => completedNow().targets);
+  }
+  function clearEventsNow() {
+    return clearWith('clearEvents', (opts) => store.clearPastEvents(opts), () => eventsNow().targets);
+  }
+  /** One Clear: `name` is the `resultText` action, `call` the store operation, `targetsOf` the targets built here, at the click, from the fresh views. */
+  async function clearWith(name, call, targetsOf) {
     if (working) return;
     working = true;
     syncGates();
     try {
-      // the targets are built here, at the click, from the fresh views
-      const { targets } = completedNow();
+      const targets = targetsOf();
       let res;
       try {
-        res = await store.clearCompleted({ targets });
+        res = await call({ targets });
       } catch (error) {
         throwLater(error);
         return;
       }
       let t;
       try {
-        t = resultText('clear', res, '');
+        t = resultText(name, res, '');
       } catch (error) {
         throwLater(error);
         return;
