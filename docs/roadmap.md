@@ -2544,8 +2544,8 @@ All five versions touch stored data, so their briefs name the data safety and cl
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
 - [ ] **v1.4.0 — Events** ★
-  - **Status (2026-12-21 23:08 UTC):** building on `v1.4.0-events`. Parts 1 core, 2 models, 3 list and 4 dialog are
-    done; now 5 page, then 6 Data and notes, 7a app e2e, 7b classic e2e and matrix, Integrate, review, fixes, Finalize. Next
+  - **Status (2026-12-21 23:59 UTC):** building on `v1.4.0-events`. Parts 1 core, 2 models, 3 list, 4 dialog, 5 page
+    and 6 Data and notes are done; now 7a app e2e, then 7b classic e2e and matrix, Integrate, review, fixes, Finalize. Next
     checkpoint: CP-3a.
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
