@@ -17,13 +17,15 @@
 //        unreadable hw.tasks); S4b on a first-load read-only store (the safety backup could not be saved): the notice, its classic link, the switch writes
 //        '1', nothing of the first load is written, the next visit bounces. Mutations: the switch not written on change; the switch gated by the store state.
 //   S5   a failed module load (the module aborted): the fallback shows and its link lands on /v1/. Mutation: the fallback's link `./`.
+//   S5n  (fix1, P9-1; @smoke) JavaScript off at the root: the noscript text and #boot-fallback's link are visible, the link's path is /v1/.
+//        Mutation: the fallback hidden by CSS.
 //   S6   (desktop) the old root's /js/app.js and /css/styles.css are 404. Mutation: js/ back in SITE with its file.
 //   S7   classic at /v1/ and the new app at / side by side: an edit in one shows in the other without a reload. Mutation: a v2 page that hears no `storage` event.
 //   S8   (desktop) the rollback: classic 1.1 (the cp1 copy) over a profile the new app wrote boots fully, shows every item, saves a rename and keeps the v2
 //        fields, never navigates and leaves `mp.classic` as it was ('1' and absent); S8c: a file only a backup holds is kept by classic 1.1's queue processor.
 //        Mutations: a wrong seal written by the new app; `mp.protectedFiles` not written.
 //
-// Only S3n is tagged @smoke, so it is the only test that runs in firefox and webkit (WebKit stores no Blob in IndexedDB here, and S3n writes none).
+// Only S3n and S5n are tagged @smoke, so they are the only tests that run in firefox and webkit (WebKit stores no Blob in IndexedDB here, and they write none).
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -348,6 +350,22 @@ test('S5. a failed module load shows the fallback, and its link lands on /v1/', 
   await waitForLoaded(page);
   expect(here(page).pathname).toBe(V1_URL);
   expect(await stored(page), 'the link is not the choice').toBeNull();
+});
+
+// ===== S5n (fix1, P9-1): the root with JavaScript off =====
+
+test.describe('without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('S5n. the root with JavaScript off shows the noscript text and the fallback link to /v1/ @smoke', async ({ page }) => {
+    // No script runs, so there is no boot, no storage and no redirect: the page is the static shell (the retired preview.spec.js 7b, at the root).
+    await page.goto(REAL_URL);
+    // (Playwright's text matching skips <noscript> content, so the paragraph inside it is addressed by its element.)
+    await expect(page.locator('noscript p')).toBeVisible();
+    await expect(page.locator('noscript p')).toHaveText('The new version needs JavaScript.');
+    await expect(page.locator('#boot-fallback a')).toBeVisible();
+    expect(await page.locator('#boot-fallback a').evaluate((a) => new URL(a.href).pathname), 'the link is the way to classic').toBe(V1_URL);
+  });
 });
 
 // ===== S6 =====
