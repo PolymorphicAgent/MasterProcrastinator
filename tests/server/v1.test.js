@@ -2,15 +2,18 @@
 // ports. Paths and policies are spelled out as literals on purpose, as csp.test.js spells its policy: this test must not
 // follow a mistake in tests/helpers/urls.js or server/lib/headers.mjs.
 //
-// PIN (v1.3.0, brief "Pins that later versions change on purpose"): a missing path under /v1/ is the plain 404 of every
-// other refusal; the switch-over answers 404 and 5xx under /v1/ with its fixed HTML page under the classic CSP and
-// changes those cases. /v1/vendor/ is `no-cache` and not `immutable` (item 2's Decided; the pin is in static-libs.test.js
-// too): a version that makes the copies immutable changes isVersionedVendorPath and the case below together.
+// Changes on purpose in v1.3.9 (item 6): a 404 (or a 5xx, fs-errors.test.js) under /v1/ is no longer the plain refusal of every
+// other path but the server's fixed HTML page, server/lib/v1page.mjs, under the classic CSP, with the same status and the
+// base headers. A 400, a 405 and a 301 under /v1/ are unchanged, and so is every 404 outside /v1/ (/v10/, /v1x, /api/v1/,
+// /V1/x). /v1/vendor/ is `no-cache` and not `immutable` (item 2's Decided; the pin is in static-libs.test.js too): a version
+// that makes the copies immutable changes isVersionedVendorPath and the case below together.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { securityHeaders } from '../../server/lib/headers.mjs';
+import { V1_PAGE } from '../../server/lib/v1page.mjs';
 import { REPO_ROOT, request, startServer } from '../helpers/mpserver.js';
 
 const CLASSIC =
@@ -122,10 +125,11 @@ for (const dev of [true, false]) {
       assert.equal(root.headers['cache-control'], 'public, max-age=31536000, immutable');
     });
 
-    test('what v1/ does not hold is the plain 404, in both modes (nothing under v1/ is dev-only)', async () => {
+    test('what v1/ does not hold is the /v1/ page: its status, its bytes, the classic CSP, GET and HEAD', async () => {
       const missing = [
-        '/v1/sw.js',
+        '/v1/missing',
         '/v1/js/',
+        '/v1/sw.js',
         '/v1/index.html/',
         '/v1/package.json',
         '/v1/server/mp-server.mjs',
@@ -133,17 +137,67 @@ for (const dev of [true, false]) {
         '/v1/src/core/time.js',
         '/v1/.gitattributes',
         '/v1/next.html',
-        '/v10/',
         '/v1/../package.json',
         '/v1/%2e%2e/package.json',
+        '/%76%31/x',
+        '/v1/missing?x=1',
+        '/v1//x',
+        '/./v1/x',
       ];
+      for (const p of missing) {
+        for (const method of ['GET', 'HEAD']) {
+          const r = await request(srv, p, { method });
+          assert.equal(r.status, 404, `${method} ${p}`);
+          assert.equal(r.headers['content-type'], 'text/html; charset=utf-8', `${method} ${p}`);
+          assert.equal(r.headers[CSP], CLASSIC, `${method} ${p}`);
+          assert.equal(r.headers[CSP_RO], undefined, `${method} ${p}`);
+          assert.equal(r.headers['content-length'], String(Buffer.byteLength(V1_PAGE)), `${method} ${p}`);
+          assert.equal(r.headers.etag, undefined, `${method} ${p}: a page made for the moment has no ETag`);
+          if (method === 'GET') assert.equal(r.text, V1_PAGE, `${p}: the page, byte for byte`);
+          else assert.equal(r.body.length, 0, `HEAD ${p} has no body`);
+        }
+      }
+    });
+
+    test('the page carries every security header with its exact value, no-cache, and X-MP-Root only in dev', async () => {
+      const want = securityHeaders({ production: !dev });
+      assert.equal(want['Strict-Transport-Security'] !== undefined, !dev, 'HSTS in production only');
+      for (const method of ['GET', 'HEAD']) {
+        const r = await request(srv, '/v1/missing', { method });
+        for (const [name, value] of Object.entries(want)) assert.equal(r.headers[name.toLowerCase()], value, `${method} ${name}`);
+        if (dev) assert.equal(r.headers['strict-transport-security'], undefined, `${method}: no HSTS in dev`);
+        assert.equal(r.headers['cache-control'], 'no-cache', method);
+        assert.equal(r.headers['x-mp-root'] !== undefined, dev, `${method} X-MP-Root`);
+      }
+    });
+
+    test('the other refusals under /v1/ are not the page: 400, 405, 301, and nothing is logged for a 404', async () => {
+      const bad = await request(srv, '/v1/%zz');
+      assert.equal(bad.status, 400);
+      assert.equal(bad.text, 'Bad request\n');
+      assert.equal(bad.headers[CSP], undefined);
+      const post = await request(srv, '/v1/missing', { method: 'POST', body: '' });
+      assert.equal(post.status, 405);
+      assert.equal(post.headers.allow, 'GET, HEAD');
+      assert.equal(post.text, 'Method not allowed\n');
+      assert.equal(post.headers[CSP], undefined);
+      const moved = await request(srv, '/v1');
+      assert.equal(moved.status, 301);
+      assert.equal(moved.text, 'Moved Permanently\n');
+      assert.equal(srv.stderr(), '', 'a missing file under /v1/ prints nothing');
+    });
+
+    test('what is outside /v1/ is still the plain 404 (and the first segment is exactly v1, in lower case)', async () => {
       const plain = await request(srv, '/no-such-file-at-all');
       assert.equal(plain.status, 404);
-      for (const p of missing) {
+      assert.equal(plain.text, 'Not found\n');
+      assert.equal(plain.headers['content-type'], 'text/plain; charset=utf-8');
+      for (const p of ['/v10/', '/v1x', '/V1/x', '/api/v1/', '/api/v1/x', '/x/v1/y', '/__dev/ref/nope/v1/x', '/%76%310/']) {
         const r = await request(srv, p);
         assert.equal(r.status, 404, p);
         assert.equal(r.headers[CSP], undefined, `${p}: a refusal says nothing`);
         assert.equal(r.text, plain.text, `${p}: the same answer as any other missing path`);
+        assert.equal(r.headers['content-type'], plain.headers['content-type'], p);
       }
     });
 
@@ -165,6 +219,16 @@ describe('/v1/ with CSP_MODE=report-only (production)', () => {
     for (const method of ['GET', 'HEAD']) {
       const r = await request(srv, '/v1/', { method });
       assert.equal(r.status, 200, method);
+      assert.equal(r.headers[CSP_RO], CLASSIC, method);
+      assert.equal(r.headers[CSP], undefined, method);
+    }
+  });
+
+  test('the /v1/ page carries the same policy as Report-Only, and no enforced header', async () => {
+    for (const method of ['GET', 'HEAD']) {
+      const r = await request(srv, '/v1/missing', { method });
+      assert.equal(r.status, 404, method);
+      assert.equal(r.headers['content-type'], 'text/html; charset=utf-8', method);
       assert.equal(r.headers[CSP_RO], CLASSIC, method);
       assert.equal(r.headers[CSP], undefined, method);
     }

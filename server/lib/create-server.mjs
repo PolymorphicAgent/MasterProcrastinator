@@ -20,6 +20,8 @@
 //   4. The optional module (/api/reminders...), any method, only while its state is 'on' (else 404).
 //   5. The method check: anything but GET and HEAD is 405 with Allow.
 //   6. /api/health.
+//   6b. --dev only, while the `v1-missing` fault is on (v1.3.9): a request under /v1/ is answered as a missing file (404), so
+//      it becomes the /v1/ page (below); `/v1` without its slash included. A POST was refused at step 5.
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
 //      falls through to the static files like any other path (GET 404, POST 405).
 //   7b. --dev only: /real.html, next.html with its storage mode switched to real (realpage.mjs, v1.3.1). In production it
@@ -31,6 +33,12 @@
 //
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
 // tells a probe what exists.
+//
+// The /v1/ page (v1.3.9, v1page.mjs): a request whose raw target is under /v1/ (isV1Target, decided before any decoding, as
+// step 0 does for /api/) is marked, and respond() answers its 404 or 5xx (a missing file, a read error that outlived its
+// retry: 503, a root that never resolved: 500) with the fixed page under the classic CSP, so a broken classic always offers
+// the way back to the new version. The status, the base headers and the caller's extra headers (Retry-After) are kept; a 400,
+// a 403, a 405 and a 301 under /v1/ are not changed. The /__dev/ref/ copies (first segment __dev) never get the page.
 //
 // Logging (brief item 12): no access log. The only lines this file prints are errors, "mp-server: " + a fixed message +
 // at most the error's code or name (log.mjs), never a message, a URL, a header or an address; a client that left prints
@@ -53,6 +61,7 @@ import { isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, w
 import { realPageOf } from './realpage.mjs';
 import { createStatic } from './static.mjs';
 import { TOMBSTONE_JS } from './tombstone.mjs';
+import { V1_PAGE } from './v1page.mjs';
 
 /** The server's timeouts (as Folio's), in milliseconds. Node looks at them only every connectionsCheckingInterval. */
 export const TIMEOUTS = Object.freeze({ requestTimeout: 15_000, headersTimeout: 10_000, keepAliveTimeout: 5_000, connectionsCheckingInterval: 1_000 });
@@ -61,11 +70,11 @@ export const TIMEOUTS = Object.freeze({ requestTimeout: 15_000, headersTimeout: 
 const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
 
 /**
- * Is this raw request target under /api/? The first non-empty segment of its path (a "." segment is dropped too, as in
- * parsePath), percent-decoded as far as it will go, is exactly "api" (case-sensitive, as the routing is). Lenient on purpose:
- * this runs before any refusal, so a path that parsePath will reject (a NUL byte, a bad escape, a dotfile) is still marked.
+ * The first non-empty segment of a raw request target's path (a "." segment is dropped too, as in parsePath), percent-decoded
+ * as far as it will go; '' for a path with none. Lenient on purpose: this runs before any refusal, so a path that parsePath
+ * will reject (a NUL byte, a bad escape, a dotfile) still has a first segment.
  */
-export function isApiTarget(rawTarget) {
+function firstSegmentOf(rawTarget) {
   const { rawPath } = splitTarget(rawTarget);
   // Every run of valid escapes is decoded alone, so one bad "%zz" leaves the rest of the path readable.
   const decoded = rawPath.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
@@ -77,9 +86,23 @@ export function isApiTarget(rawTarget) {
   });
   for (const segment of decoded.split('/')) {
     if (segment === '' || segment === '.') continue;
-    return segment === 'api';
+    return segment;
   }
-  return false;
+  return '';
+}
+
+/** Is this raw request target under /api/? Its first segment is exactly "api" (case-sensitive, as the routing is). */
+export function isApiTarget(rawTarget) {
+  return firstSegmentOf(rawTarget) === 'api';
+}
+
+/**
+ * Is this raw request target under /v1/ (the classic snapshot)? Its first segment is exactly "v1" (case-sensitive, as
+ * /sw.js is): "/v1", "/v1/", "/v1/x", "/%76%31/x", "/v1/.gitattributes" and "/v1/../package.json" are, "/v10/", "/v1x",
+ * "/api/v1/" and "/V1/x" are not.
+ */
+export function isV1Target(rawTarget) {
+  return firstSegmentOf(rawTarget) === 'v1';
 }
 
 /** Header values are latin1: keep printable ASCII, percent-encode everything else (and "%" itself). */
@@ -120,6 +143,8 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
   // Every response under /api/ that the server itself sends carries CACHE_API (brief item 10).
   const apiResponses = new WeakSet();
+  // Every response to a request under /v1/ whose 404 or 5xx becomes the /v1/ page (v1page.mjs).
+  const v1Responses = new WeakSet();
 
   // requireHostHeader is off: Node's own 400 for an HTTP/1.1 request without Host would carry no headers (step 0 answers it).
   const server = http.createServer({ ...TIMEOUTS, requireHostHeader: false }, (req, res) => {
@@ -169,6 +194,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
   /** `early`: an answer given before the Host check has passed, so without X-MP-Root. */
   function respond(res, status, headers, body, headOnly, { early = false } = {}) {
+    if (v1Responses.has(res) && (status === 404 || status >= 500)) return respondV1Page(res, status, headers, headOnly, early);
     const payload = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
     // The standard reason phrase, always: a handler (or a module) may have left an invalid or odd res.statusMessage.
     res.writeHead(status, http.STATUS_CODES[status], {
@@ -176,6 +202,24 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       ...(apiResponses.has(res) ? { 'Cache-Control': CACHE_API } : {}),
       'Content-Type': 'text/plain; charset=utf-8',
       ...headers,
+      'Content-Length': payload.length,
+    });
+    res.end(headOnly ? undefined : payload);
+  }
+
+  /**
+   * The /v1/ page in place of a plain 404 or 5xx: the same status; the headers in this order, so a later one wins: the base set
+   * (security headers, no-cache, X-MP-Root in dev), the caller's own (Retry-After), then Content-Type, the classic CSP (as
+   * Report-Only under CSP_MODE=report-only) and Content-Length. No ETag; no body for HEAD.
+   */
+  function respondV1Page(res, status, headers, headOnly, early) {
+    const payload = Buffer.from(V1_PAGE, 'utf8');
+    const type = 'text/html; charset=utf-8';
+    res.writeHead(status, http.STATUS_CODES[status], {
+      ...(early ? publicHeaders() : baseHeaders()),
+      ...headers,
+      'Content-Type': type,
+      ...cspHeaders('v1/index.html', type, { cspMode }),
       'Content-Length': payload.length,
     });
     res.end(headOnly ? undefined : payload);
@@ -209,6 +253,7 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
    */
   function answeredEarly(req, res) {
     if (isApiTarget(req.url)) apiResponses.add(res);
+    if (isV1Target(req.url)) v1Responses.add(res);
     if (req.httpVersionMajor === 1 && req.httpVersionMinor === 1 && req.headers.host === undefined) {
       respond(res, 400, { Connection: 'close' }, '', false, { early: true });
       return true;
@@ -255,6 +300,10 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       if (trailingSlash) return notFound(res, req);
       return health(req, res);
     }
+
+    // 6b. The v1-missing fault (dev only, per server): anything under /v1/ is a missing file, before the allowlist is asked, so
+    // it is answered as the /v1/ page. The raw target decided "under /v1/" (step 0), so /v1 without its slash is included.
+    if (faults?.isOn('v1-missing') && v1Responses.has(res)) return notFound(res, req);
 
     // 7. Dev-only routes. In production /__dev/ is no route: it falls through to step 9 and is 404 there, like any path
     // the allowlist doesn't list. The match is case-insensitive (v1.1.0), after decoding.
