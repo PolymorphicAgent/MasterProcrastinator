@@ -1,4 +1,4 @@
-// The Settings dialog on /real.html (v1.3.3, brief item 24, S1 to S7): opening, the tabs and their keys, B11 (no Enter or button submits anything),
+// The Settings dialog at `/` (v1.3.3, brief item 24, S1 to S7): opening, the tabs and their keys, B11 (no Enter or button submits anything),
 // Appearance's tiles, About, a failed About fetch and the layout. Real-mode tests on a seen-only profile (no first-load dialog), after ready, each
 // with `guard()` (S6 allows its one failed resource, with its reason).
 //
@@ -329,7 +329,7 @@ test('S5. About: the head row, the notes and ABOUT as h3 sections, the classic b
 
   // the headings: the notes' `##` and ABOUT's `##` are h3 (their `#` title dropped), then "Classic version"
   const notes = headingsOf(`version-readmes/${minor}.md`).filter((h) => h.depth === 2).map((h) => h.text);
-  const about = headingsOf('src/ABOUT.md').filter((h) => h.depth === 2).map((h) => h.text);
+  const about = headingsOf('ABOUT.md').filter((h) => h.depth === 2).map((h) => h.text);
   const h3 = await dialog.locator('.about h3').allTextContents();
   expect(h3).toEqual([...notes, ...about, 'Classic version']);
   expect(await dialog.locator('.about h1, .about h2').count(), 'the dialog title is the only h2').toBe(0);
@@ -372,7 +372,7 @@ test('S5. About: the head row, the notes and ABOUT as h3 sections, the classic b
 test('S6. a failed About fetch: the panel says so and nothing throws', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.route('**/src/ABOUT.md', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'no' }));
+  await page.route('**/ABOUT.md', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'no' }));
   await openReal(page);
   const dialog = await openSettings(page);
   await tab(page, 'About').click();

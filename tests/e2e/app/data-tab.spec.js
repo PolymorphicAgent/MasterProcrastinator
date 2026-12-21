@@ -1,6 +1,6 @@
 // The Data tab's own controls in the new app's real mode (v1.3.8, items 13, 15, 17; roadmap sections 4.9, 4.12, 5; owner decisions S1, S5, D6, D31): its sections in order, the
 // storage readout and the persistent-storage request, Clear completed with its Undo, and the gates of every control per store state. (Export, Import and the backups have their own
-// specs: data-export, data-import, data-backups.) Real mode on /real.html with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
+// specs: data-export, data-import, data-backups.) Real mode at `/` with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: the store opens read-only (`first-load`) there. T1 runs in WebKit and Firefox (the sections do not need a writable store);
 // the tests that write or need a writable store skip in WebKit (`NO_BLOB`); T2's readout is tested in the three Chromium projects only (its fake replaces `navigator.storage`

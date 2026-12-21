@@ -1,6 +1,6 @@
 // Backups in the new app's real mode (v1.3.8, items 12, 13, 14 and 18; roadmap section 4.9; owner decisions D3 and D31): Settings › Data lists every backup (label, date, version,
 // count, size), restores one through the restore dialog with a safety backup first and an Undo, exports one as an import-ready file (or its raw data), deletes one after a question
-// with its files queued for 24 hours, and the backup-failed notice opens this list. Real mode on /real.html, backups seeded as raw `b_` records (`seedBackup`) on a migrated
+// with its files queued for 24 hours, and the backup-failed notice opens this list. Real mode at `/`, backups seeded as raw `b_` records (`seedBackup`) on a migrated
 // profile (`hw.schema` `'2'` and this build, so the first load adds none of its own but the automatic `shadow` copy; a seeded `daily` is dated today so that no new one is due), clock fixed at NOW, no WebGL, the console guard with no allowance.
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: no backup can be seeded there and the store opens read-only (`first-load`); B1 runs its read side there and the rest skip (`NO_BLOB`).
@@ -54,7 +54,7 @@ const idsOfKind = async (page, kind) => (await realRecordIds(page)).filter((id) 
 const aria = (verb, label, ms) => `${verb} ${label}, ${backupWhen(ms)}`;
 
 /**
- * Seed `fixture` on a migrated profile with `backups` (`seedBackup`'s records) and open /real.html at NOW; `config` turns on `fakes()`. Resolves `{ list, blobs }`.
+ * Seed `fixture` on a migrated profile with `backups` (`seedBackup`'s records) and open `/` at NOW; `config` turns on `fakes()`. Resolves `{ list, blobs }`.
  * Without a Blob (WebKit) the backups are not seeded.
  */
 async function open(page, fixture, { backups = [], local = {}, files = [], config = null } = {}) {

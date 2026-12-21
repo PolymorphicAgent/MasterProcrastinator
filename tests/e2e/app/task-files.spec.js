@@ -1,6 +1,6 @@
 // How the task dialog shows, stages and downloads files (v1.3.7, items 11 and 12; roadmap sections 3 and 7; B21, B30): a file is shown by its bytes and never by
 // its label, nothing opens in a tab, a stored attachment downloads as `application/octet-stream`, and a staged file (not stored yet) has no link and is shown
-// through the dialog's own blob cache. Real mode on /real.html in the three Chromium projects; TF3 is `@smoke` (Firefox too, and WebKit gated on `canStoreBlob`:
+// through the dialog's own blob cache. Real mode at `/` in the three Chromium projects; TF3 is `@smoke` (Firefox too, and WebKit gated on `canStoreBlob`:
 // an `untestable` annotation, since WebKit's store is read-only without Blob storage).
 //
 // The whole file runs with tracing off: the trace recorder reports a `connect-src` violation for the revoked `blob:` URL of an image that fails to load as an
@@ -50,7 +50,7 @@ const item = (id, title, extra = {}) => ({ id, title, due: '', description: '', 
 const toastOf = (page) => page.locator('#toasts .toast, dialog .toast').first();
 const lengthOfDataURL = (url) => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64').length;
 
-/** Seed `list` with `files`, record the blob types and open /real.html, ready. Resolves `{ blobs }`. */
+/** Seed `list` with `files`, record the blob types and open `/`, ready. Resolves `{ blobs }`. */
 async function open(page, list, files) {
   const { blobs } = await seedList(page, list, { files });
   await watchBlobTypes(page);

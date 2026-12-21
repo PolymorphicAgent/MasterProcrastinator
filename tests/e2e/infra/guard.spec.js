@@ -118,7 +118,8 @@ test.describe('the guard and the CSP (v1.1.1)', () => {
     });
     expect(ran).toBeNull(); // the CSP did its job
     await expect.poll(() => violations(g).length).toBe(1);
-    expect(violations(g)[0]).toMatch(/^CSP violation: script-src-elem blocked inline \(document http:\/\/127\.0\.0\.1:\d+\/,/);
+    // Changes on purpose at the switch-over (v1.3.9): classic's page is /v1/ now, so the violation names that document.
+    expect(violations(g)[0]).toMatch(/^CSP violation: script-src-elem blocked inline \(document http:\/\/127\.0\.0\.1:\d+\/v1\/,/);
     expect(() => g.assertClean()).toThrow(/csp violation: CSP violation: script-src-elem blocked inline/);
   });
 

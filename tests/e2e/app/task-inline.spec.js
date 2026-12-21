@@ -1,5 +1,5 @@
 // The task dialog on tasks whose files never moved into storage (v1.3.7, item 14; roadmap section 4.4, B24): Edit on such a card opens the read-only `View task`
-// with the reason, and no inline file's bytes are ever in the page. Real mode on /real.html, fixture `v1-classic-legacy-inline`, the file puts made to fail
+// with the reason, and no inline file's bytes are ever in the page. Real mode at `/`, fixture `v1-classic-legacy-inline`, the file puts made to fail
 // (`fakes(page, { putFail: 'files' })`) or held (`holdComplete: 'files'`). The three Chromium projects; WebKit cannot store the Blob that `pre2` needs, so its
 // store is read-only and nothing here is reached.
 //

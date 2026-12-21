@@ -3,7 +3,7 @@
 // review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Four tests per preset per project (120 runs, nineteen PNGs per preset per project: 570), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
-// Each scene starts from a fresh seed with the preset as the active theme, goes to `/real.html`, waits for the ready boot, the fonts, the end of every
+// Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
 // finite animation (reduced motion is emulated, so the title is typed in full and nothing loops) and the list's pictures, and writes
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
 // is the page's theme) and the guard's cleanliness: the PNGs are what it is for. **The clock is fixed** (`page.clock.setFixedTime('2026-12-19T10:00')`, set
@@ -18,11 +18,11 @@
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
 // the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
 // its calendar's).
-// The third (`... in the dialog scenes`, v1.3.7) has three, on /real.html: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
+// The third (`... in the dialog scenes`, v1.3.7) has three, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
 // and attachment" with one removal staged: the struck row and its `removed on Save`) and `task-view` (`v1-classic-legacy-inline` under
 // `fakes(page, { putFail: 'files' })`: Edit on the inline card opens the read-only `View task` with its reason).
 //
-// The fourth (`... in the data scenes`, v1.3.8) has four, on /real.html, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
+// The fourth (`... in the data scenes`, v1.3.8) has four, at `/`, each seeded with fixed numbers and dates (a migrated profile, so the first load takes no backup
 // of its own but the `shadow` copy, dated by the fixed clock): `data-top` (the same seed as `data-tab`, the panel as it opens: Storage with its meter, the persistent-storage
 // row and the Safari line, Export with its switch, Import), `data-tab` (Settings › Data scrolled to Backups: three backups seeded with `seedBackup`, a preview copy row from
 // `seedPreviewDb` with its deletion date, the storage readout of `fakeStorage` with 12,345,678 of 1,000,000,000 bytes, not persistent, and the switch), `data-import` (the import
@@ -147,7 +147,7 @@ const SCENES = [
 ];
 
 /**
- * The list scenes (v1.3.6), on /real.html like the first seven: `seedIt`, `reach` and the optional `finish` (ends a held drag: Escape, then the mouse up).
+ * The list scenes (v1.3.6), at `/` like the first seven: `seedIt`, `reach` and the optional `finish` (ends a held drag: Escape, then the mouse up).
  */
 const LIST_SCENES = [
   {
@@ -212,7 +212,7 @@ function dialogPicturesSettled(page) {
 }
 
 /**
- * The dialog scenes (v1.3.7), on /real.html: the task dialog open in its three modes. `reach` ends with the dialog shown and its pictures in; the list under
+ * The dialog scenes (v1.3.7), at `/`: the task dialog open in its three modes. `reach` ends with the dialog shown and its pictures in; the list under
  * the dialog is settled by `appScene` as in every scene.
  */
 const DIALOG_SCENES = [
@@ -266,7 +266,7 @@ const DAY = 86400000;
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
 
 /**
- * The data scenes (v1.3.8), on /real.html: Settings › Data, the import dialog and the notices. Every number and date is fixed (the header says how): backups are seeded
+ * The data scenes (v1.3.8), at `/`: Settings › Data, the import dialog and the notices. Every number and date is fixed (the header says how): backups are seeded
  * records with fixed dates, the storage readout is `fakeStorage`'s, the preview copy's deletion date is fixed, and the clock is the matrix's.
  */
 const seedDataTab = async (page, id) => {

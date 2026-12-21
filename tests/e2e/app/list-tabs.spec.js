@@ -4,7 +4,7 @@
 // v2 and v2, v2 and classic 1.1 (at the root, `openClassic`, its pages without WebGL) and, desktop only, v2 and classic 1.0.
 //
 // `holdStale` (an init script) keeps a page from hearing `storage` events: its list stays as it was drawn while storage moves on, which is the
-// state of a page behind a background tab or a missed event. Real mode on /real.html; the three Chromium projects.
+// state of a page behind a background tab or a missed event. Real mode at `/`; the three Chromium projects.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   LT5  `undoDuplicate` without its compare-and-swap (the renamed copy is removed)

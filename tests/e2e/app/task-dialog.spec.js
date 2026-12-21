@@ -1,5 +1,5 @@
 // The new app's task dialog (v1.3.7; roadmap sections 4.3, 4.4, 4.8, 4.11 and 7; B9, B24, O4): ＋ New and Edit, the changed fields only, the icon and the
-// attachments staged until Save, the failures, the read-only view and the focus. Real mode on /real.html, the three Chromium projects (the `@smoke` tests D1
+// attachments staged until Save, the failures, the read-only view and the focus. Real mode at `/`, the three Chromium projects (the `@smoke` tests D1
 // and D2 also in Firefox, and in WebKit reduced: every WebKit store opens read-only `first-load` here, because the `pre2` backup needs a Blob).
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
@@ -64,7 +64,7 @@ const fieldsOf = (dialog) => ({
 const without = (obj, ...keys) => JSON.stringify(Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k))));
 
 /**
- * Seed `list` (with `files` and `local`), add the fakes when `config` is given and the Storage spy, open /real.html and wait until it is ready. Resolves
+ * Seed `list` (with `files` and `local`), add the fakes when `config` is given and the Storage spy, open `/` and wait until it is ready. Resolves
  * `{ blobs }`: where a Blob can't be stored (Playwright's WebKit) the store opens read-only.
  */
 async function open(page, list, { files = [], local = {}, config = null } = {}) {

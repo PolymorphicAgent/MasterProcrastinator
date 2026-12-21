@@ -1,14 +1,14 @@
-// The new app in real mode (v1.3.1): /real.html is next.html in real mode, served by the dev server only. It runs the v1.2 store on the real
-// storage with the first-load steps exactly as the root will after the switch-over, so every later version's data-path e2e runs here on fixture
-// data. These are not preview tests: they use `test` from @playwright/test and need no isolation fixture (real storage is the point).
+// The new app in real mode (v1.3.1): since the switch-over (v1.3.9) it is the root page, `REAL_URL` (`/`); until then `/real.html` was next.html in real
+// mode, served by the dev server only. It runs the v1.2 store on the real storage with the first-load steps, so every later version's data-path e2e
+// runs here on fixture data. These are not preview tests: they use `test` from @playwright/test (real storage is the point).
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` fails there, the store is read-only (`first-load`), test 1 runs reduced with
 // an `untestable` annotation and tests 2, 4 and 5 are skipped there.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   1   serve /real.html without the rewrite (the boot is preview); a main.js that ignores the meta (mode always preview)
+//   1   serve the root page with the marker `preview` (the boot is preview); a main.js that ignores the meta (mode always preview)
 //   2   take `mp.preview` in real mode too (B is not ready)
-//   3   cspKindFor back to classic for real.html (the assignment succeeds in Chromium)
+//   3   cspKindFor without the `index.html` case (the root gets the classic CSP; the planted assignment succeeds in Chromium)
 //   4   drop the `pageshow` listener (the count stays)
 //   5   drop the setInterval (the record stays); drop the dailyTick line of the interval (no b_daily_ record); drop its store.maintain line (the orphan stays)
 
@@ -39,7 +39,7 @@ const objectItems = (list) => list.filter((x) => x !== null && typeof x === 'obj
 const openReal = (context, options) => openApp(context, (p) => p.goto(REAL_URL), options);
 const countOf = (page) => page.locator('#app').getAttribute('data-count');
 
-test('1. /real.html reads and writes fixture data through the store @smoke', async ({ page, context }, testInfo) => {
+test('1. the root page reads and writes fixture data through the store @smoke', async ({ page, context }, testInfo) => {
   const { blobs, list, files } = await seedApp(page, 'v1-classic-shared-files');
   const seeded = await readLocal(page);
   const seededFiles = blobs ? await readFiles(page) : [];
@@ -110,7 +110,7 @@ test('2. two real-mode pages are both ready and share the list', async ({ page, 
   await expect(B.locator('#app')).toHaveAttribute('data-count', String(base + 1)); // through the store's storage events
 });
 
-test('3. Trusted Types are enforced on /real.html @smoke', async ({ page }, testInfo) => {
+test('3. Trusted Types are enforced at the root @smoke', async ({ page }, testInfo) => {
   await seedApp(page, 'v1-classic-shared-files');
   await page.goto(REAL_URL);
   await waitBooted(page);

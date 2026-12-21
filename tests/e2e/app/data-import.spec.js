@@ -1,6 +1,6 @@
 // Import in the new app's real mode (v1.3.8, items 16 and 11b; roadmap sections 4.4, 4.13; owner decisions D4-2, B21): "Import a file…" in Settings › Data previews the file, the
 // dialog shows what Merge and Replace would do and which groups come along, and the apply writes through `io` only: a safety backup first, the tasks, the groups, an Undo.
-// Real mode on /real.html with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
+// Real mode at `/` with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
 //
 // Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` backup fails there and the store opens read-only (`first-load`), so every test that writes skips there
 // (`NO_BLOB`); I1, the WebKit smoke case, runs its read side: the Import button is disabled with the store's reason.
@@ -73,7 +73,7 @@ const preimportIds = async (page) => (await realRecordIds(page)).filter((id) => 
 /** The local keys that hold the app's data and its groups, as stored. */
 const dataKeys = (page) => readLocal(page, ['hw.tasks', 'hw.tasksSeal', 'hw.mp_custom_themes_v1', 'mp.settings', 'mp.tiles']);
 
-/** Seed `fixture` (its list and files) and open /real.html; with `config`, the `fakes()` of inline-support.js are on. */
+/** Seed `fixture` (its list and files) and open `/`; with `config`, the `fakes()` of inline-support.js are on. */
 async function open(page, fixture, { local = {}, config = null, files = [], clock = null } = {}) {
   const seeded = await seedApp(page, fixture, { local, files });
   if (config !== null) await fakes(page, config);

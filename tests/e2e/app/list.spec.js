@@ -1,4 +1,4 @@
-// The new app's list on /real.html (v1.3.6, the brief's L1 to L15): F3's cards drawn from the store, and every action a store write with an Undo toast.
+// The new app's list at `/` (v1.3.6, the brief's L1 to L15): F3's cards drawn from the store, and every action a store write with an Undo toast.
 // Real-mode tests on fixture data (no isolation fixture: real storage is the point; the preview's own list test is list-preview.spec.js). Every test
 // runs `guard()` with no allowance and without WebGL (file-level `noWebGL`, tests/unit/app-webgl.test.js).
 //
@@ -44,7 +44,7 @@ const DAY_MS = 86_400_000;
 const CHROMIUM_ONLY = 'the mouse drag and CDP touch run in the three Chromium projects';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-/** Fix the clock (`now`; null leaves the real one), then open /real.html and wait for the ready boot. */
+/** Fix the clock (`now`; null leaves the real one), then open `/` and wait for the ready boot. */
 async function openList(page, { now = NOW, spy = false } = {}) {
   if (spy) await page.addInitScript(STORAGE_SPY);
   if (now !== null) await page.clock.setFixedTime(now);

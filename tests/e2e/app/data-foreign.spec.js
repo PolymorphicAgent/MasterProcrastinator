@@ -1,7 +1,7 @@
 // The old-tab question and the one-click restore beside classic 1.0 (v1.3.8, items 14 and 20; roadmap section 4.4; owner decision D30): when a tab of the old
 // version replaces the list and the new app cannot save a safety copy first, the page holds the other tab's list unadopted and asks, in a dialog that cannot be
 // dismissed, to Put back the tasks it showed, Keep the other tab's list, or Export them; when the copy could be saved the page adopts the list and a notice
-// offers a one-click Restore. Real mode on /real.html beside classic 1.0 (`openLive1`, /__dev/ref/live1.0/; it has no seal), without WebGL, the console guard with no
+// offers a one-click Restore. Real mode at `/` beside classic 1.0 (`openLive1`, /__dev/ref/live1.0/; it has no seal), without WebGL, the console guard with no
 // allowance. Desktop project only: classic 1.0 runs in Chromium (list-tabs.spec.js LT7 and store.spec.js say why).
 //
 // The recipe is LT7's: v2 writes once (the page then holds a list of its own), the safety copies are made to fail (`putFail: 'backups'`, set after that write so

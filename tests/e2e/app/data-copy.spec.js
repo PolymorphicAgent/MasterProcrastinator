@@ -1,7 +1,7 @@
 // The preview copy's life in real mode (v1.3.8, item 19; roadmap section 4.10 "After the switch-over"; owner decision 8 of the told fills): a person who tried the new app at
 // /next.html left a copy of their tasks in the preview's database, `mpPreview`. The first real-mode load that finds it gives it 30 days (`preview.deleteAfter` in its `kv`), a
 // load at or after that date deletes it unless a preview tab is still open (it holds the Web Lock `mp.preview`), Settings › Data lists it last with Export and Delete now, and
-// Welcome offers "Export it" and "Delete it now". Deleting always asks first; looking for a copy never creates one. Real mode on /real.html with fixture data, no WebGL, the
+// Welcome offers "Export it" and "Delete it now". Deleting always asks first; looking for a copy never creates one. Real mode at `/` with fixture data, no WebGL, the
 // console guard with no allowance, the clock fixed at NOW (so `deleteAfter` is NOW plus 30 days to the millisecond).
 //
 // The copy is seeded with `seedPreviewDb` (through `SEED_URL` as `seed` does; no spec here names the preview page). The second page of C5 holds the lock the way an open
