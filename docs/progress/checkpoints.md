@@ -28,7 +28,10 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
   - The third run, on 9e952d5 (`MP_WORKERS=10`): unit 4773 passed and 4 skipped, server 444 passed and 3 skipped (the
     POSIX-only cases), e2e 4975 passed, 137 skipped and 6 failed (30.1 min). The 6 (`data-notices` N9 in desktop and
     mobile, three `queue-processor` cases, one `store-between-writes` case) passed when re-run at 4 workers: load. The
-    timing pass, run alone: 33 passed and 2 skipped. **The CP-2a candidate is 9e952d5.**
+    timing pass, run alone: 33 passed and 2 skipped.
+  - `fix/win-webkit` changed a shipped file after v1.3.8's stamp, so `check:stamp` failed on `main`. `fix/win-webkit-stamp`
+    re-stamps 1.3.8 (build 2ae9b146deecd452; the version stays, as v2.0.0's fix branches do, §7), with `check:stamp` ok and
+    the unit suite 4783 passed. Its merge is the CP-2a candidate: its shipped files are 9e952d5's, plus the two stamp files.
 
 ## Before CP-1
 
