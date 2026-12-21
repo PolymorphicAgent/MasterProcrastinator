@@ -155,8 +155,8 @@ export function changedFields(snapshot, values) {
   for (const f of ['due', 'description', 'color', 'kind']) if (values[f] !== snapshot[f]) out[f] = values[f];
   if (values.kind === 'event') {
     for (const f of EVENT_ONLY) if (values[f] !== snapshot[f]) out[f] = values[f];
-    const location = values.location.trim();
-    if (location !== snapshot.location.trim()) out.location = location;
+    const where = values.location.trim();
+    if (where !== snapshot.location.trim()) out.location = where;
   }
   return Object.freeze(out);
 }
