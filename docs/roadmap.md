@@ -2453,7 +2453,8 @@ table at the switch-over). The root stays classic until the switch-over.
       `CLASSIC_DIR` becomes `'v1'` and `CLASSIC_DIRS` becomes `['v1']` (§6), so the root characterization run retires
       and the classic coexistence and source-file tests keep running against `/v1/`;
     - `check-host` also probes `/v1/`'s script and stylesheet, taken from its HTML (v1.1.6), with a test against the
-      dev server;
+      dev server, and a `switch-over` check (the 308 and the `/v1/` page as delivered);
+    - `tools/look.mjs` shoots `/v1/`;
     - the root `js/` and `css/` (classic's files, now copied in `v1/`) are deleted, and leave the allowlist, the
       Dockerfile and `.dockerignore` in the same commit (v1.1.5);
     - the preview-mode tests retire, except those for detecting and deleting the preview copy (§4.10).
@@ -2463,7 +2464,8 @@ table at the switch-over). The root stays classic until the switch-over.
     - the server answers a 404 or 5xx for any path under `/v1/` with a fixed HTML page under the classic CSP, with no
       script, that links to `/?v2` ("Open the new version"), so a broken `/v1/` can't strand a browser that chose
       classic. Server tests: `GET /v1/missing` returns 404 with that page and its link, and a read error under `/v1/`
-      (an injected fs failure) returns 500 with the same page;
+      (a read error that outlives the server's retry) returns 503 and a root that never resolved returns 500, both with the
+      same page;
     - About offers "Open classic version" and "Always open classic" (which sets `mp.classic`);
     - `/v1/` gets a compatibility patch (A12):
       - Settings shows "When I open todo.polimorph.dev in this browser:" with two radios, "Open the new version" (the
@@ -2471,7 +2473,7 @@ table at the switch-over). The root stays classic until the switch-over.
         never navigate.
       - A "Try the new version →" link, always visible in `/v1/`'s header and repeated next to the choice, clears
         `mp.classic` and opens `/`. Without the clear, the boot script would send the user straight back. Its `href` is
-        `/?v2` and its click handler clears the key before opening `/`, so without classic's scripts it still reaches
+        `../?v2` (`/?v2` from `/v1/`; classic's URLs stay relative, B17) and its click handler clears the key before opening `/`, so without classic's scripts it still reaches
         the new app (leaving the choice as it is).
       - v1.1.4's A12 spec is replaced by this patch's spec, and the characterization suite's Settings pins at `/v1/`
         are updated to the patched wording in the same commit.
