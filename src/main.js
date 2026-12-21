@@ -11,7 +11,8 @@
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
-// `mp.classic` (the version choice, D26) is never read or written here.
+// `mp.classic` (the version choice, D26) is never read or written here: src/boot/classic.js reads it before this module loads (a page it is sending
+// away carries the `data-mp-leaving` marker, which `start()` honours with the status `leaving`), and Settings > About, given `local`, writes it.
 
 import { LOCK_PREVIEW, createAdapters, createLocalAdapter, createPreviewCopyAdapter } from './core/adapters.js';
 import { openFileStore } from './core/db.js';
@@ -373,6 +374,13 @@ function openNew(store) {
 }
 
 async function start() {
+  // The leaving guard (v1.3.9, D26): src/boot/classic.js sets this marker right before it sends a browser that chose classic to /v1/. The browsers
+  // never run the module after that navigation starts, but that is loading behaviour, not a promise: a page that is leaving touches nothing, not even
+  // the adapters (the fallback stays shown).
+  if (html.hasAttribute('data-mp-leaving')) {
+    setBootStatus('leaving');
+    return result('leaving');
+  }
   const adapters = createAdapters({ mode });
   S.adapters = adapters;
   let local = adapters.local;
@@ -412,7 +420,7 @@ async function start() {
     }
   });
   // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
-  const settingsOptions = () => ({ theme, version, mode, particles: S.particles, data: S.data });
+  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });

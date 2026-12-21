@@ -1,12 +1,15 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, particles, data, tab, focus });   the handle of `openDialog` (element, body, result, close)
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, tab, focus });   the handle of `openDialog` (element, body, result, close)
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles and then the Background
 // particles section (v1.3.4; `particles` is the page's particle control, required). When the dialog closes, by any way, the tabs' media
 // listener and both Appearance sections' subscriptions end.
+//
+// v1.3.9: `local` (the page's local adapter; required in real mode by `buildAbout`, which checks it when About is built) goes to About's "Always open
+// classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
 // v1.3.8: `data` (required) is `{ store, io, exporter, storage, copy }` (`copy` null in preview mode; the test seams `dialogs`, `toast` and `save` of
 // settings/data.js pass through): the Data tab is `buildData(doc, { ...data, mode })`, and its `dispose` joins the teardown. `tab` (an id of `SETTINGS_TABS`) and
@@ -63,7 +66,7 @@ function hint(doc, ...parts) {
 export function openSettings(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
-  const { theme, version, mode } = options;
+  const { theme, version, mode, local } = options;
   if (theme === null || typeof theme !== 'object') throw fail('theme must be a theme engine');
   if (typeof version !== 'string') throw fail('version must be a string');
   if (mode !== 'real' && mode !== 'preview') throw fail('mode must be real or preview');
@@ -77,6 +80,9 @@ export function openSettings(doc, options) {
   if (data === null || typeof data !== 'object') throw fail('data must be the Data tab\'s surfaces');
   if (tab !== undefined && !SETTINGS_TABS.some((t) => t.id === tab)) throw fail('tab must be the id of a tab');
   if (focus !== undefined && !DATA_FOCUS.includes(focus)) throw fail('focus must be storage, export, import or backups');
+  if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
+    throw fail('local must be the local adapter in real mode'); // About's switch needs it; a late TypeError would be an unhandled rejection
+  }
   if (open !== null && open.element.isConnected) {
     if (openTabs !== null) goTo(doc, openTabs, tab, focus);
     return open;
@@ -93,10 +99,11 @@ export function openSettings(doc, options) {
   open = d;
 
   let aboutStarted = false;
+  const closing = new AbortController();
   function startAbout() {
     if (aboutStarted) return;
     aboutStarted = true;
-    buildAbout(doc, { version, mode }).then((content) => panels.about.replaceChildren(content));
+    buildAbout(doc, { version, mode, local, signal: closing.signal }).then((content) => panels.about.replaceChildren(content));
   }
 
   const tabs = createTabs(doc, {
@@ -129,6 +136,7 @@ export function openSettings(doc, options) {
   else doc.getElementById(`settings-tab-${tabs.selected()}`).focus();
 
   d.result.then(() => {
+    closing.abort();
     tabs.destroy();
     appearance.dispose();
     particleSection.dispose();

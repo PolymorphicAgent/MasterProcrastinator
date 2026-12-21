@@ -34,7 +34,7 @@ import {
 } from '../../src/ui/settings/particles.js';
 import { PARTICLES_NOT_SAVED } from '../../src/fx/control.js';
 import {
-  ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
+  ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, ALWAYS_CLASSIC_FAILED, ALWAYS_CLASSIC_HINT, ALWAYS_CLASSIC_TEXT, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
 } from '../../src/ui/settings/about.js';
 import {
   DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SETTINGS_TABS, openSettings,
@@ -123,6 +123,30 @@ function problem(fn) {
     return e.message;
   }
   return assert.fail('expected a TypeError');
+}
+
+/**
+ * A fake local adapter for About's version choice: `get`, `set`, `remove`, `onChange` over one map, and a log of every call. `emit(key)` is another
+ * page's change (a `storage` event). `failSet` and `failRemove` make the call throw (a full quota, a SecurityError).
+ */
+function fakeChoice(initial, { failSet = false, failRemove = false, failGet = false } = {}) {
+  const values = new Map(initial === undefined ? [] : [['mp.classic', initial]]);
+  const log = [];
+  const listeners = new Set();
+  return {
+    values,
+    log,
+    listeners,
+    get: (k) => { log.push(['get', k]); if (failGet) throw new Error('denied'); return values.has(k) ? values.get(k) : null; },
+    set: (k, v) => { log.push(['set', k, v]); if (failSet) throw new Error('quota'); values.set(k, v); },
+    remove: (k) => { log.push(['remove', k]); if (failRemove) throw new Error('denied'); values.delete(k); },
+    onChange: (fn) => { log.push(['onChange']); listeners.add(fn); return () => { log.push(['off']); listeners.delete(fn); }; },
+    emit(key, value) {
+      if (value === undefined) values.delete(key);
+      else values.set(key, value);
+      for (const fn of [...listeners]) fn({ key, oldValue: null, newValue: value ?? null });
+    },
+  };
 }
 
 // ---------- tabStep and createTabs ----------
@@ -1002,7 +1026,7 @@ describe('openSettings with the Data tab', () => {
       },
     };
   };
-  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', particles: fakeControl(), data: s.data, ...extra });
+  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: s.data, ...extra });
   const hiddenPanels = (w) => Object.fromEntries(SETTINGS_TABS.map((t) => [t.id, w.doc.getElementById(`settings-panel-${t.id}`).hidden]));
 
   test('the Data panel is the built tab; tab and focus select Data and focus the section heading; lastTab follows; close disposes it', async () => {
@@ -1061,6 +1085,77 @@ describe('openSettings with the Data tab', () => {
   });
 });
 
+describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    forgetFetched();
+    globalThis.fetch = async (url) => ({ status: 200, text: async () => (url === 'src/ABOUT.md' ? '# T\n\ntext\n' : '# Version 1.3\n\n## A\n- x\n') });
+  });
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const surfaces = () => ({
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+    exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+    storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+    copy: null,
+  });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), data: surfaces(), ...extra });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+
+  test('the local passed to openSettings is the one About\'s switch reads and writes, once About is selected', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
+    const local = fakeChoice('1');
+    const d = openSettings(w.doc, base({ local, tab: 'about' }));
+    await settle();
+    const panel = w.doc.getElementById('settings-panel-about');
+    const input = panel.byClass('switch')[0].byTag('input')[0];
+    assert.equal(input.checked, true);
+    input.checked = false;
+    input.fire('change');
+    assert.deepEqual(local.log.filter((c) => c[0] === 'remove'), [['remove', 'mp.classic']]);
+    d.close();
+    await d.result;
+  });
+
+  test('the onChange listener is gone after the dialog closes, and the page-wide write count stays zero until the user changes it', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
+    const local = fakeChoice();
+    const d = openSettings(w.doc, base({ local, tab: 'about' }));
+    await settle();
+    assert.equal(local.listeners.size, 1);
+    assert.deepEqual(local.log.filter((c) => c[0] === 'set' || c[0] === 'remove'), []);
+    d.close();
+    await d.result;
+    assert.equal(local.listeners.size, 0);
+    assert.equal(local.log.filter((c) => c[0] === 'off').length, 1);
+  });
+
+  test('a dialog closed before About was ever built builds no switch and subscribes to nothing', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
+    const local = fakeChoice();
+    const d = openSettings(w.doc, base({ local, tab: 'general' }));
+    d.close();
+    await d.result;
+    await settle();
+    assert.deepEqual(local.log, []);
+  });
+
+  test('real mode without a local adapter is a TypeError naming local (not an unhandled rejection later); preview mode needs none', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
+    assert.equal(problem(() => openSettings(w.doc, base())), 'openSettings: local must be the local adapter in real mode');
+    assert.equal(problem(() => openSettings(w.doc, base({ local: {} }))), 'openSettings: local must be the local adapter in real mode');
+    const d = openSettings(w.doc, base({ mode: 'preview', tab: 'about' }));
+    await settle();
+    assert.equal(w.doc.getElementById('settings-panel-about').byClass('switch').length, 0);
+    d.close();
+    await d.result;
+  });
+});
+
 // ---------- About ----------
 
 describe('buildAbout', () => {
@@ -1080,7 +1175,7 @@ describe('buildAbout', () => {
 
   test('the head row, the notes of the current minor, ABOUT, then the Classic version block', async () => {
     stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.className, 'about');
     const [head, details, md, title, classic] = root.children;
     assert.equal(head.className, 'about-head');
@@ -1108,9 +1203,11 @@ describe('buildAbout', () => {
     assert.equal(title.textContent, 'Classic version');
     assert.equal(classic.className, 'classic');
     assert.equal(classic.children[0].textContent, CLASSIC_TEXT_REAL);
-    assert.equal(classic.children[1].className, 'button-link');
-    assert.equal(classic.children[1].href, 'v1/');
-    assert.equal(classic.children[1].textContent, 'Open classic version');
+    assert.equal(classic.children[1].className, 'switch', 'the version choice sits after the sentence');
+    assert.equal(classic.children[2].className, 'button-link');
+    assert.equal(classic.children[2].href, 'v1/');
+    assert.equal(classic.children[2].textContent, 'Open classic version');
+    assert.equal(classic.children.length, 3);
     assert.equal(root.children.length, 5);
     assert.deepEqual(calls.sort(), ['src/ABOUT.md', 'version-readmes/1.3.md']);
   });
@@ -1122,13 +1219,13 @@ describe('buildAbout', () => {
     assert.equal(root.children[1].textContent, ABOUT_PREVIEW_NOTE);
     const classic = root.byClass('classic')[0];
     assert.equal(classic.children[0].textContent, CLASSIC_TEXT_PREVIEW);
-    const real = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' });
+    const real = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(real.byClass('hint-line').filter((p) => p.textContent === ABOUT_PREVIEW_NOTE).length, 0);
   });
 
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'src/ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.4.0', mode: 'real' });
+    const root = await buildAbout(fakeDoc(), { version: '1.4.0', mode: 'real', local: fakeChoice() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['src/ABOUT.md']);
     assert.equal(root.children[0].children[1].children[1].textContent, 'v1.4.0');
@@ -1136,30 +1233,186 @@ describe('buildAbout', () => {
 
   test('a failed ABOUT fetch, a failed notes fetch and a text with a problem give the failed text and never reject', async () => {
     stub({ 'version-readmes/1.3.md': NOTES });
-    let root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' });
+    let root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.tagName, 'P');
     assert.equal(root.className, 'hint-line');
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
     forgetFetched();
     stub({ 'src/ABOUT.md': ABOUT });
-    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' });
+    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
     forgetFetched();
     stub({ 'src/ABOUT.md': 'x <script>alert(1)</script>', 'version-readmes/1.3.md': NOTES });
-    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' });
+    root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
   });
 
   test('a failure is not remembered: a second call, with the files back, builds the panel', async () => {
     stub({});
-    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' })).textContent, ABOUT_FAILED_TEXT);
+    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).textContent, ABOUT_FAILED_TEXT);
     stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
-    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' })).className, 'about');
+    assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).className, 'about');
+  });
+
+  // ---------- v1.3.9, item 12: "Always open classic" ----------
+
+  const switchOf = (root) => root.byClass('switch')[0];
+  const inputOf = (root) => switchOf(root).all((n) => n.tagName === 'INPUT')[0];
+  const built = async (local, extra = {}, doc = fakeDoc()) => {
+    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    return buildAbout(doc, { version: '1.3.9', mode: 'real', local, toast: () => {}, ...extra });
+  };
+
+  test('the texts are the brief\'s', () => {
+    assert.equal(ALWAYS_CLASSIC_TEXT, 'Always open classic');
+    assert.equal(ALWAYS_CLASSIC_HINT, 'From your next visit, this browser opens the classic version. Its "Try the new version →" link turns this off.');
+    assert.equal(ALWAYS_CLASSIC_FAILED, "Couldn't save this choice. Your storage may be full.");
+  });
+
+  test('the switch\'s markup: label.switch with the name and the description, a role="switch" checkbox named and described by them, before the link', async () => {
+    const root = await built(fakeChoice());
+    const classic = root.byClass('classic')[0];
+    assert.deepEqual(classic.children.map((c) => c.tagName), ['P', 'LABEL', 'A']);
+    const label = switchOf(root);
+    assert.equal(label.tagName, 'LABEL');
+    const input = inputOf(root);
+    assert.equal(input.type, 'checkbox');
+    assert.equal(input.getAttribute('role'), 'switch');
+    const name = label.all((n) => n.tagName === 'B')[0];
+    const hint = label.all((n) => n.tagName === 'SMALL')[0];
+    assert.equal(name.textContent, ALWAYS_CLASSIC_TEXT);
+    assert.equal(hint.textContent, ALWAYS_CLASSIC_HINT);
+    assert.equal(input.getAttribute('aria-labelledby'), name.id);
+    assert.equal(input.getAttribute('aria-describedby'), hint.id);
+    assert.notEqual(name.id, '');
+    assert.notEqual(name.id, hint.id);
+  });
+
+  test('on exactly for "1": off for absent, "true", "0", "", " 1" and "2"; a throwing read is off', async () => {
+    assert.equal(inputOf(await built(fakeChoice('1'))).checked, true);
+    for (const v of [undefined, 'true', '0', '', ' 1', '2', '1 ']) assert.equal(inputOf(await built(fakeChoice(v))).checked, false, JSON.stringify(v));
+    assert.equal(inputOf(await built(fakeChoice('1', { failGet: true }))).checked, false);
+  });
+
+  test('building writes nothing: reads of mp.classic and one subscription only', async () => {
+    const local = fakeChoice('1');
+    await built(local);
+    assert.deepEqual(local.log.filter((c) => c[0] === 'set' || c[0] === 'remove'), []);
+    assert.deepEqual(local.log.filter((c) => c[0] === 'get').map((c) => c[1]), ['mp.classic']);
+    assert.equal(local.log.filter((c) => c[0] === 'onChange').length, 1);
+  });
+
+  test('turning it on is one set(mp.classic, "1") and nothing else; turning it off is one remove(mp.classic) and nothing else', async () => {
+    const local = fakeChoice();
+    const root = await built(local);
+    const input = inputOf(root);
+    local.log.length = 0;
+    input.checked = true;
+    input.fire('change');
+    assert.deepEqual(local.log, [['set', 'mp.classic', '1']]);
+    assert.equal(input.checked, true);
+    assert.equal(local.values.get('mp.classic'), '1');
+    local.log.length = 0;
+    input.checked = false;
+    input.fire('change');
+    assert.deepEqual(local.log, [['remove', 'mp.classic']]);
+    assert.equal(input.checked, false);
+    assert.equal(local.values.has('mp.classic'), false);
+  });
+
+  test('a throwing set puts the checkbox back off and toasts the sentence as an error; a throwing remove puts it back on', async () => {
+    const toasts = [];
+    const doc = fakeDoc();
+    let local = fakeChoice(undefined, { failSet: true });
+    let root = await built(local, { toast: (d, o) => toasts.push([d, o]) }, doc);
+    let input = inputOf(root);
+    input.checked = true;
+    input.fire('change');
+    assert.equal(input.checked, false);
+    assert.deepEqual(toasts, [[doc, { text: ALWAYS_CLASSIC_FAILED, kind: 'error' }]]);
+    forgetFetched();
+    toasts.length = 0;
+    local = fakeChoice('1', { failRemove: true });
+    root = await built(local, { toast: (d, o) => toasts.push([d, o]) }, doc);
+    input = inputOf(root);
+    input.checked = false;
+    input.fire('change');
+    assert.equal(input.checked, true);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0][1].text, ALWAYS_CLASSIC_FAILED);
+  });
+
+  test('a change from another page (a storage event for the key, or a clear) flips the switch while the panel lives; other keys do nothing', async () => {
+    const local = fakeChoice();
+    const input = inputOf(await built(local));
+    local.emit('mp.classic', '1');
+    assert.equal(input.checked, true);
+    local.emit('mp.classic', undefined);
+    assert.equal(input.checked, false);
+    local.emit('mp.classic', 'true');
+    assert.equal(input.checked, false, 'only "1" is on');
+    local.emit('mp.classic', '1');
+    local.log.length = 0;
+    local.emit('mp.settings', '{}');
+    assert.equal(input.checked, true);
+    assert.deepEqual(local.log.filter((c) => c[0] === 'get'), [], 'another key is not even read');
+    local.values.delete('mp.classic');
+    for (const fn of [...local.listeners]) fn({ key: null, oldValue: null, newValue: null }); // storage.clear() in another page
+    assert.equal(input.checked, false);
+  });
+
+  test('the listener is removed when the signal aborts (the dialog closed), and one that is aborted before the panel is built never subscribes', async () => {
+    const local = fakeChoice();
+    const ac = new AbortController();
+    const input = inputOf(await built(local, { signal: ac.signal }));
+    assert.equal(local.listeners.size, 1);
+    ac.abort();
+    assert.equal(local.listeners.size, 0);
+    assert.equal(local.log.filter((c) => c[0] === 'off').length, 1);
+    local.emit('mp.classic', '1');
+    assert.equal(input.checked, false, 'nothing follows after the close');
+    forgetFetched();
+    const late = fakeChoice();
+    const gone = new AbortController();
+    gone.abort();
+    await built(late, { signal: gone.signal });
+    assert.equal(late.log.filter((c) => c[0] === 'onChange').length, 0);
+    assert.equal(late.listeners.size, 0);
+  });
+
+  test('it is never gated by the store: a read-only adapter flag changes nothing here, and the switch never navigates', async () => {
+    const local = { ...fakeChoice(), readOnly: true };
+    const doc = fakeDoc();
+    doc.defaultView.location = new Proxy({}, { get() { throw new Error('the switch touched location'); }, set() { throw new Error('the switch touched location'); } });
+    const input = inputOf(await built(local, {}, doc));
+    input.checked = true;
+    input.fire('change');
+    assert.equal(local.values.get('mp.classic'), '1');
+  });
+
+  test('preview mode shows no switch, needs no local and never reads the key', async () => {
+    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' });
+    assert.equal(root.byClass('switch').length, 0);
+    assert.deepEqual(root.byClass('classic')[0].children.map((c) => c.tagName), ['P', 'A']);
+    forgetFetched();
+    const local = fakeChoice('1');
+    const again = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview', local });
+    assert.equal(again.byClass('switch').length, 0);
+    assert.deepEqual(local.log, []);
+  });
+
+  test('real mode without a usable local is a TypeError naming local, before anything is fetched', async () => {
+    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' }), { name: 'TypeError', message: /buildAbout: local/ });
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: null }), /buildAbout: local/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: { get() {}, set() {}, remove() {} } }), /buildAbout: local/);
+    assert.deepEqual(calls, []);
   });
 
   test('a bad argument is a TypeError naming buildAbout (a rejection, never the failed text)', async () => {
-    await assert.rejects(buildAbout(null, { version: '1.3.3', mode: 'real' }), /buildAbout: doc/);
-    await assert.rejects(buildAbout(fakeDoc(), { version: 'x', mode: 'real' }), TypeError);
+    await assert.rejects(buildAbout(null, { version: '1.3.3', mode: 'real', local: fakeChoice() }), /buildAbout: doc/);
+    await assert.rejects(buildAbout(fakeDoc(), { version: 'x', mode: 'real', local: fakeChoice() }), TypeError);
     await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'other' }), /buildAbout: mode/);
   });
 });
