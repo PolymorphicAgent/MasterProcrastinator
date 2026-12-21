@@ -25,7 +25,7 @@ html { background: #0b0f1a; color: #e8ecf4; font: 16px/1.5 "Share Tech Mono", ui
 body { max-width: 34rem; margin: 15vh auto 0; padding: 0 1.25rem; }
 h1 { font-size: 1.4rem; font-weight: 400; margin: 0 0 1rem; }
 p { margin: 0 0 1.5rem; color: #b8c0d4; }
-a { display: inline-block; padding: 0.6rem 1.1rem; border-radius: 10px; background: #3b82f6; color: #ffffff; text-decoration: none; }
+a { display: inline-block; padding: 0.6rem 1.1rem; border-radius: 10px; background: #2563eb; color: #ffffff; text-decoration: none; }
 a:focus-visible { outline: 3px solid #e8ecf4; outline-offset: 3px; }
 </style>
 </head>

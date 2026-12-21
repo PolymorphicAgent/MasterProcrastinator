@@ -67,6 +67,38 @@ describe('V1_PAGE', () => {
   });
 });
 
+/** WCAG relative luminance of a `#rrggbb` color, and the contrast ratio of two. */
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** The contrast of the link's text on its background, from the page's `a {}` rule. */
+function linkContrast(page) {
+  const rule = /^a \{([^}]*)\}/m.exec(page);
+  assert.ok(rule, 'an a {} rule');
+  const bg = /background:\s*(#[0-9a-f]{6})\b/i.exec(rule[1]);
+  const fg = /(?:^|[\s;])color:\s*(#[0-9a-f]{6})\b/i.exec(rule[1]);
+  assert.ok(bg && fg, 'the a {} rule names a background and a color as #rrggbb');
+  return contrast(bg[1], fg[1]);
+}
+
+describe('the link is readable (WCAG 1.4.3)', () => {
+  test('the a {} rule has text on its background at 4.5:1 or more', () => {
+    assert.ok(linkContrast(V1_PAGE) >= 4.5, `the link's contrast is ${linkContrast(V1_PAGE).toFixed(2)}:1`);
+  });
+
+  test('the check can fail: the old #3b82f6 background is 3.68:1', () => {
+    const old = V1_PAGE.replace('background: #2563eb;', 'background: #3b82f6;');
+    assert.ok(linkContrast(old) < 4.5);
+    assert.ok(Math.abs(linkContrast(old) - 3.68) < 0.01);
+  });
+});
+
 describe('the allowlist check itself can fail', () => {
   const planted = {
     'a meta refresh': V1_PAGE.replace('<title>', '<meta http-equiv="refresh" content="0; url=/?v2">\n<title>'),
