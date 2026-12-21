@@ -1118,6 +1118,26 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     await d.result;
   });
 
+  test('with a read-only store state the switch is not disabled, and it still writes (the store never gates it)', async () => {
+    const w = createFakeUiDom();
+    w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
+    const local = fakeChoice();
+    const data = surfaces();
+    const state = { phase: 'readonly', readOnly: 'unreadable', files: 'available', groups: {}, pendingForeign: null, notices: [] };
+    data.store.state = () => state;
+    const d = openSettings(w.doc, base({ local, data, tab: 'about' }));
+    await settle();
+    const input = w.doc.getElementById('settings-panel-about').byClass('switch')[0].byTag('input')[0];
+    assert.equal(data.store.state().readOnly, 'unreadable', 'the store is read-only');
+    assert.ok(!input.disabled, 'the switch is not disabled');
+    assert.notEqual(input.getAttribute('aria-disabled'), 'true');
+    input.checked = true;
+    input.fire('change');
+    assert.equal(local.values.get('mp.classic'), '1');
+    d.close();
+    await d.result;
+  });
+
   test('the onChange listener is gone after the dialog closes, and the page-wide write count stays zero until the user changes it', async () => {
     const w = createFakeUiDom();
     w.doc.baseURI = 'http://localhost/real.html'; // project-md.js resolves links against it
@@ -1380,8 +1400,8 @@ describe('buildAbout', () => {
     assert.equal(late.listeners.size, 0);
   });
 
-  test('it is never gated by the store: a read-only adapter flag changes nothing here, and the switch never navigates', async () => {
-    const local = { ...fakeChoice(), readOnly: true };
+  test('a successful set writes \'1\' to the key, and the switch never touches location (no navigation)', async () => {
+    const local = fakeChoice();
     const doc = fakeDoc();
     doc.defaultView.location = new Proxy({}, { get() { throw new Error('the switch touched location'); }, set() { throw new Error('the switch touched location'); } });
     const input = inputOf(await built(local, {}, doc));
