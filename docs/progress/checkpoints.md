@@ -10,6 +10,26 @@ note, if a session has one, is only a cache: where it disagrees with the repo, t
 |---|---|---|---|---|---|
 | CP-1 | `main` at 93d7f28 (site files as v1.1.6's merge 6bc70c5; the deploy fixes of 2026-12-13 on top), on the homelab with `deploy/README.md`; tag `v1.1` on the sign-off merge | 2026-12-13 | 2026-12-13 | `fix/v1.1.6-windows-repo-path`, `fix/cp1-deploy` (-2, -3), `fix/cp1-beacon` (-2) | Rollback: the Oracle host (classic 1.0), §2.9. Owner checks: tasks kept across the cutover, one console error (the Web Analytics beacon the CSP blocks, accepted), phone fine. `check-host --public` on todo.polimorph.dev: only the beacon's line break failed `bytes`, fixed in check-host (e7d75a3). Oracle retirement pending. |
 
+## Before CP-2a
+
+### The parent's checks before the CP-2a message (roadmap §8)
+
+- **2026-12-21, the Windows-side `npm test`** of the CP-2a candidate, in the Windows clone (`docs/agents/new-machine.md`
+  section 8), Node 24.21.0 for Windows, PowerShell. No download: the clone's dependencies and browsers were current.
+  - The first run, on v1.3.8's merge 5b4b785 (`MP_WORKERS=12`), failed one server test: `allowlist.test.js`'s case
+    variants still expected `/SRC/m.js` to be 404 in production, from before v1.3.1 made `src/` public; a case-folding
+    OS serves it. Fixed on `fix/win-src-case` (merge 7978a12).
+  - The second run, on 7978a12 (`MP_WORKERS=12`, 44.1 min), had 16 e2e failures; 12 passed when re-run at 4 workers
+    (load). Four failed in WebKit on Windows alone too: three dialogs gave the focus back to `<body>` (WebKit on Windows,
+    like Safari, does not focus a clicked button, and reports the dialog itself as active after a click inside it), and
+    `stale-read`'s guarded 300 rounds took about 79 s against its 60 s (about 130 ms a round, against 9 ms on Linux).
+    Fixed on `fix/win-webkit` (merge 9e952d5): `dialogs.js` gives the focus back to the control that was clicked (new
+    test D9b), and `stale-read`'s timeouts are tripled on Windows.
+  - The third run, on 9e952d5 (`MP_WORKERS=10`): unit 4773 passed and 4 skipped, server 444 passed and 3 skipped (the
+    POSIX-only cases), e2e 4975 passed, 137 skipped and 6 failed (30.1 min). The 6 (`data-notices` N9 in desktop and
+    mobile, three `queue-processor` cases, one `store-between-writes` case) passed when re-run at 4 workers: load. The
+    timing pass, run alone: 33 passed and 2 skipped. **The CP-2a candidate is 9e952d5.**
+
 ## Before CP-1
 
 ### The hand-off answers (roadmap §8)
