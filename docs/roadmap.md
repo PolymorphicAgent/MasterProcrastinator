@@ -2544,6 +2544,8 @@ All five versions touch stored data, so their briefs name the data safety and cl
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
 - [ ] **v1.4.0 — Events** ★
+  - **Status (2026-12-21 21:42 UTC):** planning (maps, brief, three Opus lenses). The switch-over is live (CP-2b
+    signed off 2026-12-21, tag `v1.3`).
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
     - events have a required date, optional start and end times (a time field that v1.4.1 reuses for tasks), and a location;
