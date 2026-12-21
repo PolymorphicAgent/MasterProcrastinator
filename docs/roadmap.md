@@ -355,11 +355,12 @@ round-1 worktree (`.claude/worktrees/agent-a027f8c3f8f2a83d0`, locked) is unlock
 ## 3. Target architecture (v2)
 
 ```
-index.html              entry: classic until the switch-over, then the new app
-next.html               the new app in preview mode (v1.3.1 until the switch-over); afterwards the server redirects it to /
+index.html              entry: the new app in real mode (since the switch-over, v1.3.9; it was classic's page); the preview page
+                        next.html (v1.3.1 to v1.3.8) is gone and the server answers a 308 from /next.html to /
+ABOUT.md                the new app's About text (moved from src/ABOUT.md at the switch-over)
 src/
-  boot/classic.js       plain script: the mp.classic redirect ("Always open classic" in v2, "Stay on 1.1" in
-                        classic, A12; the switch-over; online-only from v1.7.1; never for a ?v2 load),
+  boot/classic.js       plain script, first in index.html: the mp.classic redirect ("Always open classic" in v2, "Stay on 1.1"
+                        in classic, A12; built in the switch-over; never for a ?v2 load), online-only from v1.7.1,
                         the retire listener and the boot watchdog (v1.7.2)
   main.js               boot: storage mode → settings → theme → migrate → render → inline move → particles → service worker
   version.js            written by tools/stamp.mjs
@@ -375,7 +376,8 @@ styles/   tokens.css base.css layout.css + one file per component group
 vendor/   three/0.149.0/{three.min.js,three.module.js} · marked/15.0.12/{marked.min.js,marked.esm.js}
           fonts/{share-tech-mono,inter}/5.3.0/ (woff2 + OFL) · MANIFEST.json
 img/      originals + resized logo and icons
-v1/       classic snapshot, self-contained (index.html, js/, css/, img/, vendor/, ABOUT.md, version-readmes/)
+v1/       classic 1.1, the only copy since the switch-over, self-contained (index.html, js/, css/, img/, vendor/, ABOUT.md,
+          version-readmes/); the root js/ and css/ are gone
 sw.js · manifest.webmanifest · version.json
 server/   mp-server.mjs + lib/ (headers allowlist paths mime static tombstone log addr limiter keys devices
           schedules scheduler ntfy feedback-proxy) + routes/reminders.mjs — Node, no dependencies
@@ -398,8 +400,8 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
     Node.
   - Pure logic in `src/core/` has no DOM access (a grep test, from v1.2.1: no `document` or `window` outside
     `adapters.js`).
-- **Storage mode** comes from the page: `next.html` declares preview mode, the root `index.html` real mode (from the
-  switch-over), and the dev-only `/real.html` real mode for tests (§6).
+- **Storage mode** comes from the page: the root `index.html` declares real mode, and no page declares preview mode since the
+  switch-over (v1.3.9; `next.html` and the dev-only `/real.html` are retired, §4.10, §6). Preview mode's code stays, dormant.
 
 **Untrusted text**
 - **User text never becomes HTML.**
@@ -420,9 +422,9 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
 - **No inline scripts or event-handler attributes**, in v2 or in classic (classic's last one goes in v1.1.1). Styles may be inline.
 - **Content-Security-Policy from v1.1.1.** It is defined once in `server/lib/headers.mjs` and sent in dev mode too, so
   every e2e test runs under the production policy.
-  - Classic documents (the root until the switch-over, and `/v1/`):
+  - Classic documents (`/v1/` and the page the server shows for a 404 or 5xx under it; the root until the switch-over):
     `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
-  - New-app documents: the same, plus `worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`.
+  - New-app documents (the root page, `/` and `/index.html`, only; `cspKindFor`): the same, plus `worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`.
   - Trusted Types may be dropped only with a written reason the parent approves, and never to work around one of our own sinks.
 - Other headers on every response:
   - `X-Content-Type-Options: nosniff`;
@@ -435,7 +437,7 @@ docs/     decisions.md roadmap.md roadmap-review.md progress/ (incl. checkpoints
 
 ## 4. Data model and the classic/v2 coexistence contract
 
-Classic (at the root until the switch-over, then at `/v1/`) and the new app run on the **same origin**, so they share
+Classic (at the root until the switch-over, since v1.3.9 only at `/v1/`) and the new app run on the **same origin**, so they share
 `localStorage` and IndexedDB. These rules keep both working on the same data. Formats and behaviours marked
 **frozen** belong to classic code that never changes after v1.3.0, so they can never change.
 
@@ -962,9 +964,11 @@ never deletes events.
   data after 7 days without a visit unless the app is installed to the Home Screen, so iPhone users should install it
   or export regularly (the same line is in ABOUT).
 
-### 4.10 Preview mode (v1.3.1 until the switch-over)
+### 4.10 Preview mode (v1.3.1 to v1.3.8; retired at the switch-over)
 
-Before the switch-over the new app runs at `/next.html` in preview mode, so nothing it does can touch real data.
+Until the switch-over (v1.3.9) the new app ran at `/next.html` in preview mode, so nothing it did could touch real data. **Since the
+switch-over no page declares preview mode** (`/next.html` answers a 308 to `/`): the mode's code, its adapters and its unit tests stay,
+dormant, until a clean-up; what stays live is the copy's lifecycle below. The text up to "After the switch-over" is the mode as it was.
 - **Its own database.** The preview keeps everything in `mpPreview`, a separate IndexedDB with stores `kv` (its copy of
   the keys: `{ key, value }`, keyPath `key`) and `files` (keyPath `id`, as classic's). It writes **nothing** to `localStorage`.
   - At run time the copy lives in memory and is written back to `mpPreview` shortly after each change.
@@ -980,12 +984,12 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
   - every e2e test that opens `/next.html` uses a fixture that snapshots every `localStorage` key, every
     `masterProcrastinator` record and that database's version before and after, and asserts they are identical.
 - **What the preview doesn't exercise:** real-mode storage (the seal, `storage` events, the `mp.tasks` lock, real
-  backups, deferred deletion, classic side by side). Those paths are tested in e2e on the dev-only `/real.html` with
-  fixture data (§6), from v1.3.1 on.
+  backups, deferred deletion, classic side by side). Those paths were tested in e2e on the dev-only `/real.html` with
+  fixture data (§6) from v1.3.1 until the switch-over, and run at `/` since.
 - **Banner:** "Preview: changes here don't affect your real tasks", with "Reset from real data" and "Open the real app".
 - Files deleted later in the real app may show as missing in the preview.
-- **After the switch-over** (the lifecycle is built in v1.3.8 and tested on `/real.html`; the switch-over turns the
-  lifecycle and the Welcome offer on at the root):
+- **After the switch-over** (the lifecycle was built in v1.3.8 and tested on `/real.html`; the switch-over turned the
+  lifecycle and the Welcome offer on at the root, where they now run and are tested):
   - the real app checks whether a preview copy exists without creating one: `indexedDB.databases()` where available,
     otherwise an open of `mpPreview` that aborts its upgrade when `oldVersion` is 0;
   - the Welcome dialog offers to delete the preview copy;
@@ -996,9 +1000,11 @@ Before the switch-over the new app runs at `/next.html` in preview mode, so noth
   - a browser that is always sent to `/v1/` (`mp.classic` `'1'`, A12) never runs this lifecycle, so its preview copy
     stays until the user opens the new version (then the 30 days start, or the Welcome offers to delete it) or clears
     site data. Accepted: the copy holds nothing the real stores lack.
-- **Preview-mode tests retire at the switch-over,** except the tests for detecting and deleting the copy. Every test
-  takes its entry URL from `tests/helpers/urls.js` (§6), so the switch-over moves the real-mode tests from `/real.html`
-  to `/`, and the classic tests from `/` to `/v1/`, by changing the constants in `urls.js` and `paths.js`.
+- **Preview-mode tests retired at the switch-over,** except the tests for detecting and deleting the copy. Every test
+  takes its entry URL from `tests/helpers/urls.js` (§6), so the switch-over moved the real-mode tests from `/real.html`
+  to `/`, and the classic tests from `/` to `/v1/`, by changing the constants in `urls.js` and `paths.js`. The isolation fixture
+  went with the preview specs; `tests/helpers/snapshot.js` with `isolationDiff` (which compares `mpPreview` too) proves that an
+  always-classic visit writes nothing.
 
 ### 4.11 Write failures
 
@@ -1226,8 +1232,9 @@ item's types, v1.2.5). File references follow §4.12.
   - (`src/` was dev-only from v1.1.5, so the v1.2 harness pages could import it; v1.3.1 moved it, with `styles/`, `next.html`
     and `version.json`, to the production allowlist, so it is no longer on this list);
   - the `X-MP-Root` header;
-  - `/real.html` (from v1.3.1): `next.html` with its storage mode switched to real, generated by the dev server (the one `<meta name="mp-mode" content="preview">` of `next.html` becomes `content="real"`, `server/lib/realpage.mjs`). E2E
-    tests use it to exercise real-mode storage on fixture data long before the switch-over;
+  - `/real.html` (v1.3.1 to v1.3.8, **retired at the switch-over**: a 404 in both modes, `server/lib/realpage.mjs` deleted): `next.html` with its
+    storage mode switched to real. E2E tests used it to exercise real-mode storage on fixture data before the switch-over; the root page
+    declares real mode now and they run at `/` (`REAL_URL`);
   - `/__dev/ref/<name>/`, which serves an old commit of the site from a `git archive` copy on the same origin.
     It hosts the classic-1.0 stale writer, the classic-1.0 compatibility test, the classic-1.1 rollback test, the A12
     stay-on-classic test (`cp1`) and the real rollback of the service worker.
@@ -1265,8 +1272,8 @@ item's types, v1.2.5). File references follow §4.12.
     deploy would. It prints the build it serves when it starts, next to its root (v1.1.0). Production serves the
     committed files byte for byte, with a server test that it never applies the override;
   - `/__dev/fault`, which changes server behaviour where `page.route` can't reach, e.g. behind a service worker: from
-    v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; from the switch-over, `v1-missing` answers
-    every `/v1/` path as if `v1/` were absent; from v1.7.1 it injects network faults; and from v1.7.2 it can serve the
+    v1.1.5 it serves a dummy worker at `/sw.js` for the tombstone test; since the switch-over (v1.3.9), `v1-missing` answers
+    every `/v1/` path as if `v1/` were absent (so it becomes the `/v1/` page); from v1.7.1 it injects network faults; and from v1.7.2 it can serve the
     built-in tombstone in place of the real `sw.js`. It
     accepts only POST with the header `X-MP-Dev: 1`, which a cross-site page can't send without a CORS preflight, and
     the server answers no preflight. Its body is `{"mode": "<name>", "on": true|false}`; it answers 204 when done,
@@ -1328,16 +1335,15 @@ item's types, v1.2.5). File references follow §4.12.
   `CHARACTERIZATION_URLS` (`[CLASSIC_URL, V1_URL]`) from v1.3.0. The characterization run is the specs that
   `tests/unit/characterization-set.test.js` lists (`tasks-*`, `files-*`, `look-*` and four specs of how classic loads), each
   wrapping its tests in `characterize()` (`tests/helpers/characterize.js`), which fails a test that loads classic at another
-  URL than its own. `PREVIEW_URL` and `REAL_URL` from v1.3.1. The
-  switch-over changes `CLASSIC_URL` to `'/v1/'`, `REAL_URL` to `'/'` and `CHARACTERIZATION_URLS` to `[V1_URL]`, so
-  every classic and real-mode test moves with those edits.
+  URL than its own. `PREVIEW_URL` and `REAL_URL` from v1.3.1. **The
+  switch-over (v1.3.9) changed `CLASSIC_URL` to `'/v1/'`, `REAL_URL` to `'/'` and `CHARACTERIZATION_URLS` to `[V1_URL]`, and removed
+  `PREVIEW_URL`**, so every classic and real-mode test moved with those edits and the root characterization run (813 tests) retired.
 - **Classic source paths** come from `tests/helpers/paths.js`: `CLASSIC_DIR` (`'.'`) from v1.1.0, and `CLASSIC_DIRS`
   (`['.', 'v1']`) from v1.3.0. Every test that reads classic's files from disk (the versioned-URL test of v1.1.1, the
   mini-Markdown XSS corpus of v1.1.3, the frozen-format tests) uses them. From v1.3.0 the tests whose subject is
   classic's served files, the XSS corpus and the frozen-format describes loop over `CLASSIC_DIRS`; classic's other vm
-  behaviour tests read `CLASSIC_DIR`, since `tests/unit/v1-snapshot.test.js` keeps `v1/` byte-equal until the
-  switch-over. The switch-over sets `CLASSIC_DIR` to `'v1'`
-  and `CLASSIC_DIRS` to `['v1']`.
+  behaviour tests read `CLASSIC_DIR`. **The switch-over (v1.3.9) set `CLASSIC_DIR` to `'v1'` and `CLASSIC_DIRS` to `['v1']`, added
+  `APP_PAGE` (`'index.html'`, the new app's page) and retired `tests/unit/v1-snapshot.test.js`.**
 - **A unit test greps the specs:** every `page.goto` or new-page URL is a `urls.js` constant (optionally with a query
   or hash added by a helper) or starts with `/__dev/` or `/tests/harness/`; and no test reads `index.html`, `js/` or
   `css/` from disk except through `paths.js`.
@@ -2268,8 +2274,8 @@ table at the switch-over). The root stays classic until the switch-over.
     become relative (they already are since v1.1.4, B17, so the copy has no rewrites, and the equality test covers every
     file of `v1/`), and it is served with the classic CSP.
   - The server answers `/v1` with a 301 to `/v1/`, tested.
-  - A unit test, active until the switch-over, checks that `v1/js/*.js` and `v1/css/*.css` equal the root classic files
-    byte for byte, apart from the documented path rewrites. Any classic fix before the switch-over then has to update both.
+  - A unit test, active until the switch-over (retired there, v1.3.9), checks that `v1/js/*.js` and `v1/css/*.css` equal the root classic
+    files byte for byte, apart from the documented path rewrites. Any classic fix before the switch-over then has to update both.
   - `v1/` joins the allowlist, the Dockerfile and `.dockerignore` in one commit (v1.1.5).
   - `tests/helpers/urls.js` gains `V1_URL` and `CHARACTERIZATION_URLS` (§6): the characterization suite runs over
     both, so at the root and at `/v1/`. `tests/helpers/paths.js` gains `CLASSIC_DIRS` (`['.', 'v1']`), and the tests
@@ -2435,10 +2441,7 @@ table at the switch-over). The root stays classic until the switch-over.
     Tested on `/real.html` with a fixture preview database.
   - E2E in real mode for every action above, with real `preimport` and `prerestore` backups and deferred deletion.
   - Checkpoint CP-2a (§8).
-- [ ] **Switch-over** (v1.3.9 unless CP-2a needs fixes) ★ 🚩 CP-2b · tag `v1.3`
-  - **Status (2026-12-21 UTC):** planning (v1.3.9; CP-2a signed off 2026-12-21 with no fixes). Three Sonnet maps (server,
-    app, tests), the Opus brief, three Opus lenses, the revise; then build on `v1.3-switch-over`. The deploy (CP-2b) can come
-    no earlier than 2026-12-27, 14 days after CP-1's.
+- [x] **Switch-over** (Final ID v1.3.9) ★ 🚩 CP-2b · tag `v1.3`
   - **ID and names:** CP-2a's fixes take v1.3.9 onward, and the switch-over takes the next free ID. Its branch and
     progress file are named by role for good, `v1.3-switch-over` and `docs/progress/v1.3-switch-over.md`; Finalize
     writes the final ID into the progress file's header (§2.8).
@@ -3361,7 +3364,7 @@ the build").
 
 ## 10. Traceability
 
-Every owner item, and the version that delivers it. "Switch-over" means that version, v1.3.9 unless CP-2a needs fixes (§2.8).
+Every owner item, and the version that delivers it. "Switch-over" means that version, v1.3.9 (done: CP-2a needed no fixes, §2.8).
 
 **Original list (O)**
 
@@ -3383,7 +3386,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
-| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (at the root), v1.7.0, v1.7.1 |
+| O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
 | O21 | Calendar view | v1.5.0–v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
@@ -3414,13 +3417,13 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | A3 | Reminders gated by an access key; the server sends to ntfy.sh | v1.8.0–v1.8.2 |
 | A4 | The overhaul ends at v2.0.0; outdated notes are rewritten | v2.0.0 |
 | A5 | README / ABOUT split | Done (before this roadmap) |
-| A6 | Other users: safe migrations, open the old version | §4, §2.9, v1.3.0, switch-over |
+| A6 | Other users: safe migrations, open the old version | §4, §2.9, v1.3.0, switch-over (v1.3.9: done; `/v1/` and "Back to classic" in `deploy/README.md`) |
 | A7 | Dismissable events in their own section | v1.4.0 |
 | A8 | Multi-select without "add" | v1.4.3 |
 | A9 | Calendar drag to reschedule | v1.5.2 |
 | A10 | Playwright dev tests | v1.1.0 |
 | A11 | Design: B, then F3 | v1.3.x, v1.5.3 |
-| A12 | Classic 1.1 gets the choice to stay on 1.1 or move to the new app (2026-12-05, with D2; D26) | v1.1.4, v1.1.6 (notes), switch-over, v1.8.2 |
+| A12 | Classic 1.1 gets the choice to stay on 1.1 or move to the new app (2026-12-05, with D2; D26) | v1.1.4, v1.1.6 (notes), switch-over (v1.3.9: the `/v1/` patch, the boot script, About's switch: done), v1.8.2 |
 
 **UI notes (U)**
 
@@ -3456,7 +3459,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B1 | Theme editor dead (nested form) | v1.1.4, v1.6.0 |
 | B2 | `[text](url)` links garbled | v1.1.3, v1.2.0 |
 | B3 | Long URL widens the page | v1.1.4, v1.3.6 |
-| B4 | Version-check crash for pre-2026 data | v1.1.4, v1.3.3, switch-over |
+| B4 | Version-check crash for pre-2026 data | v1.1.4, v1.3.3, switch-over (v1.3.9: S9 runs B4's fixtures through the first real load: done) |
 | B5 | No-WebGL / CDN-offline crashes | v1.1.1, v1.3.4 |
 | B6 | Raw HTML in descriptions | v1.1.3, v1.2.0 |
 | B7 | Unused autosave setting | v1.1.4 (classic checkbox removed), v1.3.8 (Include attachments in exports, D6) |
