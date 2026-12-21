@@ -74,11 +74,12 @@ function trackClicks(doc) {
 // the click that opens the first dialog happens before any dialog exists: listen on the page's document from the import on
 if (typeof document === 'object' && document !== null && typeof document.addEventListener === 'function') trackClicks(document);
 
-/** The control to give the focus back to: the focused one, else (focus on <body>) the control just clicked. */
+/** The control to give the focus back to: the focused one, else (focus on <body> or a container) the control just clicked. */
 function openerOf(doc) {
   trackClicks(doc);
   const active = doc.activeElement;
-  if (active !== null && active !== doc.body && active !== doc.documentElement) return active;
+  // a container is no opener: after a click WebKit on Windows reports the dialog itself (or <body>) as the active element
+  if (active !== null && typeof active.matches === 'function' && active.matches(CANDIDATES)) return active;
   const c = clicked.get(doc);
   return c !== null && c !== undefined && Date.now() - c.at <= CLICK_MS ? c.el : null;
 }
