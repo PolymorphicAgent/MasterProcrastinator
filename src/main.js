@@ -21,6 +21,7 @@ import { createPreviewCopy } from './core/previewcopy.js';
 import { createStorageInfo } from './core/storage.js';
 import { createStore } from './core/store.js';
 import { KEYS } from './core/schema.js';
+import { localDate } from './core/time.js';
 import { createFirstLoad, dailyTick } from './core/migrate.js';
 import { moveInlineFiles } from './core/inline.js';
 import { copyEntriesOf, copyFromKv, createCopyWriter, createMemoryStorage, modeOf } from './core/preview.js';
@@ -34,7 +35,7 @@ import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
-import { createSortControl } from './ui/sort.js';
+import { createFilterControl, createSortControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
 import { storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
@@ -74,7 +75,7 @@ const theme = createThemeEngine(document);
 
 /**
  * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings.
- * "Filter…" opens the search bar like "Search tasks…" until v1.4.0's type filter points it at the type select. Export is the page's one exporter: disabled with a
+ * "Filter…" (hint `by type`, v1.4.0) opens the search bar on the type select. Export is the page's one exporter: disabled with a
  * reason while an export runs.
  */
 function moreItems(settings) {
@@ -82,7 +83,7 @@ function moreItems(settings) {
   return [
     { heading: 'Where did these go?' },
     { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
-    { label: 'Filter…', hint: 'by text', onSelect: () => S.list.openSearch('search') },
+    { label: 'Filter…', hint: 'by type', onSelect: () => S.list.openSearch('type') },
     { label: 'Sort…', hint: 'manual by default', onSelect: () => S.list.openSearch('sort') },
     '-',
     { label: 'Export all tasks', hint: 'Ctrl+S', onSelect: () => S.exporter.run(), disabled: exporting, reason: 'An export is running.' },
@@ -116,6 +117,7 @@ const S = {
   preview: null,
   particles: null,
   sort: null,
+  filter: null,
   list: null,
   storage: null,
   io: null,
@@ -216,7 +218,7 @@ function render() {
   if (status !== null && status.textContent !== text) status.textContent = text;
   const app = document.getElementById('app');
   if (app !== null && app.dataset.count !== String(n)) app.dataset.count = String(n);
-  shell.render(store.tasks().views);
+  shell.render(store.tasks().views, Date.now());
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------
@@ -365,11 +367,15 @@ function reloadPage() {
 // The boot
 // ------------------------------------------------------------------------------------------------------------------------------------
 
-/** ＋ New and `N`: the task dialog, or the store's reason as an error toast when it takes no task (there is nothing to view). */
-function openNew(store) {
+/**
+ * ＋ New, ＋ Event and `N`: the task dialog (for ＋ Event with Event pressed and today's date), or the store's reason as an error toast when it takes
+ * no item (there is nothing to view). `N` is New task: there is no key for events.
+ */
+function openNew(store, kind) {
   if (S.dead || S.list === null) return;
   const reason = storeReason(store.state());
   if (reason !== null) showToast(document, { text: reason, kind: 'error' });
+  else if (kind === 'event') S.list.openNew({ kind, today: localDate(Date.now()) });
   else S.list.openNew();
 }
 
@@ -426,12 +432,13 @@ async function start() {
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });
   shell.ready({
     onNew: () => openNew(store),
+    onNewEvent: () => openNew(store, 'event'),
     onSettings: settings,
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
       : openMenu(document, anchor, moreItems(settings), { focus })),
   });
-  // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort control over the mode's own
+  // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort and type-filter controls over the mode's own
   // `local` (never the real adapter in preview mode), and the list, which builds the search bar and subscribes to the store itself.
   const files = createBlobCache({
     readRecord: (id) => {
@@ -442,6 +449,8 @@ async function start() {
   });
   S.sort = createSortControl({ local });
   S.sort.connect(store);
+  S.filter = createFilterControl({ local });
+  S.filter.connect(store);
   // The data surfaces (v1.3.8), in the same synchronous step: the storage readout, the io over the store, the page's one exporter (every Export entry runs it),
   // Ctrl+S, the notices, the old-tab question and, in real mode only, the preview copy (its check runs in the background, never before `ready`).
   S.storage = createStorageInfo();
@@ -455,7 +464,7 @@ async function start() {
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
   S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
-  S.list = createList(document, { store, files, sort: S.sort, raster, onExport: () => S.exporter.run() });
+  S.list = createList(document, { store, files, sort: S.sort, filter: S.filter, raster, onExport: () => S.exporter.run(), onClock: () => render() });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),
@@ -515,7 +524,7 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh()]) {
     try {
       refresh();
     } catch (error) {

@@ -10,6 +10,11 @@
 //   - completed items counted in `active`
 //   - `msToNextLocalMidnight` as `86400000 - ms % 86400000` (the New York cases fail)
 //   - a top-level `document.getElementById` in shell.js (the import case fails)
+// v1.4.0 (item 13):
+//   - `active` counted as "not completed" again, past events included (the over, dismissed and clock rows fail)
+//   - `countsOf` without the `now` check (the TypeError row fails)
+//   - `past` ignored in `countsOf` (the over, dismissed and clock rows fail)
+//   - `#event-button`'s click never calling `onNewEvent` (the toolbar and shell rows fail)
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,6 +31,8 @@ import { wireHeader } from '../../src/ui/header.js';
 import { wireToolbar } from '../../src/ui/toolbar.js';
 
 const HOUR = 3600000;
+const T_1220 = new Date(2026, 11, 20, 10, 0).getTime(); // v2-classic-edited's events are all later (2026-12-22, 2026-12-23) or undated
+const T_1224 = new Date(2026, 11, 24, 10, 0).getTime(); // both dated events of v2-classic-edited are over
 
 function viewsOf(fixture) {
   const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', `${fixture}.json`), 'utf8'));
@@ -36,48 +43,84 @@ function viewsOf(fixture) {
 
 describe('countsOf', () => {
   test('v2-classic-edited: 8 items, 4 tasks of which 2 completed, 4 events of which 1 completed', () => {
-    assert.deepEqual(countsOf(viewsOf('v2-classic-edited')), { items: 8, active: 5, tasks: 4, done: 2, percent: 50 });
+    // Changes on purpose in v1.4.0: `countsOf(views, now)`; the dismissed undated event is a past event, so it is out of Active at any `now`.
+    assert.deepEqual(countsOf(viewsOf('v2-classic-edited'), T_1220), { items: 8, active: 5, tasks: 4, done: 2, percent: 50 });
+  });
+
+  test('v2-classic-edited four days later: the two dated events are over, so out of Active; x / y does not move', () => {
+    assert.deepEqual(countsOf(viewsOf('v2-classic-edited'), T_1224), { items: 8, active: 3, tasks: 4, done: 2, percent: 50 });
+    // the end of 2026-12-22 14:00 to 15:00 is the instant it is over: one ms earlier it is still Active
+    const views = viewsOf('v2-classic-edited');
+    const end = new Date(2026, 11, 22, 15, 0).getTime();
+    assert.equal(countsOf(views, end - 1).active, 5);
+    assert.equal(countsOf(views, end).active, 4);
   });
 
   test('v1-classic-events: an unknown or missing kind is a task, as the views give it', () => {
     const views = viewsOf('v1-classic-events');
     assert.equal(views.length, 7);
     // items: [null,true] [task,true] [event,true] [event,false] [note,true] [null,true] [null,false]: five tasks (four done), two events
-    assert.deepEqual(countsOf(views), { items: 7, active: 2, tasks: 5, done: 4, percent: 80 });
+    assert.deepEqual(countsOf(views, T_1220), { items: 7, active: 2, tasks: 5, done: 4, percent: 80 });
   });
 
   test('an empty list is all zero and the percent is 0', () => {
-    assert.deepEqual(countsOf([]), { items: 0, active: 0, tasks: 0, done: 0, percent: 0 });
+    assert.deepEqual(countsOf([], T_1220), { items: 0, active: 0, tasks: 0, done: 0, percent: 0 });
   });
 
-  test('hand-made views: only kind task counts in x / y; every non-completed view is active', () => {
+  test('hand-made views: only kind task counts in x / y; a task is active unless completed, an event unless past', () => {
     const counts = countsOf([
       { kind: 'task', completed: true },
       { kind: 'task', completed: false },
       { kind: 'task', completed: false },
       { kind: 'event', completed: true },
       { kind: 'event', completed: false },
-    ]);
+    ], T_1220);
+    // the dismissed event is past (not active); the undated, undismissed one is active
     assert.deepEqual(counts, { items: 5, active: 3, tasks: 3, done: 1, percent: (1 / 3) * 100 });
     assert.ok(counts.percent > 33.33 && counts.percent < 33.34, 'not rounded');
   });
 
   test('an event completed in classic never counts in done', () => {
-    assert.deepEqual(countsOf([{ kind: 'event', completed: true }]), { items: 1, active: 0, tasks: 0, done: 0, percent: 0 });
+    assert.deepEqual(countsOf([{ kind: 'event', completed: true }], T_1220), { items: 1, active: 0, tasks: 0, done: 0, percent: 0 });
+  });
+
+  test('an event is out of Active when dismissed or over, in it otherwise; an undated one is never over; the end instant is over (>=)', () => {
+    const at = (due, dueTime, endTime, completed = false) => ({ kind: 'event', completed, due, dueTime, endTime });
+    const now = new Date(2026, 11, 19, 14, 0).getTime();
+    const active = (view, t = now) => countsOf([view], t).active;
+    assert.equal(active(at('2026-12-19', '10:00', '14:00')), 0, 'ends now: over');
+    assert.equal(active(at('2026-12-19', '10:00', '14:01')), 1, 'ends in a minute');
+    assert.equal(active(at('2026-12-19', '10:00', '14:01', true)), 0, 'dismissed before it is over');
+    assert.equal(active(at('2026-12-18', '', '')), 0, 'a date only ends at its midnight');
+    assert.equal(active(at('2026-12-19', '', '')), 1, 'today, a date only: not over until midnight');
+    assert.equal(active(at('', '09:00', '10:00')), 1, 'undated: never over');
+    assert.equal(active(at('2026-12-19', '23:00', '01:00')), 1, 'an overnight event');
+    assert.equal(active(at('2026-12-19', '23:00', '01:00'), new Date(2026, 11, 20, 1, 0).getTime()), 0, 'over at 01:00 the next day');
+  });
+
+  test('an unknown kind is a task: it counts in x / y and leaves Active when completed, never as a past event', () => {
+    const counts = countsOf([{ kind: 'task', completed: true, due: '2026-12-01' }, { kind: 'task', completed: false, due: '2020-01-01' }], T_1220);
+    assert.deepEqual(counts, { items: 2, active: 1, tasks: 2, done: 1, percent: 50 });
+  });
+
+  test('a non-finite now is a TypeError naming the function and the argument', () => {
+    for (const bad of [undefined, null, NaN, Infinity, '1', {}]) {
+      assert.throws(() => countsOf([], bad), (e) => e instanceof TypeError && /countsOf/.test(e.message) && /now/.test(e.message));
+    }
   });
 
   test('completed is true only for the boolean true', () => {
-    const counts = countsOf([{ kind: 'task', completed: 'true' }, { kind: 'task', completed: 1 }, { kind: 'task' }]);
+    const counts = countsOf([{ kind: 'task', completed: 'true' }, { kind: 'task', completed: 1 }, { kind: 'task' }], T_1220);
     assert.deepEqual(counts, { items: 3, active: 3, tasks: 3, done: 0, percent: 0 });
   });
 
   test('the result is frozen', () => {
-    assert.ok(Object.isFrozen(countsOf([])));
+    assert.ok(Object.isFrozen(countsOf([], T_1220)));
   });
 
   test('a non-array is a TypeError naming the function and the argument', () => {
     for (const bad of [undefined, null, {}, 'x', 3, new Set()]) {
-      assert.throws(() => countsOf(bad), (e) => e instanceof TypeError && /countsOf/.test(e.message) && /views/.test(e.message));
+      assert.throws(() => countsOf(bad, T_1220), (e) => e instanceof TypeError && /countsOf/.test(e.message) && /views/.test(e.message));
     }
   });
 });
@@ -118,7 +161,7 @@ function fakeElement() {
 }
 
 const SHELL_IDS = [
-  'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
+  'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
   'active-count', 'more-button', 'toasts',
 ];
 
@@ -134,7 +177,7 @@ function fakeDoc(ids = SHELL_IDS) {
 describe('renderProgress', () => {
   test('writes the text, both widths and the progressbar values; a second identical draw writes nothing', () => {
     const doc = fakeDoc();
-    const counts = countsOf([{ kind: 'task', completed: true }, { kind: 'task', completed: false }, { kind: 'task', completed: false }]);
+    const counts = countsOf([{ kind: 'task', completed: true }, { kind: 'task', completed: false }, { kind: 'task', completed: false }], T_1220);
     renderProgress(doc, counts);
     assert.equal(doc.els.get('progress-text').textContent, '1 / 3 done');
     assert.equal(doc.els.get('progress-fill').style.width, `${counts.percent}%`);
@@ -147,7 +190,7 @@ describe('renderProgress', () => {
   });
 
   test('a page without an id and a bad counts argument are TypeErrors', () => {
-    assert.throws(() => renderProgress(fakeDoc(['progress-text']), countsOf([])), (e) => e instanceof TypeError && /progress-bar/.test(e.message));
+    assert.throws(() => renderProgress(fakeDoc(['progress-text']), countsOf([], T_1220)), (e) => e instanceof TypeError && /progress-bar/.test(e.message));
     assert.throws(() => renderProgress(fakeDoc(), null), TypeError);
     assert.throws(() => renderProgress(fakeDoc(), { done: 'x', tasks: 1 }), TypeError);
   });
@@ -333,7 +376,7 @@ describe('wireToolbar', () => {
   test('render sets the Active count; the ⋯ button follows the menu-button keys', () => {
     const doc = fakeDoc();
     const toolbar = wireToolbar(doc);
-    toolbar.render(countsOf([{ kind: 'task', completed: false }, { kind: 'event', completed: true }]));
+    toolbar.render(countsOf([{ kind: 'task', completed: false }, { kind: 'event', completed: true }], T_1220));
     assert.equal(doc.els.get('active-count').textContent, '1');
     const more = doc.els.get('more-button');
     const calls = [];
@@ -354,11 +397,29 @@ describe('wireToolbar', () => {
     assert.deepEqual(calls, [[true, 'first'], [true, 'first'], [true, 'last']]);
   });
 
+  test('＋ Event is inert until setHandlers gives it onNewEvent, then calls it with no argument; undefined makes it inert again', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    const event = doc.els.get('event-button');
+    const calls = [];
+    event.fire('click');
+    assert.deepEqual(calls, []);
+    toolbar.setHandlers({ onNewEvent: (...args) => calls.push(args.length) });
+    event.fire('click');
+    assert.deepEqual(calls, [0]);
+    assert.equal(event.listenerCount('click'), 1, 'one listener, wired once');
+    toolbar.setHandlers({ onMore: () => {} });
+    event.fire('click');
+    assert.deepEqual(calls, [0], 'a setHandlers without onNewEvent clears it');
+  });
+
   test('argument checks', () => {
-    assert.throws(() => wireToolbar(fakeDoc(['more-button'])), (e) => e instanceof TypeError && /active-count/.test(e.message));
-    assert.throws(() => wireToolbar(fakeDoc(['active-count'])), (e) => e instanceof TypeError && /more-button/.test(e.message));
+    assert.throws(() => wireToolbar(fakeDoc(['more-button', 'event-button'])), (e) => e instanceof TypeError && /active-count/.test(e.message));
+    assert.throws(() => wireToolbar(fakeDoc(['active-count', 'event-button'])), (e) => e instanceof TypeError && /more-button/.test(e.message));
+    assert.throws(() => wireToolbar(fakeDoc(['active-count', 'more-button'])), (e) => e instanceof TypeError && /event-button/.test(e.message));
     const toolbar = wireToolbar(fakeDoc());
     assert.throws(() => toolbar.setHandlers({ onMore: 3 }), TypeError);
+    assert.throws(() => toolbar.setHandlers({ onNewEvent: 3 }), (e) => e instanceof TypeError && /onNewEvent/.test(e.message));
     assert.throws(() => toolbar.render({}), TypeError);
   });
 });
@@ -380,16 +441,24 @@ describe('createShell', () => {
       const shell = createShell(doc, { onToggleTheme: () => calls.push('theme') });
       assert.ok(Object.isFrozen(shell));
       assert.equal(doc.els.get('today').textContent, 'Fri, Dec 4');
-      shell.render(viewsOf('v2-classic-edited'));
+      shell.render(viewsOf('v2-classic-edited'), Date.now());
       assert.equal(doc.els.get('progress-text').textContent, '2 / 4 done');
       assert.equal(doc.els.get('active-count').textContent, '5');
-      for (const id of ['theme-button', 'new-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
+      // the clock moves past both dated events: Active falls, x / y stays
+      shell.render(viewsOf('v2-classic-edited'), T_1224);
+      assert.equal(doc.els.get('progress-text').textContent, '2 / 4 done');
+      assert.equal(doc.els.get('active-count').textContent, '3');
+      for (const id of ['theme-button', 'new-button', 'event-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
       assert.deepEqual(calls, ['theme']);
-      shell.ready({ onNew: () => calls.push('new'), onSettings: () => calls.push('settings'), onMore: (a, o) => calls.push(`more ${o.focus}`) });
-      for (const id of ['theme-button', 'new-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
-      assert.deepEqual(calls, ['theme', 'theme', 'new', 'settings', 'more first']);
+      shell.ready({
+        onNew: () => calls.push('new'), onNewEvent: (...args) => calls.push(`event ${args.length}`), onSettings: () => calls.push('settings'),
+        onMore: (a, o) => calls.push(`more ${o.focus}`),
+      });
+      for (const id of ['theme-button', 'new-button', 'event-button', 'settings-button', 'more-button']) doc.els.get(id).fire('click');
+      assert.deepEqual(calls, ['theme', 'theme', 'new', 'event 0', 'settings', 'more first']);
       assert.throws(() => shell.ready({}), (e) => e instanceof TypeError && /ready/.test(e.message));
-      assert.throws(() => shell.render('x'), TypeError);
+      assert.throws(() => shell.render('x', T_1220), TypeError);
+      assert.throws(() => shell.render([]), (e) => e instanceof TypeError && /now/.test(e.message));
     } finally {
       mock.timers.reset();
     }
@@ -401,6 +470,7 @@ describe('createShell', () => {
       const doc = fakeDoc();
       const shell = createShell(doc, { onToggleTheme: () => {} });
       assert.throws(() => shell.ready({ onNew: 'x' }), (e) => e instanceof TypeError && /onNew/.test(e.message));
+      assert.throws(() => shell.ready({ onNewEvent: 'x' }), (e) => e instanceof TypeError && /onNewEvent/.test(e.message));
       shell.ready(); // a failed call did not use the one call
     } finally {
       mock.timers.reset();
