@@ -35,8 +35,9 @@ import { REPO_ROOT } from '../../helpers/paths.js';
 import { REAL_URL, SEED_URL, V1_URL } from '../../helpers/urls.js';
 import { isBackedUpKey } from '../../../src/core/backups.js';
 import { NOT_COUNTED_KEYS } from '../../../src/core/migrate.js';
-import { listView } from '../../../src/core/schema.js';
-import { noWebGL, stampOf, storeIdle, waitBooted } from './support.js';
+import { isPastEvent, listView } from '../../../src/core/schema.js';
+import { countsOf } from '../../../src/ui/progress.js';
+import { completedSummary, noWebGL, pastSummary, stampOf, storeIdle, waitBooted } from './support.js';
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
@@ -277,12 +278,17 @@ async function checkVisit(page, context, profile, local, row) {
     expect(count('daily')).toBe(0);
   }
 
-  // the items show: the stored list's views (the first load of an inline profile rewrites the list, so the counts are the seed's)
+  // the items show: the stored list's views (the first load of an inline profile rewrites the list, so the counts are the seed's), sorted into the
+  // sections at the page's own clock (v1.4.0: `t0` where the fixture has one, else the real one, so no fixture's event goes over under the assertion)
+  const now = await page.evaluate(() => Date.now());
   const views = listView(facts.list);
-  const active = views.filter((v) => !v.completed).length;
-  const completed = views.length - active;
+  const past = views.filter((v) => isPastEvent(v, now)).length;
+  const completed = views.filter((v) => v.completed === true && v.kind !== 'event').length;
+  const active = countsOf(views, now).active;
+  expect(active + completed + past, `${profile.name}: every item is in one section`).toBe(views.length);
   await expect(page.locator('#active-count'), `${profile.name}: Active`).toHaveText(String(active));
-  await expect(page.locator('#list summary'), `${profile.name}: Completed`).toHaveText(`Completed (${completed})`);
+  await expect(completedSummary(page), `${profile.name}: Completed`).toHaveText(`Completed (${completed})`);
+  await expect(pastSummary(page), `${profile.name}: Past`).toHaveText(`Past & dismissed events (${past})`);
   await expect(page.locator('#notices [data-notice="read-only"]')).toHaveCount(0);
 }
 
