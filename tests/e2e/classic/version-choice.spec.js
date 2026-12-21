@@ -8,7 +8,8 @@
 //
 // C1 to C7 are the switch-over's (brief, Tests): C1 the radios navigate nowhere and "Stay on 1.1" sends the next root visit to /v1/; C2 the
 // header link; C3 the choice's own link, and the radio on a page that stays; C4 classic's scripts blocked; C5 a refused clear; C6 another
-// page's choice; C7 the header at 390 px.
+// page's choice; C7 the header at 390 px. C8 and C9 are fix1's (O9-2, U9-1): the link's contrast in all ten presets, and its hit area and
+// clearance from 981 px up. Mutations: `.try-new` back to color var(--link) (C8, Arctic Frost 3.84:1); the header's top padding back to 14px (C9).
 // Mutations each must fail on (shown once in a scratch copy, never committed; the progress Log names them): the click handler with
 // preventDefault (C4 passes, C2 fails); the handler without the radio update (C3's page that stays); the header link's href `/?v2` (the
 // unit rule, classic-paths); the handler writing '1' (C2); no `getItem` of the key in the boot script is the app's, not this file's.
@@ -395,4 +396,59 @@ test('C7. at 390 px the header link has its own line inside the screen and nothi
   expect(m.belowBrand && m.aboveActions, 'the link is on its own line between the title and the actions').toBe(true);
   expect(m.overflow, 'the page scrolls sideways').toBeLessThanOrEqual(0);
   expect(m.header, 'the header scrolls sideways').toBeLessThanOrEqual(0);
+});
+
+// ---- the header link's look (v1.3.9 fix1: O9-2, U9-1) -----------------------------------------------------------------------------------
+
+test('C8. in all ten presets the link text is 4.5:1 or more on the page and on the dialog, and its underline is the theme\'s --link', async ({ page, context }) => {
+  await boot(page, context, { [KEY]: '1' });
+  await openSettings(page);
+  const rows = await page.evaluate(() => {
+    const rgb = (s) => s.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const lum = (c) => { const [r, g, b] = c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a, b) => { const [hi, lo] = [lum(rgb(a)), lum(rgb(b))].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+    const out = [];
+    for (const theme of PRESET_THEMES) {
+      applyThemeToDOM(theme);
+      const root = getComputedStyle(document.documentElement);
+      for (const [id, behind] of [['tryNewLink', '--bg'], ['classicTryNew', '--surface']]) {
+        const cs = getComputedStyle(document.getElementById(id));
+        // an opaque color: the variable, resolved through a probe element
+        const probe = document.createElement('i');
+        probe.style.color = `var(${behind})`;
+        document.body.append(probe);
+        const behindColor = getComputedStyle(probe).color;
+        probe.style.color = 'var(--link)';
+        const linkColor = getComputedStyle(probe).color;
+        probe.remove();
+        out.push({ theme: theme.id, id, ratio: ratio(cs.color, behindColor), underline: cs.textDecorationLine, underlineColor: cs.textDecorationColor === linkColor });
+      }
+    }
+    return out;
+  });
+  expect(rows).toHaveLength(20);
+  for (const r of rows) {
+    expect(r.ratio, `${r.theme} ${r.id}`).toBeGreaterThanOrEqual(4.5);
+    expect(r.underline, `${r.theme} ${r.id}`).toBe('underline');
+    expect(r.underlineColor, `${r.theme} ${r.id}: the underline is --link`).toBe(true);
+  }
+});
+
+test('C9. from 981 px up the header link is 24 px high and 4 to 6 px clear of the New Task row', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the header link has its own line below 981 px (C7)');
+  await boot(page, context, { [KEY]: '1' });
+  for (const width of [981, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const m = await page.evaluate(() => {
+      const link = document.getElementById('tryNewLink').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('.header-actions button')].map((b) => b.getBoundingClientRect());
+      return { height: link.height, bottom: link.bottom, top: link.top, buttonsTop: Math.min(...buttons.map((b) => b.top)), over: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    });
+    expect(m.height, `${width}: a hit area of 24 px`).toBeGreaterThanOrEqual(24);
+    expect(m.top, `${width}: inside the header`).toBeGreaterThanOrEqual(0);
+    const clear = m.buttonsTop - m.bottom;
+    expect(clear, `${width}: clear of the buttons (${clear.toFixed(1)} px)`).toBeGreaterThanOrEqual(4);
+    expect(clear, `${width}: not far from them (${clear.toFixed(1)} px)`).toBeLessThanOrEqual(6);
+    expect(m.over, `${width}: nothing scrolls sideways`).toBeLessThanOrEqual(0);
+  }
 });

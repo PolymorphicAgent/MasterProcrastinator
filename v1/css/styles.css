@@ -114,13 +114,18 @@ header,
 /* v1.1.4 (B26): the title's former inline `style="margin: auto"`, so that the query can override it */
 .brand .typing-title { margin: auto; }
 
-/* The switch-over (v1.3.9, A12): "Try the new version →", in the header and under the version choice. A small text link in the theme's
-   accent (--link), no new color. */
-.try-new { color: var(--link); font-size: 0.9rem; text-decoration: none; white-space: nowrap; }
-.try-new:hover, .try-new:focus-visible { text-decoration: underline; }
+/* The switch-over (v1.3.9, A12): "Try the new version →", in the header and under the version choice. A small text link: the text
+   color (--text on --bg is 8.9:1 or better in all ten presets; --link on --bg is 3.84:1 in Arctic Frost), with the theme's accent
+   (--link) as its underline. */
+.try-new { color: var(--text); font-size: 0.9rem; text-decoration: underline; text-decoration-color: var(--link); text-underline-offset: 2px; white-space: nowrap; }
+.try-new:hover, .try-new:focus-visible { text-decoration-thickness: 2px; }
 /* In the header it takes no room in the row (the title and the actions fill the row at 981 px, B26): a small line in the header's top
-   right corner, above the actions. Below 980 px it is the header's own line, between the title and the actions (the query below). */
-.app-header > .try-new { position: absolute; top: 3px; right: 20px; font-size: 0.8rem; line-height: 1.2; }
+   right corner, above the actions, 24 px high to hit (WCAG 2.5.8) and, from 981 px up, 4 to 6 px clear of the New Task row, which the
+   header's extra top padding moves down. Below 980 px it is the header's own line, between the title and the actions (the query below). */
+.app-header > .try-new { position: absolute; top: 0; right: 20px; padding: 4px 0; font-size: 0.8rem; line-height: 1.4; }
+@media (min-width: 981px) {
+  .app-header { padding-top: 27px; }
+}
 
 .small { padding: 6px 10px; font-size: 13px; }
 
@@ -149,7 +154,7 @@ header,
   /* the 1px of padding is slack for sub-pixel rounding: without it the text could overflow the title by a fraction of a pixel, which scrollWidth rounds up */
   .brand .typing-title { font-size: 1em; max-width: max-content; min-width: 0; margin: 0; padding-right: 1px; }
   .brand .typing-title.glitch::after { text-shadow: 0.054em 0 red, -0.071em 0 cyan, 0 0.089em blue; } /* the glitch's offsets (3px, -4px, 5px at 56px) in em */
-  .app-header > .try-new { position: static; flex: 1 1 100%; text-align: center; font-size: 0.9rem; } /* its own line between the title and the actions, never wider than the screen */
+  .app-header > .try-new { position: static; flex: 1 1 100%; padding: 0; line-height: 1.2; text-align: center; font-size: 0.9rem; } /* its own line between the title and the actions, never wider than the screen */
   .header-actions { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
   .file-actions { margin-top: 0; }
 
