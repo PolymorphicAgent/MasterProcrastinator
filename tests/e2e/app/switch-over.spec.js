@@ -47,7 +47,7 @@ test.beforeEach(async ({ context }) => {
 // S5 aborts the module on purpose, and the browser logs the failed request.
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('S5')
-    ? [{ match: /net::ERR_FAILED|Failed to load resource/, kind: 'console.error', reason: 'S5 blocks the module on purpose' }]
+    ? [{ match: /net::ERR_FAILED/, kind: 'console.error', reason: 'S5 blocks the module on purpose' }]
     : []),
 });
 

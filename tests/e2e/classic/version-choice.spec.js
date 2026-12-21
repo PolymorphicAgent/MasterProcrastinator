@@ -24,7 +24,7 @@ import { LOADED, answer, noWebGL, sealedLocal, task, waitForLoaded } from './sto
 // C4 blocks classic's scripts on purpose: the browser logs each aborted request.
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('C4')
-    ? [{ match: /Failed to load resource/, reason: "C4 aborts classic's script requests on purpose" }]
+    ? [{ match: /Failed to load resource: net::ERR_FAILED/, reason: "C4 aborts classic's script requests on purpose" }]
     : []),
 });
 
