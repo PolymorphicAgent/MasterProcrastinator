@@ -663,9 +663,9 @@ describe('switch-over', () => {
   });
 
   test('no detail holds a body, a CSP text or a path: a hostile page body is never echoed', async () => {
-    const r = await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from('SECRET-BODY-TEXT /home/someone/x') }))));
+    const r = await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from('SECRET-BODY-TEXT /srv/secret/x') }))));
     assert.equal(r.ok, false);
-    assert.ok(!r.detail.includes('SECRET-BODY-TEXT') && !r.detail.includes('/home/someone'), r.detail);
+    assert.ok(!r.detail.includes('SECRET-BODY-TEXT') && !r.detail.includes('/srv/secret'), r.detail);
   });
 
   test('loadRepoModules loads server/lib/v1page.mjs as v1page, and runChecks names an unknown id', async () => {
