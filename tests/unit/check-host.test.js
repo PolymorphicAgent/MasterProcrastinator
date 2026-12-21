@@ -20,7 +20,7 @@ const FILES = mods.allowlist.listSiteFiles(REPO_ROOT);
 const disk = (file) => fs.readFileSync(path.join(REPO_ROOT, ...file.split('/')));
 
 /** What a correct production server answers, from the repository's own modules. `change(req, res)` may alter an answer or throw. */
-function world({ change = (req, res) => res } = {}) {
+function world({ change = (req, res) => res, switched = false } = {}) {
   const sec = mods.headers.securityHeaders({ production: true });
   const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
   const answer = (status, body, mime, cache, extra = {}) => ({
@@ -36,6 +36,14 @@ function world({ change = (req, res) => res } = {}) {
     const file = p === '/' ? 'index.html' : p === '/v1/' ? 'v1/index.html' : FILES.find((f) => urlPathOf(f) === p);
     if (req.base.startsWith('http://') && !req.base.includes('127.0.0.1')) {
       res = { status: 301, body: Buffer.alloc(0), headers: { location: `https://${new URL(req.base).hostname}${req.path}` } };
+    } else if (switched && p === '/next.html') {
+      // v1.3.9: the preview's old URL is a 308 to the root, its query kept, no-cache, no CSP.
+      const q = req.path.includes('?') ? req.path.slice(req.path.indexOf('?')) : '';
+      res = { status: 308, body: Buffer.alloc(0), headers: lower({ ...sec, 'Cache-Control': mods.headers.CACHE_DEFAULT, Location: `/${q}` }) };
+    } else if (p.startsWith('/v1/') && !file) {
+      // v1.3.9: a missing file under /v1/ is the server's /v1/ page, under the classic policy.
+      const mime = 'text/html; charset=utf-8';
+      res = answer(404, mods.v1page.V1_PAGE, mime, mods.headers.CACHE_DEFAULT, mods.headers.cspHeaders('v1/index.html', mime));
     } else if (p === '/sw.js') res = answer(200, mods.tombstone.TOMBSTONE_JS, 'text/javascript; charset=utf-8', mods.headers.CACHE_DEFAULT);
     else if (p === '/api/health') res = answer(200, '{"ok":true,"reminders":"off"}', 'application/json; charset=utf-8', mods.headers.CACHE_API);
     else if (file) {
@@ -60,6 +68,8 @@ function world({ change = (req, res) => res } = {}) {
 
 const run = (transport, mode = 'origin', base = mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test') =>
   runChecks({ mode, base, repo: REPO_ROOT, transport, modules: mods });
+const runSwitch = (transport, mode = 'origin', modules = mods) =>
+  runChecks({ mode, base: mode === 'origin' ? 'http://127.0.0.1:9' : 'https://fake.test', repo: REPO_ROOT, transport, modules, ids: ['switch-over'] });
 const byId = (results, id) => results.find((r) => r.id === id);
 const failing = (results) => results.filter((r) => !r.ok).map((r) => r.id);
 const setHeader = (res, name, value) => ({ ...res, headers: { ...res.headers, [name]: value } });
@@ -548,6 +558,120 @@ describe('each check on canned responses', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+// v1.3.9 (item 7(d)): the `switch-over` check's judge on canned responses. It is registered, and runs where a mode's list names it.
+describe('switch-over', () => {
+  const sw = (change) => world({ switched: true, change });
+  const only = async (t, mode, modules) => {
+    const r = await runSwitch(t, mode, modules);
+    assert.deepEqual(r.map((x) => x.id), ['switch-over']);
+    return r[0];
+  };
+  const on = (path_, fn) => (req, res) => (req.path === path_ ? fn(res) : res);
+
+  test('a correct server passes in both modes, and the three probes are asked (the page the check expects is mods.v1page\'s)', async () => {
+    for (const mode of ['origin', 'public']) {
+      const t = sw();
+      const r = await only(t, mode);
+      assert.equal(r.ok, true, r.detail);
+      assert.equal(r.warn, undefined);
+      const asked = t.calls.map((c) => c.path);
+      for (const p of ['/next.html', '/next.html?v2', '/v1/mp-check-host-missing']) assert.ok(asked.includes(p), `${p} was asked`);
+    }
+  });
+
+  test('a /next.html that is still a 200 page (the preview), a 301, a 404 and a failed request each fail', async () => {
+    assert.equal((await only(world())).ok, false, 'the preview page');
+    assert.match((await only(world())).detail, /\/next\.html: status 200, expected 308/);
+    const r301 = await only(sw(on('/next.html', (res) => ({ ...res, status: 301 }))));
+    assert.equal(r301.ok, false);
+    assert.match(r301.detail, /\/next\.html: status 301, expected 308/);
+    assert.match((await only(sw(on('/next.html', (res) => ({ ...res, status: 404 }))))).detail, /status 404, expected 308/);
+    const down = await only(sw((req, res) => { if (req.path === '/next.html') throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); return res; }));
+    assert.match(down.detail, /\/next\.html: request failed \(ECONNRESET\)/);
+  });
+
+  test('a 308 without no-cache, with a CSP, with a Report-Only CSP, or with another Location fails, each naming its own reason', async () => {
+    const cases = [
+      [(res) => setHeader(res, 'cache-control', 'public, max-age=60'), /\/next\.html: Cache-Control is public, max-age=60/],
+      [(res) => dropHeader(res, 'cache-control'), /\/next\.html: Cache-Control is , expected no-cache/],
+      [(res) => setHeader(res, 'content-security-policy', "default-src 'none'"), /\/next\.html: a CSP header is present/],
+      [(res) => setHeader(res, 'content-security-policy-report-only', "default-src 'none'"), /\/next\.html: a CSP header is present/],
+      [(res) => setHeader(res, 'location', '/index.html'), /\/next\.html: Location is \/index\.html, expected \//],
+      [(res) => setHeader(res, 'location', 'https://evil.example/'), /Location is https:\/\/evil\.example\/, expected \//],
+    ];
+    for (const [fn, message] of cases) {
+      const r = await only(sw(on('/next.html', fn)));
+      assert.equal(r.ok, false, String(message));
+      assert.match(r.detail, message);
+    }
+  });
+
+  test('/next.html?v2 must keep its query in Location', async () => {
+    const r = await only(sw(on('/next.html?v2', (res) => setHeader(res, 'location', '/'))));
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/next\.html\?v2: Location is \/, expected \/\?v2/);
+    assert.match((await only(sw(on('/next.html?v2', (res) => ({ ...res, status: 200 }))))).detail, /\/next\.html\?v2: status 200, expected 308/);
+  });
+
+  test('a missing file under /v1/ must answer 404 with the page: a plain-text 404, a 200, a changed or scripted page, another type or Cache-Control fail', async () => {
+    const miss = '/v1/mp-check-host-missing';
+    const plain = await only(sw(on(miss, (res) => ({ ...setHeader(res, 'content-type', 'text/plain; charset=utf-8'), body: Buffer.from('Not found\n') }))));
+    assert.equal(plain.ok, false);
+    assert.match(plain.detail, /Content-Type is text\/plain; charset=utf-8, expected text\/html/);
+    assert.match(plain.detail, /the body is not the server's \/v1\/ page/);
+    assert.match((await only(sw(on(miss, (res) => ({ ...res, status: 200 }))))).detail, /status 200, expected 404/);
+    const scripted = await only(sw(on(miss, (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', '<script>x()</script></body>')) }))));
+    assert.equal(scripted.ok, false);
+    assert.match(scripted.detail, /the body is not the server's \/v1\/ page \(injected markup \(<script added: <script>/);
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'cache-control', 'max-age=5'))))).detail, /Cache-Control is max-age=5, expected no-cache/);
+    assert.equal((await only(sw(on(miss, (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('Open the new version', 'Open the old version')) }))))).ok, false);
+  });
+
+  test('the page\'s CSP is judged against the classic policy: none, Report-Only alone, both, the new app\'s policy and an extra directive fail', async () => {
+    const miss = '/v1/mp-check-host-missing';
+    const exp = mods.headers.cspHeaders('v1/index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' })['Content-Security-Policy'];
+    assert.match((await only(sw(on(miss, (res) => dropHeader(res, 'content-security-policy'))))).detail, /no Content-Security-Policy header/);
+    const reportOnly = await only(sw(on(miss, (res) => setHeader(dropHeader(res, 'content-security-policy'), 'content-security-policy-report-only', exp))));
+    assert.equal(reportOnly.ok, false, 'a Report-Only header alone fails');
+    assert.match(reportOnly.detail, /Report-Only/);
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy-report-only', exp))))).detail, /Page Shield/);
+    const newApp = mods.headers.cspHeaders('index.html', 'text/html; charset=utf-8', { cspMode: 'enforce' })['Content-Security-Policy'];
+    if (newApp !== exp) assert.equal((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy', newApp))))).ok, false, 'the new app\'s policy on the /v1/ page');
+    assert.match((await only(sw(on(miss, (res) => setHeader(res, 'content-security-policy', `${exp}; report-uri https://x.example/r`))))).detail, /directives added: report-uri/);
+  });
+
+  test('the expected page comes from the repository\'s own modules, never from a literal in the tool', async () => {
+    const other = { ...mods, v1page: { ...mods.v1page, V1_PAGE: mods.v1page.V1_PAGE.replace("isn't available", "is gone") } };
+    const r = await only(sw(), 'origin', other);
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /the body is not the server's \/v1\/ page/);
+  });
+
+  test('Cloudflare Web Analytics\' beacon in the /v1/ page: a warning in public mode, a failure in origin mode; any other script still fails', async () => {
+    const beacon = '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\'{"token":"x"}\'></script>';
+    const injected = (tail) => on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', `${beacon}${tail}</body>`)) }));
+    const pub = await only(sw(injected('')), 'public');
+    assert.equal(pub.ok, true, pub.detail);
+    assert.equal(pub.warn, true);
+    assert.match(pub.detail, /beacon/);
+    assert.equal((await only(sw(injected('')), 'origin')).ok, false);
+    assert.equal((await only(sw(injected('<script>evil()</script>')), 'public')).ok, false);
+    assert.equal((await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from(mods.v1page.V1_PAGE.replace('</body>', '<script src="https://evil.example/x.js"></script></body>')) }))), 'public')).ok, false);
+  });
+
+  test('no detail holds a body, a CSP text or a path: a hostile page body is never echoed', async () => {
+    const r = await only(sw(on('/v1/mp-check-host-missing', (res) => ({ ...res, body: Buffer.from('SECRET-BODY-TEXT /home/someone/x') }))));
+    assert.equal(r.ok, false);
+    assert.ok(!r.detail.includes('SECRET-BODY-TEXT') && !r.detail.includes('/home/someone'), r.detail);
+  });
+
+  test('loadRepoModules loads server/lib/v1page.mjs as v1page, and runChecks names an unknown id', async () => {
+    assert.equal(typeof mods.v1page.V1_PAGE, 'string');
+    assert.equal(mods.v1page.V1_PAGE_LINK_HREF, '/?v2');
+    await assert.rejects(runChecks({ mode: 'origin', base: 'http://127.0.0.1:9', repo: REPO_ROOT, transport: world(), modules: mods, ids: ['nope'] }), (e) => e instanceof ToolError && /unknown check nope/.test(e.message));
   });
 });
 

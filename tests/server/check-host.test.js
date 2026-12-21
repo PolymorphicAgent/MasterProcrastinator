@@ -273,3 +273,33 @@ describe('check-host cache-as-delivered probes /v1/ (v1.3.9, item 7(b))', () => 
     assert.match(r.detail, /\/v1\/: status 404, expected 200/);
   });
 });
+
+// v1.3.9 (item 7(d)): the `switch-over` check against the repository's own server. The /v1/ page half is right before and after the
+// switch (Part 1a built the page); the /next.html half is the 308 only once the route exists, so here a failure may name /next.html
+// paths and nothing else.
+describe('check-host switch-over against real servers (v1.3.9, item 7(d))', () => {
+  const run = async (startOptions, mode) => {
+    const srv = await startServer(startOptions);
+    try {
+      return (await runChecks({ mode, base: srv.url, repo: REPO_ROOT, ids: ['switch-over'] })).find((r) => r.id === 'switch-over');
+    } finally {
+      await srv.stop();
+    }
+  };
+  const namesOnlyNext = (r) => r.ok || (/^\d+ of 3 failed: /.test(r.detail) && !r.detail.includes('/v1/') && /\/next\.html/.test(r.detail));
+
+  test('the dev server and a production copy: the /v1/ page is the one the check expects, byte for byte, with the classic CSP', async () => {
+    const { script } = makeCopy();
+    for (const [options, mode] of [[{ dev: true }, 'origin'], [{ dev: false, script }, 'origin'], [{ dev: false, script }, 'public']]) {
+      const r = await run(options, mode);
+      assert.ok(namesOnlyNext(r), r.detail);
+    }
+  });
+
+  test('a server with CSP_MODE=report-only sends the /v1/ page with a Report-Only policy: the check fails naming /v1/', async () => {
+    const { script } = makeCopy();
+    const r = await run({ dev: false, script, env: { CSP_MODE: 'report-only' } }, 'origin');
+    assert.equal(r.ok, false);
+    assert.match(r.detail, /\/v1\/mp-check-host-missing: CSP_MODE is set to report-only/);
+  });
+});
