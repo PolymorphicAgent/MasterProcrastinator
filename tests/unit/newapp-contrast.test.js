@@ -676,3 +676,103 @@ describe('the notices and the Data panel (v1.3.8, item 22)', () => {
     assert.deepEqual({ ...dataTints('.x { color: red; } .notice { background: color-mix(in oklab, var(--surface) 60%, transparent); }') }, { base: '--surface', alpha: 0.6 });
   });
 });
+
+// ---------- v1.4.0: the event card, the Past tag and the segment ----------
+//
+// v1.4.0 (Events, item 15): `eventPairsOf` judges the event card over each of the ten presets and both modes at the default event color (`--c` is --primary and
+// `--on-c` is --on-primary until the user picks one). The event card is `--c` at the sheet's N% mixed into the opaque `--card-bg` (`.card.event`), the tag is `--c`
+// at its M% over the card (`.evtag`; a past card's tag is a lighter tint: --muted over 18% is 4.32:1 in Soft Light and 4.42:1 in Arctic Frost). Judged: --text, --muted, --accent (the ◷ mark) and the --focus ring on the card, the tag's --text and a past tag's --muted
+// on the tag tint, the badge month (--on-c on --c) and day (--text on --surface), and the Task | Event segment's rest, hover and pressed text. A past event is
+// never faded (no opacity), so the Past tag is --muted over the tint: the pair the brief names.
+
+/** The event rules' tints in list.css: the card's `--c` share over --card-bg, the tag's over the card and the Past tag's (lighter) one, as fractions; a throw for any other rule. */
+export function eventTints(listCss) {
+  const card = /(?:^|\})\s*\.card\.event\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--c\)\s+(\d+)%,\s*var\(--card-bg\)\)/.exec(listCss);
+  if (card === null) throw new Error('the .card.event rule is not color-mix(in oklab, var(--c) N%, var(--card-bg))');
+  const tag = /(?:^|\})\s*\.card \.evtag\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--c\)\s+(\d+)%,\s*transparent\)/.exec(listCss);
+  if (tag === null) throw new Error('the .card .evtag rule is not color-mix(in oklab, var(--c) N%, transparent)');
+  const past = /(?:^|\})\s*\.card\.past \.evtag\s*\{[^}]*background:\s*color-mix\(in oklab,\s*var\(--c\)\s+(\d+)%,\s*transparent\)/.exec(listCss);
+  if (past === null) throw new Error('the .card.past .evtag rule is not color-mix(in oklab, var(--c) N%, transparent)');
+  return Object.freeze({ card: Number(card[1]) / 100, tag: Number(tag[1]) / 100, pastTag: Number(past[1]) / 100 });
+}
+
+/** The event card's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function eventPairsOf(theme, tints) {
+  const c = (name) => colorOf(theme, name);
+  const card = mixOklab(c('--primary'), tints.card, cardBgOf(theme)); // --c is --primary by default
+  const tag = over(c('--primary'), tints.tag, card);
+  const pastTag = over(c('--primary'), tints.pastTag, card);
+  return [
+    ['--text on an event card', 4.5, c('--text'), card],
+    ['--muted on an event card (the location, a past label)', 4.5, c('--muted'), card],
+    ['--accent (the ◷ mark) on an event card', 4.5, c('--accent'), card],
+    ['--focus ring on an event card', 3, c('--focus'), card],
+    [`the tag (--text) on --c ${tints.tag * 100}% over the event card`, 4.5, c('--text'), tag],
+    [`the Past tag (--muted) on --c ${tints.pastTag * 100}% over the event card`, 4.5, c('--muted'), pastTag],
+    ['the badge month (--on-c) on --c', 4.5, c('--on-primary'), c('--primary')],
+    ['the badge day (--text) on --surface', 4.5, c('--text'), c('--surface')],
+    ['the segment at rest (--muted) on its --surface-2 track', 4.5, c('--muted'), c('--surface-2')],
+    ['a hovered segment button (--text) on its --surface-2 track', 4.5, c('--text'), c('--surface-2')],
+    ['the pressed segment button (--on-primary) on --primary', 4.5, c('--on-primary'), c('--primary')],
+    ['the pressed, hovered segment button (--on-primary-500) on --primary-500', 4.5, c('--on-primary-500'), c('--primary-500')],
+    ['--focus ring on the segment track (--surface-2)', 3, c('--focus'), c('--surface-2')],
+  ];
+}
+
+/** The event pairs of the themes that miss their ratio, as strings. */
+export function eventFailuresOf(themes, tints) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of eventPairsOf(theme, tints)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the event card, the Past tag and the segment (v1.4.0, item 15)', () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const tints = eventTints(readSheet('list.css'));
+
+  test("the sheet's tints are F3's (card 9%, tag 18%), and the ten presets and both modes pass every event pair", () => {
+    assert.deepEqual({ ...tints }, { card: 0.09, tag: 0.18, pastTag: 0.08 });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(eventFailuresOf(presets, tints), []);
+    assert.deepEqual(eventFailuresOf(modes, tints), []);
+  });
+
+  test('each theme is judged on 13 pairs, the Past tag among them', () => {
+    for (const theme of Object.values(presets)) {
+      const pairs = eventPairsOf(theme, tints);
+      assert.equal(pairs.length, 13);
+      assert.ok(pairs.some(([label]) => label.startsWith('the Past tag (--muted)')));
+    }
+  });
+
+  test('planted: the Past tag on the live tag\'s 18% (the first draft) fails in Soft Light (4.32:1) and Arctic Frost (4.42:1), and 50% fails by name', () => {
+    const draft = eventFailuresOf(presets, { ...tints, pastTag: 0.18 });
+    assert.ok(draft.includes('Soft Light: the Past tag (--muted) on --c 18% over the event card is 4.32:1, under 4.5:1'), draft.join('\n'));
+    assert.ok(draft.includes('Arctic Frost: the Past tag (--muted) on --c 18% over the event card is 4.42:1, under 4.5:1'), draft.join('\n'));
+    const f = eventFailuresOf(presets, { ...tints, pastTag: 0.5 });
+    assert.ok(f.some((l) => /: the Past tag \(--muted\) on --c 50% over the event card is /.test(l)), f.join('\n'));
+  });
+
+  test('planted: a dim --muted and a pale --on-primary fail the location, the segment and the badge pairs by name', () => {
+    const f = eventFailuresOf({ Midnight: { ...presets.Midnight, '--muted': '#4a5060' }, 'Soft Light': { ...presets['Soft Light'], '--on-primary': '#c4b5fd' } }, tints);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --muted on an event card (the location, a past label) is ')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Midnight: the segment at rest (--muted) on its --surface-2 track is ')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Soft Light: the badge month (--on-c) on --c is ')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Soft Light: the pressed segment button (--on-primary) on --primary is ')), f.join('\n'));
+  });
+
+  test('a sheet whose event rules are not token mixes throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => eventTints('.card.event { background: var(--card-bg); }'), /\.card\.event rule/);
+    assert.throws(() => eventTints('.card.event { background: color-mix(in oklab, var(--c) 9%, var(--card-bg)); }'), /\.evtag rule/);
+    const base = '.card.event { background: color-mix(in oklab, var(--c) 12%, var(--card-bg)); } .card .evtag { background: color-mix(in oklab, var(--c) 20%, transparent); }';
+    assert.throws(() => eventTints(base), /\.card\.past \.evtag rule/);
+    assert.deepEqual({ ...eventTints(`${base} .card.past .evtag { background: color-mix(in oklab, var(--c) 5%, transparent); }`) }, { card: 0.12, tag: 0.2, pastTag: 0.05 });
+  });
+});

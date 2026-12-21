@@ -33,6 +33,10 @@ ul.cards {
   min-width: 0;
 }
 
+/* v1.4.0 (item 15): the event card (F3's `cardHTML` rules: the dashed tinted card, ◷ in place of the checkbox, the date badge in place of the picture, the
+   EVENT tag, the location) and the Past section's look. The corrections to F3: the badge month is `--on-c` text on `--c` (F3's #111 is a literal and
+   fails on a dark color), and a past card never uses `opacity` (it would take --muted under 4.5:1): its due label and tag are `--muted`. */
+
 /* ---------- the card ---------- */
 .card {
   --c: var(--primary);
@@ -99,6 +103,45 @@ ul.cards {
   border-radius: 12px;
   object-fit: cover;
   background: color-mix(in oklab, var(--surface-2) 70%, transparent);
+}
+
+.card .evmark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  font-size: 17px;
+}
+
+/* The date badge: a month on the card's color over the day. 14 + 26 px lines in the 42 px inside the border (the 560 px block below makes it 12 + 22 in 34). */
+.card .datebadge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  line-height: 1;
+  background: var(--surface);
+  border-color: color-mix(in oklab, var(--c) 60%, var(--border));
+}
+
+.card .datebadge b {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font: 600 9px/14px var(--sans);
+  letter-spacing: .08em;
+  background: var(--c);
+  color: var(--on-c);
+}
+
+.card .datebadge span {
+  font: 600 17px/26px var(--sans);
+  color: var(--text);
 }
 
 .card .content {
@@ -178,6 +221,45 @@ ul.cards {
 .card.done .title {
   text-decoration: line-through;
   color: var(--muted);
+}
+
+.card .loc {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.card .evtag {
+  display: inline-block;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 9px;
+  font: 600 10px/1.6 var(--sans);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  border: 1px solid var(--c);
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--c) 18%, transparent);
+  color: var(--text);
+}
+
+/* An event card (never `.done`, which strikes the title): dashed, tinted with its color. It follows `.card:hover` (the same specificity), so a hover keeps its tint. */
+.card.event {
+  background: color-mix(in oklab, var(--c) 9%, var(--card-bg));
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--c) 45%, var(--border));
+}
+
+/* A past or dismissed event: the same card, its due label and tag in the muted color (never `opacity`). The tag's tint is lighter than a live event's:
+   --muted over --c at 18% is under 4.5:1 in Soft Light and Arctic Frost, over 8% it holds in all ten presets (newapp-contrast.test.js). */
+.card.past .due,
+.card.past .evtag {
+  color: var(--muted);
+}
+
+.card.past .evtag {
+  background: color-mix(in oklab, var(--c) 8%, transparent);
 }
 
 .card .attachments {
@@ -308,6 +390,16 @@ ul.cards {
     border-radius: 10px;
   }
 
+  /* The thumb is 34 px inside its border here: 12 + 22 px lines (the 14 + 26 px of the wide card would clip the day). */
+  .card .datebadge b {
+    line-height: 12px;
+  }
+
+  .card .datebadge span {
+    font-size: 15px;
+    line-height: 22px;
+  }
+
   .card .acts {
     position: static;
     padding: 0;
@@ -323,7 +415,7 @@ ul.cards {
   }
 }
 
-/* ---------- the Completed accordion ---------- */
+/* ---------- the Completed and Past accordions ---------- */
 .b-acc {
   margin-top: 10px;
   background: color-mix(in oklab, var(--surface-2) 55%, transparent);

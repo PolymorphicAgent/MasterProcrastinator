@@ -88,6 +88,60 @@ input[type="color"]:disabled {
   resize: none;
 }
 
+/* v1.4.0 (item 15): the Task | Event segment (F3's `.seg`, solid as U4 wants: no gradient), the time row and the event fields. The other kind's controls
+   carry `hidden` (base.css), so no rule here shows or hides them. */
+.seg {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.seg button {
+  padding: 6px 12px;
+  font-size: 14px;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.seg button:hover {
+  color: var(--text);
+  filter: none;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+.seg button[aria-pressed="true"]:hover {
+  background: var(--primary-500);
+  color: var(--on-primary-500);
+}
+
+/* The time row: `Starts at [time] to [time]` on one line down to 320 px (the inputs share what the word leaves). */
+.mp-task .time-row {
+  flex-wrap: nowrap;
+}
+
+.mp-task .time-row input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.mp-task .time-to {
+  flex: none;
+  color: var(--muted);
+}
+
 /* A field that failed its check: a token border (the error text sits right under it). */
 .mp-task [aria-invalid="true"] {
   border-color: var(--danger);
@@ -256,6 +310,13 @@ input[type="color"]:disabled {
 }
 
 @media (forced-colors: active) {
+  /* Forced colors drop the pressed button's background: system colors say which of Task and Event is chosen. */
+  .seg button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
   input[type="color"] {
     forced-color-adjust: none;
     border-color: CanvasText;
