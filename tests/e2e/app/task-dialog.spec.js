@@ -58,7 +58,14 @@ const fieldsOf = (dialog) => ({
   description: dialog.getByRole('textbox', { name: /^Description/ }),
   save: dialog.getByRole('button', { name: 'Save', exact: true }),
   cancel: dialog.getByRole('button', { name: 'Cancel', exact: true }),
-  error: dialog.locator('.task-error'),
+  // the title's error is the first `.task-error`; the event's date and time errors (v1.4.0) follow it in the dialog
+  error: dialog.locator('.task-error').first(),
+  eventDate: dialog.getByLabel('Date', { exact: true }), // the date control's name while Event is pressed (the caption reads `Date`)
+  location: dialog.getByRole('textbox', { name: 'Location', exact: true }),
+  start: dialog.getByLabel('Start time', { exact: true }),
+  end: dialog.getByLabel('End time', { exact: true }),
+  task: dialog.getByRole('button', { name: 'Task', exact: true }),
+  event: dialog.getByRole('button', { name: 'Event', exact: true }),
 });
 /** `item` without the keys that a write of the same item may change. */
 const without = (obj, ...keys) => JSON.stringify(Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k))));
@@ -103,6 +110,12 @@ test('D1. ＋ New: the title has the focus; Save puts the task first with its st
   const f = fieldsOf(dialog);
   await expect(f.title).toBeFocused();
   await expect(f.title).toHaveValue('');
+  // v1.4.0: the Task | Event segment follows the title (so the title keeps the first focus); Task is pressed on ＋ New and the event's controls are hidden
+  await expect(dialog.getByRole('group', { name: TASK_WORDS.kindGroup })).toBeVisible();
+  await expect(f.task).toHaveAttribute('aria-pressed', 'true');
+  await expect(f.event).toHaveAttribute('aria-pressed', 'false');
+  await expect(f.location).toBeHidden();
+  await expect(f.start).toBeHidden();
   await f.title.fill('Brand new');
   const before = Date.now();
   await f.save.click();
@@ -140,14 +153,16 @@ test('D2. Edit (the bar\'s first button) on a classic-edited profile changes onl
   expect(Object.keys(seededItem), 'the item has fields the dialog does not know').toEqual(expect.arrayContaining(['kind', 'dueTime', 'endTime', 'location', 'reminders', 'importedFrom', 'zzFuture', 'aaNote']));
   if (!blobs) {
     untestable(testInfo, "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only (first-load), so Edit opens the read-only view with the store's reason");
+    // Changes on purpose in v1.4.0: the card is an event, so its dialog says "event"
     const dialog = await openEdit(page, 'Event with every v2 field');
-    await expect(dialog).toHaveAccessibleName(TASK_WORDS.viewTitle);
+    await expect(dialog).toHaveAccessibleName(TASK_WORDS.viewEventTitle);
     await expect(dialog.locator('.task-reason')).toHaveText(WORDS.readOnly['first-load']);
     return;
   }
   const dialog = await openEdit(page, 'Event with every v2 field');
-  await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
+  await expect(dialog).toHaveAccessibleName(TASK_WORDS.editEventTitle);
   const f = fieldsOf(dialog);
+  await expect(f.event).toHaveAttribute('aria-pressed', 'true');
   await expect(f.title).toHaveValue('Event with every v2 field');
   await f.title.fill('Event, renamed');
   const before = await page.evaluate(() => Date.now()); // the page's clock is fixed (openFixtureOf), not the test process's
@@ -632,8 +647,11 @@ test('D9. view mode: a newer schema opens the read-only dialog with its reason a
   await expect(f.title, 'and a dashed, unfilled edge: it does not look like a field to type in').toHaveCSS('border-top-style', 'dashed');
   await expect(dialog.getByText(TASK_WORDS.markdown), 'no Markdown hint for text that cannot be typed').toHaveCount(0);
   await expect(f.color).toBeDisabled();
+  // Changes on purpose in v1.4.0: the Task and Event buttons are in the dialog, both disabled with the view's reason
   const buttons = await dialog.getByRole('button').allTextContents();
-  expect(buttons.sort(), 'Close (the action and the ✕) and nothing that changes anything').toEqual(['Close', '✕'].sort());
+  expect(buttons.sort(), 'Close (the action and the ✕), the disabled segment and nothing that changes anything').toEqual(['Close', '✕', 'Task', 'Event'].sort());
+  await expect(f.task).toBeDisabled();
+  await expect(f.event).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(2);
   await expect(dialog.locator('.task-files a.attachment-pill')).toHaveCount(2);
   await f.title.focus();
@@ -778,7 +796,7 @@ for (const other of ['reorders', 'deletes the item above']) {
   });
 }
 
-test('D12. a 300-character title and file name wrap: no horizontal overflow in the dialog at 390 and 320 px', async ({ page }) => {
+test('D12. a 300-character title and file name wrap, as a task and as an event: no horizontal overflow in the dialog at 390 and 320 px', async ({ page }) => {
   const long = 'W'.repeat(300);
   const files = [{ id: 'f_longname01', name: `${long}.txt`, type: 'text/plain', text: 'x' }];
   await open(page, [item('t_long', long, { attachments: [{ id: 'f_longname01', name: `${long}.txt`, type: 'text/plain' }] })], { files });
@@ -789,13 +807,20 @@ test('D12. a 300-character title and file name wrap: no horizontal overflow in t
     await pickFiles(page, TASK_WORDS.upload, { name: `${'i'.repeat(300)}.png`, mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
     await expect(dialog.locator('.task-file.new')).toHaveCount(1);
     await expect(dialog.locator('.task-icon-caption')).toHaveText(`${'i'.repeat(300)}.png`);
-    const over = await dialog.evaluate((el) => {
+    const overflow = () => dialog.evaluate((el) => {
       const box = el.getBoundingClientRect();
       const body = el.querySelector('.dlg-body');
       const wide = [...el.querySelectorAll('*')].filter((n) => n.getBoundingClientRect().right > box.right + 1 && getComputedStyle(n).position !== 'fixed').map((n) => n.className || n.tagName);
       return { scroll: el.scrollWidth - el.clientWidth, body: body.scrollWidth - body.clientWidth, page: Math.max(0, document.documentElement.scrollWidth - window.innerWidth), wide };
     });
-    expect(over, `no overflow at ${width}px`).toEqual({ scroll: 0, body: 0, page: 0, wide: [] });
+    expect(await overflow(), `no overflow at ${width}px`).toEqual({ scroll: 0, body: 0, page: 0, wide: [] });
+    // v1.4.0: the same dialog as an event, with a 300-character location and both times (the time row stays inside the dialog at 320 px)
+    await fieldsOf(dialog).event.click();
+    await fieldsOf(dialog).location.fill(`${'L'.repeat(150)} ${'M'.repeat(150)}`);
+    await fieldsOf(dialog).eventDate.fill('2026-12-30');
+    await fieldsOf(dialog).start.fill('12:00');
+    await fieldsOf(dialog).end.fill('13:00');
+    expect(await overflow(), `no overflow as an event at ${width}px`).toEqual({ scroll: 0, body: 0, page: 0, wide: [] });
     await fieldsOf(dialog).cancel.click();
     await expect(dialog).toHaveCount(0);
   }
