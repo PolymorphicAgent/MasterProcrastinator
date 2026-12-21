@@ -241,9 +241,10 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
   });
 });
 
-// v1.3.8 (item 5): `cache-as-delivered` also fetches /next.html and probes it and what it names. It is a public-mode check; run in public mode
-// against a loopback server it judges only Cache-Control (the other ids of that run are not looked at here).
-describe('check-host cache-as-delivered probes /next.html (v1.3.8, item 5)', () => {
+// v1.3.9 (item 7(b)): `cache-as-delivered` also fetches classic's /v1/ and probes it and what it names (relative to /v1/); /next.html is a 308
+// then and is not probed. It is a public-mode check; run in public mode against a loopback server it judges only Cache-Control (the other
+// ids of that run are not looked at here).
+describe('check-host cache-as-delivered probes /v1/ (v1.3.9, item 7(b))', () => {
   const publicRun = async (startOptions) => {
     const srv = await startServer(startOptions);
     try {
@@ -255,21 +256,20 @@ describe('check-host cache-as-delivered probes /next.html (v1.3.8, item 5)', () 
   };
   const readSite = (file) => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 
-  test('against the dev server over the repository: ok, and the paths probed are the two fixed, the classic three and /next.html with what it names', async () => {
-    const classic = probesFromHtml(readSite('index.html'));
-    const next = probesFromHtml(readSite('next.html'));
-    assert.ok(next.includes('/src/main.js'), 'next.html names src/main.js');
-    assert.ok(next.some((p) => /^\/vendor\/fonts\/[^/]+\/fonts\.css$/.test(p)), 'and the fonts sheet');
-    const expected = new Set(['/', '/index.html', ...classic, '/next.html', ...next]);
+  test('against the dev server over the repository: ok, and the paths probed are the two fixed, the root page\'s picks and /v1/ with what it names', async () => {
+    const root = probesFromHtml(readSite('index.html'));
+    const v1 = probesFromHtml(readSite('v1/index.html'), '/v1/');
+    assert.deepEqual(v1, ['/v1/vendor/three/0.149.0/build/three.min.js?v=1.1', '/v1/css/todo.css?v=1.1', '/v1/js/globals.js?v=1.1']);
+    const expected = new Set(['/', '/index.html', ...root, '/v1/', ...v1]);
     const r = await publicRun({ dev: true });
     assert.equal(r.ok, true, r.detail);
     assert.match(r.detail, new RegExp(`^${expected.size} paths are delivered with the server's Cache-Control`));
   });
 
-  test('a production copy that does not serve /next.html: cache-as-delivered fails and names /next.html', async () => {
-    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'next.html')));
+  test('a production copy that does not serve /v1/: cache-as-delivered fails and names /v1/ (its answer is the 404 page)', async () => {
+    const { script } = makeCopy({}, (dest) => fs.rmSync(path.join(dest, 'v1', 'index.html')));
     const r = await publicRun({ dev: false, script });
     assert.equal(r.ok, false);
-    assert.match(r.detail, /\/next\.html: /);
+    assert.match(r.detail, /\/v1\/: status 404, expected 200/);
   });
 });

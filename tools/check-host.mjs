@@ -290,16 +290,18 @@ const attrOf = (tag, name) => {
 /**
  * The URLs (path and query) that `cache-as-delivered` probes, taken from the HTML that was delivered: the first same-origin
  * script, the first same-origin stylesheet and the first script outside vendor/, in that order, without repeats. Commented-out
- * tags, links that are not stylesheets (icons) and anything on another host are ignored.
+ * tags, links that are not stylesheets (icons) and anything on another host are ignored. `basePath` is the path the page was
+ * delivered at ('/' for the root page, '/v1/' for classic's): relative URLs resolve against it, as a browser would, and
+ * "outside vendor/" means outside `${basePath}vendor/`.
  */
-export function probesFromHtml(html) {
+export function probesFromHtml(html, basePath = '/') {
   const text = stripHtmlComments(String(html));
   const local = (raw) => {
     if (raw === undefined || raw === '') return null;
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')) return null;
     let u;
     try {
-      u = new URL(raw, 'http://probe.invalid/');
+      u = new URL(raw, `http://probe.invalid${basePath}`);
     } catch {
       return null;
     }
@@ -317,7 +319,7 @@ export function probesFromHtml(html) {
     const p = local(attrOf(m[0], 'href'));
     if (p) sheets.push(p);
   }
-  const picked = [scripts[0], sheets[0], scripts.find((p) => !p.startsWith('/vendor/'))].filter(Boolean);
+  const picked = [scripts[0], sheets[0], scripts.find((p) => !p.startsWith(`${basePath}vendor/`))].filter(Boolean);
   return [...new Set(picked)];
 }
 
@@ -702,11 +704,12 @@ async function checkCacheAsDelivered({ f, mods }) {
   const probes = ['/', '/index.html', ...probesFromHtml(home.res.body.toString('utf8'))];
   if (probes.length === 2) return fail('cache-as-delivered', 'no script or stylesheet was found in the delivered HTML to probe');
   const problems = [];
-  // v1.3.8 (CP-2a deploys /next.html): the new app's page and what it names are probed too, without repeats; a page that can't be fetched is a problem.
-  const next = await f.get('/next.html');
-  if (!next.ok) problems.push(FAILED('/next.html', next));
-  else if (next.res.status !== 200) problems.push(`/next.html: status ${next.res.status}, expected 200`);
-  else for (const p of ['/next.html', ...probesFromHtml(next.res.body.toString('utf8'))]) if (!probes.includes(p)) probes.push(p);
+  // v1.3.9 (the switch-over): classic lives at /v1/ now, so its page and what it names (resolved against /v1/) are probed too,
+  // without repeats; a /v1/ that can't be fetched, or that doesn't answer 200, is a problem.
+  const v1 = await f.get('/v1/');
+  if (!v1.ok) problems.push(FAILED('/v1/', v1));
+  else if (v1.res.status !== 200) problems.push(`/v1/: status ${v1.res.status}, expected 200`);
+  else for (const p of ['/v1/', ...probesFromHtml(v1.res.body.toString('utf8'), '/v1/')]) if (!probes.includes(p)) probes.push(p);
   const edge = new Set();
   for (const p of probes) {
     const r = await f.get(p);
