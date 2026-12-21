@@ -19,7 +19,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, withTasksLock } from '../../src/core/adapters.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS } from '../../src/core/store.js';
 
@@ -616,7 +617,7 @@ describe('the shadow on load', () => {
 });
 
 describe('read-only at load (item 17)', () => {
-  const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
+  const corrupt = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
   for (const c of corrupt.cases) {
     if (c.raw === '') {
       test(`the corrupt case "${c.name}" loads ready with no items`, async () => {

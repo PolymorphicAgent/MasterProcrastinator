@@ -15,7 +15,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { DB_LAYOUTS, LOCK_GEN_KEY, PREVIEW_DB, createPreviewCopyAdapter } from '../../src/core/adapters.js';
 import { openPreviewCopy } from '../../src/core/db.js';
 import { createIO } from '../../src/core/io.js';
@@ -25,7 +26,7 @@ import { createStorageInfo } from '../../src/core/storage.js';
 const NOW = new Date(2026, 11, 15, 12, 0).getTime();
 const APP = '1.3.0';
 const BUILD = 'build-io';
-const FIXTURES = classicPath('tests', 'fixtures');
+const FIXTURES = path.join(REPO_ROOT, 'tests', 'fixtures');
 const fixture = (name) => JSON.parse(fs.readFileSync(`${FIXTURES}/${name}`, 'utf8'));
 const asStored = (local) => Object.fromEntries(Object.entries(local).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
 const CE = fixture('v2-classic-edited.json');

@@ -18,7 +18,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { createStore } from '../../src/core/store.js';
 import { FRESH_READ_MS, LOCK_GEN_KEY, LOCK_RECEIPT_PREFIX, LOCK_TASKS, withTasksLock } from '../../src/core/adapters.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS } from '../../src/core/store.js';
@@ -934,7 +935,7 @@ describe('the options, the state and the way out of unreadable', () => {
   });
 
   test('legacy inline data: the state counts the inline items and names the cause while the file store is unavailable, and the notice follows', async () => {
-    const fx = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-legacy-inline.json'), 'utf8'));
+    const fx = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v1-classic-legacy-inline.json'), 'utf8'));
     const raw = typeof fx.local['hw.tasks'] === 'string' ? fx.local['hw.tasks'] : JSON.stringify(fx.local['hw.tasks']);
     const w = storeWorld({ initial: sealedLocal(raw) });
     w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });

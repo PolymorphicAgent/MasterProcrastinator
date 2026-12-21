@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
 
 const NOW = 1_800_000_000_000;
@@ -40,7 +41,7 @@ async function openTab(w, label = 'A') {
 const listOf = (...items) => JSON.stringify(items);
 const readList = (w) => JSON.parse(w.read('hw.tasks'));
 const storeWrites = (w) => w.origin.log.filter((e) => e.tab !== null && e.key !== LOCK_GEN_KEY);
-const INL = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-legacy-inline.json'), 'utf8')).local['hw.tasks'];
+const INL = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v1-classic-legacy-inline.json'), 'utf8')).local['hw.tasks'];
 
 /** Another writer (an old or foreign tab) replaces the list, with its seal, and every tab hears it. */
 function otherTab(w, list) {

@@ -18,7 +18,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { classicLoad, finish, item, rawBackup, settle, storeWorld } from '../helpers/store-world.js';
 import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY, ReadOnlyError, withTasksLock } from '../../src/core/adapters.js';
 import { createBackup } from '../../src/core/backups.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf } from '../../src/core/store.js';
@@ -69,7 +70,7 @@ const sealedWrite = (w, raw) => {
   w.origin.write('hw.tasksSeal', sealOf(raw));
   w.origin.write('hw.tasks', raw);
 };
-const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+const fixture = (name) => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', name), 'utf8'));
 const readJSON = (w, key) => JSON.parse(w.read(key));
 
 describe('the operations (item 12): stamps, results and writes only on change', () => {
@@ -662,7 +663,7 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
 });
 
 describe('every fixture (item 12, §4.2)', () => {
-  const dir = classicPath('tests', 'fixtures');
+  const dir = path.join(REPO_ROOT, 'tests', 'fixtures');
   const skipped = [];
   for (const name of fs.readdirSync(dir).filter((n) => /^v[12]-.*\.json$/.test(n)).sort()) {
     const data = JSON.parse(fs.readFileSync(`${dir}/${name}`, 'utf8'));
@@ -849,7 +850,7 @@ describe('a removed list under a mutation (item 12 step 1)', () => {
 });
 
 describe('corrupt and malformed data (§7 test 11, item 15, item 17)', () => {
-  const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
+  const corrupt = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
   for (const c of corrupt.cases.filter((x) => x.raw !== '')) {
     test(`hw.tasks "${c.name}": every operation is refused read-only and the key stays byte for byte`, async () => {
       const w = storeWorld({ initial: { 'hw.tasks': c.raw, 'hw.tasksSeal': '3:00000000' } });
@@ -1521,7 +1522,7 @@ describe('tx.setActiveTheme (v1.2.5, item 6): the one write of hw.mp_active_them
 });
 
 describe('"Export raw data" (item 18, §7 test 13)', () => {
-  const corrupt = JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
+  const corrupt = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v1-classic-corrupt-tasks.json'), 'utf8'));
 
   test('a corrupt hw.tasks beside reminders secrets: the export names only hw.tasks and holds no secret; a healthy store has none', async () => {
     const device = '{"token":"tok-SECRET","deviceId":"d","topic":"top-SECRET"}';

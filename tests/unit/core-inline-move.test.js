@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
 import { createFakeOrigin } from '../helpers/fake-storage.js';
 import { sealedLocal } from '../helpers/seal.js';
-import { classicPath } from '../helpers/paths.js';
+import path from 'node:path';
+import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY, PREVIEW_DB, createLocalAdapter } from '../../src/core/adapters.js';
 import { cleanUp, moveInlineFiles, putPlan } from '../../src/core/inline.js';
 import { holdsInlineData, parseJSON } from '../../src/core/schema.js';
@@ -49,7 +50,7 @@ async function openTab(w, label = 'A', opts) {
   return t;
 }
 
-const fixture = (name) => JSON.parse(fs.readFileSync(classicPath('tests', 'fixtures', name), 'utf8'));
+const fixture = (name) => JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', name), 'utf8'));
 const LEG = fixture('v1-inline-legacy.json').local['hw.tasks'];
 const LEG_RAW = JSON.stringify(LEG);
 const NEAR = fixture('v1-inline-near-quota.json');
