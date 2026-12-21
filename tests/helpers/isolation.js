@@ -16,7 +16,7 @@
 // fixture. A test that never opens a preview page and never calls `begin` is not judged, and neither is one whose `javaScriptEnabled` is
 // false (no script of the page can run, so nothing can write).
 //
-// The snapshot: every localStorage entry, the names of the databases (but `mpPreview`), and `masterProcrastinator`'s version, stores and
+// The snapshot (tests/helpers/snapshot.js, without its `preview` member): every localStorage entry, the names of the databases (but `mpPreview`), and `masterProcrastinator`'s version, stores and
 // records (a Blob as its size, type and SHA-256). It never creates a database: it opens `masterProcrastinator` only when
 // `indexedDB.databases()` lists it, without a version (so no upgrade). `begin` and `pause` always snapshot from a page at SEED_URL (the blank
 // page `seed()` uses), never from a page that runs an app: a page that is elsewhere is sent there first, the way `seed()` does it.
@@ -44,70 +44,11 @@
 import { test as base, expect } from '@playwright/test';
 import { SEED_URL } from './urls.js';
 import { isolationDiff } from './isolation-diff.js';
+import { snapshot } from './snapshot.js';
 
 export { expect };
 
 const BINDING = '__mpIsolationSpy';
-
-/** Runs in the page: the snapshot. Never creates a database. */
-async function snapshotInPage() {
-  const local = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    local.push([key, localStorage.getItem(key)]);
-  }
-  local.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-  const listed = await indexedDB.databases();
-  const databases = listed.map((d) => d.name).filter((n) => n !== 'mpPreview').sort();
-  let db = null;
-  if (listed.some((d) => d.name === 'masterProcrastinator')) {
-    const handle = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('masterProcrastinator'); // no version: no upgrade
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const stores = [...handle.objectStoreNames].sort();
-      const records = [];
-      for (const store of stores) {
-        let all = null;
-        let lastError = null;
-        for (let attempt = 0; attempt < 3 && all === null; attempt++) {
-          try {
-            const rows = await new Promise((resolve, reject) => {
-              const request = handle.transaction(store, 'readonly').objectStore(store).getAll();
-              request.onsuccess = () => resolve(request.result);
-              request.onerror = () => reject(request.error);
-            });
-            const out = [];
-            for (const row of rows) {
-              const data = {};
-              for (const [k, v] of Object.entries(row)) {
-                if (v instanceof Blob) {
-                  const digest = await crypto.subtle.digest('SHA-256', await v.arrayBuffer());
-                  data[k] = { size: v.size, type: v.type, sha256: [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('') };
-                } else {
-                  data[k] = v;
-                }
-              }
-              out.push({ store, id: row.id, data });
-            }
-            all = out;
-          } catch (err) {
-            lastError = err;
-          }
-        }
-        if (all === null) throw lastError;
-        records.push(...all);
-      }
-      records.sort((x, y) => (`${x.store}/${x.id}` < `${y.store}/${y.id}` ? -1 : `${x.store}/${x.id}` > `${y.store}/${y.id}` ? 1 : 0));
-      db = { version: handle.version, stores, records };
-    } finally {
-      handle.close();
-    }
-  }
-  return { local, databases, db };
-}
 
 /** Runs in every page of the context, before the page's own scripts. It acts only on a preview page. */
 function installSpy(binding) {
@@ -171,7 +112,7 @@ async function onSeedPage(page) {
 
 async function snapshotFrom(page) {
   await onSeedPage(page);
-  return page.evaluate(snapshotInPage);
+  return snapshot(page, { preview: false }); // a preview page writes mpPreview on purpose
 }
 
 export const test = base.extend({
