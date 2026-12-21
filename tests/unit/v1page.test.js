@@ -1,0 +1,85 @@
+// server/lib/v1page.mjs without a server (v1.3.9, brief item 5): the page that answers a 404 or a 5xx under /v1/. It must load
+// nothing, redirect nothing and offer the one way back. The check is an allowlist of tags and attributes, so a later edit that
+// adds an element which loads something fails here, not in a browser. The route itself is tests/server/v1.test.js.
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { V1_PAGE, V1_PAGE_LINK_HREF, V1_PAGE_LINK_TEXT } from '../../server/lib/v1page.mjs';
+
+const TAGS = new Set(['html', 'head', 'meta', 'title', 'style', 'body', 'h1', 'p', 'a']);
+const ATTRIBUTES = new Set(['lang', 'charset', 'name', 'content', 'href']);
+
+/** What is wrong with a page by the allowlist: tags and attributes outside it, and the loaders and redirects that hide in them. */
+function problems(page) {
+  const found = [];
+  const body = page.replace(/<!DOCTYPE html>/i, '');
+  for (const m of body.matchAll(/<\/?([A-Za-z][A-Za-z0-9-]*)((?:\s+[^<>]*?)?)\s*\/?>/g)) {
+    const [, tag, rest] = m;
+    if (!TAGS.has(tag.toLowerCase())) found.push(`tag <${tag}>`);
+    for (const a of rest.matchAll(/([^\s=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+      if (!ATTRIBUTES.has(a[1].toLowerCase())) found.push(`attribute ${a[1]} on <${tag}>`);
+    }
+  }
+  if (/<script/i.test(page)) found.push('a script');
+  if (/<form/i.test(page)) found.push('a form');
+  if (/<base/i.test(page)) found.push('a base');
+  if (/http-equiv/i.test(page)) found.push('a meta http-equiv');
+  if (/url\(/i.test(page)) found.push('a url()');
+  if (/\/\//.test(page)) found.push('a // (a scheme-relative URL)');
+  if (/[a-z][a-z0-9+.-]*:/i.test(page.replace(/<!DOCTYPE html>/i, '').replace(/<style>[\s\S]*?<\/style>/i, ''))) {
+    found.push('a scheme (a colon in the markup)');
+  }
+  return found;
+}
+
+describe('V1_PAGE', () => {
+  test('is an HTML5 document in English, with the charset and viewport metas and the title', () => {
+    assert.ok(V1_PAGE.startsWith('<!DOCTYPE html>\n<html lang="en">'));
+    assert.match(V1_PAGE, /<meta charset="utf-8">/);
+    assert.match(V1_PAGE, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
+    assert.match(V1_PAGE, /<title>Master Procrastinator<\/title>/);
+  });
+
+  test('says what is wrong, that the tasks are safe, and has the one link back', () => {
+    assert.match(V1_PAGE, /<h1>The classic version isn't available right now<\/h1>/);
+    assert.match(V1_PAGE, /<p>This page of the classic version couldn't be loaded\. Your tasks are safe in this browser\.<\/p>/);
+    assert.equal(V1_PAGE_LINK_HREF, '/?v2');
+    assert.equal(V1_PAGE_LINK_TEXT, 'Open the new version');
+    assert.equal(V1_PAGE.match(/<a\b/g).length, 1, 'one link');
+    assert.ok(V1_PAGE.includes(`<a href="${V1_PAGE_LINK_HREF}">${V1_PAGE_LINK_TEXT}</a>`));
+  });
+
+  test('uses only the allowed tags and attributes, and loads and redirects nothing', () => {
+    assert.deepEqual(problems(V1_PAGE), []);
+  });
+
+  test('is plain ASCII with LF line endings, so its bytes are the same everywhere', () => {
+    assert.match(V1_PAGE, /^[\x0a\x20-\x7e]+$/);
+    assert.ok(V1_PAGE.endsWith('</html>\n'));
+  });
+
+  test('has a style with a dark background and no url()', () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(V1_PAGE);
+    assert.ok(style, 'one style');
+    assert.match(style[1], /background:/);
+    assert.doesNotMatch(style[1], /url\(/i);
+  });
+});
+
+describe('the allowlist check itself can fail', () => {
+  const planted = {
+    'a meta refresh': V1_PAGE.replace('<title>', '<meta http-equiv="refresh" content="0; url=/?v2">\n<title>'),
+    'a link to an icon': V1_PAGE.replace('<title>', '<link rel="icon" href="x">\n<title>'),
+    'an image': V1_PAGE.replace('<h1>', '<img src="x">\n<h1>'),
+    'a script': V1_PAGE.replace('</body>', '<script>1</script>\n</body>'),
+    'a url() in the style': V1_PAGE.replace('background: #0b0f1a;', 'background: url(x);'),
+    'a scheme-relative link': V1_PAGE.replace('href="/?v2"', 'href="//evil.example/"'),
+    'an event handler': V1_PAGE.replace('<a href', '<a onclick="x" href'),
+    'a base': V1_PAGE.replace('<title>', '<base href="/">\n<title>'),
+  };
+  for (const [name, page] of Object.entries(planted)) {
+    test(`fails ${name}`, () => {
+      assert.notDeepEqual(problems(page), []);
+    });
+  }
+});
