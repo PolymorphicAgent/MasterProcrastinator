@@ -2436,9 +2436,9 @@ table at the switch-over). The root stays classic until the switch-over.
   - E2E in real mode for every action above, with real `preimport` and `prerestore` backups and deferred deletion.
   - Checkpoint CP-2a (§8).
 - [ ] **Switch-over** (v1.3.9 unless CP-2a needs fixes) ★ 🚩 CP-2b · tag `v1.3`
-  - **Status (2026-12-21 12:03 UTC):** building on `v1.3-switch-over` (v1.3.9). Plan done (no owner questions; 8 told fills in
-    `docs/decisions.md`); parts run one after another: 1a server, 1b tools, 2 app, 3a prep, 3b the switch commit, 4 `/v1/`'s
-    patch, 5 e2e, then Integrate, review, fixes, Finalize. The deploy (CP-2b) can come no earlier than 2026-12-27.
+  - **Status (2026-12-21 13:03 UTC):** building on `v1.3-switch-over` (v1.3.9). Parts 1a server, 1b tools, 2 app, 3a prep
+    and 3b the switch commit are done; now 4 `/v1/`'s patch, then 5 e2e, Integrate, review, fixes, Finalize. The deploy
+    (CP-2b) can come no earlier than 2026-12-27.
   - **ID and names:** CP-2a's fixes take v1.3.9 onward, and the switch-over takes the next free ID. Its branch and
     progress file are named by role for good, `v1.3-switch-over` and `docs/progress/v1.3-switch-over.md`; Finalize
     writes the final ID into the progress file's header (§2.8).
