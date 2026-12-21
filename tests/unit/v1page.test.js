@@ -26,6 +26,11 @@ function problems(page) {
   if (/<base/i.test(page)) found.push('a base');
   if (/http-equiv/i.test(page)) found.push('a meta http-equiv');
   if (/url\(/i.test(page)) found.push('a url()');
+  // the <style> text: no at-rule at all (@import, @font-face, @namespace and the rest load or declare something) and no function that
+  // fetches a resource (image-set(), also prefixed, image(), cross-fade(), element(), paint(), src())
+  const styleText = [...page.matchAll(/<style>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
+  if (/@/.test(styleText)) found.push('a CSS at-rule');
+  if (/(?:^|[^a-z0-9_-])(?:-[a-z]+-)?(?:image-set|image|cross-fade|element|paint|src)\s*\(/i.test(styleText)) found.push('a CSS function that fetches');
   if (/\/\//.test(page)) found.push('a // (a scheme-relative URL)');
   if (/[a-z][a-z0-9+.-]*:/i.test(page.replace(/<!DOCTYPE html>/i, '').replace(/<style>[\s\S]*?<\/style>/i, ''))) {
     found.push('a scheme (a colon in the markup)');
@@ -109,6 +114,11 @@ describe('the allowlist check itself can fail', () => {
     'a scheme-relative link': V1_PAGE.replace('href="/?v2"', 'href="//evil.example/"'),
     'an event handler': V1_PAGE.replace('<a href', '<a onclick="x" href'),
     'a base': V1_PAGE.replace('<title>', '<base href="/">\n<title>'),
+    'a CSS @import': V1_PAGE.replace('<style>\n', '<style>\n@import "/x.css";\n'),
+    'a CSS @font-face': V1_PAGE.replace('<style>\n', '<style>\n@font-face { font-family: x; }\n'),
+    'an image-set()': V1_PAGE.replace('</style>', 'a { background: image-set("/x.png" 1x); }\n</style>'),
+    'a prefixed image-set()': V1_PAGE.replace('</style>', 'h1 { background: -webkit-image-set("/x.png" 1x); }\n</style>'),
+    'an image()': V1_PAGE.replace('</style>', 'h1 { background: image("/x.png"); }\n</style>'),
   };
   for (const [name, page] of Object.entries(planted)) {
     test(`fails ${name}`, () => {
