@@ -105,3 +105,23 @@ for (const [what, args, message] of BAD_VIEWPORTS) {
     assert.match(r.stderr, /usage: node tools\/look\.mjs/);
   });
 }
+
+// v1.3.9 (item 8): the look check shoots classic at /v1/ (the root is the new app from the switch-over). `seedPage` is the one place
+// that opens the page, after seeding storage from a throwaway same-origin page; a fake page records where it goes.
+test('look.mjs shoots classic at /v1/: seedPage seeds on its own page, then opens ${origin}/v1/ and nothing at the root', async () => {
+  const { seedPage, LOOK_PAGE } = await import(pathToFileURL(LOOK).href);
+  assert.equal(LOOK_PAGE, '/v1/');
+  const gone = [];
+  const evals = [];
+  const page = {
+    route: async () => {},
+    goto: async (url) => gone.push(url),
+    evaluate: async (fn, arg) => evals.push(arg),
+    waitForTimeout: async () => {},
+  };
+  await seedPage(page, 'http://127.0.0.1:1234', [{ id: 't_a' }], 'midnight', { 'hw.tasksSeal': '0:00000000' });
+  assert.deepEqual(gone, ['http://127.0.0.1:1234/__look_seed__', 'http://127.0.0.1:1234/v1/']);
+  assert.deepEqual(evals[0].tasks, [{ id: 't_a' }]);
+  assert.equal(evals[0].theme, 'midnight');
+  assert.deepEqual(evals[0].extra, { 'hw.tasksSeal': '0:00000000' });
+});
