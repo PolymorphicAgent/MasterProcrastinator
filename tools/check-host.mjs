@@ -19,10 +19,11 @@
 // (a --dev server's folder), a CSP's text (only the names of the directives that differ), or an absolute path.
 //
 // `switch-over` (v1.3.9) checks the two answers that protect the way back: /next.html is a 308 to /, and a missing file under /v1/
-// is the server's /v1/ page. It is registered here and runs only where ORIGIN_IDS and PUBLIC_IDS list it.
+// is the server's /v1/ page. It is the last check of both lists (the 12th line of --public).
 //
-// `private-paths` probes the fixed private files, the encoded spellings, /__dev/ and /real.html (the dev server's real-mode
-// page, a 404 in production since v1.3.1), then each private directory (tests/, docs/, proposals/, tools/, node_modules/) and
+// `private-paths` probes the fixed private files (classic's old root `/js/app.js` and `/css/styles.css` and the retired dev page
+// `/real.html` are 404s since the switch-over), the encoded spellings (which start inside an allowed directory, `/src/` and `/v1/`),
+// /__dev/, then each private directory (tests/, docs/, proposals/, tools/, node_modules/) and
 // each DEV_ONLY entry with a directory probe and the first file under it.
 //
 // Importing this file prints nothing and starts nothing.
@@ -37,8 +38,8 @@ import zlib from 'node:zlib';
 export const USAGE = 'usage: node tools/check-host.mjs (--origin <http(s)://host[:port]> | --public <https://host>) [--repo <dir>] [--json]';
 
 /** The checks of each mode, in the order they run. A test pins these lists: a check that is dropped must fail it. */
-export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip']);
-export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered']);
+export const ORIGIN_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over']);
+export const PUBLIC_IDS = Object.freeze(['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'switch-over']);
 
 const USER_AGENT = 'mp-check-host/1';
 const TIMEOUT_MS = 15_000;
@@ -328,8 +329,8 @@ export function probesFromHtml(html, basePath = '/') {
 
 const FIXED_PRIVATE = [
   '/package.json', '/package-lock.json', '/server/mp-server.mjs', '/deploy/.env', '/.git/HEAD', '/latest.json', '/.env',
-  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/', '/real.html',
-  '/..%2fpackage.json', '/%2e%2e/package.json', '/js/..%2f..%2fpackage.json', '/js%5capp.js', '/index.html%00',
+  '/__dev/ref/live1.0/', '/__dev/fault', '/__dev/', '/real.html', '/js/app.js', '/css/styles.css',
+  '/..%2fpackage.json', '/%2e%2e/package.json', '/src/..%2f..%2fpackage.json', '/src%5cmain.js', '/v1/..%2f..%2fpackage.json', '/index.html%00',
 ];
 const FIXED_PRIVATE_DIRS = ['tests/', 'docs/', 'proposals/', 'tools/', 'node_modules/'];
 

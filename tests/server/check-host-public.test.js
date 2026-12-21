@@ -2,6 +2,10 @@
 // Cloudflare: the transport maps https://fake.test to the proxy and http://fake.test to a server that answers the redirect, so no
 // request leaves this machine and nothing contacts a real host. Each mode lists the exact set of ids that fail; every other id
 // must pass.
+//
+// Changes on purpose at the switch-over (v1.3.9, item 7(d)): the `switch-over` check also fetches the /v1/ page (a missing file under /v1/), which is an
+// HTML page with the server's own Cache-Control and CSP, so an edge that rewrites every HTML answer, adds a max-age to it or changes its policy also fails
+// `switch-over`: the cases below list it beside the check they were written for.
 
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,7 +15,7 @@ import { REPO_ROOT, startServer } from '../helpers/mpserver.js';
 import { isVersionedVendorPath } from '../../server/lib/headers.mjs';
 
 const HOST = 'fake.test';
-const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered'];
+const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'https-redirect', 'cache-as-delivered', 'switch-over'];
 
 let upstream;
 let proxy;
@@ -97,20 +101,22 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
     mode = { edge: defaults.edge, redirect: defaults.redirect };
     const lines = [];
     assert.equal(await main(['--public', `https://${HOST}`, '--repo', REPO_ROOT], { transport, out: (l) => lines.push(l) }), 0);
-    assert.match(lines.at(-1), /: 11 checks, 0 failed, 0 warnings$/);
+    assert.match(lines.at(-1), /: 12 checks, 0 failed, 0 warnings$/);
   });
 
-  test('an injected <script> or <style> in the HTML: only bytes, as "injected markup"', async () => {
+  test('an injected <script> or <style> in the HTML: bytes, as "injected markup", and the /v1/ page of switch-over', async () => {
     for (const tag of ['<script>window.x=1</script>', '<style>body{}</style>']) {
       const results = await runWith((res) => (isHtml(res) ? { ...res, body: Buffer.from(res.body.toString('utf8').replace('</head>', `${tag}</head>`)) } : res));
-      assert.deepEqual(failing(results), ['bytes'], tag);
+      assert.deepEqual(failing(results), ['bytes', 'switch-over'], tag);
       assert.match(detail(results, 'bytes'), /injected markup/);
+      assert.match(detail(results, 'switch-over'), /\/v1\/mp-check-host-missing/, 'the /v1/ page is no longer the server\'s');
     }
   });
 
-  test(', max-age=14400 appended to the Cache-Control of CSS, JS and HTML: cache-control and cache-as-delivered (the vendor file stays immutable)', async () => {
+  test(', max-age=14400 appended to the Cache-Control of CSS, JS and HTML: cache-control, cache-as-delivered and switch-over (the vendor file stays immutable)', async () => {
     const results = await runWith((res) => (isStatic(res) && unversioned(res) ? withHeader(res, 'cache-control', `${res.headers['cache-control']}, max-age=14400`) : res));
-    assert.deepEqual(failing(results), ['cache-as-delivered', 'cache-control']);
+    assert.deepEqual(failing(results), ['cache-as-delivered', 'cache-control', 'switch-over']);
+    assert.match(detail(results, 'switch-over'), /\/v1\/mp-check-host-missing: Cache-Control is no-cache, max-age=14400/);
     assert.match(detail(results, 'cache-as-delivered'), /added max-age or s-maxage/);
     assert.match(detail(results, 'cache-control'), /added max-age or s-maxage/);
     assert.ok(!/vendor\//.test(detail(results, 'cache-control')), 'the versioned vendor files keep their immutable value and pass');
@@ -165,21 +171,23 @@ describe('check-host --public through a proxy that plays Cloudflare', () => {
     assert.deepEqual(noHeader.map((r) => r.id), ['challenge'], 'the all-403 HTML pattern, without the header');
   });
 
-  test('the CSP replaced by Report-Only: only csp', async () => {
+  test('the CSP replaced by Report-Only: csp and switch-over', async () => {
     const results = await runWith((res) => {
       if (!res.headers['content-security-policy']) return res;
       const { 'content-security-policy': policy, ...rest } = res.headers;
       return { ...res, headers: { ...rest, 'content-security-policy-report-only': policy } };
     });
-    assert.deepEqual(failing(results), ['csp']);
+    assert.deepEqual(failing(results), ['csp', 'switch-over']);
     assert.match(detail(results, 'csp'), /CSP_MODE is set to report-only/);
+    assert.match(detail(results, 'switch-over'), /\/v1\/mp-check-host-missing: CSP_MODE is set to report-only/);
   });
 
-  test('a Report-Only policy with a report-uri on another origin added beside the enforced one (Page Shield): only csp', async () => {
+  test('a Report-Only policy with a report-uri on another origin added beside the enforced one (Page Shield): csp and switch-over', async () => {
     const results = await runWith((res) =>
       (res.headers['content-security-policy'] ? withHeader(res, 'content-security-policy-report-only', "script-src 'none'; report-uri https://csp-reporting.example/r") : res));
-    assert.deepEqual(failing(results), ['csp']);
+    assert.deepEqual(failing(results), ['csp', 'switch-over']);
     assert.match(detail(results, 'csp'), /Page Shield/);
+    assert.match(detail(results, 'switch-over'), /Page Shield/);
     assert.ok(!detail(results, 'csp').includes('csp-reporting'));
   });
 

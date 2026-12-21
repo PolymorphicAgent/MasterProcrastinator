@@ -24,11 +24,10 @@
 //      it becomes the /v1/ page (below); `/v1` without its slash included. A POST was refused at step 5.
 //   7. --dev only: /__dev/ref/<name>/...; any other /__dev/... is 404. In production no /__dev/ route exists: such a path
 //      falls through to the static files like any other path (GET 404, POST 405).
-//   7b. --dev only: /real.html, next.html with its storage mode switched to real (realpage.mjs, v1.3.1). In production it
-//      is no route: step 9 says 404.
 //   8. /sw.js: the first active fault worker (dev), else the root's own sw.js when it is a regular file whose real path is
 //      <real root>/sw.js, else the built-in tombstone (tombstone.mjs). It is a route, not an allowlist entry: sw.js joins the
 //      allowlist only in v1.7.1, and then the real file wins with no change here.
+//   8b. /next.html (v1.3.9): 308 to / (the query kept when printable), in both modes, whether or not the file exists.
 //   9. The static files: the first allowlist check, path resolution, the second check (on the real path), then the file.
 //
 // A refused request gets the same fixed body as a missing file ("Not found") for everything that decodes, so nothing
@@ -44,7 +43,6 @@
 // at most the error's code or name (log.mjs), never a message, a URL, a header or an address; a client that left prints
 // nothing.
 
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { isAllowed } from './allowlist.mjs';
@@ -58,7 +56,6 @@ import { createRefStore } from './gitref.mjs';
 import { rewriteCdnUrls } from './refrewrite.mjs';
 import { mimeFor } from './mime.mjs';
 import { isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, withFsRetry } from './paths.mjs';
-import { realPageOf } from './realpage.mjs';
 import { createStatic } from './static.mjs';
 import { TOMBSTONE_JS } from './tombstone.mjs';
 import { V1_PAGE } from './v1page.mjs';
@@ -237,9 +234,9 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
 
   const files = createStatic({ baseHeaders, csp: (pathname, mime) => cspHeaders(pathname, mime, { cspMode }) });
 
-  function redirect(res, req, location, query) {
+  function redirect(res, req, location, query, status = 301) {
     const safeQuery = query && /^[\x21-\x7e]*$/.test(query) ? `?${query}` : '';
-    text(res, req, 301, 'Moved Permanently', { Location: location + safeQuery });
+    text(res, req, status, status === 308 ? 'Permanent Redirect' : 'Moved Permanently', { Location: location + safeQuery });
   }
 
   /**
@@ -314,12 +311,14 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       return notFound(res, req);
     }
 
-    // 7b. /real.html (dev only): next.html with its mode marker swapped. Exactly this path, case-sensitive, no trailing slash:
-    // another spelling falls to step 9, where real.html is on no allowlist (404). In production this is no route.
-    if (dev && segments.length === 1 && segments[0] === 'real.html' && !trailingSlash) return serveRealPage(req, res);
-
     // 8. /sw.js, exactly and case-sensitively (a trailing slash or another case is no route: step 9 says 404).
     if (segments.length === 1 && segments[0] === 'sw.js' && !trailingSlash) return serveWorker(req, res);
+
+    // 8b. /next.html (v1.3.9): the preview's old address answers 308 to the root and keeps a printable query (an old bookmark's
+    // ?v2 survives). Exactly this path, case-sensitive, no trailing slash, as /sw.js: any other spelling falls to step 9 (404).
+    // It answers whether or not a next.html exists on disk. The base headers (Cache-Control: no-cache, so a rollback that serves
+    // /next.html again is not hidden by a cached 308) and no CSP.
+    if (segments.length === 1 && segments[0] === 'next.html' && !trailingSlash) return redirect(res, req, '/', query, 308);
 
     // 9. The static files. First check: the decoded segments, before the file system is touched, so a private directory
     // gets no redirect that would reveal it exists. The second check runs inside resolveFile on every canonical real
@@ -393,35 +392,6 @@ export function createMpServer({ root, dev = false, host = '127.0.0.1', refStore
       if (!isNotFoundError(err)) return unavailable(res, req, err);
     }
     return files.serveBody(req, res, { body: TOMBSTONE_JS, mime });
-  }
-
-  /**
-   * GET /real.html (dev only): the bytes of the root's next.html with its one PREVIEW_MARKER replaced by REAL_MARKER
-   * (realpage.mjs). next.html is resolved as sw.js is (a link out of the root is not followed); a missing one is the fixed 404.
-   * A next.html with no marker or more than one is a 500 and one fixed stderr line. The body is a Buffer, so the static
-   * responder does not memoise it and an edit of next.html shows at the next request. It gets the new-app CSP like next.html.
-   */
-  async function serveRealPage(req, res) {
-    const mime = 'text/html; charset=utf-8';
-    const allow = (relPath) => (CASE_INSENSITIVE_FS ? relPath.toLowerCase() : relPath) === 'next.html';
-    let bytes;
-    try {
-      bytes = await withFsRetry(async () => {
-        const root = await getRealRoot();
-        const r = root ? await resolveFile(root, ['next.html'], { allow }) : null;
-        return r?.ok && r.file ? await fs.promises.readFile(r.file) : null;
-      });
-    } catch (err) {
-      if (res.headersSent) return res.destroy();
-      return isNotFoundError(err) ? notFound(res, req) : unavailable(res, req, err);
-    }
-    if (bytes === null) return notFound(res, req);
-    const body = realPageOf(bytes);
-    if (body === null) {
-      console.error('mp-server: real.html could not be made (marker)');
-      return text(res, req, 500, 'Internal server error');
-    }
-    return files.serveBody(req, res, { body, mime, headers: cspHeaders('real.html', mime, { cspMode }) });
   }
 
   /** /api/health: the bytes of {"ok":true,"reminders":"<state>"}, nothing else. v1.1.6's check-host fails on "misconfigured". */

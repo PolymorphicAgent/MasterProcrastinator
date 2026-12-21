@@ -12,7 +12,7 @@ import { DEV_ONLY } from '../../server/lib/allowlist.mjs';
 import { ORIGIN_IDS, buildPrivateProbes, firstFileUnder, main, probesFromHtml, runChecks, urlPathOf } from '../../tools/check-host.mjs';
 import { REPO_ROOT, copyServer, request, startServer } from '../helpers/mpserver.js';
 
-const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip'];
+const EXPECTED_IDS = ['content-type', 'cache-control', 'security-headers', 'hsts', 'csp', 'private-paths', 'sw-js', 'bytes', 'health', 'etag', 'gzip', 'switch-over'];
 
 let tmp;
 before(() => {
@@ -110,7 +110,7 @@ describe('check-host --origin on a production server over the repository', () =>
       assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT], { out: (l) => lines.push(l) }), 0);
       assert.equal(lines.length, EXPECTED_IDS.length + 1);
       EXPECTED_IDS.forEach((id, i) => assert.match(lines[i], new RegExp(`^ok ${id} `)));
-      assert.match(lines.at(-1), /: 11 checks, 0 failed, 0 warnings$/);
+      assert.match(lines.at(-1), /: 12 checks, 0 failed, 0 warnings$/);
       const json = [];
       assert.equal(await main(['--origin', srv.url, '--repo', REPO_ROOT, '--json'], { out: (l) => json.push(l) }), 0);
       assert.deepEqual(JSON.parse(json.join('\n')).map((r) => r.id), EXPECTED_IDS);
@@ -140,24 +140,23 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
       [HARNESS_PROBE.urlPath]: 200, // a dev server serves tests/harness/ (src/ is in SITE since v1.3.1, so it is no probe)
       '/__dev/fault': 405,
       '/__dev/ref/live1.0/': 200, // git is available here, so the copy of 1.0 is served
-      '/real.html': 200, // v1.3.1: the dev server's real-mode page
+      // Changes on purpose at the switch-over (v1.3.9): /real.html is retired (a 404 in every mode), so it is no longer a 200 probe here.
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
     assert.match(detail(r, 'security-headers'), /X-MP-Root present \(a --dev server\)/);
-    assert.equal(problems.length, 4, 'the probed harness file, /__dev/fault, the copy of 1.0 and /real.html');
+    assert.equal(problems.length, 3, 'the probed harness file, /__dev/fault and the copy of 1.0 (/real.html, /js/app.js and /css/styles.css are 404s since the switch-over)');
     assert.ok(!detail(r, 'security-headers').includes(REPO_ROOT), 'the folder X-MP-Root names is never printed');
   });
 
   test('a --dev server over a copy that is not a repository: the same ids, through the probed files and /__dev/fault, without git', async () => {
-    // The probed file of tests/harness (whichever sorts first today) is copied in, so it is a 200 probe; the copy holds next.html, so /real.html is one too.
+    // The probed file of tests/harness (whichever sorts first today) is copied in, so it is a 200 probe.
     const { script } = makeCopy(copyOf(HARNESS_PROBE));
     const { results: r, problems } = await checkProbes({ dev: true, script }, {
       [HARNESS_PROBE.urlPath]: 200,
       '/__dev/fault': 405,
-      '/real.html': 200,
     });
     assert.deepEqual(failing(r), ['hsts', 'private-paths', 'security-headers']);
-    assert.equal(problems.length, 3, 'the probed file, /__dev/fault and /real.html: no git history in the copy, so the probe of 1.0 is a 404');
+    assert.equal(problems.length, 2, 'the probed file and /__dev/fault: no git history in the copy, so the probe of 1.0 is a 404');
     namedInDetail(r, problems);
   });
 
@@ -180,10 +179,12 @@ describe('check-host --origin: each negative case fails exactly its ids', () => 
     namedInDetail(r, problems);
   });
 
-  test('CSP_MODE=report-only: only csp, with the CSP_MODE text', async () => {
+  // Changes on purpose at the switch-over (v1.3.9): the `switch-over` check judges the /v1/ page's own policy, so a Report-Only server fails it as well.
+  test('CSP_MODE=report-only: csp and switch-over, each with the CSP_MODE text', async () => {
     const r = await check({ dev: false, env: { CSP_MODE: 'report-only' } });
-    assert.deepEqual(failing(r), ['csp']);
+    assert.deepEqual(failing(r), ['csp', 'switch-over']);
     assert.match(detail(r, 'csp'), /CSP_MODE is set to report-only/);
+    assert.match(detail(r, 'switch-over'), /CSP_MODE is set to report-only/);
   });
 
   test('a byte added to index.html in the served copy: only bytes (gzip compares with the identity body as served)', async () => {
@@ -274,9 +275,8 @@ describe('check-host cache-as-delivered probes /v1/ (v1.3.9, item 7(b))', () => 
   });
 });
 
-// v1.3.9 (item 7(d)): the `switch-over` check against the repository's own server. The /v1/ page half is right before and after the
-// switch (Part 1a built the page); the /next.html half is the 308 only once the route exists, so here a failure may name /next.html
-// paths and nothing else.
+// v1.3.9 (item 7(d)): the `switch-over` check against the repository's own server: the 308 for /next.html (the route of the switch commit) and
+// the /v1/ page (Part 1a) both pass, in both modes, over the dev server and over a production copy.
 describe('check-host switch-over against real servers (v1.3.9, item 7(d))', () => {
   const run = async (startOptions, mode) => {
     const srv = await startServer(startOptions);
@@ -286,13 +286,12 @@ describe('check-host switch-over against real servers (v1.3.9, item 7(d))', () =
       await srv.stop();
     }
   };
-  const namesOnlyNext = (r) => r.ok || (/^\d+ of 3 failed: /.test(r.detail) && !r.detail.includes('/v1/') && /\/next\.html/.test(r.detail));
 
-  test('the dev server and a production copy: the /v1/ page is the one the check expects, byte for byte, with the classic CSP', async () => {
+  test('the dev server and a production copy: /next.html is the 308 and the /v1/ page is the one the check expects, byte for byte, with the classic CSP', async () => {
     const { script } = makeCopy();
     for (const [options, mode] of [[{ dev: true }, 'origin'], [{ dev: false, script }, 'origin'], [{ dev: false, script }, 'public']]) {
       const r = await run(options, mode);
-      assert.ok(namesOnlyNext(r), r.detail);
+      assert.equal(r.ok, true, r.detail);
     }
   });
 

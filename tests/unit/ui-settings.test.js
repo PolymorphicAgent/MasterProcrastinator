@@ -1089,7 +1089,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
   const realFetch = globalThis.fetch;
   beforeEach(() => {
     forgetFetched();
-    globalThis.fetch = async (url) => ({ status: 200, text: async () => (url === 'src/ABOUT.md' ? '# T\n\ntext\n' : '# Version 1.3\n\n## A\n- x\n') });
+    globalThis.fetch = async (url) => ({ status: 200, text: async () => (url === 'ABOUT.md' ? '# T\n\ntext\n' : '# Version 1.3\n\n## A\n- x\n') });
   });
   afterEach(() => { globalThis.fetch = realFetch; });
   const surfaces = () => ({
@@ -1174,7 +1174,7 @@ describe('buildAbout', () => {
   afterEach(() => { globalThis.fetch = realFetch; });
 
   test('the head row, the notes of the current minor, ABOUT, then the Classic version block', async () => {
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.className, 'about');
     const [head, details, md, title, classic] = root.children;
@@ -1209,11 +1209,11 @@ describe('buildAbout', () => {
     assert.equal(classic.children[2].textContent, 'Open classic version');
     assert.equal(classic.children.length, 3);
     assert.equal(root.children.length, 5);
-    assert.deepEqual(calls.sort(), ['src/ABOUT.md', 'version-readmes/1.3.md']);
+    assert.deepEqual(calls.sort(), ['ABOUT.md', 'version-readmes/1.3.md']);
   });
 
   test('preview mode adds the preview note right after the head row and says the preview texts, never the real one', async () => {
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' });
     assert.equal(root.children[1].className, 'hint-line');
     assert.equal(root.children[1].textContent, ABOUT_PREVIEW_NOTE);
@@ -1224,10 +1224,10 @@ describe('buildAbout', () => {
   });
 
   test('a minor with no notes file shows no details and fetches no notes', async () => {
-    stub({ 'src/ABOUT.md': ABOUT });
+    stub({ 'ABOUT.md': ABOUT });
     const root = await buildAbout(fakeDoc(), { version: '1.4.0', mode: 'real', local: fakeChoice() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
-    assert.deepEqual(calls, ['src/ABOUT.md']);
+    assert.deepEqual(calls, ['ABOUT.md']);
     assert.equal(root.children[0].children[1].children[1].textContent, 'v1.4.0');
   });
 
@@ -1238,11 +1238,11 @@ describe('buildAbout', () => {
     assert.equal(root.className, 'hint-line');
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
     forgetFetched();
-    stub({ 'src/ABOUT.md': ABOUT });
+    stub({ 'ABOUT.md': ABOUT });
     root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
     forgetFetched();
-    stub({ 'src/ABOUT.md': 'x <script>alert(1)</script>', 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': 'x <script>alert(1)</script>', 'version-readmes/1.3.md': NOTES });
     root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() });
     assert.equal(root.textContent, ABOUT_FAILED_TEXT);
   });
@@ -1250,7 +1250,7 @@ describe('buildAbout', () => {
   test('a failure is not remembered: a second call, with the files back, builds the panel', async () => {
     stub({});
     assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).textContent, ABOUT_FAILED_TEXT);
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     assert.equal((await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: fakeChoice() })).className, 'about');
   });
 
@@ -1259,7 +1259,7 @@ describe('buildAbout', () => {
   const switchOf = (root) => root.byClass('switch')[0];
   const inputOf = (root) => switchOf(root).all((n) => n.tagName === 'INPUT')[0];
   const built = async (local, extra = {}, doc = fakeDoc()) => {
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     return buildAbout(doc, { version: '1.3.9', mode: 'real', local, toast: () => {}, ...extra });
   };
 
@@ -1391,7 +1391,7 @@ describe('buildAbout', () => {
   });
 
   test('preview mode shows no switch, needs no local and never reads the key', async () => {
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     const root = await buildAbout(fakeDoc(), { version: '1.3.3', mode: 'preview' });
     assert.equal(root.byClass('switch').length, 0);
     assert.deepEqual(root.byClass('classic')[0].children.map((c) => c.tagName), ['P', 'A']);
@@ -1403,7 +1403,7 @@ describe('buildAbout', () => {
   });
 
   test('real mode without a usable local is a TypeError naming local, before anything is fetched', async () => {
-    stub({ 'src/ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
+    stub({ 'ABOUT.md': ABOUT, 'version-readmes/1.3.md': NOTES });
     await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real' }), { name: 'TypeError', message: /buildAbout: local/ });
     await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: null }), /buildAbout: local/);
     await assert.rejects(buildAbout(fakeDoc(), { version: '1.3.3', mode: 'real', local: { get() {}, set() {}, remove() {} } }), /buildAbout: local/);
@@ -1491,11 +1491,11 @@ describe('runFirstLoad', () => {
     const whatsnew = await go({ local: fakeLocal({ 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.2.5' }) });
     assert.deepEqual(whatsnew, { shown: null, why: 'unavailable', saved: null });
     assert.deepEqual(calls.filter((c) => c[0] === 'run'), []);
-    assert.deepEqual(calls.filter((c) => c[0] === 'fetch').map((c) => c[1]), ['src/ABOUT.md', 'version-readmes/1.3.md']);
+    assert.deepEqual(calls.filter((c) => c[0] === 'fetch').map((c) => c[1]), ['ABOUT.md', 'version-readmes/1.3.md']);
   });
 
   test('a menu open when the dialog would open: busy, nothing marked, and the dialog never opens (the fetches ran first)', async () => {
-    globalThis.fetch = async (url) => { calls.push(['fetch', url]); return { status: 200, text: async () => (url === 'src/ABOUT.md' ? '# T\n\ntext\n' : '# Version 1.3\n\n## A\n- x\n') }; };
+    globalThis.fetch = async (url) => { calls.push(['fetch', url]); return { status: 200, text: async () => (url === 'ABOUT.md' ? '# T\n\ntext\n' : '# Version 1.3\n\n## A\n- x\n') }; };
     const about = await go({ doc: { menuOpen: true } });
     assert.deepEqual(about, { shown: null, why: 'busy', saved: null });
     const whatsnew = await go({ doc: { menuOpen: true }, local: fakeLocal({ 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.2.5' }) });

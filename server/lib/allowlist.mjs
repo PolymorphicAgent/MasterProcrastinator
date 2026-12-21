@@ -4,9 +4,10 @@
 // v1.1.6's agreement test, the stamp (v1.3.1) and v1.7.1's precacheFiles can import it.
 //
 // A version that adds served paths adds them here, to the Dockerfile and to .dockerignore in one commit (v1.1.6's
-// agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js is inside js/). v1.3.0 adds `v1/`, the classic
-// snapshot (served until it retires with classic, never dev-only). v1.3.1 adds `next.html`, `version.json`, `src/` (dev-only
-// until then) and `styles/`, the new app (roadmap §7 v1.3.1).
+// agreement test enforces that). v1.1.2-v1.1.4 add no top-level path (js/store.js was inside js/). v1.3.0 adds `v1/`, the classic
+// snapshot (served until it retires with classic, never dev-only). v1.3.1 adds `next.html`, `version.json`, `src/` and `styles/`,
+// the new app (roadmap §7 v1.3.1). v1.3.9, the switch-over, takes `next.html`, `js/` and `css/` out: the root `index.html` is
+// the new app and classic lives only in `v1/`; `/next.html` is a route (a 308 to `/`), not a file.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,10 +17,7 @@ import { checkSegment } from './paths.mjs';
 export const SITE = Object.freeze([
   { path: 'index.html', kind: 'file' },
   { path: 'ABOUT.md', kind: 'file' },
-  { path: 'next.html', kind: 'file' },
   { path: 'version.json', kind: 'file' },
-  { path: 'js/', kind: 'dir' },
-  { path: 'css/', kind: 'dir' },
   { path: 'img/', kind: 'dir' },
   { path: 'vendor/', kind: 'dir' },
   { path: 'version-readmes/', kind: 'dir' },

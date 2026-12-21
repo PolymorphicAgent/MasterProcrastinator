@@ -1,6 +1,9 @@
 // The allowlist at the server (v1.1.5 items 1-5): nothing outside it is served, in either mode, by any spelling or link;
 // every refusal is the same 404 (400 for a target that isn't a path or doesn't decode); the request order; the MIME map.
 //
+// Changes on purpose at the switch-over (v1.3.9, item 20): js/ and css/ left SITE, so the carriers (an allowed directory with a probe file, a link target,
+// an encoded spelling) are src/ and styles/ (`/%73rc/…` for `/src/…`); the cases of /v1/ are unchanged.
+//
 // The site is a throwaway folder built from SITE (so the test follows the allowlist when a later version extends it) plus
 // private files that carry the marker "PRIVATE:" and dev-only files that carry "DEVONLY:". The central check is the
 // invariant at the end of the file: no response of a production server ever holds either marker, and no response of a dev
@@ -71,7 +74,7 @@ function buildSite() {
   for (const f of PRIVATE_FILES) put(root, f, `PRIVATE:${f}`);
   for (const f of DEV_FILES) put(root, f, `DEVONLY:${f}`);
   put(root, 'src/m.js', 'PUBLIC:src/m.js');
-  put(root, 'js/.hidden.js', 'PRIVATE:js/.hidden.js');
+  put(root, 'src/.hidden.js', 'PRIVATE:src/.hidden.js');
   put(root, 'tests/harness/index.html', 'DEVONLY:tests/harness/index.html');
   const links = [];
   for (const entry of SITE.filter((e) => e.kind === 'dir')) {
@@ -128,7 +131,7 @@ for (const dev of [false, true]) {
         paths.push(`/${d}`, `/${d}/`, `/${d}/x.txt`, `/${d}/sub/`, `/${d}/sub`, `/${d}/sub/y.txt`, `/${d}/index.html`);
       }
       for (const f of PRIVATE_FILES.filter((f) => !f.startsWith('.'))) paths.push(`/${f}`, `/${f}/`);
-      paths.push('/.git/HEAD', '/.git/', '/.git', '/deploy/.env', '/.env', '/.gitignore', '/js/.hidden.js', '/tests/unit/x.test.js');
+      paths.push('/.git/HEAD', '/.git/', '/.git', '/deploy/.env', '/.env', '/.gitignore', '/src/.hidden.js', '/tests/unit/x.test.js');
       for (const p of paths) await expect404(p);
     });
 
@@ -148,35 +151,35 @@ for (const dev of [false, true]) {
       }
       if (!dev) for (const p of ['/Tests/Harness/p.html', '/TESTS/HARNESS/p.html']) await expect404(p);
       // src/ is public in both modes from v1.3.1, so its case variants fold like the other allowed paths
-      for (const p of ['/SRC/m.js', '/Src/m.js', '/JS/probe.js', '/Js/probe.js', '/CSS/probe.js', '/INDEX.HTML', '/index.HTML', '/about.md', '/About.MD', '/VENDOR/probe.js', '/Version-Readmes/probe.js']) {
+      for (const p of ['/SRC/m.js', '/Src/m.js', '/SRC/probe.js', '/Src/probe.js', '/STYLES/probe.js', '/INDEX.HTML', '/index.HTML', '/about.md', '/About.MD', '/VENDOR/probe.js', '/Version-Readmes/probe.js']) {
         const r = await get(p);
         assert.equal(r.status, CASE_FOLDS ? 200 : 404, `${p} -> ${r.status}`);
         if (!CASE_FOLDS) assert.equal(r.text, FIXED_404, p);
         else assert.match(r.text, /^PUBLIC:/, p);
       }
       // a spelling that wins at the first check still has to pass the second one, on the canonical real path
-      assert.equal((await get('/JS/../SERVER/x.txt')).status, 404);
+      assert.equal((await get('/SRC/../SERVER/x.txt')).status, 404);
     });
 
     test('encoded spellings: they decode to the same path and meet the same rules', async () => {
-      for (const p of ['/%73erver/x.txt', '/%53ERVER/x.txt', '/server%2fx.txt', '/server%2Fx.txt', '/%2e%2e/server/x.txt', '/js/%2e%2e/server/x.txt', '/js%2f..%2fserver%2fx.txt',
-        '/js/..%2fserver/x.txt', '/%252e%252e/x', '/%2573erver/x.txt', '/package%2ejson', '/%70ackage.json', '/%2Egit/HEAD', '/%2egit%2fHEAD', '/js/%2ehidden.js', '/deploy%2f%2eenv']) {
+      for (const p of ['/%73erver/x.txt', '/%53ERVER/x.txt', '/server%2fx.txt', '/server%2Fx.txt', '/%2e%2e/server/x.txt', '/src/%2e%2e/server/x.txt', '/src%2f..%2fserver%2fx.txt',
+        '/src/..%2fserver/x.txt', '/%252e%252e/x', '/%2573erver/x.txt', '/package%2ejson', '/%70ackage.json', '/%2Egit/HEAD', '/%2egit%2fHEAD', '/src/%2ehidden.js', '/deploy%2f%2eenv']) {
         await expect404(p);
       }
       // the same decoding serves an allowed file by any spelling
-      for (const p of ['/%6As/probe.js', '/js/%70robe.js', '/js%2fprobe.js', '/js%2Fprobe.js', '/%6a%73/%70%72%6f%62%65%2e%6a%73']) {
+      for (const p of ['/%73rc/probe.js', '/src/%70robe.js', '/src%2fprobe.js', '/src%2Fprobe.js', '/%73%72%63/%70%72%6f%62%65%2e%6a%73']) {
         const r = await get(p);
         assert.equal(r.status, 200, p);
-        assert.equal(r.text, 'PUBLIC:js/probe.js', p);
+        assert.equal(r.text, 'PUBLIC:src/probe.js', p);
       }
     });
 
     test('a trailing slash on a file is 404; empty and "." segments are dropped (the file is still served)', async () => {
-      for (const p of ['/js/probe.js/', '/index.html/', '/ABOUT.md/', '/js/sub/deep.css/', '/js/probe.js//', '/js/probe.js/.']) await expect404(p);
-      for (const p of ['//js//probe.js', '/./js/probe.js', '/js/./probe.js', '/js//probe.js', '///js/probe.js']) {
+      for (const p of ['/src/probe.js/', '/index.html/', '/ABOUT.md/', '/src/sub/deep.css/', '/src/probe.js//', '/src/probe.js/.']) await expect404(p);
+      for (const p of ['//src//probe.js', '/./src/probe.js', '/src/./probe.js', '/src//probe.js', '///src/probe.js']) {
         const r = await get(p);
         assert.equal(r.status, 200, p);
-        assert.equal(r.text, 'PUBLIC:js/probe.js', p);
+        assert.equal(r.text, 'PUBLIC:src/probe.js', p);
       }
       assert.equal((await get('//')).text, 'PUBLIC:index.html');
     });
@@ -217,13 +220,13 @@ for (const dev of [false, true]) {
     });
 
     test('a link to the root only reaches what the allowlist lists', async () => {
-      const link = 'js/to-root';
-      assert.equal((await get(`/${link}/js/probe.js`)).text, 'PUBLIC:js/probe.js');
+      const link = 'src/to-root';
+      assert.equal((await get(`/${link}/src/probe.js`)).text, 'PUBLIC:src/probe.js');
       assert.equal((await get(`/${link}/ABOUT.md`)).text, 'PUBLIC:ABOUT.md');
       for (const p of ['docs/x.txt', 'package.json', 'server/x.txt', '.env', 'README.md', 'deploy/x.txt']) await expect404(`/${link}/${p}`);
       // a link to a link to the root
-      assert.equal((await get(`/${link}/js/to-root/css/probe.js`)).text, 'PUBLIC:css/probe.js');
-      await expect404(`/${link}/js/to-root/docs/x.txt`);
+      assert.equal((await get(`/${link}/src/to-root/styles/probe.js`)).text, 'PUBLIC:styles/probe.js');
+      await expect404(`/${link}/src/to-root/docs/x.txt`);
     });
 
     test('a junction (win32) or symlink (POSIX) out of the root, placed inside every allowed folder: 404, the body never the secret', async () => {
@@ -268,18 +271,18 @@ for (const dev of [false, true]) {
         assert.equal(r.status, 200, p);
         assert.deepEqual(r.body, p.startsWith('/?') ? (await get('/')).body : plain.body, p);
       }
-      for (const p of ['/js/probe.js%3Fv=1.1', '/deploy/.env%3F', '/js/probe.js%3f', '/server/x.txt%3Fa']) await expect404(p);
-      const js = await get('/js/probe.js?v=1.1');
+      for (const p of ['/src/probe.js%3Fv=1.1', '/deploy/.env%3F', '/src/probe.js%3f', '/server/x.txt%3Fa']) await expect404(p);
+      const js = await get('/src/probe.js?v=1.1');
       assert.equal(js.headers['content-type'], 'text/javascript; charset=utf-8', 'the type comes from the path without the query');
-      assert.equal((await get('/js/sub/deep.css?x.html')).headers['content-type'], 'text/css; charset=utf-8');
+      assert.equal((await get('/src/sub/deep.css?x.html')).headers['content-type'], 'text/css; charset=utf-8');
     });
 
     test('traversal: /..%2f, %5c, %00, .git and deploy/.env are 404; a target that does not decode is 400', async () => {
-      for (const p of ['/..%2f', '/..%2fpackage.json', '/js/..%2f..%2fpackage.json', '/..%5c', '/js%5c..%5cpackage.json', '/%00', '/js/probe.js%00', '/js/probe.js%00.png', '/index.html%00',
-        '/.git/HEAD', '/deploy/.env', '/../site/index.html', '/js/../../outside/secret.txt', '/%2e%2e/outside/secret.txt', '/js/%2e%2e/%2e%2e/outside/secret.txt', '/..\\site/index.html']) {
+      for (const p of ['/..%2f', '/..%2fpackage.json', '/src/..%2f..%2fpackage.json', '/..%5c', '/src%5c..%5cpackage.json', '/%00', '/src/probe.js%00', '/src/probe.js%00.png', '/index.html%00',
+        '/.git/HEAD', '/deploy/.env', '/../site/index.html', '/src/../../outside/secret.txt', '/%2e%2e/outside/secret.txt', '/src/%2e%2e/%2e%2e/outside/secret.txt', '/..\\site/index.html']) {
         await expect404(p);
       }
-      for (const p of ['/%', '/%zz', '/js/%e0%a4%a', '/%c0%af', '/%ff', '/js/probe.js%']) {
+      for (const p of ['/%', '/%zz', '/src/%e0%a4%a', '/%c0%af', '/%ff', '/src/probe.js%']) {
         const r = await get(p);
         assert.equal(r.status, 400, p);
         assert.equal(r.text, 'Bad request\n', p);
@@ -287,17 +290,17 @@ for (const dev of [false, true]) {
     });
 
     test('the other segment refusals are 404: control characters, backslash, Windows-special characters, trailing dots and spaces, short names', async () => {
-      for (const p of ['/js/a%01b', '/js/a%1fb', '/js/a%7fb', '/js/a%0ab', '/js/a%0db', '/js%5cprobe.js', '/js/a%5cb', '/js/a:b', '/js/probe.js::$DATA', '/js/a*', '/js/a%22b', '/js/a<b', '/js/a>b', '/js/a|b',
-        '/js/probe.js.', '/js/probe.js%20', '/js/probe.js%20%20', '/js./probe.js', '/js%20/probe.js', '/JS~1/probe.js', '/js/PROBE~1.JS', '/js/a~9', '/C:/Windows/win.ini', '/c%3a/x']) {
+      for (const p of ['/src/a%01b', '/src/a%1fb', '/src/a%7fb', '/src/a%0ab', '/src/a%0db', '/src%5cprobe.js', '/src/a%5cb', '/src/a:b', '/src/probe.js::$DATA', '/src/a*', '/src/a%22b', '/src/a<b', '/src/a>b', '/src/a|b',
+        '/src/probe.js.', '/src/probe.js%20', '/src/probe.js%20%20', '/src./probe.js', '/src%20/probe.js', '/SRC~1/probe.js', '/src/PROBE~1.JS', '/src/a~9', '/C:/Windows/win.ini', '/c%3a/x']) {
         await expect404(p);
       }
     });
 
     test('every refusal is the same 404: same status, body and headers as a missing file; nothing of the request is echoed', async () => {
-      const missing = await get('/js/missing-file.js');
+      const missing = await get('/src/missing-file.js');
       assert.equal(missing.status, 404);
       const keys = ['content-type', 'cache-control', 'content-length', 'x-content-type-options', 'referrer-policy', 'cross-origin-opener-policy', 'permissions-policy', 'strict-transport-security'];
-      for (const p of ['/server/x.txt', '/.git/HEAD', '/js/..%2f..%2fx', '/js/a%00b', '/js/a:b', '/js/probe.js/', '/js/DISTINCTIVE-marker%3Cb%3E.js', '/package.json', '/js/escape/secret.txt', '/js/to-docs/x.txt']) {
+      for (const p of ['/server/x.txt', '/.git/HEAD', '/src/..%2f..%2fx', '/src/a%00b', '/src/a:b', '/src/probe.js/', '/src/DISTINCTIVE-marker%3Cb%3E.js', '/package.json', '/src/escape/secret.txt', '/src/to-docs/x.txt']) {
         const r = await get(p);
         assert.equal(r.status, 404, p);
         assert.equal(r.text, FIXED_404, p);
@@ -315,7 +318,7 @@ for (const dev of [false, true]) {
       for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
         // /__dev/fault is the one route that runs before the method check (step 3, so that its POST can work): in dev it answers
         // for itself (403 without the header, tests/server/fault.test.js), and in production it is no route and is 405 like the rest.
-        const paths = ['/', '/index.html', '/js/probe.js', '/js/', '/js', '/nope', '/server/x.txt', '/package.json', '/api/health', '/sw.js', '/__dev/ref/live1.0/'];
+        const paths = ['/', '/index.html', '/src/probe.js', '/src/', '/src', '/nope', '/server/x.txt', '/package.json', '/api/health', '/sw.js', '/__dev/ref/live1.0/'];
         if (!dev) paths.push('/__dev/fault');
         for (const p of paths) {
           const r = await get(p, { method });
@@ -326,7 +329,7 @@ for (const dev of [false, true]) {
         // step 2 comes first: the target is checked before the method is
         assert.equal((await get('/%zz', { method })).status, 400, `${method} /%zz`);
         assert.equal((await get('/..%2fx', { method })).status, 404, `${method} /..%2fx`);
-        assert.equal((await get('/js/a%00b', { method })).status, 404, `${method} NUL`);
+        assert.equal((await get('/src/a%00b', { method })).status, 404, `${method} NUL`);
       }
     });
 
@@ -352,7 +355,7 @@ for (const dev of [false, true]) {
       };
       const cases = [
         ['/server/x.txt', 404, 'a refused path'],
-        ['/js/missing-file.js', 404, 'a missing file'],
+        ['/src/missing-file.js', 404, 'a missing file'],
         ['/__dev/fault', dev ? 405 : 404, dev ? 'the dev fault route, which says 405 for HEAD' : 'no route in production'],
       ];
       const same = ['content-type', 'cache-control', 'x-content-type-options', 'referrer-policy', 'cross-origin-opener-policy', 'permissions-policy', 'strict-transport-security', 'allow'];
@@ -393,9 +396,9 @@ for (const dev of [false, true]) {
           }
           if (isDir) {
             seen.add(`${childRel}/`);
-            // follow a link one level, and only the ones under js/ (to-root leads back to the root: more would loop; the other
+            // follow a link one level, and only the ones under src/ (to-root leads back to the root: more would loop; the other
             // folders' links are covered by the link tests above, here only their names are asked for)
-            if (!e.isSymbolicLink() || rel.split('/')[0] === 'js') walk(childAbs, childRel, e.isSymbolicLink() ? depth + 1 : depth);
+            if (!e.isSymbolicLink() || rel.split('/')[0] === 'src') walk(childAbs, childRel, e.isSymbolicLink() ? depth + 1 : depth);
           }
         }
       };
@@ -477,17 +480,17 @@ describe('the production server answers no dev-only route, in a way that cannot 
   const shape = (r) => ({ status: r.status, text: r.text, type: r.headers['content-type'], cache: r.headers['cache-control'], allow: r.headers.allow, length: r.headers['content-length'] });
 
   test('GET is the 404 of a missing path and POST the 405 of any POST, whatever the headers', async () => {
-    const missing = shape(await request(prod, '/js/nothing-here'));
+    const missing = shape(await request(prod, '/src/nothing-here'));
     for (const p of ['/__dev/fault', '/__dev/ref/live1.0/', '/__dev/ref/live1.0/index.html', '/__dev/', '/__dev', '/__DEV/fault', '/%5f%5fdev/fault', '//__dev/fault', '/__dev//fault', '/__dev/other']) {
       assert.deepEqual(shape(await request(prod, p)), missing, `GET ${p}`);
       assert.deepEqual(shape(await request(prod, p, { headers: { 'X-MP-Dev': '1' } })), missing, `GET ${p} with X-MP-Dev`);
     }
     // on a folder that is a git checkout, where a dev server would answer /__dev/ref/live1.0/ with the classic 1.0 page
-    const missingHere = shape(await request(prodRepo, '/js/nothing-here'));
+    const missingHere = shape(await request(prodRepo, '/src/nothing-here'));
     for (const p of ['/__dev/ref/live1.0/', '/__dev/ref/live1.0/index.html', '/__DEV/ref/live1.0/', '/__dev/fault']) {
       assert.deepEqual(shape(await request(prodRepo, p)), missingHere, `GET ${p} on a checkout`);
     }
-    const post = shape(await request(prod, '/js/nothing-here', { method: 'POST' }));
+    const post = shape(await request(prod, '/src/nothing-here', { method: 'POST' }));
     assert.equal(post.status, 405);
     for (const p of ['/__dev/fault', '/__dev/ref/live1.0/', '/__DEV/fault']) {
       assert.deepEqual(shape(await request(prod, p, { method: 'POST', headers: { 'X-MP-Dev': '1', 'Content-Type': 'application/json' } })), post, `POST ${p}`);

@@ -4,7 +4,7 @@
 //     a hidden scheme by entity, a reference-style definition), and a clean text;
 //   - `projectMarkdownToHTML`: the heading offset (capped at 6), `dropTitle` (only a first depth-1 heading), and the exact output of
 //     `# T\n\n## S` at offset 2 with `dropTitle` (`<h4>S</h4>\n`);
-//   - the real files: every root new-app notes file of `NOTES_MINORS` and `src/ABOUT.md` pass the check, start with `# `, and render with no
+//   - the real files: every root new-app notes file of `NOTES_MINORS` and `ABOUT.md` pass the check, start with `# `, and render with no
 //     `<script`, `<img` or `on...=` (moved here from whatsnew.test.js: the function is this module's);
 //   - `renderProjectMarkdown` refuses a text with a problem without naming it; `fetchNotes` takes only a minor of `NOTES_MINORS`; a fetched text is
 //     cached and a failure is not.
@@ -105,9 +105,9 @@ describe('projectMarkdownToHTML', () => {
 
 describe('the project\'s own files', () => {
   const notes = NOTES_MINORS.map((m) => [`version-readmes/${m}.md`, read('version-readmes', `${m}.md`)]);
-  const files = [['src/ABOUT.md', read('src', 'ABOUT.md')], ...notes];
+  const files = [['ABOUT.md', read('ABOUT.md')], ...notes];
 
-  test('every new-app notes file of NOTES_MINORS and src/ABOUT.md pass checkProjectMarkdown and start with "# "', () => {
+  test('every new-app notes file of NOTES_MINORS and ABOUT.md pass checkProjectMarkdown and start with "# "', () => {
     assert.ok(notes.length >= 1, 'it reads at least the 1.3 notes');
     for (const [name, text] of files) {
       assert.deepEqual(checkProjectMarkdown(text), [], name);
@@ -126,8 +126,15 @@ describe('the project\'s own files', () => {
     }
   });
 
+  test('the root ABOUT.md (the new app\'s, since the switch-over) names no next.html and mentions the Always open classic switch', () => {
+    const about = read('ABOUT.md');
+    assert.doesNotMatch(about, /next\.html/);
+    assert.match(about, /\*\*Always open classic\*\*/);
+    assert.match(about, /\*\*Try the new version →\*\*/);
+  });
+
   test('ABOUT at offset 1 with its title dropped has h3 sections and no h1 or h2; the notes at offset 2 keep a title as h3', () => {
-    const about = projectMarkdownToHTML(read('src', 'ABOUT.md'), { headingOffset: 1, dropTitle: true });
+    const about = projectMarkdownToHTML(read('ABOUT.md'), { headingOffset: 1, dropTitle: true });
     assert.match(about, /<h3>The new version<\/h3>/);
     assert.doesNotMatch(about, /<h[12]>/);
     const whatsnew = projectMarkdownToHTML(read('version-readmes', '1.3.md'), { headingOffset: 2 });
@@ -169,9 +176,9 @@ describe('fetchAbout and fetchNotes', () => {
 
   test('each asks for its own relative path and resolves the text of a 200', async () => {
     globalThis.fetch = async (url) => { calls.push(url); return answer(200, `text of ${url}`); };
-    assert.equal(await fetchAbout(), 'text of src/ABOUT.md');
+    assert.equal(await fetchAbout(), 'text of ABOUT.md');
     assert.equal(await fetchNotes('1.3'), 'text of version-readmes/1.3.md');
-    assert.deepEqual(calls, ['src/ABOUT.md', 'version-readmes/1.3.md']);
+    assert.deepEqual(calls, ['ABOUT.md', 'version-readmes/1.3.md']);
   });
 
   test('a success is cached per page: the second call asks nothing', async () => {

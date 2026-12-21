@@ -345,6 +345,7 @@ describe('the scanner itself (planted sources)', () => {
     "await page.goto('/tests/harness/core.html');",
     "await page.goto('/tests/harness/core.html?x=1');",
     "readFileSync(classicPath('index.html'), 'utf8')",
+    "fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8')", // v1.3.9: the new app's page comes from paths.js; the literal 'index.html' is still refused above
     "readFileSync(path.join(CLASSIC_DIR, 'js', 'app.js'))",
     "readdirSync(classicPath('css'))",
     "readFileSync(path.join(root, 'package.json'))",

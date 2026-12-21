@@ -11,8 +11,8 @@ import { mimeFor } from '../../server/lib/mime.mjs';
 import {
   NOT_FOUND_CODES, checkSegment, isInside, isNotFoundError, parsePath, realpathOrNull, resolveFile, splitTarget, startsWithSegments, withFsRetry,
 } from '../../server/lib/paths.mjs';
-import { CHARACTERIZATION_URLS, CLASSIC_URL, PREVIEW_URL, REAL_URL, SEED_URL, V1_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
-import { CLASSIC_DIR, CLASSIC_DIRS, REPO_ROOT, V1_DIR, classicPath, classicPathIn } from '../helpers/paths.js';
+import { CHARACTERIZATION_URLS, CLASSIC_URL, REAL_URL, SEED_URL, V1_URL, classicUrl, withHash, withQuery } from '../helpers/urls.js';
+import { APP_PAGE, CLASSIC_DIR, CLASSIC_DIRS, REPO_ROOT, V1_DIR, classicPath, classicPathIn } from '../helpers/paths.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,16 +126,15 @@ describe('headers', () => {
     assert.equal(dev['Strict-Transport-Security'], undefined);
     assert.equal(prod['Strict-Transport-Security'], 'max-age=31536000');
   });
-  test('the CSP kind ignores case: the file systems of Windows and macOS serve /NEXT.HTML as next.html', () => {
-    for (const p of ['/NEXT.HTML', '/Next.html', '/next.HTML', 'NEXT.html', '/Sub/Next.Html']) assert.equal(cspKindFor(p), 'newapp', p);
-    assert.equal(cspKindFor('/NEXT.HTML', { isRefCopy: true }), null);
-    assert.equal(cspKindFor('/INDEX.HTML'), 'classic');
-  });
-  test('real.html (the dev server\'s real-mode page, v1.3.1) is a new-app document at any depth, in any case; nothing like it is', () => {
-    for (const p of ['real.html', '/REAL.HTML', 'sub/real.html', '/Real.Html']) assert.equal(cspKindFor(p), 'newapp', p);
-    for (const p of ['xreal.html', 'real.html.bak', 'real.htm', '/real.html/x.html', 'unreal.html']) assert.equal(cspKindFor(p), 'classic', p);
-    assert.equal(cspKindFor('real.html', { isRefCopy: true }), null);
-    assert.equal(cspKindFor('next.html', { isRefCopy: true }), null);
+  // Changes on purpose at the switch-over (v1.3.9, item 1): the new-app CSP is for the root page only; next.html and real.html are classic's at any depth.
+  // Mutation: the old match, /(^|\/)index\.html$/ (a /v1/ page would get the Trusted Types policy).
+  test('the CSP kind: newapp exactly for the root page (the served path, lower-cased, one leading "/" dropped, equals index.html); everything else is classic, a ref copy none', () => {
+    for (const p of ['index.html', '/index.html', 'INDEX.HTML', '/Index.Html', '/INDEX.html']) assert.equal(cspKindFor(p), 'newapp', p);
+    for (const p of ['v1/index.html', '/v1/index.html', 'sub/index.html', '/sub/index.html', 'src/index.html', 'next.html', '/NEXT.HTML', 'real.html', 'v1/next.html', 'sub/real.html',
+      'xindex.html', 'index.html.bak', 'index.htm', '//index.html', 'index.html/', '', '/', 'v1/', 'ABOUT.md']) {
+      assert.equal(cspKindFor(p), 'classic', p);
+    }
+    for (const p of ['index.html', '/NEXT.HTML', 'real.html', 'next.html']) assert.equal(cspKindFor(p, { isRefCopy: true }), null, p);
   });
   test('the CSP is defined (roadmap §3) and on from v1.1.1', () => {
     assert.equal(CSP_ENABLED, true);
@@ -147,12 +146,13 @@ describe('headers', () => {
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
     );
     assert.equal(NEWAPP_CSP, `${CLASSIC_CSP}; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw`);
-    assert.equal(cspKindFor('/index.html'), 'classic');
-    assert.equal(cspKindFor('/next.html'), 'newapp');
-    assert.equal(cspKindFor('next.html'), 'newapp', 'a root-relative path, as the server passes it');
-    assert.equal(cspKindFor('/sub/next.html'), 'newapp');
-    assert.equal(cspKindFor('/xnext.html'), 'classic');
-    assert.equal(cspKindFor('/next.html.bak'), 'classic');
+    assert.equal(cspKindFor('/index.html'), 'newapp');
+    assert.equal(cspKindFor('index.html'), 'newapp', 'a root-relative path, as the server passes it');
+    assert.equal(cspKindFor('/v1/index.html'), 'classic');
+    assert.equal(cspKindFor('/next.html'), 'classic');
+    assert.equal(cspKindFor('/sub/next.html'), 'classic');
+    assert.equal(cspKindFor('/xindex.html'), 'classic');
+    assert.equal(cspKindFor('/index.html.bak'), 'classic');
     assert.equal(cspKindFor('/index.html', { isRefCopy: true }), null);
   });
 });
@@ -507,38 +507,38 @@ describe('gitref', () => {
 
 describe('urls.js and paths.js', () => {
   test('constants', () => {
-    assert.equal(CLASSIC_URL, '/');
+    // Changes on purpose at the switch-over (v1.3.9, item 18): classic is at /v1/, in the folder v1.
+    assert.equal(CLASSIC_URL, '/v1/');
     assert.equal(SEED_URL, '/__mp_seed__');
-    assert.equal(CLASSIC_DIR, '.');
-    assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'index.html'));
-    assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'js', 'app.js'));
+    assert.equal(CLASSIC_DIR, 'v1');
+    assert.equal(classicPath('index.html'), path.join(REPO_ROOT, 'v1', 'index.html'));
+    assert.equal(classicPath('js', 'app.js'), path.join(REPO_ROOT, 'v1', 'js', 'app.js'));
   });
   // Changes on purpose at the switch-over: PREVIEW_URL is retired with the preview and REAL_URL becomes '/' (docs/progress/v1.3.1.md, Pins).
-  test('the new app\'s entry URLs (v1.3.1)', () => {
-    assert.equal(PREVIEW_URL, '/next.html');
-    assert.equal(REAL_URL, '/real.html');
-    for (const u of [PREVIEW_URL, REAL_URL]) {
-      assert.notEqual(u, CLASSIC_URL);
-      assert.notEqual(u, V1_URL);
-    }
-    assert.notEqual(PREVIEW_URL, REAL_URL);
-    assert.equal(withQuery(PREVIEW_URL, { a: 1 }), '/next.html?a=1');
+  test('the new app\'s entry URL (v1.3.1; the switch-over, v1.3.9: the root) and its page', async () => {
+    assert.equal(REAL_URL, '/');
+    assert.equal(APP_PAGE, 'index.html');
+    assert.notEqual(REAL_URL, CLASSIC_URL);
+    assert.notEqual(REAL_URL, V1_URL);
+    assert.equal(withQuery(REAL_URL, { a: 1 }), '/?a=1');
+    assert.equal(withQuery(REAL_URL, 'v2'), '/?v2');
+    assert.equal((await import('../helpers/urls.js')).PREVIEW_URL, undefined, 'PREVIEW_URL is retired');
   });
   // Changes on purpose at the switch-over: CLASSIC_URL becomes '/v1/', CHARACTERIZATION_URLS ['/v1/'], CLASSIC_DIR 'v1' and
   // CLASSIC_DIRS ['v1'] (docs/progress/v1.3.0.md, "Pins that later versions change on purpose").
   test('the snapshot constants (v1.3.0)', () => {
     assert.equal(V1_URL, '/v1/');
-    assert.deepEqual(CHARACTERIZATION_URLS, ['/', '/v1/']);
+    assert.deepEqual(CHARACTERIZATION_URLS, ['/v1/']);
     assert.ok(Object.isFrozen(CHARACTERIZATION_URLS));
     assert.equal(V1_DIR, 'v1');
-    assert.deepEqual(CLASSIC_DIRS, ['.', 'v1']);
+    assert.deepEqual(CLASSIC_DIRS, ['v1']);
     assert.ok(Object.isFrozen(CLASSIC_DIRS));
   });
   test('classicPathIn reads only the folders of CLASSIC_DIRS, and classicPath is its CLASSIC_DIR form', () => {
     assert.equal(classicPathIn('v1', 'js', 'app.js'), path.join(REPO_ROOT, 'v1', 'js', 'app.js'));
-    assert.equal(classicPathIn('.', 'index.html'), path.join(REPO_ROOT, 'index.html'));
+    assert.equal(classicPathIn('v1', 'index.html'), path.join(REPO_ROOT, 'v1', 'index.html'));
     assert.equal(classicPathIn('v1'), path.join(REPO_ROOT, 'v1'));
-    for (const dir of ['docs', '..', 'v10', 'v1/js', '', 'constructor', undefined, null, 1]) {
+    for (const dir of ['docs', '..', 'v10', 'v1/js', '', '.', 'constructor', undefined, null, 1]) {
       assert.throws(() => classicPathIn(dir, 'x'), TypeError, String(dir));
     }
     assert.throws(() => classicPathIn('docs'), /dir must be one of CLASSIC_DIRS/);
@@ -561,12 +561,12 @@ describe('urls.js and paths.js', () => {
     }
   });
   test('withQuery and withHash', () => {
-    assert.equal(withQuery(CLASSIC_URL, { a: 1, b: 'x y' }), '/?a=1&b=x+y');
-    assert.equal(withQuery(CLASSIC_URL, '?a=1'), '/?a=1');
+    assert.equal(withQuery(CLASSIC_URL, { a: 1, b: 'x y' }), '/v1/?a=1&b=x+y');
+    assert.equal(withQuery(CLASSIC_URL, '?a=1'), '/v1/?a=1');
     assert.equal(withQuery('/?a=1', 'b=2'), '/?a=1&b=2');
     assert.equal(withQuery('/#h', 'b=2'), '/?b=2#h');
-    assert.equal(withQuery(CLASSIC_URL, {}), '/');
-    assert.equal(withHash(CLASSIC_URL, 'x'), '/#x');
+    assert.equal(withQuery(CLASSIC_URL, {}), '/v1/');
+    assert.equal(withHash(CLASSIC_URL, 'x'), '/v1/#x');
     assert.equal(withHash('/#old', '#new'), '/#new');
   });
 });

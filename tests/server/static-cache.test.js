@@ -18,7 +18,8 @@ import { REPO_ROOT, request, startServer } from '../helpers/mpserver.js';
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const NO_CACHE = 'no-cache';
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+// Changes on purpose at the switch-over (v1.3.9, item 1): the throwaway site's root index.html is the new app's page, so it carries the new-app policy.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'; require-trusted-types-for 'script'; trusted-types mp-md mp-sw";
 const etagOf = (bytes, suffix = '') => `"${createHash('sha256').update(bytes).digest('base64url')}${suffix}"`;
 const text = (n, seed = 'lorem ipsum ') => Buffer.from(seed.repeat(Math.ceil(n / seed.length)).slice(0, n));
 const GZ = { 'Accept-Encoding': 'gzip' };

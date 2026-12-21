@@ -88,11 +88,13 @@ for (const dev of [true, false]) {
       assert.equal(head.body.length, 0, 'HEAD has no body');
     });
 
-    test('/v1/ has the content-hash ETag of /, a 304 for it, and gzip', async () => {
+    test('/v1/ has the content-hash ETag of /v1/index.html (the same bytes; since the switch-over / is the new app), a 304 for it, and gzip', async () => {
       const v1 = await request(srv, '/v1/');
+      const same = await request(srv, '/v1/index.html');
       const root = await request(srv, '/');
       assert.ok(v1.headers.etag, 'an ETag');
-      assert.equal(v1.headers.etag, root.headers.etag, 'the same bytes, the same content hash');
+      assert.equal(v1.headers.etag, same.headers.etag, 'the same bytes, the same content hash');
+      assert.notEqual(v1.headers.etag, root.headers.etag, 'the root is the new app: other bytes');
       const again = await request(srv, '/v1/', { headers: { 'If-None-Match': v1.headers.etag } });
       assert.equal(again.status, 304);
       assert.equal(again.body.length, 0);

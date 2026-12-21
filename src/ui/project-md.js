@@ -1,4 +1,4 @@
-// The project's own Markdown (roadmap section 3, Trusted Types; v1.3.3, the brief's item 12): `src/ABOUT.md` and the new app's notes
+// The project's own Markdown (roadmap section 3, Trusted Types; v1.3.3, the brief's item 12): `ABOUT.md` and the new app's notes
 // (`version-readmes/<minor>.md`), rendered by the vendored `marked` and put in the page through the one Trusted Types policy `mp-md`.
 // **This is the one module that creates that policy and the one file of `src/` that holds an HTML sink** (`core-greps.test.js`).
 // User text never comes here: a task's text goes through `src/core/markdown.js`, which gives tokens, never HTML.
@@ -112,7 +112,7 @@ async function cached(key, request) {
 
 /** The new app's About text. Rejects when the fetch fails; a failure is not cached. */
 export function fetchAbout() {
-  return cached('about', () => fetch('src/ABOUT.md'));
+  return cached('about', () => fetch('ABOUT.md'));
 }
 
 /** The notes of a minor in `NOTES_MINORS`. A minor that is not one is a TypeError (thrown at once). */

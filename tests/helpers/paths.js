@@ -1,8 +1,7 @@
-// Where classic's files are on disk. A test that reads index.html, js/ or css/ builds the path from here (a unit test
-// greps for violations), so the switch-over only edits this file: it sets CLASSIC_DIR to 'v1' (roadmap §6).
-// CLASSIC_DIRS (v1.3.0) lists the folders that hold a copy of classic: the root and the snapshot, ['.', 'v1']; the
-// switch-over makes it ['v1']. A test whose subject is classic's served files loops over it and reads through
-// classicPathIn(dir, ...).
+// Where classic's files are on disk. A test that reads classic's index.html, js/ or css/ builds the path from here (a unit test
+// greps for violations). Since the switch-over (v1.3.9) classic exists once, in `v1/`, and the root `index.html` is the new app,
+// whose path is APP_PAGE. CLASSIC_DIRS lists the folders that hold a copy of classic: ['v1']. A test whose subject is classic's
+// served files loops over it and reads through classicPathIn(dir, ...).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,14 +10,17 @@ import { fileURLToPath } from 'node:url';
 /** The repository (worktree) root, absolute. */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** The folder that holds classic's index.html, js/, css/ and img/, relative to REPO_ROOT. */
-export const CLASSIC_DIR = '.';
+/** The folder that holds classic's index.html, js/ and css/, relative to REPO_ROOT: `v1` since the switch-over. */
+export const CLASSIC_DIR = 'v1';
 
 /** The snapshot's folder (v1.3.0), relative to REPO_ROOT. */
 export const V1_DIR = 'v1';
 
-/** Every folder that holds classic, relative to REPO_ROOT: the root and the snapshot until the switch-over. */
-export const CLASSIC_DIRS = Object.freeze(['.', V1_DIR]);
+/** Every folder that holds classic, relative to REPO_ROOT: only the snapshot since the switch-over. */
+export const CLASSIC_DIRS = Object.freeze(['v1']);
+
+/** The new app's page, relative to REPO_ROOT (the root `index.html` since the switch-over): read as `path.join(REPO_ROOT, APP_PAGE)`. */
+export const APP_PAGE = 'index.html';
 
 /** An absolute path inside one of classic's folders (`dir` is an entry of CLASSIC_DIRS): classicPathIn('v1', 'js', 'app.js'). */
 export function classicPathIn(dir, ...parts) {

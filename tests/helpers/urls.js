@@ -1,32 +1,29 @@
-// Entry URLs. Every `page.goto` in a spec takes its URL from here (a unit test greps for violations), so that the
-// switch-over to the new app only edits this file (roadmap §6). v1.3.0 added V1_URL and CHARACTERIZATION_URLS; v1.3.1 adds
-// PREVIEW_URL and REAL_URL. A characterized spec gets its base (an entry of CHARACTERIZATION_URLS) from `characterize()`
-// (characterize.js), not from this file.
+// Entry URLs. Every `page.goto` in a spec takes its URL from here (a unit test greps for violations), so that a move of the
+// pages only edits this file (roadmap §6). v1.3.0 added V1_URL and CHARACTERIZATION_URLS; v1.3.1 added PREVIEW_URL and REAL_URL;
+// the switch-over (v1.3.9) made classic `/v1/`, the new app `/` and retired PREVIEW_URL. A characterized spec gets its base
+// (an entry of CHARACTERIZATION_URLS) from `characterize()` (characterize.js), not from this file.
 
-/** Classic: the root until the switch-over. */
-export const CLASSIC_URL = '/';
+/** Classic: it lives at `/v1/` since the switch-over (v1.3.9). */
+export const CLASSIC_URL = '/v1/';
 
-/** Classic's snapshot, from v1.3.0; the switch-over makes `CLASSIC_URL` equal to it. */
+/** Classic's folder, the same page as `CLASSIC_URL` (kept as its own name for the specs that name the snapshot). */
 export const V1_URL = '/v1/';
 
-/** The URLs the characterization run covers, one run each; the switch-over makes it `[V1_URL]`. */
-export const CHARACTERIZATION_URLS = Object.freeze([CLASSIC_URL, V1_URL]);
+/** The URLs the characterization run covers, one run each: classic at `/v1/` only. */
+export const CHARACTERIZATION_URLS = Object.freeze([V1_URL]);
 
 /**
  * A URL inside classic's folder, for a test that requests classic's files over HTTP: classicUrl('js/app.js'), classicUrl('css/').
- * `base` is CLASSIC_URL (the default, so it moves to /v1/ at the switch-over together with it) or V1_URL:
- * classicUrl('js/app.js', V1_URL) is '/v1/js/app.js'. Any other base is a TypeError.
+ * `base` is CLASSIC_URL (the default) or V1_URL, the same value:
+ * classicUrl('js/app.js') is '/v1/js/app.js'. Any other base is a TypeError.
  */
 export function classicUrl(rel = '', base = CLASSIC_URL) {
   if (base !== CLASSIC_URL && base !== V1_URL) throw new TypeError('classicUrl: base must be CLASSIC_URL or V1_URL');
   return `${base.replace(/\/?$/, '/')}${String(rel).replace(/^\//, '')}`;
 }
 
-/** The new app in preview mode (v1.3.1 until the switch-over, which retires it). */
-export const PREVIEW_URL = '/next.html';
-
-/** The new app in real mode, dev-only (v1.3.1); the switch-over makes it `'/'`. */
-export const REAL_URL = '/real.html';
+/** The new app, in real mode: the root page since the switch-over (v1.3.9). */
+export const REAL_URL = '/';
 
 /** A blank same-origin page that `seed()` (seed.js) serves through page.route, so storage can be seeded before the app boots. */
 export const SEED_URL = '/__mp_seed__';

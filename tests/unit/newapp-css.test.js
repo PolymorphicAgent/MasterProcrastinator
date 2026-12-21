@@ -31,12 +31,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { REPO_ROOT } from '../helpers/paths.js';
+import { APP_PAGE, REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
 const SHEETS = ['base.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
-/** The order next.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
+/** The order index.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
 const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
 
 const MIDNIGHT = {
@@ -130,9 +130,9 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the eleven sheets, and next.html links them in order after the vendored fonts', () => {
+  test('holds exactly the eleven sheets, and index.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
-    const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
+    const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(links, ['vendor/fonts/2026-12-05/fonts.css', ...LINK_ORDER.map((f) => `styles/${f}`)]);
   });
@@ -594,7 +594,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
 
   test('the eleven sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
-    const html = fs.readFileSync(path.join(REPO_ROOT, 'next.html'), 'utf8');
+    const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
     const block = overlays.slice(overlays.indexOf('.drag-handle'));
     assert.deepEqual(colorProblems(block), []);
