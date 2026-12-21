@@ -171,6 +171,45 @@ describe('the README\'s phrases', () => {
     assert.match(rollback.replace(/\s+/g, ' '), /required on a rollback, before any tab is reloaded/);
   });
 
+  // v1.3.9 (item 9): the switch-over's runbook text.
+  test('"Back to classic (rollback of the switch-over)": deploy eb736a3 as it is, and what comes back, the data, the backups, mp.classic, the 308 and the preview copy', () => {
+    const back = section('Back to classic \\(rollback of the switch-over\\)').replace(/\s+/g, ' ');
+    assert.ok(back.length > 1000, 'the section has content');
+    for (const phrase of [
+      'deploy `eb736a3` as it is',
+      'classic 1.1 at the root, the preview at `/next.html`',
+      'Classic 1.1 is at `/` again and the preview is at `/next.html` again',
+      'read and edited by classic 1.1 without loss',
+      'stay in IndexedDB',
+      'classic never lists them',
+      '`mp.protectedFiles`',
+      "classic 1.1's deferred deletion keeps a file",
+      '`mp.classic`',
+      'takes effect again when the switch-over is redeployed',
+      '`Cache-Control: no-cache`',
+      'a browser asks again',
+      'made again, from the real data, on the first open of `/next.html`',
+      '`preview.deleteAfter`',
+      'deleted on schedule',
+      'Purge Everything',
+    ]) assert.ok(back.includes(phrase), `the section says: ${phrase}`);
+    assert.ok(README.indexOf('## Back to classic (rollback of the switch-over)') > README.indexOf('## Rollback\n'), 'it follows the Rollback section');
+    assert.ok(README.indexOf('## Back to classic (rollback of the switch-over)') < README.indexOf('## Redeploying'), 'and comes before Redeploying, which it points to');
+    assert.ok(back.includes('"Redeploying" below'));
+  });
+
+  test('the check-host paragraphs name the switch-over check and /v1/\'s probes, and the troubleshooting table has the switch-over rows', () => {
+    const flat = README.replace(/\s+/g, ' ');
+    const pre = section('The pre-checks \\(before the cutover\\)').replace(/\s+/g, ' ');
+    assert.match(pre, /Its `switch-over` check asks for `\/next\.html` \(it must answer `308` to `\/`.*`Location: \/\?v2`\).*under `\/v1\/`.*the server's own `\/v1\/` page byte for byte/);
+    const cf = section('The Cloudflare check on a temporary hostname').replace(/\s+/g, ' ');
+    assert.match(cf, /the `switch-over` check included/);
+    assert.match(cf, /then on classic's page `\/v1\/` \(it must answer 200\) and the three files it names.*resolved against `\/v1\/`/);
+    assert.ok(!cf.includes('/next.html'), 'the temporary-hostname paragraph no longer probes /next.html');
+    assert.ok(flat.includes("| `check-host`'s `switch-over` fails on `/next.html` |"));
+    assert.ok(flat.includes("| `check-host`'s `switch-over` fails on `/v1/mp-check-host-missing` |"));
+  });
+
   test('the healthy-after claim names both engine cases and the compose file\'s own interval and start period (FX-6)', () => {
     const compose = fs.readFileSync(path.join(REPO_ROOT, 'deploy', 'docker-compose.mp.yml'), 'utf8');
     const interval = /^\s+interval:\s*(\d+)s\s*$/m.exec(compose)?.[1];
