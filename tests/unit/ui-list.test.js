@@ -27,6 +27,7 @@ import { buildCard, controlOf, fillFiles, modelOf, updateCard } from '../../src/
 import { WORDS, cardKeys, cardModel } from '../../src/ui/list-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 import { closeMenu } from '../../src/ui/menus.js';
+import { showToast } from '../../src/ui/toasts.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
 const NOW = new Date(2026, 11, 19, 10, 0, 0).getTime();
@@ -326,6 +327,26 @@ function fakeSort(sort = 'manual', stored = false) {
   return c;
 }
 
+/** The type filter control the search bar and the list read (v1.4.0): state, change, onChange, with `follow` for another tab's change. */
+function fakeFilter(type = 'all') {
+  const fns = new Set();
+  const c = {
+    type,
+    changes: [],
+    result: { status: 'saved' },
+    state: () => ({ type: c.type, stored: false, source: 'stored' }),
+    change(next) {
+      c.changes.push(next);
+      c.type = next;
+      for (const fn of [...fns]) fn(c.state());
+      return Promise.resolve(c.result);
+    },
+    onChange(fn) { fns.add(fn); return () => fns.delete(fn); },
+    follow(next) { c.type = next; for (const fn of [...fns]) fn(c.state()); },
+  };
+  return c;
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -402,6 +423,9 @@ afterEach(async () => {
   } catch {
     // nothing more to wait for
   }
+  // The toast module remembers the toast shown last, and a replaced toast clears its timer by id: end it while this test's mocked timers still run, so a
+  // later test's showToast never clears a timer id that now belongs to something else (the store's lock timers: a hung load).
+  showToast(fakeDoc(), { text: '' }).close();
   mock.timers.reset();
 });
 
@@ -432,13 +456,13 @@ function fakeOpenTask() {
 
 /** A page with a list over a fake store (or the one given). */
 function mount({
-  list = [], store = fakeStore(list), sort = fakeSort(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
-  raster = fakeRaster(), openTask = fakeOpenTask(),
+  list = [], store = fakeStore(list), sort = fakeSort(), filter = fakeFilter(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
+  raster = fakeRaster(), openTask = fakeOpenTask(), onClock,
 } = {}) {
-  const ui = createList(doc, { store, files, sort, drag, ask, raster, openTask });
+  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock });
   const el = (id) => doc.getElementById(id);
   return {
-    doc, store, sort, files, drag, ui, el, openTask,
+    doc, store, sort, filter, files, drag, ui, el, openTask,
     root: doc.listEl,
     toasts: doc.toastsEl,
     cards: () => doc.listEl.find((n) => n.classList.contains('card')),
@@ -448,6 +472,8 @@ function mount({
     toastButton: () => doc.toastsEl.find((n) => n.classList.contains('toast-action'))[0] ?? null,
     activeUl: () => doc.listEl.children[0],
     completedUl: () => doc.listEl.children[1].children[1],
+    pastDetails: () => doc.listEl.children[2],
+    pastUl: () => doc.listEl.children[2].children[1],
   };
 }
 
@@ -489,9 +515,9 @@ describe('createList: the first draw and its arguments', () => {
 
   test('every argument is checked before the page changes, with a message that names the function and holds no value', () => {
     const doc = fakeDoc();
-    const base = { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), drag: fakeDrag(), raster: fakeRaster() };
+    const base = { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), drag: fakeDrag(), raster: fakeRaster() };
     for (const [opts, re] of [[null, /^createList: options/], [{ ...base, store: {} }, /store must be a store/], [{ ...base, files: {} }, /files must be a blob cache/],
-      [{ ...base, sort: {} }, /sort must have/], [{ ...base, drag: {} }, /drag must hold the engine/],
+      [{ ...base, sort: {} }, /sort must have/], [{ ...base, filter: {} }, /filter must have/], [{ ...base, filter: undefined }, /filter must have/], [{ ...base, onClock: 5 }, /onClock must be a function/], [{ ...base, drag: {} }, /drag must hold the engine/],
       [{ ...base, raster: undefined }, /raster must have svg and bitmap/], [{ ...base, raster: {} }, /raster must have svg and bitmap/], [{ ...base, openTask: 5 }, /openTask must be a function/]]) {
       assert.throws(() => createList(doc, opts), (e) => e instanceof TypeError && re.test(e.message));
     }
@@ -599,7 +625,7 @@ describe('files: scopes, stale reads and error handlers', () => {
     for (const t of ['T a', 'T b', 'Inline']) assert.equal(m.card(t).byClass('thumb')[0].src, 'img/placeholder.png', t);
     const dump = JSON.stringify(m.root.find(() => true).map((n) => [...n.attrs.values(), n.src ?? '', n.href ?? '']));
     assert.ok(!dump.includes('data:'), 'no data URL anywhere in the list');
-    for (const v of m.store.tasks().views) assert.ok(!JSON.stringify(cardModel(v, { today: '2026-12-19' })).includes('data:'));
+    for (const v of m.store.tasks().views) assert.ok(!JSON.stringify(cardModel(v, { today: '2026-12-19', now: NOW })).includes('data:'));
   });
 
   test('(j) a pill whose downloadURL() is null, a missing record and a rejected read are unavailable spans; a ready one is a link with download and rel', async () => {
@@ -1514,8 +1540,8 @@ describe('Edit in the card bar and the list\'s openNew', () => {
 
 describe('card.js alone', () => {
   const doc = () => fakeDoc();
-  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} });
-  const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19' });
+  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {} });
+  const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW });
 
   test('buildCard and updateCard check their arguments and name the function', () => {
     const d = doc();
@@ -1632,6 +1658,242 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
     const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {} };
     assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
     const m = { doc: fakeDoc() };
-    assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
+    assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
+  });
+});
+
+// ---------- events (v1.4.0, Part 3: items 8 to 10) ----------
+
+const HOUR = 3600 * 1000;
+/** An event as classic 1.1 or the dialog stores it; today is 2026-12-19 and the clock stands at 10:00. */
+const ev = (id, extra = {}) => task(id, { kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '16:00', title: `Event ${id}`, ...extra });
+const handlersOf = (log) => ({
+  onToggle: (...a) => log.push(['toggle', ...a.slice(0, 2)]),
+  onBlocked: (r) => log.push(['blocked', r]),
+  onMenu: (...a) => log.push(['menu', a[1]]),
+  onEdit: (k) => log.push(['edit', k]),
+  onDismiss: (k) => log.push(['dismiss', k]),
+  onRestore: (k) => log.push(['restore', k]),
+});
+const eventModel = (extra = {}, ctx = {}) => cardModel(listView([ev('e', extra)])[0], { today: '2026-12-19', now: NOW, ...ctx });
+const names = (el) => el.byClass('acts')[0].children.map((b) => b.textContent);
+
+describe('event cards (item 8)', () => {
+  test('an Active event: li.card.event (never done), ◷ in place of the checkbox, the date badge in place of the picture, the tag and the location after the title row', () => {
+    const d = fakeDoc();
+    const li = buildCard(d, eventModel({ title: 'Team sync', location: 'Room 4' }), handlersOf([]));
+    assert.equal(li.className, 'card event');
+    assert.equal(li.classList.contains('done'), false);
+    assert.equal(controlOf(li, 'chk'), null);
+    assert.equal(li.find((n) => n.tagName === 'INPUT').length, 0, 'no checkbox at all');
+    assert.equal(li.find((n) => n.tagName === 'IMG').length, 0, 'no picture');
+    const mark = li.byClass('evmark')[0];
+    assert.equal(mark.textContent, '◷');
+    assert.equal(mark.getAttribute('aria-hidden'), 'true');
+    assert.equal(mark.title, WORDS.eventMark);
+    const badge = li.byClass('datebadge')[0];
+    assert.equal(badge.getAttribute('aria-hidden'), 'true');
+    assert.ok(badge.classList.contains('thumb'));
+    assert.deepEqual(badge.children.map((n) => [n.tagName, n.textContent]), [['B', 'DEC'], ['SPAN', '19']]);
+    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'evmark', 'thumb datebadge', 'content', 'card-reason']);
+    const content = li.byClass('content')[0];
+    assert.deepEqual(content.children.map((n) => n.className), ['row', 'evtag', 'loc', 'foot']);
+    assert.equal(li.byClass('evtag')[0].textContent, 'Event');
+    assert.equal(li.byClass('loc')[0].textContent, '📍 Room 4');
+    assert.equal(li.byClass('due')[0].textContent, 'Sat, Dec 19 • 2:00 PM – 4:00 PM');
+    assert.deepEqual(names(li), ['Edit', '✕ Dismiss', '⋯']);
+    assert.deepEqual(li.byClass('acts')[0].children.map((b) => b.getAttribute('aria-label')), ['Edit Team sync', 'Dismiss Team sync', 'More actions for Team sync']);
+    assert.equal(controlOf(li, 'restore'), null);
+    assert.equal(controlOf(li, 'dismiss').type, 'button');
+  });
+
+  test('an event without a location has no span.loc; an undated one shows --- and ?', () => {
+    const li = buildCard(fakeDoc(), eventModel({ due: '', dueTime: '09:30' }), handlersOf([]));
+    assert.equal(li.byClass('loc').length, 0);
+    assert.deepEqual(li.byClass('datebadge')[0].children.map((n) => n.textContent), ['---', '?']);
+    assert.equal(li.byClass('due')[0].textContent, 'No date • set a date');
+    assert.equal(li.className, 'card event', 'an undated event is never past');
+  });
+
+  test('a dismissed event is a past card with ⊘ and Dismissed, no handle and no done; Restore only while it can be restored', () => {
+    const d = fakeDoc();
+    const dismissed = buildCard(d, eventModel({ completed: true, completedAt: NOW, due: '2026-12-22' }), handlersOf([]));
+    assert.equal(dismissed.className, 'card event past');
+    assert.equal(dismissed.byClass('evmark')[0].textContent, '⊘');
+    assert.equal(dismissed.byClass('evtag')[0].textContent, 'Dismissed');
+    assert.equal(dismissed.byClass('drag-handle').length, 0);
+    assert.deepEqual(names(dismissed), ['Edit', '↺ Restore', '⋯']);
+    assert.equal(controlOf(dismissed, 'restore').getAttribute('aria-label'), 'Restore Event e');
+    assert.equal(controlOf(dismissed, 'dismiss'), null);
+    const dismissedOver = buildCard(d, eventModel({ completed: true, due: '2026-12-10' }), handlersOf([]));
+    assert.deepEqual(names(dismissedOver), ['Edit', '⋯'], 'over and dismissed: nothing to restore to');
+    assert.equal(dismissedOver.byClass('evtag')[0].textContent, 'Dismissed');
+    const over = buildCard(d, eventModel({ due: '2026-12-18' }), handlersOf([]));
+    assert.equal(over.className, 'card event past');
+    assert.equal(over.byClass('evmark')[0].textContent, '◷');
+    assert.equal(over.byClass('evtag')[0].textContent, 'Past event');
+    assert.deepEqual(names(over), ['Edit', '⋯'], 'an over event that was not dismissed has no Restore and no Dismiss');
+  });
+
+  test('a task card is as it was: checkbox, picture, no tag, handle only while active, done when completed', () => {
+    const d = fakeDoc();
+    const li = buildCard(d, cardModel(listView([task('a', { title: 'T' })])[0], { today: '2026-12-19', now: NOW }), handlersOf([]));
+    assert.equal(li.className, 'card');
+    assert.ok(controlOf(li, 'chk') !== null);
+    assert.equal(li.byClass('evmark').length + li.byClass('datebadge').length + li.byClass('evtag').length, 0);
+    assert.equal(controlOf(li, 'dismiss'), null);
+    assert.deepEqual(names(li), ['Edit', '⋯']);
+    const note = buildCard(d, cardModel(listView([task('n', { kind: 'note', completed: true, location: 'x' })])[0], { today: '2026-12-19', now: NOW }), handlersOf([]));
+    assert.equal(note.className, 'card done', 'an unknown kind is a task card, and its location is never shown');
+    assert.equal(note.byClass('loc').length, 0);
+  });
+
+  test('the title, the location and every text of an event go in as text: markup stays text', () => {
+    const li = buildCard(fakeDoc(), eventModel({ title: '<img src=x onerror=alert(1)>', location: '<b>Room</b>\u202e' }), handlersOf([]));
+    assert.equal(li.byClass('title')[0].textContent, '<img src=x onerror=alert(1)>');
+    assert.equal(li.byClass('loc')[0].textContent, '📍 <b>Room</b>\u202e');
+    assert.equal(li.find((n) => n.tagName === 'IMG' || n.tagName === 'B' && n.parent.className === 'loc').length, 0);
+  });
+
+  test('Dismiss and Restore call onDismiss and onRestore with the card\'s key; the handlers contract names both', () => {
+    const log = [];
+    const d = fakeDoc();
+    const live = buildCard(d, eventModel({}), handlersOf(log));
+    controlOf(live, 'dismiss').click();
+    const dismissed = buildCard(d, eventModel({ completed: true, due: '2026-12-22' }), handlersOf(log));
+    controlOf(dismissed, 'restore').click();
+    assert.deepEqual(log, [['dismiss', 'e'], ['restore', 'e']]);
+    assert.throws(() => buildCard(d, eventModel({}), { onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} }), /^TypeError: buildCard: handlers must have .*onDismiss and onRestore/);
+  });
+
+  test('a blocked card refuses Dismiss and Restore as the checkbox: aria-disabled, the reason as title and as the described-by text, the click shows the reason', () => {
+    const log = [];
+    const d = fakeDoc();
+    const reason = 'A newer version of the app saved your tasks. Reload this page to update.';
+    const live = buildCard(d, eventModel({}, { blocked: reason }), handlersOf(log));
+    const dismiss = controlOf(live, 'dismiss');
+    assert.equal(dismiss.getAttribute('aria-disabled'), 'true');
+    assert.equal(dismiss.title, reason);
+    const node = live.byClass('card-reason')[0];
+    assert.equal(dismiss.getAttribute('aria-describedby'), node.id);
+    assert.equal(node.textContent, reason);
+    dismiss.click();
+    assert.deepEqual(log, [['blocked', reason]], 'nothing is dismissed');
+    const past = buildCard(d, eventModel({ completed: true, due: '2026-12-22' }, { blocked: reason }), handlersOf(log));
+    controlOf(past, 'restore').click();
+    assert.deepEqual(log.at(-1), ['blocked', reason]);
+    assert.equal(controlOf(past, 'restore').getAttribute('aria-disabled'), 'true');
+    // the reason goes away: both enabled again, on every later reason change
+    updateCard(live, eventModel({}));
+    assert.equal(dismiss.hasAttribute('aria-disabled') || dismiss.hasAttribute('title') || dismiss.hasAttribute('aria-describedby'), false);
+    assert.equal(live.byClass('card-reason')[0].textContent, '');
+    controlOf(live, 'dismiss').click();
+    assert.deepEqual(log.at(-1), ['dismiss', 'e']);
+    updateCard(live, eventModel({}, { blocked: reason }));
+    assert.equal(controlOf(live, 'dismiss').getAttribute('aria-disabled'), 'true');
+  });
+
+  test('updateCard patches an event card: a title change renames Edit, ⋯, Dismiss and Restore (and never touches a checkbox: there is none)', () => {
+    const d = fakeDoc();
+    const live = buildCard(d, eventModel({ title: 'Old' }), handlersOf([]));
+    assert.doesNotThrow(() => updateCard(live, eventModel({ title: 'New' })));
+    assert.equal(live.byClass('title')[0].textContent, 'New');
+    assert.deepEqual(live.byClass('acts')[0].children.map((b) => b.getAttribute('aria-label')), ['Edit New', 'Dismiss New', 'More actions for New']);
+    const past = buildCard(d, eventModel({ title: 'Old', completed: true, due: '2026-12-22' }), handlersOf([]));
+    updateCard(past, eventModel({ title: 'New', completed: true, due: '2026-12-22' }));
+    assert.equal(controlOf(past, 'restore').getAttribute('aria-label'), 'Restore New');
+  });
+
+  test('updateCard patches the tag, the badge, the label, the mark and the location (span.loc added, changed, removed) without a new element', () => {
+    const d = fakeDoc();
+    const live = buildCard(d, eventModel({}), handlersOf([]));
+    const keepEdit = controlOf(live, 'edit');
+    const badge = live.byClass('datebadge')[0];
+    updateCard(live, eventModel({ location: 'Hall' }));
+    assert.deepEqual(live.byClass('content')[0].children.map((n) => n.className), ['row', 'evtag', 'loc', 'foot']);
+    assert.equal(live.byClass('loc')[0].textContent, '📍 Hall');
+    const loc = live.byClass('loc')[0];
+    updateCard(live, eventModel({ location: 'Annex' }));
+    assert.equal(live.byClass('loc')[0], loc, 'changed in place');
+    assert.equal(loc.textContent, '📍 Annex');
+    updateCard(live, eventModel({ description: 'text', location: 'Annex' }));
+    assert.deepEqual(live.byClass('content')[0].children.map((n) => n.className), ['row', 'evtag', 'loc', 'desc', 'foot'], 'the description follows the location');
+    updateCard(live, eventModel({ description: 'text' }));
+    assert.equal(live.byClass('loc').length, 0);
+    assert.deepEqual(live.byClass('content')[0].children.map((n) => n.className), ['row', 'evtag', 'desc', 'foot']);
+    updateCard(live, eventModel({ due: '2026-12-30', dueTime: '09:00', endTime: '', description: 'text' }));
+    assert.deepEqual(badge.children.map((n) => n.textContent), ['DEC', '30']);
+    assert.equal(live.byClass('due')[0].textContent, 'Wed, Dec 30 • 9:00 AM');
+    assert.equal(live.byClass('datebadge')[0], badge);
+    assert.equal(controlOf(live, 'edit'), keepEdit);
+    // dismissed while still over?: the tag and the mark follow `dismissed` on a card that stays past
+    const overPast = buildCard(d, eventModel({ due: '2026-12-10', completed: true }), handlersOf([]));
+    assert.equal(overPast.byClass('evmark')[0].textContent, '⊘');
+    updateCard(overPast, eventModel({ due: '2026-12-10', completed: false }));
+    assert.equal(overPast.byClass('evmark')[0].textContent, '◷');
+    assert.equal(overPast.byClass('evtag')[0].textContent, 'Past event');
+    assert.equal(overPast.className, 'card event past');
+  });
+
+  test('updateCard adds and removes Restore as canRestore changes; a focused Restore that goes hands the focus to Edit', () => {
+    const d = fakeDoc();
+    const host = d.listEl;
+    const li = buildCard(d, eventModel({ completed: true, due: '2026-12-22' }), handlersOf([]));
+    host.append(li);
+    const restore = controlOf(li, 'restore');
+    restore.focus();
+    assert.equal(d.activeElement, restore);
+    updateCard(li, eventModel({ completed: true, due: '2026-12-10' })); // the date moved into the past: dismissed and over, nothing to restore to
+    assert.equal(controlOf(li, 'restore'), null);
+    assert.deepEqual(names(li), ['Edit', '⋯']);
+    assert.equal(d.activeElement, controlOf(li, 'edit'));
+    updateCard(li, eventModel({ completed: true, due: '2026-12-22' }));
+    assert.deepEqual(names(li), ['Edit', '↺ Restore', '⋯'], 'Restore is back between Edit and ⋯');
+    controlOf(li, 'restore').click();
+    const blocked = buildCard(d, eventModel({ completed: true, due: '2026-12-10' }, { blocked: 'Reload.' }), handlersOf([]));
+    updateCard(blocked, eventModel({ completed: true, due: '2026-12-22' }, { blocked: 'Reload.' }));
+    assert.equal(controlOf(blocked, 'restore').getAttribute('aria-disabled'), 'true', 'a Restore that appears while the card is blocked is blocked');
+  });
+
+  test('a change of kind or of past rebuilds the card in the same element: a task becomes an event and back, Active becomes Past; the focus returns to the same control, else Edit', () => {
+    const d = fakeDoc();
+    const log = [];
+    const task0 = cardModel(listView([task('e', { title: 'Same' })])[0], { today: '2026-12-19', now: NOW });
+    const li = buildCard(d, task0, handlersOf(log));
+    d.listEl.append(li);
+    controlOf(li, 'chk').focus();
+    updateCard(li, eventModel({ title: 'Same' }));
+    assert.equal(li.className, 'card event');
+    assert.equal(controlOf(li, 'chk'), null);
+    assert.equal(d.activeElement, controlOf(li, 'edit'), 'the checkbox is gone: the focus is on Edit');
+    assert.equal(modelOf(li).kind, 'event');
+    controlOf(li, 'dismiss').focus();
+    updateCard(li, eventModel({ title: 'Same', completed: true, due: '2026-12-22' }));
+    assert.equal(li.className, 'card event past');
+    assert.equal(li.byClass('drag-handle').length, 0);
+    assert.equal(d.activeElement, controlOf(li, 'edit'), 'Dismiss is gone with the card\'s activity: Edit has the focus');
+    controlOf(li, 'edit').focus();
+    updateCard(li, eventModel({ title: 'Same' }));
+    assert.equal(li.className, 'card event');
+    assert.equal(d.activeElement, controlOf(li, 'edit'), 'the same control when it still exists');
+    controlOf(li, 'more').focus();
+    updateCard(li, task0);
+    assert.equal(li.className, 'card');
+    assert.equal(d.activeElement, controlOf(li, 'more'));
+    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'chk', 'thumb', 'content', 'card-reason']);
+    // the element's own click handlers belong to the rebuilt controls
+    controlOf(li, 'chk').click();
+    assert.deepEqual(log, [['toggle', 'e', true]]);
+    assert.equal(li.getAttribute('data-key'), 'e');
+  });
+
+  test('the user color survives a rebuild and follows a color change in the same update', () => {
+    const d = fakeDoc();
+    const li = buildCard(d, eventModel({ color: '#336699' }), handlersOf([]));
+    assert.equal(li.style.getPropertyValue('--c'), '#336699');
+    updateCard(li, eventModel({ color: '#336699', completed: true }));
+    assert.equal(li.style.getPropertyValue('--c'), '#336699');
+    updateCard(li, eventModel({ color: '#aa0000', completed: false }));
+    assert.equal(li.style.getPropertyValue('--c'), '#aa0000');
   });
 });
