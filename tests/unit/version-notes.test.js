@@ -33,6 +33,24 @@ export function versionChoiceOf(html) {
   throw new Error('no fieldset holds the classicChoice radios');
 }
 
+/**
+ * The version choice in the words of classic 1.1 as it shipped (v1.1.4): the 1.1 notes quote it, and a user sees them once, after the
+ * update. The notes are history and stay as they are; the switch-over's A12 patch (v1.3.9) changed the page's words (the legend, "Open the
+ * new version", the hint) but not these notes, so the notes are checked against this frozen text, never against index.html.
+ */
+export const FROZEN_1_1_CHOICE = Object.freeze({
+  legend: 'When the new version replaces this one:',
+  labels: Object.freeze(['Move me to the new version', 'Stay on 1.1']),
+  hint: "The new version isn't out yet. This choice applies to this browser only, and you can change it at any time.",
+});
+
+/** The version choice as the page has it since the A12 patch (v1.3.9). */
+export const PATCHED_CHOICE = Object.freeze({
+  legend: 'When I open todo.polimorph.dev in this browser:',
+  labels: Object.freeze(['Open the new version', 'Stay on 1.1']),
+  hint: 'This choice applies to this browser only, and you can change it at any time.',
+});
+
 /** The first line of the notes after the heading: the sentence that asks to reload (bold, and it says "reload"). */
 export function firstLineOf(notes) {
   const lines = notes.split('\n').map((l) => l.trim()).filter((l) => l !== '');
@@ -69,12 +87,19 @@ for (const dir of CLASSIC_DIRS) {
       assert.ok(fs.statSync(classicPathIn(dir, file)).size > 500);
     });
 
-    test('it asks first to reload, holds the version choice in the words of index.html, and is plain Markdown', () => {
+    test('it asks first to reload, holds the version choice in the words of classic 1.1 (frozen above), and is plain Markdown', () => {
       const notes = fs.readFileSync(classicPathIn(dir, file), 'utf8');
+      assert.deepEqual(notesProblems(notes, FROZEN_1_1_CHOICE, `# Version ${v.major}.${v.minor}`), []);
+    });
+
+    test('the page holds the patched version choice (v1.3.9): the new words, and the old ones only in the notes', () => {
       const choice = versionChoiceOf(fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8'));
-      assert.equal(choice.labels.length, 2);
-      assert.ok(choice.labels.every((l) => l.length > 5), `read the labels: ${choice.labels.join(' | ')}`);
-      assert.deepEqual(notesProblems(notes, choice, `# Version ${v.major}.${v.minor}`), []);
+      assert.deepEqual(choice, PATCHED_CHOICE);
+      const about = fs.readFileSync(classicPathIn(dir, 'ABOUT.md'), 'utf8');
+      for (const label of PATCHED_CHOICE.labels) assert.ok(about.includes(label), `About names "${label}"`);
+      assert.ok(about.includes(PATCHED_CHOICE.legend), 'About names the legend');
+      assert.ok(about.includes('Try the new version →'), 'About names the link');
+      assert.doesNotMatch(about, /Move me to the new version|isn't out yet|replaces this one/, 'About is in the present tense');
     });
 
     test('the notes name the groups of what changed: safety, files and links, phones and layout, settings', () => {

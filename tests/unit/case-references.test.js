@@ -34,7 +34,9 @@ for (const dir of CLASSIC_DIRS) describe(`classic in ${dir}: every local referen
   test("index.html's local src and href", () => {
     const refs = htmlReferences(fs.readFileSync(classicPathIn(dir, 'index.html'), 'utf8'))
       .map((ref) => ({ from: 'index.html', ref, target: localTarget(ref, CLASSIC) }))
-      .filter((r) => r.target !== null);
+      .filter((r) => r.target !== null)
+      // v1.3.9 (A12 patch): `../?v2` leaves /v1/ for the root, a folder that always exists (the same mapping as the new app's page below)
+      .map((r) => (r.target === '.' || r.target === './' ? { ...r, target: '' } : r));
     assert.ok(refs.some((r) => r.target.endsWith('js/app.js')) && refs.some((r) => r.target.endsWith('css/todo.css')), 'it saw the scripts and the stylesheets');
     judge('index.html', refs, 20);
   });

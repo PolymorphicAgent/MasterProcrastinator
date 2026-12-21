@@ -53,8 +53,9 @@ for (const dir of CLASSIC_DIRS) {
       const uses = all('mp.classic');
       assert.deepEqual(uses.filter((u) => u.kind === 'other'), [], 'no write that bypasses writeSetting, no other use');
       const writes = uses.filter((u) => u.kind === 'write');
-      assert.deepEqual(writes.map((u) => u.file), ['triggers.js', 'triggers.js']);
-      assert.deepEqual(writes.map((u) => u.value).sort(), ["'1'", 'null']);
+      // three writes since the switch-over (v1.3.9): "Stay on 1.1" ('1'), "Open the new version" (null) and the two "Try the new version" links' one click handler (null)
+      assert.deepEqual(writes.map((u) => u.file), ['triggers.js', 'triggers.js', 'triggers.js']);
+      assert.deepEqual(writes.map((u) => u.value).sort(), ["'1'", 'null', 'null']);
       assert.ok(uses.some((u) => u.kind === 'read' && u.file === 'triggers.js'), 'Settings reads it when it opens');
     });
   });
