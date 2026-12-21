@@ -4,6 +4,14 @@
 //   storage   outside src/core/adapters.js no localStorage, sessionStorage, indexedDB, IDB... identifier, navigator.locks,
 //             LockManager, StorageEvent, onstorage or addEventListener('storage'. The lock and the `storage` event are in the
 //             adapters, so no module can bypass the lock helper or the adapter's event filter;
+//             v1.3.9 (item 13a) names the one exception: src/boot/classic.js, the plain boot script, may hold `localStorage.getItem('mp.classic')` and nothing
+//             else of `localStorage` (a setItem, a removeItem, another key, sessionStorage or indexedDB there fails); no other file may exist under
+//             src/boot/, and no ES module imports from it (nor does it import);
+//   choice    (v1.3.9, item 13b) no file of src/ but src/ui/settings/about.js has a `.set(` or `.remove(` call naming `KEYS.classic` or 'mp.classic', and
+//             about.js' one `.set(` of it writes the literal '1';
+//   leaving   (v1.3.9, item 13c, the navigation rule) in comment-stripped src/, `location.replace(`, `location.assign(`, an assignment to a bare `location`,
+//             `window.location`, `location.href` or `.location.href`, and `window.open(` appear only in src/boot/classic.js, which holds exactly one
+//             `location.replace('v1/')`; `location.reload(` stays allowed, and the task field `location` of schema.js is not a match;
 //   no DOM    no `document` or `window` identifier in src/core/ outside adapters.js (§3: pure logic has no DOM access); `navigator`
 //             stays allowed (v1.2.5's core/storage.js needs navigator.storage);
 //   the open  adapters.js holds exactly one `.open(` call of the form `<identifier>.open(<identifier>, 1)` (every other `.open(` there passes an
@@ -140,6 +148,8 @@ const UNDO = 'src/core/undo.js';
 const IO = 'src/core/io.js';
 const THEMESCHEMA = 'src/core/themeschema.js';
 const STORAGE_INFO = 'src/core/storage.js';
+const BOOT = 'src/boot/classic.js';
+const ABOUT = 'src/ui/settings/about.js';
 
 /** Every .js and .mjs file under src/ as { 'src/<relative path>': text } (the files as they are, comments included). */
 function readSources(dir = SRC) {
@@ -168,11 +178,14 @@ const STORAGE_PATTERNS = [
   ['onstorage', /\bonstorage\b/],
   ["addEventListener('storage'", /\baddEventListener\s*\(\s*(['"`])storage\1/],
 ];
+/** The one thing the boot script may do with `localStorage` (v1.3.9, item 13a): read the choice. */
+const BOOT_READ = /\blocalStorage\s*\.\s*getItem\s*\(\s*'mp\.classic'\s*\)/g;
 function storageUses(sources) {
   const found = [];
   for (const [file, text] of Object.entries(sources)) {
     if (file === ADAPTERS) continue;
-    const code = stripComments(text);
+    let code = stripComments(text);
+    if (file === BOOT) code = code.replace(BOOT_READ, (m) => ' '.repeat(m.length)); // exactly this file, exactly this call
     for (const [rule, re] of STORAGE_PATTERNS) {
       const m = re.exec(code);
       if (m) found.push({ file, rule, text: m[0] });
@@ -793,7 +806,7 @@ describe('the source tree is what the greps read', () => {
       MIGRATE, INLINE, UNDO, IO, THEMESCHEMA, STORAGE_INFO, 'src/ui/raster.js',
       'src/core/whatsnew.js', 'src/theme/presets.js', 'src/theme/engine.js', 'src/ui/tabs.js', 'src/ui/project-md.js', 'src/ui/firstload.js',
       'src/ui/settings/dialog.js', 'src/ui/settings/appearance.js', 'src/ui/settings/about.js',
-      'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js', 'src/ui/pointer-drag.js'];
+      'src/fx/particles.js', 'src/fx/control.js', 'src/ui/settings/particles.js', 'src/ui/pointer-drag.js', BOOT];
     for (const f of expected) assert.ok(files.includes(f), f);
   });
 
@@ -801,6 +814,101 @@ describe('the source tree is what the greps read', () => {
     for (const [file, text] of Object.entries(sources)) assert.doesNotThrow(() => stripComments(text), file);
   });
 });
+
+// ---------- The boot script, the choice and the navigation rules (v1.3.9, item 13) ----------
+
+/** The problems of the names found under src/boot/ (any extension): exactly `src/boot/classic.js`. */
+function bootFileProblems(names) {
+  const sorted = [...names].sort();
+  return sorted.length === 1 && sorted[0] === BOOT ? [] : [`src/boot/ holds ${JSON.stringify(sorted)}, expected only ${BOOT}`];
+}
+
+/** Every file path under `dir`, relative to the repository's src/ as `src/<path>`, of any extension (a missing folder is empty). */
+function filesUnder(dir, prefix) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) out.push(...filesUnder(path.join(dir, entry.name), `${prefix}/${entry.name}`));
+    else out.push(`${prefix}/${entry.name}`);
+  }
+  return out;
+}
+
+/** [{ file, rule }]: an import or export in the boot script (it is a plain script), and any other file importing a path through a `boot/` folder. */
+function bootModuleUses(sources) {
+  const found = [];
+  const specifier = /\bfrom\s*(['"`])([^'"`]*)\1|\bimport\s*\(?\s*(['"`])([^'"`]*)\3/g;
+  for (const [file, text] of Object.entries(sources)) {
+    const code = stripComments(text);
+    if (file === BOOT) {
+      if (/\b(?:import|export)\b/.test(code)) found.push({ file, rule: 'the boot script is not a module' });
+      continue;
+    }
+    for (let m = specifier.exec(code); m !== null; m = specifier.exec(code)) {
+      if (/(?:^|\/)boot\//.test(m[2] ?? m[4])) found.push({ file, rule: 'imports from src/boot/' });
+    }
+  }
+  return found;
+}
+
+const CHOICE_KEY = /\bKEYS\s*(?:\.\s*classic\b|\[\s*(['"`])classic\1\s*\])|(['"`])mp\.classic\2/;
+/** [{ file, text }] for every `.set(` or `.remove(` call outside about.js whose arguments name the version choice. */
+function choiceWrites(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    if (file === ABOUT) continue;
+    const code = stripComments(text);
+    const re = /\.(?:set|remove)\s*\(/g;
+    for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+      const args = argumentText(code, m.index + m[0].length - 1);
+      if (CHOICE_KEY.test(args)) found.push({ file, text: m[0] + args });
+    }
+  }
+  return found;
+}
+
+/** The problems of about.js' own writes of the choice: exactly one `.set(` of it, with the literal '1', and one `.remove(` (a missing text is a problem). */
+function aboutChoiceProblems(about) {
+  if (typeof about !== 'string') return ['about.js is missing'];
+  const code = stripComments(about);
+  const calls = { set: [], remove: [] };
+  const re = /\.(set|remove)\s*\(/g;
+  for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+    const args = argumentText(code, m.index + m[0].length - 1);
+    if (CHOICE_KEY.test(args)) calls[m[1]].push(args.trim());
+  }
+  const problems = [];
+  if (calls.set.length !== 1) problems.push(`${calls.set.length} .set( calls of the choice, expected exactly 1`);
+  else if (!/^(?:KEYS\s*\.\s*classic|'mp\.classic')\s*,\s*'1'$/.test(calls.set[0])) problems.push(`the .set( of the choice does not write the literal '1': ${calls.set[0]}`);
+  if (calls.remove.length !== 1) problems.push(`${calls.remove.length} .remove( calls of the choice, expected exactly 1`);
+  return problems;
+}
+
+const NAVIGATION = [
+  ['location.replace', /\blocation\s*(?:\.\s*replace\s*\(|\[\s*(['"`])replace\1\s*\]\s*\()/],
+  ['location.assign', /\blocation\s*(?:\.\s*assign\s*\(|\[\s*(['"`])assign\1\s*\]\s*\()/],
+  ['location.href assignment', /\blocation\s*(?:\.\s*href|\[\s*(['"`])href\1\s*\])\s*(?:[-+*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?![=>])/],
+  ['window.location assignment', /\b(?:window|self|top|parent|globalThis|document)\s*\.\s*location\s*(?:[-+*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?![=>])/],
+  ['bare location assignment', /(?<![\w$.])location\s*(?:[-+*/%&|^]|&&|\|\||\?\?|\*\*|<<|>>>?)?=(?![=>])/],
+  ['window.open', /\b(?:window|self|top|parent|globalThis)\s*(?:\.\s*open\s*\(|\[\s*(['"`])open\1\s*\]\s*\()/],
+];
+/** The boot script's one navigation. */
+const BOOT_NAVIGATION = /\blocation\s*\.\s*replace\s*\(\s*'v1\/'\s*\)/g;
+
+/** [{ file, rule }] for every navigation outside src/boot/classic.js, and in it every one but its single `location.replace('v1/')` (exactly one is a problem otherwise). */
+function navigationUses(sources) {
+  const found = [];
+  for (const [file, text] of Object.entries(sources)) {
+    let code = stripComments(text);
+    if (file === BOOT) {
+      const n = (code.match(BOOT_NAVIGATION) ?? []).length;
+      if (n !== 1) found.push({ file, rule: `${n} calls of the one navigation (replace to v1/), expected exactly 1` });
+      code = code.replace(BOOT_NAVIGATION, (m) => ' '.repeat(m.length));
+    }
+    for (const [rule, re] of NAVIGATION) if (re.test(code)) found.push({ file, rule });
+  }
+  return found;
+}
 
 describe('storage: only adapters.js touches the browser\'s storage, locks and storage events', () => {
   test('no other file of src/ uses one', () => {
@@ -837,6 +945,167 @@ describe('storage: only adapters.js touches the browser\'s storage, locks and st
     assert.deepEqual(plant('const mylocalStorage = 1; const IDBx = 2; const storageArea = 3; navigator.storage.persist();'), []);
     assert.deepEqual(plant("target.addEventListener('message', f);"), []);
     assert.deepEqual(plant("localStorage.getItem('x'); navigator.locks.request();", ADAPTERS), []);
+  });
+});
+
+describe('the boot script is the storage rule\'s one named exception (v1.3.9, item 13a)', () => {
+  const real = readSources();
+
+  test('the real tree: src/boot/ holds exactly classic.js, and the boot script is not a module and nothing imports it', () => {
+    assert.deepEqual(bootFileProblems(filesUnder(path.join(SRC, 'boot'), 'src/boot')), []);
+    assert.deepEqual(bootModuleUses(real), []);
+  });
+
+  test('the boot script reads localStorage (the rule is not vacuous) and passes the storage rule only through its one getItem', () => {
+    assert.match(stripComments(real[BOOT]), /\blocalStorage\s*\.\s*getItem\s*\(\s*'mp\.classic'\s*\)/);
+    assert.deepEqual(storageUses({ [BOOT]: real[BOOT] }), []);
+  });
+
+  test('planted: in the boot script a setItem, a removeItem, another key, a bracket spelling, sessionStorage and indexedDB each fail', () => {
+    const plant = (text) => storageUses({ [BOOT]: text }).map((u) => u.rule);
+    assert.deepEqual(plant("localStorage.getItem('mp.classic');"), []);
+    assert.deepEqual(plant("localStorage . getItem( 'mp.classic' ) === '1';"), []);
+    assert.deepEqual(plant("// localStorage.setItem('x', 'y')\n/* sessionStorage */"), []);
+    assert.deepEqual(plant("localStorage.getItem('mp.classic'); localStorage.setItem('mp.classic', '1');"), ['localStorage']);
+    assert.deepEqual(plant("localStorage.removeItem('mp.classic');"), ['localStorage']);
+    assert.deepEqual(plant("localStorage.getItem('hw.tasks');"), ['localStorage']);
+    assert.deepEqual(plant("localStorage.getItem('mp.classic'); localStorage.getItem('mp.settings');"), ['localStorage']);
+    assert.deepEqual(plant("localStorage['getItem']('mp.classic');"), ['localStorage']);
+    assert.deepEqual(plant("const k = 'mp.classic'; localStorage.getItem(k);"), ['localStorage']);
+    assert.deepEqual(plant("localStorage.getItem('mp.classic'); sessionStorage.getItem('x');"), ['sessionStorage']);
+    assert.deepEqual(plant("localStorage.getItem('mp.classic'); indexedDB.open('a');"), ['indexedDB']);
+  });
+
+  test('planted: the exception is that one file only: the same getItem in any other file, another file of src/boot/ included, fails', () => {
+    const rules = (file) => storageUses({ [file]: "localStorage.getItem('mp.classic');" }).map((u) => u.file);
+    assert.deepEqual(rules('src/boot/other.js'), ['src/boot/other.js']);
+    assert.deepEqual(rules('src/boot/classic.mjs'), ['src/boot/classic.mjs']);
+    assert.deepEqual(rules('src/main.js'), ['src/main.js']);
+    assert.deepEqual(rules('src/ui/settings/about.js'), ['src/ui/settings/about.js']);
+  });
+
+  test('planted: a second file under src/boot/ fails, and so does an import in the boot script or an import of it', () => {
+    assert.deepEqual(bootFileProblems([BOOT]), []);
+    assert.equal(bootFileProblems([BOOT, 'src/boot/other.js']).length, 1);
+    assert.equal(bootFileProblems([BOOT, 'src/boot/notes.md']).length, 1);
+    assert.equal(bootFileProblems([]).length, 1);
+    assert.equal(bootFileProblems(['src/boot/other.js']).length, 1);
+    assert.deepEqual(bootModuleUses({ [BOOT]: "import { x } from '../core/schema.js';" }).map((u) => u.file), [BOOT]);
+    assert.deepEqual(bootModuleUses({ [BOOT]: "export const x = 1;" }).map((u) => u.file), [BOOT]);
+    assert.deepEqual(bootModuleUses({ [BOOT]: "const m = import('./x.js');" }).map((u) => u.file), [BOOT]);
+    assert.deepEqual(bootModuleUses({ 'src/main.js': "import { x } from './boot/classic.js';" }).map((u) => u.file), ['src/main.js']);
+    assert.deepEqual(bootModuleUses({ 'src/ui/x.js': "import './../boot/classic.js';" }).map((u) => u.file), ['src/ui/x.js']);
+    assert.deepEqual(bootModuleUses({ 'src/ui/x.js': "const m = await import(`../boot/classic.js`);" }).map((u) => u.file), ['src/ui/x.js']);
+    assert.deepEqual(bootModuleUses({ BOOT_: '' }), []);
+    assert.deepEqual(bootModuleUses({ 'src/main.js': "import { x } from './core/boot.js'; import { y } from './ui/reboot/x.js'; // from './boot/x.js'" }), []);
+    assert.deepEqual(bootModuleUses({ [BOOT]: '// import and export are words here\n(function () {})();' }), []);
+  });
+});
+
+describe('the choice rule: only about.js writes mp.classic, and writes the literal \'1\' (v1.3.9, item 13b)', () => {
+  const real = readSources();
+
+  test('no other file of src/ has a .set( or .remove( call naming the choice', () => {
+    assert.deepEqual(choiceWrites(real), []);
+  });
+
+  test('about.js is checked when it holds the writes: one .set( with the literal \'1\' and one .remove(', () => {
+    assert.deepEqual(aboutChoiceProblems(real[ABOUT]), []);
+    assert.match(stripComments(real[ABOUT]), /\.set\(\s*KEYS\.classic\s*,\s*'1'\s*\)/);
+    assert.match(stripComments(real[ABOUT]), /\.remove\(\s*KEYS\.classic\s*\)/);
+  });
+
+  test('planted: every spelling in every directory of src/ fails, comments, reads and about.js itself pass', () => {
+    const plant = (text, file = 'src/core/store.js') => choiceWrites({ [file]: text }).map((u) => u.file);
+    assert.deepEqual(plant("local.set(KEYS.classic, '1');"), ['src/core/store.js']);
+    assert.deepEqual(plant('local.remove(KEYS.classic);', 'src/ui/settings/data.js'), ['src/ui/settings/data.js']);
+    assert.deepEqual(plant("env.local.set('mp.classic', '1');", 'src/ui/x.js'), ['src/ui/x.js']);
+    assert.deepEqual(plant('adapters.local.remove("mp.classic");', 'src/main.js'), ['src/main.js']);
+    assert.deepEqual(plant("local.set(KEYS['classic'], '1');", 'src/fx/control.js'), ['src/fx/control.js']);
+    assert.deepEqual(plant('local.set(\n  KEYS.classic,\n  value);', 'src/theme/engine.js'), ['src/theme/engine.js']);
+    assert.deepEqual(plant("local.set(wrap(KEYS.classic), '1');", 'src/ui/settings/particles.js'), ['src/ui/settings/particles.js']);
+    assert.deepEqual(plant("local.set(KEYS.classic, '1');", 'src/boot/classic.js'), ['src/boot/classic.js']);
+    assert.deepEqual(plant("// local.set(KEYS.classic, '1')\n/* local.remove(KEYS.classic) */"), []);
+    assert.deepEqual(plant('const raw = local.get(KEYS.classic); local.set(KEYS.tasks, raw);'), []);
+    assert.deepEqual(plant("local.set(KEYS.classic, '1');", ABOUT), []);
+    assert.deepEqual(plant("const a = KEYS.classic; map.set('classic', 1);"), []);
+  });
+
+  test('planted: about.js with a second .set(, a non-literal value, a value other than \'1\' or no .remove( fails', () => {
+    const ok = "local.set(KEYS.classic, '1'); local.remove(KEYS.classic);";
+    assert.deepEqual(aboutChoiceProblems(ok), []);
+    assert.deepEqual(aboutChoiceProblems("local.set('mp.classic', '1'); local.remove('mp.classic');"), []);
+    assert.equal(aboutChoiceProblems(`${ok} local.set(KEYS.classic, '1');`).length, 1);
+    assert.equal(aboutChoiceProblems("local.set(KEYS.classic, value); local.remove(KEYS.classic);").length, 1);
+    assert.equal(aboutChoiceProblems("local.set(KEYS.classic, 'true'); local.remove(KEYS.classic);").length, 1);
+    assert.equal(aboutChoiceProblems("local.set(KEYS.classic, '0'); local.remove(KEYS.classic);").length, 1);
+    assert.equal(aboutChoiceProblems("local.set(KEYS.classic, '1');").length, 1);
+    assert.equal(aboutChoiceProblems('local.remove(KEYS.classic);').length, 1);
+    assert.equal(aboutChoiceProblems(undefined).length, 1);
+    assert.deepEqual(aboutChoiceProblems(`// local.set(KEYS.classic, 'x')\n${ok}`), []);
+  });
+});
+
+describe('the navigation rule: only the boot script navigates, once, to v1/ (v1.3.9, item 13c)', () => {
+  const real = readSources();
+  const at = (...parts) => parts.join('.'); // planted calls are built, so specs-grep.test.js does not read them as navigation of this file
+
+  test('the real tree: nothing in src/ navigates but the boot script\'s one replace to v1/', () => {
+    assert.deepEqual(navigationUses(real), []);
+    assert.match(stripComments(real[BOOT]), /\blocation\.replace\('v1\/'\)/);
+  });
+
+  test('location.reload( stays allowed (main.js and preview-banner.js call it) and the task field `location` of schema.js is not a match', () => {
+    assert.match(stripComments(real['src/main.js']), /\blocation\.reload\(\)/);
+    assert.match(stripComments(real['src/core/schema.js']), /\blocation: field\(/);
+    assert.deepEqual(navigationUses({ 'src/main.js': 'location.reload();', 'src/ui/preview-banner.js': 'doc.defaultView.location.reload();' }), []);
+    assert.deepEqual(navigationUses({ 'src/core/schema.js': "location: field(isString, ''), const REMOVABLE = ['location'];" }), []);
+    assert.deepEqual(navigationUses({ 'src/core/schema.js': "item.location = 'x'; if (a.location === b.location) {} const { location } = item;" }), []);
+  });
+
+  test('planted: each navigation fails outside the boot script, in a ui file as in a core file', () => {
+    const plant = (text, file = 'src/ui/x.js') => navigationUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant(`${at('location', 'replace')}('v1/');`), ['location.replace']);
+    assert.deepEqual(plant(`${at('window', 'location', 'replace')}(x);`, 'src/core/x.js'), ['location.replace']);
+    assert.deepEqual(plant(`${at('location', 'assign')}(x);`), ['location.assign']);
+    assert.deepEqual(plant(`${at('location', 'href')} = '/v1/';`, 'src/ui/settings/about.js'), ['location.href assignment']);
+    assert.deepEqual(plant(`${at('window', 'location', 'href')} = x;`), ['location.href assignment']);
+    assert.deepEqual(plant(`${at('doc', 'defaultView', 'location', 'href')} += x;`), ['location.href assignment']);
+    assert.deepEqual(plant(`${at('window', 'location')} = '/v1/';`), ['window.location assignment']);
+    assert.deepEqual(plant(`${at('globalThis', 'location')} = x;`), ['window.location assignment']);
+    const bare = 'location'; // built, as the other planted calls are
+    assert.deepEqual(plant(`${bare} = '/v1/';`), ['bare location assignment']);
+    assert.deepEqual(plant(`${bare}\n  = '/v1/';`), ['bare location assignment']);
+    assert.deepEqual(plant(`${at('window', 'open')}('/v1/', '_blank');`), ['window.open']);
+    assert.deepEqual(plant("self['open']('/v1/');"), ['window.open']);
+    assert.deepEqual(plant(`location['replace'](x);`), ['location.replace']);
+    assert.deepEqual(plant(`location['href'] = x;`), ['location.href assignment']);
+  });
+
+  test('planted: comments, comparisons, method calls named open, a variable named location and strings pass', () => {
+    const plant = (text, file = 'src/ui/x.js') => navigationUses({ [file]: text }).map((u) => u.rule);
+    assert.deepEqual(plant(`// ${at('location', 'replace')}('x'); ${at('window', 'open')}(1)\n/* ${at('location', 'href')} = 2 */`), []);
+    assert.deepEqual(plant(`if (${at('location', 'href')} === x) {} if (${at('location', 'href')} !== y) {}`), []);
+    assert.deepEqual(plant('const db = factory.open(name, 1); dialog.open(); this.open(); el.open = true; if (location === x) {}'), []);
+    assert.deepEqual(plant('const reopen = 1; reopen(); const isopen = 2;'), []);
+    assert.deepEqual(plant('const href = location.reload;'), []);
+  });
+
+  test('planted: the boot script holds exactly one replace to v1/, and nothing else navigates there', () => {
+    const plant = (text) => navigationUses({ [BOOT]: text }).map((u) => u.rule);
+    const one = `${at('location', 'replace')}('v1/');`;
+    assert.deepEqual(plant(one), []);
+    assert.deepEqual(plant(`if (a) { ${one} }`), []);
+    assert.deepEqual(plant(`${at('location', 'replace')}(x);`).length, 2, 'a replace of a variable is not the one call and is a navigation');
+    assert.deepEqual(plant(`const target = 'v1/'; ${at('location', 'replace')}(target);`).length, 2);
+    assert.deepEqual(plant(`${at('location', 'replace')}('/v1/');`).length, 2);
+    assert.deepEqual(plant(`${at('location', 'replace')}('v1/?x=1');`).length, 2);
+    assert.deepEqual(plant(`${one} ${one}`).length, 1, 'two calls are a problem');
+    assert.deepEqual(plant(`${one} ${at('location', 'href')} = '/v1/';`), ['location.href assignment']);
+    assert.deepEqual(plant(`${one} ${at('location', 'assign')}('v1/');`), ['location.assign']);
+    assert.deepEqual(plant(`${one} ${at('window', 'open')}('v1/');`), ['window.open']);
+    assert.equal(plant('').length, 1, 'no navigation at all is a problem too');
+    assert.deepEqual(plant(`// ${one}`).length, 1, 'a comment is not the call');
   });
 });
 
