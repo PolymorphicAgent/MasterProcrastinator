@@ -4,7 +4,7 @@
 //
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
-//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `mutateKey`, `resetGroup`, `run`,
+//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `clearPastEvents`, `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
@@ -46,7 +46,7 @@ import { openFileStore } from './db.js';
 import { isFileId, newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
 import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
-import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isInlineAttachment, isObj, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
+import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isInlineAttachment, isObj, isPastEvent, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
 
 export const BUSY_AFTER_MS = 1000;
@@ -2050,13 +2050,21 @@ export function createStore(options) {
     });
   }
 
-  async function clearCompleted(opts) {
-    if (!isObj(opts) || !Array.isArray(opts.targets)) throw fail('clearCompleted', 'options.targets must be an array');
+  /**
+   * The one body of the two Clear operations (`clearCompleted` and v1.4.0's `clearPastEvents`): the same targets (an id, or `{ index }`
+   * resolved to the shown item's id, or for an item with no id its printed JSON), the same resolution, the same result `{ removed, skipped,
+   * missing }`. `rule` is the per-item part: `held(view, now)` (kept and reported in `skipped`), `remove(view, now)` (the fresh item's own view and
+   * the one `now` read in the lock), and `repeats` (a target that matches more than one fresh entry is removed from none and reported once
+   * in `skipped`, when one of its entries would have been removed: `reinsertItems` skips an id it finds, so an Undo could bring back only
+   * one of two removed twins).
+   */
+  async function clearWith(fnName, opts, rule) {
+    if (!isObj(opts) || !Array.isArray(opts.targets)) throw fail(fnName, 'options.targets must be an array');
     const ids = new Set();
     const texts = new Set();
     let unresolved = 0;
     for (const target of opts.targets) {
-      const t = resolveTarget('clearCompleted', target);
+      const t = resolveTarget(fnName, target);
       if (t === GONE) unresolved++;
       else if (typeof t === 'string') ids.add(t);
       else {
@@ -2069,10 +2077,27 @@ export function createStore(options) {
       }
     }
     return saveTasks((list, ctx, extras) => {
+      const now = Date.now(); // read here, in the lock: an event that went over since the click is over now
       const removed = [];
       const skipped = [];
       const foundIds = new Set();
       const foundTexts = new Set();
+      const idCount = new Map();
+      const textCount = new Map();
+      if (rule.repeats) {
+        for (const e of list) {
+          if (!isObj(e)) continue;
+          if (typeof e.id === 'string') {
+            if (ids.has(e.id)) idCount.set(e.id, (idCount.get(e.id) ?? 0) + 1);
+          } else if (texts.size > 0) {
+            const text = printable(e);
+            if (text === null) return unprintable();
+            if (texts.has(text)) textCount.set(text, (textCount.get(text) ?? 0) + 1);
+          }
+        }
+      }
+      const reportedIds = new Set();
+      const reportedTexts = new Set();
       for (let i = 0; i < list.length;) {
         const e = list[i];
         let text = null;
@@ -2089,8 +2114,18 @@ export function createStore(options) {
           }
         }
         const view = hit ? itemView(e) : null;
-        if (view !== null && view.clearHeld) skipped.push(stringId(e));
-        if (view === null || !view.clearable) {
+        if (view !== null && rule.held(view, now)) skipped.push(stringId(e));
+        if (view === null || !rule.remove(view, now)) {
+          i++;
+          continue;
+        }
+        if (rule.repeats && ((text === null ? idCount.get(e.id) : textCount.get(text)) ?? 0) > 1) {
+          const reported = text === null ? reportedIds : reportedTexts;
+          const key = text === null ? e.id : text;
+          if (!reported.has(key)) {
+            reported.add(key);
+            skipped.push(stringId(e));
+          }
           i++;
           continue;
         }
@@ -2104,6 +2139,26 @@ export function createStore(options) {
       for (let n = 0; n < texts.size - foundTexts.size + unresolved; n++) missing.push(null);
       Object.assign(extras, { removed, skipped, missing });
       return removed.length > 0 ? list : null;
+    });
+  }
+
+  /** Classic's Clear completed (§4.6, §5): completed tasks only, by `clearable`; an event or an unknown kind is never cleared. */
+  function clearCompleted(opts) {
+    return clearWith('clearCompleted', opts, { held: (view) => view.clearHeld, remove: (view) => view.clearable, repeats: false });
+  }
+
+  /**
+   * v1.4.0's "Clear past & dismissed events": the twin of `clearCompleted`, same targets and result (so `undoRemoval` is its Undo). In the lock,
+   * on the fresh list and one `Date.now()`: an event that is `isPastEvent` (dismissed or over, so one that went over since the click goes too)
+   * is removed; a past event holding inline data is kept and reported in `skipped`; a task, an unknown kind, and an event another tab restored
+   * or moved to a later date since the click stay; a target that matches more than one fresh entry is removed from none and reported in
+   * `skipped`. Stamps nothing; the files of removed items are queued by the write path (`freedFiles`, 24 h).
+   */
+  function clearPastEvents(opts) {
+    return clearWith('clearPastEvents', opts, {
+      held: (view, now) => view.holdsInline && isPastEvent(view, now),
+      remove: (view, now) => !view.holdsInline && isPastEvent(view, now),
+      repeats: true,
     });
   }
 
@@ -2782,6 +2837,7 @@ export function createStore(options) {
     reinsertItems,
     moveItem,
     clearCompleted,
+    clearPastEvents,
     mutateKey,
     resetGroup,
     run,
