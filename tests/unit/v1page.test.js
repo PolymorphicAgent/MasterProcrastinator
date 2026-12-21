@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { isV1Target } from '../../server/lib/create-server.mjs';
 import { V1_PAGE, V1_PAGE_LINK_HREF, V1_PAGE_LINK_TEXT } from '../../server/lib/v1page.mjs';
 
 const TAGS = new Set(['html', 'head', 'meta', 'title', 'style', 'body', 'h1', 'p', 'a']);
@@ -82,4 +83,19 @@ describe('the allowlist check itself can fail', () => {
       assert.notDeepEqual(problems(page), []);
     });
   }
+});
+
+// "Under /v1/" is decided on the raw request target, before any decoding or refusal (create-server.mjs, step 0).
+describe('isV1Target', () => {
+  test('the first segment is exactly v1, after valid escapes are decoded and empty and "." segments dropped', () => {
+    for (const t of ['/v1', '/v1/', '/v1/x', '/v1/index.html?x=1', '/%76%31/x', '/%76%31', '//v1/x', '/./v1/x', '/v1/.gitattributes', '/v1/../package.json', '/v1/%zz', '/v1/%00', '/v1%2fx']) {
+      assert.equal(isV1Target(t), true, t);
+    }
+  });
+
+  test('another first segment is not: v10, v1x, V1, /api/v1/, the dev copies, the root', () => {
+    for (const t of ['/', '', '/v10/', '/v1x', '/V1/x', '/api/v1/', '/x/v1/y', '/__dev/ref/cp1/v1/x', '/%76%310/', '/%56%31/', '/?v1/x', '/index.html?/v1/']) {
+      assert.equal(isV1Target(t), false, t);
+    }
+  });
 });

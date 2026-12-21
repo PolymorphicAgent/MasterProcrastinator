@@ -13,6 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { SITE, isAllowed, listSiteFiles } from '../../server/lib/allowlist.mjs';
+import { isV1Target } from '../../server/lib/create-server.mjs';
+import { V1_PAGE } from '../../server/lib/v1page.mjs';
 import { REPO_ROOT, rawRequest, startServer } from '../helpers/mpserver.js';
 
 // The thousands of requests below reuse connections: tests/helpers/mpserver.js's request() opens one per request, which is
@@ -103,7 +105,8 @@ for (const dev of [false, true]) {
     const expect404 = async (p, label = p) => {
       const r = await get(p);
       assert.equal(r.status, 404, `${label} -> ${r.status}`);
-      assert.equal(r.text, FIXED_404, label);
+      // Changes on purpose in v1.3.9: a refusal under /v1/ is the server's /v1/ page (item 6), never the plain text.
+      assert.equal(r.text, isV1Target(p) ? V1_PAGE : FIXED_404, label);
       assert.equal(r.headers.location, undefined, `${label}: no redirect`);
       return r;
     };
