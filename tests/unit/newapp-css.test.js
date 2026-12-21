@@ -1172,7 +1172,8 @@ function eventCssProblems(list, task) {
       out.push(`${name}: ${selector} has no rule`);
       return;
     }
-    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${name}: ${selector} lacks ${d}`);
+    // a whole declaration: `width: 0;` is not found inside `min-width: 0;`
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${name}: ${selector} lacks ${d}`);
   };
   need(list, 'list.css', '.card .evmark', ['display: grid', 'width: 20px', 'height: 20px', 'color: var(--accent)']);
   need(list, 'list.css', '.card .datebadge', ['overflow: hidden', 'background: var(--surface)', 'border-color: color-mix(in oklab, var(--c) 60%, var(--border))']);
@@ -1212,7 +1213,14 @@ function eventCssProblems(list, task) {
   need(task, 'task.css', '.seg button[aria-pressed="true"]', ['background: var(--primary)', 'color: var(--on-primary)']);
   need(task, 'task.css', '.seg button[aria-pressed="true"]:hover', ['background: var(--primary-500)', 'color: var(--on-primary-500)']);
   need(task, 'task.css', '.mp-task .time-row', ['flex-wrap: nowrap']);
-  need(task, 'task.css', '.mp-task .time-row input', ['min-width: 0', 'flex: 1 1 0']);
+  // width 0 and a zero flex basis: a time input's own width would be the grid track's minimum and push the row out of the dialog at 320 px
+  need(task, 'task.css', '.mp-task .time-row input', ['min-width: 0', 'flex: 1 1 0', 'width: 0']);
+  const tight = mediaBlocks(task, '(max-width: 400px)');
+  if (tight.length !== 1) out.push('task.css: the 400 px block is missing or repeated');
+  else {
+    const inputs = squash(rulesOf(tight[0]).filter((r) => squash(r.selector) === '.mp-task .time-row input').map((r) => r.body).join(' '));
+    for (const d of ['padding-inline: 6px', 'font-size: 13px']) if (!inputs.includes(`${d};`)) out.push(`task.css: the 400 px time inputs lack ${d}`);
+  }
   const forced = mediaBlocks(task, '(forced-colors: active)');
   if (forced.length !== 1) out.push('task.css: the forced-colors block is missing or repeated');
   else {
@@ -1312,7 +1320,10 @@ describe('the event judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(goodList, goodTask.replace(/  \.seg button\[aria-pressed="true"\] \{\n    forced-color-adjust: none;[^}]*\}\n\n/, '')).some((p) => /forced-colors: the pressed segment button lacks/.test(p)));
     assert.ok(problems(goodList, swapTask('    background: Highlight;\n    color: HighlightText;', '    background: Highlight;')).includes('task.css: forced-colors: the pressed segment button lacks color: HighlightText'));
     assert.ok(problems(goodList, swapTask('.mp-task .time-row {\n  flex-wrap: nowrap;', '.mp-task .time-row {\n  flex-wrap: wrap;')).includes('task.css: .mp-task .time-row lacks flex-wrap: nowrap'));
-    assert.ok(problems(goodList, swapTask('  flex: 1 1 0;\n  width: auto;\n  min-width: 0;', '  flex: 1 1 0;\n  width: auto;')).includes('task.css: .mp-task .time-row input lacks min-width: 0'));
+    assert.ok(problems(goodList, swapTask('  flex: 1 1 0;\n  width: 0;\n  min-width: 0;', '  flex: 1 1 0;\n  width: 0;')).includes('task.css: .mp-task .time-row input lacks min-width: 0'));
+    assert.ok(problems(goodList, swapTask('  flex: 1 1 0;\n  width: 0;\n  min-width: 0;', '  flex: 1 1 0;\n  width: auto;\n  min-width: 0;')).includes('task.css: .mp-task .time-row input lacks width: 0'));
+    assert.ok(problems(goodList, swapTask('    padding-inline: 6px;\n    font-size: 13px;', '    padding-inline: 6px;')).includes('task.css: the 400 px time inputs lack font-size: 13px'));
+    assert.ok(problems(goodList, goodTask.replace(/@media \(max-width: 400px\) \{[\s\S]*?\n\}\n/, '')).includes('task.css: the 400 px block is missing or repeated'));
   });
 
   test('a color literal in the event rules fails the sheet judge', () => {

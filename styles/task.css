@@ -126,20 +126,35 @@ input[type="color"]:disabled {
   color: var(--on-primary-500);
 }
 
-/* The time row: `Starts at [time] to [time]` on one line down to 320 px (the inputs share what the word leaves). */
+/* The time row: `Starts at [time] to [time]` on one line down to 320 px. The inputs' width is 0 and they grow from a zero basis: a time input's own width
+   would be the grid track's minimum and push the row out of the dialog. */
 .mp-task .time-row {
   flex-wrap: nowrap;
 }
 
 .mp-task .time-row input {
   flex: 1 1 0;
-  width: auto;
+  width: 0;
   min-width: 0;
+  padding-inline: 8px;
 }
 
 .mp-task .time-to {
   flex: none;
   color: var(--muted);
+}
+
+/* At 320 px each input is about 100 px wide: the 12-hour value and the picker button need the smaller text and the tighter padding to show whole. */
+@media (max-width: 400px) {
+  .mp-task .time-row input {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+
+  .mp-task .time-row input::-webkit-calendar-picker-indicator {
+    margin-inline-start: 2px;
+    padding: 0;
+  }
 }
 
 /* A field that failed its check: a token border (the error text sits right under it). */
