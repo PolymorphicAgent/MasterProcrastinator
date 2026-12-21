@@ -19,6 +19,11 @@ To keep opening the classic version in this browser, turn on **Always open class
 - A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
 
+## Events
+- Add an event with **＋ Event** in the toolbar, or with the **Task | Event** switch in the dialog. An event has a date (required), an optional start and end time and a location; an end time earlier than the start is the next day. An event card shows its date as a badge and an **Event** tag, and has no checkbox.
+- **✕ Dismiss** takes an event off your list before it happens, with Undo; **↺ Restore** brings it back until it is over. An event is over at its end time (with no end time, at its start; with neither, at the end of its date). Dismissed and over events move to **Past & dismissed events**, below Completed, and **Clear past & dismissed events** in **Settings ⚙️ › Data** removes them, with Undo.
+- The type filter (All types, Tasks, Events) is in the search bar and in the ⋯ menu's **Filter…**. Search also matches an event's location. Events are never counted in "x / y done".
+
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
 - It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.

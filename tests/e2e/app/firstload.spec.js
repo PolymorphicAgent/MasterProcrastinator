@@ -23,9 +23,11 @@
 //   F10  row 6 of `firstLoadPlan` removed
 //   F11  the `topDialog()` check removed; the menu check removed (the menu variant fails)
 
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
+import { REPO_ROOT } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
 import { firstLoadOf, noWebGL, realRecordIds, seedApp, stampOf, untestable, waitBooted } from './support.js';
 
@@ -44,7 +46,10 @@ guard({
 const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the pre2 fails and the store is read-only (first-load), so no first-load dialog can open";
 const SEEN_KEYS = ['mp.welcomed', 'mp.lastSeenVersion'];
 const THEME_KEYS = ['hw.mp_active_theme_v1', 'hw.mp_custom_themes_v1', 'mp.settings'];
-const NOTES_ROUTE = '**/version-readmes/1.3.md';
+// v1.4.0: the notes the page fetches last are the stamp's minor's, so the route, the seeded patch version and F3's notes follow `src/version.js` (they hold
+// before and after Finalize's stamp: `1.4.0` would turn a seeded `1.3.0` into a new minor; a prerelease of the minor stays below every patch of it)
+const MINOR = stampOf().version.split('.').slice(0, 2).join('.');
+const NOTES_ROUTE = `**/version-readmes/${MINOR}.md`;
 
 const ABOUT_TITLE = 'About Master Procrastinator';
 const WELCOME_TITLE = 'Welcome to the new look';
@@ -148,6 +153,9 @@ test("F3. What's new shows once", async ({ page }) => {
   await expect(dialog).toBeVisible();
   await expect(anyDialog(page), "What's new alone").toHaveCount(1);
   await expect(dialog.getByRole('heading', { name: 'The new look' })).toBeVisible(); // the 1.3 notes
+  // v1.4.0: and the notes of the stamp's minor (1.3's own before the stamp, 1.4's after it): their first `##` heading
+  const first = /^## (.+)$/m.exec(fs.readFileSync(`${REPO_ROOT}/version-readmes/${MINOR}.md`, 'utf8'))[1].trim();
+  await expect(dialog.getByRole('heading', { name: first, exact: true }).first()).toBeVisible();
   expect((await seenOf(page))['mp.lastSeenVersion'], 'nothing is marked while the dialog is open').toBe('1.2.5');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(anyDialog(page)).toHaveCount(0);
@@ -229,7 +237,7 @@ test('F9. a read-only store opens no dialog and writes no seen or theme key', as
 });
 
 test('F10. a patch raises the key silently', async ({ page }) => {
-  await seedApp(page, 'v1-classic-shared-files', { local: { 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.3.0' } });
+  await seedApp(page, 'v1-classic-shared-files', { local: { 'mp.welcomed': '1', 'mp.lastSeenVersion': `${MINOR}.0-rc.1` } });
   expect(await openReal(page)).toBe('ready');
   await expect(anyDialog(page)).toHaveCount(0);
   expect(await firstLoadOf(page)).toEqual({ shown: null, why: 'patch', saved: true });
