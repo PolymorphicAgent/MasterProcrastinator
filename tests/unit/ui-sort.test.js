@@ -11,12 +11,16 @@
 //   - the bar hidden at load for a stored non-manual sort (B27)
 //   - Close not returning the sort to manual, or calling `change` when it is already manual
 //   - a followed change to a non-manual sort not opening the bar, or focusing something
+// v1.4.0 (item 11), the type filter (`createFilterControl`, the bar's type select):
+//   - a write at creation, at a refresh or on an event (the filter control's nothing-written case)
+//   - Close leaving the type on Events
+//   - the bar hidden at load for a stored `events`
 
 import assert from 'node:assert/strict';
 import { describe, mock, test } from 'node:test';
-import { KEYS, readVerdict } from '../../src/core/schema.js';
-import { SORT_OPTIONS, createSearchBar } from '../../src/ui/searchbar.js';
-import { SORT_NOT_SAVED, createSortControl } from '../../src/ui/sort.js';
+import { FILTER_TYPES, KEYS, readVerdict } from '../../src/core/schema.js';
+import { SORT_OPTIONS, TYPE_OPTIONS, createSearchBar } from '../../src/ui/searchbar.js';
+import { FILTER_NOT_SAVED, SORT_NOT_SAVED, createFilterControl, createSortControl } from '../../src/ui/sort.js';
 
 // ---------- fakes ----------
 
@@ -24,7 +28,7 @@ function fakeLocal(initial = {}) {
   const data = new Map(Object.entries(initial));
   const reads = [];
   const writes = [];
-  let listener = null;
+  const listeners = new Set(); // the real adapter takes any number (the sort's and the filter's)
   const local = {
     get: (key) => {
       reads.push(key);
@@ -33,10 +37,10 @@ function fakeLocal(initial = {}) {
     },
     set: (key) => { writes.push(key); throw new Error('the control must never write storage itself'); },
     remove: (key) => { writes.push(key); throw new Error('the control must never write storage itself'); },
-    onChange: (fn) => { listener = fn; return () => { listener = null; }; },
+    onChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     throwOn: null,
   };
-  return { local, data, reads, writes, emit: (e) => listener?.(e) };
+  return { local, data, reads, writes, emit: (e) => { for (const fn of [...listeners]) fn(e); } };
 }
 
 /** The store's `mutateKey` over the fake local. `store.gate` (a promise) holds the next calls before their apply; `store.force` replaces the result. */
@@ -372,9 +376,19 @@ function fakeDoc() {
 }
 
 /** The bar over a fake sort control (a plain recorder: the bar reads only state, change and onChange). */
-function makeBar(sort = 'manual') {
+function makeBar(sort = 'manual', type = 'all') {
   const doc = fakeDoc();
   const fns = new Set();
+  const tfns = new Set();
+  const f = {
+    type,
+    changes: [],
+    result: { status: 'saved' },
+    state: () => ({ type: f.type, stored: false, source: 'stored' }),
+    change(t) { f.changes.push(t); f.type = t; for (const fn of [...tfns]) fn(f.state()); return Promise.resolve(f.result); },
+    onChange(fn) { tfns.add(fn); return () => tfns.delete(fn); },
+    follow(t) { f.type = t; for (const fn of [...tfns]) fn(f.state()); },
+  };
   const c = {
     sort,
     changes: [],
@@ -385,10 +399,10 @@ function makeBar(sort = 'manual') {
     follow(s) { c.sort = s; for (const fn of [...fns]) fn(c.state()); },
   };
   const queries = [];
-  const bar = createSearchBar(doc, { sort: c, onQuery: (q) => queries.push(q) });
+  const bar = createSearchBar(doc, { sort: c, filter: f, onQuery: (q) => queries.push(q) });
   const el = {};
   for (const e of doc.root.all((n) => n.id !== '')) el[e.id] = e;
-  return { doc, c, bar, queries, el };
+  return { doc, c, f, bar, queries, el };
 }
 
 function problem(fn) {
@@ -407,15 +421,20 @@ describe('createSearchBar: arguments', () => {
   test('every argument is checked before the DOM is touched, with a message naming the function and no value', () => {
     const doc = fakeDoc();
     const okSort = { state: () => ({ sort: 'manual' }), change() {}, onChange() {} };
-    assert.match(problem(() => createSearchBar(null, { sort: okSort, onQuery() {} })), /^createSearchBar: doc/);
+    const okFilter = { state: () => ({ type: 'all' }), change() {}, onChange() {} };
+    assert.match(problem(() => createSearchBar(null, { sort: okSort, filter: okFilter, onQuery() {} })), /^createSearchBar: doc/);
     assert.match(problem(() => createSearchBar(doc, null)), /^createSearchBar: options/);
-    assert.match(problem(() => createSearchBar(doc, { onQuery() {} })), /^createSearchBar: sort/);
-    assert.match(problem(() => createSearchBar(doc, { sort: { state() {}, change() {} }, onQuery() {} })), /^createSearchBar: sort/);
-    assert.match(problem(() => createSearchBar(doc, { sort: okSort })), /^createSearchBar: onQuery/);
-    assert.match(problem(() => createSearchBar(doc, { sort: { ...okSort, state: () => ({ sort: 'secret-value' }) }, onQuery() {} })), /^createSearchBar: sort\.state/);
-    assert.ok(!problem(() => createSearchBar(doc, { sort: { ...okSort, state: () => ({ sort: 'secret-value' }) }, onQuery() {} })).includes('secret-value'));
+    assert.match(problem(() => createSearchBar(doc, { filter: okFilter, onQuery() {} })), /^createSearchBar: sort/);
+    assert.match(problem(() => createSearchBar(doc, { sort: { state() {}, change() {} }, filter: okFilter, onQuery() {} })), /^createSearchBar: sort/);
+    assert.match(problem(() => createSearchBar(doc, { sort: okSort, onQuery() {} })), /^createSearchBar: filter/);
+    assert.match(problem(() => createSearchBar(doc, { sort: okSort, filter: { state() {}, change() {} }, onQuery() {} })), /^createSearchBar: filter/);
+    assert.match(problem(() => createSearchBar(doc, { sort: okSort, filter: okFilter })), /^createSearchBar: onQuery/);
+    assert.match(problem(() => createSearchBar(doc, { sort: { ...okSort, state: () => ({ sort: 'secret-value' }) }, filter: okFilter, onQuery() {} })), /^createSearchBar: sort\.state/);
+    assert.ok(!problem(() => createSearchBar(doc, { sort: { ...okSort, state: () => ({ sort: 'secret-value' }) }, filter: okFilter, onQuery() {} })).includes('secret-value'));
+    assert.match(problem(() => createSearchBar(doc, { sort: okSort, filter: { ...okFilter, state: () => ({ type: 'secret-value' }) }, onQuery() {} })), /^createSearchBar: filter\.state/);
+    assert.ok(!problem(() => createSearchBar(doc, { sort: okSort, filter: { ...okFilter, state: () => ({ type: 'secret-value' }) }, onQuery() {} })).includes('secret-value'));
     const noToolbar = { ...doc, getElementById: () => null };
-    assert.match(problem(() => createSearchBar(noToolbar, { sort: okSort, onQuery() {} })), /^createSearchBar: the page has no #toolbar/);
+    assert.match(problem(() => createSearchBar(noToolbar, { sort: okSort, filter: okFilter, onQuery() {} })), /^createSearchBar: the page has no #toolbar/);
     assert.equal(doc.root.children.length, 2, 'nothing was inserted by the failed calls');
   });
 });
@@ -428,8 +447,8 @@ describe('createSearchBar: the markup', () => {
     assert.equal(el['search-bar'].className, 'searchbar');
     assert.equal(el['search-bar'].getAttribute('role'), 'search');
     assert.equal(el['search-bar'].hidden, true);
-    assert.deepEqual(el['search-bar'].children.map((n) => n.id), ['search-input', 'sort-select', 'search-close']);
-    assert.deepEqual({ ...bar.state() }, { open: false, query: '', sort: 'manual' });
+    assert.deepEqual(el['search-bar'].children.map((n) => n.id), ['search-input', 'type-select', 'sort-select', 'search-close']);
+    assert.deepEqual({ ...bar.state() }, { open: false, query: '', type: 'all', sort: 'manual' });
     assert.ok(Object.isFrozen(bar));
   });
 
@@ -439,7 +458,8 @@ describe('createSearchBar: the markup', () => {
     assert.equal(input.tagName, 'INPUT');
     assert.equal(input.type, 'search');
     assert.equal(input.getAttribute('aria-label'), 'Search tasks');
-    assert.equal(input.getAttribute('placeholder'), 'Search tasks\u2026');
+    // Changes on purpose in v1.4.0: the placeholder says events too; the spoken name stays `Search tasks` (nine locators and the menu item name it).
+    assert.equal(input.getAttribute('placeholder'), 'Search tasks and events\u2026');
     const select = el['sort-select'];
     assert.equal(select.tagName, 'SELECT');
     assert.equal(select.className, 'mp-select');
@@ -462,7 +482,7 @@ describe('createSearchBar: open at load (B27)', () => {
       const { doc, el, bar } = makeBar(sort);
       assert.equal(el['search-bar'].hidden, false, sort);
       assert.equal(el['sort-select'].value, sort);
-      assert.deepEqual({ ...bar.state() }, { open: true, query: '', sort });
+      assert.deepEqual({ ...bar.state() }, { open: true, query: '', type: 'all', sort });
       assert.deepEqual(doc.focusLog, []);
     }
   });
@@ -583,7 +603,7 @@ describe('createSearchBar: Close', () => {
     assert.deepEqual(c.changes, ['manual']);
     assert.equal(el['sort-select'].value, 'manual');
     assert.equal(el['search-bar'].hidden, true);
-    assert.deepEqual({ ...bar.state() }, { open: false, query: '', sort: 'manual' });
+    assert.deepEqual({ ...bar.state() }, { open: false, query: '', type: 'all', sort: 'manual' });
   });
 
   test('with the sort already manual it calls change not at all, and with no query it calls onQuery not at all', () => {
@@ -643,7 +663,7 @@ describe('the bar over the real sort control', () => {
     const store = fakeStore(world);
     control.connect(store);
     const doc = fakeDoc();
-    const bar = createSearchBar(doc, { sort: control, onQuery() {} });
+    const bar = createSearchBar(doc, { sort: control, filter: createFilterControl({ local: world.local }), onQuery() {} });
     assert.equal(bar.state().open, true);
     assert.equal(bar.state().sort, 'dueAsc');
     assert.deepEqual(store.calls, []);
@@ -660,12 +680,278 @@ describe('the bar over the real sort control', () => {
     const world = fakeLocal();
     const control = createSortControl({ local: world.local });
     const doc = fakeDoc();
-    const bar = createSearchBar(doc, { sort: control, onQuery() {} });
+    const bar = createSearchBar(doc, { sort: control, filter: createFilterControl({ local: world.local }), onQuery() {} });
     assert.equal(bar.state().open, false);
     world.data.set('hw.sort', 'title');
     world.emit({ key: 'hw.sort' });
     assert.equal(bar.state().open, true);
     assert.equal(bar.state().sort, 'title');
     assert.deepEqual(doc.focusLog, []);
+  });
+});
+
+// ---------- the type filter (v1.4.0, item 11) ----------
+
+const filterMake = (initial = {}, { connect = true } = {}) => {
+  const world = fakeLocal(initial);
+  const control = createFilterControl({ local: world.local });
+  const store = fakeStore(world);
+  if (connect) control.connect(store);
+  const heard = [];
+  control.onChange((s) => heard.push(s));
+  return { world, control, store, heard };
+};
+
+describe('createFilterControl: arguments', () => {
+  test('a missing options or a local without get and onChange is a TypeError naming the function; connect, onChange and change check theirs', () => {
+    assert.throws(() => createFilterControl(), (e) => e instanceof TypeError && /^createFilterControl: options/.test(e.message));
+    assert.throws(() => createFilterControl({}), (e) => e instanceof TypeError && /createFilterControl: local/.test(e.message));
+    const { control } = filterMake();
+    assert.throws(() => control.connect({}), (e) => e instanceof TypeError && /^connect:/.test(e.message));
+    assert.throws(() => control.onChange(1), (e) => e instanceof TypeError && /^onChange:/.test(e.message));
+    for (const bad of ['', 'Events', 'event', 'toString', '__proto__', null, undefined, 3, {}]) {
+      assert.throws(() => control.change(bad), (e) => e instanceof TypeError && /^change: type must be one of/.test(e.message) && !e.message.includes('toString') && !e.message.includes('__proto__'));
+    }
+    assert.equal(control.state().type, 'all', 'a bad change changes nothing');
+  });
+});
+
+describe('createFilterControl: reading', () => {
+  test('nothing stored: all, not stored, frozen; a stored type is shown; an unknown stored value shows all and is not stored', () => {
+    const a = filterMake();
+    assert.deepEqual({ ...a.control.state() }, { type: 'all', stored: false, source: 'stored' });
+    assert.ok(Object.isFrozen(a.control.state()) && Object.isFrozen(a.control));
+    for (const t of FILTER_TYPES) {
+      assert.deepEqual({ ...filterMake({ [KEYS.settings]: JSON.stringify({ filterType: t }) }).control.state() }, { type: t, stored: true, source: 'stored' });
+    }
+    assert.deepEqual({ ...filterMake({ [KEYS.settings]: '{"filterType":"bogus"}' }).control.state() }, { type: 'all', stored: false, source: 'stored' });
+    assert.deepEqual({ ...filterMake({ [KEYS.settings]: '{nope' }).control.state() }, { type: 'all', stored: false, source: 'stored' }, 'an unreadable key counts as absent');
+  });
+
+  test('nothing is written at creation, at refresh or on an event of any key (and no hw.sort seed is read)', () => {
+    const { world, control, store } = filterMake({ [KEYS.settings]: '{"filterType":"events"}', 'hw.sort': 'dueAsc' });
+    control.refresh();
+    for (const e of [{ key: KEYS.settings }, { key: 'hw.sort' }, { key: null }, {}, null]) world.emit(e);
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
+    assert.equal(world.reads.includes('hw.sort'), false, 'the filter has no classic seed');
+    assert.equal(JSON.parse(world.data.get(KEYS.settings)).filterType, 'events');
+  });
+
+  test('another tab storing mp.settings, and a key-less event, are followed; an unrelated key is not even read; the listeners hear only a shown change', () => {
+    const { world, control, heard } = filterMake();
+    world.data.set(KEYS.settings, '{"filterType":"events"}');
+    world.emit({ key: KEYS.settings });
+    assert.equal(control.state().type, 'events');
+    assert.equal(heard.length, 1);
+    world.emit({ key: KEYS.settings });
+    assert.equal(heard.length, 1, 'nothing changed');
+    world.data.set(KEYS.settings, '{"filterType":"tasks"}');
+    world.emit({ key: null });
+    assert.equal(control.state().type, 'tasks');
+    const before = world.reads.length;
+    world.data.set(KEYS.settings, '{"filterType":"all"}');
+    world.emit({ key: 'hw.tasks' });
+    assert.equal(world.reads.length, before);
+    assert.equal(control.state().type, 'tasks');
+  });
+});
+
+describe('createFilterControl: change', () => {
+  test('writes only filterType of mp.settings through mutateKey named filterType; other and unknown fields (the sort too) are kept; hw.sort is never touched', async () => {
+    const { world, control, store } = filterMake({ [KEYS.settings]: '{"x":{"a":1},"sort":"title"}', 'hw.sort': 'dueAsc' });
+    assert.deepEqual(await control.change('events'), { status: 'saved' });
+    assert.deepEqual(store.calls.map((c) => [c.key, c.opts]), [[KEYS.settings, { name: 'filterType' }]]);
+    assert.deepEqual(JSON.parse(world.data.get(KEYS.settings)), { x: { a: 1 }, sort: 'title', filterType: 'events' });
+    assert.equal(world.data.get('hw.sort'), 'dueAsc');
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual({ ...control.state() }, { type: 'events', stored: true, source: 'stored' });
+  });
+
+  test('what is shown is unchanged: all over an absent key writes nothing; the same stored type again is unchanged; a stored unknown value is overwritten only by a pick', async () => {
+    const a = filterMake();
+    assert.deepEqual(await a.control.change('all'), { status: 'unchanged' });
+    assert.equal(a.world.data.has(KEYS.settings), false);
+    assert.deepEqual(await a.control.change('tasks'), { status: 'saved' });
+    assert.deepEqual(await a.control.change('tasks'), { status: 'unchanged' });
+    const b = filterMake({ [KEYS.settings]: '{"filterType":"bogus"}' });
+    assert.deepEqual(await b.control.change('all'), { status: 'unchanged' }, 'an unknown value shows all, so choosing all is not a write');
+    assert.equal(JSON.parse(b.world.data.get(KEYS.settings)).filterType, 'bogus');
+  });
+
+  test('the page shows the new type at once (source page), the listeners hear it, and the saved result re-reads storage', async () => {
+    const { control, store, heard } = filterMake();
+    const g = gate();
+    store.gate = g.p;
+    const p = control.change('events');
+    assert.deepEqual({ ...control.state() }, { type: 'events', stored: false, source: 'page' });
+    assert.deepEqual(heard.map((s) => [s.type, s.source]), [['events', 'page']]);
+    g.release();
+    assert.deepEqual(await p, { status: 'saved' });
+    assert.deepEqual({ ...control.state() }, { type: 'events', stored: true, source: 'stored' });
+  });
+
+  test('not connected: page-only, nothing written, the page still shows the choice', async () => {
+    const { world, control } = filterMake({}, { connect: false });
+    assert.deepEqual(await control.change('tasks'), { status: 'page-only' });
+    assert.equal(control.state().type, 'tasks');
+    assert.equal(world.data.size, 0);
+  });
+
+  test('every store result maps to a status, a throw or an odd shape is failed unexpected, and an unreadable mp.settings is refused malformed with nothing written', async () => {
+    const table = [
+      [{ status: 'written' }, { status: 'saved' }],
+      [{ status: 'noop' }, { status: 'unchanged' }],
+      [{ status: 'refused', reason: 'read-only' }, { status: 'failed', cause: 'read-only' }],
+      [{ status: 'failed', cause: 'full' }, { status: 'failed', cause: 'full' }],
+      [{ status: 'failed' }, { status: 'failed', cause: 'unexpected' }],
+      [() => null, { status: 'failed', cause: 'unexpected' }],
+      [() => { throw new Error('boom'); }, { status: 'failed', cause: 'unexpected' }],
+      [new Error('rejected'), { status: 'failed', cause: 'unexpected' }],
+    ];
+    for (const [force, want] of table) {
+      const { control, store } = filterMake();
+      store.force = force;
+      assert.deepEqual(await control.change('events'), want, String(force));
+    }
+    const { world, control } = filterMake({ [KEYS.settings]: '{nope' });
+    assert.deepEqual(await control.change('events'), { status: 'failed', cause: 'malformed' });
+    assert.equal(world.data.get(KEYS.settings), '{nope');
+    assert.equal(control.state().type, 'events', 'a failed save leaves the page value shown');
+  });
+
+  test('an event during a save is applied when the save settles, so the select never jumps back', async () => {
+    const { world, control, store } = filterMake();
+    const g = gate();
+    store.gate = g.p;
+    const p = control.change('events');
+    world.data.set(KEYS.settings, '{"filterType":"tasks"}');
+    world.emit({ key: KEYS.settings });
+    assert.equal(control.state().type, 'events', 'the event is held while the save waits');
+    store.force = { status: 'failed', cause: 'lock-wait' };
+    g.release();
+    await p;
+    assert.equal(control.state().type, 'tasks');
+    assert.equal(control.state().source, 'stored');
+  });
+});
+
+describe('createSearchBar: the type select', () => {
+  test('F3\'s #typeSel: aria-label Filter by type, All types / Tasks / Events, between the field and the sort select', () => {
+    const { el } = makeBar();
+    const select = el['type-select'];
+    assert.equal(select.tagName, 'SELECT');
+    assert.equal(select.className, 'mp-select');
+    assert.equal(select.getAttribute('aria-label'), 'Filter by type');
+    assert.deepEqual(select.children.map((o) => [o.value, o.textContent]), [['all', 'All types'], ['tasks', 'Tasks'], ['events', 'Events']]);
+    assert.deepEqual(TYPE_OPTIONS.map((o) => o.value), FILTER_TYPES);
+    assert.equal(el['search-input'].getAttribute('aria-label'), 'Search tasks', 'the spoken name of the field is unchanged');
+  });
+
+  test('a choice calls filter.change with the value and nothing else; a failed result shows FILTER_NOT_SAVED, a good one no toast; sort is untouched', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { doc, el, c, f } = makeBar();
+      for (const status of ['saved', 'unchanged', 'page-only']) {
+        f.result = { status };
+        el['type-select'].value = 'events';
+        el['type-select'].fire('change');
+        await flush();
+      }
+      assert.deepEqual(f.changes, ['events', 'events', 'events']);
+      assert.deepEqual(c.changes, []);
+      assert.equal(doc.host.children.length, 0);
+      f.result = { status: 'failed', cause: 'full' };
+      el['type-select'].value = 'tasks';
+      el['type-select'].fire('change');
+      await flush();
+      assert.equal(doc.host.children.length, 1);
+      assert.equal(doc.host.children[0].textContent, FILTER_NOT_SAVED);
+      mock.timers.tick(10000);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('open("type") shows the bar and focuses the type select, leaving the filter alone', () => {
+    const { doc, el, bar, f } = makeBar();
+    bar.open('type');
+    assert.equal(el['search-bar'].hidden, false);
+    assert.equal(doc.activeElement, el['type-select']);
+    assert.deepEqual(f.changes, []);
+  });
+
+  test('a stored type that is not all opens the bar at load (a stored Events never hides tasks silently) and focuses nothing', () => {
+    for (const type of ['tasks', 'events']) {
+      const { doc, el, bar } = makeBar('manual', type);
+      assert.equal(el['search-bar'].hidden, false, type);
+      assert.equal(el['type-select'].value, type);
+      assert.deepEqual({ ...bar.state() }, { open: true, query: '', type, sort: 'manual' });
+      assert.deepEqual(doc.focusLog, []);
+    }
+  });
+
+  test('a followed change to a non-all type while hidden opens the bar and focuses nothing; back to all leaves it as it is; the select follows at all times', () => {
+    const { doc, el, bar, f } = makeBar();
+    f.follow('events');
+    assert.equal(el['search-bar'].hidden, false);
+    assert.equal(el['type-select'].value, 'events');
+    assert.deepEqual(doc.focusLog, []);
+    f.follow('all');
+    assert.equal(el['type-select'].value, 'all');
+    assert.equal(bar.state().open, true, 'an open bar stays open');
+    const closed = makeBar();
+    closed.f.follow('all');
+    assert.equal(closed.el['search-bar'].hidden, true);
+  });
+
+  test('Close returns the type to All types through the control, in addition to the query and the sort, and only when it differs', () => {
+    const { el, bar, f, c, queries } = makeBar('dueAsc', 'events');
+    el['search-input'].value = 'room';
+    el['search-input'].fire('input');
+    el['search-close'].fire('click');
+    assert.deepEqual(f.changes, ['all']);
+    assert.deepEqual(c.changes, ['manual']);
+    assert.equal(queries.at(-1), '');
+    assert.equal(el['type-select'].value, 'all');
+    assert.deepEqual({ ...bar.state() }, { open: false, query: '', type: 'all', sort: 'manual' });
+    const again = makeBar('manual', 'all');
+    again.bar.open('search');
+    again.el['search-close'].fire('click');
+    assert.deepEqual(again.f.changes, [], 'already all: no change call');
+  });
+
+  test('a failed save of the return to All types shows the filter toast', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { doc, el, f } = makeBar('manual', 'events');
+      f.result = { status: 'failed', cause: 'full' };
+      el['search-close'].fire('click');
+      await flush();
+      assert.equal(doc.host.children.length, 1);
+      assert.equal(doc.host.children[0].textContent, FILTER_NOT_SAVED);
+      mock.timers.tick(10000);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  test('over the real controls: a stored events opens the bar at load with nothing written; Close writes all once through the store', async () => {
+    const world = fakeLocal({ [KEYS.settings]: '{"filterType":"events"}' });
+    const sort = createSortControl({ local: world.local });
+    const filter = createFilterControl({ local: world.local });
+    const store = fakeStore(world);
+    sort.connect(store);
+    filter.connect(store);
+    const doc = fakeDoc();
+    const bar = createSearchBar(doc, { sort, filter, onQuery() {} });
+    assert.equal(bar.state().open, true);
+    assert.equal(bar.state().type, 'events');
+    assert.deepEqual(store.calls, [], 'nothing was written at load');
+    bar.close();
+    await flush();
+    assert.deepEqual(store.calls.map((c) => [c.key, c.opts.name]), [[KEYS.settings, 'filterType']]);
+    assert.equal(JSON.parse(world.data.get(KEYS.settings)).filterType, 'all');
+    assert.equal(bar.state().type, 'all');
   });
 });
