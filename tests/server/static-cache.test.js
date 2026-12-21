@@ -34,13 +34,13 @@ function makeSite() {
   };
   put('index.html', Buffer.concat([Buffer.from('<!doctype html><title>cache</title>'), text(3000, '<p>row</p>\n')]));
   put('ABOUT.md', text(2500, '# about\n'));
-  put('js/app.js', text(4000, 'console.log(1);\n'));
-  put('js/tiny.js', 'let x=1;'); // under 1 KiB
-  put('js/edge.js', text(1023, 'a')); // one byte under the threshold
-  put('js/edge2.js', text(1024, 'a')); // exactly at it
-  put('js/data.json', text(2000, '{"a":1}\n'));
-  put('js/mod.mjs', text(2000, 'export const a = 1;\n'));
-  put('css/s.css', text(3000, 'a{color:red}\n'));
+  put('src/app.js', text(4000, 'console.log(1);\n'));
+  put('src/tiny.js', 'let x=1;'); // under 1 KiB
+  put('src/edge.js', text(1023, 'a')); // one byte under the threshold
+  put('src/edge2.js', text(1024, 'a')); // exactly at it
+  put('src/data.json', text(2000, '{"a":1}\n'));
+  put('src/mod.mjs', text(2000, 'export const a = 1;\n'));
+  put('styles/s.css', text(3000, 'a{color:red}\n'));
   put('img/logo.svg', text(2000, '<g/>'));
   put('img/pic.png', randomBytes(3000));
   put('img/pic.jpg', randomBytes(3000));
@@ -57,9 +57,9 @@ function makeSite() {
   put('vendor/@scope/pkg/2.0.0-beta.1/x.js', text(2000, 'var x=1;\n'));
   const kind = process.platform === 'win32' ? 'junction' : 'dir';
   // request path not versioned, real path versioned
-  fs.symlinkSync(path.join(root, 'vendor', 'three', '0.149.0'), path.join(root, 'js', 'vlink'), kind);
+  fs.symlinkSync(path.join(root, 'vendor', 'three', '0.149.0'), path.join(root, 'src', 'vlink'), kind);
   // request path versioned, real path not
-  fs.symlinkSync(path.join(root, 'js'), path.join(root, 'vendor', 'three', '0.149.0', 'tojs'), kind);
+  fs.symlinkSync(path.join(root, 'src'), path.join(root, 'vendor', 'three', '0.149.0', 'tojs'), kind);
   // both versioned
   fs.symlinkSync(path.join(root, 'vendor', 'three', '0.149.0', 'sub'), path.join(root, 'vendor', 'three', '0.149.0', 'tosub'), kind);
   return { base, root, read: (rel) => fs.readFileSync(path.join(root, ...rel.split('/'))) };
@@ -80,7 +80,7 @@ for (const dev of [false, true]) {
     const get = (p, headers, method) => request(srv, p, { headers, method });
 
     test('every file response has a strong content-hash ETag and no Last-Modified, Accept-Ranges or range support', async () => {
-      for (const rel of ['index.html', 'js/app.js', 'js/tiny.js', 'img/pic.png', 'img/blob.bin', 'ABOUT.md', 'vendor/MANIFEST.json']) {
+      for (const rel of ['index.html', 'src/app.js', 'src/tiny.js', 'img/pic.png', 'img/blob.bin', 'ABOUT.md', 'vendor/MANIFEST.json']) {
         const r = await get(`/${rel}`);
         assert.equal(r.status, 200, rel);
         assert.equal(r.headers.etag, etagOf(site.read(rel)), rel);
@@ -88,13 +88,13 @@ for (const dev of [false, true]) {
         assert.equal(r.headers['accept-ranges'], undefined, rel);
         assert.deepEqual(r.body, site.read(rel), `${rel}: the bytes`);
       }
-      const ranged = await get('/js/app.js', { Range: 'bytes=0-9' });
+      const ranged = await get('/src/app.js', { Range: 'bytes=0-9' });
       assert.equal(ranged.status, 200, 'a Range header is ignored');
-      assert.equal(ranged.body.length, site.read('js/app.js').length);
+      assert.equal(ranged.body.length, site.read('src/app.js').length);
     });
 
     test('the gzip variant has the same hash with -gzip inside the quotes, and decodes to the exact bytes', async () => {
-      for (const rel of ['index.html', 'js/app.js', 'css/s.css', 'ABOUT.md', 'js/data.json', 'js/mod.mjs', 'img/logo.svg', 'vendor/MANIFEST.json']) {
+      for (const rel of ['index.html', 'src/app.js', 'styles/s.css', 'ABOUT.md', 'src/data.json', 'src/mod.mjs', 'img/logo.svg', 'vendor/MANIFEST.json']) {
         const r = await get(`/${rel}`, GZ);
         assert.equal(r.status, 200, rel);
         assert.equal(r.headers['content-encoding'], 'gzip', rel);
@@ -112,24 +112,24 @@ for (const dev of [false, true]) {
         ['deflate', false], ['identity', false], ['br', false], ['', false], ['gzip;q=nonsense', false],
       ];
       for (const [value, gzipped] of cases) {
-        const r = await get('/js/app.js', { 'Accept-Encoding': value });
+        const r = await get('/src/app.js', { 'Accept-Encoding': value });
         assert.equal(r.status, 200, value);
         assert.equal(r.headers['content-encoding'], gzipped ? 'gzip' : undefined, JSON.stringify(value));
-        assert.equal(r.headers.etag, etagOf(site.read('js/app.js'), gzipped ? '-gzip' : ''), JSON.stringify(value));
-        assert.deepEqual(gzipped ? zlib.gunzipSync(r.body) : r.body, site.read('js/app.js'), JSON.stringify(value));
+        assert.equal(r.headers.etag, etagOf(site.read('src/app.js'), gzipped ? '-gzip' : ''), JSON.stringify(value));
+        assert.deepEqual(gzipped ? zlib.gunzipSync(r.body) : r.body, site.read('src/app.js'), JSON.stringify(value));
       }
-      assert.equal((await get('/js/app.js')).headers['content-encoding'], undefined, 'no header at all');
+      assert.equal((await get('/src/app.js')).headers['content-encoding'], undefined, 'no header at all');
     });
 
     test('a body under 1 KiB is not compressed, one of exactly 1 KiB is; the small file still has Vary', async () => {
-      const tiny = await get('/js/tiny.js', GZ);
+      const tiny = await get('/src/tiny.js', GZ);
       assert.equal(tiny.headers['content-encoding'], undefined);
-      assert.equal(tiny.headers.etag, etagOf(site.read('js/tiny.js')));
+      assert.equal(tiny.headers.etag, etagOf(site.read('src/tiny.js')));
       assert.equal(tiny.headers.vary, 'Accept-Encoding');
-      assert.equal((await get('/js/edge.js', GZ)).headers['content-encoding'], undefined, '1023 bytes');
-      const edge = await get('/js/edge2.js', GZ);
+      assert.equal((await get('/src/edge.js', GZ)).headers['content-encoding'], undefined, '1023 bytes');
+      const edge = await get('/src/edge2.js', GZ);
       assert.equal(edge.headers['content-encoding'], 'gzip', '1024 bytes');
-      assert.deepEqual(zlib.gunzipSync(edge.body), site.read('js/edge2.js'));
+      assert.deepEqual(zlib.gunzipSync(edge.body), site.read('src/edge2.js'));
     });
 
     test('binary types are never compressed and carry no Vary', async () => {
@@ -143,7 +143,7 @@ for (const dev of [false, true]) {
     });
 
     test('Vary: Accept-Encoding is on every response for a compressible type, gzipped or not, 304 and HEAD included', async () => {
-      for (const rel of ['index.html', 'js/app.js', 'js/tiny.js', 'css/s.css', 'ABOUT.md', 'js/data.json', 'img/logo.svg', 'js/mod.mjs']) {
+      for (const rel of ['index.html', 'src/app.js', 'src/tiny.js', 'styles/s.css', 'ABOUT.md', 'src/data.json', 'img/logo.svg', 'src/mod.mjs']) {
         for (const accept of [undefined, 'gzip', 'identity', 'gzip;q=0']) {
           const headers = accept === undefined ? {} : { 'Accept-Encoding': accept };
           const full = await get(`/${rel}`, headers);
@@ -157,7 +157,7 @@ for (const dev of [false, true]) {
     });
 
     test('HEAD has the headers GET has, the Content-Length of the body GET would send, and no body', async () => {
-      for (const rel of ['index.html', 'js/app.js', 'js/tiny.js', 'img/pic.png']) {
+      for (const rel of ['index.html', 'src/app.js', 'src/tiny.js', 'img/pic.png']) {
         for (const headers of [{}, GZ]) {
           const g = await get(`/${rel}`, headers);
           const h = await get(`/${rel}`, headers, 'HEAD');
@@ -172,19 +172,19 @@ for (const dev of [false, true]) {
     });
 
     test('304: a matching If-None-Match, as a list, as *, weakly, with either tag of the file', async () => {
-      const plain = etagOf(site.read('js/app.js'));
-      const gz = etagOf(site.read('js/app.js'), '-gzip');
+      const plain = etagOf(site.read('src/app.js'));
+      const gz = etagOf(site.read('src/app.js'), '-gzip');
       for (const value of [plain, gz, `W/${plain}`, `W/${gz}`, `"nope", ${plain}`, `${plain}, "nope"`, `"a", W/"b" , ${gz}`, '*']) {
         for (const headers of [{}, GZ]) {
-          const r = await get('/js/app.js', { ...headers, 'If-None-Match': value });
+          const r = await get('/src/app.js', { ...headers, 'If-None-Match': value });
           assert.equal(r.status, 304, `${value} ${JSON.stringify(headers)}`);
           assert.equal(r.body.length, 0);
         }
       }
       for (const value of ['"nope"', 'W/"nope"', plain.slice(1, -1), `${plain.slice(0, -2)}x"`, '', 'nonsense', `"${etagOf(Buffer.from('x')).slice(1, -1)}-gzip"`]) {
-        const r = await get('/js/app.js', { 'If-None-Match': value });
+        const r = await get('/src/app.js', { 'If-None-Match': value });
         assert.equal(r.status, 200, JSON.stringify(value));
-        assert.deepEqual(r.body, site.read('js/app.js'));
+        assert.deepEqual(r.body, site.read('src/app.js'));
       }
       const star = await get('/nope.js', { 'If-None-Match': '*' });
       assert.equal(star.status, 404, '* never turns a missing file into a 304');
@@ -211,15 +211,15 @@ for (const dev of [false, true]) {
     });
 
     test('If-Modified-Since is ignored', async () => {
-      const r = await get('/js/app.js', { 'If-Modified-Since': new Date(Date.now() + 86_400_000).toUTCString() });
+      const r = await get('/src/app.js', { 'If-Modified-Since': new Date(Date.now() + 86_400_000).toUTCString() });
       assert.equal(r.status, 200);
-      const both = await get('/js/app.js', { 'If-Modified-Since': new Date(Date.now() + 86_400_000).toUTCString(), 'If-None-Match': '"other"' });
+      const both = await get('/src/app.js', { 'If-Modified-Since': new Date(Date.now() + 86_400_000).toUTCString(), 'If-None-Match': '"other"' });
       assert.equal(both.status, 200);
     });
 
     test('a changed file gets a new tag and a 200, and the old tag no longer matches', async () => {
-      const rel = 'js/changing.js';
-      const p = path.join(site.root, 'js', 'changing.js');
+      const rel = 'src/changing.js';
+      const p = path.join(site.root, 'src', 'changing.js');
       fs.writeFileSync(p, text(2000, 'one;'));
       const v1 = await get(`/${rel}`);
       assert.equal(v1.headers.etag, etagOf(text(2000, 'one;')));
@@ -246,16 +246,16 @@ for (const dev of [false, true]) {
 
     test('Cache-Control: no-cache on every response that is not a versioned vendor file, errors and redirects included', async () => {
       const cases = [
-        ['GET', '/index.html', 200], ['GET', '/', 200], ['GET', '/js/app.js?v=1.1', 200], ['GET', '/img/pic.png', 200], ['GET', '/vendor/MANIFEST.json', 200],
-        ['GET', '/nope', 404], ['GET', '/js/nope.js', 404], ['GET', '/package.json', 404], ['GET', '/.git/HEAD', 404], ['GET', '/js', 301],
-        ['GET', '/%zz', 400], ['POST', '/index.html', 405], ['PUT', '/js/app.js', 405], ['DELETE', '/', 405], ['GET', '/js/', 404],
+        ['GET', '/index.html', 200], ['GET', '/', 200], ['GET', '/src/app.js?v=1.1', 200], ['GET', '/img/pic.png', 200], ['GET', '/vendor/MANIFEST.json', 200],
+        ['GET', '/nope', 404], ['GET', '/src/nope.js', 404], ['GET', '/package.json', 404], ['GET', '/.git/HEAD', 404], ['GET', '/src', 301],
+        ['GET', '/%zz', 400], ['POST', '/index.html', 405], ['PUT', '/src/app.js', 405], ['DELETE', '/', 405], ['GET', '/src/', 404],
       ];
       for (const [method, p, status] of cases) {
         const r = await get(p, {}, method);
         assert.equal(r.status, status, `${method} ${p}`);
         assert.equal(r.headers['cache-control'], NO_CACHE, `${method} ${p}`);
       }
-      assert.equal((await get('/js/app.js', { 'If-None-Match': etagOf(site.read('js/app.js')) })).headers['cache-control'], NO_CACHE, '304');
+      assert.equal((await get('/src/app.js', { 'If-None-Match': etagOf(site.read('src/app.js')) })).headers['cache-control'], NO_CACHE, '304');
     });
 
     test('a versioned vendor file: its 200, its 304 and HEAD carry the immutable value, with or without the query', async () => {
@@ -300,26 +300,26 @@ for (const dev of [false, true]) {
     });
 
     test('a link whose request path or whose target is not versioned gets no-cache; both versioned gets the immutable value', async () => {
-      const viaJs = await get('/js/vlink/lib.js');
+      const viaJs = await get('/src/vlink/lib.js');
       assert.equal(viaJs.status, 200);
       assert.deepEqual(viaJs.body, site.read('vendor/three/0.149.0/lib.js'));
-      assert.equal(viaJs.headers['cache-control'], NO_CACHE, 'request path js/vlink/…, real path versioned');
+      assert.equal(viaJs.headers['cache-control'], NO_CACHE, 'request path src/vlink/…, real path versioned');
       const toJs = await get('/vendor/three/0.149.0/tojs/app.js');
       assert.equal(toJs.status, 200);
-      assert.deepEqual(toJs.body, site.read('js/app.js'));
-      assert.equal(toJs.headers['cache-control'], NO_CACHE, 'request path versioned, real path js/app.js');
+      assert.deepEqual(toJs.body, site.read('src/app.js'));
+      assert.equal(toJs.headers['cache-control'], NO_CACHE, 'request path versioned, real path src/app.js');
       const both = await get('/vendor/three/0.149.0/tosub/inner.js');
       assert.equal(both.status, 200);
       assert.equal(both.headers['cache-control'], IMMUTABLE);
       // the 304 follows the same rule
-      assert.equal((await get('/js/vlink/lib.js', { 'If-None-Match': viaJs.headers.etag })).headers['cache-control'], NO_CACHE);
+      assert.equal((await get('/src/vlink/lib.js', { 'If-None-Match': viaJs.headers.etag })).headers['cache-control'], NO_CACHE);
       assert.equal((await get('/vendor/three/0.149.0/tosub/inner.js', { 'If-None-Match': both.headers.etag })).headers['cache-control'], IMMUTABLE);
     });
 
     test('the CSP is a document header: html gets it (also on a 304), everything else none', async () => {
       assert.equal((await get('/index.html')).headers['content-security-policy'], CSP);
       assert.equal((await get('/index.html', {}, 'HEAD')).headers['content-security-policy'], CSP);
-      assert.equal((await get('/js/app.js')).headers['content-security-policy'], undefined);
+      assert.equal((await get('/src/app.js')).headers['content-security-policy'], undefined);
       assert.equal((await get('/index.html')).headers['content-security-policy-report-only'], undefined);
     });
   });
@@ -362,11 +362,11 @@ describe('a file over MEMORY_FILE_LIMIT is streamed: weak size-mtime tag, never 
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-big-'));
     const root = path.join(base, 'site');
     fs.mkdirSync(path.join(root, 'img'), { recursive: true });
-    fs.mkdirSync(path.join(root, 'css'));
+    fs.mkdirSync(path.join(root, 'styles'));
     fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
     fs.writeFileSync(path.join(root, 'img', 'big.bin'), Buffer.alloc(MEMORY_FILE_LIMIT + 1, 7));
-    fs.writeFileSync(path.join(root, 'css', 'big.css'), Buffer.alloc(MEMORY_FILE_LIMIT + 1, 0x61));
-    fs.writeFileSync(path.join(root, 'css', 'edge.css'), Buffer.alloc(MEMORY_FILE_LIMIT, 0x61));
+    fs.writeFileSync(path.join(root, 'styles', 'big.css'), Buffer.alloc(MEMORY_FILE_LIMIT + 1, 0x61));
+    fs.writeFileSync(path.join(root, 'styles', 'edge.css'), Buffer.alloc(MEMORY_FILE_LIMIT, 0x61));
     srv = await startServer({ root: path.join(base, 'site') });
   });
   after(async () => {
@@ -375,7 +375,7 @@ describe('a file over MEMORY_FILE_LIMIT is streamed: weak size-mtime tag, never 
   });
 
   test('big.bin and big.css', async () => {
-    for (const [p, type, vary] of [['/img/big.bin', 'application/octet-stream', undefined], ['/css/big.css', 'text/css; charset=utf-8', 'Accept-Encoding']]) {
+    for (const [p, type, vary] of [['/img/big.bin', 'application/octet-stream', undefined], ['/styles/big.css', 'text/css; charset=utf-8', 'Accept-Encoding']]) {
       const st = fs.statSync(path.join(base, 'site', ...p.split('/')));
       const tag = `W/"${st.size}-${Math.trunc(st.mtimeMs)}"`;
       const r = await request(srv, p, { headers: GZ });
@@ -401,7 +401,7 @@ describe('a file over MEMORY_FILE_LIMIT is streamed: weak size-mtime tag, never 
   });
 
   test('a file of exactly MEMORY_FILE_LIMIT bytes is the largest one kept in memory: strong tag, gzip', async () => {
-    const r = await request(srv, '/css/edge.css', { headers: GZ });
+    const r = await request(srv, '/styles/edge.css', { headers: GZ });
     assert.equal(r.status, 200);
     assert.equal(r.headers['content-encoding'], 'gzip');
     assert.match(r.headers.etag, /^"[A-Za-z0-9_-]{43}-gzip"$/);
@@ -428,10 +428,10 @@ describe('the memory cache, in-process', () => {
     });
   before(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-mem-'));
-    fs.mkdirSync(path.join(base, 'js'));
+    fs.mkdirSync(path.join(base, 'src'));
     fs.mkdirSync(path.join(base, 'img'));
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html>');
-    fs.writeFileSync(path.join(base, 'js', 'a.js'), text(3000, 'a;'));
+    fs.writeFileSync(path.join(base, 'src', 'a.js'), text(3000, 'a;'));
     fs.writeFileSync(path.join(base, 'img', 'big.bin'), Buffer.alloc(MEMORY_FILE_LIMIT + 1));
     fs.promises.readFile = (...args) => {
       calls.readFile.push(String(args[0]));
@@ -458,9 +458,9 @@ describe('the memory cache, in-process', () => {
   });
 
   test('a small file is read once for any number of requests, HEADs and gzip variants; a big one is streamed each time', async () => {
-    for (let i = 0; i < 3; i++) assert.equal((await getFrom('/js/a.js')).status, 200);
-    await getFrom('/js/a.js', { headers: GZ });
-    await getFrom('/js/a.js', { method: 'HEAD' });
+    for (let i = 0; i < 3; i++) assert.equal((await getFrom('/src/a.js')).status, 200);
+    await getFrom('/src/a.js', { headers: GZ });
+    await getFrom('/src/a.js', { method: 'HEAD' });
     assert.equal(calls.readFile.filter((p) => /a\.js$/.test(p)).length, 1);
     assert.equal(calls.createReadStream, 0, 'a small file is never streamed');
     await getFrom('/img/big.bin');
@@ -470,12 +470,12 @@ describe('the memory cache, in-process', () => {
   });
 
   test('a change of size or mtime is noticed on the next request', async () => {
-    const p = path.join(base, 'js', 'a.js');
-    const before1 = await getFrom('/js/a.js');
+    const p = path.join(base, 'src', 'a.js');
+    const before1 = await getFrom('/src/a.js');
     fs.writeFileSync(p, text(3000, 'b;'));
     const later = new Date(Date.now() + 10_000);
     fs.utimesSync(p, later, later);
-    const after1 = await getFrom('/js/a.js');
+    const after1 = await getFrom('/src/a.js');
     assert.deepEqual(after1.body, text(3000, 'b;'));
     assert.notEqual(after1.headers.etag, before1.headers.etag);
     assert.equal(calls.readFile.filter((x) => /a\.js$/.test(x)).length, 1, 'cached by the previous test, read again after the change');

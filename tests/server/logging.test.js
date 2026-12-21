@@ -21,9 +21,9 @@ before(() => {
   base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mp-log-')));
   site = path.join(base, 'site');
   fs.mkdirSync(path.join(site, 'img'), { recursive: true });
-  fs.mkdirSync(path.join(site, 'js'), { recursive: true });
+  fs.mkdirSync(path.join(site, 'src'), { recursive: true });
   fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><title>log</title>'.repeat(100));
-  fs.writeFileSync(path.join(site, 'js', 'app.js'), 'console.log(1);');
+  fs.writeFileSync(path.join(site, 'src', 'app.js'), 'console.log(1);');
   fs.writeFileSync(path.join(site, 'img', 'big.bin'), Buffer.alloc(MEMORY_FILE_LIMIT + 1));
   fs.writeFileSync(path.join(site, 'img', 'mem.bin'), Buffer.alloc(MEMORY_FILE_LIMIT, 1));
 });
@@ -63,10 +63,10 @@ for (const dev of [false, true]) {
         assert.equal(first.status, 200);
         const etag = first.headers.etag;
         assert.equal((await request(srv, '/index.html?q=distinctive-query-zq', { headers: { ...h, 'If-None-Match': etag } })).status, 304);
-        assert.equal((await request(srv, '/js/app.js', { headers: h })).status, 200);
+        assert.equal((await request(srv, '/src/app.js', { headers: h })).status, 200);
         assert.equal((await request(srv, '/distinctive-path-zq/%zz?q=distinctive-query-zq', { headers: h })).status, 400);
         assert.equal((await request(srv, '/distinctive-path-zq?q=distinctive-query-zq', { headers: h })).status, 404);
-        assert.equal((await request(srv, '/js/distinctive-path-zq.js', { headers: h })).status, 404);
+        assert.equal((await request(srv, '/src/distinctive-path-zq.js', { headers: h })).status, 404);
         assert.equal((await request(srv, '/../distinctive-path-zq', { headers: h })).status, 404);
         assert.equal((await request(srv, '/index.html', { method: 'POST', headers: h, body: 'fake-key-zq' })).status, 405);
         assert.equal((await request(srv, '/api/health', { headers: h })).status, 200);
@@ -142,7 +142,7 @@ describe('in-process: what the server writes while it serves', () => {
     try {
       const lines = await recording(() =>
         withServer({ dev: false }, async (port) => {
-          for (const p of ['/index.html', '/js/app.js', '/img/mem.bin', '/img/big.bin']) {
+          for (const p of ['/index.html', '/src/app.js', '/img/mem.bin', '/img/big.bin']) {
             const sock = net.connect(port, '127.0.0.1');
             sock.on('error', () => {});
             await new Promise((resolve) => sock.on('connect', resolve));
@@ -154,7 +154,7 @@ describe('in-process: what the server writes while it serves', () => {
           // the server still answers
           fs.promises.stat = realStat;
           const status = await new Promise((resolve, reject) => {
-            http.get({ host: '127.0.0.1', port, path: '/js/app.js', agent: false }, (res) => {
+            http.get({ host: '127.0.0.1', port, path: '/src/app.js', agent: false }, (res) => {
               res.resume();
               res.on('end', () => resolve(res.statusCode));
             }).on('error', reject);

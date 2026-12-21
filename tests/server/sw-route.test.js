@@ -33,7 +33,7 @@ function makeSite() {
     fs.writeFileSync(path.join(root, rel), bytes);
   };
   put('index.html', '<!doctype html><title>x</title>');
-  put('js/app.js', 'console.log("app");\n');
+  put('src/app.js', 'console.log("app");\n');
   fs.mkdirSync(path.join(base, 'outside'));
   fs.writeFileSync(path.join(base, 'outside', 'secret.js'), 'SECRET-OUTSIDE');
   fs.writeFileSync(path.join(base, 'outside', 'sw.js'), 'SECRET-OUTSIDE-SW');
@@ -194,7 +194,7 @@ for (const dev of [false, true]) {
       assert.equal((await get('/sw.js/')).status, 404);
       fs.rmSync(site.swPath, { recursive: true });
 
-      fs.symlinkSync(path.join(site.root, 'js'), site.swPath, LINK_KIND);
+      fs.symlinkSync(path.join(site.root, 'src'), site.swPath, LINK_KIND);
       assert.equal((await get('/sw.js')).text, TOMBSTONE_JS, 'a link to a folder of the site');
       fs.rmSync(site.swPath, { recursive: true });
 
@@ -214,7 +214,7 @@ for (const dev of [false, true]) {
           throw err;
         }
       };
-      if (!attempt(path.join(site.root, 'js', 'app.js'))) return t.skip('this account cannot create file symlinks (Windows without Developer Mode): the folder-link case above covers the rule');
+      if (!attempt(path.join(site.root, 'src', 'app.js'))) return t.skip('this account cannot create file symlinks (Windows without Developer Mode): the folder-link case above covers the rule');
       const inside = await get('/sw.js');
       assert.equal(inside.text, TOMBSTONE_JS, 'a link to another file of the site: the real path is not <root>/sw.js');
       assert.doesNotMatch(inside.text, /console\.log\("app"\)/);
@@ -231,7 +231,7 @@ for (const dev of [false, true]) {
         assert.equal(r.status, 405, method);
         assert.equal(r.headers.allow, 'GET, HEAD', method);
       }
-      for (const p of ['/sw.js/', '/SW.js', '/Sw.JS', '/sw.JS', '/sw.js%2f', '/sw.js%3Fx=1', '/sw.js%00', '/sw.js.map', '/sw.jsx', '/js/sw.js', '/./sw.js/.', '/sw.js::$DATA', '/%73w.js/']) {
+      for (const p of ['/sw.js/', '/SW.js', '/Sw.JS', '/sw.JS', '/sw.js%2f', '/sw.js%3Fx=1', '/sw.js%00', '/sw.js.map', '/sw.jsx', '/src/sw.js', '/./sw.js/.', '/sw.js::$DATA', '/%73w.js/']) {
         const r = await get(p);
         assert.notEqual(r.text, TOMBSTONE_JS, p);
         assert.equal(r.status, 404, p);
@@ -340,7 +340,7 @@ describe('/sw.js and file-system errors (in-process)', () => {
     ({ server } = createMpServer({ root: site.root, dev: false }));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
-    assert.equal((await get('/js/app.js')).status, 200, 'warm-up: the real root is found and kept');
+    assert.equal((await get('/src/app.js')).status, 200, 'warm-up: the real root is found and kept');
   });
   after(async () => {
     server.closeAllConnections();
@@ -383,11 +383,11 @@ describe('/sw.js and file-system errors (in-process)', () => {
 
   test('a sw.js whose real path is another file of the site is not served (a file link, simulated: this account may not be able to make one)', async () => {
     site.put('sw.js', REAL_SW);
-    const calls = patchRealpath(() => null, path.join(fs.realpathSync(site.root), 'js', 'app.js'));
+    const calls = patchRealpath(() => null, path.join(fs.realpathSync(site.root), 'src', 'app.js'));
     const r = await get('/sw.js');
     assert.equal(calls.length, 1);
     assert.equal(r.status, 200);
-    assert.equal(r.text, TOMBSTONE_JS, 'the real path is js/app.js, not sw.js');
+    assert.equal(r.text, TOMBSTONE_JS, 'the real path is src/app.js, not sw.js');
     assert.doesNotMatch(r.text, /console\.log\("app"\)/);
   });
 

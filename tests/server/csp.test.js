@@ -63,25 +63,25 @@ for (const dev of [true, false]) {
   });
 }
 
-// The kind comes from the file's path (cspKindFor matches (^|/)(next|real)\.html$), wherever the file sits: the cases under js/
+// The kind comes from the file's path (cspKindFor matches (^|/)(next|real)\.html$), wherever the file sits: the cases under src/
 // (which the allowlist serves at any depth) pin that. Since v1.3.1 next.html is on the allowlist at the root, so the root-level
 // spellings are real server cases too (changed on purpose in v1.3.1: v1.1.5's test said they were 404 until then).
-describe('the CSP on a --root folder with new-app documents at the root and under js/', () => {
+describe('the CSP on a --root folder with new-app documents at the root and under src/', () => {
   let base;
   let dev;
   let prod;
   before(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-csp-'));
-    fs.mkdirSync(path.join(base, 'js', 'sub'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'src', 'sub'), { recursive: true });
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
     fs.writeFileSync(path.join(base, 'next.html'), '<!doctype html><title>x</title>');
     fs.mkdirSync(path.join(base, 'sub'));
     for (const f of ['sub/next.html', 'xnext.html', 'next.html.bak']) fs.writeFileSync(path.join(base, ...f.split('/')), '<!doctype html><title>x</title>');
     for (const f of ['next.html', 'sub/next.html', 'sub/index.html', 'next.html.bak', 'xnext.html', 'plain.html', 'real.html']) {
-      fs.writeFileSync(path.join(base, 'js', ...f.split('/')), '<!doctype html><title>x</title>');
+      fs.writeFileSync(path.join(base, 'src', ...f.split('/')), '<!doctype html><title>x</title>');
     }
     // A link inside an allowed folder to a folder that holds a next.html.
-    fs.symlinkSync(path.join(base, 'js', 'sub'), path.join(base, 'js', 'dirlink'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(path.join(base, 'src', 'sub'), path.join(base, 'src', 'dirlink'), process.platform === 'win32' ? 'junction' : 'dir');
     dev = await startServer({ dev: true, root: base });
     prod = await startServer({ dev: false, root: base });
   });
@@ -94,16 +94,16 @@ describe('the CSP on a --root folder with new-app documents at the root and unde
   test('next.html documents get the new-app CSP, everything else html the classic one, in both modes', async () => {
     for (const srv of [dev, prod]) {
       const mode = srv === dev ? 'dev' : 'production';
-      for (const p of ['/next.html', '/next.html?v=1', '/js/next.html', '/js/sub/next.html', '/js/next.html?v=1', '/js/dirlink/next.html', '/js/real.html']) {
+      for (const p of ['/next.html', '/next.html?v=1', '/src/next.html', '/src/sub/next.html', '/src/next.html?v=1', '/src/dirlink/next.html', '/src/real.html']) {
         assert.equal((await request(srv, p)).headers[CSP], NEWAPP, `${mode} ${p}`);
       }
-      for (const p of ['/', '/index.html', '/js/sub/', '/js/sub/index.html', '/js/dirlink/', '/js/xnext.html', '/js/plain.html']) {
+      for (const p of ['/', '/index.html', '/src/sub/', '/src/sub/index.html', '/src/dirlink/', '/src/xnext.html', '/src/plain.html']) {
         assert.equal((await request(srv, p)).headers[CSP], CLASSIC, `${mode} ${p}`);
       }
       // next.html.bak is not a document (an unknown extension): no CSP header at all.
-      const bak = await request(srv, '/js/next.html.bak');
+      const bak = await request(srv, '/src/next.html.bak');
       assert.equal(bak.status, 200);
-      assert.equal(bak.headers[CSP], undefined, `${mode} /js/next.html.bak`);
+      assert.equal(bak.headers[CSP], undefined, `${mode} /src/next.html.bak`);
     }
   });
 
@@ -123,26 +123,26 @@ describe('the CSP kind comes from the real path of the served file, not from how
   let srv;
   const kind = (p) => request(srv, p).then((r) => ({ status: r.status, csp: r.headers[CSP] }));
   // Patch the call paths.mjs makes (fs.realpath.native on Windows, fs.promises.realpath elsewhere): a request for
-  // js/as-next.html resolves to js/real/next.html, and js/next.html to js/real/plain.html, the way a file symlink would.
+  // src/as-next.html resolves to src/real/next.html, and src/next.html to src/real/plain.html, the way a file symlink would.
   const win = process.platform === 'win32';
   let restore = () => {};
   const remap = (p, real) => {
     const name = path.basename(p);
     const dir = path.dirname(p);
-    if (path.basename(dir).toLowerCase() === 'js' && name === 'as-next.html') return path.join(dir, 'real', 'next.html');
-    if (path.basename(dir).toLowerCase() === 'js' && name === 'next.html') return path.join(dir, 'real', 'plain.html');
+    if (path.basename(dir).toLowerCase() === 'src' && name === 'as-next.html') return path.join(dir, 'real', 'next.html');
+    if (path.basename(dir).toLowerCase() === 'src' && name === 'next.html') return path.join(dir, 'real', 'plain.html');
     return real;
   };
 
   before(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-csp-real-'));
-    fs.mkdirSync(path.join(base, 'js', 'real'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'src', 'real'), { recursive: true });
     fs.writeFileSync(path.join(base, 'index.html'), html);
-    fs.writeFileSync(path.join(base, 'js', 'real', 'next.html'), html);
-    fs.writeFileSync(path.join(base, 'js', 'real', 'plain.html'), html);
+    fs.writeFileSync(path.join(base, 'src', 'real', 'next.html'), html);
+    fs.writeFileSync(path.join(base, 'src', 'real', 'plain.html'), html);
     // as-next.html and next.html exist as names for the first allowlist check and for stat; the patch decides where they lead.
-    fs.writeFileSync(path.join(base, 'js', 'as-next.html'), html);
-    fs.writeFileSync(path.join(base, 'js', 'next.html'), html);
+    fs.writeFileSync(path.join(base, 'src', 'as-next.html'), html);
+    fs.writeFileSync(path.join(base, 'src', 'next.html'), html);
     ({ server } = createMpServer({ root: base, dev: false }));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     srv = { port: server.address().port };
@@ -164,9 +164,9 @@ describe('the CSP kind comes from the real path of the served file, not from how
   });
 
   test('a name that is not next.html but leads to one gets the new-app CSP; next.html leading to another file gets the classic one', async () => {
-    assert.deepEqual(await kind('/js/as-next.html'), { status: 200, csp: NEWAPP });
-    assert.deepEqual(await kind('/js/next.html'), { status: 200, csp: CLASSIC });
-    assert.deepEqual(await kind('/js/real/next.html'), { status: 200, csp: NEWAPP });
+    assert.deepEqual(await kind('/src/as-next.html'), { status: 200, csp: NEWAPP });
+    assert.deepEqual(await kind('/src/next.html'), { status: 200, csp: CLASSIC });
+    assert.deepEqual(await kind('/src/real/next.html'), { status: 200, csp: NEWAPP });
   });
 });
 
@@ -195,11 +195,11 @@ describe('CSP_MODE', () => {
   let base;
   before(() => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-cspmode-'));
-    fs.mkdirSync(path.join(base, 'js'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'src'), { recursive: true });
     fs.writeFileSync(path.join(base, 'index.html'), '<!doctype html><title>x</title>');
-    fs.writeFileSync(path.join(base, 'js', 'next.html'), '<!doctype html><title>x</title>');
+    fs.writeFileSync(path.join(base, 'src', 'next.html'), '<!doctype html><title>x</title>');
     fs.writeFileSync(path.join(base, 'next.html'), '<!doctype html><title>x</title>');
-    fs.writeFileSync(path.join(base, 'js', 'app.js'), 'let a;');
+    fs.writeFileSync(path.join(base, 'src', 'app.js'), 'let a;');
   });
   after(() => fs.rmSync(base, { recursive: true, force: true }));
 
@@ -208,7 +208,7 @@ describe('CSP_MODE', () => {
     test(`report-only (${mode}): the same policy per document kind in the Report-Only header, no enforced header, no report-uri`, async () => {
       const srv = await startServer({ dev, root: base, env: { CSP_MODE: 'report-only' } });
       try {
-        for (const [p, policy] of [['/', CLASSIC], ['/index.html', CLASSIC], ['/js/next.html', NEWAPP], ['/next.html', NEWAPP]]) {
+        for (const [p, policy] of [['/', CLASSIC], ['/index.html', CLASSIC], ['/src/next.html', NEWAPP], ['/next.html', NEWAPP]]) {
           for (const method of ['GET', 'HEAD']) {
             const r = await request(srv, p, { method });
             assert.equal(r.status, 200, p);
@@ -223,7 +223,7 @@ describe('CSP_MODE', () => {
         assert.equal(cond.status, 304);
         assert.equal(cond.headers[REPORT_ONLY], CLASSIC);
         assert.equal(cond.headers[CSP], undefined);
-        for (const p of ['/js/app.js', '/nope']) {
+        for (const p of ['/src/app.js', '/nope']) {
           const r = await request(srv, p);
           assert.equal(r.headers[REPORT_ONLY], undefined, p);
           assert.equal(r.headers[CSP], undefined, p);
@@ -241,7 +241,7 @@ describe('CSP_MODE', () => {
           assert.equal(r.status, 200);
           assert.equal(r.headers[CSP], CLASSIC);
           assert.equal(r.headers[REPORT_ONLY], undefined);
-          assert.equal((await request(srv, '/js/next.html')).headers[CSP], NEWAPP);
+          assert.equal((await request(srv, '/src/next.html')).headers[CSP], NEWAPP);
           assert.equal((await request(srv, '/next.html')).headers[CSP], NEWAPP);
         } finally {
           await srv.stop();
