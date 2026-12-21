@@ -2,11 +2,12 @@
 // `view` (read-only, for a task that can't be changed here). It builds the form, stages every file change in memory until Save (B9), saves through the one
 // sequence of src/core/tasksave.js (`saveTask`) and says what happened as a toast with an Undo (actions.js' `report`).
 //
-//   const handle = openTaskDialog(document, { store, raster, report, view, reason, save, dialogs, cache });
+//   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
-// opens Edit. `report(result, action, title, undo)` is actions.js'. `save` (default `saveTask`), `dialogs` (`{ openDialog, topDialog }`) and `cache` (default
+// opens Edit. `kind: 'event'` with `today` (a `YYYY-MM-DD` the page passes) opens New with the Event segment pressed and the date set to `today`, after the
+// snapshot is taken, so `kind` and `due` differ from it and are sent (v1.4.0, ＋ Event). `report(result, action, title, undo)` is actions.js'. `save` (default `saveTask`), `dialogs` (`{ openDialog, topDialog }`) and `cache` (default
 // `createBlobCache`) are test seams. One dialog at a time: a call while one is open returns that one's handle (dialogs.js' `{ element, body, result, close,
 // setBusy }; its `close` also forgets the dialog in the same synchronous step, so an open right after it makes a new one). The handle's `result` settles when the dialog closes.
 //
@@ -16,6 +17,11 @@
 // for removal) live in this closure only; Cancel, Esc and ✕ drop them. A staged file is shown through the dialog's own blob cache under a preview key (a
 // `newFileId()` that is never written anywhere), so a stored and a staged file are shown by one rule: the pictures and download links come from file handles and
 // card.js' `showFile` and `filePill`, and this module holds no URL string.
+//
+// **The kinds** (v1.4.0, item 12): a `Task | Event` segment right under the Title (the Title keeps the first focus). The controls of the other kind are `hidden`, never
+// cleared: Location and the time row are `ev-only`, the Icon field `task-only`, and the dialog's `data-kind` says which is pressed. A hidden control writes nothing:
+// `changedFields` sends the event fields only for an event, and the staged icon only for a task. The title follows the pressed kind (the heading the dialog names with
+// `aria-labelledby`). Save checks `titleError` and `eventError` together and shows every error under its control, the focus going to the first bad one.
 //
 // **A Save attempt** (Save, Enter in the title or date, Ctrl+Enter, or Save as new) sets one in-flight flag and `setBusy(true)` in the same synchronous step,
 // so a second one does nothing (B10); the flag is cleared on every exit that keeps the dialog open. A written result closes the dialog and reports `Saved` or
@@ -34,7 +40,7 @@ import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
 import { openDialog, topDialog } from './dialogs.js';
 import { WORDS, cardModel, resultText } from './list-model.js';
-import { TASK_WORDS as W, changedFields, controlValues, sizeOf, titleError } from './task-model.js';
+import { TASK_WORDS as W, changedFields, controlValues, eventError, sizeOf, timeValue, titleError } from './task-model.js';
 import { showToast } from './toasts.js';
 
 const typeError = (what) => new TypeError(`openTaskDialog: ${what}`);
@@ -81,7 +87,7 @@ export function openTaskDialog(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const {
-    store, raster, report, view = null, reason = null, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
+    store, raster, report, view = null, reason = null, kind: openKind, today, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
   } = options;
   if (!isObj(store) || ['tasks', 'state', 'fileStore'].some((n) => typeof store[n] !== 'function')) throw typeError('store must be a store');
   if (!isObj(raster)) throw typeError('raster must be a rasterizer');
@@ -89,6 +95,9 @@ export function openTaskDialog(doc, options = {}) {
   if (view !== null && !isObj(view)) throw typeError('view must be an item view or null');
   if (reason !== null && typeof reason !== 'string') throw typeError('reason must be a string or null');
   if (view === null && reason !== null) throw typeError('reason needs a view');
+  if (openKind !== undefined && openKind !== 'task' && openKind !== 'event') throw typeError('kind must be task or event');
+  if (openKind !== undefined && view !== null) throw typeError('kind needs a New dialog');
+  if (today !== undefined && typeof today !== 'string') throw typeError('today must be a date string');
   if (typeof save !== 'function') throw typeError('save must be a function');
   if (!isObj(dialogs) || typeof dialogs.openDialog !== 'function' || typeof dialogs.topDialog !== 'function') throw typeError('dialogs must have openDialog and topDialog');
   if (typeof cache !== 'function') throw typeError('cache must be a function');
@@ -96,7 +105,7 @@ export function openTaskDialog(doc, options = {}) {
 
   // ---------- what the dialog is about ----------
   const filesUp = () => store.state().files === 'available';
-  const model = view === null ? null : cardModel(view, { today: NO_DAY, files: filesUp() });
+  const model = view === null ? null : cardModel(view, { today: NO_DAY, now: Date.now(), files: filesUp() });
   let mode = view === null ? 'new' : reason === null ? 'edit' : 'view';
   let shownReason = reason;
   /** The source of an edit: { id, index, json }, taken now from the fresh view (item 3's itemJSON). */
@@ -125,7 +134,36 @@ export function openTaskDialog(doc, options = {}) {
   const dateInput = el(doc, 'input');
   dateInput.type = 'date';
   const dateLabel = el(doc, 'label', 'field');
-  dateLabel.append(caption(doc, W.due), dateInput);
+  const dateCaption = caption(doc, W.due);
+  dateLabel.append(dateCaption, dateInput);
+
+  // The kind segment: two toggle buttons, right under the Title and its error (the Title keeps the first focus).
+  const seg = el(doc, 'div', 'seg span2');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', W.kindGroup);
+  const taskKindBtn = button(doc, W.kindTask, '');
+  const eventKindBtn = button(doc, W.kindEvent, '');
+  seg.append(taskKindBtn, eventKindBtn);
+
+  // The event-only controls: Location, and the time row `Starts at [time] to [time]` (an empty time means none).
+  const locationInput = el(doc, 'input');
+  locationInput.type = 'text';
+  locationInput.placeholder = W.locationPlaceholder;
+  const locationLabel = el(doc, 'label', 'field span2 ev-only');
+  locationLabel.append(caption(doc, W.location), locationInput);
+  const timeLabelId = `task-time-label-${n}`;
+  const timeField = el(doc, 'div', 'field span2 ev-only');
+  timeField.setAttribute('role', 'group');
+  timeField.setAttribute('aria-labelledby', timeLabelId);
+  const startInput = el(doc, 'input');
+  startInput.type = 'time';
+  startInput.setAttribute('aria-label', W.startTime);
+  const endInput = el(doc, 'input');
+  endInput.type = 'time';
+  endInput.setAttribute('aria-label', W.endTime);
+  const timeRow = el(doc, 'div', 'row-inline time-row');
+  timeRow.append(startInput, el(doc, 'span', 'time-to', W.to), endInput);
+  timeField.append(caption(doc, W.startsAt, timeLabelId), timeRow);
 
   const colorInput = el(doc, 'input');
   colorInput.type = 'color';
@@ -139,7 +177,7 @@ export function openTaskDialog(doc, options = {}) {
   colorField.append(caption(doc, W.color), colorRow);
 
   const iconLabelId = `task-icon-label-${n}`;
-  const iconField = el(doc, 'div', 'field span2');
+  const iconField = el(doc, 'div', 'field span2 task-only');
   iconField.setAttribute('role', 'group');
   iconField.setAttribute('aria-labelledby', iconLabelId);
   const iconImg = el(doc, 'img', 'task-icon');
@@ -191,7 +229,17 @@ export function openTaskDialog(doc, options = {}) {
   errorP.setAttribute('role', 'alert');
   errorP.hidden = true;
 
-  grid.append(titleLabel, errorP, dateLabel, colorField, iconField, descLabel, filesField);
+  // The date's and the times' errors are siblings after their field, never inside a label (an error would become part of the input's name).
+  const dateErrorP = el(doc, 'p', 'task-error span2');
+  dateErrorP.id = `task-date-error-${n}`;
+  dateErrorP.setAttribute('role', 'alert');
+  dateErrorP.hidden = true;
+  const timeErrorP = el(doc, 'p', 'task-error span2');
+  timeErrorP.id = `task-time-error-${n}`;
+  timeErrorP.setAttribute('role', 'alert');
+  timeErrorP.hidden = true;
+
+  grid.append(titleLabel, errorP, seg, locationLabel, dateLabel, dateErrorP, timeField, timeErrorP, colorField, iconField, descLabel, filesField);
 
   const content = [];
   let reasonP = null;
@@ -208,8 +256,20 @@ export function openTaskDialog(doc, options = {}) {
   dateInput.value = values.due;
   descInput.value = values.description;
   colorInput.value = values.color;
-  const readValues = () => ({ title: titleInput.value, due: dateInput.value, description: descInput.value, color: colorInput.value });
+  locationInput.value = values.location;
+  startInput.value = values.dueTime;
+  endInput.value = values.endTime;
+  /** The pressed kind: the item's (`'task'` for an unknown kind), or New's. */
+  let kind = values.kind;
+  const readValues = () => ({
+    title: titleInput.value, due: dateInput.value, description: descInput.value, color: colorInput.value, kind, dueTime: timeValue(startInput.value), endTime: timeValue(endInput.value), location: locationInput.value,
+  });
   const snapshot = readValues();
+  // ＋ Event: Event pressed and the date set to today, after the snapshot, so `kind` and `due` are sent. No time is prefilled.
+  if (view === null && openKind === 'event') {
+    kind = 'event';
+    dateInput.value = typeof today === 'string' ? today : '';
+  }
   // `colorTouched`: the user picked a color (any pick, even the one shown). An item with no stored color gets it written then, whatever the value.
   const hasColor = view !== null && typeof view.color === 'string' && view.color !== '';
   let colorTouched = false;
@@ -227,6 +287,13 @@ export function openTaskDialog(doc, options = {}) {
   if (!editable) {
     titleInput.readOnly = true;
     dateInput.readOnly = true;
+    locationInput.readOnly = true;
+    startInput.readOnly = true;
+    endInput.readOnly = true;
+    for (const b of [taskKindBtn, eventKindBtn]) {
+      b.disabled = true;
+      b.title = shownReason;
+    }
     descInput.readOnly = true;
     colorInput.disabled = true;
   }
@@ -389,34 +456,72 @@ export function openTaskDialog(doc, options = {}) {
   let handle;
   let saveBtn = null;
 
+  const titleFor = () => {
+    const t = { new: [W.newTitle, W.newEventTitle], edit: [W.editTitle, W.editEventTitle], view: [W.viewTitle, W.viewEventTitle] }[mode];
+    return kind === 'event' ? t[1] : t[0];
+  };
+
+  /** Show the pressed kind: the segment, the controls of the other kind `hidden` (never cleared), the date caption, the names, the dialog's `data-kind` and heading. */
+  function applyKind() {
+    const isEvent = kind === 'event';
+    taskKindBtn.setAttribute('aria-pressed', String(!isEvent));
+    eventKindBtn.setAttribute('aria-pressed', String(isEvent));
+    for (const c of [locationLabel, timeField]) c.hidden = !isEvent;
+    iconField.hidden = isEvent;
+    dateCaption.textContent = isEvent ? W.eventDate : W.due;
+    colorInput.setAttribute('aria-label', isEvent ? W.eventColor : W.taskColor);
+    if (isEvent) dateInput.setAttribute('aria-required', 'true');
+    else dateInput.removeAttribute('aria-required');
+    if (handle === undefined) return;
+    handle.element.setAttribute('data-kind', kind);
+    const id = handle.element.getAttribute('aria-labelledby');
+    const heading = id === null || typeof doc.getElementById !== 'function' ? null : doc.getElementById(id);
+    if (heading !== null && heading !== undefined) heading.textContent = titleFor();
+  }
+  applyKind();
+
   const setSaving = (on) => {
     inflight = on;
     if (current !== null) current.saving = on;
     if (saveBtn !== null) saveBtn.textContent = on ? W.saving : W.save;
   };
 
-  function showError(text) {
-    errorP.textContent = text;
-    errorP.hidden = false;
-    titleInput.setAttribute('aria-describedby', errorP.id);
+  /** An error `p` under its control: the text, `aria-invalid` and `aria-describedby` on the control. */
+  function showFieldError(p, control, text) {
+    p.textContent = text;
+    p.hidden = false;
+    control.setAttribute('aria-invalid', 'true');
+    control.setAttribute('aria-describedby', p.id);
   }
 
-  function clearError() {
-    errorP.textContent = '';
-    errorP.hidden = true;
-    titleInput.removeAttribute('aria-invalid');
-    titleInput.removeAttribute('aria-describedby');
+  function clearFieldError(p, controls) {
+    p.textContent = '';
+    p.hidden = true;
+    for (const c of controls) {
+      c.removeAttribute('aria-invalid');
+      c.removeAttribute('aria-describedby');
+    }
   }
+
+  const clearError = () => clearFieldError(errorP, [titleInput]);
+  const clearDateError = () => clearFieldError(dateErrorP, [dateInput]);
+  const clearTimeError = () => clearFieldError(timeErrorP, [startInput, endInput]);
+  const clearErrors = () => {
+    clearError();
+    clearDateError();
+    clearTimeError();
+  };
 
   /** The files of a request: the staged icon or its removal, and the staged attachments in order. */
   function stagedFiles() {
     return {
-      icon: staged.icon !== null ? staged.icon.file : staged.iconRemoved ? 'remove' : null,
+      // an event has no Icon field (its badge replaces the picture): a staged icon change waits, hidden, and is written only for a task
+      icon: kind === 'event' ? null : staged.icon !== null ? staged.icon.file : staged.iconRemoved ? 'remove' : null,
       attachments: staged.files.map((f) => f.file),
     };
   }
 
-  const stagedAnything = () => staged.icon !== null || staged.iconRemoved || staged.files.length > 0 || staged.removeIds.size > 0;
+  const stagedAnything = () => (kind !== 'event' && (staged.icon !== null || staged.iconRemoved)) || staged.files.length > 0 || staged.removeIds.size > 0;
 
   /** The title of the item a written result names, from the fresh views. */
   function titleOf(result) {
@@ -466,14 +571,19 @@ export function openTaskDialog(doc, options = {}) {
   async function attemptSave() {
     if (mode === 'view' || inflight) return;
     const now = readValues();
+    // every error found is shown at once, each under its control; the focus goes to the first bad control (title, date, start)
     const bad = titleError(now);
-    if (bad !== null) {
-      showError(bad);
-      titleInput.setAttribute('aria-invalid', 'true');
-      titleInput.focus();
+    const eventBad = eventError(now, snapshot);
+    clearErrors();
+    if (bad !== null) showFieldError(errorP, titleInput, bad);
+    if (eventBad !== null) {
+      if (eventBad.field === 'due') showFieldError(dateErrorP, dateInput, eventBad.text);
+      else showFieldError(timeErrorP, startInput, eventBad.text);
+    }
+    if (bad !== null || eventBad !== null) {
+      (bad !== null ? titleInput : eventBad.field === 'due' ? dateInput : startInput).focus();
       return;
     }
-    clearError();
     const fields = fieldsNow(now);
     if (mode === 'edit' && Object.keys(fields).length === 0 && !stagedAnything()) {
       handle.close('unchanged');
@@ -558,7 +668,7 @@ export function openTaskDialog(doc, options = {}) {
 
   // ---------- the dialog ----------
   const inner = dialogs.openDialog(doc, {
-    title: mode === 'new' ? W.newTitle : mode === 'edit' ? W.editTitle : W.viewTitle,
+    title: titleFor(),
     className: 'mp-task',
     content,
     note: mode === 'view' ? '' : W.note,
@@ -577,6 +687,7 @@ export function openTaskDialog(doc, options = {}) {
     element: inner.element, body: inner.body, result: inner.result, setBusy: inner.setBusy, close: (value) => { forget(); return inner.close(value); },
   });
   current = { mode, handle, saving: false };
+  applyKind();
   if (reasonP !== null) handle.element.setAttribute('aria-describedby', reasonP.id);
   if (typeof handle.element.querySelector === 'function') saveBtn = handle.element.querySelector('.primary-btn');
 
@@ -593,8 +704,7 @@ export function openTaskDialog(doc, options = {}) {
       e.preventDefault();
       attemptSave();
     };
-    titleInput.addEventListener('keydown', onEnter);
-    dateInput.addEventListener('keydown', onEnter);
+    for (const input of [titleInput, locationInput, dateInput, startInput, endInput]) input.addEventListener('keydown', onEnter);
     // Ctrl+Enter or Cmd+Enter anywhere in the dialog saves.
     handle.element.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || (e.ctrlKey !== true && e.metaKey !== true) || composing(e) || e.repeat === true) return;
@@ -602,9 +712,26 @@ export function openTaskDialog(doc, options = {}) {
       e.preventDefault();
       attemptSave();
     });
+    // each error goes when its control is typed in; both time inputs clear the time error (either one fixes it)
     titleInput.addEventListener('input', () => {
       if (titleInput.getAttribute('aria-invalid') === 'true') clearError();
     });
+    dateInput.addEventListener('input', () => {
+      if (dateInput.getAttribute('aria-invalid') === 'true') clearDateError();
+    });
+    for (const input of [startInput, endInput]) {
+      input.addEventListener('input', () => {
+        if (!timeErrorP.hidden) clearTimeError();
+      });
+    }
+    for (const [btn, to] of [[taskKindBtn, 'task'], [eventKindBtn, 'event']]) {
+      btn.addEventListener('click', () => {
+        if (inflight || kind === to) return;
+        kind = to;
+        clearErrors(); // the errors belong to the kind that was pressed (the title's wording and the date's rule differ)
+        applyKind();
+      });
+    }
     for (const type of ['input', 'change']) {
       colorInput.addEventListener(type, () => {
         colorTouched = true;
