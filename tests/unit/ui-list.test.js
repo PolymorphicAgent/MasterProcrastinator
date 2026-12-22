@@ -201,7 +201,13 @@ class FEl {
     return false;
   }
 
-  closest() { return null; }
+  /** The nearest ancestor-or-self matching a comma list of `tag` and `.class` selectors; any other kind of selector (`[hidden]`, `[href]`) matches nothing. */
+  closest(selector) {
+    const parts = String(selector).split(',').map((x) => x.trim());
+    const hit = (n) => parts.some((q) => (q.startsWith('.') ? n.classList.contains(q.slice(1)) : /^[a-z]+$/.test(q) && n.tagName === q.toUpperCase()));
+    for (let n = this; n !== null && n !== undefined && n.nodeType === 1; n = n.parent) if (hit(n)) return n;
+    return null;
+  }
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   focus() { if (this.isConnected) this.ownerDocument.activeElement = this; }
   select() {}
@@ -820,7 +826,7 @@ describe('the keyed draw', () => {
     for (const n of m.root.find(() => true)) {
       for (const name of ['id', 'aria-describedby', 'aria-labelledby', 'aria-controls', 'for', 'name']) {
         const v = name === 'id' ? n.id : n.getAttribute(name);
-        if (v) assert.match(v, /^(card-reason-\d+(-top|-swap)?|[a-z-]+)$/, `${name} of a ${n.tagName}`); // Changes on purpose in v1.4.2: ↑ and ⇄ have reason nodes of their own
+        if (v) assert.match(v, /^(card-reason-\d+(-top|-swap|-sel)?|[a-z-]+)$/, `${name} of a ${n.tagName}`); // Changes on purpose in v1.4.2: ↑ and ⇄ have reason nodes of their own; in v1.4.3 the selection box has one too (`-sel`)
       }
     }
   });
@@ -1575,7 +1581,7 @@ describe('Edit in the card bar and the list\'s openNew', () => {
 
 describe('card.js alone', () => {
   const doc = () => fakeDoc();
-  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {} });
+  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {}, onSelect() {} });
   const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW });
 
   test('buildCard and updateCard check their arguments and name the function', () => {
@@ -1713,6 +1719,7 @@ const handlersOf = (log) => ({
   onMoveTop: (k) => log.push(['top', k]),
   onSwap: (anchor, k, opts) => log.push(['swap', k, opts.focus]),
   onInsert: (k) => log.push(['insert', k]),
+  onSelect: (k, checked, o) => log.push(['select', k, checked, o.shift]),
 });
 const eventModel = (extra = {}, ctx = {}) => cardModel(listView([ev('e', extra)])[0], { today: '2026-12-19', now: NOW, ...ctx });
 const names = (el) => el.byClass('acts')[0].children.map((b) => b.textContent);
@@ -1724,7 +1731,8 @@ describe('event cards (item 8)', () => {
     assert.equal(li.className, 'card event');
     assert.equal(li.classList.contains('done'), false);
     assert.equal(controlOf(li, 'chk'), null);
-    assert.equal(li.find((n) => n.tagName === 'INPUT').length, 0, 'no checkbox at all');
+    // Changes on purpose in v1.4.3: every card, an event's too, holds the selection box (`label.selbox`); the event has no other checkbox.
+    assert.deepEqual(li.find((n) => n.tagName === 'INPUT').map((n) => n.parent.className), ['selbox'], 'no checkbox at all but the selection box');
     assert.equal(li.find((n) => n.tagName === 'IMG').length, 0, 'no picture');
     const mark = li.byClass('evmark')[0];
     assert.equal(mark.textContent, '◷');
@@ -1734,7 +1742,7 @@ describe('event cards (item 8)', () => {
     assert.equal(badge.getAttribute('aria-hidden'), 'true');
     assert.ok(badge.classList.contains('thumb'));
     assert.deepEqual(badge.children.map((n) => [n.tagName, n.textContent]), [['B', 'DEC'], ['SPAN', '19']]);
-    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'evmark', 'thumb datebadge', 'content', 'card-reason']);
+    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'selbox', 'evmark', 'thumb datebadge', 'content', 'card-reason', 'card-reason']); // Changes on purpose in v1.4.3: the selection box after the handle and its reason node last
     const content = li.byClass('content')[0];
     assert.deepEqual(content.children.map((n) => n.className), ['row', 'evtag', 'loc', 'foot']);
     assert.equal(li.byClass('evtag')[0].textContent, 'Event');
@@ -1802,7 +1810,7 @@ describe('event cards (item 8)', () => {
     const dismissed = buildCard(d, eventModel({ completed: true, due: '2026-12-22' }), handlersOf(log));
     controlOf(dismissed, 'restore').click();
     assert.deepEqual(log, [['dismiss', 'e'], ['restore', 'e']]);
-    assert.throws(() => buildCard(d, eventModel({}), { onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} }), /^TypeError: buildCard: handlers must have .*onDismiss, onRestore, onMoveTop, onSwap and onInsert/);
+    assert.throws(() => buildCard(d, eventModel({}), { onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} }), /^TypeError: buildCard: handlers must have .*onDismiss, onRestore, onMoveTop, onSwap, onInsert and onSelect/);
   });
 
   test('a blocked card refuses Dismiss and Restore as the checkbox: aria-disabled, the reason as title and as the described-by text, the click shows the reason', () => {
@@ -1919,7 +1927,7 @@ describe('event cards (item 8)', () => {
     updateCard(li, task0);
     assert.equal(li.className, 'card');
     assert.equal(d.activeElement, controlOf(li, 'more'));
-    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'chk', 'thumb', 'content', 'card-reason']);
+    assert.deepEqual(li.children.map((n) => n.className), ['strip', 'drag-handle', 'selbox', 'chk', 'thumb', 'content', 'card-reason', 'card-reason']); // Changes on purpose in v1.4.3
     // the element's own click handlers belong to the rebuilt controls
     controlOf(li, 'chk').click();
     assert.deepEqual(log, [['toggle', 'e', true]]);
@@ -2456,7 +2464,7 @@ const at = (y, m, d) => new Date(y, m - 1, d, 12).getTime(); // local noon: the 
 const modelAt = (extra = {}, ctx = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW, ...ctx });
 const metaOf = (li) => li.byClass('metaline')[0];
 const metaNames = (li) => metaOf(li).children.map((n) => n.className);
-const noHandlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {} });
+const noHandlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {}, onSelect() {} });
 
 describe('the card\'s metaline (item 6)', () => {
   test('the pieces in order: completed, rembell (🔔 n aria-hidden, the text visually hidden and as title), created, then the inline mark; each by textContent', () => {
@@ -3507,13 +3515,13 @@ describe('v1.4.2: the card\'s bar buttons and insert line, card.js alone (item 7
     assert.equal(el.byClass('ins').length, 1);
     assert.equal(el.children[el.children.length - 1].className, 'ins', 'the line is still last');
     const nodes = el.byClass('card-reason').map((n) => n.id);
-    assert.equal(nodes.length, 3);
-    assert.ok(nodes[1].endsWith('-top') && nodes[2].endsWith('-swap'));
+    assert.equal(nodes.length, 4, 'the card\'s own, the selection box\'s (v1.4.3), ↑ and ⇄');
+    assert.ok(nodes[1].endsWith('-sel') && nodes[2].endsWith('-top') && nodes[3].endsWith('-swap'));
     controlOf(el, 'top').focus();
     updateCard(el, plain);
     assert.deepEqual(texts(el), [WORDS.edit, '⋯']);
     assert.equal(d.activeElement, controlOf(el, 'edit'), 'the focused ↑ went: Edit has the focus');
-    assert.equal(el.byClass('card-reason').length, 1, 'their reason nodes went too');
+    assert.equal(el.byClass('card-reason').length, 2, 'their reason nodes went too (the card\'s own and the selection box\'s remain; v1.4.3)');
     assert.equal(el.byClass('ins').length, 0);
     updateCard(el, live());
     controlOf(el, 'swap').focus();
@@ -3822,5 +3830,540 @@ describe('v1.4.2: the list\'s handlers and focus rule for the bar and the line (
     assert.equal(controlOf(m.card('Bravo'), 'swap'), null, 'the held card has no ⇄: it is not live');
     assert.equal(menuOf(m), null, 'the picker that hung from it is closed');
     mock.timers.tick(600);
+  });
+});
+
+// v1.4.3 (Part 4a, item 10), the selection rows at the very end. Mutations shown once in a scratch copy, never committed (the progress Log names them). Card: the box after the
+// checkbox; `checked` not patched; the class `selected` not toggled or not in `classOf`; the reason's click not cancelled or not reported, not patched; `shift` always false or
+// sticky; a card click inside a button, a link, a field, a label or a menu toggling; a card click outside select mode selecting; a blocked card's click selecting; `onSelect` not
+// required; the box's name not renamed with the title; the box not put back after a refusal; `sel` out of `CONTROLS`. List: see the describe below.
+
+describe('v1.4.3: the selection box, card.js alone (item 10)', () => {
+  const sel = (extra = {}, select = { on: true, selected: false, reason: null }) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW, select });
+  const evSel = (select) => cardModel(listView([ev('e')])[0], { today: '2026-12-19', now: NOW, select });
+  const box = (el) => controlOf(el, 'sel');
+  const live = (log, model) => buildCard(fakeDoc(), model, handlersOf(log));
+
+  test('every card holds label.selbox with one checkbox after the handle and before the mark, the checkbox or the picture: named by the title, checked as the model says, unrefused when selectable', () => {
+    for (const [name, model, rest] of [['task', sel(), ['chk', 'thumb']], ['event', evSel({ on: true, selected: false, reason: null }), ['evmark', 'thumb datebadge']]]) {
+      const li = live([], model);
+      assert.deepEqual(li.children.map((n) => n.className).slice(0, 3 + rest.length), ['strip', 'drag-handle', 'selbox', ...rest], name);
+      const label = li.byClass('selbox')[0];
+      assert.equal(label.tagName, 'LABEL');
+      assert.deepEqual(label.children.map((n) => n.tagName), ['INPUT']);
+      const b = box(li);
+      assert.equal(b, label.children[0]);
+      assert.equal(b.type, 'checkbox');
+      assert.equal(b.getAttribute('aria-label'), WORDS.selectBox(model.title));
+      assert.equal(b.checked, false);
+      assert.equal(b.getAttribute('aria-disabled'), null);
+      assert.equal(b.getAttribute('aria-describedby'), null);
+      assert.equal(b.getAttribute('title') ?? '', '');
+    }
+    const asked = live([], sel({}, { on: true, selected: true, reason: null }));
+    assert.equal(box(asked).checked, true);
+    assert.equal(asked.className, 'card selected');
+    assert.equal(live([], evSel({ on: true, selected: true, reason: null })).className, 'card event selected');
+    const off = live([], sel({}, null));
+    assert.equal(off.className, 'card');
+    assert.equal(box(off).checked, false, 'select mode off: nothing selected');
+  });
+
+  test('a completed task has a box too (no handle before it), and the box is the same element through updateCard: a selection change patches, never rebuilds', () => {
+    const done = live([], sel({ completed: true, completedAt: NOW }));
+    assert.deepEqual(done.children.map((n) => n.className).slice(0, 3), ['strip', 'selbox', 'chk'], 'no handle in Completed');
+    const li = live([], sel());
+    const b = box(li);
+    const chk = controlOf(li, 'chk');
+    updateCard(li, sel({}, { on: true, selected: true, reason: null }));
+    assert.equal(box(li), b);
+    assert.equal(controlOf(li, 'chk'), chk);
+    assert.equal(b.checked, true);
+    assert.equal(li.classList.contains('selected'), true);
+    assert.equal(li.className, 'card selected');
+    updateCard(li, sel({}, { on: true, selected: false, reason: null }));
+    assert.equal(b.checked, false);
+    assert.equal(li.classList.contains('selected'), false);
+    updateCard(li, sel({ title: 'Renamed' }));
+    assert.equal(b.getAttribute('aria-label'), WORDS.selectBox('Renamed'));
+  });
+
+  test('a reason makes the box aria-disabled with a title and a describedby node of its own (card-reason-<n>-sel); a click on the box or its label is cancelled and reports the reason; updateCard adds and removes it', () => {
+    const log = [];
+    const li = live(log, sel({}, { on: true, selected: false, reason: WORDS.selectNoId }));
+    const b = box(li);
+    assert.equal(b.getAttribute('aria-disabled'), 'true');
+    assert.equal(b.title, WORDS.selectNoId);
+    const nodeId = b.getAttribute('aria-describedby');
+    assert.match(nodeId, /^card-reason-\d+-sel$/);
+    const node = li.find((n) => n.id === nodeId)[0];
+    assert.equal(node.textContent, WORDS.selectNoId);
+    assert.equal(node.hidden, true);
+    const ev1 = b.click();
+    assert.equal(ev1.defaultPrevented, true);
+    assert.equal(b.checked, false, 'stays as it was');
+    assert.deepEqual(log, [['blocked', WORDS.selectNoId]]);
+    const ev2 = li.byClass('selbox')[0].fire('click');
+    assert.equal(ev2.defaultPrevented, true);
+    assert.deepEqual(log, [['blocked', WORDS.selectNoId], ['blocked', WORDS.selectNoId]], 'the label click reports too (the click is cancelled, so it is not forwarded to the box)');
+    updateCard(li, sel({}, { on: true, selected: false, reason: null }));
+    assert.equal(b.getAttribute('aria-disabled'), null);
+    assert.equal(b.getAttribute('aria-describedby'), null);
+    assert.equal(b.getAttribute('title') ?? '', '');
+    assert.equal(node.textContent, '');
+    updateCard(li, sel({}, { on: true, selected: false, reason: WORDS.selectRepeated }));
+    assert.equal(b.title, WORDS.selectRepeated);
+    assert.equal(node.textContent, WORDS.selectRepeated);
+    assert.equal(b.getAttribute('aria-describedby'), nodeId);
+  });
+
+  test('the box\'s change calls onSelect(key, checked, { shift }) with the preceding click\'s shiftKey, once; the box then shows what the model says', () => {
+    const log = [];
+    const li = live(log, sel());
+    const b = box(li);
+    b.click();
+    assert.deepEqual(log, [['select', 'a', true, false]]);
+    assert.equal(b.checked, false, 'no redraw came: the box shows the model (not selected)');
+    b.fire('click', { shiftKey: true });
+    b.checked = true;
+    b.fire('change');
+    assert.deepEqual(log[1], ['select', 'a', true, true]);
+    b.click();
+    assert.deepEqual(log[2], ['select', 'a', true, false], 'the Shift is not remembered');
+    assert.equal(log.length, 3);
+    // a click on the label's own area is forwarded to the box without a key: the label click's Shift stands
+    li.byClass('selbox')[0].fire('click', { shiftKey: true });
+    b.fire('click', { shiftKey: false });
+    b.checked = true;
+    b.fire('change');
+    assert.deepEqual(log[3], ['select', 'a', true, true]);
+  });
+
+  test('in select mode a click on the card selects it, or deselects it, with the click\'s Shift; not inside a button, a link, a field, a label or a menu; not outside select mode', () => {
+    const log = [];
+    const li = live(log, sel());
+    li.fire('click');
+    assert.deepEqual(log, [['select', 'a', true, false]]);
+    li.byClass('title')[0].fire('click', { shiftKey: true });
+    assert.deepEqual(log[1], ['select', 'a', true, true], 'a click on the title bubbles to the card');
+    log.length = 0;
+    const on = live(log, sel({}, { on: true, selected: true, reason: null }));
+    on.fire('click');
+    assert.deepEqual(log, [['select', 'a', false, false]], 'a selected card is deselected');
+    log.length = 0;
+    li.byClass('acts')[0].children[0].click(); // Edit
+    controlOf(li, 'more').click();
+    controlOf(li, 'chk').click();
+    li.byClass('selbox')[0].fire('click'); // the label
+    assert.equal(log.some((e) => e[0] === 'select'), false, 'a button, the checkbox and the label never select the card');
+    assert.deepEqual(log.map((e) => e[0]), ['edit', 'menu', 'toggle']);
+    const content = li.byClass('content')[0];
+    const make = (tag, cls) => {
+      const el = fakeDoc().createElement(tag);
+      if (cls) el.className = cls;
+      content.append(el);
+      return el;
+    };
+    log.length = 0;
+    make('a').fire('click');
+    assert.deepEqual(log, [], 'a link inside the card selects nothing');
+    make('input').fire('click');
+    assert.deepEqual(log, [], 'nor a field');
+    make('div', 'menu').fire('click');
+    assert.deepEqual(log, [], 'nor a click inside a .menu');
+    const off = live(log, sel({}, { on: false, selected: false, reason: null }));
+    off.fire('click');
+    assert.deepEqual(log, [], 'outside select mode a click does nothing');
+  });
+
+  test('a click on a card that can\'t be selected reports the reason and selects nothing', () => {
+    const log = [];
+    const li = live(log, sel({}, { on: true, selected: false, reason: WORDS.selectNoId }));
+    li.fire('click');
+    assert.deepEqual(log, [['blocked', WORDS.selectNoId]]);
+    li.byClass('title')[0].fire('click', { shiftKey: true });
+    assert.deepEqual(log.map((e) => e[0]), ['blocked', 'blocked']);
+  });
+
+  test('buildCard requires onSelect; a rebuild (a task becomes an event) keeps the focus on the box', () => {
+    const { onSelect, ...rest } = handlersOf([]);
+    assert.equal(typeof onSelect, 'function');
+    assert.throws(() => buildCard(fakeDoc(), sel(), rest), /^TypeError: buildCard: handlers must have .*onInsert and onSelect/);
+    const d = fakeDoc();
+    const li = buildCard(d, sel(), handlersOf([]));
+    d.listEl.append(li);
+    box(li).focus();
+    updateCard(li, evSel({ on: true, selected: false, reason: null }));
+    assert.equal(li.classList.contains('event'), true);
+    assert.equal(d.activeElement, box(li), 'the same control (the box) of the rebuilt card');
+    assert.equal(controlOf(li, 'sel'), li.byClass('selbox')[0].children[0]);
+  });
+});
+
+describe('v1.4.3: the list\'s selection and select mode (item 10)', () => {
+  const four = () => [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' }), task('d', { title: 'Delta' })];
+  const sel = (m, title) => controlOf(m.card(title), 'sel');
+  const pick = (m, title, shift = false) => { // a click on the box, as a user's: the click (with the key), then the browser's toggle and change
+    const b = sel(m, title);
+    const e = b.fire('click', { shiftKey: shift });
+    if (e.defaultPrevented) return;
+    b.checked = !b.checked;
+    b.fire('change');
+  };
+  const chosen = (m) => m.ui.selection().ids;
+  const completedEl = (m) => m.doc.listEl.children[1];
+  const open = (details) => { details.open = true; details.fire('toggle'); };
+  /** Count the `insertBefore` calls on every list of the page: a toggle must move no card. */
+  const countMoves = (m) => {
+    const counter = { n: 0 };
+    for (const ul of [m.activeUl(), m.completedUl(), m.pastUl()]) {
+      const orig = ul.insertBefore.bind(ul);
+      ul.insertBefore = (...a) => { counter.n += 1; return orig(...a); };
+    }
+    return counter;
+  };
+  const plain = (selection) => ({ ...selection, ids: [...selection.ids] });
+
+  test('off by default: no mode, no ids, every box unchecked; setSelecting(true) turns it on, changes every card in place (no rebuild, no move) and tells the listeners once', () => {
+    const m = mount({ list: four() });
+    assert.equal(m.ui.selecting(), false);
+    assert.deepEqual(plain(m.ui.selection()), { on: false, ids: [], tasks: 0, events: 0, inline: 0, live: 0 });
+    assert.equal(m.ui.state().selecting, false);
+    assert.deepEqual(m.ui.state().selected, []);
+    const lis = m.cards();
+    const boxes = lis.map((li) => controlOf(li, 'sel'));
+    const moves = countMoves(m);
+    let calls = 0;
+    const off = m.ui.onSelection(() => { calls += 1; });
+    m.ui.setSelecting(true);
+    assert.equal(m.ui.selecting(), true);
+    assert.equal(m.ui.state().selecting, true);
+    assert.equal(calls, 1);
+    assert.deepEqual(m.cards(), lis, 'the same elements');
+    assert.deepEqual(m.cards().map((li) => controlOf(li, 'sel')), boxes);
+    assert.equal(moves.n, 0, 'no card moved');
+    assert.equal(modelOf(lis[0]).selecting, true);
+    assert.deepEqual(plain(m.ui.selection()), { on: true, ids: [], tasks: 0, events: 0, inline: 0, live: 0 });
+    m.ui.setSelecting(true);
+    assert.equal(calls, 1, 'on again with nothing selected changes nothing');
+    m.ui.setSelecting(false);
+    assert.equal(calls, 2);
+    assert.equal(modelOf(lis[0]).selecting, false);
+    off();
+    m.ui.setSelecting(true);
+    assert.equal(calls, 2, 'off() ends the subscription');
+    assert.throws(() => m.ui.setSelecting('yes'), /^TypeError: createList: setSelecting: on must be a boolean/);
+    assert.throws(() => m.ui.onSelection(null), /^TypeError: createList: onSelection/);
+  });
+
+  test('a box click selects the card by its id and one card changes: its box, its class, the list\'s ids and state(); a second click deselects; the other cards are not touched and no card moves', () => {
+    const m = mount({ list: four() });
+    m.ui.setSelecting(true);
+    const lis = m.cards();
+    const moves = countMoves(m);
+    let calls = 0;
+    m.ui.onSelection(() => { calls += 1; });
+    pick(m, 'Bravo');
+    assert.deepEqual(chosen(m), ['b']);
+    assert.deepEqual(m.ui.state().selected, ['b']);
+    assert.equal(m.card('Bravo').classList.contains('selected'), true);
+    assert.equal(sel(m, 'Bravo').checked, true);
+    assert.equal(calls, 1);
+    assert.deepEqual(m.cards(), lis);
+    assert.equal(moves.n, 0);
+    for (const li of lis) {
+      if (li === m.card('Bravo')) continue;
+      assert.equal(modelOf(li).selected, false);
+      assert.equal(li.classList.contains('selected'), false);
+    }
+    pick(m, 'Bravo');
+    assert.deepEqual(chosen(m), []);
+    assert.equal(sel(m, 'Bravo').checked, false);
+    assert.equal(m.card('Bravo').classList.contains('selected'), false);
+    assert.equal(calls, 2);
+  });
+
+  test('a click on the card (not on a control) selects it; a click on Edit or ⋯ in the card does not; outside select mode a card click does nothing', () => {
+    const m = mount({ list: four() });
+    m.card('Alpha').fire('click');
+    assert.equal(m.ui.selection().on, false);
+    m.ui.setSelecting(true);
+    m.card('Alpha').byClass('title')[0].fire('click');
+    assert.deepEqual(chosen(m), ['a']);
+    controlOf(m.card('Bravo'), 'edit').click();
+    controlOf(m.card('Bravo'), 'more').click();
+    closeMenu();
+    assert.deepEqual(chosen(m), ['a'], 'Edit and ⋯ select nothing');
+    m.card('Alpha').fire('click');
+    assert.deepEqual(chosen(m), [], 'a click on a selected card deselects it');
+  });
+
+  test('selection() lists the ids in the order of the fresh views, not of the clicks', () => {
+    const m = mount({ list: four() });
+    m.ui.setSelecting(true);
+    pick(m, 'Delta');
+    pick(m, 'Alpha');
+    pick(m, 'Charlie');
+    assert.deepEqual(chosen(m), ['a', 'c', 'd']);
+    m.store.setList([four()[3], four()[1], four()[2], four()[0]]);
+    assert.deepEqual(chosen(m), ['d', 'c', 'a'], 'the new order of the views');
+    assert.ok(Object.isFrozen(m.ui.selection()) && Object.isFrozen(m.ui.selection().ids));
+  });
+
+  test('Shift+click selects the range of the arranged Active section between the anchor and the card, either way, skipping a card that can\'t be selected; a Shift+click that deselects removes that card only', () => {
+    const list = [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('t', { title: 'Twin one' }), task('t', { title: 'Twin two' }), { title: 'No id', attachments: [], completed: false }, task('c', { title: 'Charlie' }), task('d', { title: 'Delta' })];
+    const m = mount({ list });
+    m.ui.setSelecting(true);
+    pick(m, 'Alpha');
+    pick(m, 'Delta', true);
+    assert.deepEqual(chosen(m), ['a', 'b', 'c', 'd'], 'the twins and the id-less card are not in it');
+    pick(m, 'Bravo', true);
+    assert.deepEqual(chosen(m), ['a', 'c', 'd']);
+    m.ui.clearSelection();
+    pick(m, 'Delta');
+    pick(m, 'Bravo', true);
+    assert.deepEqual(chosen(m), ['b', 'c', 'd'], 'the other way round');
+    pick(m, 'Alpha', true);
+    assert.deepEqual(chosen(m), ['a', 'b', 'c', 'd'], 'from the new anchor: Bravo to Alpha');
+  });
+
+  test('a Shift+click with no anchor, or in Completed, is a plain toggle of that one card; a range never crosses a section', () => {
+    const list = [task('a', { title: 'Alpha' }), task('x', { title: 'X1', completed: true, completedAt: NOW }), task('y', { title: 'X2', completed: true, completedAt: NOW }), task('z', { title: 'X3', completed: true, completedAt: NOW }), task('b', { title: 'Bravo' })];
+    const m = mount({ list });
+    open(completedEl(m));
+    m.ui.setSelecting(true);
+    pick(m, 'Bravo', true);
+    assert.deepEqual(chosen(m), ['b'], 'no anchor yet: one card');
+    pick(m, 'X1');
+    pick(m, 'X3', true);
+    assert.deepEqual(chosen(m), ['x', 'z', 'b'], 'Completed: only those two, not X2 (in the order of the views)');
+    pick(m, 'Alpha');
+    pick(m, 'X2', true);
+    assert.deepEqual(chosen(m), ['a', 'x', 'y', 'z', 'b'], 'from an Active anchor to a Completed card: that card alone');
+  });
+
+  test('a card with no id or a repeated id can\'t be selected: its box says why, a click on the box or the card shows the reason as a toast and selects nothing; an inline card can', () => {
+    const inline = task('i', { title: 'Inline', attachments: [{ name: 'a.png', type: 'image/png', dataURL: 'data:image/png;base64,AA' }] });
+    const list = [task('a', { title: 'Alpha' }), task('t', { title: 'Twin one' }), task('t', { title: 'Twin two' }), { title: 'No id', attachments: [], completed: false }, inline];
+    const m = mount({ list });
+    m.ui.setSelecting(true);
+    assert.equal(sel(m, 'No id').getAttribute('aria-disabled'), 'true');
+    assert.equal(sel(m, 'No id').title, WORDS.selectNoId);
+    for (const t of ['Twin one', 'Twin two']) {
+      assert.equal(sel(m, t).getAttribute('aria-disabled'), 'true', t);
+      assert.equal(sel(m, t).title, WORDS.selectRepeated);
+    }
+    for (const t of ['Alpha', 'Inline']) assert.equal(sel(m, t).getAttribute('aria-disabled'), null, t);
+    pick(m, 'No id');
+    assert.deepEqual(m.toastText(), [WORDS.selectNoId]);
+    m.card('Twin two').fire('click');
+    assert.deepEqual(m.toastText(), [WORDS.selectRepeated], 'one toast at a time');
+    m.card('No id').fire('click');
+    assert.deepEqual(m.toastText(), [WORDS.selectNoId]);
+    assert.deepEqual(chosen(m), []);
+    pick(m, 'Inline');
+    assert.deepEqual(chosen(m), ['i']);
+    assert.equal(m.ui.selection().inline, 1);
+    pick(m, 'Alpha');
+    m.store.setList([...list, task('a', { title: 'Alpha again' })]);
+    assert.equal(sel(m, 'Alpha again').getAttribute('aria-disabled'), 'true', 'a new twin makes both unselectable');
+    assert.deepEqual(chosen(m), ['i'], 'and drops the id from the selection');
+  });
+
+  test('the counts: tasks and events by kind, inline, and live at the clock\'s now (completed and past are not live)', () => {
+    const inline = task('i', { title: 'Inline', attachments: [{ name: 'a.png', type: 'image/png', dataURL: 'data:image/png;base64,AA' }] });
+    const list = [task('a', { title: 'Alpha' }), task('x', { title: 'Done', completed: true, completedAt: NOW }), ev('e1', { title: 'Standup' }), ev('p1', { title: 'Old event', due: '2026-12-10' }), inline];
+    const m = mount({ list });
+    open(completedEl(m));
+    open(m.pastDetails());
+    m.ui.setSelecting(true);
+    for (const t of ['Alpha', 'Done', 'Standup', 'Old event', 'Inline']) pick(m, t);
+    assert.deepEqual(plain(m.ui.selection()), { on: true, ids: ['a', 'x', 'e1', 'p1', 'i'], tasks: 3, events: 2, inline: 1, live: 3 });
+    // the clock moves the live event into Past: a call after it counts it as not live, and it is still shown (Past is open)
+    mock.timers.tick(6 * 3600 * 1000 + 2000);
+    assert.equal(m.ui.selection().live, 2);
+    assert.equal(m.ui.selection().ids.length, 5);
+  });
+
+  test('the pruning rule: a deleted id, a hidden card (search, type filter) and a closed accordion leave the selection, each telling the listeners; select mode stays on', () => {
+    const list = [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' }), task('x', { title: 'Done', completed: true, completedAt: NOW }), ev('e1', { title: 'Standup' }), ev('p1', { title: 'Old event', due: '2026-12-10' })];
+    const m = mount({ list });
+    open(completedEl(m));
+    open(m.pastDetails());
+    m.ui.setSelecting(true);
+    for (const t of ['Alpha', 'Bravo', 'Charlie', 'Done', 'Standup', 'Old event']) pick(m, t);
+    assert.equal(chosen(m).length, 6);
+    let calls = 0;
+    m.ui.onSelection(() => { calls += 1; });
+    m.store.setList(list.filter((it) => it.id !== 'c')); // another tab deleted Charlie
+    assert.deepEqual(chosen(m), ['a', 'b', 'x', 'e1', 'p1']);
+    assert.equal(calls, 1);
+    assert.equal(modelOf(m.card('Alpha')).selected, true, 'the others stay selected in the drawn cards');
+    m.ui.openSearch('search');
+    m.el('search-input').value = 'alph';
+    m.el('search-input').fire('input');
+    assert.deepEqual(chosen(m), ['a'], 'only Alpha is shown: the search hid the rest');
+    assert.equal(calls, 2);
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    assert.deepEqual(chosen(m), ['a'], 'a hidden id does not come back when the search ends');
+    for (const t of ['Bravo', 'Done', 'Standup', 'Old event']) pick(m, t);
+    assert.deepEqual(chosen(m), ['a', 'b', 'x', 'e1', 'p1']);
+    m.filter.follow('events');
+    assert.deepEqual(chosen(m), ['e1', 'p1'], 'the type filter: tasks go (Completed is hidden too)');
+    m.filter.follow('all');
+    assert.deepEqual(chosen(m), ['e1', 'p1'], 'and do not come back');
+    m.pastDetails().open = false;
+    m.pastDetails().fire('toggle');
+    assert.deepEqual(chosen(m), ['e1'], 'a closed accordion drops its cards');
+    assert.equal(m.ui.selecting(), true);
+    const told = calls;
+    pick(m, 'Old event'); // a card in a closed accordion can't be selected from a stale click: not even for a moment
+    assert.deepEqual(chosen(m), ['e1']);
+    assert.equal(calls, told, 'the listeners heard nothing');
+  });
+
+  test('selection() applies the rule at the call too: while a drag holds the draw back, a card of an accordion just closed is already left out', () => {
+    const list = [task('a', { title: 'Alpha' }), task('x', { title: 'Done', completed: true, completedAt: NOW })];
+    const m = mount({ list });
+    open(completedEl(m));
+    m.ui.setSelecting(true);
+    pick(m, 'Alpha');
+    pick(m, 'Done');
+    assert.deepEqual(chosen(m), ['a', 'x']);
+    m.drag.active = true;
+    completedEl(m).open = false;
+    completedEl(m).fire('toggle');
+    assert.equal(modelOf(m.card('Done')).selected, true, 'not drawn yet');
+    assert.deepEqual(chosen(m), ['a'], 'but not in the selection an action would read');
+    assert.deepEqual(m.ui.state().selected, ['a']);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.equal(modelOf(m.card('Done')).selected, false);
+  });
+
+  test('closing an accordion draws, so the cards inside lose their selected class and box', () => {
+    const list = [task('a', { title: 'Alpha' }), task('x', { title: 'Done', completed: true, completedAt: NOW })];
+    const m = mount({ list });
+    open(completedEl(m));
+    m.ui.setSelecting(true);
+    pick(m, 'Done');
+    assert.equal(m.card('Done').classList.contains('selected'), true);
+    completedEl(m).open = false;
+    completedEl(m).fire('toggle');
+    assert.equal(m.card('Done').classList.contains('selected'), false);
+    assert.equal(sel(m, 'Done').checked, false);
+    completedEl(m).open = true;
+    completedEl(m).fire('toggle');
+    assert.equal(sel(m, 'Done').checked, false, 'it does not come back by opening');
+  });
+
+  test('setSelecting empties the selection and the anchor either way; clearSelection empties it and keeps the mode; neither writes the store', () => {
+    const m = mount({ list: four() });
+    m.ui.setSelecting(true);
+    pick(m, 'Alpha');
+    pick(m, 'Bravo');
+    let calls = 0;
+    m.ui.onSelection(() => { calls += 1; });
+    m.ui.clearSelection();
+    assert.deepEqual(chosen(m), []);
+    assert.equal(m.ui.selecting(), true);
+    assert.equal(calls, 1);
+    m.ui.clearSelection();
+    assert.equal(calls, 1, 'nothing to clear: no call');
+    pick(m, 'Alpha');
+    m.ui.setSelecting(true);
+    assert.deepEqual(chosen(m), [], 'on again empties it');
+    pick(m, 'Alpha');
+    pick(m, 'Delta', true);
+    assert.deepEqual(chosen(m), ['a', 'b', 'c', 'd']);
+    pick(m, 'Alpha'); // the anchor is Alpha now
+    m.ui.setSelecting(false);
+    assert.deepEqual(plain(m.ui.selection()), { on: false, ids: [], tasks: 0, events: 0, inline: 0, live: 0 });
+    m.ui.setSelecting(true);
+    pick(m, 'Delta', true);
+    assert.deepEqual(chosen(m), ['d'], 'the anchor went with it: a plain toggle');
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('during a drag the draw is held back like any draw: the mode and a click are recorded, the cards change when the drag ends', () => {
+    const m = mount({ list: four() });
+    m.drag.active = true;
+    m.ui.setSelecting(true);
+    assert.equal(m.ui.selecting(), true);
+    assert.equal(modelOf(m.card('Alpha')).selecting, false, 'not drawn');
+    assert.equal(m.ui.state().deferred, true);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.equal(modelOf(m.card('Alpha')).selecting, true);
+    m.drag.active = true;
+    pick(m, 'Bravo');
+    assert.deepEqual(chosen(m), ['b']);
+    assert.equal(m.card('Bravo').classList.contains('selected'), false);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.equal(m.card('Bravo').classList.contains('selected'), true);
+  });
+
+  test('the focus rule knows the box: a focused box of a card another tab deleted hands the focus to the next card\'s box in select mode; outside it a recorded box falls to Edit', () => {
+    const list = [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), ev('e1', { title: 'Standup' }), task('c', { title: 'Charlie' })];
+    const m = mount({ list });
+    m.ui.setSelecting(true);
+    sel(m, 'Bravo').focus();
+    m.store.setList(list.filter((it) => it.id !== 'b'));
+    assert.equal(m.doc.activeElement, sel(m, 'Standup'), 'an event has no checkbox: its box, before its Edit');
+    sel(m, 'Standup').focus();
+    m.store.setList(list.filter((it) => it.id !== 'b' && it.id !== 'e1'));
+    assert.equal(m.doc.activeElement, sel(m, 'Charlie'), 'a task\'s box, not its (hidden) checkbox');
+    m.ui.setSelecting(false);
+    sel(m, 'Charlie').focus(); // programmatically: the box is hidden outside select mode
+    m.store.setList(list.filter((it) => it.id === 'a'));
+    assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'edit'), 'select mode is off: Edit');
+  });
+
+  test('focusCardControl(id): a task\'s checkbox, an event\'s Edit, and in select mode the box; false for a card that is not there', () => {
+    const list = [task('a', { title: 'Alpha' }), ev('e1', { title: 'Standup' }), task('x', { title: 'Done', completed: true, completedAt: NOW })];
+    const m = mount({ list });
+    assert.equal(m.ui.focusCardControl('a'), true);
+    assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'chk'));
+    assert.equal(m.ui.focusCardControl('e1'), true);
+    assert.equal(m.doc.activeElement, controlOf(m.card('Standup'), 'edit'));
+    m.ui.setSelecting(true);
+    assert.equal(m.ui.focusCardControl('a'), true);
+    assert.equal(m.doc.activeElement, sel(m, 'Alpha'));
+    m.doc.activeElement = m.doc.body;
+    assert.equal(m.ui.focusCardControl('nope'), false);
+    assert.equal(m.doc.activeElement, m.doc.body, 'nothing focused');
+    assert.throws(() => m.ui.focusCardControl(3), /^TypeError: createList: focusCardControl/);
+  });
+
+  test('setReasonGate: while it answers true a blocked box or card shows no toast; null shows it again; a non-function is a TypeError', () => {
+    const list = [task('a', { title: 'Alpha' }), { title: 'No id', attachments: [], completed: false }];
+    const m = mount({ list });
+    m.ui.setSelecting(true);
+    let gate = true;
+    m.ui.setReasonGate(() => gate);
+    pick(m, 'No id');
+    m.card('No id').fire('click');
+    assert.deepEqual(m.toastText(), [], 'silenced');
+    gate = false;
+    pick(m, 'No id');
+    assert.deepEqual(m.toastText(), [WORDS.selectNoId], 'the gate answers false: shown');
+    mock.timers.tick(20000);
+    assert.deepEqual(m.toastText(), []);
+    gate = true;
+    m.ui.setReasonGate(null);
+    m.card('No id').fire('click');
+    assert.deepEqual(m.toastText(), [WORDS.selectNoId], 'removed: toasts again');
+    assert.throws(() => m.ui.setReasonGate('yes'), /^TypeError: createList: setReasonGate/);
+  });
+
+  test('destroy removes the accordions\' listeners', () => {
+    const m = mount({ list: four() });
+    assert.equal(completedEl(m).listeners.get('toggle').length, 1);
+    assert.equal(m.pastDetails().listeners.get('toggle').length, 1);
+    m.ui.destroy();
+    assert.equal(completedEl(m).listeners.get('toggle').length, 0);
+    assert.equal(m.pastDetails().listeners.get('toggle').length, 0);
   });
 });
