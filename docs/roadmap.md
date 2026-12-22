@@ -1164,7 +1164,7 @@ item's types, v1.2.5). File references follow §4.12.
     items last; within a date, items with a time come first in time order and date-only items after them (a date-only
     item is due by the end of its day), and Due date, latest first reverses this; drag reorders Active only (v1.3.6).
   - A toolbar Search button can be switched on in Settings (off by default).
-  - Drag reordering is disabled while a filter or a non-manual sort is active.
+  - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
 - **Week start:** Sunday, as in the mockup.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
