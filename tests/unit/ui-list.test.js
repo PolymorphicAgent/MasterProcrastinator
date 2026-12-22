@@ -306,7 +306,7 @@ function fakeStore(list) {
     },
     listenerCount: (name) => listeners[name].length,
   };
-  for (const op of ['updateItem', 'deleteItems', 'duplicateItem', 'moveItem']) {
+  for (const op of ['updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems']) {
     s[op] = (...args) => {
       s.calls.push([op, ...args]);
       const out = s.script[op] === undefined ? { status: 'noop', ctx: {} } : s.script[op](...args);
@@ -1034,7 +1034,8 @@ describe('the focus rule and the card menu', () => {
     controlOf(m.card('One'), 'more').click();
     const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
     const items = menu.find((n) => n.tagName === 'BUTTON');
-    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
+    // Changes on purpose in v1.4.2: a live card's menu starts with Move to top, Move to bottom and Swap with… (the first card: Move to top says why it can't)
+    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Move to top', 'Move to bottom', 'Swap with…', 'Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
     const checked = items.filter((b) => b.getAttribute('aria-checked') === 'true');
     assert.deepEqual(checked.map((b) => b.getAttribute('aria-label')), [SWATCHES[2].name]);
     // another tab deleted "One" meanwhile: the selection finds no card and says so, writing nothing
@@ -1044,7 +1045,7 @@ describe('the focus rule and the card menu', () => {
     const second = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
     m.store.setList([]);
     assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
-    assert.equal(second.length, 8);
+    assert.equal(second.length, 11);
     assert.deepEqual(m.store.calls, []);
   });
 
@@ -1356,8 +1357,10 @@ describe('the actions over the real store: each is one store operation with an U
     const before = w.read('hw.tasks');
     controlOf(m.card('Inline'), 'more').click();
     let items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-    assert.ok(items.slice(0, 7).every((b) => b.getAttribute('aria-disabled') === 'true'), 'Duplicate and the swatches are blocked');
-    assert.equal(items[0].title, WORDS.inline);
+    // Changes on purpose in v1.4.2: the three move items come first (an inline item can't be moved: its own sentence)
+    assert.ok(items.slice(0, 10).every((b) => b.getAttribute('aria-disabled') === 'true'), 'the moves, Duplicate and the swatches are blocked');
+    assert.deepEqual(items.slice(0, 3).map((b) => b.title), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
+    assert.equal(items[3].title, WORDS.inline);
     assert.equal(items.at(-1).getAttribute('aria-disabled'), null, 'Delete stays enabled');
     await click(items.at(-1));
     assert.equal(asked.length, 1);
@@ -1409,13 +1412,15 @@ describe('the actions over the real store: each is one store operation with an U
     const deleteOf = (title) => {
       controlOf(m.card(title), 'more').click();
       const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-      return { del: items.at(-1), dup: items[0] };
+      return { del: items.at(-1), dup: items[3], top: items[0] };
     };
     for (const title of ['First x', 'Second x']) {
-      const { del, dup } = deleteOf(title);
+      const { del, dup, top } = deleteOf(title);
       assert.equal(del.getAttribute('aria-disabled'), 'true', title);
       assert.equal(del.title, WORDS.repeatedId, title);
       assert.equal(dup.getAttribute('aria-disabled'), null, 'Duplicate stays allowed');
+      assert.equal(top.getAttribute('aria-disabled'), 'true', 'v1.4.2: either twin is refused a move');
+      assert.equal(top.title, WORDS.moveRepeated, title);
       closeMenu();
     }
     for (const view of [m.store.tasks().views[3], m.store.tasks().views[4]]) {
@@ -1612,6 +1617,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
       deleteItems: async (targets, opts) => { calls.push({ targets, opts }); return { status: 'written', removed: [{ id: 'a', json: '{"title":"Inline"}', before: [], after: [] }], skipped: [], missing: [] }; },
       duplicateItem: async () => ({ status: 'noop' }),
       moveItem: async () => ({ status: 'noop' }),
+      swapItems: async () => ({ status: 'noop' }),
     };
     const lookup = () => ({ view: INLINE, model: { deleteReason: null, reason: null } });
     const actions = createActions(dom.doc, { store, lookup, ...(onExport === undefined ? {} : { onExport }) });
@@ -1666,7 +1672,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
 
   test('a non-function onExport is a TypeError naming the function and the field, in createActions and in createList', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {} };
+    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
     assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
     const m = { doc: fakeDoc() };
     assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
@@ -1986,7 +1992,7 @@ describe('Dismiss and Restore (item 9): each is one updateItem with an Undo toas
     const store = {
       tasks: () => ({ views: listView([task('a', { title: 'A task' }), ev('b', { title: 'An event' })]) }),
       updateItem: (...a) => { calls.push(a); return Promise.resolve({ status: 'written', id: 'a', ctx: {} }); },
-      deleteItems() {}, duplicateItem() {}, moveItem() {},
+      deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {},
     };
     const views = store.tasks().views;
     const lookup = (key) => {
@@ -2058,7 +2064,8 @@ describe('the list with events (item 10): three sections, the clock, the focus r
   test('three sections in order: Active (tasks, unknown kinds and events not past), Completed (completed tasks only), Past & dismissed events; each with its count, label and structure', () => {
     const m = mount({ list: mixed() });
     assert.equal(m.root.children.length, 3);
-    assert.deepEqual(m.root.children.map((n) => n.className), ['cards active-cards', 'b-acc', 'b-acc']);
+    // Changes on purpose in v1.4.2: the Active list carries `lines` while any card has an insert line (item 10's room under the last one)
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cards active-cards lines', 'b-acc', 'b-acc']);
     assert.equal(m.activeUl().getAttribute('aria-label'), 'Active tasks and events');
     assert.equal(m.completedUl().getAttribute('aria-label'), 'Completed tasks');
     assert.equal(m.pastUl().getAttribute('aria-label'), 'Past and dismissed events');
@@ -2871,5 +2878,481 @@ describe('the hold of a checked-off task (item 7; R4)', () => {
       globalThis.clearTimeout = real;
     }
     assert.ok(cleared.includes(started[0]), 'destroy cleared the hold\'s timer');
+  });
+});
+
+// ---------- v1.4.2 (Part 3a, items 8 and 9): the move facts in the models, the ⋯ menu's moves, the swap picker, the actions ----------
+//
+// Mutations shown once in a scratch copy, never committed: the facts not passed to `lookup` (the menu and the actions disagree with the draw); the target's `canMove`
+// check dropped; the source's `canMove` check dropped; the swap's source reason dropped; `peers` listing a held or completed card; `peers` without the position;
+// the picker's `disabled` dropped; `onMenu` not wired (the focus rule loses the picker); `swapItems` left out of the required store functions; the `lines` class
+// left on under a sort; `moveToTop` without the fresh reason (a stale click writes); `titleById` of the first id for both titles; the holds not passed to the facts'
+// `arrange` (a held card is live); `swapItems` of the source twice; the swap's Undo on `undoMoves`; Move to bottom sending `top`; the ⋯ menu's moves on every card;
+// `openSwap` without the source's reason; the picker's name and hints dropped.
+
+describe('v1.4.2: the move controls and the swap picker, from the list\'s facts (items 8 and 9)', () => {
+  const menuOf = (m) => m.doc.body.find((n) => n.classList.contains('menu'))[0] ?? null;
+  const itemsOf = (menu) => menu.find((n) => n.tagName === 'BUTTON');
+  const labelOf = (b) => b.getAttribute('aria-label') ?? b.textContent;
+  const named = (menu, name) => itemsOf(menu).find((b) => labelOf(b) === name);
+  const openMore = (m, title) => {
+    controlOf(m.card(title), 'more').click();
+    return menuOf(m);
+  };
+  const openPicker = (m, title) => {
+    named(openMore(m, title), 'Swap with…').click();
+    return menuOf(m);
+  };
+  const four = () => [task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })];
+  const noId = (title) => {
+    const t = task('n', { title });
+    delete t.id;
+    return t;
+  };
+  const written = (m, ids) => (...args) => ({ status: 'written', id: ids[0], ids, at: [0, 1], from: [], ctx: {}, args });
+
+  test('a live card\'s ⋯ menu starts with the three moves and a separator; the first card can\'t go to the top, the last not to the bottom; the others have both', () => {
+    const m = mount({ list: four() });
+    const first = openMore(m, 'Alpha');
+    assert.deepEqual(first.children.slice(0, 4).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON', 'HR']);
+    assert.deepEqual(itemsOf(first).slice(0, 3).map(labelOf), ['Move to top', 'Move to bottom', 'Swap with…']);
+    assert.deepEqual(itemsOf(first).slice(0, 3).map((b) => b.getAttribute('aria-disabled')), ['true', null, null]);
+    assert.equal(itemsOf(first)[0].title, WORDS.atTop);
+    closeMenu();
+    const last = openMore(m, 'Charlie');
+    assert.deepEqual(itemsOf(last).slice(0, 3).map((b) => b.getAttribute('aria-disabled')), [null, 'true', null]);
+    assert.equal(itemsOf(last)[1].title, WORDS.atBottom);
+    closeMenu();
+    const mid = openMore(m, 'Bravo');
+    assert.deepEqual(itemsOf(mid).slice(0, 3).map((b) => b.getAttribute('aria-disabled')), [null, null, null]);
+    closeMenu();
+  });
+
+  test('a completed card\'s and a Past event\'s menu have no moves (Duplicate first, as before)', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), ev('p', { title: 'Old', due: '2026-12-18' })] });
+    m.doc.listEl.find((n) => n.tagName === 'SUMMARY').forEach((s) => s.click?.());
+    const done = openMore(m, 'Xray');
+    assert.equal(labelOf(itemsOf(done)[0]), 'Duplicate');
+    assert.equal(done.children[0].tagName, 'BUTTON');
+    closeMenu();
+    const past = openMore(m, 'Old');
+    assert.equal(labelOf(itemsOf(past)[0]), 'Duplicate');
+    closeMenu();
+  });
+
+  test('a held card is not live: it has no moves, is not listed in a picker, and does not count as company', async () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })], holdMs: () => 600 });
+    m.store.script.updateItem = () => {
+      m.store.setList([task('a', { title: 'Alpha', completed: true, completedAt: NOW }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })]);
+      return { status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+    controlOf(m.card('Alpha'), 'chk').click();
+    await microtasks();
+    assert.ok(m.card('Alpha') !== null && m.titles('active').includes('Alpha'), 'held in Active');
+    const held = openMore(m, 'Alpha');
+    assert.equal(labelOf(itemsOf(held)[0]), 'Duplicate', 'no moves on the held card');
+    closeMenu();
+    const bravo = openMore(m, 'Bravo');
+    assert.equal(itemsOf(bravo)[0].getAttribute('aria-disabled'), null, 'a held first entry: the next card is not at the top of the section, so its Move to top is not refused');
+    named(bravo, 'Swap with…').click();
+    assert.deepEqual(itemsOf(menuOf(m)).map(labelOf), ['Charlie #3'], 'the held card is not listed; Charlie keeps its place in the arranged section');
+    closeMenu();
+    mock.timers.tick(600);
+    const alone = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' })], holdMs: () => 600 });
+    alone.store.script.updateItem = () => {
+      alone.store.setList([task('a', { title: 'Alpha', completed: true, completedAt: NOW }), task('b', { title: 'Bravo' })]);
+      return { status: 'written', id: 'a', ctx: {} };
+    };
+    controlOf(alone.card('Alpha'), 'chk').click();
+    await microtasks();
+    assert.equal(named(openMore(alone, 'Bravo'), 'Swap with…').title, WORDS.swapAlone, 'a held card is no company');
+    closeMenu();
+    m.ui.destroy();
+    alone.ui.destroy();
+  });
+
+  test('a search, a type filter and a sort other than Manual disable the moves with their reasons; the list keeps `lines` only while a card has an insert line', () => {
+    const m = mount({ list: four() });
+    const reasonsOf = (title) => {
+      const items = itemsOf(openMore(m, title));
+      const r = items.slice(0, 3).map((b) => b.title);
+      closeMenu();
+      return r;
+    };
+    assert.ok(m.activeUl().classList.contains('lines'), 'Manual order, no search, All types: lines are drawn');
+    m.sort.change('title');
+    assert.deepEqual(reasonsOf('Bravo'), [WORDS.moveSort, WORDS.moveSort, WORDS.moveSort]);
+    assert.equal(m.activeUl().classList.contains('lines'), false, 'a sorted view has no lines');
+    m.sort.change('manual');
+    assert.ok(m.activeUl().classList.contains('lines'));
+    m.filter.change('tasks');
+    assert.deepEqual(reasonsOf('Bravo'), [WORDS.moveFilter, WORDS.moveFilter, WORDS.moveFilter]);
+    assert.equal(m.activeUl().classList.contains('lines'), false);
+    m.filter.change('all');
+    m.el('search-input').value = 'bra';
+    m.el('search-input').fire('input');
+    assert.deepEqual(reasonsOf('Bravo'), [WORDS.moveSearch, WORDS.moveSearch, WORDS.moveSearch]);
+    assert.equal(m.activeUl().classList.contains('lines'), false);
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    assert.ok(m.activeUl().classList.contains('lines'));
+    const empty = mount({ list: [] });
+    assert.equal(empty.activeUl().classList.contains('lines'), false, 'no card, no lines');
+  });
+
+  test('a store that refuses everything, an inline card, an id-less card and a repeated id: each disables the moves with its own reason', () => {
+    const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+    const m = mount({ list: [task('i', { title: 'Inline', attachments: [inlineAtt] }), noId('Loose'), task('r', { title: 'First r' }), task('r', { title: 'Second r' }), task('z', { title: 'Zed' })] });
+    const reasons = (title) => {
+      const items = itemsOf(openMore(m, title));
+      const r = items.slice(0, 3).map((b) => b.title ?? '');
+      closeMenu();
+      return r;
+    };
+    assert.deepEqual(reasons('Inline'), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
+    assert.deepEqual(reasons('Loose'), [WORDS.moveNoId, WORDS.moveNoId, WORDS.moveNoId]);
+    assert.deepEqual(reasons('First r'), [WORDS.moveRepeated, WORDS.moveRepeated, WORDS.moveRepeated]);
+    assert.deepEqual(reasons('Second r'), [WORDS.moveRepeated, WORDS.moveRepeated, WORDS.moveRepeated]);
+    assert.deepEqual(reasons('Zed'), ['', WORDS.atBottom, '']);
+    m.store.setState({ readOnly: 'first-load' });
+    assert.deepEqual(reasons('Zed'), Array(3).fill(WORDS.readOnly['first-load']));
+  });
+
+  test('Move to top and Move to bottom: one moveItem with the card\'s id and { top: true } or { bottom: true }; the toast names the moved item, with Undo; a noop says nothing', async () => {
+    const m = mount({ list: four() });
+    m.store.script.moveItem = (id) => ({ status: 'written', id, from: { before: [], after: [] }, ctx: {} });
+    named(openMore(m, 'Charlie'), 'Move to top').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['moveItem', 'c', { top: true }]]);
+    assert.deepEqual(m.toastText(), ['Moved “Charlie” to the top']);
+    assert.notEqual(m.toastButton(), null, 'with Undo');
+    named(openMore(m, 'Alpha'), 'Move to bottom').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls.at(-1), ['moveItem', 'a', { bottom: true }]);
+    assert.ok(m.toastText().includes('Moved “Alpha” to the bottom'));
+    m.store.script.moveItem = () => ({ status: 'noop', ctx: {} });
+    const before = m.toastText().length;
+    named(openMore(m, 'Bravo'), 'Move to top').click();
+    await microtasks();
+    assert.equal(m.toastText().length, before, 'a noop writes no toast');
+    // a disabled item activates nothing
+    const calls = m.store.calls.length;
+    const first = openMore(m, 'Alpha');
+    named(first, 'Move to top').click();
+    assert.equal(m.store.calls.length, calls, 'Already at the top: nothing is asked of the store');
+    closeMenu();
+  });
+
+  test('a store refusal of a move says its reason: an inline item, a repeated id, a read-only store; no Undo', async () => {
+    const m = mount({ list: four() });
+    for (const [res, text] of [[{ status: 'refused', reason: 'inline', ids: ['b'] }, WORDS.moveInline], [{ status: 'refused', reason: 'repeated', ids: ['b'] }, WORDS.moveRepeated],
+      [{ status: 'refused', reason: 'read-only', why: 'first-load' }, WORDS.readOnly['first-load']], [{ status: 'missing', missing: ['b'] }, WORDS.missing]]) {
+      m.store.script.moveItem = () => ({ ...res, ctx: {} });
+      named(openMore(m, 'Bravo'), 'Move to top').click();
+      await microtasks();
+      assert.equal(m.toastText().at(-1), text);
+      assert.equal(m.toastButton(), null);
+    }
+  });
+
+  test('a click on a stale menu: the card became the first one (the reason is fresh), or was completed since (nothing is written or said)', async () => {
+    const m = mount({ list: four() });
+    const menu = openMore(m, 'Bravo');
+    const top = named(menu, 'Move to top');
+    assert.equal(top.getAttribute('aria-disabled'), null);
+    m.store.setList([task('b', { title: 'Bravo' }), task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), task('c', { title: 'Charlie' })]);
+    top.click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [], 'Bravo is first now: the fresh facts refuse, the stale item does not write');
+    assert.deepEqual(m.toastText(), [WORDS.atTop]);
+    const n = mount({ list: four() });
+    const stale2 = named(openMore(n, 'Bravo'), 'Move to top');
+    n.store.setList([task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), task('b', { title: 'Bravo', completed: true }), task('c', { title: 'Charlie' })]);
+    stale2.click();
+    await microtasks();
+    assert.deepEqual(n.store.calls, []);
+    assert.deepEqual(n.toastText(), [], 'a card that left Active says nothing');
+  });
+
+  test('Swap with… from the ⋯ menu opens the picker on the same ⋯: its name, a heading, one entry per other live card in list order with its place number, events marked', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), task('b', { title: 'Bravo' }), ev('e', { title: 'Standup' }), task('c', { title: 'Charlie' })] });
+    const more = controlOf(m.card('Alpha'), 'more');
+    more.click();
+    named(menuOf(m), 'Swap with…').click();
+    const picker = menuOf(m);
+    assert.equal(picker.getAttribute('aria-label'), 'Swap “Alpha” with…');
+    assert.equal(more.getAttribute('aria-expanded'), 'true', 'anchored on the ⋯');
+    assert.equal(picker.find((n) => n.classList.contains('lbl'))[0].textContent, WORDS.swapHeading);
+    assert.deepEqual(itemsOf(picker).map(labelOf), ['Bravo #2', 'Standup #3 · event', 'Charlie #4']);
+    assert.deepEqual(itemsOf(picker).map((b) => b.getAttribute('aria-disabled')), [null, null, null]);
+    assert.equal(m.doc.activeElement, itemsOf(picker)[0], 'the first entry has the focus');
+    assert.deepEqual(m.store.calls, []);
+    // the picker is the card's menu: a second click on its anchor closes it
+    more.click();
+    assert.equal(menuOf(m), null);
+  });
+
+  test('two cards titled alike get different hints; a card that can\'t move is listed and disabled with its reason; a click on it does nothing', async () => {
+    const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+    const m = mount({ list: [task('a', { title: 'Same' }), task('b', { title: 'Same' }), task('i', { title: 'Inline', attachments: [inlineAtt] }), noId('Loose'), task('r', { title: 'Twin' }), task('r', { title: 'Twin' })] });
+    const picker = openPicker(m, 'Same');
+    const entries = itemsOf(picker);
+    assert.deepEqual(entries.map(labelOf), ['Same #2', 'Inline #3', 'Loose #4', 'Twin #5', 'Twin #6']);
+    assert.deepEqual(entries.map((b) => b.title ?? ''), ['', WORDS.moveInline, WORDS.moveNoId, WORDS.moveRepeated, WORDS.moveRepeated]);
+    assert.deepEqual(entries.map((b) => b.getAttribute('aria-disabled')), [null, 'true', 'true', 'true', 'true']);
+    entries[1].click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, []);
+    assert.equal(menuOf(m), picker, 'a refused entry leaves the picker open');
+  });
+
+  test('picking an entry is one swapItems with both ids; the toast names both and has Undo; a noop says nothing', async () => {
+    const m = mount({ list: four() });
+    m.store.script.swapItems = (a, b) => ({ status: 'written', id: a, ids: [a, b], at: [0, 2], from: [], ctx: {} });
+    itemsOf(openPicker(m, 'Alpha')).find((b) => labelOf(b).startsWith('Charlie')).click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['swapItems', 'a', 'c']]);
+    assert.deepEqual(m.toastText(), ['Swapped “Alpha” and “Charlie”']);
+    assert.notEqual(m.toastButton(), null);
+    assert.equal(menuOf(m), null, 'the picker closed');
+    m.store.script.swapItems = () => ({ status: 'noop', ctx: {} });
+    const n = m.toastText().length;
+    itemsOf(openPicker(m, 'Alpha'))[0].click();
+    await microtasks();
+    assert.equal(m.toastText().length, n);
+  });
+
+  test('a store refusal of a swap says its reason (inline, repeated, missing); no Undo', async () => {
+    const m = mount({ list: four() });
+    for (const [res, text] of [[{ status: 'refused', reason: 'inline', ids: ['c'] }, WORDS.moveInline], [{ status: 'refused', reason: 'repeated', ids: ['c'] }, WORDS.moveRepeated], [{ status: 'missing', missing: ['c'] }, WORDS.missing]]) {
+      m.store.script.swapItems = () => ({ ...res, ctx: {} });
+      itemsOf(openPicker(m, 'Alpha')).find((b) => labelOf(b).startsWith('Charlie')).click();
+      await microtasks();
+      assert.equal(m.toastText().at(-1), text);
+      assert.equal(m.toastButton(), null);
+    }
+  });
+
+  test('stale picks: a target deleted in another tab says so; a target completed since (or an event gone Past by the clock) is "not active any more"; a source completed since says nothing; none writes', async () => {
+    const list = () => [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' }), ev('e', { title: 'Standup' })];
+    const pick = (picker, name) => itemsOf(picker).find((b) => labelOf(b).startsWith(name));
+    const m = mount({ list: list() });
+    let picker = openPicker(m, 'Alpha');
+    const charlie = pick(picker, 'Charlie');
+    m.store.setList(list().filter((t) => t.id !== 'c'));
+    charlie.click();
+    await microtasks();
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+    picker = openPicker(m, 'Alpha');
+    m.store.setList(list().map((t) => (t.id === 'b' ? { ...t, completed: true, completedAt: NOW } : t)).filter((t) => t.id !== 'c'));
+    pick(picker, 'Bravo').click();
+    await microtasks();
+    assert.equal(m.toastText().at(-1), WORDS.swapNotActive);
+    // an event that ends while the picker is open
+    const n = mount({ list: list() });
+    picker = openPicker(n, 'Alpha');
+    const standup = pick(picker, 'Standup');
+    mock.timers.setTime(NOW + 7 * HOUR);
+    n.store.setList(list());
+    standup.click();
+    await microtasks();
+    assert.deepEqual(n.toastText(), [WORDS.swapNotActive]);
+    // a source completed meanwhile
+    const o = mount({ list: list() });
+    picker = openPicker(o, 'Alpha');
+    o.store.setList(list().map((t) => (t.id === 'a' ? { ...t, completed: true, completedAt: NOW } : t)));
+    pick(picker, 'Charlie').click();
+    await microtasks();
+    assert.deepEqual(o.toastText(), []);
+    for (const w of [m, n, o]) assert.deepEqual(w.store.calls.filter((c) => c[0] === 'swapItems'), []);
+  });
+
+  test('a lone live card\'s Swap with… is disabled with swapAlone and a click opens nothing', () => {
+    const lone = mount({ list: [task('a', { title: 'Alone' }), task('x', { title: 'Done', completed: true })] });
+    controlOf(lone.card('Alone'), 'more').click();
+    const item = named(menuOf(lone), 'Swap with…');
+    assert.equal(item.getAttribute('aria-disabled'), 'true');
+    assert.equal(item.title, WORDS.swapAlone);
+    item.click();
+    assert.ok(menuOf(lone) !== null, 'a disabled item activates nothing: the ⋯ menu is still open');
+    closeMenu();
+    assert.equal(lone.toastText().length, 0);
+  });
+
+  test('the focus rule knows the picker: its card removed by another tab while the picker holds the focus hands the focus to the next card\'s ⋯ (the picker is closed)', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })] });
+    const picker = openPicker(m, 'Bravo');
+    assert.ok(picker.contains(m.doc.activeElement));
+    m.store.setList([task('a', { title: 'Alpha' }), task('c', { title: 'Charlie' })]);
+    assert.equal(menuOf(m), null, 'the picker went with its card');
+    assert.equal(m.doc.activeElement, controlOf(m.card('Charlie'), 'more'));
+  });
+
+  test('a card that stays keeps the focus in its picker through a redraw (another tab\'s write to another card)', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })] });
+    const picker = openPicker(m, 'Bravo');
+    const first = itemsOf(picker)[0];
+    m.store.setList([task('a', { title: 'Alpha renamed' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })]);
+    assert.equal(menuOf(m), picker);
+    assert.equal(m.doc.activeElement, first);
+  });
+
+  test('the actions alone: the order of the checks of a move and a swap, a stale source, a refused target; nothing is written for a refusal', async () => {
+    const doc = fakeDoc();
+    const calls = [];
+    const store = {
+      tasks: () => ({ views: [{ id: 'a', title: 'Alpha' }, { id: 'b', title: 'Bravo' }] }),
+      updateItem() {}, deleteItems() {}, duplicateItem() {},
+      moveItem: (...a) => { calls.push(['moveItem', ...a]); return Promise.resolve({ status: 'noop' }); },
+      swapItems: (...a) => { calls.push(['swapItems', ...a]); return Promise.resolve({ status: 'written', id: 'a', ids: ['a', 'b'] }); },
+    };
+    const live = { canMove: true, topReason: null, bottomReason: null, swapReason: null, title: 'T', kind: 'task' };
+    const models = new Map([['a', { ...live, title: 'Alpha' }], ['b', { ...live, title: 'Bravo' }]]);
+    const views = new Map([['a', { id: 'a', title: 'Alpha' }], ['b', { id: 'b', title: 'Bravo' }]]);
+    const lookup = (key) => (models.has(key) ? { view: views.get(key), model: models.get(key) } : null);
+    const actions = createActions(doc, { store, lookup });
+    const textEls = () => doc.toastsEl.find((n) => n.classList.contains('toast-text'));
+    /** The text of the toast a call showed (a new one replaces the old), or null when it showed none. */
+    const says = async (call) => {
+      const was = textEls()[0] ?? null;
+      const out = await call();
+      const now = textEls()[0] ?? null;
+      return { out, text: now !== null && now !== was ? now.textContent : null };
+    };
+    const set = (key, patch) => models.set(key, { ...models.get(key), ...patch });
+    // a card that is not live: nothing written, nothing said
+    set('a', { canMove: false, topReason: 'x', bottomReason: 'x', swapReason: 'x' });
+    for (const call of [() => actions.moveToTop('a'), () => actions.moveToBottom('a'), () => actions.swap('a', 'b')]) assert.deepEqual(await says(call), { out: null, text: null });
+    assert.deepEqual(calls, []);
+    // a refusal: its own reason as an error, nothing written
+    set('a', { canMove: true, topReason: WORDS.atTop, bottomReason: null, swapReason: WORDS.moveSearch });
+    assert.deepEqual(await says(() => actions.moveToTop('a')), { out: null, text: WORDS.atTop });
+    assert.deepEqual(await says(() => actions.swap('a', 'b')), { out: null, text: WORDS.moveSearch });
+    // the source's reason comes before the target's; the target's own refusal, when the source has none; a target that isn't live says swapNotActive first
+    set('b', { swapReason: WORDS.moveInline });
+    assert.equal((await says(() => actions.swap('a', 'b'))).text, WORDS.moveSearch);
+    set('a', { swapReason: null });
+    assert.equal((await says(() => actions.swap('a', 'b'))).text, WORDS.moveInline);
+    set('b', { canMove: false });
+    assert.equal((await says(() => actions.swap('a', 'b'))).text, WORDS.swapNotActive);
+    // either card gone: missing
+    assert.equal((await says(() => actions.swap('a', 'zzz'))).text, WORDS.missing);
+    assert.equal((await says(() => actions.swap('zzz', 'b'))).text, WORDS.missing);
+    assert.equal((await says(() => actions.moveToBottom('zzz'))).text, WORDS.missing);
+    assert.deepEqual(calls, [], 'no refusal wrote');
+    // and a live pair writes one swapItems with the two ids
+    set('a', { topReason: null });
+    set('b', { canMove: true, swapReason: null });
+    const done = await says(() => actions.swap('a', 'b'));
+    assert.equal(done.out.status, 'written');
+    assert.deepEqual(calls, [['swapItems', 'a', 'b']]);
+    assert.equal(done.text, 'Swapped “Alpha” and “Bravo”');
+    // openSwap: a reason: the toast and no menu; a card not live: nothing; gone: missing; no peers option: an empty picker
+    const anchor = doc.createElement('button');
+    doc.body.append(anchor);
+    set('a', { swapReason: WORDS.swapAlone });
+    assert.deepEqual(await says(() => actions.openSwap(anchor, 'a')), { out: null, text: WORDS.swapAlone });
+    set('a', { swapReason: null, canMove: false });
+    assert.deepEqual(await says(() => actions.openSwap(anchor, 'a')), { out: null, text: null });
+    assert.equal((await says(() => actions.openSwap(anchor, 'zzz'))).text, WORDS.missing);
+    set('a', { canMove: true });
+    const menu = actions.openSwap(anchor, 'a');
+    assert.equal(menu.element.find((n) => n.tagName === 'BUTTON').length, 0, 'no peers function: nothing to pick');
+    menu.close();
+  });
+
+  test('createActions and createList require swapItems; peers and onMenu are checked', () => {
+    const dom = createFakeUiDom();
+    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const { swapItems, ...without } = store;
+    void swapItems;
+    assert.throws(() => createActions(dom.doc, { store: without, lookup() {} }), /createActions: store must be a store/);
+    assert.throws(() => createActions(dom.doc, { store, lookup() {}, peers: 5 }), /createActions: peers must be a function/);
+    assert.throws(() => createActions(dom.doc, { store, lookup() {}, onMenu: 'x' }), /createActions: onMenu must be a function/);
+    assert.equal(typeof createActions(dom.doc, { store, lookup() {} }).swap, 'function');
+    const base = { files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), drag: fakeDrag(), raster: fakeRaster() };
+    const fs = fakeStore([]);
+    const { swapItems: gone, ...rest } = fs;
+    void gone;
+    assert.throws(() => createList(fakeDoc(), { ...base, store: { ...rest, swapItems: undefined } }), /createList: store must be a store/);
+    assert.doesNotThrow(() => createList(fakeDoc(), { ...base, store: fs }));
+  });
+});
+
+describe('v1.4.2: the moves over the real store, each with its Undo (items 8 and 9)', () => {
+  async function real(list) {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)), files: [] });
+    const t = w.tab('A');
+    stores.push(t.store);
+    await finish(t.store.load(), 400);
+    await t.store.idle();
+    const m = mount({ store: t.store });
+    return { w, t, m, stored: () => JSON.parse(w.read('hw.tasks')), raw: () => w.read('hw.tasks') };
+  }
+  const click = async (el) => {
+    el.click();
+    await settle(50);
+  };
+  const menuOf = (m) => m.doc.body.find((n) => n.classList.contains('menu'))[0] ?? null;
+  const itemsOf = (menu) => menu.find((n) => n.tagName === 'BUTTON');
+  const labelOf = (b) => b.getAttribute('aria-label') ?? b.textContent;
+  const named = (menu, name) => itemsOf(menu).find((b) => labelOf(b) === name);
+  const openMore = (m, title) => {
+    controlOf(m.card(title), 'more').click();
+    return menuOf(m);
+  };
+  const ids = (list) => list.map((t) => t?.id ?? null);
+  // the interleaved list of the brief: Alpha, Xray ✓, Bravo, Yankee ✓, Charlie
+  const seed = () => [task('t_a', { title: 'Alpha' }), task('t_x', { title: 'Xray', completed: true, completedAt: NOW }), task('t_b', { title: 'Bravo' }),
+    task('t_y', { title: 'Yankee', completed: true, completedAt: NOW }), task('t_c', { title: 'Charlie' })];
+
+  test('Move to top: the item is first in the whole list, nothing is stamped, the toast says so, and Undo puts it back byte for byte', async () => {
+    const { m, stored, raw } = await real(seed());
+    const before = raw();
+    await click(named(openMore(m, 'Charlie'), 'Move to top'));
+    assert.deepEqual(ids(stored()), ['t_c', 't_a', 't_x', 't_b', 't_y']);
+    assert.deepEqual(stored().map((t) => JSON.stringify(t)).sort(), JSON.parse(before).map((t) => JSON.stringify(t)).sort(), 'nothing stamped: the same entries, only the order differs');
+    assert.deepEqual(m.toastText(), ['Moved “Charlie” to the top']);
+    assert.deepEqual(m.titles('active'), ['Charlie', 'Alpha', 'Bravo']);
+    await click(m.toastButton());
+    assert.equal(raw(), before);
+  });
+
+  test('Move to bottom puts the item last in the whole list (after a completed one); Undo restores', async () => {
+    const { m, stored, raw } = await real(seed());
+    const before = raw();
+    await click(named(openMore(m, 'Alpha'), 'Move to bottom'));
+    assert.deepEqual(ids(stored()), ['t_x', 't_b', 't_y', 't_c', 't_a']);
+    assert.deepEqual(m.toastText(), ['Moved “Alpha” to the bottom']);
+    await click(m.toastButton());
+    assert.equal(raw(), before);
+  });
+
+  test('Swap exchanges the two places and nothing else (the completed items between stay); one write, one Undo that exchanges them back', async () => {
+    const { m, stored, raw } = await real(seed());
+    const before = raw();
+    controlOf(m.card('Alpha'), 'more').click();
+    named(menuOf(m), 'Swap with…').click();
+    await click(itemsOf(menuOf(m)).find((b) => labelOf(b).startsWith('Charlie')));
+    assert.deepEqual(ids(stored()), ['t_c', 't_x', 't_b', 't_y', 't_a']);
+    assert.deepEqual(m.toastText(), ['Swapped “Alpha” and “Charlie”']);
+    assert.deepEqual(m.titles('active'), ['Charlie', 'Bravo', 'Alpha']);
+    // every entry's JSON is the same as before, only the order differs
+    assert.deepEqual(stored().map((t) => JSON.stringify(t)).sort(), JSON.parse(before).map((t) => JSON.stringify(t)).sort());
+    await click(m.toastButton());
+    assert.equal(raw(), before);
+  });
+
+  test('a swap Undo after another tab-like write keeps the other write (the exchange is of the current places)', async () => {
+    const { t, m, stored } = await real(seed());
+    controlOf(m.card('Alpha'), 'more').click();
+    named(menuOf(m), 'Swap with…').click();
+    await click(itemsOf(menuOf(m)).find((b) => labelOf(b).startsWith('Bravo')));
+    assert.deepEqual(ids(stored()), ['t_b', 't_x', 't_a', 't_y', 't_c']);
+    await t.store.updateItem('t_c', { title: 'Charlie renamed' });
+    await settle(50);
+    await click(m.toastButton());
+    assert.deepEqual(ids(stored()), ['t_a', 't_x', 't_b', 't_y', 't_c']);
+    assert.equal(stored()[4].title, 'Charlie renamed');
   });
 });

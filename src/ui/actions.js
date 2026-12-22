@@ -9,12 +9,23 @@
 //   duplicate                store.duplicateItem(target)                      Undo: undoDuplicate(store, result)
 //   set colour               store.updateItem(target, { color })              Undo: undoUpdates(store, [result])
 //   move                     store.moveItem(target, place)                    Undo: undoMoves(store, [result])
+//   moveTop / moveBottom     store.moveItem(target, { top: true } / { bottom: true })   Undo: undoMoves(store, [result])   (v1.4.2)
+//   swap                     store.swapItems(idA, idB)                        Undo: undoSwap(store, result)               (v1.4.2)
 //
-//   const actions = createActions(doc, { store, lookup, ask, onExport });
+//   const actions = createActions(doc, { store, lookup, ask, onExport, peers, onMenu });
 //   actions.complete(key, checked), actions.dismiss(key), actions.restore(key), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
+//   actions.moveToTop(key), actions.moveToBottom(key), actions.swap(key, otherKey)
 //                            each resolves the store's result, or null (the item is not found, or an error was thrown again from a timer); never rejects
-//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: Duplicate, Set color… with the six swatches, Delete
-//   actions.report(result, action, title)        the toast of a result (the drop uses it for a refusal of its own)
+//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: (a live card: Move to top, Move to bottom, Swap with…, a separator,) Duplicate, Set color… with the six swatches, Delete
+//   actions.openSwap(anchor, key, { focus })     the swap picker (v1.4.2): one item per other live card, or null (a toggle; a source that can't swap shows its reason)
+//   actions.report(result, action, title, undo, other)  the toast of a result (the drop uses it for a refusal of its own); `other` is a swap's second title
+//
+// **v1.4.2, the moves (item 8).** `lookup(key)`'s model says whether the card is live (`canMove`) and why a move refuses (`topReason`, `bottomReason`,
+// `swapReason`): a click on a card that is not live any more (completed, held or past since the click) writes and shows nothing; a refusal shows its reason as an error
+// toast and writes nothing. `swap` looks up both cards fresh: either gone is `WORDS.missing`; a target that is not live any more (the picker's entries are fixed when
+// it opens) is `swapNotActive`; then the source's `swapReason`, then the target's own (its base reason: it is live, so it has company). `peers(key)` (the list's) gives
+// the other live cards of the fresh Active section, `[{ key, view, model, position }]` (`position`: the 1-based place in the arranged section), for the picker; absent,
+// the picker is empty. `onMenu(handle)` is called with every menu this module opens (the list keeps the element for its focus rule).
 //
 // `lookup(key)` gives `{ view, model }` for a card key from the FRESH views, or null: an action finds its item at the click, never from a held view. The target
 // is the view's id, or `{ index }` for a view without a string id; a card whose id repeats (or an id-less card with an exact twin) is not deleted here (`repeatReasons`); the other actions on it act on the first item with that id (classic's rule). The toast names
@@ -30,7 +41,7 @@
 
 import { SWATCHES } from '../theme/presets.js';
 import { isEventOver } from '../core/schema.js';
-import { undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../core/undo.js';
+import { undoDuplicate, undoMoves, undoRemoval, undoSwap, undoUpdates } from '../core/undo.js';
 import { DATA_WORDS } from './data-model.js';
 import { confirmDialog, openDialog } from './dialogs.js';
 import { openMenu, closeMenu, isMenuOpen } from './menus.js';
@@ -78,10 +89,12 @@ function askWithExport(doc, opts, onExport) {
 export function createActions(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('createActions', 'doc must be a document');
   if (!isObj(options)) throw typeError('createActions', 'options must be an object');
-  const { store, lookup, onExport } = options;
+  const { store, lookup, onExport, peers, onMenu } = options;
   if (onExport !== undefined && typeof onExport !== 'function') throw typeError('createActions', 'onExport must be a function');
+  if (peers !== undefined && typeof peers !== 'function') throw typeError('createActions', 'peers must be a function');
+  if (onMenu !== undefined && typeof onMenu !== 'function') throw typeError('createActions', 'onMenu must be a function');
   const ask = options.ask ?? (typeof onExport === 'function' ? (opts) => askWithExport(doc, opts, onExport) : (opts) => confirmDialog(doc, opts));
-  if (!isObj(store) || ['tasks', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem'].some((n) => typeof store[n] !== 'function')) {
+  if (!isObj(store) || ['tasks', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'].some((n) => typeof store[n] !== 'function')) {
     throw typeError('createActions', 'store must be a store');
   }
   if (typeof lookup !== 'function') throw typeError('createActions', 'lookup must be a function');
@@ -113,10 +126,10 @@ export function createActions(doc, options = {}) {
   }
 
   /** Show the toast of a store result; `undoName` and `undoFn` make its Undo. Returns nothing. */
-  function report(result, action, title, undo = null) {
+  function report(result, action, title, undo = null, other = undefined) {
     let t;
     try {
-      t = resultText(action, result, title);
+      t = resultText(action, result, title, other);
     } catch (err) {
       throwLater(err);
       return;
@@ -127,7 +140,7 @@ export function createActions(doc, options = {}) {
   }
 
   /** Run one store call and report it; a call that throws (a wiring mistake) is thrown again from a timer and gives null. */
-  async function perform(call, action, titleOf, undo) {
+  async function perform(call, action, titleOf, undo, otherOf = undefined) {
     let result;
     try {
       result = await call();
@@ -135,7 +148,7 @@ export function createActions(doc, options = {}) {
       throwLater(err);
       return null;
     }
-    report(result, action, titleOf(result), undo === null ? null : undo(result));
+    report(result, action, titleOf(result), undo === null ? null : undo(result), otherOf === undefined ? undefined : otherOf(result));
     return result;
   }
 
@@ -256,7 +269,90 @@ export function createActions(doc, options = {}) {
     );
   }
 
-  /** The card's ⋯ menu (F3's itemMenu without v1.4.2's Move to top and Swap). Opens, or closes when it is already open for this anchor. */
+  /** Move to top (`which` 'top') or to bottom of the card of `key`; see the header for the checks made at the click. */
+  function moveTo(key, which) {
+    const item = found(key);
+    if (item === null) return Promise.resolve(null);
+    const { view, model } = item;
+    if (model.canMove !== true) return Promise.resolve(null); // it left Active since the click: nothing to move, nothing to say
+    const top = which === 'top';
+    const reason = top ? model.topReason : model.bottomReason;
+    if (reason !== null) {
+      showText(reason, 'error', null);
+      return Promise.resolve(null);
+    }
+    return perform(
+      () => store.moveItem(targetOf(view), top ? { top: true } : { bottom: true }),
+      top ? 'moveTop' : 'moveBottom',
+      (res) => titleById(res.id),
+      (res) => ({ name: 'undoMoves', fn: () => undoMoves(store, [res]) }),
+    );
+  }
+
+  const moveToTop = (key) => moveTo(key, 'top');
+  const moveToBottom = (key) => moveTo(key, 'bottom');
+
+  /** Swap the places of the cards of `key` and `otherKey` (one store write, one Undo); see the header for the order of the checks. */
+  function swap(key, otherKey) {
+    const a = lookup(key);
+    const b = lookup(otherKey);
+    if (a === null || a === undefined || b === null || b === undefined) {
+      showText(WORDS.missing, 'error', null);
+      return Promise.resolve(null);
+    }
+    if (a.model.canMove !== true) return Promise.resolve(null);
+    if (b.model.canMove !== true) {
+      showText(WORDS.swapNotActive, 'error', null);
+      return Promise.resolve(null);
+    }
+    const reason = a.model.swapReason ?? b.model.swapReason;
+    if (reason !== null) {
+      showText(reason, 'error', null);
+      return Promise.resolve(null);
+    }
+    return perform(
+      () => store.swapItems(a.view.id, b.view.id),
+      'swap',
+      (res) => titleById(Array.isArray(res.ids) ? res.ids[0] : undefined),
+      (res) => ({ name: 'undoSwap', fn: () => undoSwap(store, res) }),
+      (res) => titleById(Array.isArray(res.ids) ? res.ids[1] : undefined),
+    );
+  }
+
+  /** The swap picker of the card of `key` under `anchor` (its ⇄ or its ⋯): a toggle; null when nothing opens. */
+  function openSwap(anchor, key, menuOptions = {}) {
+    if (isMenuOpen(anchor)) {
+      closeMenu();
+      return null;
+    }
+    const item = lookup(key);
+    if (item === null || item === undefined) {
+      showText(WORDS.missing, 'error', null);
+      return null;
+    }
+    const { model } = item;
+    if (model.canMove !== true) return null;
+    if (model.swapReason !== null) {
+      showText(model.swapReason, 'error', null);
+      return null;
+    }
+    const others = typeof peers === 'function' ? peers(key) : [];
+    const items = [
+      { heading: WORDS.swapHeading },
+      ...others.map((p) => ({
+        label: p.model.title,
+        hint: WORDS.swapHint(p.position, p.model.kind === 'event'),
+        disabled: p.model.swapReason !== null,
+        reason: p.model.swapReason ?? undefined,
+        onSelect: () => { swap(key, p.key); },
+      })),
+    ];
+    const menu = openMenu(doc, anchor, items, { focus: menuOptions.focus === 'last' ? 'last' : 'first', label: WORDS.swapMenu(model.title) });
+    if (onMenu !== undefined) onMenu(menu);
+    return menu;
+  }
+
+  /** The card's ⋯ menu (F3's itemMenu; a live card's starts with v1.4.2's Move to top, Move to bottom and Swap with…). Opens, or closes when it is already open for this anchor. */
   function openCardMenu(anchor, key, menuOptions = {}) {
     if (isMenuOpen(anchor)) {
       closeMenu();
@@ -270,7 +366,14 @@ export function createActions(doc, options = {}) {
     const { model } = item;
     const reason = model.reason ?? undefined;
     const blocked = model.reason !== null;
+    const moves = model.canMove !== true ? [] : [
+      { label: WORDS.menuMoveTop, disabled: model.topReason !== null, reason: model.topReason ?? undefined, onSelect: () => { moveToTop(key); } },
+      { label: WORDS.menuMoveBottom, disabled: model.bottomReason !== null, reason: model.bottomReason ?? undefined, onSelect: () => { moveToBottom(key); } },
+      { label: WORDS.menuSwap, disabled: model.swapReason !== null, reason: model.swapReason ?? undefined, onSelect: () => { openSwap(anchor, key, { focus: 'first' }); } },
+      '-',
+    ];
     const items = [
+      ...moves,
       { label: WORDS.menuDuplicate, disabled: blocked, reason, onSelect: () => { duplicate(key); } },
       { heading: WORDS.menuSetColor },
       ...SWATCHES.map((s) => ({
@@ -290,7 +393,9 @@ export function createActions(doc, options = {}) {
         onSelect: () => { remove(key); },
       },
     ];
-    return openMenu(doc, anchor, items, { focus: menuOptions.focus === 'last' ? 'last' : 'first' });
+    const menu = openMenu(doc, anchor, items, { focus: menuOptions.focus === 'last' ? 'last' : 'first' });
+    if (onMenu !== undefined) onMenu(menu);
+    return menu;
   }
 
   return Object.freeze({
@@ -301,7 +406,11 @@ export function createActions(doc, options = {}) {
     duplicate,
     setColor,
     move,
+    moveToTop,
+    moveToBottom,
+    swap,
     openMenu: openCardMenu,
-    report: (result, action, title, undo = null) => report(result, action, title, undo),
+    openSwap,
+    report: (result, action, title, undo = null, other = undefined) => report(result, action, title, undo, other),
   });
 }

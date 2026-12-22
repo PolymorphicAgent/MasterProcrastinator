@@ -1,4 +1,4 @@
-// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; v1.4.0, items 10 and 11; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
+// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; v1.4.0, items 10 and 11; v1.4.2, item 9's facts; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
 // the Active section (a `ul` of cards, the Active empty text), the Completed accordion and, from v1.4.0, the Past & dismissed events accordion (each a `details.b-acc`),
 // filtered and sorted by the search bar, and is the one place that decides WHEN a draw may happen.
 //
@@ -37,6 +37,12 @@
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
 //
+// **The move facts (v1.4.2, items 8 and 9):** one helper (`arrangeFresh`) arranges the FRESH views with the live query, sort, type and holds and runs `moveFacts` over the
+// Active section; the draw, `lookup` and `peers` all read it, so a card's bar, its ⋯ menu and the actions agree. Each live Active card's `cardModel` gets its entry as
+// `move`; `lookup(key)` gives the same model; `peers(key)` gives the swap picker the other live cards, each with its 1-based `position` in the arranged section. The Active
+// `ul` has the class `lines` while any card has an insert line. `swapItems` is a required store function. The actions' own `onMenu` records the open menu's element (the
+// ⋯ menu's and the picker's) for the focus rule.
+//
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
 // the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
 
@@ -46,7 +52,7 @@ import { createActions } from './actions.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, repeatReasons, sameModel, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, moveFacts, repeatReasons, sameModel, storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
 import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
@@ -86,7 +92,7 @@ export function createList(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const { store, files, sort, filter, raster } = options;
-  if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem'])) throw typeError('store must be a store');
+  if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'])) throw typeError('store must be a store');
   if (!hasFns(files, ['scope'])) throw typeError('files must be a blob cache');
   if (!hasFns(sort, ['state', 'change', 'onChange'])) throw typeError('sort must have state, change and onChange');
   if (!hasFns(filter, ['state', 'change', 'onChange'])) throw typeError('filter must have state, change and onChange');
@@ -176,15 +182,54 @@ export function createList(doc, options = {}) {
     };
   }
 
-  /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it). */
-  function lookup(key) {
-    const views = store.tasks().views;
-    const at = cardKeys(views).indexOf(key);
-    if (at < 0) return null;
-    return { view: views[at], model: cardModel(views[at], { ...context(), key, repeat: repeatReasons(views)[at] }) };
+  /**
+   * v1.4.2 (item 9): the arranged sections of `views` and the move facts of their Active cards, from the live query, sort, type and holds. One helper serves the draw,
+   * `lookup` and `peers`, so the bar, the menu and the actions read the same facts. `moveOf` maps an Active view to its `moveFacts` entry (null: completed, held or past).
+   */
+  function arrangeFresh(views, keyOf, base) {
+    const q = query;
+    const sortName = sort.state().sort;
+    const type = filter.state().type;
+    const arranged = arrange(views, { query: q, sort: sortName, type, now: base.now, hold: holds.size === 0 ? undefined : (view) => holds.has(keyOf.get(view)) });
+    const facts = moveFacts(arranged.active, views, { query: q, sort: sortName, type, state: stateOf(), now: base.now });
+    const moveOf = new Map(arranged.active.map((view, i) => [view, facts[i]]));
+    return { arranged, moveOf, type };
   }
 
-  const actions = createActions(doc, { store, lookup, ask: options.ask, onExport: options.onExport });
+  /** The FRESH views with what a card model needs: keys, the clock, the arranged sections and the move facts (read-only; `holds` are not touched). */
+  function freshState() {
+    const views = store.tasks().views;
+    const keys = cardKeys(views);
+    const keyOf = new Map(views.map((v, i) => [v, keys[i]]));
+    const base = context();
+    return { views, keys, keyOf, base, ...arrangeFresh(views, keyOf, base) };
+  }
+
+  /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it) and, for a live Active card, the move facts. */
+  function lookup(key) {
+    const fresh = freshState();
+    const at = fresh.keys.indexOf(key);
+    if (at < 0) return null;
+    const view = fresh.views[at];
+    return { view, model: cardModel(view, { ...fresh.base, key, repeat: repeatReasons(fresh.views)[at], move: fresh.moveOf.get(view) ?? null }) };
+  }
+
+  /** The other live cards of the fresh Active section, `[{ key, view, model, position }]` (`position`: 1-based in the arranged section), for the swap picker. */
+  function peers(key) {
+    const fresh = freshState();
+    const repeats = repeatReasons(fresh.views);
+    const at = new Map(fresh.views.map((v, i) => [v, i]));
+    const out = [];
+    fresh.arranged.active.forEach((view, i) => {
+      const k = fresh.keyOf.get(view);
+      const move = fresh.moveOf.get(view);
+      if (k === key || move === null || move === undefined) return;
+      out.push({ key: k, view, model: cardModel(view, { ...fresh.base, key: k, repeat: repeats[at.get(view)], move }), position: i + 1 });
+    });
+    return out;
+  }
+
+  const actions = createActions(doc, { store, lookup, peers, ask: options.ask, onExport: options.onExport, onMenu: (menu) => { menuEl = menu.element; } });
 
   const toast = (text) => showToast(doc, { text, kind: 'error' });
 
@@ -232,11 +277,7 @@ export function createList(doc, options = {}) {
     onEdit: (key) => openEdit(key),
     onDismiss: (key) => { actions.dismiss(key); },
     onRestore: (key) => { actions.restore(key); },
-    onMenu: (anchor, key, opts) => {
-      const menu = actions.openMenu(anchor, key, opts);
-      if (menu !== null && menu !== undefined) menuEl = menu.element;
-      return menu;
-    },
+    onMenu: (anchor, key, opts) => actions.openMenu(anchor, key, opts), // the menu's element is recorded by `actions`' own onMenu (the picker's too)
   };
 
   // ---------- the task dialog ----------
@@ -358,7 +399,7 @@ export function createList(doc, options = {}) {
       else if (view.completed === true) hold.seen = true;
       else if (hold.seen) dropHold(key);
     }
-    const arranged = arrange(views, { query, sort: sort.state().sort, type, now: base.now, hold: holds.size === 0 ? undefined : (view) => holds.has(keyOf.get(view)) });
+    const { arranged, moveOf } = arrangeFresh(views, keyOf, base);
     const probe = focusProbe();
 
     const wanted = new Set();
@@ -368,7 +409,7 @@ export function createList(doc, options = {}) {
       for (const view of arranged[name]) {
         const key = keyOf.get(view);
         const held = holds.has(key) && view.completed === true;
-        const model = cardModel(view, { ...base, key, held });
+        const model = cardModel(view, { ...base, key, held, move: moveOf.get(view) ?? null });
         if (held) heldDrawn += 1;
         wanted.add(key);
         let entry = cards.get(key);
@@ -398,6 +439,7 @@ export function createList(doc, options = {}) {
     }
     for (const [key, entry] of [...cards]) if (!wanted.has(key)) removeEntry(key, entry);
     place(activeUl, activeEmpty, plan.active);
+    activeUl.classList.toggle('lines', arranged.active.some((view) => moveOf.get(view)?.insert === true)); // item 10's room under the last card
     place(completedUl, completedEmpty, plan.completed);
     place(pastUl, pastEmpty, plan.past);
 
