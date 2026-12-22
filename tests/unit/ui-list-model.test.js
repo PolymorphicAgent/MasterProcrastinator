@@ -15,13 +15,18 @@
 // counting proxy); the first twin accepted; `insertPlace`'s `before` not cut at a non-string, `after` not nearest first, the cap off by one; the moves' toasts worded as `Moved`;
 // `other` ignored; a refused `inline` of a move not saying `moveInline` (or every action saying it); a refused `repeated` unmapped; `undoSwap` not following `undoMoves`' rows;
 // `swapAlone` counting held entries; `now` ignored; the base reasons out of order; `swapHint` without the event mark.
+// v1.4.3 (item 6): `selecting`, `selected` or `selectReason` left out of `sameModel`; `selected` true while select mode is off; `selectReason` taking the first twin
+// only; `selectRange` taking `null` as an anchor, leaving a `null` in or keeping the click order; `bulkText` counting `shared` per entry, ordering its classes, keeping the lead
+// at 0 or the Undo at 0 or on a Move `noop`, or giving a refusal an Undo; `bulkReasons` ignoring the sort or the filter, the store's reason not first, `bulkNoneActive` when
+// `live` is not 0, `bulkOnlyInline` when only some are inline; `bulkUndoText` answering `bulkUndoBack` for a non-removal or `bulkUndoNone` for a removal; the delete question's skip
+// sentence when `k` is 0.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, insertPlace, moveFacts,
-  readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle, storeReason,
+  ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason,
+  eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
 const TODAY = '2026-12-19';
@@ -330,7 +335,7 @@ describe('cardModel', () => {
     const m = cardModel(v, ctx());
     assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason',
       'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore', 'doneOn', 'created', 'bell', 'held',
-      'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert']);
+      'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert', 'selecting', 'selected', 'selectReason']); // Changes on purpose in v1.4.3 (item 6): the three select fields
     assert.equal(m.key, 'k');
     assert.equal(m.id, 't_1');
     assert.equal(m.title, 'Write');
@@ -1925,5 +1930,375 @@ describe('resultText: the keyboard reorder\'s toasts (v1.4.2, item 4)', () => {
   test('the old actions are as before when `other` is passed', () => {
     assert.equal(shown('complete', written, 'A', 'B').text, 'Completed “A”');
     assert.equal(shown('move', written, 'A', 'B').text, WORDS.moved);
+  });
+});
+
+// ---------- v1.4.3 (item 6): select mode and the bulk bar ----------
+
+describe('the words of select mode and the bulk bar (v1.4.3, item 6)', () => {
+  test('the exact strings', () => {
+    assert.deepEqual([WORDS.selectButton, WORDS.selectLabel, WORDS.menuSelect, WORDS.menuSelectExit, WORDS.menuSelectHint], ['☑ Select', 'Select items', 'Select items', 'Exit select mode', 'multi-select']);
+    assert.equal(WORDS.selectBox('x'), 'Select x');
+    assert.equal(WORDS.selectNoId, "This item can't be selected until it has been changed once here (complete it or set a color).");
+    assert.equal(WORDS.selectRepeated, "This item shares its id with another one, so it can't be selected here.");
+    assert.equal(WORDS.selectedCount(0), '0 selected');
+    assert.equal(WORDS.selectedCount(12), '12 selected');
+    assert.deepEqual([WORDS.bulkComplete, WORDS.bulkMove, WORDS.bulkColor, WORDS.bulkDelete, WORDS.bulkCancel], ['✓ Complete', 'Move ▾', '● Set color ▾', 'Delete', 'Cancel']);
+    assert.deepEqual([WORDS.bulkCompleteLabel, WORDS.bulkMoveLabel, WORDS.bulkColorLabel, WORDS.bulkDeleteLabel, WORDS.bulkCancelLabel],
+      ['Complete selected tasks', 'Move selected items', 'Set color for selected items', 'Delete selected items', 'Cancel select mode']);
+    assert.equal(WORDS.bulkEventsNote, 'Complete leaves events alone.');
+    assert.equal(WORDS.selectFirst, 'Select at least one item first.');
+    assert.equal(WORDS.bulkOnlyEvents, 'Only events are selected, and Complete leaves events alone.');
+    assert.equal(WORDS.bulkMoveMenu(1), 'Move 1 selected item');
+    assert.equal(WORDS.bulkMoveMenu(3), 'Move 3 selected items');
+    assert.deepEqual([WORDS.bulkToTop, WORDS.bulkToBottom], ['To top', 'To bottom of Active']);
+    assert.equal(WORDS.bulkColorMenu(1), 'Set color for 1 item');
+    assert.equal(WORDS.bulkColorMenu(4), 'Set color for 4 items');
+    assert.equal(WORDS.bulkDeleteTitle(1), 'Delete 1 selected item?');
+    assert.equal(WORDS.bulkDeleteTitle(3), 'Delete 3 selected items?');
+    assert.equal(WORDS.bulkOnlyInline, "Only items whose files aren't in storage yet are selected: delete those one at a time.");
+    assert.equal(WORDS.bulkNoneActive, 'Only completed or past items are selected, and Move works in Active.');
+    assert.equal(WORDS.bulkNoneLeft, 'Nothing was changed: no selected item is shown any more.');
+    assert.deepEqual([WORDS.bulkDeleteConfirm, WORDS.bulkDeleteCancel], ['Delete', 'Keep']);
+    assert.equal(WORDS.bulkUndoNone, 'Nothing was undone: the items were changed or deleted in another tab.');
+    assert.equal(WORDS.bulkUndoBack, 'Nothing to undo: the items are already back.');
+  });
+
+  test('the delete question names the skip sentence only when k is more than 0, and says item for 1', () => {
+    const base = 'They leave the list now; Undo in the next message brings them back.';
+    assert.equal(WORDS.bulkDeleteText(0), base);
+    assert.equal(WORDS.bulkDeleteText(1), `${base} 1 item whose files aren't in storage yet stays: delete those one at a time.`);
+    assert.equal(WORDS.bulkDeleteText(2), `${base} 2 items whose files aren't in storage yet stay: delete those one at a time.`);
+  });
+
+  test('the toast words of each lead and class', () => {
+    assert.deepEqual([WORDS.bulkCompleted(4), WORDS.bulkDeleted(2), WORDS.bulkMovedTop(3), WORDS.bulkMovedBottom(1)], ['4 completed', '2 deleted', '3 moved to the top', '1 moved to the bottom']);
+    assert.deepEqual([WORDS.bulkColored(1), WORDS.bulkColored(2)], ['Color set for 1 item', 'Color set for 2 items']);
+    assert.equal(WORDS.bulkSkippedInline(1), '1 skipped: files not in storage yet');
+    assert.deepEqual([WORDS.bulkEventsLeft(1), WORDS.bulkEventsLeft(2)], ['1 event left alone', '2 events left alone']);
+    assert.deepEqual([WORDS.bulkNotActive(2), WORDS.bulkAlreadyCompleted(1), WORDS.bulkAlreadyColor(3), WORDS.bulkSkippedShared(2), WORDS.bulkGone(1)],
+      ['2 not active', '1 already completed', '3 already that color', '2 skipped: shared id', '1 deleted in another tab']);
+  });
+
+  test('every visible label is contained in its accessible name (WCAG 2.5.3), the glyph set aside', () => {
+    const bare = (text) => text.replace(/^[^\p{L}]+/u, '').replace(/[^\p{L}]+$/u, '');
+    for (const [label, name] of [[WORDS.selectButton, WORDS.selectLabel], [WORDS.bulkComplete, WORDS.bulkCompleteLabel], [WORDS.bulkMove, WORDS.bulkMoveLabel],
+      [WORDS.bulkColor, WORDS.bulkColorLabel], [WORDS.bulkDelete, WORDS.bulkDeleteLabel], [WORDS.bulkCancel, WORDS.bulkCancelLabel]]) {
+      assert.ok(name.includes(bare(label)), `${label} in ${name}`);
+    }
+    for (const text of [WORDS.menuSelect, WORDS.menuSelectExit, WORDS.bulkToTop, WORDS.bulkToBottom]) assert.match(text, /^\p{L}/u, text);
+  });
+});
+
+describe('selectReason (v1.4.3, item 6)', () => {
+  const counts = (...ids) => new Map(ids.map(([id, n]) => [id, n]));
+
+  test('no string id, either twin, or unique', () => {
+    assert.equal(selectReason(noId({}), counts()), WORDS.selectNoId);
+    assert.equal(selectReason(view({ id: 't_a' }, 0), counts(['t_a', 2])), WORDS.selectRepeated, 'the first twin');
+    assert.equal(selectReason(view({ id: 't_a' }, 1), counts(['t_a', 2])), WORDS.selectRepeated, 'the second twin');
+    assert.equal(selectReason(view({ id: 't_a' }, 0), counts(['t_a', 1])), null);
+    assert.equal(selectReason(view({ id: 't_a' }, 0), counts()), null, 'an id the Map does not know is not a repeat');
+  });
+
+  test('a non-string id, an empty id and a view that holds inline data', () => {
+    assert.equal(selectReason({ id: 7 }, counts()), WORDS.selectNoId);
+    assert.equal(selectReason({ id: '' }, counts()), WORDS.selectNoId);
+    assert.equal(selectReason({ id: 't_a', holdsInline: true }, counts(['t_a', 1])), null, 'inline cards are selectable: the actions skip them');
+  });
+
+  test('a caller\'s mistake is a TypeError naming the function', () => {
+    for (const bad of [null, undefined, 'x', 5]) assert.throws(() => selectReason(bad, new Map()), (e) => e instanceof TypeError && /^selectReason: /.test(e.message));
+    for (const bad of [null, undefined, {}, [], [['t_a', 1]]]) assert.throws(() => selectReason({ id: 't_a' }, bad), (e) => e instanceof TypeError && /^selectReason: /.test(e.message));
+  });
+});
+
+describe('selectRange (v1.4.3, item 6)', () => {
+  const ids = ['a', null, 'c', 'd', null, 'f'];
+
+  test('both directions, inclusive, in the section\'s order, the null cards left out', () => {
+    assert.deepEqual(selectRange(ids, 'a', 'd'), ['a', 'c', 'd']);
+    assert.deepEqual(selectRange(ids, 'd', 'a'), ['a', 'c', 'd'], 'backwards is the same set in section order, not click order');
+    assert.deepEqual(selectRange(ids, 'c', 'f'), ['c', 'd', 'f']);
+    assert.deepEqual(selectRange(ids, 'c', 'c'), ['c']);
+    assert.deepEqual(selectRange(ids, 'f', 'a'), ['a', 'c', 'd', 'f']);
+  });
+
+  test('an anchor or target that is absent, null or not a string is []', () => {
+    assert.deepEqual(selectRange(ids, 'zz', 'c'), []);
+    assert.deepEqual(selectRange(ids, 'c', 'zz'), []);
+    assert.deepEqual(selectRange(ids, null, 'c'), [], 'a null anchor does not match a null card');
+    assert.deepEqual(selectRange(ids, 'c', null), []);
+    assert.deepEqual(selectRange(ids, undefined, 'c'), []);
+    assert.deepEqual(selectRange([], 'a', 'a'), []);
+  });
+
+  test('the result is a new array and activeIds is not changed; a non-array is a TypeError', () => {
+    const copy = [...ids];
+    const out = selectRange(ids, 'a', 'f');
+    assert.notEqual(out, ids);
+    assert.deepEqual(ids, copy);
+    for (const bad of [null, undefined, 'abc', {}]) assert.throws(() => selectRange(bad, 'a', 'b'), (e) => e instanceof TypeError && /^selectRange: /.test(e.message));
+  });
+});
+
+describe('cardModel and sameModel: the select fields (v1.4.3, item 6)', () => {
+  const m = (select) => cardModelAt(view({ id: 't_1', title: 'A' }), { key: 'k', today: TODAY, now: NOW, ...(select === undefined ? {} : { select }) });
+
+  test('absent, null or off is a card at rest; on gives the three fields', () => {
+    for (const none of [undefined, null]) {
+      const off = m(none);
+      assert.deepEqual([off.selecting, off.selected, off.selectReason], [false, false, null]);
+    }
+    const idle = m({ on: false, selected: false, reason: null });
+    assert.deepEqual([idle.selecting, idle.selected, idle.selectReason], [false, false, null]);
+    const on = m({ on: true, selected: false, reason: null });
+    assert.deepEqual([on.selecting, on.selected, on.selectReason], [true, false, null]);
+    const picked = m({ on: true, selected: true, reason: null });
+    assert.deepEqual([picked.selecting, picked.selected, picked.selectReason], [true, true, null]);
+    const blocked = m({ on: true, selected: false, reason: WORDS.selectNoId });
+    assert.deepEqual([blocked.selecting, blocked.selected, blocked.selectReason], [true, false, WORDS.selectNoId]);
+  });
+
+  test('selected needs select mode on; a reason that is not a string is null; a select that is not an object is a TypeError', () => {
+    assert.equal(m({ on: false, selected: true }).selected, false);
+    assert.equal(m({ on: true, selected: 'yes' }).selected, false, 'only true selects');
+    assert.equal(m({ on: true, reason: 5 }).selectReason, null);
+    assert.equal(m({ reason: WORDS.selectRepeated }).selectReason, WORDS.selectRepeated, 'the reason is the card\'s own: shown whatever the mode');
+    for (const bad of ['x', 5, true]) assert.throws(() => m(bad), (e) => e instanceof TypeError && /^cardModel: /.test(e.message));
+  });
+
+  test('sameModel sees each of the three on its own (a toggle must reach updateCard)', () => {
+    const base = m({ on: true, selected: false, reason: null });
+    assert.equal(sameModel(base, m({ on: true, selected: false, reason: null })), true);
+    assert.equal(sameModel(base, m({ on: false, selected: false, reason: null })), false, 'selecting');
+    assert.equal(sameModel(base, m({ on: true, selected: true, reason: null })), false, 'selected');
+    assert.equal(sameModel(base, m({ on: true, selected: false, reason: WORDS.selectNoId })), false, 'selectReason');
+    for (const [field, other] of [['selecting', false], ['selected', true], ['selectReason', 'other']]) {
+      assert.equal(sameModel(base, { ...base, [field]: other }), false, field);
+    }
+  });
+
+  test('selectReason feeds cardModel: the entry of a real list', () => {
+    const a = [view({ id: 't_a' }, 0), noId({}, 1), view({ id: 't_a' }, 2)];
+    const counts = new Map([['t_a', 2]]);
+    const out = a.map((v) => cardModelAt(v, { key: 'k', today: TODAY, now: NOW, select: { on: true, selected: false, reason: selectReason(v, counts) } }).selectReason);
+    assert.deepEqual(out, [WORDS.selectRepeated, WORDS.selectNoId, WORDS.selectRepeated]);
+  });
+});
+
+describe('bulkReasons (v1.4.3, item 6)', () => {
+  const facts = (over = {}) => ({ count: 3, events: 1, tasks: 2, inline: 0, live: 3, storeReason: null, query: '', sort: 'manual', type: 'all', ...over });
+  const all = (r) => [r.complete, r.move, r.color, r.delete];
+
+  test('nothing refuses a healthy selection', () => {
+    assert.deepEqual(all(bulkReasons(facts())), [null, null, null, null]);
+    assert.ok(Object.isFrozen(bulkReasons(facts())));
+    assert.deepEqual(Object.keys(bulkReasons(facts())), ['complete', 'move', 'color', 'delete']);
+  });
+
+  test('the store\'s reason is first, for all four, even with nothing selected', () => {
+    assert.deepEqual(all(bulkReasons(facts({ storeReason: WORDS.reload }))), [WORDS.reload, WORDS.reload, WORDS.reload, WORDS.reload]);
+    assert.deepEqual(all(bulkReasons(facts({ storeReason: WORDS.foreign, count: 0, events: 0, tasks: 0, live: 0, query: 'x', sort: 'title' }))), Array(4).fill(WORDS.foreign));
+  });
+
+  test('selectFirst for every button when nothing is selected, before the specific reasons', () => {
+    const none = bulkReasons(facts({ count: 0, events: 0, tasks: 0, inline: 0, live: 0, query: 'x', type: 'event', sort: 'title' }));
+    assert.deepEqual(all(none), Array(4).fill(WORDS.selectFirst));
+  });
+
+  test('Complete: only events selected', () => {
+    const r = bulkReasons(facts({ count: 2, events: 2, tasks: 0, live: 2 }));
+    assert.equal(r.complete, WORDS.bulkOnlyEvents);
+    assert.deepEqual([r.move, r.color, r.delete], [null, null, null]);
+    assert.equal(bulkReasons(facts({ count: 2, events: 1, tasks: 1 })).complete, null, 'one task is enough');
+  });
+
+  test('Move: the search, the filter and the sort in v1.4.2\'s order, then no live item', () => {
+    assert.equal(bulkReasons(facts({ query: 'x' })).move, WORDS.moveSearch);
+    assert.equal(bulkReasons(facts({ query: '   ' })).move, null, 'a blank query is no search');
+    assert.equal(bulkReasons(facts({ type: 'task' })).move, WORDS.moveFilter);
+    assert.equal(bulkReasons(facts({ sort: 'dueAsc' })).move, WORDS.moveSort);
+    assert.equal(bulkReasons(facts({ query: 'x', type: 'event', sort: 'title' })).move, WORDS.moveSearch);
+    assert.equal(bulkReasons(facts({ type: 'event', sort: 'title' })).move, WORDS.moveFilter);
+    assert.equal(bulkReasons(facts({ live: 0 })).move, WORDS.bulkNoneActive);
+    assert.equal(bulkReasons(facts({ live: 0, sort: 'title' })).move, WORDS.moveSort, 'the list\'s reasons come before "none active"');
+    assert.equal(bulkReasons(facts({ live: 1 })).move, null);
+    // the other three buttons don't care
+    assert.deepEqual([bulkReasons(facts({ query: 'x', sort: 'title', type: 'event' })).complete, bulkReasons(facts({ query: 'x', sort: 'title', type: 'event' })).color,
+      bulkReasons(facts({ query: 'x', sort: 'title', type: 'event' })).delete], [null, null, null]);
+  });
+
+  test('Delete: refused only when every selected item is inline', () => {
+    assert.equal(bulkReasons(facts({ count: 2, inline: 2, tasks: 2, events: 0 })).delete, WORDS.bulkOnlyInline);
+    assert.equal(bulkReasons(facts({ count: 2, inline: 1, tasks: 2, events: 0 })).delete, null);
+    assert.equal(bulkReasons(facts({ count: 2, inline: 2, tasks: 2, events: 0 })).color, null, 'Set color skips inline items too, and says so in its toast');
+  });
+
+  test('a facts object that is wrong is a TypeError naming the function and the field', () => {
+    for (const bad of [null, undefined, 'x', 5]) assert.throws(() => bulkReasons(bad), (e) => e instanceof TypeError && /^bulkReasons: /.test(e.message));
+    for (const field of ['count', 'events', 'tasks', 'inline', 'live']) {
+      for (const bad of [-1, 1.5, '2', NaN, undefined, null]) {
+        assert.throws(() => bulkReasons(facts({ [field]: bad })), (e) => e instanceof TypeError && e.message.startsWith('bulkReasons: ') && e.message.includes(field), `${field} ${String(bad)}`);
+      }
+    }
+    assert.throws(() => bulkReasons(facts({ storeReason: 5 })), (e) => e instanceof TypeError && /storeReason/.test(e.message));
+  });
+});
+
+describe('bulkText (v1.4.3, item 6)', () => {
+  const text = (action, result) => {
+    const out = bulkText(action, result);
+    return { text: out.text, kind: out.kind, undo: out.undo };
+  };
+  const wrote = (n) => Array.from({ length: n }, (_, i) => ({ status: 'written', id: `t_${i}`, before: {}, after: {} }));
+  const upd = (over = {}) => ({ status: 'written', results: wrote(1), unchanged: [], skipped: [], events: [], shared: [], missing: [], ...over });
+
+  test('BULK_ACTIONS is the five, frozen', () => {
+    assert.deepEqual([...BULK_ACTIONS], ['bulkComplete', 'bulkColor', 'bulkTop', 'bulkBottom', 'bulkDelete']);
+    assert.ok(Object.isFrozen(BULK_ACTIONS));
+    assert.ok(Object.isFrozen(bulkText('bulkComplete', upd())));
+  });
+
+  test('the roadmap\'s sentence, exactly', () => {
+    assert.deepEqual(text('bulkComplete', upd({ results: wrote(4), skipped: ['i1'] })), { text: '4 completed, 1 skipped: files not in storage yet', kind: 'info', undo: true });
+  });
+
+  test('every action\'s lead, singular and plural', () => {
+    assert.equal(text('bulkComplete', upd({ results: wrote(1) })).text, '1 completed');
+    assert.equal(text('bulkColor', upd({ results: wrote(1) })).text, 'Color set for 1 item');
+    assert.equal(text('bulkColor', upd({ results: wrote(2) })).text, 'Color set for 2 items');
+    assert.equal(text('bulkTop', { status: 'written', results: wrote(3), skipped: [], inactive: [], shared: [], missing: [] }).text, '3 moved to the top');
+    assert.equal(text('bulkBottom', { status: 'written', results: wrote(3), skipped: [], inactive: [], shared: [], missing: [] }).text, '3 moved to the bottom');
+    assert.equal(text('bulkDelete', { status: 'written', removed: wrote(2), skipped: [], shared: [], missing: [] }).text, '2 deleted');
+  });
+
+  test('a written result has Undo', () => {
+    for (const [action, result] of [['bulkComplete', upd()], ['bulkColor', upd()], ['bulkTop', { status: 'written', results: wrote(1) }],
+      ['bulkBottom', { status: 'written', results: wrote(1) }], ['bulkDelete', { status: 'written', removed: wrote(1) }]]) {
+      assert.deepEqual([bulkText(action, result).kind, bulkText(action, result).undo], ['info', true], action);
+    }
+  });
+
+  test('every class, in order, each with its words', () => {
+    const all = upd({
+      results: wrote(2), skipped: ['s1'], events: ['e1', 'e2'], inactive: ['i1'], unchanged: ['u1'], shared: ['h1'], missing: ['m1'],
+    });
+    assert.equal(text('bulkComplete', all).text, "2 completed, 1 skipped: files not in storage yet, 2 events left alone, 1 not active, 1 already completed, 1 skipped: shared id, 1 deleted in another tab");
+    assert.equal(text('bulkColor', all).text, "Color set for 2 items, 1 skipped: files not in storage yet, 2 events left alone, 1 not active, 1 already that color, 1 skipped: shared id, 1 deleted in another tab");
+    assert.equal(text('bulkTop', all).text, "2 moved to the top, 1 skipped: files not in storage yet, 2 events left alone, 1 not active, 1 already completed, 1 skipped: shared id, 1 deleted in another tab");
+  });
+
+  test('each class is a count of distinct ids, once per id however it was listed', () => {
+    const out = text('bulkComplete', upd({ results: [], shared: ['h', 'h', 'h2'], skipped: ['s', 's'], missing: ['m', 'm'], events: ['e', 'e'], unchanged: ['u', 'u', 'u'] }));
+    assert.equal(out.text, '1 skipped: files not in storage yet, 1 event left alone, 1 already completed, 2 skipped: shared id, 1 deleted in another tab');
+  });
+
+  test('nothing written: no lead, info, no Undo (a noop and a written result with no entries alike)', () => {
+    assert.deepEqual(text('bulkComplete', { status: 'noop', results: [], unchanged: [], skipped: [], events: ['e1', 'e2'], shared: [], missing: [] }), { text: '2 events left alone', kind: 'info', undo: false });
+    assert.deepEqual(text('bulkComplete', { status: 'noop', results: [], unchanged: ['a'], skipped: [], events: [], shared: [], missing: [] }), { text: '1 already completed', kind: 'info', undo: false });
+    assert.deepEqual(text('bulkColor', { status: 'noop', results: [], unchanged: ['a', 'b'], skipped: [], events: [], shared: [], missing: [] }), { text: '2 already that color', kind: 'info', undo: false });
+    assert.deepEqual(text('bulkDelete', { status: 'noop', removed: [], skipped: [], shared: [], missing: ['m'] }), { text: '1 deleted in another tab', kind: 'info', undo: false });
+    assert.deepEqual(text('bulkDelete', { status: 'noop', removed: [], skipped: ['i'], shared: ['s'], missing: [] }),
+      { text: '1 skipped: files not in storage yet, 1 skipped: shared id', kind: 'info', undo: false });
+    assert.deepEqual(text('bulkTop', { status: 'noop', results: [], skipped: [], inactive: ['a', 'b'], shared: [], missing: [] }), { text: '2 not active', kind: 'info', undo: false });
+  });
+
+  test('a noop that still lists entries (n counts a written status only): never an Undo, never the lead', () => {
+    assert.deepEqual(text('bulkDelete', { status: 'noop', removed: wrote(2), skipped: [], shared: [], missing: [] }), { text: WORDS.bulkNoneLeft, kind: 'info', undo: false });
+    assert.deepEqual(text('bulkComplete', { status: 'noop', results: wrote(2), skipped: ['s'] }), { text: '1 skipped: files not in storage yet', kind: 'info', undo: false });
+  });
+
+  test('a Move noop with results is atTop or atBottom, the clauses after a comma and no period, no Undo', () => {
+    const noop = (over = {}) => ({ status: 'noop', results: wrote(2), skipped: [], inactive: [], shared: [], missing: [], ...over });
+    assert.deepEqual(text('bulkTop', noop()), { text: WORDS.atTop, kind: 'info', undo: false });
+    assert.deepEqual(text('bulkBottom', noop()), { text: WORDS.atBottom, kind: 'info', undo: false });
+    assert.deepEqual(text('bulkTop', noop({ skipped: ['s'], inactive: ['a', 'b'] })), { text: 'Already at the top, 1 skipped: files not in storage yet, 2 not active', kind: 'info', undo: false });
+    assert.equal(text('bulkBottom', noop({ missing: ['m'] })).text, 'Already at the bottom, 1 deleted in another tab');
+  });
+
+  test('refusals, failures and a missing status are the error text with no Undo', () => {
+    const cases = [
+      [{ status: 'refused', reason: 'read-only', why: 'unreadable' }, "Your saved tasks can't be read, so nothing can be changed."],
+      [{ status: 'refused', reason: 'foreign-pending' }, WORDS.foreign],
+      [{ status: 'refused', reason: 'closed' }, WORDS.reload],
+      [{ status: 'refused', reason: 'not-loaded' }, WORDS.reload],
+      [{ status: 'refused', reason: 'files' }, WORDS.filesDown],
+      [{ status: 'refused', reason: 'other' }, WORDS.failed],
+      [{ status: 'failed', cause: 'full' }, WORDS.full],
+      [{ status: 'failed', cause: 'lock-wait' }, WORDS.lockWait],
+      [{ status: 'failed', cause: 'stale' }, WORDS.stale],
+      [{ status: 'failed', cause: 'x' }, WORDS.failed],
+      [{ status: 'missing' }, WORDS.missing],
+    ];
+    for (const action of BULK_ACTIONS) {
+      for (const [result, want] of cases) {
+        // a refusal that carries a written-looking `results` still never offers an Undo
+        assert.deepEqual(text(action, { ...result, results: wrote(2), removed: wrote(2) }), { text: want, kind: 'error', undo: false }, `${action} ${JSON.stringify(result)}`);
+      }
+    }
+    assert.equal(text('bulkTop', { status: 'refused', reason: 'inline' }).text, WORDS.moveInline, 'a Move says "moved"');
+    assert.equal(text('bulkBottom', { status: 'refused', reason: 'inline' }).text, WORDS.moveInline);
+    assert.equal(text('bulkComplete', { status: 'refused', reason: 'inline' }).text, WORDS.inline);
+    assert.equal(text('bulkTop', { status: 'refused', reason: 'repeated' }).text, WORDS.moveRepeated);
+  });
+
+  test('a status the store does not give is an error, never a success', () => {
+    assert.deepEqual(text('bulkComplete', { status: 'weird', results: wrote(2) }), { text: WORDS.failed, kind: 'error', undo: false });
+  });
+
+  test('a caller\'s mistake is a TypeError naming the function', () => {
+    assert.throws(() => bulkText('complete', upd()), (e) => e instanceof TypeError && /^bulkText: /.test(e.message));
+    assert.throws(() => bulkText('constructor', upd()), TypeError);
+    for (const bad of [null, undefined, 'written', {}, { status: 5 }]) assert.throws(() => bulkText('bulkComplete', bad), (e) => e instanceof TypeError && /^bulkText: /.test(e.message));
+  });
+
+  test('a stored title or any other value never reaches a text: only ids\' counts do', () => {
+    const out = bulkText('bulkComplete', upd({ results: [{ status: 'written', id: '<img src=x onerror=alert(1)>', before: {}, after: {} }], skipped: ['<b>x</b>'] }));
+    assert.doesNotMatch(out.text, /[<>]/);
+  });
+});
+
+describe('bulkUndoText (v1.4.3, item 6)', () => {
+  const text = (action, result) => {
+    const out = bulkUndoText(action, result);
+    return out === null ? null : { text: out.text, kind: out.kind, undo: out.undo };
+  };
+  const wr = (extra) => ({ status: 'written', ...extra });
+
+  test('everything back shows nothing, for each of the three Undos', () => {
+    assert.equal(text('undoUpdates', wr({ restored: [{ id: 'a', fields: ['color'] }], skipped: [], missing: [] })), null);
+    assert.equal(text('undoMoves', wr({ moved: [{ id: 'a' }, { id: 'b' }], skipped: [], missing: [] })), null);
+    assert.equal(text('undoRemoval', wr({ reinserted: [{ id: 'a' }], skipped: [] })), null);
+  });
+
+  test('some back says undoSome (info, no Undo)', () => {
+    const some = { text: WORDS.undoSome, kind: 'info', undo: false };
+    assert.deepEqual(text('undoUpdates', wr({ restored: [{ id: 'a' }], skipped: [{ id: 'b', fields: [] }], missing: [] })), some);
+    assert.deepEqual(text('undoUpdates', wr({ restored: [{ id: 'a' }], skipped: [], missing: ['b'] })), some);
+    assert.deepEqual(text('undoMoves', wr({ moved: [{ id: 'a' }], skipped: ['x'], missing: [] })), some);
+    assert.deepEqual(text('undoMoves', wr({ moved: [{ id: 'a' }], skipped: [], missing: ['x'] })), some);
+    assert.deepEqual(text('undoRemoval', wr({ reinserted: [{ id: 'a' }], skipped: [{ id: 'b' }] })), some);
+  });
+
+  test('none back: the items are already back for a removal, else changed or deleted elsewhere', () => {
+    assert.deepEqual(text('undoRemoval', wr({ reinserted: [], skipped: [{ id: 'a' }, { id: 'b' }] })), { text: WORDS.bulkUndoBack, kind: 'info', undo: false });
+    assert.deepEqual(text('undoRemoval', { status: 'noop', reinserted: [], skipped: [{ id: 'a' }] }), { text: WORDS.bulkUndoBack, kind: 'info', undo: false });
+    assert.deepEqual(text('undoRemoval', wr({ reinserted: [], skipped: [] })), { text: WORDS.bulkUndoNone, kind: 'error', undo: false });
+    assert.deepEqual(text('undoUpdates', { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'color', reason: 'changed' }] }], missing: [] }), { text: WORDS.bulkUndoNone, kind: 'error', undo: false });
+    assert.deepEqual(text('undoUpdates', { status: 'noop', restored: [], skipped: [], missing: ['a'] }), { text: WORDS.bulkUndoNone, kind: 'error', undo: false });
+    assert.deepEqual(text('undoMoves', { status: 'noop', moved: [], skipped: ['a'], missing: [] }), { text: WORDS.bulkUndoNone, kind: 'error', undo: false }, 'not a removal: never "already back"');
+  });
+
+  test('a refusal or a failure is the error text first; another status has no toast', () => {
+    assert.deepEqual(text('undoUpdates', { status: 'refused', reason: 'foreign-pending', restored: [{ id: 'a' }] }), { text: WORDS.foreign, kind: 'error', undo: false });
+    assert.deepEqual(text('undoRemoval', { status: 'failed', cause: 'full', reinserted: [] }), { text: WORDS.full, kind: 'error', undo: false });
+    assert.deepEqual(text('undoMoves', { status: 'missing' }), { text: WORDS.missing, kind: 'error', undo: false });
+    assert.equal(text('undoMoves', { status: 'weird', moved: [] }), null);
+  });
+
+  test('a caller\'s mistake is a TypeError naming the function', () => {
+    for (const bad of ['complete', 'undoClear', 'undoSwap', 'bulkDelete', 'constructor']) assert.throws(() => bulkUndoText(bad, wr({})), (e) => e instanceof TypeError && /^bulkUndoText: /.test(e.message));
+    for (const bad of [null, undefined, 'written', {}]) assert.throws(() => bulkUndoText('undoMoves', bad), (e) => e instanceof TypeError && /^bulkUndoText: /.test(e.message));
   });
 });
