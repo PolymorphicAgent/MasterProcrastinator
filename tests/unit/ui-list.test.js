@@ -2385,6 +2385,19 @@ describe('the list with events (item 10): three sections, the clock, the focus r
     assert.deepEqual(m.titles('past'), ['Alpha']);
   });
 
+  test('when the rebuilt Edit cannot take the focus (the card went into a closed Past accordion), the focus is on #list, never the body (FX10-9)', async () => {
+    const m = mount({ list: [ev('a', { title: 'Alpha' }), task('b', { title: 'Beta' })] });
+    controlOf(m.card('Alpha'), 'edit').click();
+    m.doc.activeElement = m.doc.body;
+    m.store.setList([ev('a', { title: 'Alpha', due: '2026-12-10' }), task('b', { title: 'Beta' })]); // moved to Past
+    const edit = controlOf(m.card('Alpha'), 'edit');
+    edit.focus = () => {}; // a closed <details>: focus() lands nowhere
+    m.openTask.calls[0].handle.close('saved');
+    await microtasks();
+    assert.notEqual(m.doc.activeElement, m.doc.body, 'not the body');
+    assert.equal(m.doc.activeElement, m.root, '#list');
+  });
+
   test('openNew passes the kind and today a page gives (＋ Event) and nothing extra for ＋ New', () => {
     const m = mount({ list: [] });
     m.ui.openNew();

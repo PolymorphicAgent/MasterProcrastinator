@@ -212,7 +212,8 @@ export function createList(doc, options = {}) {
         const entry = cards.get(key);
         const edit = entry === undefined ? null : controlOf(entry.li, 'edit');
         if (edit !== null && edit.isConnected === true) edit.focus();
-        else root.focus();
+        // A card moved into a closed Past accordion cannot take the focus (focus() does nothing there): the list root does (FX10-9).
+        if (edit === null || edit.isConnected !== true || doc.activeElement !== edit) root.focus();
       });
     }
     return handle;

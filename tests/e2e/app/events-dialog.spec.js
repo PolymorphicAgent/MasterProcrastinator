@@ -290,6 +290,17 @@ test('ED4. event to task keeps location and times stored; task to event needs a 
   await expect(cardOfApp(page, 'Clean the desk').first().getByRole('button', { name: 'Edit Clean the desk', exact: true }), 'FX10-1: an event moved to Past keeps the focus on its Edit').toBeFocused();
   expect(await cardTitles(page, 'past')).toContain('Clean the desk');
 
+  // FX10-9: with the Past accordion closed, the Edit of a card moved into Past cannot take the focus: #list does, never the body
+  await pastSummary(page).click();
+  dialog = await openEdit(page, 'Spring kickoff');
+  f = fieldsOf(dialog);
+  await f.date.fill('2026-12-01');
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await cardTitles(page, 'past')).toContain('Spring kickoff');
+  await expect(page.locator('#list'), 'FX10-9: Past is closed, the Edit cannot take the focus: #list does').toBeFocused();
+  await pastSummary(page).click();
+
   // the end-only event: a title change saves and keeps the end byte for byte; a changed end alone asks for a start
   const endOnly = seeded.find((t) => t.title === 'Lab report window');
   expect(endOnly).toMatchObject({ endTime: '09:00' });
