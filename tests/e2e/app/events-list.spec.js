@@ -27,7 +27,7 @@ import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
   canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, noWebGL, openCardMenu, openData, pastSummary, seedApp, seedFixtureLocal, seedList, storedList,
-  storedSettings, untestable, waitBooted,
+  storedSettings, storeIdle, untestable, waitBooted,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -286,6 +286,7 @@ test('EL4. an undated event is in Active with "No date • set a date" and a pla
 test('EL5. the type filter: Events and Tasks in the bar, one write of mp.settings, none at load; a reload keeps it; Close resets it; drag is off; sections hide', async ({ page }) => {
   const { blobs } = await openEvents(page);
   await expect(page.locator('#search-bar')).toBeHidden();
+  await storeIdle(page); // a write the load queued has landed
   expect(await settingsWrites(page), 'the load writes no mp.settings').toEqual([]);
   await openFilter(page);
   await expect(typeSelect(page)).toHaveValue('all');
@@ -332,6 +333,7 @@ test('EL5. the type filter: Events and Tasks in the bar, one write of mp.setting
   await expect(page.locator('#search-bar')).toBeVisible();
   await expect(typeSelect(page)).toHaveValue('events');
   await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toBeHidden();
+  await storeIdle(page);
   expect(await settingsWrites(page), 'the reload writes no mp.settings').toEqual([]);
   // Close resets the type (and the bar), written once
   await page.getByRole('button', { name: 'Close', exact: true }).click();

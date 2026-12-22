@@ -28,7 +28,7 @@ import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
   canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, listState, noWebGL, openCardMenu, pastSummary, sealOf, seedApp, seedList,
-  storedList, storedSettings, toastText, untestable, waitBooted, withSettings,
+  storedList, storedSettings, storeIdle, toastText, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -163,6 +163,7 @@ test('L1d. v2-classic-edited seeded with its own settings: the bar is open with 
   await expect(page.locator('#list details.b-acc:has(.past-cards)')).toBeVisible();
   // the counts are the sections', not the filter's
   await expect(page.locator('#active-count')).toHaveText('5');
+  await storeIdle(page); // a write the load queued has landed
   expect((await spyLog(page)).map((w) => w.key).filter((k) => k === 'mp.settings' || k === 'hw.tasks'), 'the load writes neither the settings nor the list').toEqual([]);
   // All types shows the tasks and the Completed section again
   await page.getByRole('combobox', { name: 'Filter by type', exact: true }).selectOption('all');
@@ -645,6 +646,7 @@ test('L9d. a change of the type writes mp.settings only; Close writes All types 
   await expect(select).toHaveValue('events');
   await expect(select.locator('option:checked')).toHaveText('Events');
   await titlesAre(page, 'active', ['Event E']);
+  await storeIdle(page); // a write the load queued has landed
   expect((await spyLog(page)).map((w) => w.key).filter((k) => k === 'mp.settings'), 'the load writes no mp.settings').toEqual([]);
   const mark = (await spyLog(page)).length;
   await select.selectOption('tasks');
