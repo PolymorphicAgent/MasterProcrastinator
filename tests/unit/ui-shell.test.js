@@ -486,7 +486,7 @@ describe('createShell', () => {
   test('names the first missing id, in the brief\'s order', () => {
     for (const [i, id] of SHELL_IDS.entries()) {
       const without = SHELL_IDS.filter((x) => x !== id);
-      assert.throws(() => createShell(fakeDoc(without), { onToggleTheme: () => {} }), (e) => e instanceof TypeError && e.message.includes(`#${id}`), `missing #${id} (${i})`);
+      assert.throws(() => createShell(fakeDoc(without), { onToggleTheme: () => {} }), (e) => e instanceof TypeError && /^createShell: /.test(e.message) && e.message.includes(`#${id}`), `missing #${id} (${i}): createShell's own check, not wireToolbar's`);
     }
     assert.throws(() => createShell(fakeDoc([]), { onToggleTheme: () => {} }), (e) => e instanceof TypeError && e.message.includes('#new-button'));
   });
