@@ -1890,6 +1890,48 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * v1.4.3 (item 1): the per-item body of an update, in the lock, shared by `updateItem` and `updateItems` so the stamp rules cannot drift. `item`
+   * is the fresh object, `effective` the patch (attachments already worked out by the caller), `{ remove, removeAttachmentIds, restore }`
+   * `patchItem`'s options. `nowOf()` is called only once the item changed (`updateItem` passes `Date.now`, `updateItems` its one lock read);
+   * `newId` (an item with no id) gives the written item a fresh `t_` id. `updatedAt` is stamped, and `completedAt` when `completed` flips (unless
+   * the options name it). Returns `null` (a value can't be printed: the caller answers `unprintable()`), `{ unchanged: true }`, or `{ out, before,
+   * after }` (`before` and `after`: `{ values, absent }` for the names that differ, the shape `undoUpdates` reads). A `patchItem` TypeError
+   * is thrown as it is (the caller renames it); it never returns `early(...)`.
+   */
+  function changeItem(item, effective, { remove, removeAttachmentIds, restore }, { nowOf, newId }) {
+    const next = patchItem(item, effective, { remove, removeAttachmentIds, restore });
+    const printedNext = printable(next);
+    const printedItem = printable(item);
+    if (printedNext === null || printedItem === null) return null;
+    if (printedNext === printedItem) return { unchanged: true };
+    const now = nowOf();
+    const stamp = { updatedAt: now };
+    const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
+    if (!namesCompletedAt && (item.completed === true) !== (next.completed === true)) stamp.completedAt = next.completed === true ? now : null;
+    if (newId) stamp.id = newTaskId();
+    const out = patchItem(next, stamp);
+    const values = {};
+    const absent = [];
+    // `after` (v1.2.4): for the names `before` covers, what the written item holds (a parse copy) or that it has no such field
+    const afterValues = {};
+    const afterAbsent = [];
+    for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
+      const had = Object.hasOwn(item, name);
+      const has = Object.hasOwn(out, name);
+      const was = had ? printable(item[name]) : null;
+      const printedOut = has ? printable(out[name]) : null;
+      if (had && was === null) return null;
+      if (has && printedOut === null) return null;
+      if (had && has && was === printedOut) continue;
+      if (had) values[name] = parseJSON(was);
+      else absent.push(name);
+      if (has) afterValues[name] = parseJSON(printedOut);
+      else afterAbsent.push(name);
+    }
+    return { out, before: { values, absent }, after: { values: afterValues, absent: afterAbsent } };
+  }
+
   async function updateItem(target, patch, opts = {}) {
     const t = resolveTarget('updateItem', target);
     if (!isObj(patch)) throw fail('updateItem', 'patch must be an object');
@@ -1915,48 +1957,22 @@ export function createStore(options) {
       const item = list[at];
       const id = stringId(item);
       if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
-      let next;
+      let changed;
       try {
         // the attachment changes are worked out on the fresh item's own entries (an entry another tab added stays, one it removed is not brought back)
         const change = changes === null ? null : attachmentsPatchOf(item.attachments, changes);
         const effective = change === null ? patch : { ...patch, attachments: change.attachments };
-        next = patchItem(item, ownEntries(item, effective), { remove, removeAttachmentIds: change === null ? removeAttachmentIds : change.removeAttachmentIds, restore });
+        changed = changeItem(item, ownEntries(item, effective), { remove, removeAttachmentIds: change === null ? removeAttachmentIds : change.removeAttachmentIds, restore }, { nowOf: () => Date.now(), newId: id === null });
       } catch (err) {
         throw renamed('updateItem', err);
       }
-      const printedNext = printable(next);
-      const printedItem = printable(item);
-      if (printedNext === null || printedItem === null) return unprintable();
+      if (changed === null) return unprintable();
       if (id !== null) extras.id = id;
-      if (printedNext === printedItem) return null;
-      const now = Date.now();
-      const stamp = { updatedAt: now };
-      const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
-      if (!namesCompletedAt && (item.completed === true) !== (next.completed === true)) stamp.completedAt = next.completed === true ? now : null;
-      if (id === null) stamp.id = newTaskId();
-      const out = patchItem(next, stamp);
-      const values = {};
-      const absent = [];
-      // `after` (v1.2.4): for the names `before` covers, what the written item holds (a parse copy) or that it has no such field
-      const afterValues = {};
-      const afterAbsent = [];
-      for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
-        const had = Object.hasOwn(item, name);
-        const has = Object.hasOwn(out, name);
-        const was = had ? printable(item[name]) : null;
-        const printedOut = has ? printable(out[name]) : null;
-        if (had && was === null) return unprintable();
-        if (has && printedOut === null) return unprintable();
-        if (had && has && was === printedOut) continue;
-        if (had) values[name] = parseJSON(was);
-        else absent.push(name);
-        if (has) afterValues[name] = parseJSON(printedOut);
-        else afterAbsent.push(name);
-      }
-      extras.id = out.id;
-      extras.before = { values, absent };
-      extras.after = { values: afterValues, absent: afterAbsent };
-      list[at] = out;
+      if (changed.unchanged === true) return null;
+      extras.id = changed.out.id;
+      extras.before = changed.before;
+      extras.after = changed.after;
+      list[at] = changed.out;
       return list;
     });
   }
