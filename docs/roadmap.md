@@ -2544,9 +2544,7 @@ All five versions touch stored data, so their briefs name the data safety and cl
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
 - [ ] **v1.4.0 — Events** ★
-  - **Status (2026-12-22 03:45 UTC):** fixing on `v1.4.0-events`. Review done: 11 findings, all confirmed, none
-    blocking (the one major: the focus after an Edit that turns a task into an event lands on the list, not the card); fix
-    loop 1 runs them as 8 items. Then Finalize. Next checkpoint: CP-3a.
+  - **Status (2026-12-22 05:03 UTC):** fix loop 1 done: all 8 items (11 findings) rechecked fixed; full tests green apart from 4 load-only failures that pass alone; 660 screenshots. The recheck found one small regression (the focus after an Edit moves an event into a closed Past list); fix loop 2, the last, fixes it. Finalize next.
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
     - events have a required date, optional start and end times (a time field that v1.4.1 reuses for tasks), and a location;
