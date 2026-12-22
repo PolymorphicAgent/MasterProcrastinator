@@ -27,8 +27,8 @@ import { fakes, setFake } from '../classic/inline-support.js';
 import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, listState, noWebGL, openCardMenu, pastSummary, sealOf, seedApp, seedList,
-  storedList, storedSettings, storeIdle, toastText, untestable, waitBooted, withSettings,
+  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
+  seedApp, seedList, storedList, storedSettings, storeIdle, swapButtonOf, swapOf, toastText, topButtonOf, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -58,6 +58,8 @@ const undoButton = (page) => page.locator('.toast').getByRole('button', { name: 
 const itemMenu = (menu, name) => menu.getByRole('menuitem', { name, exact: true });
 const swatch = (menu, name) => menu.getByRole('menuitemradio', { name, exact: true });
 const countOfCards = (page) => page.locator('#list .card');
+/** Whether the viewport is wider than the 560 px rule: the bar shows ↑ and ⇄ (v1.4.2). */
+const wide = (page) => page.viewportSize().width > 560;
 
 /** The writes to the task list (its seal too) that the spy of `openList({ spy: true })` recorded. */
 async function taskWrites(page) {
@@ -892,6 +894,8 @@ test('L12. the action bar is hidden and cannot be hit at rest, shows on hover an
   const more = card.getByRole('button', { name: 'More actions for Alpha', exact: true });
   // v1.3.7: the bar's first button is Edit (before ⋯), and it is the one `read` measures
   await expect(acts.getByRole('button').first()).toHaveAccessibleName('Edit Alpha');
+  // Changes on purpose in v1.4.2: a live card's bar is Edit, ↑ Move to top, ⇄ Swap with…, ⋯ (the two new ones are `display: none` at 560 px and narrower)
+  expect(await acts.locator('button').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(['Edit', '↑ Move to top', '⇄ Swap with…', '⋯']);
   const read = () => acts.evaluate((el) => {
     const cs = getComputedStyle(el);
     const btn = el.querySelector('button').getBoundingClientRect();
@@ -941,6 +945,22 @@ test('L12b. the card\'s bar stays shown while its own menu is open, by the mouse
   await expect(card.locator('.acts button[aria-expanded="true"]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
+  // Changes on purpose in v1.4.2: the picker of ⇄ is a menu of the same card: the bar stays shown while it is open (⇄ is `aria-expanded`), and rests when it closes
+  await cardOfApp(page, 'Bravo').first().getByRole('checkbox').focus();
+  await page.mouse.move(2, 2);
+  await expect.poll(opacity, 'at rest before the picker').toBe('0');
+  if (wide(page)) {
+    const { picker } = await swapOf(page, 'Alpha');
+    await expect(picker).toBeVisible();
+    await expect(swapButtonOf(page, 'Alpha')).toHaveAttribute('aria-expanded', 'true');
+    await page.mouse.move(2, 2);
+    await expect.poll(opacity, 'the card has neither hover nor focus; its open picker keeps the bar').toBe('1');
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await cardOfApp(page, 'Bravo').first().getByRole('checkbox').focus();
+    await page.mouse.move(2, 2);
+    await expect.poll(opacity, 'closed: at rest again').toBe('0');
+  }
 });
 
 test('L12c. no hover chrome during a drag: the card under the pointer shows no bar and no hover border (FX6-5)', async ({ page }) => {
@@ -950,6 +970,9 @@ test('L12c. no hover chrome during a drag: the card under the pointer shows no b
   const bar = (title) => cardOfApp(page, title).first().locator('.acts').evaluate((el) => getComputedStyle(el).opacity);
   const at = await dragCard(page, 'Alpha', 'Charlie', { hold: true });
   await expect(page.locator('html[data-dragging]')).toHaveCount(1);
+  // Changes on purpose in v1.4.2: no insert line is drawn during a drag (`[data-dragging] .ins { visibility: hidden }`), and they are back when it ends
+  const lines = () => page.locator('#list .ins').evaluateAll((els) => els.map((el) => getComputedStyle(el).visibility));
+  expect(await lines(), 'one line per card, every one hidden').toEqual(['hidden', 'hidden', 'hidden', 'hidden']);
   await page.mouse.move(at.x, at.y + 12); // inside Charlie's box, off the gap line
   const rest = await border('Delta');
   await expect.poll(() => bar('Charlie'), 'the card under the pointer').toBe('0');
@@ -958,6 +981,7 @@ test('L12c. no hover chrome during a drag: the card under the pointer shows no b
   await page.mouse.up();
   await expect(page.locator('html[data-dragging]')).toHaveCount(0);
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  expect(await lines(), 'the lines are back').toEqual(['visible', 'visible', 'visible', 'visible']);
   await cardOfApp(page, 'Charlie').first().hover();
   await expect.poll(() => bar('Charlie'), 'after the drag the hover shows the bar again').toBe('1');
 });
@@ -1013,7 +1037,28 @@ test('L13b. a read-only store blocks every control with its reason and a forced 
   await itemMenu(menu, 'Duplicate').click({ force: true });
   await swatch(menu, 'Red').click({ force: true });
   await itemMenu(menu, 'Delete').click({ force: true });
+  // Changes on purpose in v1.4.2: the move controls refuse with the store's reason too (the base reason comes before "Already at the top"), in the bar and in the menu,
+  // and the line's click toasts it and opens no dialog
+  for (const name of ['Move to top', 'Move to bottom', 'Swap with…']) {
+    await expect(itemMenu(menu, name)).toHaveAttribute('aria-disabled', 'true');
+    await expect(itemMenu(menu, name)).toHaveAttribute('title', reason);
+    await expect(itemMenu(menu, name)).toHaveAccessibleDescription(reason);
+    await itemMenu(menu, name).click({ force: true });
+  }
   await page.keyboard.press('Escape');
+  for (const btn of [topButtonOf(page, title), swapButtonOf(page, title)]) {
+    await expect(btn).toHaveAttribute('aria-disabled', 'true');
+    await expect(btn).toHaveAttribute('title', reason);
+    if (await btn.isVisible()) {
+      await card.hover();
+      await btn.click({ force: true });
+      await expect(toastOf(page)).toHaveText(reason);
+    }
+  }
+  await expect(insertButtonOf(page, title), 'the line is drawn').toHaveCount(1);
+  await insertOf(page, title);
+  await expect(toastOf(page)).toHaveText(reason);
+  await expect(page.locator('dialog[open]'), 'the line opens nothing').toHaveCount(0);
   await dragCard(page, title, 'Shares the icon only');
   await expect(toastOf(page)).toHaveText(reason);
   await titlesAre(page, 'active', ['Shares icon and attachment', 'Shares icon and attachment (copy)', 'Shares the icon only']);

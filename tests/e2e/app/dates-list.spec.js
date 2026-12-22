@@ -31,7 +31,7 @@ import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { CREATED_NOT_SAVED } from '../../../src/ui/sort.js';
 import {
-  DATES_NOW, cardOfApp, cardTitles, completedSummary, createdLines, createdMenuItem, createdSwitch, listState, moreButton, noWebGL, openDates,
+  DATES_NOW, cardOfApp, cardTitles, completedSummary, createdLines, createdMenuItem, createdSwitch, listState, moreButton, noWebGL, openCardMenu, openDates,
   openSettingsDialog, particlesState, seedFixtureLocal, settingsWriteLog, storedList, storedSettings, storeIdle, toggleCreatedItem, waitBooted,
 } from './support.js';
 
@@ -368,6 +368,16 @@ test('DL7. checking a task off: it stays in Active for 0.6 s with its place kept
   await expect(card).toHaveClass(/\bdone\b/);
   await expect(card).toHaveClass(/\bcompleting\b/);
   await expect(card.locator('.drag-handle'), 'the handle keeps its place for the hold').toHaveCount(1);
+  // Changes on purpose in v1.4.2: a held card is completed, so it has neither ↑ nor ⇄, no insert line, and its menu holds no move item
+  await expect(card.locator('.move-top, .move-swap, .ins'), 'a held card is not live').toHaveCount(0);
+  await expect(card.locator('.acts button')).toHaveText(['Edit', '⋯']);
+  {
+    const menu = await openCardMenu(page, title);
+    for (const name of ['Move to top', 'Move to bottom', 'Swap with…']) await expect(menu.getByRole('menuitem', { name, exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await box.focus(); // the menu gave the focus back to ⋯; the focus rule below starts from the checkbox
+  }
   expect(await cardTitles(page, 'active'), 'still in Active under the hold').toContain(title);
   await expect(page.locator('#active-count'), 'the counts moved at once').toHaveText(String(ACTIVE.length - 1));
   await expect(completedSummary(page)).toHaveText(`Completed (${COMPLETED.length + 1})`);

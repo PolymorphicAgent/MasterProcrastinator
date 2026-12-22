@@ -125,7 +125,11 @@ test('EL1. the event cards and the three sections, in order, with their counts @
   await expect(card.locator('.due')).toHaveClass('due');
   for (const word of ['today', 'overdue', 'tomorrow', 'due ']) expect(await card.locator('.due').textContent(), `no "${word}" in an event's label`).not.toContain(word);
   await expect(card.locator('.drag-handle')).toHaveCount(1);
-  await expect(card.getByRole('button')).toHaveText(['Edit', '✕ Dismiss', '⋯']);
+  // Changes on purpose in v1.4.2: an Active event's bar is Edit, ↑ Move to top, ⇄ Swap with…, ✕ Dismiss, ⋯ (the two new buttons are `display: none` at 560 px and
+  // narrower, where ⋯ has them, so only the visible ones are in the accessibility tree there: EL13's narrow bar is unchanged)
+  expect(await card.locator('.acts button').evaluateAll((els) => els.map((el) => el.textContent)), 'the bar in DOM order').toEqual(['Edit', '↑ Move to top', '⇄ Swap with…', '✕ Dismiss', '⋯']);
+  await expect(card.locator('.acts').getByRole('button')).toHaveText(page.viewportSize().width > 560 ? ['Edit', '↑ Move to top', '⇄ Swap with…', '✕ Dismiss', '⋯'] : ['Edit', '✕ Dismiss', '⋯']);
+  await expect(card.getByRole('button'), 'and the insert line\'s pill after the bar').toHaveText([...(page.viewportSize().width > 560 ? ['Edit', '↑ Move to top', '⇄ Swap with…', '✕ Dismiss', '⋯'] : ['Edit', '✕ Dismiss', '⋯']), '＋ New task here']);
   // an all-day event and a start-only event
   await expect(cardOfApp(page, 'Library day').first().locator('.due')).toHaveText('Sat, Dec 19');
   await expect(cardOfApp(page, 'Library day').first().locator('.loc')).toHaveCount(0);

@@ -23,7 +23,9 @@ import { sealedLocal } from '../../helpers/seal.js';
 import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { fakeLog, fakes, heldCount, legacy, releaseHeld } from '../classic/inline-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
-import { cardOfApp, cardTitles, completedSummary, downloadOf, noWebGL, openCardMenu, seedApp, storeIdle, storedList, waitBooted } from './support.js';
+import {
+  cardOfApp, cardTitles, completedSummary, downloadOf, insertButtonOf, noWebGL, openCardMenu, seedApp, storeIdle, storedList, swapButtonOf, swapEntry, swapOf, topButtonOf, waitBooted,
+} from './support.js';
 
 test.beforeEach(async ({ context, browserName }) => {
   test.skip(browserName === 'webkit', "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only there and nothing moves");
@@ -36,6 +38,7 @@ const FIXTURE = 'v1-classic-legacy-inline';
 const ICON_TITLE = 'Inline icon and two attachments';
 const ONLY_TITLE = 'Attachment-only, one dropped';
 const PLAIN_TITLE = 'Plain task';
+const LIVE_TITLE = 'Live plain task';
 const NO_ID = 'Inline file without an id';
 /** Every inline body of the fixture, base64 (the PNG icon, note.txt, second.txt and only.txt), and the id-less item's. */
 const BODIES = ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'aGVsbG8gaW5saW5l', 'c2Vjb25kIGlubGluZQ==', 'b25seSBvbmU=', Buffer.from('no id body').toString('base64')];
@@ -58,10 +61,12 @@ function noIdItem() {
  * Seed the fixture (with the id-less item when `withNoId`) and open `/` with `config` for `fakes()`, the storage spy on, once ready. Resolves
  * the seeded list.
  */
-async function open(page, config, { withNoId = false } = {}) {
+async function open(page, config, { withNoId = false, withLive = false } = {}) {
   const { list: base } = await seedApp(page, FIXTURE);
-  const list = withNoId ? [...base, noIdItem()] : base;
-  if (withNoId) await seedApp(page, FIXTURE, { local: sealedLocal(list) });
+  // v1.4.2: `withLive` appends an Active task with no files, the card whose picker lists the inline ones
+  const live = { id: 't_live_plain', title: LIVE_TITLE, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000 };
+  const list = [...base, ...(withNoId ? [noIdItem()] : []), ...(withLive ? [live] : [])];
+  if (withNoId || withLive) await seedApp(page, FIXTURE, { local: sealedLocal(list) });
   await fakes(page, config);
   await page.addInitScript(STORAGE_SPY);
   await page.goto(REAL_URL);
@@ -71,15 +76,55 @@ async function open(page, config, { withNoId = false } = {}) {
 
 const taskWrites = async (page) => (await spyLog(page)).filter((w) => w.key === 'hw.tasks' || w.key === 'hw.tasksSeal');
 
+/**
+ * v1.4.2: an inline card's move controls refuse with `reason` (↑ and ⇄ of the bar, the three ⋯ items), and its entry in another card's picker is disabled with it.
+ * Forced clicks on every one of them write nothing (the caller checks the writes). `pickerOwner` is the title of a card whose picker lists `titles`.
+ */
+async function expectMoveRefused(page, titles, reason, pickerOwner) {
+  for (const title of titles) {
+    for (const btn of [topButtonOf(page, title), swapButtonOf(page, title)]) {
+      await expect(btn, title).toHaveAttribute('aria-disabled', 'true');
+      await expect(btn).toHaveAttribute('title', reason);
+      if (await btn.isVisible()) {
+        await cardOfApp(page, title).first().hover();
+        await btn.click({ force: true });
+        await expect(toastOf(page)).toHaveText(reason);
+      }
+    }
+    const menu = await openCardMenu(page, title);
+    for (const name of ['Move to top', 'Move to bottom', 'Swap with…']) {
+      await expect(itemMenu(menu, name), `${title}: ${name}`).toHaveAttribute('aria-disabled', 'true');
+      await expect(itemMenu(menu, name)).toHaveAttribute('title', reason);
+      await expect(itemMenu(menu, name)).toHaveAccessibleDescription(reason);
+      await itemMenu(menu, name).click({ force: true });
+    }
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
+  const { picker } = await swapOf(page, pickerOwner);
+  await expect(picker).toBeVisible();
+  for (const title of titles) {
+    const entry = swapEntry(picker, title);
+    await expect(entry, `${title}'s entry in ${pickerOwner}'s picker`).toHaveAttribute('aria-disabled', 'true');
+    await expect(entry).toHaveAttribute('title', reason);
+    await expect(entry).toHaveAccessibleDescription(reason);
+    await entry.click({ force: true });
+    await expect(picker, 'a disabled entry does not close the picker').toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+}
+
 test('LI1. inline cards say their files are not in storage and block every control that changes them; only Delete is left', async ({ page }) => {
-  const list = await open(page, { putFail: 'files' }, { withNoId: true });
+  // Changes on purpose in v1.4.2: the seed has a fifth card, an Active task with no files (`withLive`), so there is a card whose picker lists the inline ones
+  const list = await open(page, { putFail: 'files' }, { withNoId: true, withLive: true });
   const seeded = await rawList(page);
-  await expect(page.locator('#list .card')).toHaveCount(4);
+  await expect(page.locator('#list .card')).toHaveCount(5);
   // the fault is the one briefed: the pre2 backup exists and no file record was written
   const ids = (await readFiles(page)).map((f) => f.id);
   expect(ids.some((id) => id.startsWith('b_pre2_'))).toBe(true);
   expect(ids.filter((id) => id.startsWith('f_'))).toEqual([]);
-  await expect(page.locator('#app-status')).toHaveText('Loaded 4 items.');
+  await expect(page.locator('#app-status')).toHaveText('Loaded 5 items.');
 
   // the item without an id cannot be deleted here either (first: on a phone it is the card at the bottom, and a toast would cover its bar)
   const card = cardOfApp(page, NO_ID).first();
@@ -117,6 +162,13 @@ test('LI1. inline cards say their files are not in storage and block every contr
     await expect(itemMenu(menu, 'Delete'), 'Delete is the one control left').not.toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('Escape');
   }
+
+  // Changes on purpose in v1.4.2: their move controls refuse with `moveInline` (an inline item is never moved: roadmap 4.4), also the one with no id, and their entries
+  // in the plain card's picker are disabled; the plain card has no such reason; a line is drawn under an inline card that has an id (a new item touches no neighbour)
+  await expectMoveRefused(page, [NO_ID, ICON_TITLE, ONLY_TITLE], WORDS.moveInline, LIVE_TITLE);
+  await expect(topButtonOf(page, LIVE_TITLE)).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(insertButtonOf(page, ICON_TITLE)).toHaveCount(1);
+  await expect(cardOfApp(page, NO_ID).first().locator('.ins')).toHaveCount(0);
 
   // nothing was written, and the page holds no inline body: every attribute value and text node under #list
   expect(await taskWrites(page)).toEqual([]);
@@ -206,7 +258,7 @@ test('LI4. another card of the same list changes and is stored; the inline cards
 });
 
 test('LI5. while the files move the cards say so and refuse with that reason; once they have moved the cards are writable with no reload', async ({ page }) => {
-  await open(page, { holdComplete: 'files' });
+  await open(page, { holdComplete: 'files' }, { withLive: true }); // v1.4.2: with an Active task with no files, whose picker lists the others
   const first = cardOfApp(page, ICON_TITLE).first();
   await expect(first.locator('.inline-mark')).toHaveText(WORDS.moving);
   await expect.poll(() => heldCount(page)).toBeGreaterThanOrEqual(1);
@@ -216,6 +268,8 @@ test('LI5. while the files move the cards say so and refuse with that reason; on
   await expect(box).toHaveAccessibleDescription(WORDS.movingReason);
   await box.click({ force: true });
   await expect(toastOf(page)).toHaveText(WORDS.movingReason);
+  // Changes on purpose in v1.4.2: the move controls say the same while the files move, and the cards' picker entries are disabled with it
+  await expectMoveRefused(page, [ICON_TITLE, ONLY_TITLE], WORDS.movingReason, LIVE_TITLE);
   // release at once (a put's deadline is 10 s), and the move finishes
   await releaseHeld(page);
   await expect(first.locator('.inline-mark')).toHaveCount(0);
@@ -223,6 +277,10 @@ test('LI5. while the files move the cards say so and refuse with that reason; on
   const stored = await storedList(page);
   expect(JSON.stringify(stored), 'the data moved out of the list').not.toContain('dataURL');
   expect(stored[0].iconId).toMatch(/^f_[a-z0-9]+$/);
+  // v1.4.2: the move controls are writable too, with no reload: the first card's ↑ is only "Already at the top", ⇄ lists the plain card
+  await expect(topButtonOf(page, ONLY_TITLE)).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(swapButtonOf(page, ICON_TITLE)).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(topButtonOf(page, ICON_TITLE)).toHaveAttribute('title', WORDS.atTop);
   // writable without a reload
   await box.click();
   await expect(toastOf(page)).toHaveText(`${WORDS.completed(ICON_TITLE)}Undo`);
