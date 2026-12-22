@@ -8,6 +8,10 @@
 // particles section (v1.3.4; `particles` is the page's particle control, required). When the dialog closes, by any way, the tabs' media
 // listener and both Appearance sections' subscriptions end.
 //
+// v1.4.1 (item 11): `created` (required: the page's "Show date created" control of src/ui/sort.js, `state`, `change`, `onChange`) is checked after `data`, `tab` and `focus`.
+// General holds its switch (About's `label.switch` pattern): it always shows `created.state().on` (at open and from `created.onChange`, never its own `checked`), so another
+// tab's change shows while the dialog is open and a failed save leaves the switch and the cards on the page's value; a `failed` result toasts CREATED_NOT_SAVED.
+//
 // v1.3.9: `local` (the page's local adapter; required in real mode by `buildAbout`, which checks it when About is built) goes to About's "Always open
 // classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
@@ -23,6 +27,8 @@ import { buildAbout } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
 import { buildParticles } from './particles.js';
+import { CREATED_NOT_SAVED } from '../sort.js';
+import { showToast } from '../toasts.js';
 
 export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'general', label: 'General' }),
@@ -32,7 +38,10 @@ export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'about', label: 'About' }),
 ]);
 
-export const GENERAL_TEXT = 'More settings arrive in later versions: the date a task was created, a default color and icon, and where the search and sort tools live.';
+export const GENERAL_TEXT = 'More settings arrive in later versions: a default color and icon, and where the search and sort tools live.';
+/** v1.4.1 (item 11): General's one switch, "Show date created", bound to the page's `created` control (the toolbar ⋯ item is the same value). */
+export const CREATED_SWITCH_LABEL = 'Show date created on cards';
+export const CREATED_SWITCH_HINT = 'A small “created Nov 28” line on each card.';
 export const NOTIFICATIONS_TEXT = 'Reminders need a reminder server. They arrive in version 1.8.';
 /** The Data sections a deep link can focus (the headings `#data-<name>`). */
 export const DATA_FOCUS = Object.freeze(['storage', 'export', 'import', 'backups']);
@@ -54,6 +63,58 @@ function goTo(doc, tabs, tab, focus) {
     const heading = doc.getElementById(`data-${focus}`);
     if (heading !== null && heading !== undefined) heading.focus();
   }
+}
+
+let createdCount = 0;
+
+/** General's "Show date created" switch: { element, dispose }. It shows `created.state().on` and writes only through `created.change`. */
+function buildCreatedSwitch(doc, created) {
+  const input = doc.createElement('input');
+  input.type = 'checkbox';
+  input.id = `mp-general-created-${++createdCount}`;
+  input.setAttribute('role', 'switch');
+  input.setAttribute('aria-labelledby', `${input.id}-label`);
+  input.setAttribute('aria-describedby', `${input.id}-hint`);
+  const name = doc.createElement('b');
+  name.id = `${input.id}-label`;
+  name.textContent = CREATED_SWITCH_LABEL;
+  const small = doc.createElement('small');
+  small.id = `${input.id}-hint`;
+  small.textContent = CREATED_SWITCH_HINT;
+  const text = doc.createElement('span');
+  text.append(name, small);
+  const label = doc.createElement('label');
+  label.className = 'switch';
+  label.append(text, input);
+
+  const sync = () => {
+    input.checked = created.state().on === true;
+  };
+  sync();
+  input.addEventListener('change', () => {
+    let result;
+    try {
+      result = created.change(input.checked);
+    } catch (error) {
+      sync();
+      setTimeout(() => { throw error; }, 0); // a caller's mistake, not the user's to see
+      return;
+    }
+    // The control shows the user's value at once (its `onChange` ran), so the switch already agrees; a failed save leaves both on the page's value.
+    Promise.resolve(result).then((res) => {
+      if (res !== null && typeof res === 'object' && res.status === 'failed') showToast(doc, { text: CREATED_NOT_SAVED, kind: 'error' });
+    });
+  });
+  const off = created.onChange(sync);
+  let ended = false;
+  return {
+    element: label,
+    dispose() {
+      if (ended) return;
+      ended = true;
+      off();
+    },
+  };
 }
 
 function hint(doc, ...parts) {
@@ -80,6 +141,10 @@ export function openSettings(doc, options) {
   if (data === null || typeof data !== 'object') throw fail('data must be the Data tab\'s surfaces');
   if (tab !== undefined && !SETTINGS_TABS.some((t) => t.id === tab)) throw fail('tab must be the id of a tab');
   if (focus !== undefined && !DATA_FOCUS.includes(focus)) throw fail('focus must be storage, export, import or backups');
+  const { created } = options;
+  if (created === null || typeof created !== 'object' || ['state', 'change', 'onChange'].some((m) => typeof created[m] !== 'function')) {
+    throw fail('created must be a created control');
+  }
   if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
     throw fail('local must be the local adapter in real mode'); // About's switch needs it; a late TypeError would be an unhandled rejection
   }
@@ -119,7 +184,8 @@ export function openSettings(doc, options) {
   openTabs = tabs;
   lastTab = tabs.selected();
 
-  panels.general.append(hint(doc, GENERAL_TEXT));
+  const createdSwitch = buildCreatedSwitch(doc, created);
+  panels.general.append(createdSwitch.element, hint(doc, GENERAL_TEXT));
   const appearance = buildAppearance(doc, { theme });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
@@ -141,6 +207,7 @@ export function openSettings(doc, options) {
     appearance.dispose();
     particleSection.dispose();
     dataTab.dispose();
+    createdSwitch.dispose();
     if (open === d) {
       open = null;
       openTabs = null;

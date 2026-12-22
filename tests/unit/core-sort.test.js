@@ -4,11 +4,15 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): seeding ignored when `mp.settings`
 // has other fields (a stored `sort` read as `'manual'` whenever the object has another key, or classic's key read only for an empty object).
+// v1.4.1 (item 1), `showCreatedOf` / `showCreatedPatch` must fail on: `showCreatedOf` true for a truthy string; the patch built from
+// `settingsView` (a first write would store the seeded sort and particle values); `on` not checked as a boolean.
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, sortOf, sortPatch,
+  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, showCreatedOf,
+  showCreatedPatch, sortOf, sortPatch,
 } from '../../src/core/schema.js';
 
 describe('the constants', () => {
@@ -151,5 +155,77 @@ describe('filterTypePatch', () => {
     }
     assert.throws(() => filterTypePatch(null, 'events'), TypeError);
     assert.throws(() => filterTypePatch(settingsView({}), 'events'), (e) => e instanceof TypeError && /filterTypePatch/.test(e.message));
+  });
+});
+
+// ---------- the created date (v1.4.1, brief item 1; roadmap section 4.5 "showCreated") ----------
+
+describe('showCreatedOf', () => {
+  test('a stored boolean is the user\'s (stored: true); nothing stored shows off (stored: false)', () => {
+    assert.deepEqual({ ...showCreatedOf({ showCreated: true }) }, { on: true, stored: true });
+    assert.deepEqual({ ...showCreatedOf({ showCreated: false }) }, { on: false, stored: true });
+    assert.deepEqual({ ...showCreatedOf({}) }, { on: false, stored: false });
+    assert.deepEqual({ ...showCreatedOf({ sort: 'title', particles: {} }) }, { on: false, stored: false });
+  });
+
+  test('a stored non-boolean shows off, is not stored, and is never an inherited key', () => {
+    for (const bad of ['true', 'yes', '', 1, 0, null, [], [true], {}, { on: true }]) {
+      assert.deepEqual({ ...showCreatedOf({ showCreated: bad }) }, { on: false, stored: false }, JSON.stringify(bad));
+    }
+    assert.deepEqual({ ...showCreatedOf(Object.create({ showCreated: true })) }, { on: false, stored: false });
+  });
+
+  test('every showCreated case of v2-perm-settings.json: a boolean shows, anything else is off with stored: false', () => {
+    const data = JSON.parse(fs.readFileSync(new URL('../fixtures/v2-perm-settings.json', import.meta.url), 'utf8'));
+    const cases = data.cases.filter((c) => c.key === 'mp.settings' && /^showCreated:/.test(c.name));
+    assert.equal(cases.length, 6);
+    for (const c of cases) {
+      const v = c.value.showCreated;
+      const want = typeof v === 'boolean' ? { on: v, stored: true } : { on: false, stored: false };
+      assert.deepEqual({ ...showCreatedOf(c.value) }, want, c.name);
+    }
+  });
+
+  test('the result is frozen, and a non-object raw is a TypeError naming the function', () => {
+    assert.ok(Object.isFrozen(showCreatedOf({})));
+    for (const bad of [null, undefined, 'x', 5, []]) assert.throws(() => showCreatedOf(bad), (e) => e instanceof TypeError && /^showCreatedOf: /.test(e.message));
+  });
+});
+
+describe('showCreatedPatch', () => {
+  test('what the page already shows is null, stored or default', () => {
+    assert.equal(showCreatedPatch({}, false), null, 'the default is off: the first write is only for turning it on');
+    assert.equal(showCreatedPatch({ showCreated: true }, true), null);
+    assert.equal(showCreatedPatch({ showCreated: false }, false), null);
+    assert.equal(showCreatedPatch({ showCreated: 'yes' }, false), null, 'a non-boolean shows off');
+  });
+
+  test('a first write from nothing is { showCreated: true } and adds nothing else; a seeded sort or particle value is never stored', () => {
+    assert.deepEqual(showCreatedPatch({}, true), { showCreated: true });
+    assert.deepEqual(Object.keys(showCreatedPatch({}, true)), ['showCreated']);
+    const out = showCreatedPatch({ particles: { on: false } }, true);
+    assert.deepEqual(out, { particles: { on: false }, showCreated: true });
+    assert.equal(Object.hasOwn(out, 'sort'), false);
+    assert.equal(Object.hasOwn(out.particles, 'count'), false);
+    assert.equal(Object.hasOwn(out.particles, 'max'), false);
+  });
+
+  test('another value is the patched settings: showCreated set, every other and unknown field kept, key order kept', () => {
+    const raw = { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, showCreated: true };
+    const out = showCreatedPatch(raw, false);
+    assert.deepEqual(out, { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, showCreated: false });
+    assert.deepEqual(Object.keys(out), Object.keys(raw));
+    assert.equal(raw.showCreated, true, 'raw is not changed');
+    assert.deepEqual(showCreatedPatch({ showCreated: 'yes' }, true), { showCreated: true }, 'an invalid stored value is replaced by a real one');
+    assert.deepEqual(showCreatedPatch({ showCreated: true }, false), patchSettings({ showCreated: true }, { showCreated: false }));
+    assert.equal(settingsView(showCreatedPatch({}, true)).showCreated, true);
+  });
+
+  test('an on that is not a boolean is a TypeError naming the function and not the value; a view is not a raw', () => {
+    for (const bad of ['', 'true', 'bogus-value', 1, 0, null, undefined, {}, [true]]) {
+      assert.throws(() => showCreatedPatch({}, bad), (e) => e instanceof TypeError && /^showCreatedPatch: /.test(e.message) && !e.message.includes('bogus-value'));
+    }
+    assert.throws(() => showCreatedPatch(null, true), TypeError);
+    assert.throws(() => showCreatedPatch(settingsView({}), true), (e) => e instanceof TypeError && /showCreatedPatch/.test(e.message));
   });
 });

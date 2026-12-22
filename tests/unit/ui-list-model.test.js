@@ -8,12 +8,15 @@
 // v1.4.0 (item 6): Past chosen by `completed` alone; `canRestore` without the over check; a task's location matched by the query; `past` left out of `sameModel`; no
 // `dragFilter` branch; the tasks filter letting events through; the year always shown on an event's label; the sort applied to Past; `clearEvents` worded as `clear`;
 // the dismissed and Past tags swapped; an event keeping its icon; a badge day with a leading zero; `canDismiss` ignoring past.
+// v1.4.1 (item 3): `>` for `>=` at the due instant; untimed first in `dueAsc`; `dueDesc` not reversing the time order; `created` (and `doneOn`, `held`, the bell) left out of
+// `sameModel`; the bell on a completed task; `hold` ignored (a held task in Completed); a held event; the year always shown or never shown in a completed or created line;
+// an out-of-range stamp read as a date; a date-only task overdue on its day.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, readOnlyText, repeatReasons, resultText,
+  ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, readOnlyText, repeatReasons, resultText,
   sameModel, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
@@ -322,7 +325,7 @@ describe('cardModel', () => {
     const v = view({ id: 't_1', title: 'Write', description: 'see **it**', color: '#7c3aed', due: '2026-12-20', iconId: 'f_icon1', completed: false }, 3);
     const m = cardModel(v, ctx());
     assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason',
-      'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore']);
+      'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore', 'doneOn', 'created', 'bell', 'held']);
     assert.equal(m.key, 'k');
     assert.equal(m.id, 't_1');
     assert.equal(m.title, 'Write');
@@ -339,6 +342,8 @@ describe('cardModel', () => {
     assert.equal(m.deleteReason, null);
     // v1.4.0 (item 6): a task has the event fields at rest
     assert.deepEqual([m.kind, m.past, m.dismissed, m.over, m.tag, m.location, m.badge, m.canDismiss, m.canRestore], ['task', false, false, false, null, '', null, false, false]);
+    // v1.4.1 (item 3): nothing of the new lines at rest
+    assert.deepEqual([m.doneOn, m.created, m.bell, m.held], [null, null, null, false]);
     assert.equal(Object.isFrozen(m), true);
     assert.equal(Object.isFrozen(m.attachments), true);
   });
@@ -1217,5 +1222,368 @@ describe('resultText and ACTIONS of events (v1.4.0)', () => {
     assert.deepEqual(shown('undoUpdates', { status: 'written', restored: [], skipped: [{ fields: [{ field: 'completed', reason: 'changed' }] }], missing: [] }),
       { text: WORDS.undoChanged, kind: 'error', undo: false }, 'an Undo after classic un-completed the event: reported, never overwritten');
     assert.equal(shown('undoClear', { status: 'written', reinserted: ['a'], skipped: [] }), null);
+  });
+});
+
+// ---------- v1.4.1 (item 3): the due time, the order within a date, the hold, the metaline ----------
+
+const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
+
+describe('the words of v1.4.1', () => {
+  test('the exact strings', () => {
+    assert.equal(WORDS.overdueNow, 'overdue');
+    assert.equal(WORDS.completedOn('Dec 2'), 'completed Dec 2');
+    assert.equal(WORDS.completedUnknown, 'completed (date unknown)');
+    assert.equal(WORDS.createdOn('Nov 28'), 'created Nov 28');
+    assert.equal(WORDS.createdUnknown, 'created (date unknown)');
+    assert.equal(WORDS.reminders(['1 hour before']), 'Reminders: 1 hour before');
+    assert.equal(WORDS.reminders(['1 hour before', '1 day before']), 'Reminders: 1 hour before, 1 day before');
+    assert.equal(COMPLETE_HOLD_MS, 600);
+  });
+});
+
+describe('dueLabel: the due time and the passed rule (v1.4.1, item 3)', () => {
+  const lbl = (raw, now) => ({ ...dueLabel(view(raw), TODAY, now) });
+
+  test('each example of the brief, at 10:00 today', () => {
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '14:00' }, NOW), { text: 'Today 2:00 PM • due today', state: 'today' });
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '08:30' }, NOW), { text: 'Today 8:30 AM • overdue', state: 'overdue' });
+    assert.deepEqual(lbl({ due: '2026-12-16', dueTime: '17:00' }, NOW), { text: 'Dec 16, 2026 5:00 PM • overdue 3 days', state: 'overdue' });
+    assert.deepEqual(lbl({ due: '2026-12-02', dueTime: '23:59', completed: true }, NOW), { text: 'Dec 2, 2026 11:59 PM', state: 'none' });
+    assert.deepEqual(lbl({ due: '2026-12-20', dueTime: '23:59' }, NOW), { text: 'Dec 20, 2026 11:59 PM • due tomorrow', state: 'upcoming' });
+    assert.deepEqual(lbl({ due: '2026-12-25', dueTime: '00:00' }, NOW), { text: 'Dec 25, 2026 12:00 AM • due in 6 days', state: 'upcoming' });
+  });
+
+  test('without now there is no passed rule: every two-argument row keeps its text', () => {
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '08:30' }), { text: 'Today 8:30 AM • due today', state: 'today' });
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '08:30' }, undefined), { text: 'Today 8:30 AM • due today', state: 'today' });
+  });
+
+  test('the instant: one ms before is due today, at the instant it is overdue', () => {
+    const due = at(2026, 12, 19, 14, 0);
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '14:00' }, due - 1), { text: 'Today 2:00 PM • due today', state: 'today' });
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '14:00' }, due), { text: 'Today 2:00 PM • overdue', state: 'overdue' });
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '14:00' }, due + 1), { text: 'Today 2:00 PM • overdue', state: 'overdue' });
+  });
+
+  test('a date-only task stays "due today" until the day ends, at any time of day', () => {
+    for (const now of [at(2026, 12, 19, 0, 0), at(2026, 12, 19, 14, 0), at(2026, 12, 19, 23, 59)]) {
+      assert.deepEqual(lbl({ due: '2026-12-19' }, now), { text: 'Today • due today', state: 'today' });
+    }
+  });
+
+  test('a completed timed task shows its date and time and nothing about the passed moment', () => {
+    assert.deepEqual(lbl({ due: '2026-12-19', dueTime: '08:30', completed: true }, NOW), { text: 'Dec 19, 2026 8:30 AM', state: 'none' });
+  });
+
+  test('a time on a view without a date is stale: No date, no time; an invalid 9:30 shows no time at all', () => {
+    assert.deepEqual(lbl({ due: '', dueTime: '09:30' }, NOW), { text: 'No date', state: 'none' });
+    assert.deepEqual(lbl({ due: '', dueTime: '09:30', completed: true }, NOW), { text: 'No date', state: 'none' });
+    assert.deepEqual(lbl({ due: '2026-12-21', dueTime: '9:30' }, NOW), { text: 'Dec 21, 2026 • due in 2 days', state: 'upcoming' });
+    // a hand-built view object that holds the invalid text as it is
+    assert.deepEqual({ ...dueLabel({ due: '2026-12-19', dueTime: '9:30' }, TODAY, NOW) }, { text: 'Today • due today', state: 'today' });
+    assert.deepEqual({ ...dueLabel({ due: '2026-12-19', dueTime: 930 }, TODAY, NOW) }, { text: 'Today • due today', state: 'today' });
+  });
+
+  test('an untimed view\'s text is exactly today\'s, with or without now', () => {
+    for (const raw of [{ due: '' }, { due: '2026-12-19' }, { due: '2026-12-20' }, { due: '2026-12-18' }, { due: '2026-12-01', completed: true }]) {
+      assert.deepEqual(lbl(raw, NOW), lbl(raw), JSON.stringify(raw));
+    }
+  });
+
+  test('a time in a spring-forward gap moves forward: 2026-03-08 02:30 in New York is 03:30', () => {
+    const saved = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const day = '2026-03-08';
+      const gap = new Date(2026, 2, 8, 3, 30).getTime();
+      assert.equal(new Date(gap).getHours(), 3, 'the zone took effect');
+      const l = (now) => ({ ...dueLabel(view({ due: day, dueTime: '02:30' }), day, now) });
+      assert.deepEqual(l(gap - 1), { text: 'Today 2:30 AM • due today', state: 'today' });
+      assert.deepEqual(l(gap), { text: 'Today 2:30 AM • overdue', state: 'overdue' });
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  });
+
+  test('now must be a finite number when given; an event keeps its own label', () => {
+    for (const bad of [NaN, Infinity, '5', null, {}]) assert.throws(() => dueLabel(view({}), TODAY, bad), /^TypeError: dueLabel: now must be a finite number$/, String(bad));
+    const e = ev({ dueTime: '08:30', endTime: '09:00' });
+    assert.deepEqual({ ...dueLabel(e, TODAY, NOW) }, { ...dueLabel(e, TODAY) });
+    assert.equal(dueLabel(e, TODAY, NOW).state, 'none');
+  });
+
+  test('cardModel passes its now: the same task is due today before the instant and overdue after', () => {
+    const v = view({ due: '2026-12-19', dueTime: '14:00' });
+    assert.equal(cardModelAt(v, { key: 'k', today: TODAY, now: at(2026, 12, 19, 13, 59) }).due.state, 'today');
+    assert.deepEqual({ ...cardModelAt(v, { key: 'k', today: TODAY, now: at(2026, 12, 19, 14, 0) }).due }, { text: 'Today 2:00 PM • overdue', state: 'overdue' });
+  });
+});
+
+describe('arrange: the order within a date (v1.4.1, item 3)', () => {
+  const trio = [
+    view({ title: 'untimed', due: '2026-12-22' }, 0),
+    view({ title: 'seven', due: '2026-12-22', dueTime: '07:15' }, 1),
+    view({ title: 'six pm', due: '2026-12-22', dueTime: '18:00' }, 2),
+    view({ title: 'undated', due: '' }, 3),
+    view({ title: 'earlier day', due: '2026-12-21' }, 4),
+  ];
+
+  test('Due date soonest: the day first, then the times ascending, then date-only items; undated last', () => {
+    assert.deepEqual(titles(arrange(trio, { sort: 'dueAsc' }).active), ['earlier day', 'seven', 'six pm', 'untimed', 'undated']);
+  });
+
+  test('Due date latest: the whole order reversed within a date (date-only first, then the times descending); undated still last', () => {
+    assert.deepEqual(titles(arrange(trio, { sort: 'dueDesc' }).active), ['untimed', 'six pm', 'seven', 'earlier day', 'undated']);
+  });
+
+  test('equal date and time, or both date-only, keep the stored order in both directions', () => {
+    const tie = [
+      view({ title: 'a', due: '2026-12-22', dueTime: '09:00' }, 0),
+      view({ title: 'b', due: '2026-12-22' }, 1),
+      view({ title: 'c', due: '2026-12-22', dueTime: '09:00' }, 2),
+      view({ title: 'd', due: '2026-12-22' }, 3),
+      view({ title: 'e', due: '' }, 4),
+      view({ title: 'f', due: '' }, 5),
+    ];
+    assert.deepEqual(titles(arrange(tie, { sort: 'dueAsc' }).active), ['a', 'c', 'b', 'd', 'e', 'f']);
+    assert.deepEqual(titles(arrange(tie, { sort: 'dueDesc' }).active), ['b', 'd', 'a', 'c', 'e', 'f']);
+  });
+
+  test('a time with no date does not order anything (undated is undated); an invalid time is date-only', () => {
+    const odd = [
+      view({ title: 'stale time', due: '', dueTime: '09:30' }, 0),
+      view({ title: 'dated', due: '2026-12-22' }, 1),
+      view({ title: 'bad time', due: '2026-12-22', dueTime: '9:30' }, 2),
+      view({ title: 'nine', due: '2026-12-22', dueTime: '09:00' }, 3),
+    ];
+    assert.deepEqual(titles(arrange(odd, { sort: 'dueAsc' }).active), ['nine', 'dated', 'bad time', 'stale time']);
+  });
+
+  test('an event counts by its start time, with a task of the same date', () => {
+    const mix = [
+      view({ title: 'task ten', due: '2026-12-22', dueTime: '10:00' }, 0),
+      ev({ title: 'event nine', due: '2026-12-22', dueTime: '09:00', endTime: '12:00' }, 1),
+      ev({ title: 'event all day', due: '2026-12-22' }, 2),
+    ];
+    assert.deepEqual(titles(arrange(mix, { sort: 'dueAsc' }).active), ['event nine', 'task ten', 'event all day']);
+    assert.deepEqual(titles(arrange(mix, { sort: 'dueDesc' }).active), ['event all day', 'task ten', 'event nine']);
+  });
+
+  test('manual and title sorts do not look at times', () => {
+    assert.deepEqual(titles(arrange(trio, { sort: 'manual' }).active), ['untimed', 'seven', 'six pm', 'undated', 'earlier day']);
+  });
+});
+
+describe('arrange: the hold (v1.4.1, item 3)', () => {
+  const list = [
+    view({ title: 'a' }, 0),
+    view({ title: 'b done', completed: true }, 1),
+    view({ title: 'c' }, 2),
+    view({ title: 'd done', completed: true }, 3),
+  ];
+  const held = (keys) => (v) => keys.includes(v.title);
+
+  test('a held completed task is in Active in its manual place; the others stay in Completed', () => {
+    const r = arrange(list, { hold: held(['b done']) });
+    assert.deepEqual(titles(r.active), ['a', 'b done', 'c']);
+    assert.deepEqual(titles(r.completed), ['d done']);
+  });
+
+  test('a held task is ordered as any Active view in a due sort', () => {
+    const dated = [
+      view({ title: 'late', due: '2026-12-30' }, 0),
+      view({ title: 'held early', due: '2026-12-20', completed: true }, 1),
+      view({ title: 'mid', due: '2026-12-25' }, 2),
+    ];
+    assert.deepEqual(titles(arrange(dated, { sort: 'dueAsc', hold: held(['held early']) }).active), ['held early', 'mid', 'late']);
+    assert.deepEqual(titles(arrange(dated, { sort: 'dueAsc', hold: held(['held early']) }).completed), []);
+  });
+
+  test('without hold, or with one that says no, nothing changes', () => {
+    assert.deepEqual(titles(arrange(list).completed), ['b done', 'd done']);
+    assert.deepEqual(titles(arrange(list, { hold: () => false }).completed), ['b done', 'd done']);
+    assert.deepEqual(titles(arrange(list, { hold: () => 'yes' }).completed), ['b done', 'd done'], 'only true holds');
+  });
+
+  test('an event is never held: a dismissed one is Past whatever hold says', () => {
+    const mix = [ev({ title: 'dismissed', completed: true }, 0), view({ title: 'task done', completed: true }, 1)];
+    const r = arrange(mix, { hold: () => true });
+    assert.deepEqual(titles(r.past), ['dismissed']);
+    assert.deepEqual(titles(r.active), ['task done']);
+  });
+
+  test('an active view is never asked about, a held view the filters drop is dropped', () => {
+    const asked = [];
+    arrange(list, { hold: (v) => { asked.push(v.title); return false; } });
+    assert.deepEqual(asked, ['b done', 'd done']);
+    assert.deepEqual(titles(arrange(list, { query: 'd done', hold: () => true }).active), ['d done']);
+  });
+
+  test('a hold that is not a function is a TypeError naming arrange', () => {
+    for (const bad of [true, 'x', 5, null, {}]) assert.throws(() => arrange(list, { hold: bad }), /^TypeError: arrange: hold must be a function$/, String(bad));
+  });
+});
+
+describe('cardModel: the completed line, the created line, the bell and the hold (v1.4.1, item 3)', () => {
+  const m = (raw, extra = {}) => cardModelAt(view(raw), ctxAt(extra));
+  const dec2 = at(2026, 12, 2, 12);
+  const nov30 = at(2025, 11, 30, 12);
+
+  test('doneOn: a completed task says completed with the short date, the year when it is not this year', () => {
+    assert.equal(m({ completed: true, completedAt: dec2 }).doneOn, 'completed Dec 2');
+    assert.equal(m({ completed: true, completedAt: nov30 }).doneOn, 'completed Nov 30, 2025');
+    assert.equal(m({ completed: true, completedAt: at(2027, 1, 2, 12) }).doneOn, 'completed Jan 2, 2027');
+  });
+
+  test('doneOn: no stamp, or one that is no date, is "(date unknown)", and nothing is stamped', () => {
+    assert.equal(m({ completed: true }).doneOn, WORDS.completedUnknown);
+    assert.equal(m({ completed: true, completedAt: null }).doneOn, WORDS.completedUnknown);
+    assert.equal(m({ completed: true, completedAt: 8.64e15 + 1 }).doneOn, WORDS.completedUnknown, 'out of the range of a Date');
+    assert.equal(m({ completed: true, completedAt: -8.64e15 - 1 }).doneOn, WORDS.completedUnknown);
+    assert.equal(cardModelAt({ ...view({ completed: true }), completedAt: NaN }, ctxAt()).doneOn, WORDS.completedUnknown, 'a hand-built view');
+    assert.equal(cardModelAt({ ...view({ completed: true }), completedAt: '1700000000000' }, ctxAt()).doneOn, WORDS.completedUnknown, 'not a number');
+  });
+
+  test('doneOn: null for an active task, for a task that is not completed but has a stamp, and for an event (it shows Dismissed)', () => {
+    assert.equal(m({}).doneOn, null);
+    assert.equal(m({ completed: false, completedAt: dec2 }).doneOn, null);
+    assert.equal(cardModelAt(ev({ completed: true, completedAt: dec2 }), ctxAt()).doneOn, null);
+    assert.equal(cardModelAt(ev({}), ctxAt()).doneOn, null);
+  });
+
+  test('created: only with showCreated true; the year rule; unknown for no stamp; events too', () => {
+    const c = at(2026, 11, 28, 12);
+    assert.equal(m({ createdAt: c }, { showCreated: true }).created, 'created Nov 28');
+    assert.equal(m({ createdAt: at(2025, 10, 5, 12) }, { showCreated: true }).created, 'created Oct 5, 2025');
+    assert.equal(m({}, { showCreated: true }).created, WORDS.createdUnknown);
+    assert.equal(m({ createdAt: 8.64e15 + 1 }, { showCreated: true }).created, WORDS.createdUnknown);
+    assert.equal(cardModelAt(ev({ createdAt: c }), ctxAt({ showCreated: true })).created, 'created Nov 28', 'the created line shows on events too');
+    assert.equal(m({ completed: true, createdAt: c }, { showCreated: true }).created, 'created Nov 28');
+    for (const off of [false, undefined, null, 'yes', 1, 0, {}]) assert.equal(m({ createdAt: c }, { showCreated: off }).created, null, String(off));
+    assert.equal(m({ createdAt: c }).created, null);
+  });
+
+  test('bell: a showing, dated item with lead times has the count and the texts in stored order', () => {
+    const b = m({ due: '2026-12-24', reminders: [1440, 60, 60] }).bell;
+    assert.deepEqual({ ...b }, { count: 2, text: 'Reminders: 1 hour before, 1 day before' });
+    assert.equal(Object.isFrozen(b), true);
+    assert.deepEqual({ ...m({ due: '2026-12-24', reminders: [0] }).bell }, { count: 1, text: 'Reminders: At the time' });
+    assert.deepEqual({ ...m({ due: '2026-12-25', reminders: [5, 60, 1440, 2880] }).bell }, { count: 4, text: 'Reminders: 5 minutes before, 1 hour before, 1 day before, 2 days before' });
+    assert.deepEqual({ ...cardModelAt(ev({ reminders: [60] }), ctxAt()).bell }, { count: 1, text: 'Reminders: 1 hour before' });
+  });
+
+  test('bell: none for a completed task, a dismissed or past event, an undated item or an empty list', () => {
+    assert.equal(m({ due: '2026-12-24', reminders: [60], completed: true }).bell, null);
+    assert.equal(cardModelAt(ev({ reminders: [60], completed: true }), ctxAt()).bell, null, 'dismissed');
+    assert.equal(cardModelAt(ev({ reminders: [60], due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }), ctxAt()).bell, null, 'past');
+    assert.equal(m({ due: '', reminders: [60] }).bell, null);
+    assert.equal(cardModelAt(ev({ due: '', reminders: [60] }), ctxAt()).bell, null);
+    assert.equal(m({ due: '2026-12-24', reminders: [] }).bell, null);
+    assert.equal(m({ due: '2026-12-24' }).bell, null);
+  });
+
+  test('bell: an item the clock turns past loses its bell with nothing stored', () => {
+    const e = ev({ reminders: [60], dueTime: '14:00', endTime: '16:00' });
+    assert.notEqual(cardModelAt(e, ctxAt({ now: at(2026, 12, 19, 15, 59) })).bell, null);
+    assert.equal(cardModelAt(e, ctxAt({ now: at(2026, 12, 19, 16, 0) })).bell, null);
+  });
+
+  test('FX11-8 bell: a raw view (not itemView\'s cleaned one) with non-numeric, negative, fractional or huge entries keeps only the valid leads; a non-array list has no bell', () => {
+    const raw = (reminders) => cardModelAt({ ...view({ due: '2026-12-24' }), reminders }, ctxAt()).bell;
+    assert.deepEqual({ ...raw(['<img>', { a: 1 }, -5, 1.5, 60, null, NaN, Infinity, 1e30]) }, { count: 1, text: 'Reminders: 1 hour before' });
+    for (const bad of ['x', { length: 3 }, 60, null, undefined, [], ['<img>'], [-1], [1.5]]) assert.equal(raw(bad), null, JSON.stringify(bad) ?? String(bad));
+    assert.equal(raw(['60', 60]).count, 1, 'a numeric string is not a lead');
+  });
+
+  test('held is true only for ctx.held === true', () => {
+    assert.equal(m({}, { held: true }).held, true);
+    for (const off of [false, undefined, null, 'true', 1]) assert.equal(m({}, { held: off }).held, false, String(off));
+    assert.equal(m({}).held, false);
+  });
+
+  test('FX11-1: a held completed task keeps its pre-check layout: the Active due label and no doneOn; the end of the hold changes both', () => {
+    const raw = { due: '2026-12-19', dueTime: '14:00', completed: true, completedAt: dec2 };
+    const held = m(raw, { held: true });
+    const open = m({ ...raw, completed: false });
+    assert.deepEqual({ ...held.due }, { ...open.due }, 'the label is the open task\'s');
+    assert.match(held.due.text, /^Today 2:00 PM • /);
+    assert.equal(held.doneOn, null);
+    assert.equal(held.completed, true, 'still checked');
+    assert.equal(held.held, true);
+    const ended = m(raw);
+    assert.equal(ended.due.text, 'Dec 19, 2026 2:00 PM');
+    assert.equal(ended.doneOn, 'completed Dec 2');
+    assert.equal(sameModel(held, ended), false);
+    assert.equal(m({ ...raw, due: '2026-12-31', dueTime: null }, { held: true }).due.text.startsWith('Dec 31, 2026 • '), true, 'an untimed, dated task');
+    assert.equal(m({ completed: true, completedAt: dec2 }, { held: true }).due.text, WORDS.noDate, 'no date');
+    // an event is never held, and a held flag on an open task changes nothing
+    assert.equal(cardModelAt(ev({ completed: true, completedAt: dec2 }), ctxAt({ held: true })).due.state, 'none');
+    assert.deepEqual({ ...m({ due: '2026-12-24' }, { held: true }).due }, { ...m({ due: '2026-12-24' }).due });
+  });
+
+  test('FX11-10: a held completed task keeps its bell for the hold (the Active bell, like its due label); the end of the hold, or no hold, drops it; an event or a past one is unchanged', () => {
+    const raw = { due: '2026-12-24', reminders: [60, 1440], completed: true, completedAt: dec2 };
+    const held = m(raw, { held: true });
+    assert.deepEqual({ ...held.bell }, { count: 2, text: 'Reminders: 1 hour before, 1 day before' });
+    assert.deepEqual({ ...held.bell }, { ...m({ ...raw, completed: false }).bell }, 'the open task\'s bell');
+    assert.equal(Object.isFrozen(held.bell), true);
+    assert.equal(m(raw).bell, null, 'the hold ended: a completed task has none');
+    assert.equal(m({ ...raw, due: '' }, { held: true }).bell, null, 'no date, no bell');
+    assert.equal(m({ ...raw, reminders: [] }, { held: true }).bell, null, 'no lead time, no bell');
+    assert.equal(cardModelAt(ev({ reminders: [60], completed: true }), ctxAt({ held: true })).bell, null, 'a dismissed event is never held');
+    assert.equal(sameModel(held, m(raw)), false, 'the end of the hold changes the model');
+  });
+
+  test('the model with the new fields stays frozen, and the three lines are plain strings', () => {
+    const done = m({ completed: true, completedAt: dec2, due: '2026-12-24', reminders: [60] }, { showCreated: true });
+    assert.equal(Object.isFrozen(done), true);
+    assert.deepEqual([done.doneOn, done.created, done.bell, done.held], ['completed Dec 2', WORDS.createdUnknown, null, false]);
+  });
+});
+
+describe('sameModel sees the new fields (v1.4.1, item 3)', () => {
+  const rawOf = { due: '2026-12-24', reminders: [60], completed: false };
+  const base = (raw = {}, extra = {}) => cardModelAt(view({ ...rawOf, ...raw }), ctxAt(extra));
+  const dec2 = at(2026, 12, 2, 12);
+
+  test('equal models are the same', () => {
+    assert.equal(sameModel(base(), base()), true);
+    assert.equal(sameModel(base({ completed: true, completedAt: dec2 }, { showCreated: true }), base({ completed: true, completedAt: dec2 }, { showCreated: true })), true);
+  });
+
+  test('a setting change alone (created), a classic complete (doneOn) and a hold\'s end (held) are each seen', () => {
+    assert.equal(sameModel(base(), base({}, { showCreated: true })), false, 'created');
+    assert.equal(sameModel(base({ createdAt: at(2026, 11, 28, 12) }, { showCreated: true }), base({ createdAt: at(2026, 11, 29, 12) }, { showCreated: true })), false, 'created text');
+    assert.equal(sameModel(base({ completed: true, completedAt: dec2 }), base({ completed: true, completedAt: at(2026, 12, 3, 12) })), false, 'doneOn');
+    assert.equal(sameModel(base({ completed: true, completedAt: dec2 }), base({ completed: true })), false, 'doneOn unknown');
+    assert.equal(sameModel(base({ completed: true }), base({ completed: true }, { held: true })), false, 'held');
+  });
+
+  test('the bell by its count and its text, and by being there at all', () => {
+    assert.equal(sameModel(base(), base({ reminders: [60, 1440] })), false, 'count');
+    assert.equal(sameModel(base(), base({ reminders: [120] })), false, 'text with the same count');
+    assert.equal(sameModel(base(), base({ reminders: [] })), false, 'present vs none');
+    assert.equal(sameModel(base({ reminders: [] }), base()), false, 'none vs present');
+    assert.equal(sameModel(base({ reminders: [] }), base({ reminders: [] })), true);
+    const a = base();
+    assert.equal(sameModel(a, { ...a, bell: { ...a.bell } }), true, 'by value, not identity');
+  });
+
+  test('every new field on its own, on a copy of a model', () => {
+    const a = base({ completed: true, completedAt: dec2 }, { showCreated: true });
+    for (const [field, value] of [['doneOn', 'completed Dec 3'], ['created', 'created Nov 1'], ['held', true]]) {
+      assert.notEqual(a[field], value, field);
+      assert.equal(sameModel(a, { ...a, [field]: value }), false, field);
+    }
+    const t = base();
+    assert.equal(sameModel(t, { ...t, bell: { count: t.bell.count, text: 'other' } }), false, 'bell.text');
+    assert.equal(sameModel(t, { ...t, bell: { count: 9, text: t.bell.text } }), false, 'bell.count');
+  });
+
+  test('the due label moves with the clock: a passed time alone changes the model', () => {
+    const v = view({ due: '2026-12-19', dueTime: '14:00' });
+    assert.equal(sameModel(cardModelAt(v, ctxAt({ now: at(2026, 12, 19, 13, 59) })), cardModelAt(v, ctxAt({ now: at(2026, 12, 19, 14, 0) }))), false);
   });
 });

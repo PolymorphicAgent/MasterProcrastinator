@@ -28,6 +28,10 @@
 // Changes on purpose in v1.4.0 (item 15): list.css holds the event card (`.card.event`, `.evmark`, the date badge, `.evtag`, `.loc`, the past card without an `opacity`
 // and the 560 px badge lines) and task.css the Task | Event segment, the time row and the forced-colors rule of the pressed button; `eventCssProblems` below asserts
 // them, on planted sheets too.
+// Changes on purpose in v1.4.1 (item 12): list.css holds the metaline's pieces (`.completed` in --accent, `.rembell`, the visually hidden `.rembell-text`), the check-off
+// animation (`.card.completing`, its two keyframes with `transform` and `box-shadow` only, no `opacity`, 600 ms at most, `animation: none` in the one reduced-motion block,
+// the hidden but placed handle) and task.css a task's time row beside the date and Remind me (`.rem-box`, `.rem-opt`, `.rem-custom`, `.rem-note`); `datesCssProblems` below
+// asserts them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -1328,5 +1332,188 @@ describe('the event judge, on planted sheets (it can fail)', () => {
 
   test('a color literal in the event rules fails the sheet judge', () => {
     assert.ok(sheetProblems('list.css', swapList('  background: var(--c);\n  color: var(--on-c);', '  background: var(--c);\n  color: #111111;'), TOKENS()).some((p) => /hex #111111/.test(p)));
+  });
+});
+
+// ---------- v1.4.1: the metaline, the check-off animation, a task's time row and Remind me ----------
+
+/** The text between the braces of `@keyframes <name> { ... }`, or null. */
+function keyframesOf(css, name) {
+  const found = new RegExp(`@keyframes ${name}\\s*\\{`).exec(css);
+  if (found === null) return null;
+  const at = found.index;
+  const open = css.indexOf('{', at);
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+/** What item 12 fixes in list.css and task.css: [] when all hold. Both arguments have their comments removed. */
+function datesCssProblems(list, task) {
+  const out = [];
+  const bodyIn = (css, selector) => rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '').replace(/@keyframes [^{]*\{[\s\S]*?\n\}\n/g, '')).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (css, name, selector, decls) => {
+    const body = bodyIn(css, selector);
+    if (body === '') {
+      out.push(`${name}: ${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${name}: ${selector} lacks ${d}`);
+  };
+  need(list, 'list.css', '.card .metaline', ['display: inline-flex', 'flex-wrap: wrap', 'font-size: 12px', 'color: var(--muted)']);
+  need(list, 'list.css', '.card .metaline .completed', ['color: var(--accent)']);
+  need(list, 'list.css', '.card .metaline .rembell', ['white-space: nowrap']);
+  // the bell's text is visually hidden with the declarations of `.app-status`, in a rule of its own
+  need(list, 'list.css', '.card .metaline .rembell-text', ['position: absolute', 'width: 1px', 'height: 1px', 'margin: -1px', 'padding: 0', 'overflow: hidden', 'clip-path: inset(50%)', 'white-space: nowrap', 'border: 0']);
+  // the check-off animation: tokens only, 600 ms at most, `transform` and `box-shadow` only, never `opacity` or a layout property
+  for (const sel of ['.card.completing', '.card.completing .chk']) {
+    const body = bodyIn(list, sel);
+    const m = /animation: ([\w-]+) (\d+)ms ease-out 1;/.exec(body);
+    if (m === null) out.push(`list.css: ${sel} has no one-time animation`);
+    else if (Number(m[2]) > 600) out.push(`list.css: ${sel} runs ${m[2]} ms, over the 600 ms hold`);
+  }
+  for (const name of ['completing-pop', 'completing-glow']) {
+    const frames = keyframesOf(list, name);
+    if (frames === null) {
+      out.push(`list.css: @keyframes ${name} is missing`);
+      continue;
+    }
+    const props = new Set([...frames.matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1]));
+    for (const prop of props) if (!['transform', 'box-shadow'].includes(prop)) out.push(`list.css: @keyframes ${name} sets ${prop}`);
+  }
+  for (const r of rulesOf(list.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''))) {
+    if (/\.completing\b/.test(r.selector) && /\b(opacity|width|height|margin|padding|top|left|right|bottom|display|position|border-width)\s*:/.test(r.body)) out.push(`list.css: ${squash(r.selector)} sets a layout property or an opacity`);
+  }
+  // the handle keeps its place (no `display`) and takes no pointer
+  need(list, 'list.css', '.card.completing .drag-handle', ['visibility: hidden', 'pointer-events: none']);
+  const reduced = mediaBlocks(list, '(prefers-reduced-motion: reduce)');
+  if (reduced.length !== 1) out.push('list.css: the reduced-motion block is missing or repeated');
+  else {
+    const inner = rulesOf(reduced[0]).filter((r) => squash(r.selector).includes('.card.completing'));
+    if (!inner.some((r) => /animation: none;/.test(r.body) && squash(r.selector).includes('.card.completing .chk') && squash(r.selector).split(',').some((x) => x.trim() === '.card.completing'))) {
+      out.push('list.css: the reduced-motion block does not end the check-off animation');
+    }
+  }
+  // a task's time row sits in one column beside the date; the full width stays the event's
+  need(task, 'task.css', '.mp-task[data-kind="task"] .fgrid > .field.span2:has(> .time-row)', ['grid-column: auto']);
+  need(task, 'task.css', '.rem-box', ['display: flex', 'flex-wrap: wrap', 'min-width: 0']);
+  need(task, 'task.css', '.rem-opt', ['border: 1px solid var(--border)', 'border-radius: 99px', 'background: var(--surface-2)', 'color: var(--text)']);
+  need(task, 'task.css', '.rem-opt:has(input:checked), .rem-opt.on', ['border-color: var(--accent)', 'background: color-mix(in oklab, var(--accent) 14%, var(--surface-2))']);
+  // FX11-6: a chip is not pressable, a disabled preset does not look pressed or pressable, and its rule comes after the pressed rule (equal specificity)
+  need(task, 'task.css', '.rem-opt.on', ['cursor: default']);
+  need(task, 'task.css', '.rem-opt:has(input:disabled)', ['border-color: var(--border)', 'background: var(--surface-2)', 'cursor: not-allowed']);
+  need(task, 'task.css', '.rem-opt.on .icon-btn', ['cursor: pointer']);
+  const order = rulesOf(task).map((r) => squash(r.selector));
+  if (!(order.indexOf('.rem-opt:has(input:disabled)') > order.indexOf('.rem-opt:has(input:checked), .rem-opt.on'))) out.push('task.css: .rem-opt:has(input:disabled) comes before the pressed rule');
+  need(task, 'task.css', '.rem-custom', ['display: inline-flex', 'flex-wrap: wrap', 'min-width: 0']);
+  need(task, 'task.css', '.rem-custom input[type="number"]', ['width: 76px']);
+  need(task, 'task.css', '.rem-note', ['color: var(--danger)']);
+  return out;
+}
+
+describe('the dates sheets (v1.4.1, item 12)', () => {
+  const list = readSheet('list.css');
+  const task = readSheet('task.css');
+
+  test('list.css and task.css hold every rule of item 12', () => {
+    assert.deepEqual(datesCssProblems(list, task), []);
+  });
+
+  test('the reduced-motion block of list.css is still one, and ends the animation next to the transitions', () => {
+    const blocks = mediaBlocks(list, '(prefers-reduced-motion: reduce)');
+    assert.equal(blocks.length, 1);
+    assert.match(squash(blocks[0]), /transition: none;/);
+    assert.match(squash(blocks[0]), /\.card\.completing, \.card\.completing \.chk \{ animation: none;/);
+    assert.equal((list.match(/animation\s*:\s*none/g) ?? []).length, 1, 'no animation: none outside that block');
+  });
+
+  test('no opacity in `.completing` or its keyframes, and the hidden handle keeps its place (no display)', () => {
+    for (const name of ['completing-pop', 'completing-glow']) assert.doesNotMatch(keyframesOf(list, name), /opacity/);
+    const handle = rulesOf(list).filter((r) => squash(r.selector) === '.card.completing .drag-handle').map((r) => r.body).join('');
+    assert.doesNotMatch(handle, /display\s*:/);
+    assert.doesNotMatch(list.slice(list.indexOf('.card.completing {'), list.indexOf('/* ---------- motion')), /opacity/);
+  });
+
+  test('the new rules add no color literal, url(, gradient or weight outside 400, 600 and 800', () => {
+    assert.deepEqual(sheetProblems('list.css', list, TOKENS()), []);
+    assert.deepEqual(sheetProblems('task.css', task, TOKENS()), []);
+    assert.doesNotMatch(list, /font-weight\s*:\s*500|gradient/);
+  });
+});
+
+describe('the dates judge, on planted sheets (it can fail)', () => {
+  const goodList = readSheet('list.css');
+  const goodTask = readSheet('task.css');
+  const swapList = (from, to) => {
+    assert.ok(goodList.includes(from), `list.css holds ${from}`);
+    return goodList.replace(from, to);
+  };
+  const swapTask = (from, to) => {
+    assert.ok(goodTask.includes(from), `task.css holds ${from}`);
+    return goodTask.replace(from, to);
+  };
+  const problems = (list, task) => datesCssProblems(list, task);
+
+  test('the real sheets pass', () => {
+    assert.deepEqual(problems(goodList, goodTask), []);
+  });
+
+  test('the animation outside the reduced-motion block, or a second block, fails', () => {
+    const dropped = goodList.replace('\n  .card.completing,\n  .card.completing .chk {\n    animation: none;\n  }\n', '\n');
+    assert.notEqual(dropped, goodList);
+    assert.ok(problems(dropped, goodTask).includes('list.css: the reduced-motion block does not end the check-off animation'));
+    const twice = `${goodList}\n@media (prefers-reduced-motion: reduce) {\n  .card.completing {\n    animation: none;\n  }\n}\n`;
+    assert.ok(problems(twice, goodTask).includes('list.css: the reduced-motion block is missing or repeated'));
+  });
+
+  test('an opacity or a layout property in the keyframes or in `.completing` fails', () => {
+    assert.ok(problems(swapList('  35% {\n    box-shadow: 0 0 0 2px', '  35% {\n    opacity: .5;\n    box-shadow: 0 0 0 2px'), goodTask).includes('list.css: @keyframes completing-glow sets opacity'));
+    assert.ok(problems(swapList('    transform: scale(1.3);', '    transform: scale(1.3);\n    margin-left: 4px;'), goodTask).includes('list.css: @keyframes completing-pop sets margin-left'));
+    assert.ok(problems(swapList('.card.completing {\n  animation:', '.card.completing {\n  opacity: .9;\n  animation:'), goodTask).includes('list.css: .card.completing sets a layout property or an opacity'));
+  });
+
+  test('an animation over 600 ms, a missing animation and a missing keyframes fail', () => {
+    assert.ok(problems(swapList('animation: completing-glow 560ms', 'animation: completing-glow 900ms'), goodTask).includes('list.css: .card.completing runs 900 ms, over the 600 ms hold'));
+    assert.ok(problems(swapList('animation: completing-pop 560ms ease-out 1;', ''), goodTask).includes('list.css: .card.completing .chk has no one-time animation'));
+    assert.ok(problems(swapList('@keyframes completing-pop', '@keyframes completing-popX'), goodTask).includes('list.css: @keyframes completing-pop is missing'));
+  });
+
+  test('the held handle shown, or removed from the layout, fails', () => {
+    assert.ok(problems(swapList('  visibility: hidden;\n  pointer-events: none;', '  pointer-events: none;'), goodTask).includes('list.css: .card.completing .drag-handle lacks visibility: hidden'));
+    assert.ok(problems(swapList('  visibility: hidden;\n  pointer-events: none;', '  visibility: hidden;'), goodTask).includes('list.css: .card.completing .drag-handle lacks pointer-events: none'));
+    assert.ok(problems(swapList('.card.completing .drag-handle {\n  visibility: hidden;', '.card.completing .drag-handle {\n  display: none;\n  visibility: hidden;'), goodTask).includes('list.css: .card.completing .drag-handle sets a layout property or an opacity'));
+  });
+
+  test('the bell text that is not hidden, the completed text that is not --accent and the metaline without its size fail', () => {
+    assert.ok(problems(swapList('  clip-path: inset(50%);\n', ''), goodTask).includes('list.css: .card .metaline .rembell-text lacks clip-path: inset(50%)'));
+    assert.ok(problems(swapList('.card .metaline .completed {\n  color: var(--accent);', '.card .metaline .completed {\n  color: var(--muted);'), goodTask).includes('list.css: .card .metaline .completed lacks color: var(--accent)'));
+    assert.ok(problems(swapList('  gap: 8px 10px;\n  min-width: 0;\n  font-size: 12px;', '  gap: 8px 10px;\n  min-width: 0;'), goodTask).includes('list.css: .card .metaline lacks font-size: 12px'));
+  });
+
+  test('FX11-6: a disabled preset that looks pressed or pressable, a chip with a pointer cursor, and a disabled rule before the pressed one fail', () => {
+    assert.ok(problems(goodList, swapTask('.rem-opt:has(input:disabled) {\n  border-color: var(--border);', '.rem-opt:has(input:disabled) {\n  border-color: var(--accent);')).includes('task.css: .rem-opt:has(input:disabled) lacks border-color: var(--border)'));
+    assert.ok(problems(goodList, swapTask('  background: var(--surface-2);\n  cursor: not-allowed;', '  background: var(--surface-2);\n  cursor: pointer;')).includes('task.css: .rem-opt:has(input:disabled) lacks cursor: not-allowed'));
+    assert.ok(problems(goodList, swapTask('.rem-opt.on {\n  cursor: default;', '.rem-opt.on {\n  cursor: pointer;')).includes('task.css: .rem-opt.on lacks cursor: default'));
+    const moved = goodTask.replace(/\.rem-opt:has\(input:disabled\) \{[^}]*\}\n\n/, '').replace('.rem-opt:has(input:checked),', '.rem-opt:has(input:disabled) {\n  border-color: var(--border);\n  background: var(--surface-2);\n  cursor: not-allowed;\n}\n\n.rem-opt:has(input:checked),');
+    assert.ok(problems(goodList, moved).includes('task.css: .rem-opt:has(input:disabled) comes before the pressed rule'));
+  });
+
+  test("a task's time row that stays full width, a Remind me box that cannot wrap, a pressed preset without --accent and an amount not 76 px fail", () => {
+    assert.ok(problems(goodList, swapTask('  grid-column: auto;', '  grid-column: 1 / -1;')).includes('task.css: .mp-task[data-kind="task"] .fgrid > .field.span2:has(> .time-row) lacks grid-column: auto'));
+    assert.ok(problems(goodList, swapTask('.rem-box {\n  display: flex;\n  flex-wrap: wrap;', '.rem-box {\n  display: flex;\n  flex-wrap: nowrap;')).includes('task.css: .rem-box lacks flex-wrap: wrap'));
+    assert.ok(problems(goodList, swapTask('  border-color: var(--accent);\n  background: color-mix(in oklab, var(--accent) 14%', '  border-color: var(--border);\n  background: color-mix(in oklab, var(--accent) 14%')).includes('task.css: .rem-opt:has(input:checked), .rem-opt.on lacks border-color: var(--accent)'));
+    assert.ok(problems(goodList, swapTask('  width: 76px;', '  width: 100%;')).includes('task.css: .rem-custom input[type="number"] lacks width: 76px'));
+    assert.ok(problems(goodList, swapTask('.rem-custom {\n  display: inline-flex;\n  flex-wrap: wrap;', '.rem-custom {\n  display: inline-flex;\n  flex-wrap: nowrap;')).includes('task.css: .rem-custom lacks flex-wrap: wrap'));
+  });
+
+  test('a color literal and a url( in the new rules fail the sheet judge', () => {
+    assert.ok(sheetProblems('task.css', swapTask('  color: var(--danger);\n  font-size: 13px;', '  color: #ff0000;\n  font-size: 13px;'), TOKENS()).some((p) => /hex #ff0000/.test(p)));
+    assert.ok(sheetProblems('list.css', swapList('box-shadow: 0 0 0 2px var(--accent)', 'box-shadow: 0 0 0 2px red'), TOKENS()).length > 0);
   });
 });

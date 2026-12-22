@@ -75,6 +75,9 @@ async function openWithOwnList(page, { backups }) {
   await fakes(page, {});
   await page.addInitScript(STORAGE_SPY);
   await openA(page);
+  // Changes on purpose in v1.4.1: a checked-off card is held in Active for 0.6 s; the check-off here only sets the page's own list up, so the hold is
+  // switched off (reduced motion moves the card at once)
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await chkOf(page, 'Alpha').click();
   await expect(toastOf(page)).toContainText('Undo');
   await expect.poll(async () => (JSON.parse(await rawList(page)))[0].completed).toBe(true);

@@ -13,6 +13,9 @@
 // onMenu(anchor, key, { focus }), onEdit(key), onDismiss(key), onRestore(key) }`. A task's card is `li.card` (`done` when completed) with `--c` and `--on-c` from
 // `applyUserColor`, holding in order a `span.strip`, in the Active section only a `span.drag-handle`, the checkbox, `img.thumb`, `div.content` (`div.row` with
 // `h3.title` and `span.due`, `div.desc`, `div.attachments`, `div.foot` with `div.acts` (the Edit button, then ⋯) and `span.metaline`) and a hidden reason node.
+// **The metaline (v1.4.1, item 6; F3)** holds, in this order, `span.completed` (`doneOn`), `span.rembell` (`🔔 n` in an `aria-hidden` span, the text in a visually hidden
+// `span.rembell-text` and as `title`), `span.created`, then the inline mark; a piece exists only while its model field is not null, and `updateCard` inserts one before
+// the next present piece in that order (never appends). **The handle during the hold:** a completed task card keeps its `.drag-handle` while `model.held` is true, and `cardModel` keeps a held card's Active due label and a null `doneOn`, so the card's height and the places of its checkbox and title do not change at the click (FX11-1).
 // **An event's card (v1.4.0, item 8; F3's `cardHTML`)** is `li.card.event` (`past` when past; never `done`, which strikes the title): in place of the checkbox a
 // `span.evmark` (`◷`, `⊘` when dismissed; `aria-hidden`), in place of the picture a `div.thumb.datebadge` (`aria-hidden`, a `b` month and a `span` day), and in
 // `div.content` after the row a `span.evtag` and, when the event has a location, a `span.loc`; its bar is Edit, `✕ Dismiss` (Active) or `↺ Restore` (Past and
@@ -114,20 +117,79 @@ function setBlocked(parts, model) {
   if (parts.handle !== null) parts.handle.title = model.reason ?? WORDS.dragHandle;
 }
 
+/** The metaline's pieces in order; the mark is last. */
+const META_ORDER = Object.freeze(['completedEl', 'bell', 'createdEl', 'mark']);
+
+/** Put `el` in the metaline before the next present piece of the order after `name` (else at the end): never an `append` that would pass the mark. */
+function placePiece(parts, name, el) {
+  const after = META_ORDER.slice(META_ORDER.indexOf(name) + 1).map((n) => parts[n]).find((p) => p !== null);
+  if (after === undefined) parts.metaline.append(el);
+  else parts.metaline.insertBefore(el, after);
+}
+
+function removePiece(parts, name) {
+  if (parts[name] === null) return;
+  parts[name].remove();
+  parts[name] = null;
+}
+
+/** A plain text piece (`span.completed`, `span.created`) shown while `text` is a string, removed when it is null. */
+function setTextPiece(doc, parts, name, className, text) {
+  if (typeof text !== 'string') {
+    removePiece(parts, name);
+    return;
+  }
+  if (parts[name] === null) {
+    parts[name] = doc.createElement('span');
+    parts[name].className = className;
+    placePiece(parts, name, parts[name]);
+  }
+  if (parts[name].textContent !== text) parts[name].textContent = text;
+}
+
+/** The reminder bell: `span.rembell` with the count in an `aria-hidden` span and the text in a visually hidden `span.rembell-text` (also its `title`). */
+function setBell(doc, parts, model) {
+  if (!isObj(model.bell)) {
+    removePiece(parts, 'bell');
+    parts.bellCount = null;
+    parts.bellText = null;
+    return;
+  }
+  if (parts.bell === null) {
+    parts.bell = doc.createElement('span');
+    parts.bell.className = 'rembell';
+    parts.bellCount = doc.createElement('span');
+    parts.bellCount.setAttribute('aria-hidden', 'true');
+    parts.bellText = doc.createElement('span');
+    parts.bellText.className = 'rembell-text';
+    parts.bell.append(parts.bellCount, parts.bellText);
+    placePiece(parts, 'bell', parts.bell);
+  }
+  const count = `🔔 ${model.bell.count}`;
+  if (parts.bellCount.textContent !== count) parts.bellCount.textContent = count;
+  if (parts.bellText.textContent !== model.bell.text) parts.bellText.textContent = model.bell.text;
+  if (parts.bell.title !== model.bell.text) parts.bell.title = model.bell.text;
+}
+
 function setMarker(doc, parts, model) {
   if (model.marker === null) {
-    if (parts.mark !== null) {
-      parts.mark.remove();
-      parts.mark = null;
-    }
+    removePiece(parts, 'mark');
     return;
   }
   if (parts.mark === null) {
     parts.mark = doc.createElement('span');
     parts.mark.className = 'inline-mark';
-    parts.metaline.append(parts.mark);
+    placePiece(parts, 'mark', parts.mark);
   }
   if (parts.mark.textContent !== model.marker) parts.mark.textContent = model.marker;
+}
+
+/** All of the metaline's pieces for `model` (the build, and the patch of the fields that changed). */
+function setMeta(doc, parts, model, old) {
+  if (old === null || old.doneOn !== model.doneOn) setTextPiece(doc, parts, 'completedEl', 'completed', model.doneOn);
+  if (old === null || old.bell?.count !== model.bell?.count || old.bell?.text !== model.bell?.text || isObj(old.bell) !== isObj(model.bell)) setBell(doc, parts, model);
+  if (old === null || old.created !== model.created) setTextPiece(doc, parts, 'createdEl', 'created', model.created);
+  if (old === null || old.marker !== model.marker) setMarker(doc, parts, model);
 }
 
 /** The node the description follows: the location, else the tag (an event's), else the title row. */
@@ -269,7 +331,7 @@ function assemble(li, st) {
   const strip = doc.createElement('span');
   strip.className = 'strip';
   strip.setAttribute('aria-hidden', 'true');
-  const handle = model.completed || model.past ? null : buildHandle(doc, model);
+  const handle = (model.completed && !model.held) || model.past ? null : buildHandle(doc, model);
 
   let chk = null;
   let thumb = null;
@@ -350,7 +412,7 @@ function assemble(li, st) {
   reason.hidden = true;
 
   const parts = {
-    strip, handle, chk, thumb, evmark, badge, badgeMonth, badgeDay, content, row, title, due, tag, loc: null, desc: null, attachments: null, foot, acts, edit, dismiss, restore, more, metaline, mark: null, reason, reasonId,
+    strip, handle, chk, thumb, evmark, badge, badgeMonth, badgeDay, content, row, title, due, tag, loc: null, desc: null, attachments: null, foot, acts, edit, dismiss, restore, more, metaline, completedEl: null, bell: null, bellCount: null, bellText: null, createdEl: null, mark: null, reason, reasonId,
   };
   st.parts = parts;
   st.pills = [];
@@ -381,7 +443,7 @@ function assemble(li, st) {
   if (event) setLocation(doc, parts, model);
   setDescription(doc, parts, model);
   setAttachments(doc, parts, st, model);
-  setMarker(doc, parts, model);
+  setMeta(doc, parts, model, null);
   li.append(strip);
   if (handle !== null) li.append(handle);
   li.append(event ? evmark : chk, event ? badge : thumb, content, reason);
@@ -433,10 +495,11 @@ export function updateCard(el, model) {
   const { doc, parts } = st;
   const event = model.kind === 'event';
   if (!event) {
-    if (old.completed !== model.completed) {
+    if (old.completed !== model.completed || old.held !== model.held) {
       el.classList.toggle('done', model.completed);
-      parts.chk.checked = model.completed;
-      if (model.completed) {
+      if (parts.chk.checked !== model.completed) parts.chk.checked = model.completed;
+      // The handle goes when the task is completed and no longer held (a held card keeps it, so nothing moves under the pointer), and comes back when it is open again.
+      if (model.completed && !model.held) {
         if (parts.handle !== null) {
           parts.handle.remove();
           parts.handle = null;
@@ -471,7 +534,7 @@ export function updateCard(el, model) {
   if (old.description !== model.description) setDescription(doc, parts, model);
   if (!sameAttachmentList(old.attachments, model.attachments)) setAttachments(doc, parts, st, model);
   if (parts.thumb !== null && (old.iconId !== model.iconId || old.inlineIcon !== model.inlineIcon)) assignSrc(parts.thumb, PLACEHOLDER, null); // fillFiles gives the new file's picture
-  if (old.marker !== model.marker) setMarker(doc, parts, model);
+  setMeta(doc, parts, model, old);
   st.model = model;
   if (old.reason !== model.reason || old.canRestore !== model.canRestore) setBlocked(parts, model);
 }

@@ -7,6 +7,8 @@
 // (the twice-edited case). v1.3.6's `undoDuplicate`: no compare-and-swap (the changed-copy case).
 // v1.3.7's `undoAdd`: no compare-and-swap (the changed-item case).
 // v1.4.0 (a Dismiss's Undo, `clearPastEvents`' Undo): no compare-and-swap (the classic-un-completed case); no `updatedAt` stamp (the fresh-stamp case).
+// v1.4.1 (item 1's core rows): the Undo of a task's `dueTime` / `reminders` edit: a key the edit added is removed (the `REMOVABLE_FIELDS` branch of
+// `absentTarget` dropped), a cleared value comes back.
 // Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
 // reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
@@ -828,5 +830,57 @@ describe('undoAdd (v1.3.7, item 4)', () => {
     for (const badStore of [null, {}, { mutateTasks: 1 }]) {
       await assert.rejects(undoAdd(badStore, good), (err) => err instanceof TypeError && /^undoAdd: /.test(err.message));
     }
+  });
+});
+
+describe('an Undo of a task\'s dueTime and reminders edit (v1.4.1, item 1)', () => {
+  const PLAIN = item('t_p', { title: 'Plain', due: '2026-12-24', updatedAt: NOW - 8000 });
+  const TIMED = item('t_t', { title: 'Timed', due: '2026-12-24', dueTime: '09:30', reminders: [60, 1440], updatedAt: NOW - 8000 });
+
+  test('the edit stamps updatedAt, and its Undo removes the two keys it added (the item as before but for a fresh stamp)', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(PLAIN)) });
+    const a = await openTab(w);
+    mock.timers.tick(5000);
+    const r = await finish(a.store.updateItem('t_p', { dueTime: '09:30', reminders: [60] }));
+    assert.equal(r.status, 'written');
+    assert.equal(readJSON(w, 'hw.tasks')[0].updatedAt, NOW + 5000, 'a due time and a lead list are content changes');
+    mock.timers.tick(2000);
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(u.restored, [{ id: 't_p', fields: ['dueTime', 'reminders'] }]);
+    const back = readJSON(w, 'hw.tasks')[0];
+    assert.equal(Object.hasOwn(back, 'dueTime'), false, 'an added key is removed, not set to ""');
+    assert.equal(Object.hasOwn(back, 'reminders'), false);
+    assert.deepEqual({ ...back, updatedAt: 0 }, { ...PLAIN, updatedAt: 0 });
+    assert.equal(back.updatedAt, NOW + 7000, 'a fresh stamp: an undo is a content change');
+  });
+
+  test('the Undo of clearing them (dueTime "" and reminders []) puts the old values back', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TIMED)) });
+    const a = await openTab(w);
+    mock.timers.tick(5000);
+    const r = await finish(a.store.updateItem('t_t', { dueTime: '', reminders: [] }));
+    assert.equal(r.status, 'written');
+    const cleared = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual([cleared.dueTime, cleared.reminders, cleared.updatedAt], ['', [], NOW + 5000]);
+    mock.timers.tick(2000);
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'written');
+    const back = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual({ ...back, updatedAt: 0 }, { ...TIMED, updatedAt: 0 });
+    assert.equal(back.updatedAt, NOW + 7000);
+  });
+
+  test('an Undo after another tab changed the reminders meanwhile skips that field as changed and writes nothing for it', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(PLAIN)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_p', { reminders: [60] }));
+    otherTab(w, [{ ...readJSON(w, 'hw.tasks')[0], reminders: [5] }]);
+    await settle(400);
+    const before = w.read('hw.tasks');
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual(u.skipped[0].fields.map((f) => [f.name, f.reason]), [['reminders', 'changed']]);
+    assert.equal(w.read('hw.tasks'), before);
   });
 });

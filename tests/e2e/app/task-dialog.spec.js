@@ -62,7 +62,8 @@ const fieldsOf = (dialog) => ({
   error: dialog.locator('.task-error').first(),
   eventDate: dialog.getByLabel('Date', { exact: true }), // the date control's name while Event is pressed (the caption reads `Date`)
   location: dialog.getByRole('textbox', { name: 'Location', exact: true }),
-  start: dialog.getByLabel('Start time', { exact: true }),
+  start: dialog.getByLabel('Start time', { exact: true }), // the event's start time (v1.4.1: a task's time input is `dueTime`)
+  dueTime: dialog.getByLabel('Due time', { exact: true }), // v1.4.1: the time row is both kinds'; a task's is named Due time
   end: dialog.getByLabel('End time', { exact: true }),
   task: dialog.getByRole('button', { name: 'Task', exact: true }),
   event: dialog.getByRole('button', { name: 'Event', exact: true }),
@@ -115,7 +116,11 @@ test('D1. ＋ New: the title has the focus; Save puts the task first with its st
   await expect(f.task).toHaveAttribute('aria-pressed', 'true');
   await expect(f.event).toHaveAttribute('aria-pressed', 'false');
   await expect(f.location).toBeHidden();
-  await expect(f.start).toBeHidden();
+  // Changes on purpose in v1.4.1: a New task shows the time row as `Due time` (no `to`, no end input); `Start time` is the event's
+  await expect(f.dueTime).toBeVisible();
+  await expect(f.dueTime).toHaveValue('');
+  await expect(f.start).toHaveCount(0);
+  await expect(f.end).toBeHidden();
   await f.title.fill('Brand new');
   const before = Date.now();
   await f.save.click();
@@ -611,8 +616,10 @@ test('D8c. file storage down on a migrated profile: Upload and Add files refuse 
     await expect(b).toHaveAccessibleDescription(WORDS.filesDown);
     await b.click({ force: true });
   }
-  await expect(dialog.locator('p.hint-line'), 'the reason is on the page, not only in a tooltip').toBeVisible();
-  await expect(dialog.locator('p.hint-line')).toHaveText(WORDS.filesDown);
+  // Changes on purpose in v1.4.1: Remind me has a `p.hint-line` too, so the files' hint is found by its id
+  const filesHint = dialog.locator('p.hint-line[id^="task-files-hint-"]');
+  await expect(filesHint, 'the reason is on the page, not only in a tooltip').toBeVisible();
+  await expect(filesHint).toHaveText(WORDS.filesDown);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(chooser, 'a forced activation opens no chooser').toBe(0);
 

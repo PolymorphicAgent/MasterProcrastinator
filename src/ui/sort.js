@@ -18,11 +18,17 @@
 // `filterTypeOf` and `filterTypePatch`, with no classic seed. `state()` is `{ type, stored, source }`; `change(type)` shows it at once, then writes through
 // `store.mutateKey` (name `filterType`) only when it differs from what is shown by storage; `connect`, `refresh` and `onChange` as the sort's. It never writes at
 // creation, at a refresh or on an event.
+//
+// v1.4.1 (item 8): `createCreatedControl({ local })` is the same controller for "Show date created" (`showCreated` of `mp.settings`, over `showCreatedOf` and
+// `showCreatedPatch`, no classic seed): `state()` is `{ on, stored, source }`, `change(on)` takes a boolean. Both share one private factory (`createSettingControl`).
 
-import { FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, sortOf, sortPatch } from '../core/schema.js';
+import {
+  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch,
+} from '../core/schema.js';
 
 export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
 export const FILTER_NOT_SAVED = "Couldn't save the filter, so it applies to this page only.";
+export const CREATED_NOT_SAVED = "Couldn't save “Show date created”, so it shows on this page only.";
 
 const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
 
@@ -149,14 +155,20 @@ export function createSortControl(options) {
   return Object.freeze({ state, change, connect, refresh, onChange });
 }
 
-/** The type filter's controller (v1.4.0, item 11): the twin of `createSortControl` over `filterTypeOf` and `filterTypePatch`; see the header. */
-export function createFilterControl(options) {
-  if (options === null || typeof options !== 'object') throw typeError('createFilterControl', 'options must be an object');
+/**
+ * The one controller of a boolean-or-enumerated `mp.settings` field with no classic seed (the type filter's, v1.4.0, and "Show date created", v1.4.1), private: `config` is
+ * `{ fn, field, name, initial, valueOf(raw) -> { [field], stored }, patchOf(raw, value), check(value) -> error text or null }`. `state()` is `{ [field], stored, source }`;
+ * `change(value)` shows it at once (source `page`), then writes through `store.mutateKey` (name `config.name`) only when it differs from what storage shows; `connect`, `refresh`
+ * and `onChange` as the sort's. It never writes at creation, at a refresh or on an event.
+ */
+function createSettingControl(options, config) {
+  const { fn, field, name, initial, valueOf, patchOf, check } = config;
+  if (options === null || typeof options !== 'object') throw typeError(fn, 'options must be an object');
   const { local } = options;
-  if (!hasFunctions(local, ['get', 'onChange'])) throw typeError('createFilterControl', 'local must have get and onChange');
+  if (!hasFunctions(local, ['get', 'onChange'])) throw typeError(fn, 'local must have get and onChange');
 
   let store = null;
-  let shown = Object.freeze({ type: 'all', stored: false, source: 'stored' });
+  let shown = Object.freeze({ [field]: initial, stored: false, source: 'stored' });
   let inflight = 0;
   let stale = false;
   const listeners = new Set();
@@ -178,25 +190,35 @@ export function createFilterControl(options) {
   const state = () => shown;
 
   function notify() {
-    for (const fn of [...listeners]) {
+    for (const listener of [...listeners]) {
       try {
-        fn(shown);
+        listener(shown);
       } catch (err) {
         throwLater(err);
       }
     }
   }
 
-  function show(type, stored, source) {
-    if (type === shown.type && stored === shown.stored && source === shown.source) return;
-    shown = Object.freeze({ type, stored, source });
+  function show(value, stored, source) {
+    if (value === shown[field] && stored === shown.stored && source === shown.source) return;
+    shown = Object.freeze({ [field]: value, stored, source });
     notify();
   }
 
   /** Read what storage says now and show it. Writes nothing. */
   function refresh() {
-    const v = filterTypeOf(readSettings());
-    show(v.type, v.stored, 'stored');
+    const v = valueOf(readSettings());
+    show(v[field], v.stored, 'stored');
+  }
+
+  /**
+   * The same-tab store's `change` of `mp.settings` (an import, a restore, a Reset, and the control's own write): read storage again, unless a save is in flight. While one
+   * is, nothing is read (FX11-2): the page shows the user's last pick, the store's `change` of the save's own write must not put an earlier pick back, and the save's tail
+   * reads storage once it is done unless it failed (a failed save keeps the page's value). Writes nothing.
+   */
+  function refreshFromStore() {
+    if (inflight > 0) return;
+    refresh();
   }
 
   function connect(s) {
@@ -204,11 +226,11 @@ export function createFilterControl(options) {
     store = s;
   }
 
-  async function save(type) {
+  async function save(value) {
     inflight += 1;
     let result;
     try {
-      const res = await store.mutateKey(KEYS.settings, (raw) => filterTypePatch(raw, type), { name: 'filterType' });
+      const res = await store.mutateKey(KEYS.settings, (raw) => patchOf(raw, value), { name });
       result = statusOf(res);
     } catch {
       result = Object.freeze({ status: 'failed', cause: 'unexpected' }); // never a rejection
@@ -229,17 +251,18 @@ export function createFilterControl(options) {
     return result;
   }
 
-  function change(type) {
-    if (typeof type !== 'string' || !FILTER_TYPES.includes(type)) throw typeError('change', `type must be one of ${FILTER_TYPES.join(', ')}`);
-    show(type, shown.stored, 'page'); // a bad type was a TypeError above, before anything changed
+  function change(value) {
+    const problem = check(value);
+    if (problem !== null) throw typeError('change', problem);
+    show(value, shown.stored, 'page'); // a bad value was a TypeError above, before anything changed
     if (store === null) return Promise.resolve(Object.freeze({ status: 'page-only' }));
-    return save(type);
+    return save(value);
   }
 
-  function onChange(fn) {
-    if (typeof fn !== 'function') throw typeError('onChange', 'fn must be a function');
-    listeners.add(fn);
-    return () => { listeners.delete(fn); };
+  function onChange(listener) {
+    if (typeof listener !== 'function') throw typeError('onChange', 'fn must be a function');
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
   }
 
   refresh();
@@ -253,5 +276,36 @@ export function createFilterControl(options) {
     refresh();
   });
 
-  return Object.freeze({ state, change, connect, refresh, onChange });
+  return Object.freeze({ state, change, connect, refresh, refreshFromStore, onChange });
+}
+
+/** The type filter's controller (v1.4.0, item 11): the twin of `createSortControl` over `filterTypeOf` and `filterTypePatch`; see the header. */
+export function createFilterControl(options) {
+  return createSettingControl(options, {
+    fn: 'createFilterControl',
+    field: 'type',
+    name: 'filterType',
+    initial: 'all',
+    valueOf: filterTypeOf,
+    patchOf: filterTypePatch,
+    check: (type) => (typeof type !== 'string' || !FILTER_TYPES.includes(type) ? `type must be one of ${FILTER_TYPES.join(', ')}` : null),
+  });
+}
+
+/**
+ * "Show date created"'s controller (v1.4.1, item 8): the twin of the type filter's over `showCreatedOf` and `showCreatedPatch` (no classic seed). `state()` is
+ * `{ on, stored, source }` (a stored non-boolean shows off with `stored: false` and is never written); `change(on)` takes a boolean (else a TypeError), shows it at
+ * once, then writes through `store.mutateKey` (name `showCreated`) only when it differs from what storage shows; resolves `saved`, `unchanged`, `page-only` or `failed`
+ * (on `failed` the page's value stays shown, as the filter's does); `connect`, `refresh` and `onChange` as the sort's; `refreshFromStore()` is `refresh` that waits while a save is in flight (the same-tab store's `change`: FX11-2). It never writes at creation, at a refresh or on an event.
+ */
+export function createCreatedControl(options) {
+  return createSettingControl(options, {
+    fn: 'createCreatedControl',
+    field: 'on',
+    name: 'showCreated',
+    initial: false,
+    valueOf: showCreatedOf,
+    patchOf: showCreatedPatch,
+    check: (on) => (typeof on !== 'boolean' ? 'on must be a boolean' : null),
+  });
 }

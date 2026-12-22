@@ -157,6 +157,116 @@ input[type="color"]:disabled {
   }
 }
 
+/* v1.4.1 (item 12): a task's time row is `Due time (optional) [time]`, one input (the `to` and the end are the event's, `hidden`). In the two-column grid it
+   sits in one column beside the date (F3); the event's stays the full width. At one column (560 px and under) every field is full width anyway. */
+.mp-task[data-kind="task"] .fgrid > .field.span2:has(> .time-row) {
+  grid-column: auto;
+}
+
+/* Remind me (F3's `.rem-*`, tokens only): the presets and the chips are pills; a pressed preset and a chip have an --accent border and a tint of it. The
+   amount is 76 px; the box wraps, so nothing is wider than the dialog at 320 px. */
+.rem-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rem-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.rem-opt:has(input:checked),
+.rem-opt.on {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface-2));
+}
+
+/* A chip is not pressable (only its × is), and a disabled preset (the read-only dialog) does not look pressable either: F3's `fieldset:disabled .rem-opt`, with
+   the same tokens as the rest state, so the text keeps its --text contrast; the checked state shows in the box only. After the pressed rule: same specificity. */
+.rem-opt.on {
+  cursor: default;
+}
+
+.rem-opt:has(input:disabled) {
+  border-color: var(--border);
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+
+.rem-opt input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.rem-opt input[type="checkbox"]:disabled {
+  accent-color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* The chip's × (a button of at least 24 px). */
+.rem-opt.on .icon-btn {
+  cursor: pointer;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.rem-opt.on .icon-btn:hover {
+  background: var(--surface-2);
+  filter: none;
+}
+
+.rem-custom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rem-custom input[type="number"] {
+  width: 76px;
+}
+
+.rem-custom select {
+  width: 118px;
+}
+
+.rem-lbl {
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+
+/* The refusal's sentence: its element is always there (a live region), empty and with no height until a refusal. */
+.rem-note {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.rem-note:not(:empty) {
+  margin-top: 2px;
+}
+
 /* A field that failed its check: a token border (the error text sits right under it). */
 .mp-task [aria-invalid="true"] {
   border-color: var(--danger);

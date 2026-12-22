@@ -3,6 +3,7 @@
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): the copy inserted at the end of the
 // list; `completed` copied from the original; `createdAt` copied from the original; the `remove` option of the patch dropped.
+// v1.4.1 (item 1's core rows): a task's `dueTime` and `reminders` are copied; a mutation that drops `reminders` or `dueTime` from the copy fails it.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -82,6 +83,24 @@ describe('duplicateItem: the copy', () => {
       assert.equal(JSON.stringify(copy[name]), JSON.stringify(original[name]), name);
     }
     assert.deepEqual(Object.keys(copy), Object.keys(original), 'the keys keep their order');
+  });
+});
+
+describe('duplicateItem: a task\'s dueTime and reminders (v1.4.1, item 1)', () => {
+  test('a task\'s dueTime and reminders are copied as stored, a stored invalid list and time too, byte for byte', async () => {
+    const timed = item('t_a', { title: 'Timed', due: '2026-12-24', dueTime: '09:30', reminders: [60, 1440], x_future: { a: 1 } });
+    const odd = item('t_o', { title: 'Odd', due: '2026-12-24', dueTime: '9:30', reminders: [1440, 60, 60] });
+    const zero = item('t_z', { title: 'Zero', due: '2026-12-24', dueTime: '09:00', reminders: [0] });
+    const w = storeWorld({ initial: sealedLocal(listOf(timed, odd, zero)) });
+    const a = await openTab(w);
+    for (const [id, original] of [['t_a', timed], ['t_o', odd], ['t_z', zero]]) {
+      const r = await finish(a.store.duplicateItem(id));
+      assert.equal(r.status, 'written', id);
+      const copy = readList(w).find((x) => x.id === r.id);
+      assert.equal(JSON.stringify(copy.dueTime), JSON.stringify(original.dueTime), `${id}: dueTime`);
+      assert.equal(JSON.stringify(copy.reminders), JSON.stringify(original.reminders), `${id}: reminders`);
+      assert.deepEqual(Object.keys(copy), Object.keys(original), `${id}: the keys keep their order`);
+    }
   });
 });
 

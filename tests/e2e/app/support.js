@@ -11,12 +11,13 @@ import path from 'node:path';
 import { expect } from '@playwright/test';
 import { readLocal, seed } from '../../helpers/seed.js';
 import { sealOf, sealedLocal } from '../../helpers/seal.js';
-import { SEED_URL } from '../../helpers/urls.js';
+import { REAL_URL, SEED_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { backupFileIds } from '../../../src/core/backups.js';
 import { backupIdOf } from '../../../src/core/ids.js';
 import { localDate } from '../../../src/core/time.js';
-import { LOADED } from '../classic/store-support.js';
+import { LOADED, STORAGE_SPY } from '../classic/store-support.js';
+import { CREATED_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -782,4 +783,57 @@ export async function downloadOf(page, run) {
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
   return { name: download.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') };
+}
+
+// ---------- v1.4.1: the dates specs' helpers (dates-list.spec.js, dates-dialog.spec.js, dates-tabs.spec.js) ----------
+
+/** The fixture of the dates specs (tests/fixtures/v2-task-dates.json: dated around 2026-12-19; its `t0` is only `firstload-fixtures`'). */
+export const DATES_FIXTURE = 'v2-task-dates';
+/** The local clock the dates specs read the fixture at: Sat 2026-12-19 10:00 (never the fixture's own `t0`: the config pins no time zone). */
+export const DATES_NOW = new Date(2026, 11, 19, 10, 0, 0);
+
+/**
+ * Seed `fixture` (default `DATES_FIXTURE`; `local` adds or overrides keys, a `null` omits one), put the Storage spy on, set the clock and open `/` ready.
+ * `install: true` installs the clock (its timers run, and the test moves them with `runFor` and `pauseAt`); the default fixes it (`setFixedTime`, nothing moves).
+ * `now` is a Date. Resolves `{ blobs, list }` (`blobs`: whether this engine can store a Blob; where not, the store is read-only here, WebKit's case).
+ */
+export async function openDates(page, { fixture = DATES_FIXTURE, local = {}, now = DATES_NOW, install = false, spy = true } = {}) {
+  const { blobs, list } = await seedApp(page, fixture, { local });
+  if (spy) await page.addInitScript(STORAGE_SPY);
+  if (install) await page.clock.install({ time: now });
+  else await page.clock.setFixedTime(now);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  return { blobs, list };
+}
+
+/** The toolbar's ⋯ button, and its "Show date created" checkbox item (shown while the menu is open). */
+export const moreButton = (page) => page.getByRole('button', { name: 'More options', exact: true });
+export const createdMenuItem = (page) => page.getByRole('menu', { name: 'More options', exact: true }).getByRole('menuitemcheckbox', { name: 'Show date created', exact: true });
+
+/** Open ⋯ and click "Show date created" (the menu closes on a select). */
+export async function toggleCreatedItem(page) {
+  await moreButton(page).click();
+  await createdMenuItem(page).click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+
+/** Open Settings (⚙️); the General tab is the first one a page opens. Resolves the dialog's locator. */
+export async function openSettingsDialog(page) {
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** General's "Show date created on cards" switch of an open Settings dialog. */
+export const createdSwitch = (dialog) => dialog.getByRole('switch', { name: CREATED_SWITCH_LABEL, exact: true });
+
+/** The created lines of the list (every card's `span.created`, the Completed ones too: a closed accordion keeps them in the DOM). */
+export const createdLines = (page) => page.locator('#list .card .metaline .created');
+
+/** The writes of `mp.settings` that the Storage spy has seen (`openDates` puts the spy on). */
+export async function settingsWriteLog(page) {
+  return (await page.evaluate(() => window.__writes)).filter((w) => w.key === 'mp.settings');
 }

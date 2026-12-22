@@ -792,6 +792,31 @@ export function filterTypePatch(raw, type) {
   return patchSettings(raw, { filterType: type });
 }
 
+/**
+ * Whether the page shows each card's created date (v1.4.1, §4.5 "showCreated"). `raw` is a parsed `mp.settings` object (`{}` for an
+ * absent, empty or unreadable key). A `raw.showCreated` that is a boolean is the user's (`stored: true`); anything else shows off
+ * (`stored: false`) and is never written back. There is no classic seed. Returns a frozen `{ on, stored }`. Nothing is written.
+ */
+export function showCreatedOf(raw) {
+  checkObjectArg('showCreatedOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'showCreated') && typeof raw.showCreated === 'boolean') {
+    return Object.freeze({ on: raw.showCreated, stored: true });
+  }
+  return Object.freeze({ on: false, stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for turning the created date `on` or off, or `null` when it is what `showCreatedOf` already shows. Built from
+ * the raw object, never from `settingsView` (a first write must not store the seeded sort or particle values, §4.5); every other field of
+ * `raw` is kept (`patchSettings`' copy rule). A non-boolean `on` is a TypeError.
+ */
+export function showCreatedPatch(raw, on) {
+  checkRawArg('showCreatedPatch', raw);
+  if (typeof on !== 'boolean') throw new TypeError('showCreatedPatch: on must be a boolean');
+  if (showCreatedOf(raw).on === on) return null;
+  return patchSettings(raw, { showCreated: on });
+}
+
 function checkEventArgs(fn, view, now) {
   if (!isObject(view)) throw new TypeError(`${fn}: view must be an object`);
   if (typeof now !== 'number' || !Number.isFinite(now)) throw new TypeError(`${fn}: now must be a finite number`);

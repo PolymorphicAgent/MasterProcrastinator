@@ -478,7 +478,7 @@ const box = (id, label, checked, reason, lines) => Object.freeze({ id, label, ch
 const SETTING_LABELS = Object.freeze({
   view: 'View',
   calendarMode: 'Calendar mode',
-  showCreated: 'Show created date',
+  showCreated: 'Show date created',
   defaultColor: 'Default color',
   defaultIconId: 'Default icon',
   particles: 'Particles',

@@ -15,6 +15,9 @@
 // re-check of kept references (the stale-plan case writes a bare reference); the kept references not protected, or protected after the
 // backup (the protection-order case fails); the put-back items not stamped (the second Merge replaces them); the absent-key Undo
 // throwing or writing nothing (the `restoredAs: 'empty'` case fails).
+// v1.4.1 (item 1's core rows): a task's `dueTime` and `reminders` through the apply, Merge and Replace, from a v2 file and a v1-format file, the
+// stored invalid values byte for byte. Mutations (scratch copy of src/core/io.js): a written item's `reminders` cleaned (sorted, de-duplicated)
+// like `itemView` does; `reminders` left out of `exportItems`' copy (the unseeded export-and-merge rows).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -321,6 +324,59 @@ describe('importing the same file twice adds nothing (§4.13), and a noop writes
       }
     });
   }
+});
+
+describe('a task\'s dueTime and reminders through the apply (v1.4.1, item 1)', () => {
+  const TASKS = [
+    { id: 't_td1', title: 'Timed', due: '2026-12-24', dueTime: '09:30', reminders: [60, 1440], completed: false, updatedAt: NOW + 10 },
+    { id: 't_td2', title: 'Odd list', due: '2026-12-24', dueTime: '9:30', reminders: [1440, 60, 60], completed: false, updatedAt: NOW + 10 },
+    { id: 't_td3', title: 'At the time', due: '2026-12-24', dueTime: '09:00', reminders: [0], completed: false, updatedAt: NOW + 10 },
+    { id: 't_td4', title: 'Undated, time kept', due: '', dueTime: '09:30', reminders: [60], completed: false, updatedAt: NOW + 10 },
+  ];
+  const FILES = { 'a v1-format file': exportText(TASKS), 'a v2 file': v2Text({ tasks: TASKS }) };
+  const hold = (list) => list.map((t) => JSON.stringify({ dueTime: t.dueTime, reminders: t.reminders }));
+  const LOCAL = [{ id: 't_loc', title: 'Local', completed: false, updatedAt: NOW - 1000, dueTime: '07:00', reminders: [5] }];
+
+  for (const [name, text] of Object.entries(FILES)) {
+    test(`${name}, Replace into an empty profile: both fields as the file holds them, and classic accepts the list`, async () => {
+      const w = world({});
+      const a = boot(w);
+      await a.load();
+      const { r } = await run(a, text, { mode: 'replace' });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      const list = readJSON(w, 'hw.tasks');
+      assert.deepEqual(hold(list), hold(TASKS));
+      assert.equal(JSON.stringify(list[1].reminders), '[1440,60,60]', 'the invalid list is not cleaned');
+      assert.equal(list[1].dueTime, '9:30');
+      await classicAccepts(w);
+    });
+
+    test(`${name}, Merge into a profile with a local timed task: the new tasks hold both fields, the local one is untouched`, async () => {
+      const w = world({ ...sealedLocal(JSON.stringify(LOCAL)), noFirstVisit: 'true', 'hw.schema': '2' });
+      const a = boot(w);
+      await a.load();
+      const { r } = await run(a, text, { mode: 'merge' });
+      assert.equal(r.status, 'written', JSON.stringify(r));
+      const list = readJSON(w, 'hw.tasks');
+      assert.equal(list.length, 5);
+      assert.deepEqual(list.find((t) => t.id === 't_loc'), LOCAL[0]);
+      assert.deepEqual(hold(TASKS.map((t) => list.find((x) => x.id === t.id))), hold(TASKS));
+      assert.equal(JSON.stringify(list.find((x) => x.id === 't_td2').reminders), '[1440,60,60]');
+      await classicAccepts(w);
+    });
+  }
+
+  test('Merge replaces a local item with an imported newer one, with the imported dueTime and reminders (cleared ones included)', async () => {
+    const local = [{ id: 't_td1', title: 'Old', due: '2026-12-24', completed: false, updatedAt: NOW - 1000, dueTime: '07:00', reminders: [5] }];
+    const w = world({ ...sealedLocal(JSON.stringify(local)), noFirstVisit: 'true', 'hw.schema': '2' });
+    const a = boot(w);
+    await a.load();
+    const file = [{ ...TASKS[0], dueTime: '', reminders: [] }];
+    const { r } = await run(a, v2Text({ tasks: file }), { mode: 'merge' });
+    assert.equal(r.status, 'written', JSON.stringify(r));
+    const it = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual([it.title, it.dueTime, it.reminders], ['Timed', '', []]);
+  });
 });
 
 describe('markers keep the local files (item 11)', () => {

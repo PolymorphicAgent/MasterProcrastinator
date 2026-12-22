@@ -1161,9 +1161,11 @@ item's types, v1.2.5). File references follow §4.12.
   - Filter by text, plus a type filter (All, Tasks, Events) from v1.4.0.
   - The text filter matches the title and the description, and an event's location, in Active, Completed and Past (a section that can't
     hold the chosen type is hidden while the type filter is on); the sort orders Active only, with undated
-    items last; drag reorders Active only (v1.3.6).
+    items last; within a date, items with a time come first in time order and date-only items after them (a date-only
+    item is due by the end of its day), and Due date, latest first reverses this; drag reorders Active only (v1.3.6).
   - A toolbar Search button can be switched on in Settings (off by default).
   - Drag reordering is disabled while a filter or a non-manual sort is active.
+- **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
 - **Week start:** Sunday, as in the mockup.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
@@ -1210,7 +1212,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 22 scenes x 3 widths of PNGs (660; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 24 scenes x 3 widths of PNGs (720; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2555,8 +2557,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
   - "Clear past & dismissed events", with a count and Undo; "Clear completed" stays tasks only (§5).
   - The type filter in ⋯ (All / Tasks / Events).
   - E2E with classic: an event edited, completed and date-cleared in classic.
-- [ ] **v1.4.1 — Task dates and reminder fields**
-  - **Status (2026-12-22 09:24 UTC):** Finalize on `v1.4.1-task-dates` (docs, stamp 1.4.1, the 720 screenshots). Both fix loops done: all 10 items rechecked fixed. Then the merge to main.
+- [x] **v1.4.1 — Task dates and reminder fields**
   - An optional due time for tasks (O7).
   - "overdue N days" and "completed Dec 2" (S4).
   - A small animation on completing (R4).

@@ -1,14 +1,19 @@
 // src/ui/task-model.js (v1.3.7, item 8; roadmap sections 4.4 and 7): everything the task dialog decides that needs no DOM. Pure: it imports
-// the theme presets' `SWATCHES` and `time.js`' `isTime` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
+// the theme presets' `SWATCHES`, `time.js`' `isTime` and `schema.js`' `ITEM_FIELDS` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
 // stays a string here: the dialog puts it in the page with `textContent` or as an attribute value.
 //
 //   TASK_WORDS                  every sentence the dialog shows (frozen; tests import them instead of copying; a later version changes one here only)
 //   sizeOf(bytes)               a file's size for a row: `512 B`, `12 KB`, `3.4 MB`
-//   controlValues(view)         what the controls get at open: { title, due, description, color, kind, dueTime, endTime, location }
+//   controlValues(view)         what the controls get at open: { title, due, description, color, kind, dueTime, endTime, location, reminders }
 //   timeValue(v)                a time control's value cut to `HH:MM` (a value with seconds is cut), else ''
-//   changedFields(snapshot, values)  the fields whose control value differs from the snapshot: { title?, due?, description?, color?, kind?, dueTime?, endTime?, location? }
+//   changedFields(snapshot, values)  the fields whose control value differs from the snapshot: { title?, due?, description?, color?, kind?, dueTime?, endTime?, location?, reminders? }
 //   titleError(values)          TASK_WORDS.titleNeeded (eventTitleNeeded for an event) for an empty (trimmed) title, else null
 //   eventError(values, snapshot)  { field: 'due' | 'start', text } for an event without a date or with an end and no start, else null
+//   taskTimeError(values, snapshot)  { field: 'start', text } for a task whose changed time has no date, else null (v1.4.1)
+//   LEAD_PRESETS, LEAD_UNITS, LEAD_MAX_MINUTES, LEAD_MAX_COUNT  the reminder lead times' presets, units and the dialog's limits (v1.4.1)
+//   leadText(m), leadLabel(m)   `1 hour`, `90 minutes`; `1 hour before`, `At the time`
+//   leadOf(amount, unit)        a custom lead time: { minutes } or { error: 'amount' | 'far' }
+//   addLead(list, m), removeLead(list, m)  the dialog's lead list (ascending, no repeats), frozen
 //
 // The snapshot is what the controls hold right after the open assigned them (the dialog reads it back from the controls: a color input turns `#abc` into
 // `#aabbcc`, a date input turns an invalid date into ''), so an untouched field is never written. A TypeError names the function and the argument, never a value.
@@ -17,6 +22,7 @@
 
 import { SWATCHES } from '../theme/presets.js';
 import { isTime } from '../core/time.js';
+import { ITEM_FIELDS } from '../core/schema.js';
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -81,6 +87,26 @@ export const TASK_WORDS = Object.freeze({
   startNeeded: 'Add a start time, or clear the end time.',
   eventTitleNeeded: 'Give the event a title.',
   eventColor: 'Event color',
+  // the due time and the reminders (v1.4.1, items 4 and 5)
+  dueTimeCaption: 'Due time (optional)',
+  dueTimeLabel: 'Due time',
+  remindMe: 'Remind me',
+  remindHint: '(pick any number)',
+  remindLater: 'Saved with the item. Sending reminders starts in version 1.8.',
+  leadAtTime: 'At the time',
+  customLead: 'Custom',
+  customAmount: 'Custom amount',
+  customUnit: 'Unit',
+  unitMinutes: 'minutes',
+  unitHours: 'hours',
+  unitDays: 'days',
+  addLead: '＋ Add',
+  removeLead: (label) => `Remove reminder: ${label}`,
+  leadDuplicate: (label) => `${label} is already in the list`,
+  leadAmount: 'Enter a whole number, 1 or more.',
+  leadFar: 'Reminders can be at most 365 days before.',
+  leadTooMany: 'An item can have up to 10 reminders.',
+  timeNeedsDate: 'Add a due date, or clear the time.',
   // the question after a save whose item another tab deleted. Changes on purpose in v1.4.0 (point 13): it can be an event, so it says "item".
   questionTitle: 'This item was deleted',
   questionText: 'Another tab deleted this item while you were editing it. Save your changes as a new item, or discard them.',
@@ -103,8 +129,9 @@ export function sizeOf(bytes) {
 /**
  * What the controls get at open: the view's title, due and description, and its color, or the first swatch's for an item with none (a color input always
  * holds a color: the dialog never writes it unless the user changes it); v1.4.0 adds `kind` (`'event'` for an event, else `'task'`: an unknown kind shows as a
- * task), `dueTime` and `endTime` (a stored `HH:MM`, else '': a stored `9:30` shows empty and, untouched, is never sent) and `location` ('' for none). `view` is
- * an item view; a TypeError otherwise.
+ * task), `dueTime` and `endTime` (a stored `HH:MM`, else '': a stored `9:30` shows empty and, untouched, is never sent) and `location` ('' for none).
+ * v1.4.1 adds `reminders`: a frozen copy of the view's cleaned lead list (an untouched stored `[1440, 60, 60]` is never written). `view` is an item view; a
+ * TypeError otherwise.
  */
 export function controlValues(view) {
   if (!isObj(view)) throw fail('controlValues', 'view must be an object');
@@ -117,6 +144,7 @@ export function controlValues(view) {
     dueTime: isTime(view.dueTime) ? view.dueTime : '',
     endTime: isTime(view.endTime) ? view.endTime : '',
     location: typeof view.location === 'string' ? view.location : '',
+    reminders: Object.freeze(Array.isArray(view.reminders) ? [...view.reminders] : []),
   });
 }
 
@@ -131,7 +159,7 @@ export function timeValue(v) {
 }
 
 const FIELDS = ['title', 'due', 'description', 'color', 'kind', 'dueTime', 'endTime', 'location'];
-const EVENT_ONLY = ['dueTime', 'endTime'];
+const EVENT_ONLY = ['endTime'];
 
 function checkValues(values, fn, name) {
   if (!isObj(values)) throw fail(fn, `${name} must be an object`);
@@ -139,20 +167,30 @@ function checkValues(values, fn, name) {
   if (values.kind !== 'task' && values.kind !== 'event') throw fail(fn, `${name}.kind must be task or event`);
 }
 
+/** `changedFields` only: `reminders` is a lead list by the schema's own rule (strictly ascending safe integers, none negative), so `[60, 60]` never reaches `saveTask`. */
+function checkReminders(values, fn, name) {
+  if (!Array.isArray(values.reminders) || !ITEM_FIELDS.reminders.valid(values.reminders)) throw fail(fn, `${name}.reminders must be a lead list`);
+}
+
 /**
- * The fields whose control value differs from the snapshot, as a frozen `{ title?, due?, description?, color?, kind?, dueTime?, endTime?, location? }` holding
- * the new values. The title is compared trimmed on both sides and sent trimmed; due, description, color and kind are compared as they are (`kind` with the
- * snapshot's, `controlValues`' view kind, never the raw stored one: an item of an unknown kind whose segment ends on Task sends no `kind`, §4.2). **The event
- * fields (`dueTime`, `endTime`, `location`) are sent only when `values.kind` is `event`**: a task's hidden event fields are never written. The location is
- * compared trimmed on both sides and sent trimmed. Equal values give `{}`: an untouched color, due or time is never sent.
+ * The fields whose control value differs from the snapshot, as a frozen `{ title?, due?, description?, color?, kind?, dueTime?, endTime?, location?, reminders? }`
+ * holding the new values. The title is compared trimmed on both sides and sent trimmed; due, description, color, kind and `dueTime` are compared as they are
+ * (`kind` with the snapshot's, `controlValues`' view kind, never the raw stored one: an item of an unknown kind whose segment ends on Task sends no `kind`, §4.2).
+ * **`dueTime` is sent for both kinds** (v1.4.1); **the event fields (`endTime`, `location`) are sent only when `values.kind` is `event`**: a task's hidden event
+ * fields are never written. The location is compared trimmed on both sides and sent trimmed. `reminders` (an array on both sides, each a lead list by
+ * `ITEM_FIELDS.reminders.valid`, else a TypeError) is sent as a new frozen lead list when it differs element by element. Equal values give `{}`: an untouched color,
+ * due, time or lead list is never sent. Clearing writes `''` and `[]`, never a removal.
  */
 export function changedFields(snapshot, values) {
   checkValues(snapshot, 'changedFields', 'snapshot');
   checkValues(values, 'changedFields', 'values');
+  checkReminders(snapshot, 'changedFields', 'snapshot');
+  checkReminders(values, 'changedFields', 'values');
   const out = {};
   const title = values.title.trim();
   if (title !== snapshot.title.trim()) out.title = title;
-  for (const f of ['due', 'description', 'color', 'kind']) if (values[f] !== snapshot[f]) out[f] = values[f];
+  for (const f of ['due', 'description', 'color', 'kind', 'dueTime']) if (values[f] !== snapshot[f]) out[f] = values[f];
+  if (values.reminders.length !== snapshot.reminders.length || values.reminders.some((m, i) => m !== snapshot.reminders[i])) out.reminders = Object.freeze([...values.reminders]);
   if (values.kind === 'event') {
     for (const f of EVENT_ONLY) if (values[f] !== snapshot[f]) out[f] = values[f];
     const where = values.location.trim();
@@ -182,4 +220,87 @@ export function eventError(values, snapshot) {
   const touched = values.dueTime !== snapshot.dueTime || values.endTime !== snapshot.endTime;
   if (values.endTime !== '' && values.dueTime === '' && touched) return Object.freeze({ field: 'start', text: TASK_WORDS.startNeeded });
   return null;
+}
+
+/**
+ * What stops a task from being saved for its time, as `{ field: 'start', text: timeNeedsDate }`, or null (v1.4.1). A task (`values.kind`) with a due time and no
+ * date fails **only when `due` or `dueTime` differs from the snapshot's**: a time classic left on a date it cleared is kept and never blocks a title edit. An event
+ * is `eventError`'s. `values` and `snapshot` are as for `changedFields` (no `reminders` needed).
+ */
+export function taskTimeError(values, snapshot) {
+  checkValues(values, 'taskTimeError', 'values');
+  checkValues(snapshot, 'taskTimeError', 'snapshot');
+  if (values.kind !== 'task' || values.dueTime === '' || values.due !== '') return null;
+  if (values.due === snapshot.due && values.dueTime === snapshot.dueTime) return null;
+  return Object.freeze({ field: 'start', text: TASK_WORDS.timeNeedsDate });
+}
+
+// ---------- reminder lead times (v1.4.1, item 4) ----------
+
+/** The two presets of Remind me, F3's order: 1 day, 1 hour (minutes before the due instant). */
+export const LEAD_PRESETS = Object.freeze([1440, 60]);
+/** The custom units, in minutes. */
+export const LEAD_UNITS = Object.freeze({ minutes: 1, hours: 60, days: 1440 });
+/** A custom lead time is at most 365 days. These two caps are the dialog's only: `ITEM_FIELDS` has none. */
+export const LEAD_MAX_MINUTES = 525600;
+export const LEAD_MAX_COUNT = 10;
+
+const isLead = (m) => Number.isSafeInteger(m) && m >= 0;
+
+function checkLead(m, fn) {
+  if (!isLead(m)) throw fail(fn, 'm must be a non-negative safe integer');
+}
+
+function checkLeadList(list, fn) {
+  if (!Array.isArray(list)) throw fail(fn, 'list must be an array');
+  for (const m of list) if (!isLead(m)) throw fail(fn, 'list must hold non-negative safe integers');
+}
+
+const unit = (n, name) => `${n} ${name}${n === 1 ? '' : 's'}`;
+
+/** A lead time in words: the largest of days, hours and minutes that divides it evenly, singular at 1 (`1 day`, `2 days`, `25 hours`, `90 minutes`, `0 minutes`). */
+export function leadText(m) {
+  checkLead(m, 'leadText');
+  if (m > 0 && m % LEAD_UNITS.days === 0) return unit(m / LEAD_UNITS.days, 'day');
+  if (m > 0 && m % LEAD_UNITS.hours === 0) return unit(m / LEAD_UNITS.hours, 'hour');
+  return unit(m, 'minute');
+}
+
+/** The label of a lead time: `At the time` for 0 (right for a task and an event), else `leadText(m)` and ` before`. */
+export function leadLabel(m) {
+  checkLead(m, 'leadLabel');
+  return m === 0 ? TASK_WORDS.leadAtTime : `${leadText(m)} before`;
+}
+
+/**
+ * A custom lead time from the amount input's `value` and a unit name (a key of `LEAD_UNITS`; any other is a TypeError): `{ minutes }`, or `{ error: 'amount' }`
+ * when the amount is not 1 to 6 digits (`1.5`, `1e3`, `-2`, an empty one) or is 0, or `{ error: 'far' }` when it is more than 365 days. The browser's own
+ * `validity` is never trusted (`1e3` is valid in all three engines).
+ */
+export function leadOf(amount, unitName) {
+  if (typeof unitName !== 'string' || !Object.hasOwn(LEAD_UNITS, unitName)) throw fail('leadOf', 'unit must be minutes, hours or days');
+  if (typeof amount !== 'string' || !/^\d{1,6}$/.test(amount)) return Object.freeze({ error: 'amount' });
+  const n = Number(amount);
+  if (n < 1) return Object.freeze({ error: 'amount' });
+  const minutes = n * LEAD_UNITS[unitName];
+  return minutes > LEAD_MAX_MINUTES ? Object.freeze({ error: 'far' }) : Object.freeze({ minutes });
+}
+
+/**
+ * The lead list with `m` added, as frozen `{ list, error }`: `error` is null, `'duplicate'` (`m` is in the list; checked first) or `'tooMany'` (the list already
+ * holds `LEAD_MAX_COUNT` or more); on an error the list is unchanged. The list is sorted numerically (never the default sort: `[5, 60, 1440]`).
+ */
+export function addLead(list, m) {
+  checkLeadList(list, 'addLead');
+  checkLead(m, 'addLead');
+  if (list.includes(m)) return Object.freeze({ list: Object.freeze([...list]), error: 'duplicate' });
+  if (list.length >= LEAD_MAX_COUNT) return Object.freeze({ list: Object.freeze([...list]), error: 'tooMany' });
+  return Object.freeze({ list: Object.freeze([...list, m].sort((a, b) => a - b)), error: null });
+}
+
+/** The lead list without `m`, frozen (an `m` that is not in it leaves it as it is). */
+export function removeLead(list, m) {
+  checkLeadList(list, 'removeLead');
+  checkLead(m, 'removeLead');
+  return Object.freeze(list.filter((x) => x !== m));
 }

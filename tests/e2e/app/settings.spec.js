@@ -24,6 +24,7 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
+import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT } from '../../../src/ui/settings/dialog.js';
 import { EDITOR_NOTE_BEFORE, CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
 import { noWebGL, seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
 
@@ -72,6 +73,13 @@ test('S1. ⚙️ and ⋯ open Settings; the last tab is remembered; Done, ✕ an
   let dialog = await openSettings(page);
   await expect(tab(page, 'General')).toHaveAttribute('aria-selected', 'true');
   await expect(tab(page, 'General')).toBeFocused();
+  // Changes on purpose in v1.4.1: General holds the "Show date created on cards" switch (named and described by its own text, off on a profile that
+  // stores nothing) above the sentence about later settings
+  const created = dialog.getByRole('switch', { name: CREATED_SWITCH_LABEL, exact: true });
+  await expect(created).toBeVisible();
+  await expect(created).not.toBeChecked();
+  await expect(created).toHaveAccessibleDescription(CREATED_SWITCH_HINT);
+  await expect(dialog.locator('#settings-panel-general')).toContainText(GENERAL_TEXT);
   // About, then Done
   await tab(page, 'About').click();
   expect(await selectedTabName(page)).toBe('About');

@@ -459,7 +459,8 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem')).toHaveCount(5); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
   await expect(page.getByRole('menuitem').nth(1)).toHaveText('Filter…by type'); // Changes on purpose in v1.4.0: the second item filters by type
-  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  // Changes on purpose in v1.4.1: the first item is "Show date created", a checkbox (`menuitemcheckbox`, not one of the five `menuitem`s); it has the focus
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toBeFocused();
   await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Enter');
@@ -515,7 +516,7 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  // ArrowDown opens it with the first
+  // ArrowDown opens it with the first (v1.4.1: "Show date created", a `menuitemcheckbox`)
   await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toBeFocused();
 });

@@ -21,6 +21,10 @@
 // flag; Restore without the over check; complete accepting an event; the timer armed only at midnight or without its second; `chk` recorded for Dismiss;
 // the old `chk` fallback in restoreFocus; no visibilitychange handler; onClock not called on a wake; Completed counting events; the type filter not hiding
 // its sections or not deferred during a drag or left out of dragContext; the clock making a store call.
+//
+// v1.4.1 (Part 3, items 6 to 8), the rows at the very end; mutations shown once in a scratch copy, never committed: the hold started after the action; the clock
+// ignoring tasks; `completing` left on after the move; the handle removed at completion during the hold; the counts taken from the held sections; a piece
+// appended after the mark; `created` left out of sameModel's use (a setting change not drawn); a refused write not ending the hold; Undo not dropping the hold.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -464,9 +468,9 @@ function fakeOpenTask() {
 /** A page with a list over a fake store (or the one given). */
 function mount({
   list = [], store = fakeStore(list), sort = fakeSort(), filter = fakeFilter(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
-  raster = fakeRaster(), openTask = fakeOpenTask(), onClock,
+  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, created, holdMs,
 } = {}) {
-  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock });
+  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, created, holdMs });
   const el = (id) => doc.getElementById(id);
   return {
     doc, store, sort, filter, files, drag, ui, el, openTask,
@@ -2414,5 +2418,458 @@ describe('the list with events (item 10): three sections, the clock, the focus r
     assert.equal(m.openTask.calls.length, 1);
     assert.equal(m.openTask.calls[0].opts.view.kind, 'event');
     assert.deepEqual(m.store.calls, []);
+  });
+});
+
+// ---------- v1.4.1, Part 3: the metaline (item 6), the hold, the clock and `created` (item 7) ----------
+
+const at = (y, m, d) => new Date(y, m - 1, d, 12).getTime(); // local noon: the same calendar date in every zone
+const modelAt = (extra = {}, ctx = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW, ...ctx });
+const metaOf = (li) => li.byClass('metaline')[0];
+const metaNames = (li) => metaOf(li).children.map((n) => n.className);
+const noHandlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {} });
+
+describe('the card\'s metaline (item 6)', () => {
+  test('the pieces in order: completed, rembell (🔔 n aria-hidden, the text visually hidden and as title), created, then the inline mark; each by textContent', () => {
+    const d = fakeDoc();
+    const li = buildCard(d, modelAt({
+      completed: true, completedAt: at(2026, 12, 2), createdAt: at(2026, 11, 28), reminders: [60, 1440], due: '2026-12-24', attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }],
+    }, { showCreated: true }), noHandlers());
+    // a completed task has no bell: the model decides, the card only draws
+    assert.deepEqual(metaNames(li), ['completed', 'created', 'inline-mark']);
+    assert.equal(li.byClass('completed')[0].textContent, 'completed Dec 2');
+    assert.equal(li.byClass('created')[0].textContent, 'created Nov 28');
+    const open = buildCard(d, modelAt({ createdAt: at(2026, 11, 28), reminders: [60, 1440], due: '2026-12-24', attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] }, { showCreated: true }), noHandlers());
+    assert.deepEqual(metaNames(open), ['rembell', 'created', 'inline-mark']);
+    const bell = open.byClass('rembell')[0];
+    assert.deepEqual(bell.children.map((n) => n.className), ['', 'rembell-text']);
+    assert.equal(bell.children[0].textContent, '🔔 2');
+    assert.equal(bell.children[0].getAttribute('aria-hidden'), 'true');
+    assert.equal(bell.children[1].textContent, 'Reminders: 1 hour before, 1 day before');
+    assert.equal(bell.title, 'Reminders: 1 hour before, 1 day before');
+    assert.equal(open.byClass('created')[0].textContent, 'created Nov 28');
+  });
+
+  test('a piece is present only when its model field is not null: a plain card has an empty metaline', () => {
+    const li = buildCard(fakeDoc(), modelAt(), noHandlers());
+    assert.deepEqual(metaNames(li), []);
+    const created = buildCard(fakeDoc(), modelAt({}, { showCreated: true }), noHandlers());
+    assert.deepEqual(metaNames(created), ['created']);
+    assert.equal(created.byClass('created')[0].textContent, 'created Jan 3, 2027', 'the year when it is not this year');
+  });
+
+  test('a user string in the metaline is text: nothing is built from a stored value but the model\'s own words', () => {
+    const li = buildCard(fakeDoc(), modelAt({ completed: true, completedAt: 'x<b>' }), noHandlers());
+    assert.equal(li.byClass('completed')[0].textContent, WORDS.completedUnknown);
+    assert.equal(li.byClass('completed')[0].children.length, 0);
+  });
+
+  test('updateCard adds, changes and removes each piece on its field\'s change, keeping the others\' elements', () => {
+    const li = buildCard(fakeDoc(), modelAt(), noHandlers());
+    updateCard(li, modelAt({}, { showCreated: true }));
+    assert.deepEqual(metaNames(li), ['created']);
+    const created = li.byClass('created')[0];
+    updateCard(li, modelAt({ reminders: [60], due: '2026-12-24' }, { showCreated: true }));
+    assert.deepEqual(metaNames(li), ['rembell', 'created']);
+    assert.equal(li.byClass('created')[0], created, 'the created piece is the same element');
+    const bell = li.byClass('rembell')[0];
+    updateCard(li, modelAt({ reminders: [60, 1440], due: '2026-12-24' }, { showCreated: true }));
+    assert.equal(li.byClass('rembell')[0], bell, 'patched in place');
+    assert.equal(bell.children[0].textContent, '🔔 2');
+    assert.equal(bell.title, 'Reminders: 1 hour before, 1 day before');
+    updateCard(li, modelAt({ reminders: [60, 1440], due: '2026-12-24', completed: true, completedAt: at(2026, 12, 2) }, { showCreated: true }));
+    assert.deepEqual(metaNames(li), ['completed', 'created'], 'completing adds completed and removes the bell');
+    updateCard(li, modelAt({ completed: true, completedAt: at(2026, 12, 3) }, { showCreated: true }));
+    assert.equal(li.byClass('completed')[0].textContent, 'completed Dec 3');
+    updateCard(li, modelAt({ completed: true, completedAt: at(2026, 12, 3) }));
+    assert.deepEqual(metaNames(li), ['completed'], 'the setting turned off removes created');
+  });
+
+  test('a piece is inserted before the next present piece, never appended: a classic complete on a card with the inline mark puts completed first', () => {
+    const inline = { attachments: [{ name: 'x', type: 't', dataURL: 'data:text/plain,hi' }] };
+    const li = buildCard(fakeDoc(), modelAt(inline, { showCreated: true }), noHandlers());
+    assert.deepEqual(metaNames(li), ['created', 'inline-mark']);
+    updateCard(li, modelAt({ ...inline, completed: true, completedAt: at(2026, 12, 2) }, { showCreated: true }));
+    assert.deepEqual(metaNames(li), ['completed', 'created', 'inline-mark']);
+    const bare = buildCard(fakeDoc(), modelAt(inline), noHandlers());
+    assert.deepEqual(metaNames(bare), ['inline-mark']);
+    updateCard(bare, modelAt({ ...inline, reminders: [60], due: '2026-12-24' }, { showCreated: true }));
+    assert.deepEqual(metaNames(bare), ['rembell', 'created', 'inline-mark']);
+    updateCard(bare, modelAt({ ...inline, reminders: [60], due: '2026-12-24' }, { showCreated: true, moving: true }));
+    assert.equal(bare.byClass('inline-mark')[0].textContent, WORDS.moving);
+    assert.deepEqual(metaNames(bare), ['rembell', 'created', 'inline-mark'], 'the mark text changes in place');
+    updateCard(bare, modelAt({ reminders: [60], due: '2026-12-24' }, { showCreated: true }));
+    assert.deepEqual(metaNames(bare), ['rembell', 'created'], 'the mark leaves');
+  });
+
+  test('an event card takes created and the bell, never completed', () => {
+    const li = buildCard(fakeDoc(), eventModel({ createdAt: at(2026, 11, 28), reminders: [60] }, { showCreated: true }), noHandlers());
+    assert.deepEqual(metaNames(li), ['rembell', 'created']);
+    assert.equal(li.byClass('completed').length, 0);
+  });
+
+  test('the handle during the hold: a held completed card keeps its handle, which goes when the hold ends and comes back on an un-complete', () => {
+    const done = { completed: true, completedAt: NOW };
+    const li = buildCard(fakeDoc(), modelAt(done, { held: true }), noHandlers());
+    assert.equal(li.byClass('drag-handle').length, 1, 'a card built held keeps it');
+    const open = buildCard(fakeDoc(), modelAt(), noHandlers());
+    const handle = open.byClass('drag-handle')[0];
+    updateCard(open, modelAt(done, { held: true }));
+    assert.equal(open.byClass('drag-handle')[0], handle, 'the same handle element, in the same place, while held');
+    assert.ok(open.classList.contains('done'));
+    updateCard(open, modelAt(done));
+    assert.equal(open.byClass('drag-handle').length, 0, 'gone when the hold ends');
+    updateCard(open, modelAt());
+    assert.equal(open.byClass('drag-handle').length, 1, 'back when it is open again');
+    const plain = buildCard(fakeDoc(), modelAt(done), noHandlers());
+    assert.equal(plain.byClass('drag-handle').length, 0, 'a completed card that is not held has none');
+  });
+});
+
+/** A fake "Show date created" control: `state().on`, `onChange`, and `set(on)` for the page's change. */
+function fakeCreated(on = false) {
+  const fns = new Set();
+  const c = {
+    on,
+    state: () => ({ on: c.on, stored: false, source: 'stored' }),
+    change: () => Promise.resolve({ status: 'saved' }),
+    onChange(fn) { fns.add(fn); return () => fns.delete(fn); },
+    set(next) { c.on = next; for (const fn of [...fns]) fn(c.state()); },
+    count: () => fns.size,
+  };
+  return c;
+}
+
+describe('the list\'s `created` option (item 7)', () => {
+  test('a stored-on control draws created lines at the first draw; a change draws them with no store write; absent means off', () => {
+    const list = [task('a', { title: 'One', createdAt: at(2026, 11, 28) }), ev('e', { title: 'Meet', createdAt: at(2025, 10, 5) })];
+    const off = mount({ list });
+    assert.equal(off.cards().flatMap((c) => c.byClass('created')).length, 0);
+    const created = fakeCreated(true);
+    const m = mount({ list, created });
+    assert.equal(m.card('One').byClass('created')[0].textContent, 'created Nov 28');
+    assert.equal(m.card('Meet').byClass('created')[0].textContent, 'created Oct 5, 2025');
+    created.set(false);
+    assert.equal(m.cards().flatMap((c) => c.byClass('created')).length, 0);
+    created.set(true);
+    assert.equal(m.card('One').byClass('created').length, 1);
+    assert.deepEqual(m.store.calls, [], 'a setting change writes nothing through the list');
+  });
+
+  test('a change during a drag is drawn once, at its end (as the filter\'s)', () => {
+    const created = fakeCreated(false);
+    const m = mount({ list: [task('a', { title: 'One' })], created });
+    m.drag.active = true;
+    created.set(true);
+    assert.equal(m.card('One').byClass('created').length, 0, 'not drawn');
+    assert.equal(m.ui.state().deferred, true);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.equal(m.card('One').byClass('created').length, 1);
+  });
+
+  test('destroy unsubscribes from the control; the options are checked', () => {
+    const created = fakeCreated(true);
+    const m = mount({ list: [task('a')], created });
+    assert.equal(created.count(), 1);
+    m.ui.destroy();
+    assert.equal(created.count(), 0);
+    assert.throws(() => mount({ created: { state() {} } }), /^TypeError: createList: created must have state, change and onChange/);
+    assert.throws(() => mount({ holdMs: 600 }), /^TypeError: createList: holdMs must be a function/);
+  });
+});
+
+describe('the clock wakes at a timed task\'s instant (item 7)', () => {
+  test('a task due today at 14:00 turns overdue one second after 14:00, with the label redrawn, onClock called once and no store call; a completed one and an untimed one set no timer', () => {
+    let clock = 0;
+    const m = mount({ list: [task('a', { title: 'Timed', due: '2026-12-19', dueTime: '14:00' })], onClock: () => { clock += 1; } });
+    assert.equal(m.card('Timed').byClass('due')[0].textContent, 'Today 2:00 PM • due today');
+    mock.timers.tick(4 * HOUR + 999);
+    assert.equal(clock, 0);
+    assert.equal(m.card('Timed').byClass('due')[0].textContent, 'Today 2:00 PM • due today');
+    mock.timers.tick(2);
+    assert.equal(clock, 1);
+    assert.equal(m.card('Timed').byClass('due')[0].textContent, 'Today 2:00 PM • overdue');
+    assert.ok(m.card('Timed').byClass('due')[0].classList.contains('overdue'));
+    assert.deepEqual(m.store.calls, [], 'the clock writes nothing');
+    m.ui.destroy();
+  });
+
+  test('a completed timed task, an untimed one and a time with no date set no wake: the list is woken at the midnight only', () => {
+    let other = 0;
+    const n = mount({
+      list: [task('a', { title: 'Done', due: '2026-12-19', dueTime: '14:00', completed: true }), task('b', { title: 'Untimed', due: '2026-12-19' }), task('c', { title: 'Stale', due: '', dueTime: '14:00' })],
+      onClock: () => { other += 1; },
+    });
+    mock.timers.tick(4 * HOUR + 1500);
+    assert.equal(other, 0, 'woken at the midnight only');
+    mock.timers.tick(10 * HOUR);
+    assert.equal(other, 1);
+    n.ui.destroy();
+  });
+
+  test('the earliest of several instants wins, and a passed instant is not armed again', () => {
+    let clock = 0;
+    const m = mount({
+      list: [task('a', { title: 'Late', due: '2026-12-19', dueTime: '20:00' }), task('b', { title: 'Soon', due: '2026-12-19', dueTime: '11:00' }), task('c', { title: 'Gone', due: '2026-12-19', dueTime: '08:00' })],
+      onClock: () => { clock += 1; },
+    });
+    mock.timers.tick(HOUR + 1001);
+    assert.equal(clock, 1);
+    assert.match(m.card('Soon').byClass('due')[0].textContent, /overdue$/);
+    mock.timers.tick(9 * HOUR);
+    assert.equal(clock, 2, 'the next wake is 20:00:01, not a repeat of 11:00');
+    m.ui.destroy();
+  });
+});
+
+describe('the hold of a checked-off task (item 7; R4)', () => {
+  const three = () => [task('a', { title: 'One' }), task('b', { title: 'Two' }), task('c', { title: 'Three' })];
+  const done = (id, title) => task(id, { title, completed: true, completedAt: NOW });
+  /** The store accepts the completion of `a` at once, in its own call (the draw runs before the action resolves). */
+  function completing(m, key = 'a', title = 'One') {
+    m.store.script.updateItem = () => {
+      m.store.setList(m.store.list.map((t) => (t.id === key ? done(key, title) : t)));
+      return { status: 'written', id: key, before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+  }
+  const summaryOf = (m) => m.root.children[1].children[0].textContent;
+
+  test('the card stays in Active while held: checked, done, completing, its handle in place; the counts have moved; nothing is delayed', async () => {
+    const m = mount({ list: [task('a', { title: 'One', due: '2026-12-24' }), ...three().slice(1)], holdMs: () => 600 });
+    m.store.script.updateItem = () => {
+      m.store.setList(m.store.list.map((t) => (t.id === 'a' ? { ...t, completed: true, completedAt: NOW } : t)));
+      return { status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
+    const li = m.card('One');
+    const handle = li.byClass('drag-handle')[0];
+    const dueBefore = li.byClass('due')[0].textContent;
+    controlOf(li, 'chk').click();
+    assert.deepEqual(m.store.calls, [['updateItem', 'a', { completed: true }]], 'the write was made at the click');
+    assert.equal(li.byClass('due')[0].textContent, dueBefore, 'the due label is the open task\'s for the hold (FX11-1)');
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'held, before the action even resolved');
+    assert.equal(m.card('One'), li, 'the same card element');
+    assert.ok(li.classList.contains('done') && li.classList.contains('completing'));
+    assert.equal(controlOf(li, 'chk').checked, true);
+    assert.equal(li.byClass('drag-handle')[0], handle, 'the handle keeps its place');
+    assert.equal(summaryOf(m), 'Completed (1)', 'the count comes from the views, not the held sections');
+    assert.equal(li.byClass('completed').length, 0, 'no completed line during the hold (the card keeps its layout: FX11-1)');
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'the action resolving does not end the hold');
+    mock.timers.tick(599);
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three']);
+    mock.timers.tick(1);
+    assert.deepEqual(m.titles('active'), ['Two', 'Three']);
+    assert.deepEqual(m.titles('completed'), ['One']);
+    assert.equal(m.card('One').classList.contains('completing'), false, 'completing is gone after the move');
+    assert.equal(m.card('One').byClass('completed')[0].textContent, 'completed Dec 19', 'the completed line comes with the move');
+    assert.notEqual(m.card('One').byClass('due')[0].textContent, dueBefore, 'and the completed task\'s due label');
+    assert.equal(m.card('One').byClass('drag-handle').length, 0, 'and so is the handle');
+    assert.equal(m.card('One'), li, 'still the same element');
+  });
+
+  test('FX11-4: the first check-off: while it is held the Completed section never reads "Nothing completed yet." under a count of 1; it shows again if the hold ends by an Undo', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })], holdMs: () => 600 });
+    completing(m);
+    const emptyOf = () => m.completedUl().find((n) => n.classList.contains('empty'))[0];
+    assert.equal(emptyOf().hidden, false, 'no completed task yet: the sentence shows');
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.equal(summaryOf(m), 'Completed (1)');
+    assert.equal(emptyOf().hidden, true, 'held: the count says 1, so the sentence is hidden');
+    mock.timers.tick(599);
+    assert.equal(emptyOf().hidden, true);
+    mock.timers.tick(1);
+    assert.deepEqual(m.titles('completed'), ['One']);
+    assert.equal(emptyOf().hidden, true, 'moved: the section holds the card');
+    // an Undo ends a hold: the list is empty of completed tasks again and says so
+    const u = mount({ list: [task('a', { title: 'One' })], holdMs: () => 600 });
+    completing(u);
+    controlOf(u.card('One'), 'chk').click();
+    await microtasks();
+    u.store.setList([task('a', { title: 'One' })]);
+    assert.equal(summaryOf(u), 'Completed (0)');
+    assert.equal(u.completedUl().find((n) => n.classList.contains('empty'))[0].hidden, false, 'an Undo: nothing is completed, the sentence shows');
+  });
+
+  test('the focus on the held card\'s checkbox moves with the card at the end of the hold, by the focus rule', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    const chk = controlOf(m.card('One'), 'chk');
+    chk.focus();
+    chk.click();
+    await microtasks();
+    assert.equal(m.doc.activeElement, chk, 'the focus stays while held');
+    mock.timers.tick(600);
+    assert.equal(m.doc.activeElement, controlOf(m.card('Two'), 'chk'), 'the next card of Active takes it');
+  });
+
+  test('holdMs is read at each click: 0 or absent means no hold (the card moves at once); a later positive value holds', async () => {
+    let ms = 0;
+    const m = mount({ list: three(), holdMs: () => ms });
+    completing(m);
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.titles('completed'), ['One']);
+    ms = 600;
+    completing(m, 'b', 'Two');
+    controlOf(m.card('Two'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['Two', 'Three']);
+    assert.ok(m.card('Two').classList.contains('completing'));
+    const none = mount({ list: three() });
+    completing(none);
+    controlOf(none.card('One'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(none.titles('completed'), ['One'], 'no holdMs option: no hold');
+  });
+
+  test('un-checking a held card un-completes it and drops the hold at once: no completing, no later move', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    m.store.script.updateItem = () => {
+      m.store.setList(three());
+      return { status: 'written', id: 'a', before: { values: { completed: true }, absent: [] }, after: { values: { completed: false }, absent: [] }, ctx: {} };
+    };
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three']);
+    assert.equal(m.card('One').classList.contains('completing'), false);
+    assert.equal(m.card('One').classList.contains('done'), false);
+    assert.equal(m.card('One').byClass('drag-handle').length, 1);
+    mock.timers.tick(600);
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'the dropped hold\'s timer does nothing');
+  });
+
+  test('a refused or failed write ends the hold at once: the card is unchecked and not held, no timer is left', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    m.store.script.updateItem = () => ({ status: 'refused', reason: 'read-only', why: 'first-load', ctx: {} });
+    const chk = controlOf(m.card('One'), 'chk');
+    chk.click();
+    await microtasks();
+    assert.equal(chk.checked, false);
+    assert.equal(m.card('One').classList.contains('completing'), false);
+    // a second, successful completion is held for the full 600 ms from its own click
+    completing(m);
+    mock.timers.tick(300);
+    chk.click();
+    await microtasks();
+    mock.timers.tick(599);
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'the refused click\'s timer (300 ms ago) did not end this hold');
+    mock.timers.tick(1);
+    assert.deepEqual(m.titles('completed'), ['One']);
+  });
+
+  test('a refused click leaves no hold behind: a completion by another tab 100 ms later is not held', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    m.store.script.updateItem = () => ({ status: 'refused', reason: 'read-only', why: 'first-load', ctx: {} });
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    mock.timers.tick(100);
+    m.store.setList([done('a', 'One'), task('b', { title: 'Two' }), task('c', { title: 'Three' })]);
+    assert.deepEqual(m.titles('completed'), ['One']);
+    assert.equal(m.card('One').classList.contains('completing'), false);
+  });
+
+  test('a card is not shown held before its write has landed: an unrelated draw between the click and the store\'s answer leaves it an open card', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    const gate = deferred();
+    m.store.script.updateItem = () => gate.promise;
+    controlOf(m.card('One'), 'chk').click();
+    m.store.setList([task('a', { title: 'One' }), task('b', { title: 'Two' }), task('c', { title: 'Three renamed' })]); // another write draws first
+    assert.equal(m.card('One').classList.contains('completing'), false, 'nothing is completed yet');
+    assert.equal(m.card('One').classList.contains('done'), false);
+    m.store.setList([done('a', 'One'), task('b', { title: 'Two' }), task('c', { title: 'Three renamed' })]);
+    assert.ok(m.card('One').classList.contains('completing'), 'held once the view is completed: the hold was kept through the draw');
+    gate.resolve({ status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} });
+    await microtasks();
+    mock.timers.tick(600);
+    assert.deepEqual(m.titles('completed'), ['One']);
+  });
+
+  test('Undo during the hold (a store change that un-completes it) drops the hold; the card is a normal open card', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.ok(m.card('One').classList.contains('completing'));
+    m.store.setList(three()); // the Undo, or another tab
+    assert.equal(m.card('One').classList.contains('completing'), false);
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three']);
+    assert.equal(m.card('One').byClass('drag-handle').length, 1);
+    m.store.setList([done('a', 'One'), task('b', { title: 'Two' }), task('c', { title: 'Three' })]); // another tab completes it again
+    assert.deepEqual(m.titles('completed'), ['One'], 'a check-off made elsewhere is not held');
+  });
+
+  test('a held card whose task another tab deleted ends its hold; a completion made by another tab is not held', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    m.store.setList([task('b', { title: 'Two' }), task('c', { title: 'Three' })]);
+    assert.equal(m.card('One'), null);
+    m.store.setList([done('a', 'One'), task('b', { title: 'Two' }), task('c', { title: 'Three' })]); // the delete's Undo, 100 ms later
+    mock.timers.tick(100);
+    assert.deepEqual(m.titles('completed'), ['One'], 'the deleted card\'s hold ended with it');
+    mock.timers.tick(600);
+    assert.deepEqual(m.titles('active'), ['Two', 'Three']);
+    const n = mount({ list: three(), holdMs: () => 600 });
+    n.store.setList([done('a', 'One'), task('b', { title: 'Two' }), task('c', { title: 'Three' })]);
+    assert.deepEqual(n.titles('completed'), ['One']);
+  });
+
+  test('a held card keeps its manual place among the Active cards, and an event is never held', async () => {
+    const m = mount({ list: [ev('e', { title: 'Meet' }), ...three()], holdMs: () => 600 });
+    completing(m, 'b', 'Two');
+    controlOf(m.card('Two'), 'chk').click();
+    await microtasks();
+    assert.deepEqual(m.titles('active'), ['Meet', 'One', 'Two', 'Three']);
+    mock.timers.tick(600);
+    assert.deepEqual(m.titles('active'), ['Meet', 'One', 'Three']);
+  });
+
+  test('a held card is not a drag source (a guard: its handle takes no pointer); a completed card is not either', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    const li = m.card('One');
+    assert.equal(m.drag.opts.canStart(li), true);
+    controlOf(li, 'chk').click();
+    await microtasks();
+    assert.equal(m.drag.opts.canStart(li), WORDS.missing, 'refused while held');
+    mock.timers.tick(600);
+    assert.equal(m.drag.opts.canStart(li), WORDS.missing, 'and when it is completed');
+  });
+
+  test('a hold ending during a drag is drawn at the drag\'s end; destroy clears the timer', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    completing(m);
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    m.drag.active = true;
+    mock.timers.tick(600);
+    assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'nothing is drawn during a drag');
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.deepEqual(m.titles('active'), ['Two', 'Three']);
+    const real = globalThis.clearTimeout;
+    const started = [];
+    const cleared = [];
+    const setReal = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => { const id = setReal(fn, ms, ...rest); if (ms === 600) started.push(id); return id; };
+    globalThis.clearTimeout = (id) => { cleared.push(id); return real(id); };
+    try {
+      const n = mount({ list: three(), holdMs: () => 600 });
+      completing(n);
+      controlOf(n.card('One'), 'chk').click();
+      await microtasks();
+      assert.equal(started.length, 1);
+      n.ui.destroy();
+    } finally {
+      globalThis.setTimeout = setReal;
+      globalThis.clearTimeout = real;
+    }
+    assert.ok(cleared.includes(started[0]), 'destroy cleared the hold\'s timer');
   });
 });

@@ -398,7 +398,8 @@ test('S7. classic at /v1/ and the new app at / side by side: an edit in one show
   await expect.poll(async () => (await storedTasks(classic)).find((t) => t.id === 't_b').completed).toBe(true);
   await expect(cardOf(classic, 'Bravo').locator('.check'), 'classic shows the new app\'s edit').toBeChecked();
   expect(await questionsAsked(classic), 'classic asks nothing: the new app\'s writes carry the seal').toBe(0);
-  expect(await cardTitles(page, 'active')).toEqual(['Alpha renamed', 'Charlie']);
+  // Changes on purpose in v1.4.1: a task checked off here stays in Active for the 0.6 s hold (item 7), so the section is read with a retrying poll
+  await expect.poll(() => cardTitles(page, 'active'), { message: 'Bravo moves to Completed when the hold ends' }).toEqual(['Alpha renamed', 'Charlie']);
   expect((await storedList(page)).map((t) => t.title)).toEqual(['Alpha renamed', 'Bravo', 'Charlie']);
 });
 

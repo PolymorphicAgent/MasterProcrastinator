@@ -309,8 +309,35 @@ ul.cards {
 .card .metaline {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 10px;
   min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* v1.4.1 (item 12): the metaline's pieces (F3): "completed Dec 2", the reminder bell and "created Nov 28". The completed text is --accent, a pair that
+   newapp-contrast.test.js judges on the card and on a card in the Completed box in the ten presets and both modes (one rule for all of them). */
+.card .metaline .completed {
+  color: var(--accent);
+}
+
+.card .metaline .rembell {
+  white-space: nowrap;
+}
+
+/* The bell's text for a screen reader (the count beside it is aria-hidden): visually hidden, still in the accessibility tree. The same declarations as the
+   shell's .app-status, in a rule of its own (no shared class exists, and .app-status is a spec hook). */
+.card .metaline .rembell-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .card .inline-mark {
@@ -494,12 +521,63 @@ ul.cards {
   width: auto;
 }
 
+/* ---------- the check-off animation (v1.4.1, R4) ---------- */
+/* A task the user just checked off stays in Active for the hold (600 ms, list.js) and plays this once: the checkbox pops and the card glows --accent. Only
+   `transform` and `box-shadow` move, so nothing changes layout and nothing the pointer is over shifts; no `opacity` (a faded card would take --muted under
+   4.5:1). The handle is hidden but keeps its place, and `cardModel` keeps the Active due label and no `completed` line for the hold (FX11-1), so the card's height, the checkbox, the picture and the text stay where they were until the card moves. */
+.card.completing {
+  animation: completing-glow 560ms ease-out 1;
+}
+
+.card.completing .chk {
+  transform-origin: left center; /* the checkbox's left edge stays where the pointer left it; it pops to the right */
+  animation: completing-pop 560ms ease-out 1;
+}
+
+.card.completing .drag-handle {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@keyframes completing-pop {
+  0% {
+    transform: scale(1);
+  }
+
+  40% {
+    transform: scale(1.3);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes completing-glow {
+  0% {
+    box-shadow: var(--card-shadow);
+  }
+
+  35% {
+    box-shadow: 0 0 0 2px var(--accent), 0 0 18px color-mix(in oklab, var(--accent) 45%, transparent);
+  }
+
+  100% {
+    box-shadow: var(--card-shadow);
+  }
+}
+
 /* ---------- motion and forced colors ---------- */
 @media (prefers-reduced-motion: reduce) {
   .card,
   .card .acts,
   .b-acc summary::after {
     transition: none;
+  }
+
+  .card.completing,
+  .card.completing .chk {
+    animation: none;
   }
 }
 
