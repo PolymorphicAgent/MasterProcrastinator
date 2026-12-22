@@ -5,15 +5,21 @@
 // v1.4.0 (item 7): the hidden event fields sent for a task (`changedFields` without the `values.kind === 'event'` guard); `kind` compared with the raw stored kind
 // (a `kind: 'note'` item whose segment ends on Task sends `kind`); `startNeeded` checked on every save (a stored end-only event refused a title edit);
 // `timeValue` that keeps the seconds; a location sent untrimmed.
+// v1.4.1 (items 4 and 5): `addLead` or `removeLead` using `sort()` without a comparator; `dueTime` still event-only in `changedFields`; reminders compared by identity;
+// `taskTimeError` on every save (without the touched check); `changedFields` accepting `[60, 60]`; `leadOf` trusting `1e3` or `1.5`; the 366th day not `far`;
+// a duplicate or an 11th lead added; `leadLabel(0)` reading `0 minutes before`.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import { SWATCHES } from '../../src/theme/presets.js';
-import { TASK_WORDS, changedFields, controlValues, eventError, sizeOf, timeValue, titleError } from '../../src/ui/task-model.js';
+import {
+  LEAD_MAX_COUNT, LEAD_MAX_MINUTES, LEAD_PRESETS, LEAD_UNITS, TASK_WORDS, addLead, changedFields, controlValues, eventError, leadLabel, leadOf, leadText, removeLead, sizeOf, taskTimeError,
+  timeValue, titleError,
+} from '../../src/ui/task-model.js';
 
 const view = (raw, index = 0) => itemView({ id: `t_${index}`, title: 'T', ...raw }, index);
-const SNAP = Object.freeze({ title: 'Alpha', due: '2026-12-19', description: 'd', color: '#7c3aed', kind: 'task', dueTime: '', endTime: '', location: '' });
+const SNAP = Object.freeze({ title: 'Alpha', due: '2026-12-19', description: 'd', color: '#7c3aed', kind: 'task', dueTime: '', endTime: '', location: '', reminders: Object.freeze([]) });
 const EVSNAP = Object.freeze({ ...SNAP, kind: 'event', dueTime: '14:00', endTime: '16:00', location: 'Room 4' });
 
 describe('importing the module in Node', () => {
@@ -99,11 +105,11 @@ describe('sizeOf', () => {
 describe('controlValues', () => {
   test('the view\'s title, due and description, and its color', () => {
     assert.deepEqual({ ...controlValues(view({ title: 'Alpha', due: '2026-12-19', description: 'd', color: '#112233' })) },
-      { title: 'Alpha', due: '2026-12-19', description: 'd', color: '#112233', kind: 'task', dueTime: '', endTime: '', location: '' });
+      { title: 'Alpha', due: '2026-12-19', description: 'd', color: '#112233', kind: 'task', dueTime: '', endTime: '', location: '', reminders: [] });
   });
 
   test('no color is the first swatch; an empty title, due and description stay empty', () => {
-    assert.deepEqual({ ...controlValues(view({ title: '' })) }, { title: '', due: '', description: '', color: SWATCHES[0].value, kind: 'task', dueTime: '', endTime: '', location: '' });
+    assert.deepEqual({ ...controlValues(view({ title: '' })) }, { title: '', due: '', description: '', color: SWATCHES[0].value, kind: 'task', dueTime: '', endTime: '', location: '', reminders: [] });
   });
 
   test('an invalid stored due is the view\'s own (empty), so it is never sent', () => {
@@ -116,7 +122,7 @@ describe('controlValues', () => {
 
   test('v1.4.0: an event gives its kind, times and location; a task\'s stored event fields are given too (hidden, never sent)', () => {
     assert.deepEqual({ ...controlValues(view({ kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '16:00', location: 'Room 4' })) },
-      { title: 'T', due: '2026-12-19', description: '', color: SWATCHES[0].value, kind: 'event', dueTime: '14:00', endTime: '16:00', location: 'Room 4' });
+      { title: 'T', due: '2026-12-19', description: '', color: SWATCHES[0].value, kind: 'event', dueTime: '14:00', endTime: '16:00', location: 'Room 4', reminders: [] });
     const task = controlValues(view({ kind: 'task', dueTime: '10:00', location: 'Hall' }));
     assert.deepEqual([task.kind, task.dueTime, task.location], ['task', '10:00', 'Hall']);
   });
@@ -236,22 +242,25 @@ describe('changedFields: the event fields and kind (v1.4.0, item 7)', () => {
   });
 
   test('a new event: kind, title and due are sent, and no empty optional field', () => {
-    const fresh = { title: '', due: '', description: '', color: SWATCHES[0].value, kind: 'task', dueTime: '', endTime: '', location: '' };
+    const fresh = { title: '', due: '', description: '', color: SWATCHES[0].value, kind: 'task', dueTime: '', endTime: '', location: '', reminders: [] };
     const values = { ...fresh, title: ' Team sync ', due: '2026-12-19', kind: 'event' };
     assert.deepEqual({ ...changedFields(fresh, values) }, { title: 'Team sync', due: '2026-12-19', kind: 'event' });
     assert.deepEqual({ ...changedFields(fresh, { ...values, dueTime: '13:00', endTime: '14:00', location: ' Lab ' }) },
       { title: 'Team sync', due: '2026-12-19', kind: 'event', dueTime: '13:00', endTime: '14:00', location: 'Lab' });
   });
 
-  test('a task sends no event field, even when its hidden event fields were changed', () => {
+  // Changes on purpose in v1.4.1 (item 5): `dueTime` is a task's field too, so it is sent for a task when it differs; `endTime` and `location` stay event-only.
+  test('a task sends no event-only field (endTime, location), even when its hidden values were changed; its dueTime is sent when changed', () => {
     const task = { ...SNAP, dueTime: '10:00', endTime: '11:00', location: 'Hall' };
-    assert.deepEqual({ ...changedFields(task, { ...task, dueTime: '12:00', endTime: '', location: 'Elsewhere' }) }, {});
-    assert.deepEqual({ ...changedFields(task, { ...task, dueTime: '12:00', location: 'Elsewhere', title: 'Beta' }) }, { title: 'Beta' });
+    assert.deepEqual({ ...changedFields(task, { ...task, endTime: '', location: 'Elsewhere' }) }, {});
+    assert.deepEqual({ ...changedFields(task, { ...task, dueTime: '12:00', endTime: '', location: 'Elsewhere' }) }, { dueTime: '12:00' });
+    assert.deepEqual({ ...changedFields(task, { ...task, location: 'Elsewhere', title: 'Beta' }) }, { title: 'Beta' });
   });
 
-  test('event to task sends only kind: the event fields stay stored, whatever was typed', () => {
+  test('event to task sends only kind: the end time and location stay stored, whatever was typed; the start is the due time and is sent only when changed', () => {
     assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, kind: 'task' }) }, { kind: 'task' });
-    assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, kind: 'task', dueTime: '', location: 'x' }) }, { kind: 'task' });
+    assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, kind: 'task', endTime: '', location: 'x' }) }, { kind: 'task' });
+    assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, kind: 'task', dueTime: '' }) }, { kind: 'task', dueTime: '' });
   });
 
   test('task to event sends kind, and the event fields only if they differ from the snapshot', () => {
@@ -265,7 +274,8 @@ describe('changedFields: the event fields and kind (v1.4.0, item 7)', () => {
     const note = { ...SNAP, ...controlValues({ kind: 'note', title: 'Alpha', due: '2026-12-19', description: 'd', color: '#7c3aed' }) };
     assert.equal(note.kind, 'task');
     assert.deepEqual({ ...changedFields(note, { ...note, kind: 'task' }) }, {}, 'never pressed');
-    const afterEventThenTask = { ...note, kind: 'event', dueTime: '10:00' };
+    // Changes on purpose in v1.4.1: a typed start time is the task's due time now and would be sent, so the hidden value here is the end time.
+    const afterEventThenTask = { ...note, kind: 'event', endTime: '10:00' };
     afterEventThenTask.kind = 'task';
     assert.deepEqual({ ...changedFields(note, afterEventThenTask) }, {}, 'Event then Task again');
     assert.deepEqual({ ...changedFields(note, { ...note, kind: 'task', title: 'Beta' }) }, { title: 'Beta' }, 'a title edit keeps the unknown kind (nothing sent for it)');
@@ -337,5 +347,255 @@ describe('eventError (v1.4.0, item 7)', () => {
 
   test('the result is frozen', () => {
     assert.equal(Object.isFrozen(eventError({ ...EVSNAP, due: '' }, EVSNAP)), true);
+  });
+});
+
+describe('TASK_WORDS: the due time and the reminders (v1.4.1, item 5)', () => {
+  test('the exact strings', () => {
+    const W = TASK_WORDS;
+    assert.deepEqual([W.dueTimeCaption, W.dueTimeLabel], ['Due time (optional)', 'Due time']);
+    assert.deepEqual([W.remindMe, W.remindHint], ['Remind me', '(pick any number)']);
+    assert.equal(W.remindLater, 'Saved with the item. Sending reminders starts in version 1.8.');
+    assert.deepEqual([W.leadAtTime, W.customLead, W.customAmount, W.customUnit], ['At the time', 'Custom', 'Custom amount', 'Unit']);
+    assert.deepEqual([W.unitMinutes, W.unitHours, W.unitDays, W.addLead], ['minutes', 'hours', 'days', '＋ Add']);
+    assert.equal(W.removeLead(leadLabel(120)), 'Remove reminder: 2 hours before');
+    assert.equal(W.removeLead(leadLabel(0)), 'Remove reminder: At the time');
+    assert.equal(W.leadDuplicate(leadLabel(1440)), '1 day before is already in the list');
+    assert.equal(W.leadDuplicate(leadLabel(0)), 'At the time is already in the list');
+    assert.equal(W.leadAmount, 'Enter a whole number, 1 or more.');
+    assert.equal(W.leadFar, 'Reminders can be at most 365 days before.');
+    assert.equal(W.leadTooMany, 'An item can have up to 10 reminders.');
+    assert.equal(W.timeNeedsDate, 'Add a due date, or clear the time.');
+  });
+});
+
+describe('the lead constants (v1.4.1, item 4)', () => {
+  test('presets in F3\'s order, the units in minutes, the dialog\'s caps; all frozen', () => {
+    assert.deepEqual([...LEAD_PRESETS], [1440, 60]);
+    assert.deepEqual({ ...LEAD_UNITS }, { minutes: 1, hours: 60, days: 1440 });
+    assert.equal(LEAD_MAX_MINUTES, 365 * 1440);
+    assert.equal(LEAD_MAX_COUNT, 10);
+    assert.equal(Object.isFrozen(LEAD_PRESETS), true);
+    assert.equal(Object.isFrozen(LEAD_UNITS), true);
+  });
+});
+
+describe('leadText and leadLabel', () => {
+  test('the largest of days, hours and minutes that divides evenly, singular at 1', () => {
+    const rows = [[1, '1 minute'], [60, '1 hour'], [90, '90 minutes'], [1440, '1 day'], [1500, '25 hours'], [2880, '2 days'], [0, '0 minutes'], [30, '30 minutes'], [120, '2 hours'],
+      [525600, '365 days'], [61, '61 minutes']];
+    for (const [m, text] of rows) assert.equal(leadText(m), text, String(m));
+  });
+
+  test('the label is the text and " before"; 0 is At the time (both kinds)', () => {
+    assert.equal(leadLabel(1440), '1 day before');
+    assert.equal(leadLabel(60), '1 hour before');
+    assert.equal(leadLabel(90), '90 minutes before');
+    assert.equal(leadLabel(0), 'At the time');
+    assert.equal(leadLabel(0), TASK_WORDS.leadAtTime);
+  });
+
+  test('a negative, fractional, unsafe or non-number is a TypeError naming the function', () => {
+    for (const bad of [-1, 1.5, NaN, Infinity, 2 ** 53, '60', null, undefined]) {
+      assert.throws(() => leadText(bad), /^TypeError: leadText: /, String(bad));
+      assert.throws(() => leadLabel(bad), /^TypeError: leadLabel: /, String(bad));
+    }
+  });
+});
+
+describe('leadOf', () => {
+  test('a whole amount of 1 to 6 digits and a unit is the minutes', () => {
+    assert.deepEqual({ ...leadOf('30', 'minutes') }, { minutes: 30 });
+    assert.deepEqual({ ...leadOf('2', 'hours') }, { minutes: 120 });
+    assert.deepEqual({ ...leadOf('1', 'days') }, { minutes: 1440 });
+    assert.deepEqual({ ...leadOf('007', 'minutes') }, { minutes: 7 });
+    assert.deepEqual({ ...leadOf('24', 'hours') }, { minutes: 1440 }, 'a custom 24 hours is the 1-day preset');
+  });
+
+  test('probe 1\'s typed values: 1e3, 1.5, -2, abc, empty, a leading space, 0 and 8 digits are amount', () => {
+    for (const amount of ['1e3', '1.5', '-2', 'abc', '', ' 5', '5 ', '0', '000', '99999999', '+5', '１２']) assert.deepEqual({ ...leadOf(amount, 'minutes') }, { error: 'amount' }, JSON.stringify(amount));
+    for (const amount of [5, null, undefined, {}]) assert.deepEqual({ ...leadOf(amount, 'minutes') }, { error: 'amount' }, String(amount));
+  });
+
+  test('365 days is fine, 366 days is far (also in hours and minutes); the edge is the minute', () => {
+    assert.deepEqual({ ...leadOf('365', 'days') }, { minutes: 525600 });
+    assert.deepEqual({ ...leadOf('366', 'days') }, { error: 'far' });
+    assert.deepEqual({ ...leadOf('8760', 'hours') }, { minutes: 525600 });
+    assert.deepEqual({ ...leadOf('8761', 'hours') }, { error: 'far' });
+    assert.deepEqual({ ...leadOf('525600', 'minutes') }, { minutes: 525600 });
+    assert.deepEqual({ ...leadOf('525601', 'minutes') }, { error: 'far' });
+    assert.deepEqual({ ...leadOf('999999', 'days') }, { error: 'far' });
+  });
+
+  test('an unknown unit is a TypeError naming leadOf, also an inherited name', () => {
+    for (const unit of ['weeks', '', 'toString', '__proto__', 'constructor', null, undefined, 5]) assert.throws(() => leadOf('5', unit), /^TypeError: leadOf: unit must be minutes, hours or days$/, String(unit));
+  });
+
+  test('the result is frozen', () => {
+    assert.equal(Object.isFrozen(leadOf('5', 'minutes')), true);
+    assert.equal(Object.isFrozen(leadOf('x', 'minutes')), true);
+  });
+});
+
+describe('addLead and removeLead', () => {
+  test('a new value goes in numerically: [5, 60, 1440] + 600, never the default sort', () => {
+    const r = addLead([5, 60, 1440], 600);
+    assert.deepEqual([...r.list], [5, 60, 600, 1440]);
+    assert.equal(r.error, null);
+    assert.deepEqual([...addLead([], 30).list], [30]);
+    assert.deepEqual([...addLead([9, 100], 25).list], [9, 25, 100], 'a text sort would put 100 before 25');
+    assert.deepEqual([...addLead([60, 1440], 0).list], [0, 60, 1440]);
+  });
+
+  test('a duplicate is refused and the list stays: a custom 24 hours over the 1-day preset', () => {
+    const list = [60, 1440];
+    const r = addLead(list, leadOf('24', 'hours').minutes);
+    assert.equal(r.error, 'duplicate');
+    assert.deepEqual([...r.list], [60, 1440]);
+  });
+
+  test('the 11th is refused (tooMany); a stored list of 10 or more stays shown and can only be shortened', () => {
+    const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    assert.equal(ten.length, LEAD_MAX_COUNT);
+    const r = addLead(ten, 11);
+    assert.equal(r.error, 'tooMany');
+    assert.deepEqual([...r.list], ten);
+    const eleven = [...ten, 11];
+    assert.equal(addLead(eleven, 12).error, 'tooMany');
+    assert.deepEqual([...addLead(eleven, 12).list], eleven, 'shown in full');
+    assert.deepEqual([...removeLead(eleven, 11)], ten);
+    assert.equal(addLead(removeLead(ten, 10), 11).error, null);
+    assert.equal(addLead(ten, 5).error, 'duplicate', 'a duplicate is named before the cap');
+  });
+
+  test('a stored 0 is kept: it can be added and removed', () => {
+    assert.deepEqual([...removeLead([0, 60], 0)], [60]);
+    assert.deepEqual([...removeLead([0, 60], 5)], [0, 60], 'a value that is not in the list leaves it');
+  });
+
+  test('the results are frozen and the argument is never changed', () => {
+    const list = Object.freeze([60]);
+    const r = addLead(list, 5);
+    assert.equal(Object.isFrozen(r), true);
+    assert.equal(Object.isFrozen(r.list), true);
+    assert.equal(Object.isFrozen(addLead(list, 60).list), true);
+    assert.equal(Object.isFrozen(removeLead([60, 5], 5)), true);
+    assert.deepEqual([...list], [60]);
+    const plain = [60, 1440];
+    removeLead(plain, 60);
+    addLead(plain, 5);
+    assert.deepEqual(plain, [60, 1440]);
+  });
+
+  test('a bad list or value is a TypeError naming the function', () => {
+    for (const bad of [null, undefined, 'x', {}, [1.5], [-1], ['60']]) {
+      assert.throws(() => addLead(bad, 5), /^TypeError: addLead: /);
+      assert.throws(() => removeLead(bad, 5), /^TypeError: removeLead: /);
+    }
+    for (const m of [-1, 1.5, NaN, '5', null, undefined]) {
+      assert.throws(() => addLead([], m), /^TypeError: addLead: m must be a non-negative safe integer$/, String(m));
+      assert.throws(() => removeLead([], m), /^TypeError: removeLead: m must be a non-negative safe integer$/, String(m));
+    }
+  });
+});
+
+describe('controlValues: reminders (v1.4.1, item 5)', () => {
+  test('a frozen copy of the view\'s cleaned list: a stored [1440, 60, 60] shows [60, 1440]', () => {
+    const v = view({ reminders: [1440, 60, 60] });
+    const values = controlValues(v);
+    assert.deepEqual([...values.reminders], [60, 1440]);
+    assert.equal(Object.isFrozen(values.reminders), true);
+    assert.notEqual(values.reminders, v.reminders, 'a copy');
+  });
+
+  test('none, or a view object without the field, is empty', () => {
+    assert.deepEqual([...controlValues(view({})).reminders], []);
+    assert.deepEqual([...controlValues({ kind: 'task' }).reminders], []);
+    assert.deepEqual([...controlValues({ reminders: 'x' }).reminders], []);
+  });
+
+  test('an untouched stored [1440, 60, 60] is never sent: the snapshot is the cleaned list', () => {
+    const snapshot = { ...controlValues(view({ title: 'Alpha', due: '2026-12-24', reminders: [1440, 60, 60] })) };
+    assert.deepEqual({ ...changedFields(snapshot, { ...snapshot }) }, {});
+    assert.deepEqual({ ...changedFields(snapshot, { ...snapshot, title: 'Beta' }) }, { title: 'Beta' });
+  });
+});
+
+describe('changedFields: the due time and reminders (v1.4.1, item 5)', () => {
+  test('a task sends its dueTime when it differs, a clear is \'\', never a removal', () => {
+    assert.deepEqual({ ...changedFields(SNAP, { ...SNAP, dueTime: '14:00' }) }, { dueTime: '14:00' });
+    const timed = { ...SNAP, dueTime: '14:00' };
+    assert.deepEqual({ ...changedFields(timed, { ...timed, dueTime: '' }) }, { dueTime: '' });
+    assert.deepEqual({ ...changedFields(timed, { ...timed }) }, {});
+  });
+
+  test('reminders are sent when they differ element by element, as a frozen new list', () => {
+    const out = changedFields(SNAP, { ...SNAP, reminders: [30, 1440] });
+    assert.deepEqual([...out.reminders], [30, 1440]);
+    assert.equal(Object.isFrozen(out.reminders), true);
+    const values = { ...SNAP, reminders: [60] };
+    assert.notEqual(changedFields(SNAP, values).reminders, values.reminders, 'a copy');
+    const stored = { ...SNAP, reminders: [60, 1440] };
+    assert.deepEqual({ ...changedFields(stored, { ...stored, reminders: [60] }) }, { reminders: [60] }, 'a removal sends the new list');
+    assert.deepEqual({ ...changedFields(stored, { ...stored, reminders: [] }) }, { reminders: [] }, 'clearing writes [], never a removal');
+    assert.deepEqual({ ...changedFields(stored, { ...stored, reminders: [60, 1500] }) }, { reminders: [60, 1500] }, 'same length, one value differs');
+    assert.deepEqual({ ...changedFields(stored, { ...stored, reminders: [60, 1440, 2880] }) }, { reminders: [60, 1440, 2880] });
+  });
+
+  test('equal lists that are different arrays send nothing (not compared by identity)', () => {
+    const stored = { ...SNAP, reminders: [60, 1440] };
+    assert.deepEqual({ ...changedFields(stored, { ...stored, reminders: [60, 1440] }) }, {});
+    assert.deepEqual({ ...changedFields(SNAP, { ...SNAP, reminders: [] }) }, {});
+  });
+
+  test('both kinds send reminders', () => {
+    assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, reminders: [0] }) }, { reminders: [0] });
+    assert.deepEqual({ ...changedFields(SNAP, { ...SNAP, reminders: [0] }) }, { reminders: [0] });
+  });
+
+  test('event to task sends only kind (the start is the due time, unchanged)', () => {
+    assert.deepEqual({ ...changedFields(EVSNAP, { ...EVSNAP, kind: 'task' }) }, { kind: 'task' });
+  });
+
+  test('a list the schema refuses is a TypeError naming changedFields and the field: [60, 60], [60, 5], [-1], [1.5], not an array', () => {
+    for (const bad of [[60, 60], [60, 5], [-1], [1.5], ['60'], 'x', null, undefined, {}]) {
+      assert.throws(() => changedFields(SNAP, { ...SNAP, reminders: bad }), /^TypeError: changedFields: values\.reminders must be a lead list$/, JSON.stringify(bad));
+      assert.throws(() => changedFields({ ...SNAP, reminders: bad }, SNAP), /^TypeError: changedFields: snapshot\.reminders must be a lead list$/, JSON.stringify(bad));
+    }
+    const err = (() => { try { changedFields(SNAP, { ...SNAP, reminders: [7, 7, 'SECRET'] }); } catch (e) { return e; } return null; })();
+    assert.ok(err instanceof TypeError);
+    assert.doesNotMatch(err.message, /SECRET/);
+  });
+});
+
+describe('taskTimeError (v1.4.1, item 5)', () => {
+  const undated = Object.freeze({ ...SNAP, due: '' });
+
+  test('a task with a time and no date is refused once the date or the time changed', () => {
+    const want = { field: 'start', text: TASK_WORDS.timeNeedsDate };
+    assert.deepEqual({ ...taskTimeError({ ...undated, dueTime: '09:30' }, undated) }, want, 'a new time with no date');
+    assert.deepEqual({ ...taskTimeError({ ...SNAP, due: '', dueTime: '09:30' }, { ...SNAP, dueTime: '09:30' }) }, want, 'the date was cleared');
+    const stored = { ...undated, dueTime: '09:30' };
+    assert.deepEqual({ ...taskTimeError({ ...stored, dueTime: '10:00' }, stored) }, want, 'the stored time changed');
+  });
+
+  test('a time classic left on a date it cleared never blocks an untouched save (a title edit)', () => {
+    const stored = { ...undated, dueTime: '09:30' };
+    assert.equal(taskTimeError({ ...stored, title: 'Renamed' }, stored), null);
+    assert.equal(taskTimeError({ ...stored }, stored), null);
+  });
+
+  test('a dated task, no time and an event are never refused', () => {
+    assert.equal(taskTimeError({ ...SNAP, dueTime: '09:30' }, SNAP), null);
+    assert.equal(taskTimeError({ ...undated }, undated), null);
+    assert.equal(taskTimeError({ ...undated, dueTime: '' }, { ...undated, dueTime: '09:30' }), null, 'clearing the time is the way out');
+    assert.equal(taskTimeError({ ...undated, kind: 'event', dueTime: '09:30' }, undated), null, 'an event has eventError');
+  });
+
+  test('the result is frozen; a bad argument is a TypeError naming taskTimeError', () => {
+    assert.equal(Object.isFrozen(taskTimeError({ ...undated, dueTime: '09:30' }, undated)), true);
+    assert.throws(() => taskTimeError(null, SNAP), /^TypeError: taskTimeError: values must be an object$/);
+    assert.throws(() => taskTimeError(SNAP, undefined), /^TypeError: taskTimeError: snapshot must be an object$/);
+    assert.throws(() => taskTimeError({ ...SNAP, dueTime: 5 }, SNAP), /^TypeError: taskTimeError: values\.dueTime must be a string$/);
   });
 });
