@@ -7,6 +7,8 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): no in-flight flag; no flag on the question; the target
 // sent as `{ index }`; the scope never closed; Enter on any input saves; (fix1) Save as new with `removeIds: []`; the icon input not reset after a pick; the in-flight guard
 // dropped from a stored row's ✕; only the clicked row marked for a shared file id; no focus move after a staged row's ✕; `close` not forgetting the dialog at once.
+// v1.4.2 (`insert`): the caller's place object sent; no copy at open or at send; `top` kept beside the place; the insert-with-a-view check dropped; the event heading left plain; the 50 cap off by
+// one; position 0 or a non-safe integer allowed; a non-string id allowed.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -354,7 +356,7 @@ let last = null;
  * Open a dialog over a fake world. `scripts.save` is what the recording `save` answers (a function of the request, or a result); the default is a written
  * result with the id of the item (`t_new` for a new one).
  */
-function open({ list = [raw('a')], view, reason = null, state, records = {}, save, kind, today } = {}) {
+function open({ list = [raw('a')], view, reason = null, state, records = {}, save, kind, today, insert } = {}) {
   const doc = fakeDoc();
   const store = fakeStore(list, { state, records });
   const dialogs = fakeDialogs(doc);
@@ -371,7 +373,7 @@ function open({ list = [raw('a')], view, reason = null, state, records = {}, sav
   const views = store.tasks().views;
   const v = view === undefined ? views[0] : view;
   const handle = openTaskDialog(doc, {
-    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, kind, today, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
+    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, kind, today, insert, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
   });
   const rec = dialogs.opened[0];
   const fx = {
@@ -2217,5 +2219,116 @@ describe('the due time: a task\'s time needs a date', () => {
     const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00' })], reason: 'Not here.' });
     assert.deepEqual([f.start.readOnly, f.end.readOnly, f.end.hidden], [true, true, true]);
     assert.equal(f.start.getAttribute('aria-label'), W.dueTimeLabel);
+  });
+});
+
+describe('v1.4.2: insert, the dialog opened from an insert line', () => {
+  const place = () => ({ before: ['t_b', 't_c'], after: ['t_a'] });
+
+  test('the heading names the position and follows the pressed kind, in the title option and the heading; Event at open names the event', () => {
+    const n = open({ view: null, insert: { place: place(), position: 3 } });
+    assert.equal(n.rec.opts.title, W.newAtTitle(3));
+    assert.equal(n.rec.opts.title, 'New task at position 3');
+    assert.equal(n.heading.textContent, 'New task at position 3');
+    n.kindBtn(W.kindEvent).click();
+    assert.equal(n.heading.textContent, 'New event at position 3');
+    n.kindBtn(W.kindTask).click();
+    assert.equal(n.heading.textContent, 'New task at position 3');
+    assert.equal(taskDialogState().open, 'new');
+    n.handle.close('x');
+    const e = open({ view: null, kind: 'event', today: '2026-12-19', insert: { place: place(), position: 2 } });
+    assert.equal(e.rec.opts.title, W.newEventAtTitle(2));
+    assert.equal(e.heading.textContent, 'New event at position 2');
+  });
+
+  test('without insert the headings are the plain ones, and an edit never names a position', () => {
+    const n = open({ view: null });
+    assert.equal(n.heading.textContent, W.newTitle);
+    n.kindBtn(W.kindEvent).click();
+    assert.equal(n.heading.textContent, W.newEventTitle);
+    n.handle.close('x');
+    const e = open();
+    assert.equal(e.heading.textContent, W.editTitle);
+  });
+
+  test('Save sends the insert line\'s place (a copy: before and after, no top) in place of { top: true }; the caller\'s object is never sent, kept or changed', async () => {
+    const given = place();
+    const insert = { place: given, position: 2 };
+    const f = open({ view: null, insert });
+    given.before.push('t_late'); // changed after the open: the dialog holds its own copy
+    given.after.length = 0;
+    f.title.value = 'Delta';
+    await f.save();
+    assert.equal(f.saves.length, 1);
+    assert.deepEqual(f.saves[0], {
+      mode: 'new', from: null, fields: { title: 'Delta' }, removeIds: [], files: { icon: null, attachments: [] }, place: { before: ['t_b', 't_c'], after: ['t_a'] },
+    });
+    assert.notEqual(f.saves[0].place, given);
+    assert.notEqual(f.saves[0].place, insert.place);
+    assert.deepEqual(given, { before: ['t_b', 't_c', 't_late'], after: [] }, 'the caller\'s object is as the caller left it');
+    assert.equal(f.rec.closed, 'saved');
+    assert.equal(f.reports[0][1], 'add');
+  });
+
+  test('a sent place that the save mutates does not reach the dialog\'s own copy (a failed save then a second Save sends the original)', async () => {
+    let calls = 0;
+    const seen = [];
+    const f = open({
+      view: null, insert: { place: place(), position: 2 },
+      save: (request) => { calls++; seen.push(JSON.stringify(request.place)); request.place.before.length = 0; return calls === 1 ? { status: 'failed', cause: 'x', error: undefined } : { status: 'written', id: 't_new', json: '{}', ctx: {}, fileIds: [] }; },
+    });
+    f.title.value = 'Delta';
+    await f.save();
+    assert.equal(f.rec.closed, null, 'the dialog stays open after the failure');
+    await f.save();
+    assert.deepEqual(seen, [JSON.stringify(place()), JSON.stringify(place())], 'each attempt was sent the original place');
+  });
+
+  test('a New dialog with no insert still sends { top: true }, an Event too', async () => {
+    const f = open({ view: null });
+    f.title.value = 'Plain';
+    await f.save();
+    assert.deepEqual(f.saves[0].place, { top: true });
+  });
+
+  test('insert with a view (Edit or View) is a TypeError that names the function; nothing is drawn', () => {
+    const base = { store: fakeStore([raw('a')]), raster: {}, report() {} };
+    const doc = fakeDoc();
+    const v = base.store.tasks().views[0];
+    const insert = { place: place(), position: 2 };
+    for (const opts of [{ ...base, view: v, insert }, { ...base, view: v, reason: 'why', insert }]) {
+      assert.throws(() => openTaskDialog(doc, opts), (e) => e instanceof TypeError && /^openTaskDialog: insert needs a New dialog$/.test(e.message));
+    }
+    assert.equal(taskDialogState().open, null);
+  });
+
+  test('a bad insert is a TypeError naming the function and the field, never the value, checked before anything is drawn', () => {
+    const base = { store: fakeStore([raw('a')]), raster: {}, report() {} };
+    const dialogs = fakeDialogs(fakeDoc());
+    const doc = fakeDoc();
+    const withDialogs = { ...base, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog } };
+    const ids = (n) => Array.from({ length: n }, (_, i) => `t_${i}`);
+    for (const [insert, re] of [
+      [null, /insert must be an object/], [5, /insert must be an object/], [{}, /insert\.place must be an object/], [{ position: 2 }, /insert\.place must be an object/],
+      [{ place: null, position: 2 }, /insert\.place must be an object/], [{ place: [], position: 2 }, /insert\.place\.before must be an array of strings/],
+      [{ place: { after: [] }, position: 2 }, /insert\.place\.before must be an array of strings/], [{ place: { before: [] }, position: 2 }, /insert\.place\.after must be an array of strings/],
+      [{ place: { before: 'x', after: [] }, position: 2 }, /insert\.place\.before must be an array of strings/], [{ place: { before: [], after: [7] }, position: 2 }, /insert\.place\.after must be an array of strings/],
+      [{ place: { before: [null], after: [] }, position: 2 }, /insert\.place\.before must be an array of strings/],
+      [{ place: { before: ids(51), after: [] }, position: 2 }, /insert\.place\.before holds too many ids/], [{ place: { before: [], after: ids(51) }, position: 2 }, /insert\.place\.after holds too many ids/],
+      [{ place: place() }, /insert\.position must be a positive integer/], [{ place: place(), position: 0 }, /insert\.position must be a positive integer/],
+      [{ place: place(), position: -1 }, /insert\.position must be a positive integer/], [{ place: place(), position: 1.5 }, /insert\.position must be a positive integer/],
+      [{ place: place(), position: '2' }, /insert\.position must be a positive integer/], [{ place: place(), position: Number.MAX_SAFE_INTEGER + 1 }, /insert\.position must be a positive integer/],
+      [{ place: place(), position: NaN }, /insert\.position must be a positive integer/],
+    ]) {
+      assert.throws(() => openTaskDialog(doc, { ...withDialogs, insert }), (e) => e instanceof TypeError && /^openTaskDialog: /.test(e.message) && re.test(e.message) && !e.message.includes('t_0'), String(re));
+    }
+    assert.equal(dialogs.opened.length, 0, 'nothing was drawn');
+    assert.equal(taskDialogState().open, null);
+    // the edges that are fine: exactly 50 ids, position 1, the largest safe integer, empty lists
+    for (const insert of [{ place: { before: ids(50), after: ids(50) }, position: 1 }, { place: { before: [], after: [] }, position: Number.MAX_SAFE_INTEGER }]) {
+      const ok = open({ view: null, insert });
+      assert.equal(taskDialogState().open, 'new');
+      ok.handle.close('x');
+    }
   });
 });
