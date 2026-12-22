@@ -1,5 +1,5 @@
 // tests/unit/core-store-mutate.test.js (v1.2.3, part 3b, brief items 12, 13, 15, 16 and 21): the store's operations (`addItem`, `updateItem`,
-// `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, v1.4.0's `clearPastEvents`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
+// `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top`, `bottom`), v1.4.2's `swapItems`, `clearCompleted`, v1.4.0's `clearPastEvents`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
 // failures and `run`, over v1.2.1's fakes with the real adapters (tests/helpers/store-world.js), `mock.timers` driving every timer.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): write the list before the seal; leave
@@ -10,7 +10,8 @@
 // mismatched readable list; write a malformed group with its patch; refuse a group write when `mp.protectedFiles` is unreadable; reset without the
 // `prerestore`; include `mp.pendingDeletes` in `RAW_EXPORT_KEYS`; stamp a reorder; count the busy timer from the grant; no `AbortSignal` on the
 // wait; a `close()` that leaves an in-lock wait unsettled. Added in v1.2.5 (`tx.setActiveTheme`): no equality check; the write-failed notice
-// missing; `restore` ignored; no length rule; no shadow after the write.
+// missing; `restore` ignored; no length rule; no shadow after the write. Added in v1.4.2 (items 1 and 2): `top` ignored (today's END); `bottom` to
+// index 0; the repeated check dropped (moveItem's top and bottom; swapItems); inline checked on one swap item only; the swap taking the stale tab's objects.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -865,6 +866,9 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
           updateItem: (a) => a.store.updateItem(target, { title: 'n' }),
           deleteItems: (a) => a.store.deleteItems([target]),
           moveItem: (a) => a.store.moveItem(target, { before: [] }),
+          // v1.4.2: moveItem's bottom (the poisoned item is first, so its top is a noop), and swapItems (by id only: it takes ids)
+          moveBottom: (a) => a.store.moveItem(target, { bottom: true }),
+          ...(typeof target === 'string' ? { swapItems: (a) => a.store.swapItems(target, 't_ok') } : {}),
           clearCompleted: (a) => a.store.clearCompleted({ targets: [target] }),
         };
         for (const [name, run] of Object.entries(ops)) {
@@ -888,6 +892,9 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
           () => a.store.updateItem('t_ok', { title: 'n' }),
           () => a.store.deleteItems(['t_ok']),
           () => a.store.moveItem('t_ok', { before: [] }),
+          () => a.store.moveItem('t_ok', { top: true }),
+          () => a.store.moveItem('t_ok', { bottom: true }),
+          ...(withId ? [() => a.store.swapItems('t_ok', 't_deep')] : []),
           () => a.store.clearCompleted({ targets: ['t_ok'] }),
         ]) {
           const r = await finish(run());
@@ -912,6 +919,289 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
     const w = storeWorld({ initial: sealedLocal(L0) });
     const a = await openTab(w);
     await assert.rejects(a.store.updateItem('t_a', { title: 5 }), TypeError);
+  });
+});
+
+describe('v1.4.2 (items 1 and 2): moveItem top and bottom, swapItems', () => {
+  const done = (id) => item(id, { title: id, completed: true, completedAt: 5, updatedAt: 6 });
+  // the interleaved list of the brief: Alpha, Xray (done), Bravo, Yankee (done), Charlie
+  const INTER = () => [item('t_a'), done('t_x'), item('t_b'), done('t_y'), item('t_c')];
+  const otherTab = (w, list) => sealedWrite(w, JSON.stringify(list)); // another tab's sealed write
+  const permutation = (beforeRaw, afterRaw) => {
+    const sorted = (raw) => JSON.parse(raw).map((e) => JSON.stringify(e)).sort();
+    assert.deepEqual(sorted(afterRaw), sorted(beforeRaw), 'the same entries (byte for byte), only the order differs');
+  };
+  const untouched = (w) => storeWrites(w).length;
+  async function openWith(list) {
+    const w = storeWorld({ initial: sealedLocal(list) });
+    return { w, a: await openTab(w) };
+  }
+
+  describe('moveItem with top or bottom', () => {
+    test('top on the interleaved list: first in the whole list, nothing stamped, a permutation, seal first; its Undo is undoMoves\' rule (moveItem to from)', async () => {
+      const { w, a } = await openWith(INTER());
+      const before = w.read('hw.tasks');
+      const r = await finish(a.store.moveItem('t_c', { top: true }));
+      assert.deepEqual([r.status, r.id], ['written', 't_c']);
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_c', 't_a', 't_x', 't_b', 't_y']);
+      assert.deepEqual(r.from, { before: [], after: ['t_y', 't_b', 't_x', 't_a'] });
+      permutation(before, w.read('hw.tasks'));
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')).find((x) => x.id === 't_c'), item('t_c'), 'nothing stamped');
+      assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
+      const back = await finish(a.store.moveItem('t_c', r.from));
+      assert.equal(back.status, 'written');
+      assert.equal(w.read('hw.tasks'), before, 'byte for byte');
+    });
+
+    test('bottom on the interleaved list: last in the whole list, after the completed ones; a permutation, nothing stamped', async () => {
+      const { w, a } = await openWith(INTER());
+      const before = w.read('hw.tasks');
+      const r = await finish(a.store.moveItem('t_a', { bottom: true }));
+      assert.deepEqual([r.status, r.id], ['written', 't_a']);
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_x', 't_b', 't_y', 't_c', 't_a']);
+      permutation(before, w.read('hw.tasks'));
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')).at(-1), item('t_a'));
+      const back = await finish(a.store.moveItem('t_a', r.from));
+      assert.equal(w.read('hw.tasks'), before);
+      assert.equal(back.status, 'written');
+    });
+
+    test('a list whose first or last entries are completed, id-less or null: top is index 0 and bottom the last index, whatever stands there', async () => {
+      const idless = { title: 'no id', completed: false };
+      const list = [null, idless, done('t_x'), item('t_a'), item('t_b'), done('t_y'), null];
+      const { w, a } = await openWith(list);
+      const before = w.read('hw.tasks');
+      const top = await finish(a.store.moveItem('t_b', { top: true }));
+      assert.equal(top.status, 'written');
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')).map((e) => (e === null ? null : (e.id ?? 'idless'))), ['t_b', null, 'idless', 't_x', 't_a', 't_y', null]);
+      const bottom = await finish(a.store.moveItem('t_a', { bottom: true }));
+      assert.equal(bottom.status, 'written');
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')).map((e) => (e === null ? null : (e.id ?? 'idless'))), ['t_b', null, 'idless', 't_x', 't_y', null, 't_a']);
+      permutation(before, w.read('hw.tasks'));
+      const u2 = await finish(a.store.moveItem('t_a', bottom.from));
+      const u1 = await finish(a.store.moveItem('t_b', top.from));
+      assert.deepEqual([u1.status, u2.status], ['written', 'written']);
+      assert.equal(w.read('hw.tasks'), before, 'both Undos put the list back byte for byte');
+    });
+
+    test('already there is a noop (index 0 for top, the last index for bottom): nothing written', async () => {
+      const { w, a } = await openWith(INTER());
+      const n = untouched(w);
+      assert.equal((await finish(a.store.moveItem('t_a', { top: true }))).status, 'noop');
+      assert.equal((await finish(a.store.moveItem('t_c', { bottom: true }))).status, 'noop');
+      assert.equal(untouched(w), n);
+      // an item that is first among the active ones but not in the list is not at the top
+      assert.equal((await finish(a.store.moveItem('t_b', { top: true }))).status, 'written');
+    });
+
+    test('a top of an item with a completed entry before it: the completed entry is passed too (index 0, not the first active neighbour)', async () => {
+      const { w, a } = await openWith([done('t_x'), item('t_a'), item('t_b')]);
+      assert.equal((await finish(a.store.moveItem('t_a', { top: true }))).status, 'written');
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_x', 't_b']);
+    });
+
+    test('a missing target is missing, nothing written; {index} targets work with top and bottom', async () => {
+      const { w, a } = await openWith(INTER());
+      const n = untouched(w);
+      assert.equal((await finish(a.store.moveItem('t_zz', { top: true }))).status, 'missing');
+      assert.equal((await finish(a.store.moveItem({ index: 9 }, { bottom: true }))).status, 'missing');
+      assert.equal(untouched(w), n);
+      const r = await finish(a.store.moveItem({ index: 4 }, { top: true }));
+      assert.deepEqual([r.status, r.id], ['written', 't_c']);
+    });
+
+    test('the TypeErrors name moveItem: a non-boolean, top or bottom with before or after, both true, an unknown key', async () => {
+      const { w, a } = await openWith(INTER());
+      const n = untouched(w);
+      const bad = [
+        { top: 1 }, { top: 'true' }, { bottom: null }, { top: true, before: ['t_b'] }, { top: true, after: [] }, { bottom: true, before: [] }, { bottom: true, after: ['t_a'] },
+        { top: true, bottom: true }, { first: true }, { top: true, last: true }, { before: ['t_b'], nope: 1 }, { bottom: true, top: 5 },
+      ];
+      for (const place of bad) {
+        await assert.rejects(a.store.moveItem('t_a', place), (e) => e instanceof TypeError && /moveItem/.test(e.message) && !/t_a|t_b/.test(e.message), JSON.stringify(place));
+      }
+      assert.equal(untouched(w), n);
+      // false ones are fine and mean the drop's place
+      assert.equal((await finish(a.store.moveItem('t_a', { top: false, bottom: false, before: ['t_c'] }))).status, 'written');
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_x', 't_b', 't_y', 't_a', 't_c']);
+      assert.equal((await finish(a.store.moveItem('t_c', { top: false }))).status, 'noop', 'top false and nothing else is the end (today\'s empty place)');
+    });
+
+    test('an inline item is refused with its id, nothing written', async () => {
+      const inl = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
+      const w = storeWorld({ initial: sealedLocal(inl) });
+      w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+      const a = tabOf(w, 'A');
+      await finish(a.store.load(), 6000);
+      for (const place of [{ top: true }, { bottom: true }]) {
+        const m = await finish(a.store.moveItem('t_inline002', place));
+        assert.deepEqual([m.status, m.reason, m.ids], ['refused', 'inline', ['t_inline002']]);
+      }
+      assert.equal(w.origin.log.length, 0);
+    });
+
+    for (const edge of ['top', 'bottom']) {
+      for (const which of [0, 1]) {
+        test(`${edge} of a repeated id (the ${which === 0 ? 'first' : 'second'} twin) is refused repeated, nothing written; the drop's before/after path is unchanged`, async () => {
+          const twin = (title) => item('t_twin', { title });
+          const { w, a } = await openWith([item('t_a'), twin('one'), item('t_b'), twin('two'), item('t_c')]);
+          const before = w.read('hw.tasks');
+          const n = untouched(w);
+          const r = await finish(a.store.moveItem({ index: which === 0 ? 1 : 3 }, { [edge]: true }));
+          assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'repeated', ['t_twin']]);
+          assert.equal(untouched(w), n);
+          assert.equal(w.read('hw.tasks'), before);
+          // the drop acts on the first twin as before
+          assert.equal((await finish(a.store.moveItem('t_twin', { before: ['t_a'] }))).status, 'written');
+        });
+      }
+    }
+
+    test('another tab adds a twin after the click: the lock refuses the top and bottom on the fresh list', async () => {
+      const { w, a } = await openWith(INTER());
+      otherTab(w, [...JSON.parse(w.read('hw.tasks')), item('t_b', { title: 'copy' })]);
+      await settle(400);
+      const before = w.read('hw.tasks');
+      for (const place of [{ top: true }, { bottom: true }]) {
+        const r = await finish(a.store.moveItem('t_b', place));
+        assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'repeated', ['t_b']]);
+      }
+      assert.equal(w.read('hw.tasks'), before);
+    });
+
+    test('an id-less item is moved by its JSON, top and bottom (no repeated check without an id)', async () => {
+      const { w, a } = await openWith([item('t_a'), { title: 'plain' }, item('t_b')]);
+      const r = await finish(a.store.moveItem({ index: 1 }, { bottom: true }));
+      assert.deepEqual([r.status, r.id], ['written', null]);
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')).map((e) => e.id ?? 'plain'), ['t_a', 't_b', 'plain']);
+    });
+  });
+
+  describe('swapItems', () => {
+    const order = (w) => JSON.parse(w.read('hw.tasks')).map((e) => (e === null ? null : (e.id ?? 'idless')));
+
+    test('adjacent: the two exchange, nothing stamped, a permutation, seal first; the result has ids, at and from (the places before the swap)', async () => {
+      const { w, a } = await openWith([item('t_a'), item('t_b'), item('t_c'), item('t_d')]);
+      const before = w.read('hw.tasks');
+      const r = await finish(a.store.swapItems('t_b', 't_c'));
+      assert.deepEqual([r.status, r.ids, r.at], ['written', ['t_b', 't_c'], [1, 2]]);
+      assert.deepEqual(r.from, [{ before: ['t_c', 't_d'], after: ['t_a'] }, { before: ['t_d'], after: ['t_b', 't_a'] }]);
+      assert.deepEqual(order(w), ['t_a', 't_c', 't_b', 't_d']);
+      permutation(before, w.read('hw.tasks'));
+      assert.ok(JSON.parse(w.read('hw.tasks')).every((x) => x.updatedAt === 1_799_000_000_000), 'nothing stamped');
+      assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
+      assert.equal(a.store.tasks().raw, w.read('hw.tasks'));
+    });
+
+    test('first and last, in either argument order; the at pair follows the arguments', async () => {
+      const { w, a } = await openWith(INTER());
+      const r = await finish(a.store.swapItems('t_a', 't_c'));
+      assert.deepEqual(order(w), ['t_c', 't_x', 't_b', 't_y', 't_a']);
+      assert.deepEqual([r.ids, r.at], [['t_a', 't_c'], [0, 4]]);
+      const r2 = await finish(a.store.swapItems('t_a', 't_c')); // now a is last: a at 4, c at 0
+      assert.deepEqual([r2.ids, r2.at], [['t_a', 't_c'], [4, 0]]);
+      assert.deepEqual(order(w), ['t_a', 't_x', 't_b', 't_y', 't_c']);
+    });
+
+    test('with completed, id-less and null entries between: only the two move, everything between stays', async () => {
+      const idless = { title: 'plain' };
+      const { w, a } = await openWith([item('t_a'), done('t_x'), null, idless, item('t_b'), 7]);
+      const before = w.read('hw.tasks');
+      const r = await finish(a.store.swapItems('t_b', 't_a'));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(JSON.parse(w.read('hw.tasks')), [item('t_b'), done('t_x'), null, idless, item('t_a'), 7]);
+      permutation(before, w.read('hw.tasks'));
+    });
+
+    test('one or both missing: missing names exactly the ids not found, nothing written', async () => {
+      const { w, a } = await openWith(INTER());
+      const n = untouched(w);
+      const one = await finish(a.store.swapItems('t_a', 't_zz'));
+      assert.deepEqual([one.status, one.missing], ['missing', ['t_zz']]);
+      const first = await finish(a.store.swapItems('t_zz', 't_a'));
+      assert.deepEqual([first.status, first.missing], ['missing', ['t_zz']]);
+      const both = await finish(a.store.swapItems('t_y1', 't_y2'));
+      assert.deepEqual([both.status, both.missing], ['missing', ['t_y1', 't_y2']]);
+      assert.equal(untouched(w), n);
+    });
+
+    test('a repeated id is refused repeated with the ids held twice, nothing written (either argument)', async () => {
+      const twin = (t) => item('t_twin', { title: t });
+      const { w, a } = await openWith([item('t_a'), twin('one'), item('t_b'), twin('two')]);
+      const before = w.read('hw.tasks');
+      const n = untouched(w);
+      const r = await finish(a.store.swapItems('t_a', 't_twin'));
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'repeated', ['t_twin']]);
+      const r2 = await finish(a.store.swapItems('t_twin', 't_b'));
+      assert.deepEqual([r2.status, r2.reason, r2.ids], ['refused', 'repeated', ['t_twin']]);
+      assert.equal(untouched(w), n);
+      assert.equal(w.read('hw.tasks'), before);
+    });
+
+    test('a twin another tab added after the click is refused in the lock', async () => {
+      const { w, a } = await openWith(INTER());
+      otherTab(w, [...JSON.parse(w.read('hw.tasks')), item('t_a', { title: 'copy' })]);
+      await settle(400);
+      const r = await finish(a.store.swapItems('t_a', 't_b'));
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'repeated', ['t_a']]);
+    });
+
+    test('either one inline is refused with the inline ids (both when both are), nothing written', async () => {
+      const inl = fixture('v1-classic-legacy-inline.json').local['hw.tasks'];
+      const w = storeWorld({ initial: sealedLocal(inl) });
+      w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+      const a = tabOf(w, 'A');
+      await finish(a.store.load(), 6000);
+      const r = await finish(a.store.swapItems('t_inline001', 't_inline003'));
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'inline', ['t_inline001']]);
+      const r2 = await finish(a.store.swapItems('t_inline003', 't_inline002'));
+      assert.deepEqual([r2.status, r2.reason, r2.ids], ['refused', 'inline', ['t_inline002']]);
+      const r3 = await finish(a.store.swapItems('t_inline001', 't_inline002'));
+      assert.deepEqual([r3.status, r3.reason, r3.ids], ['refused', 'inline', ['t_inline001', 't_inline002']]);
+      assert.equal(w.origin.log.length, 0);
+    });
+
+    test('a rename by another tab between the click and the lock is kept: the fresh objects are exchanged, not the stale tab\'s copies', async () => {
+      const w = storeWorld({ initial: sealedLocal(INTER()), delivery: 'hold' }); // no tab hears the other's writes: B stays stale
+      const a = await openTab(w, 'A');
+      const b = await openTab(w, 'B');
+      assert.equal((await finish(a.store.updateItem('t_a', { title: 'Renamed' }))).status, 'written');
+      assert.equal(b.store.tasks().views[0].title, 't_a', 'B has not adopted the rename');
+      const r = await finish(b.store.swapItems('t_a', 't_c'));
+      assert.equal(r.status, 'written');
+      const stored = JSON.parse(w.read('hw.tasks'));
+      assert.deepEqual(stored.map((e) => e.id), ['t_c', 't_x', 't_b', 't_y', 't_a']);
+      assert.equal(stored[4].title, 'Renamed');
+      assert.equal(stored[4].updatedAt, NOW, 'A\'s stamp, not B\'s copy');
+    });
+
+    test('the TypeErrors name swapItems and the argument, never the value', async () => {
+      const { w, a } = await openWith(INTER());
+      const n = untouched(w);
+      for (const args of [[], ['t_a'], ['t_a', ''], ['', 't_a'], [5, 't_a'], ['t_a', null], ['t_a', 't_a']]) {
+        await assert.rejects(a.store.swapItems(...args), (e) => e instanceof TypeError && /swapItems/.test(e.message), JSON.stringify(args));
+      }
+      await assert.rejects(a.store.swapItems('t_secret', 't_secret'), (e) => !/t_secret/.test(e.message));
+      assert.equal(untouched(w), n);
+    });
+  });
+
+  test('addItem with an insert place whose ids are all gone: the new item goes to the last index, nothing stamped on the others (item 4: accepted)', async () => {
+    const { w, a } = await openWith(INTER());
+    const before = JSON.parse(w.read('hw.tasks'));
+    const r = await finish(a.store.addItem({ title: 'New' }, { before: ['t_gone1', 't_gone2'], after: ['t_gone3'] }));
+    assert.equal(r.status, 'written');
+    const stored = JSON.parse(w.read('hw.tasks'));
+    assert.deepEqual(stored.map((e) => e.id), [...before.map((e) => e.id), r.id]);
+    assert.deepEqual(stored.slice(0, 5), before, 'the others are unchanged');
+  });
+
+  test('addItem at an insert place: before wins (right before the next card, after the completed one); a deleted neighbour falls to the next name', async () => {
+    const { w, a } = await openWith(INTER());
+    const r = await finish(a.store.addItem({ title: 'Delta' }, { before: ['t_b', 't_c'], after: ['t_a'] }));
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_x', r.id, 't_b', 't_y', 't_c']);
+    const r2 = await finish(a.store.addItem({ title: 'Echo' }, { before: ['t_zz', 't_c'], after: ['t_a'] }));
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_x', r.id, 't_b', 't_y', r2.id, 't_c']);
   });
 });
 
@@ -1115,6 +1405,10 @@ describe('corrupt and malformed data (§7 test 11, item 15, item 17)', () => {
         deleteItems: () => a.store.deleteItems(['t_a']),
         reinsertItems: () => a.store.reinsertItems([{ json: '{"id":"t_q"}', before: [], after: [] }]),
         moveItem: () => a.store.moveItem('t_a', {}),
+        // v1.4.2: moveItem's top and bottom, swapItems
+        moveTop: () => a.store.moveItem('t_a', { top: true }),
+        moveBottom: () => a.store.moveItem('t_a', { bottom: true }),
+        swapItems: () => a.store.swapItems('t_a', 't_b'),
         clearCompleted: () => a.store.clearCompleted({ targets: ['t_a'] }),
         mutateTasks: () => a.store.mutateTasks((l) => l),
         mutateKey: () => a.store.mutateKey('mp.settings', (v) => ({ ...v, x: 1 })),
