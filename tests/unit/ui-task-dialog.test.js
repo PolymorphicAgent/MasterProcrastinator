@@ -1755,3 +1755,439 @@ describe('events: the keys', () => {
     assert.equal(v.saves.length, 0);
   });
 });
+
+// ---------- the due time and Remind me (v1.4.1, item 9) ----------
+//
+// Mutations these rows must fail on (shown once in a scratch copy, never committed; the progress Log names them): the box rebuilt on a add (the identity rows); a refused preset
+// check left checked; the amount's Enter saving; `taskTimeError` on every save; the lead list sent whenever it is read (an untouched one); the × focus left on a removed
+// button; a refused amount without `aria-invalid`; the preset change honoured while a Save runs; a stored list sorted or cleaned in the dialog.
+
+/** The parts of the Remind me field of a dialog. */
+function remUI(f) {
+  const group = f.element.find((n) => n.id.startsWith('task-rem-label-'))[0].parentNode;
+  const box = group.byClass('rem-box')[0];
+  return {
+    group,
+    box,
+    presets: box.children.filter((c) => c.tagName === 'LABEL').map((l) => l.children[0]),
+    presetLabels: box.children.filter((c) => c.tagName === 'LABEL'),
+    chips: () => box.children.filter((c) => c.tagName === 'SPAN' && c.classList.contains('on')),
+    xs: () => box.children.filter((c) => c.tagName === 'SPAN' && c.classList.contains('on')).map((c) => c.children[0]),
+    custom: box.byClass('rem-custom')[0],
+    amount: group.find((n) => n.tagName === 'INPUT' && n.type === 'number')[0],
+    unit: group.find((n) => n.tagName === 'SELECT')[0],
+    add: group.find((n) => n.tagName === 'BUTTON' && n.textContent === W.addLead)[0],
+    note: group.byClass('rem-note')[0],
+    hint: group.byClass('hint-line')[0],
+  };
+}
+const check = (cb, on) => { cb.checked = on; cb.fire('change'); };
+const tryLead = (r, amount, unit = 'minutes') => { r.amount.value = amount; r.unit.value = unit; r.add.click(); };
+
+describe('Remind me: the field', () => {
+  test('a group named Remind me (pick any number) and described by the hint, after the time row and its error, for a task and an event', () => {
+    for (const view of [raw('a'), evRaw('a')]) {
+      const f = open({ list: [view] });
+      const r = remUI(f);
+      const caption = f.element.find((n) => n.id === r.group.getAttribute('aria-labelledby'))[0];
+      assert.equal(caption.textContent, `${W.remindMe} ${W.remindHint}`);
+      assert.equal(r.group.getAttribute('role'), 'group');
+      assert.equal(r.group.classList.contains('span2'), true);
+      assert.equal(r.group.getAttribute('aria-describedby'), r.hint.id);
+      assert.equal(r.hint.textContent, W.remindLater);
+      assert.equal(r.group.hidden, false);
+      const kids = f.element.byClass('fgrid')[0].children;
+      assert.equal(kids[kids.indexOf(f.timeError()) + 1], r.group, 'right after #task-time-error');
+      f.handle.close('x');
+    }
+  });
+
+  test('two presets (1 day, 1 hour) as checkboxes in labels, a chip with a type="button" × per other lead time in ascending order, then the custom row', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60, 2880, 90] })] });
+    const r = remUI(f);
+    assert.deepEqual(r.presetLabels.map((l) => [l.className, l.textContent, l.children[0].type]), [['rem-opt', '1 day before', 'checkbox'], ['rem-opt', '1 hour before', 'checkbox']]);
+    assert.deepEqual(r.presets.map((c) => c.checked), [false, true], '1 hour is stored, 1 day is not');
+    assert.deepEqual(r.chips().map((c) => c.className), ['rem-opt on', 'rem-opt on', 'rem-opt on']);
+    assert.deepEqual(r.chips().map((c) => c.nodes[0].data), ['5 minutes before', '90 minutes before', '2 days before'], 'ascending, 60 is the preset');
+    assert.deepEqual(r.xs().map((x) => [x.tagName, x.type, x.textContent, x.getAttribute('aria-label')]), [
+      ['BUTTON', 'button', '×', 'Remove reminder: 5 minutes before'], ['BUTTON', 'button', '×', 'Remove reminder: 90 minutes before'], ['BUTTON', 'button', '×', 'Remove reminder: 2 days before'],
+    ]);
+    assert.deepEqual(r.box.children.map((c) => c.className), ['rem-opt', 'rem-opt', 'rem-opt on', 'rem-opt on', 'rem-opt on', 'rem-custom']);
+    assert.deepEqual(r.custom.children.map((c) => c.tagName), ['SPAN', 'INPUT', 'SELECT', 'BUTTON']);
+    assert.equal(r.custom.children[0].textContent, W.customLead);
+    assert.deepEqual([r.amount.type, r.amount.getAttribute('min'), r.amount.getAttribute('step'), r.amount.value, r.amount.getAttribute('aria-label')], ['number', '1', '1', '30', W.customAmount]);
+    assert.equal(r.unit.getAttribute('aria-label'), W.customUnit);
+    assert.deepEqual(r.unit.children.map((o) => [o.value, o.textContent]), [['minutes', W.unitMinutes], ['hours', W.unitHours], ['days', W.unitDays]]);
+    assert.equal(r.unit.value, 'minutes', 'minutes first');
+    assert.deepEqual([r.add.type, r.add.textContent], ['button', W.addLead]);
+    assert.deepEqual([r.note.getAttribute('role'), r.note.textContent], ['status', '']);
+  });
+
+  test('a stored 0 shows as a chip named At the time, a stored list of more than 10 shows in full, and an untouched stored list is never sent (a [1440, 60, 60] shows cleaned)', async () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] })] });
+    const r = remUI(f);
+    assert.equal(r.chips().length, 12);
+    assert.equal(r.xs()[0].getAttribute('aria-label'), 'Remove reminder: At the time');
+    f.title.value = 'Renamed';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Renamed' });
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [raw('a', { due: '2026-12-19', reminders: [1440, 60, 60] })] });
+    assert.deepEqual(remUI(g).presets.map((c) => c.checked), [true, true]);
+    assert.equal(remUI(g).chips().length, 0);
+    g.title.value = 'Renamed';
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { title: 'Renamed' }, 'the cleaned list is not the stored one, and neither is sent');
+  });
+
+  test('in view mode the presets are disabled, the chips have no ×, and the custom row is hidden', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60] })], reason: 'Not here.' });
+    const r = remUI(f);
+    assert.deepEqual(r.presets.map((c) => [c.disabled, c.checked]), [[true, false], [true, true]]);
+    assert.equal(r.chips().length, 1);
+    assert.deepEqual(r.xs(), [undefined], 'a chip with no button');
+    assert.equal(r.custom.hidden, true);
+    assert.equal(tabOrder(f).includes(W.addLead), false);
+    assert.equal(tabOrder(f).some((n) => /^Remove reminder/.test(n)), false);
+  });
+});
+
+describe('Remind me: the lead list and what Save sends', () => {
+  test('a New dialog left untouched sends neither dueTime nor reminders; a title only sends the title', async () => {
+    const f = open({ view: null });
+    f.title.value = 'Just a title';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Just a title' });
+  });
+
+  test('DD1: a New task with a date, a time, 1 day and a custom 30 minutes sends due, dueTime and reminders [30, 1440]', async () => {
+    const f = open({ view: null });
+    const r = remUI(f);
+    f.title.value = 'Dated';
+    f.date.value = '2026-12-19';
+    f.start.value = '14:00';
+    check(r.presets[0], true);
+    tryLead(r, '30');
+    assert.deepEqual(r.chips().map((c) => c.nodes[0].data), ['30 minutes before']);
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Dated', due: '2026-12-19', dueTime: '14:00', reminders: [30, 1440] });
+    assert.equal(f.saves[0].mode, 'new');
+  });
+
+  test('a preset check adds and an uncheck removes; a chip\'s × removes it; the list is sent as a new ascending list and clearing it sends [] (never a removal)', async () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60] })] });
+    const r = remUI(f);
+    check(r.presets[0], true);
+    check(r.presets[1], false);
+    r.xs()[0].click();
+    assert.equal(r.chips().length, 0);
+    check(r.presets[0], false);
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { reminders: [] }, 'cleared is [], never remove');
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60] })] });
+    const q = remUI(g);
+    q.xs()[0].click();
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { reminders: [60] });
+    assert.equal(g.rec.closed, 'saved');
+    assert.equal(g.reports[0][1], 'edit', 'a save whose only change is the list is a normal edit with Undo');
+    assert.equal(g.reports[0][3].name, 'undoUpdates');
+  });
+
+  test('the same list put back (a preset checked and unchecked) is no change: nothing is sent and the dialog closes unchanged', async () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [60] })] });
+    const r = remUI(f);
+    check(r.presets[0], true);
+    check(r.presets[0], false);
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.rec.closed, 'unchanged');
+  });
+
+  test('chips are inserted at their place and removed, and the box is never rebuilt: the labels, the checkboxes and a chip already there are the same elements after an add and a remove', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [90] })] });
+    const r = remUI(f);
+    const before = { labels: [...r.presetLabels], boxes: [...r.presets], chip: r.chips()[0], custom: r.custom, amount: r.amount, add: r.add };
+    tryLead(r, '2', 'hours');
+    tryLead(r, '10');
+    tryLead(r, '3', 'days');
+    assert.deepEqual(r.chips().map((c) => c.nodes[0].data), ['10 minutes before', '90 minutes before', '2 hours before', '3 days before'], 'each at its place');
+    assert.equal(r.chips()[1], before.chip, 'the chip that was there');
+    r.xs()[2].click();
+    assert.deepEqual(r.chips().map((c) => c.nodes[0].data), ['10 minutes before', '90 minutes before', '3 days before']);
+    assert.deepEqual(r.presetLabels, before.labels);
+    assert.deepEqual(r.presets, before.boxes);
+    assert.equal(r.chips()[1], before.chip);
+    for (const [name, node] of [['the custom row', before.custom], ['the amount', before.amount], ['Add', before.add]]) assert.equal(node.isConnected, true, name);
+    assert.equal(r.box.children.at(-1), before.custom, 'the custom row stays last');
+  });
+
+  test('a custom value equal to an unchecked preset checks it (24 hours is 1 day); 90 minutes is a chip named for the largest unit', () => {
+    const f = open({ view: null });
+    const r = remUI(f);
+    tryLead(r, '24', 'hours');
+    assert.deepEqual(r.presets.map((c) => c.checked), [true, false]);
+    assert.equal(r.chips().length, 0, 'no chip for a preset');
+    assert.equal(r.note.textContent, '');
+    tryLead(r, '90');
+    assert.equal(r.xs()[0].getAttribute('aria-label'), 'Remove reminder: 90 minutes before');
+  });
+});
+
+describe('Remind me: the refusals', () => {
+  test('24 hours over a checked 1 day says so in rem-note (no aria-invalid); 1.5, 1e3, empty and 0 are the amount refusal with aria-invalid and aria-describedby on the amount; 366 days is far', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [1440] })] });
+    const r = remUI(f);
+    tryLead(r, '24', 'hours');
+    assert.equal(r.note.textContent, W.leadDuplicate('1 day before'));
+    assert.equal(r.amount.getAttribute('aria-invalid'), null);
+    for (const bad of ['1.5', '1e3', '', '0', '-2', 'abc']) {
+      tryLead(r, bad);
+      assert.equal(r.note.textContent, W.leadAmount, bad);
+      assert.equal(r.amount.getAttribute('aria-invalid'), 'true', bad);
+      assert.equal(r.amount.getAttribute('aria-describedby'), r.note.id, bad);
+    }
+    tryLead(r, '366', 'days');
+    assert.equal(r.note.textContent, W.leadFar);
+    assert.equal(r.amount.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(r.presets.map((c) => c.checked), [true, false], 'nothing was added');
+    assert.equal(r.chips().length, 0);
+    tryLead(r, '365', 'days');
+    assert.equal(r.note.textContent, '', 'the next change clears the sentence');
+    assert.equal(r.amount.getAttribute('aria-invalid'), null);
+    assert.equal(r.amount.getAttribute('aria-describedby'), null);
+    assert.equal(r.xs().length, 1, '365 days is the longest');
+  });
+
+  test('a refusal is cleared by the next change: another add, a preset, a ×, the amount typed in, the unit changed', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5] })] });
+    const r = remUI(f);
+    const refuse = () => tryLead(r, 'x');
+    refuse();
+    assert.equal(r.note.textContent, W.leadAmount);
+    check(r.presets[0], true);
+    assert.equal(r.note.textContent, '');
+    refuse();
+    r.xs()[0].click();
+    assert.equal(r.note.textContent, '');
+    refuse();
+    r.amount.fire('input');
+    assert.deepEqual([r.note.textContent, r.amount.getAttribute('aria-invalid')], ['', null]);
+    refuse();
+    r.unit.value = 'days';
+    r.unit.fire('change');
+    assert.equal(r.note.textContent, '');
+  });
+
+  test('the 11th lead time is refused (An item can have up to 10 reminders); a preset check on a stored list of 10 is unchecked again with the sentence, so the screen shows only what Save writes', async () => {
+    const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: ten })] });
+    const r = remUI(f);
+    tryLead(r, '11');
+    assert.equal(r.note.textContent, W.leadTooMany);
+    assert.equal(r.amount.getAttribute('aria-invalid'), null);
+    check(r.presets[1], true);
+    assert.equal(r.presets[1].checked, false, 'the refused check is undone');
+    assert.equal(r.note.textContent, W.leadTooMany);
+    assert.equal(r.chips().length, 10);
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'T' }, 'nothing of the list is sent');
+    f.handle.close('x');
+    await microtasks();
+    // the stored list can be shortened, and then a preset can be added again
+    const g = open({ list: [raw('a', { due: '2026-12-19', reminders: ten })] });
+    const q = remUI(g);
+    q.xs()[0].click();
+    check(q.presets[1], true);
+    assert.equal(q.presets[1].checked, true);
+    assert.equal(q.note.textContent, '');
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { reminders: [2, 3, 4, 5, 6, 7, 8, 9, 10, 60] });
+  });
+
+  test('while a Save runs a preset change is undone and the controls take nothing; the request already sent holds the list it read', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60] })], save: async () => { await gate; return { status: 'failed', cause: 'full', ctx: {}, fileIds: [] }; } });
+    const r = remUI(f);
+    f.title.value = 'Changed';
+    const first = f.save();
+    check(r.presets[1], false);
+    assert.equal(r.presets[1].checked, true, 'put back');
+    check(r.presets[0], true);
+    assert.equal(r.presets[0].checked, false);
+    r.xs()[0].click();
+    tryLead(r, '10');
+    assert.equal(r.chips().length, 1, 'no chip removed or added');
+    release();
+    await first;
+    assert.equal(f.saves[0].fields.reminders, undefined);
+  });
+});
+
+describe('Remind me: the keys and the focus', () => {
+  test('after a × the focus goes to the next ×, else the amount input', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 10, 15] })] });
+    const r = remUI(f);
+    const [x5, x10, x15] = r.xs();
+    x10.focus();
+    x10.click();
+    assert.equal(f.doc.activeElement, x15, 'the next ×');
+    assert.equal(r.chips().length, 2);
+    x15.click();
+    assert.equal(f.doc.activeElement, r.amount, 'no next ×: the amount');
+    x5.click();
+    assert.equal(f.doc.activeElement, r.amount);
+    assert.equal(r.chips().length, 0);
+  });
+
+  test('after ＋ Add, Enter and a preset change the focus stays on the control used', () => {
+    const f = open({ view: null });
+    const r = remUI(f);
+    r.add.focus();
+    r.add.click();
+    assert.equal(f.doc.activeElement, r.add);
+    r.amount.focus();
+    r.amount.value = '15';
+    r.amount.key('Enter');
+    assert.equal(f.doc.activeElement, r.amount);
+    r.amount.key('Enter'); // a repeat of 15: duplicate, still in the amount
+    assert.equal(f.doc.activeElement, r.amount);
+    r.presets[1].focus();
+    check(r.presets[1], true);
+    assert.equal(f.doc.activeElement, r.presets[1]);
+    assert.deepEqual(r.chips().map((c) => c.nodes[0].data), ['15 minutes before', '30 minutes before'], 'the Add click added the shown 30, Enter the 15');
+  });
+
+  test('Enter in the amount adds and never saves, and prevents the default; composing, repeating, Ctrl and a dialog on top do nothing; Ctrl+Enter saves from there', async () => {
+    const f = open({ view: null });
+    const r = remUI(f);
+    f.title.value = 'Typed';
+    r.amount.value = '15';
+    const ev = r.amount.key('Enter');
+    assert.equal(ev.defaultPrevented, true);
+    await microtasks();
+    assert.equal(f.saves.length, 0, 'Enter in the amount saves nothing');
+    assert.equal(r.chips().length, 1);
+    r.amount.value = '20';
+    r.amount.key('Enter', { isComposing: true });
+    r.amount.key('Enter', { keyCode: 229 });
+    r.amount.key('Enter', { repeat: true });
+    assert.equal(r.chips().length, 1, 'nothing added');
+    r.amount.key('Enter', { ctrlKey: true });
+    await microtasks();
+    assert.equal(f.saves.length, 1, 'Ctrl+Enter saves');
+    assert.deepEqual(f.saves[0].fields, { title: 'Typed', reminders: [15] }, 'the typed 20 was not added and is not saved');
+  });
+
+  test('Enter in the amount of a dialog that is not on top adds nothing', async () => {
+    const f = open({ view: null });
+    const r = remUI(f);
+    f.dialogs.openDialog(f.doc, { title: 'Other', content: 'x', actions: [{ label: 'OK', value: 'ok' }] });
+    r.amount.key('Enter');
+    assert.equal(r.chips().length, 0);
+    for (const rec of f.dialogs.opened.slice(1)) rec.handle.close('x');
+  });
+});
+
+describe('the due time: a task\'s time needs a date', () => {
+  test('a new time with no date is refused under the time row: aria-invalid on the time input, the focus on it, nothing saved; a date or emptying the time clears it', async () => {
+    const f = open({ view: null });
+    f.title.value = 'Timed';
+    f.start.value = '09:30';
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.timeError().textContent, W.timeNeedsDate);
+    assert.equal(f.timeError().hidden, false);
+    assert.equal(f.timeError().getAttribute('role'), 'alert');
+    assert.equal(f.start.getAttribute('aria-invalid'), 'true');
+    assert.equal(f.start.getAttribute('aria-describedby'), f.timeError().id);
+    assert.equal(f.doc.activeElement, f.start);
+    assert.equal(f.rec.busy, false);
+    f.date.value = '2026-12-19';
+    f.date.fire('input');
+    assert.equal(f.timeError().hidden, true, 'a date fixes it');
+    assert.equal(f.start.getAttribute('aria-invalid'), null);
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Timed', due: '2026-12-19', dueTime: '09:30' });
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ view: null });
+    g.title.value = 'Timed';
+    g.start.value = '09:30';
+    await g.save();
+    g.start.value = '';
+    g.start.fire('input');
+    assert.equal(g.timeError().hidden, true, 'the time input clears it');
+  });
+
+  test('the focus order of the errors is title, date, time', async () => {
+    const f = open({ view: null });
+    f.start.value = '09:30';
+    await f.save();
+    assert.equal(f.errorP().hidden, false);
+    assert.equal(f.timeError().hidden, false);
+    assert.equal(f.doc.activeElement, f.title, 'the title first, both errors shown');
+    f.title.value = 'T';
+    f.kindBtn(W.kindEvent).click();
+    f.start.value = '';
+    f.end.value = '10:00';
+    await f.save();
+    assert.equal(f.dateError().hidden, false);
+    assert.equal(f.doc.activeElement, f.date, 'an event with no date is asked for it first');
+    f.date.value = '2026-12-19';
+    await f.save();
+    assert.equal(f.dateError().hidden, true);
+    assert.equal(f.timeError().textContent, W.startNeeded, 'an event\'s time error is its own');
+    assert.equal(f.doc.activeElement, f.start);
+  });
+
+  test('a time classic left on a date it cleared never blocks a title edit and is kept; changing it, or clearing it, is a save', async () => {
+    const f = open({ list: [raw('a', { due: '', dueTime: '09:30' })] });
+    assert.equal(f.start.value, '09:30');
+    f.title.value = 'Renamed';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Renamed' }, 'dueTime is kept, not sent');
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [raw('a', { due: '', dueTime: '09:30' })] });
+    g.start.value = '10:00';
+    await g.save();
+    assert.equal(g.saves.length, 0, 'a changed time with no date is the error');
+    assert.equal(g.timeError().textContent, W.timeNeedsDate);
+    g.start.value = '';
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { dueTime: '' }, 'emptying the time writes the empty string, never a removal');
+  });
+
+  test('a timed task: the time is sent only when changed; clearing it sends \'\'; an invalid stored 9:30 shows empty and is untouched', async () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00' })] });
+    assert.equal(f.start.value, '14:00');
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'T' });
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00' })] });
+    g.start.value = '';
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { dueTime: '' });
+    g.handle.close('x');
+    await microtasks();
+    const h = open({ list: [raw('a', { due: '2026-12-21', dueTime: '9:30' })] });
+    assert.equal(h.start.value, '');
+    h.title.value = 'T';
+    await h.save();
+    assert.deepEqual(h.saves[0].fields, { title: 'T' });
+  });
+
+  test('a time row for a task has the readOnly time in view mode, and no end input is shown', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00' })], reason: 'Not here.' });
+    assert.deepEqual([f.start.readOnly, f.end.readOnly, f.end.hidden], [true, true, true]);
+    assert.equal(f.start.getAttribute('aria-label'), W.dueTimeLabel);
+  });
+});
