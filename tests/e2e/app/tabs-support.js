@@ -18,16 +18,19 @@
 //   freshContext(browser, testInfo, now)  a second, empty browser context of the same project (its viewport and touch), guarded, without WebGL, its clock fixed at `now`
 //
 // v1.4.1 (dates-tabs.spec.js) adds `addClassicTask(page, { title, due, description, color })`: classic's New Task, fill, Save (classic's `addTask`).
+//
+// v1.4.2 (move-tabs.spec.js) adds `classicDelete(page, title)` (the card's Delete, its confirm accepted; resolves the dialogs seen) and `classicDrag` (classic's `dragCard`: a card
+// dropped above or below another).
 
 import { expect } from '@playwright/test';
 import { REAL_URL } from '../../helpers/urls.js';
 import { createGuard } from '../../helpers/guard.js';
 import { STORAGE_SPY, cardOf, holdStale, openClassic, spyLog } from '../classic/store-support.js';
-import { addTask, fillDialog, openEdit as openClassicEdit, setChecked } from '../classic/tasks-support.js';
+import { addTask, answerDialogs, dragCard as classicDrag, fillDialog, openEdit as openClassicEdit, setChecked } from '../classic/tasks-support.js';
 import { noWebGL, storedList, waitBooted } from './support.js';
 
 export { STORAGE_SPY, holdStale, openClassic, spyLog, openClassicEdit, setChecked };
-export { fillDialog as fillClassicDialog, cardOf as classicCard, addTask as addClassicTask };
+export { fillDialog as fillClassicDialog, cardOf as classicCard, addTask as addClassicTask, classicDrag };
 
 /** Open the root (`REAL_URL`) in a new page of the context, ready. `stale`: it hears no `storage` event. `spy`: the Storage spy is on from its first script. */
 export async function openV2(context, { stale = false, spy = false } = {}) {
@@ -66,6 +69,15 @@ export async function classicEdit(page, title, fields) {
   await fillDialog(page, fields);
   await page.locator('#saveItemBtn').click();
   await expect(page.locator('#itemDialog')).toBeHidden();
+}
+
+/** Delete a card of classic 1.1 with its Delete button, accepting the confirm; resolves the dialogs seen (`{ type, message }`), after the card is gone. */
+export async function classicDelete(page, title) {
+  const dialogs = answerDialogs(page, true);
+  await cardOf(page, title).locator('.delete-btn').click();
+  await expect(cardOf(page, title)).toHaveCount(0);
+  dialogs.stop();
+  return dialogs;
 }
 
 /** The stored item with this id, parsed (`undefined` when there is none). */
