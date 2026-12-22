@@ -1157,6 +1157,7 @@ item's types, v1.2.5). File references follow §4.12.
     found that Chromium's forced dark (`WebContentsForceDark`) darkens a page that declares `only light`: the declaration
     protects the dark themes, and v1.6.1's probe and fallback protect the light ones.
 - **Search, filter and sort (O26):** they live in the ⋯ menu.
+  - A toolbar Search button can be switched on in Settings › General (off by default); it sits left of Select (v1.4.3).
   - Sort: manual (the default), due date ascending or descending, title.
   - Filter by text, plus a type filter (All, Tasks, Events) from v1.4.0.
   - The text filter matches the title and the description, and an event's location, in Active, Completed and Past (a section that can't
@@ -1177,7 +1178,7 @@ item's types, v1.2.5). File references follow §4.12.
 - **Bulk actions (A8):** each has one Undo.
   - Complete: tasks only. Selected events are left alone, and the bar says so.
   - Move ▾: to the top or the bottom of Active.
-  - Delete.
+  - Delete: asks first, with the count (v1.4.3).
   - Set color: applies to every selected item.
 - **Feedback (O23, A2):** the dialog builds the exact report it shows in its preview: kind, text, steps (problems
   only), optional email, and technical details only when ticked.
@@ -3497,6 +3498,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B35 | **New (v1.1.3):** in classic 1.1, one stored file whose bytes can't be read makes Export say that file storage isn't available and, on OK, leave every stored file out of the export (Cancel exports nothing) | v1.1.4 |
 | B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
 | B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
+| B38 | **New (v1.4.3's planning):** the Undo of a delete (single Delete, Clear completed, Clear past) puts an item back at the end of the list when the item next to it has no id or is `null` | v1.4.3 |
 
 ## 11. Out of scope
 
