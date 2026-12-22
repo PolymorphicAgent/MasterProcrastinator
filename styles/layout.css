@@ -70,6 +70,16 @@
   color: var(--text);
 }
 
+/* v1.4.3: the bulk bar is fixed over the bottom of the page. The footer gets the bar's room (--bulk-room, measured live by src/ui/select-mode.js, set only
+   in select mode) so the last card scrolls clear of it, and a focused box scrolls clear of it too (scroll-padding, WCAG 2.4.11). */
+body.selecting .app-footer {
+  padding-bottom: var(--bulk-room, 112px);
+}
+
+:root {
+  scroll-padding-bottom: var(--bulk-room, 0px);
+}
+
 .app-footer a {
   color: var(--link);
   text-decoration: none;

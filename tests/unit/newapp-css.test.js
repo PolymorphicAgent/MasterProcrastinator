@@ -35,6 +35,10 @@
 // Changes on purpose in v1.4.2 (item 10): list.css holds the insert line (`.card .ins`, its dashed `::before`, the `.ins-btn` pill, the `lines` room under the last card, no chrome during
 // a drag), `.card:focus-within`'s z-index, the dim rule of a bar button with `aria-disabled` (this also dims a blocked Dismiss or Restore, undimmed before), the two bar buttons
 // hidden at 560 px, and the touch block's always-shown line with its pill at the left (centred again at 560 px); `moveCssProblems` below asserts them, on planted sheets too.
+// Changes on purpose in v1.4.3 (item 13): list.css holds select mode (the selection box, the card's handle, checkbox, event mark and insert line hidden by `display`, the
+// action bar hidden by `visibility`, the selected card, the bulk bar) and header.css the pressed Select and the toolbar's 480 px `margin-left: auto`; overlays.css and
+// layout.css read `--bulk-room` (the toast's lift, the footer's room, the scroll padding); `selectCssProblems` below asserts them, on planted sheets too, and the
+// cascade of the `.acts` hide is computed (a specificity and source-order check against the five rules that show the bar).
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -105,6 +109,8 @@ const usedVars = (css) => [...new Set([...css.matchAll(/var\(\s*(--[a-z0-9-]+)/g
 /** The custom properties a stylesheet declares. */
 const declaredVars = (css) => new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
 const TOKENS = () => declaredVars(readSheet('tokens.css'));
+/** v1.4.3: the variables a sheet may use without declaring: `--col` is #app's (layout.css), `--bulk-room` is set on <html> by src/ui/select-mode.js and used only with a fallback. */
+const ELSEWHERE = new Set(['--col', '--bulk-room']);
 
 /** The font weights a sheet writes that are not 400, 600 or 800 (the vendored Inter weights), as strings. */
 function weightProblems(css) {
@@ -133,7 +139,7 @@ function sheetProblems(name, css, tokenNames) {
   if (name !== 'tokens.css') out.push(...colorProblems(css));
   if (/url\(/i.test(css)) out.push('url(');
   const own = declaredVars(css);
-  for (const v of usedVars(css)) if (!tokenNames.has(v) && !own.has(v)) out.push(`undefined ${v}`);
+  for (const v of usedVars(css)) if (!tokenNames.has(v) && !own.has(v) && !ELSEWHERE.has(v)) out.push(`undefined ${v}`);
   out.push(...weightProblems(css));
   out.push(...gradientButtonProblems(css));
   return out;
@@ -181,7 +187,7 @@ describe('styles/', () => {
       const own = declaredVars(css);
       for (const v of usedVars(css)) {
         used += 1;
-        assert.ok(tokens.has(v) || own.has(v), `${name}: ${v} is not defined`);
+        assert.ok(tokens.has(v) || own.has(v) || ELSEWHERE.has(v), `${name}: ${v} is not defined`);
       }
     }
     assert.ok(used >= 20, 'it reads the variables the sheets use');
@@ -1488,8 +1494,8 @@ describe('the dates judge, on planted sheets (it can fail)', () => {
   });
 
   test('the held handle shown, or removed from the layout, fails', () => {
-    assert.ok(problems(swapList('  visibility: hidden;\n  pointer-events: none;', '  pointer-events: none;'), goodTask).includes('list.css: .card.completing .drag-handle lacks visibility: hidden'));
-    assert.ok(problems(swapList('  visibility: hidden;\n  pointer-events: none;', '  visibility: hidden;'), goodTask).includes('list.css: .card.completing .drag-handle lacks pointer-events: none'));
+    assert.ok(problems(swapList('.card.completing .drag-handle {\n  visibility: hidden;\n  pointer-events: none;', '.card.completing .drag-handle {\n  pointer-events: none;'), goodTask).includes('list.css: .card.completing .drag-handle lacks visibility: hidden'));
+    assert.ok(problems(swapList('.card.completing .drag-handle {\n  visibility: hidden;\n  pointer-events: none;', '.card.completing .drag-handle {\n  visibility: hidden;'), goodTask).includes('list.css: .card.completing .drag-handle lacks pointer-events: none'));
     assert.ok(problems(swapList('.card.completing .drag-handle {\n  visibility: hidden;', '.card.completing .drag-handle {\n  display: none;\n  visibility: hidden;'), goodTask).includes('list.css: .card.completing .drag-handle sets a layout property or an opacity'));
   });
 
@@ -1646,7 +1652,278 @@ describe('the move judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  opacity: 0;\n  transform: scale(.9);', '  opacity: 1;\n  transform: scale(.9);')).includes('.card .ins .ins-btn lacks opacity: 0'));
     assert.ok(problems(swap('  pointer-events: none;\n  transition: opacity .15s, transform .15s;', '  pointer-events: auto;\n  transition: opacity .15s, transform .15s;')).includes('.card .ins .ins-btn lacks pointer-events: none'));
     assert.ok(problems(swap('  height: 16px;\n  display: flex;', '  height: 16px !important;\n  display: flex;')).includes('list.css has an !important'));
-    assert.ok(problems(swap('  .card .ins .ins-btn,\n  .b-acc summary::after {\n    transition: none;', '  .b-acc summary::after {\n    transition: none;')).includes('reduced motion: .card .ins .ins-btn keeps its transition'));
+    assert.ok(problems(swap('  .card .ins .ins-btn,\n  .b-acc summary::after,\n  .bulk,', '  .b-acc summary::after,\n  .bulk,')).includes('reduced motion: .card .ins .ins-btn keeps its transition'));
     assert.ok(problems(swap('[data-dragging] .ins {\n  visibility: hidden;', '[data-dragging] .ins {\n  visibility: visible;')).includes('[data-dragging] .ins lacks visibility: hidden'));
+  });
+});
+
+// ---------- v1.4.3: select mode (item 13) ----------
+
+/** The specificity [ids, classes, elements] of one selector (no commas). `:is`, `:not` and `:has` count their most specific argument, `:where` nothing. */
+function specificityOf(selector) {
+  const sum = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const larger = (a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] !== b[1] ? a[1] - b[1] : a[2] - b[2]);
+  let total = [0, 0, 0];
+  let rest = selector;
+  for (;;) {
+    const m = /:(is|not|has|where)\(/.exec(rest);
+    if (m === null) break;
+    let depth = 0;
+    let end = m.index + m[0].length - 1;
+    for (; end < rest.length; end += 1) {
+      if (rest[end] === '(') depth += 1;
+      else if (rest[end] === ')') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const inner = rest.slice(m.index + m[0].length, end);
+    if (m[1] !== 'where') {
+      const parts = inner.split(',').map((x) => specificityOf(x.trim()));
+      total = sum(total, parts.reduce((a, b) => (larger(a, b) >= 0 ? a : b)));
+    }
+    rest = rest.slice(0, m.index) + rest.slice(end + 1);
+  }
+  total = sum(total, [(rest.match(/#[\w-]+/g) ?? []).length, 0, 0]);
+  const attrs = (rest.match(/\[[^\]]*\]/g) ?? []).length;
+  const noAttrs = rest.replace(/\[[^\]]*\]/g, '');
+  const pseudoClasses = (noAttrs.match(/(?<!:):[\w-]+/g) ?? []).length;
+  const pseudoElements = (noAttrs.match(/::[\w-]+/g) ?? []).length;
+  const classes = (noAttrs.match(/\.[\w-]+/g) ?? []).length;
+  const elements = (noAttrs.replace(/[#.][\w-]+|::?[\w-]+|[>+~*]/g, ' ').match(/[a-zA-Z][\w-]*/g) ?? []).length;
+  return sum(total, [0, classes + attrs + pseudoClasses, elements + pseudoElements]);
+}
+
+/** Every rule of a sheet with its position: { selectors, body, at } (a selector list is split). Rules of @media blocks are included, at their place in the file. */
+function positionedRules(css) {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1].replace(/^\s*@media[^{]*$/, '').split(',').map((x) => squash(x)).filter(Boolean), body: squash(m[2]), at: m.index }));
+}
+
+/** Whether the rule `hide` wins `property` over `other` for the same element: more specific, or as specific and later in the file. */
+function winsOver(hide, other) {
+  const a = hide.spec;
+  const b = other.spec;
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i];
+  return hide.at > other.at;
+}
+
+/** What item 13 fixes in list.css, header.css, overlays.css and layout.css: [] when all hold. Every sheet has its comments removed. */
+function selectCssProblems({ list, header, overlays, layout }) {
+  const out = [];
+  const bodyOf = (css, selector) => positionedRules(css).filter((r) => r.selectors.length === 1 && r.selectors[0] === selector).map((r) => r.body).join(' ');
+  const need = (where, css, selector, decls) => {
+    const body = bodyOf(css, selector);
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  for (const [name, css] of [['list.css', list], ['header.css', header], ['overlays.css', overlays], ['layout.css', layout]]) if (/!important/.test(css)) out.push(`${name} has an !important`);
+  // the box
+  need('', list, '.selbox', ['display: none', 'flex: none']);
+  need('', list, 'body.selecting .selbox', ['display: inline-flex']);
+  need('', list, '.selbox input', ['width: 20px', 'height: 20px', 'accent-color: var(--accent)']);
+  // the card's other controls
+  const hidden = positionedRules(list).find((r) => r.selectors.includes('body.selecting .card .drag-handle'));
+  for (const sel of ['body.selecting .card .drag-handle', 'body.selecting .card .chk', 'body.selecting .card .evmark', 'body.selecting .card .ins']) {
+    if (hidden === undefined || !hidden.selectors.includes(sel) || !` ${hidden.body}`.includes(' display: none;')) out.push(`${sel} is not display: none in select mode`);
+  }
+  need('', list, 'body.selecting .card', ['cursor: pointer', 'user-select: none', '-webkit-user-select: none']);
+  // the action bar: hidden by `visibility` (out of the tab order), and the hide beats every rule that shows it
+  need('', list, 'body.selecting .card .acts', ['visibility: hidden', 'pointer-events: none']);
+  const rules = positionedRules(list);
+  // the rule that hides the bar is found by what it does, so a weaker selector is judged (and fails) rather than "not found"
+  const hide = rules.find((r) => r.selectors.some((x) => /\.acts\b/.test(x)) && /(^| )visibility: hidden;/.test(r.body) && !r.selectors.some((x) => /completing/.test(x)));
+  if (hide !== undefined) {
+    const weakest = hide.selectors.map(specificityOf).reduce((a, b) => (winsOver({ spec: a, at: 1 }, { spec: b, at: 0 }) ? b : a));
+    const h = { spec: weakest, at: hide.at };
+    const showers = [
+      ['.card:hover .acts', ['.card:hover .acts', '.card:focus-within .acts']],
+      ['.card:focus-within .acts', ['.card:hover .acts', '.card:focus-within .acts']],
+      ['.card .acts:has(button[aria-expanded="true"])', ['.card .acts:has(button[aria-expanded="true"])']],
+    ];
+    const seen = new Set();
+    for (const [label] of showers) {
+      const r = rules.find((x) => x.selectors.includes(label));
+      if (r === undefined) out.push(`the rule of ${label} is gone (the hide is judged against it)`);
+      else if (!winsOver(h, { spec: specificityOf(label), at: r.at })) out.push(`the select-mode hide does not beat ${label}`);
+      seen.add(label);
+    }
+    for (const [query, label] of [['(hover: none)', 'the (hover: none) rule'], ['(max-width: 560px)', 'the 560 px rule']]) {
+      const blocks = mediaBlocks(list, query);
+      const start = blocks.length === 1 ? list.indexOf(blocks[0]) : -1;
+      const inner = blocks.length === 1 ? positionedRules(blocks[0]).find((x) => x.selectors.includes('.card .acts')) : undefined;
+      if (inner === undefined) out.push(`${label} of .card .acts is gone (the hide is judged against it)`);
+      else if (!winsOver(h, { spec: specificityOf('.card .acts'), at: start + inner.at })) out.push(`the select-mode hide does not beat ${label}`);
+    }
+    // nothing makes the bar visible again
+    for (const r of rules) if (/visibility:\s*visible/.test(r.body) && r.selectors.some((x) => /\.acts/.test(x))) out.push(`${r.selectors.join(', ')} sets visibility: visible`);
+  }
+  // the selected card
+  need('', list, 'body.selecting .card.selected', ['border-color: var(--accent)', 'box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent), var(--card-shadow)']);
+  if (!/body\.selecting \.card\.selected\s*\{[^}]*background:\s*color-mix\(in oklab, var\(--accent\) \d+%, var\(--card-bg\)\)/.test(list)) out.push('the selected card has no --accent wash over --card-bg');
+  const selected = positionedRules(list).find((x) => x.selectors.some((y) => /\.selected\b/.test(y)) && /border-color:/.test(x.body));
+  if (selected !== undefined) {
+    const mine = { spec: specificityOf(selected.selectors[0]), at: selected.at };
+    for (const other of ['.card.event', '.card:hover', '.b-acc .card']) {
+      const r = positionedRules(list).find((x) => x.selectors.includes(other));
+      if (r !== undefined && winsOver({ spec: specificityOf(other), at: r.at }, mine)) out.push(`${other} beats the selected card`);
+    }
+  }
+  // the bar
+  need('', list, '.bulk', ['position: fixed', 'left: 50%', 'bottom: 16px', 'transform: translateX(-50%)', 'z-index: 120', 'display: flex', 'flex-wrap: wrap', 'width: min(var(--col), 94vw)',
+    'border: 1px solid color-mix(in oklab, var(--primary-500) 60%, var(--border))', 'border-radius: 18px', 'background: color-mix(in oklab, var(--surface) 82%, var(--primary) 18%)',
+    'box-shadow: var(--popover-shadow)', 'backdrop-filter: blur(8px)']);
+  need('', list, '.bulk-count', ['white-space: nowrap']);
+  need('', list, '.bulk-note', ['color: var(--muted)']);
+  need('', list, '.bulk .grow', ['flex: 1']);
+  need('', list, '.bulk button[aria-disabled="true"]', ['opacity: .5', 'cursor: not-allowed', 'filter: none']);
+  need('', list, '.bulk .danger-btn', ['background: var(--surface)']);
+  // the toolbar's pressed Select and its narrow row
+  need('', header, '#select-button[aria-pressed="true"]', ['border-color: var(--accent)', 'color: var(--text)', 'background: color-mix(in oklab, var(--accent) 14%, transparent)']);
+  const narrow = mediaBlocks(header, '(max-width: 480px)');
+  if (narrow.length !== 1 || bodyOf(narrow[0], '.b-tools') === '' || !bodyOf(narrow[0], '.b-tools').includes('margin-left: auto;')) out.push('header.css: the 480 px block lacks .b-tools { margin-left: auto }');
+  // the bar's room, measured live (--bulk-room)
+  need('', overlays, 'body.selecting .toast', ['bottom: var(--bulk-room, 112px)']);
+  need('', layout, 'body.selecting .app-footer', ['padding-bottom: var(--bulk-room, 112px)']);
+  need('', layout, ':root', ['scroll-padding-bottom: var(--bulk-room, 0px)']);
+  // one block each of motion and forced colors, with select mode's rules
+  const one = (css, name, query, fn) => {
+    const blocks = mediaBlocks(css, query);
+    if (blocks.length !== 1) out.push(`${name}: the ${query} block is missing or repeated`);
+    else fn(blocks[0]);
+  };
+  one(list, 'list.css', '(prefers-reduced-motion: reduce)', (b) => {
+    const transition = positionedRules(b).filter((r) => /transition: none;/.test(r.body)).flatMap((r) => r.selectors);
+    for (const sel of ['.bulk', '.bulk button', '.selbox input']) if (!transition.includes(sel)) out.push(`reduced motion: ${sel} keeps its transition`);
+  });
+  one(list, 'list.css', '(forced-colors: active)', (b) => {
+    need('forced colors: ', b, 'body.selecting .card.selected', ['outline: 2px solid Highlight']);
+    need('forced colors: ', b, '.bulk', ['border-color: CanvasText']);
+    need('forced colors: ', b, '.bulk button[aria-disabled="true"]', ['color: GrayText', 'border-color: GrayText']);
+  });
+  one(header, 'header.css', '(forced-colors: active)', (b) => need('forced colors: ', b, '#select-button[aria-pressed="true"]', ['border-color: Highlight', 'outline: 2px solid Highlight']));
+  // --bulk-room is read in these three rules and nowhere else
+  const users = [];
+  for (const [name, css] of [['list.css', list], ['header.css', header], ['overlays.css', overlays], ['layout.css', layout]]) {
+    for (const r of positionedRules(css)) if (/--bulk-room/.test(r.body)) users.push(`${name}: ${r.selectors.join(', ')}`);
+  }
+  const want = ['overlays.css: body.selecting .toast', 'layout.css: body.selecting .app-footer', 'layout.css: :root'];
+  if (users.slice().sort().join('|') !== want.slice().sort().join('|')) out.push(`--bulk-room is used by ${users.join(' and ') || 'nobody'}, not by ${want.join(', ')}`);
+  return out;
+}
+
+describe('select mode (v1.4.3, item 13)', () => {
+  const sheets4 = () => ({ list: readSheet('list.css'), header: readSheet('header.css'), overlays: readSheet('overlays.css'), layout: readSheet('layout.css') });
+
+  test('the sheets hold every rule of item 13, and every sheet is free of the problems of item 2', () => {
+    assert.deepEqual(selectCssProblems(sheets4()), []);
+    for (const name of ['list.css', 'header.css', 'overlays.css', 'layout.css']) assert.deepEqual(sheetProblems(name, readSheet(name), TOKENS()), [], name);
+  });
+
+  test('the only !important of styles/ is the [hidden] rule, and the new rules add no gradient, url( or weight outside 400, 600 and 800', () => {
+    const all = fs.readdirSync(STYLES).filter((f) => f.endsWith('.css')).flatMap((f) => [...readSheet(f).matchAll(/[^{}]*\{[^{}]*!important[^{}]*\}/g)].map((m) => `${f}: ${squash(m[0])}`));
+    assert.equal(all.length, 1, all.join('\n'));
+    assert.match(all[0], /^base\.css: \[hidden\]/);
+  });
+
+  test('--bulk-room and --col are declared where the sheets say: --col on #app in layout.css, --bulk-room by src/ui/select-mode.js (CSSOM)', () => {
+    assert.match(readSheet('layout.css'), /#app\s*\{[^}]*--col:\s*clamp\(/);
+    const src = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/select-mode.js'), 'utf8');
+    assert.match(src, /setProperty\('--bulk-room'/);
+    assert.match(src, /removeProperty\('--bulk-room'\)/);
+  });
+
+  test('the hide of .acts has the specificity (0,3,1), after the open-menu rule that has the same, and the five showing rules are below it', () => {
+    assert.deepEqual(specificityOf('body.selecting .card .acts'), [0, 3, 1]);
+    assert.deepEqual(specificityOf('.card:hover .acts'), [0, 3, 0]);
+    assert.deepEqual(specificityOf('.card .acts:has(button[aria-expanded="true"])'), [0, 3, 1]);
+    assert.deepEqual(specificityOf('.card .acts'), [0, 2, 0]);
+    assert.deepEqual(specificityOf(':where(.a) .b'), [0, 1, 0]);
+    assert.deepEqual(specificityOf('#select-button[aria-pressed="true"]'), [1, 1, 0]);
+    assert.deepEqual(specificityOf('.a:not(.b, #c)'), [1, 1, 0]);
+  });
+});
+
+describe('the select-mode judge, on planted sheets (it can fail)', () => {
+  const real = () => ({ list: readSheet('list.css'), header: readSheet('header.css'), overlays: readSheet('overlays.css'), layout: readSheet('layout.css') });
+  const plant = (sheet, from, to) => {
+    const all = real();
+    assert.ok(all[sheet].includes(from), `${sheet} holds ${from}`);
+    return { ...all, [sheet]: all[sheet].replace(from, to) };
+  };
+
+  test('the real sheets pass', () => {
+    assert.deepEqual(selectCssProblems(real()), []);
+  });
+
+  test("F3's opacity-only hide of the action bar fails (Edit and the menu button would stay in the Tab order)", () => {
+    const f = selectCssProblems(plant('list', 'body.selecting .card .acts {\n  visibility: hidden;\n  pointer-events: none;', 'body.selecting .card .acts {\n  opacity: 0;\n  pointer-events: none;'));
+    assert.ok(f.includes('body.selecting .card .acts lacks visibility: hidden'), f.join('\n'));
+  });
+
+  test('the hide placed before the open-menu rule (an equal specificity, an earlier place) fails, and so does a hide that is less specific than the touch rule', () => {
+    const all = real();
+    const hideRule = /body\.selecting \.card \.acts \{[^}]*\}\n\n/.exec(all.list)[0];
+    const moved = { ...all, list: hideRule + all.list.replace(hideRule, '') };
+    const f = selectCssProblems(moved);
+    assert.ok(f.includes('the select-mode hide does not beat .card .acts:has(button[aria-expanded="true"])'), f.join('\n'));
+    const weak = selectCssProblems(plant('list', 'body.selecting .card .acts {\n  visibility', '.card .acts {\n  visibility'));
+    assert.ok(weak.some((l) => /does not beat/.test(l) || /has no rule/.test(l)), weak.join('\n'));
+  });
+
+  test('a hide that no longer beats the 560 px rule or the touch rule fails (a weaker selector placed before them)', () => {
+    const all = real();
+    const weakened = all.list.replace('body.selecting .card .acts {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n', '');
+    const f = selectCssProblems({ ...all, list: '.card .acts {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n' + weakened });
+    assert.ok(f.some((l) => /does not beat/.test(l)), f.join('\n'));
+  });
+
+  test('the card controls left in select mode, the box without its size, and the selected card without its ring or wash fail', () => {
+    assert.ok(selectCssProblems(plant('list', 'body.selecting .card .evmark,\n', '')).includes('body.selecting .card .evmark is not display: none in select mode'));
+    assert.ok(selectCssProblems(plant('list', 'body.selecting .card .ins {\n  display: none;', 'body.selecting .card .ins {\n  display: block;')).includes('body.selecting .card .ins is not display: none in select mode'));
+    assert.ok(selectCssProblems(plant('list', '  width: 20px;\n  height: 20px;\n  margin: 0;\n  accent-color', '  width: 16px;\n  height: 20px;\n  margin: 0;\n  accent-color')).includes('.selbox input lacks width: 20px'));
+    assert.ok(selectCssProblems(plant('list', '0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent)', '0 0 0 2px color-mix(in oklab, var(--accent) 20%, transparent)')).some((l) => /body\.selecting \.card\.selected lacks box-shadow/.test(l)));
+    assert.ok(selectCssProblems(plant('list', 'background: color-mix(in oklab, var(--accent) 6%, var(--card-bg))', 'background: var(--card-bg)')).includes('the selected card has no --accent wash over --card-bg'));
+  });
+
+  test('a selected card that a hover, an event or a Completed box rule would repaint fails (the selector outweighs them)', () => {
+    const f = selectCssProblems(plant('list', 'body.selecting .card.selected {\n  border-color', '.card.selected {\n  border-color'));
+    assert.ok(f.includes('.b-acc .card beats the selected card'), f.join('\n'));
+  });
+
+  test('the bar: not fixed, not centred, a z-index under the menus (400) or without its border, and a Delete without its own fill fail', () => {
+    assert.ok(selectCssProblems(plant('list', '  position: fixed;\n  left: 50%;\n  bottom: 16px;', '  position: absolute;\n  left: 50%;\n  bottom: 16px;')).includes('.bulk lacks position: fixed'));
+    assert.ok(selectCssProblems(plant('list', 'z-index: 120;', 'z-index: 20;')).includes('.bulk lacks z-index: 120'));
+    assert.ok(selectCssProblems(plant('list', '  border: 1px solid color-mix(in oklab, var(--primary-500) 60%, var(--border));', '  border: 0;')).some((l) => /^\.bulk lacks border: 1px solid/.test(l)));
+    assert.ok(selectCssProblems(plant('list', '.bulk .danger-btn {\n  background: var(--surface);', '.bulk .danger-btn {\n  color: var(--danger);')).includes('.bulk .danger-btn lacks background: var(--surface)'));
+    assert.ok(selectCssProblems(plant('list', '.bulk button[aria-disabled="true"] {\n  opacity: .5;', '.bulk button[aria-disabled="true"] {\n  opacity: 1;')).includes('.bulk button[aria-disabled="true"] lacks opacity: .5'));
+  });
+
+  test("the bar's room: a fixed 96 px lift, no footer room and no scroll padding fail (the measured --bulk-room is the one source)", () => {
+    assert.ok(selectCssProblems(plant('overlays', 'bottom: var(--bulk-room, 112px);', 'bottom: 96px;')).some((l) => /body\.selecting \.toast lacks bottom/.test(l)));
+    assert.ok(selectCssProblems(plant('layout', 'padding-bottom: var(--bulk-room, 112px);', 'padding-bottom: 120px;')).some((l) => /body\.selecting \.app-footer lacks padding-bottom/.test(l)));
+    assert.ok(selectCssProblems(plant('layout', 'scroll-padding-bottom: var(--bulk-room, 0px);', 'scroll-padding-bottom: 0px;')).includes(':root lacks scroll-padding-bottom: var(--bulk-room, 0px)'));
+    const extra = selectCssProblems(plant('list', '.bulk-count {\n  margin-right: 4px;', '.bulk-count {\n  margin-bottom: var(--bulk-room, 1px);\n  margin-right: 4px;'));
+    assert.ok(extra.some((l) => /^--bulk-room is used by/.test(l)), extra.join('\n'));
+  });
+
+  test('the pressed Select without its rule or with F3 accent text, the 480 px row not at the right, and the forced-colors edges dropped fail', () => {
+    assert.ok(selectCssProblems(plant('header', '  color: var(--text);\n  background: color-mix(in oklab, var(--accent) 14%', '  color: var(--accent);\n  background: color-mix(in oklab, var(--accent) 14%')).includes('#select-button[aria-pressed="true"] lacks color: var(--text)'));
+    assert.ok(selectCssProblems(plant('header', '  .b-tools {\n    margin-left: auto;\n  }', '  .b-tools {\n    margin-left: 0;\n  }')).includes('header.css: the 480 px block lacks .b-tools { margin-left: auto }'));
+    assert.ok(selectCssProblems(plant('header', '    border-color: Highlight;\n    outline: 2px solid Highlight;', '    border-color: Highlight;')).some((l) => /^forced colors: #select-button\[aria-pressed="true"\] lacks outline/.test(l)));
+    assert.ok(selectCssProblems(plant('list', '  body.selecting .card.selected {\n    outline: 2px solid Highlight;', '  body.selecting .card.selected {\n    outline: 0;')).some((l) => /^forced colors: body\.selecting \.card\.selected lacks outline/.test(l)));
+    assert.ok(selectCssProblems(plant('list', '  .bulk {\n    border-color: CanvasText;', '  .bulk {\n    border-color: Canvas;')).includes('forced colors: .bulk lacks border-color: CanvasText'));
+  });
+
+  test('a transition kept under reduced motion on the bar or the box, and an !important, fail', () => {
+    assert.ok(selectCssProblems(plant('list', '  .bulk,\n  .bulk button,\n  .selbox input {', '  .selbox input {')).some((l) => /^reduced motion: \.bulk keeps its transition/.test(l)));
+    assert.ok(selectCssProblems(plant('list', 'accent-color: var(--accent);\n  cursor: pointer;', 'accent-color: var(--accent) !important;\n  cursor: pointer;')).includes('list.css has an !important'));
+  });
+
+  test('a color literal in the bar fails the sheet judge', () => {
+    const bad = real().list.replace('box-shadow: var(--popover-shadow);\n  backdrop-filter', 'box-shadow: 0 18px 50px #000a;\n  backdrop-filter');
+    assert.ok(sheetProblems('list.css', bad, TOKENS()).some((p) => /#000a/.test(p)));
   });
 });

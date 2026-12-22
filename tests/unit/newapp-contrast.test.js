@@ -45,6 +45,14 @@
 // and its border (1 px: the identifying boundary, 3:1) against the page's --bg, the three tokens read from the sheet, in the ten presets and both modes. The dashed
 // line (hovered, or at 35% on touch screens) is decoration and is not judged; the touch rule's `opacity: 1` on the pill is pinned in newapp-css.test.js (an opacity
 // under 1 would take the text under 4.5:1).
+//
+// v1.4.3 (item 13): `selectPairsOf` judges select mode over each of the ten presets and both modes, reading its numbers from the sheets: the bulk bar
+// (list.css, `.bulk`: `color-mix(in oklab, var(--surface) S%, var(--primary) P%)`, opaque) with --text, --muted (the note) and the --focus ring on it, and
+// the Delete button's --danger on its own background (--surface: on --button-bg --danger is under 4.5:1 in six presets); a selected card (`body.selecting .card.selected`: its `border-color` token is a non-text part against --bg and
+// --surface, 3:1; its background is `color-mix(in oklab, var(--accent) N%, var(--card-bg))`, 6%: F3's 8% takes --warn to 4.49:1 in Soft Light) with --text, --muted, --link, --danger, --warn, --accent and the
+// ring on it; and the pressed ☑ Select (header.css: the token it uses for text on `--accent` N% over --bg, and its --accent border, 3:1). The ring
+// (`box-shadow`, --accent at 45%) is decoration: at 45% it is under 3:1 against the page in six presets, so the 1 px --accent border and the checked box carry the
+// state. F3's pressed text is --accent, which is under 4.5:1 on its 14% wash in Soft Light (4.22) and Arctic Frost (4.11): the sheet uses --text.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -949,5 +957,118 @@ describe('the insert line pill (v1.4.2, item 10)', () => {
     assert.throws(() => insertPillOf('.card .ins .ins-btn { color: var(--accent); border: 1px solid var(--accent); background: color-mix(in oklab, var(--surface) 80%, transparent); }'), /background is not a token/);
     assert.throws(() => insertPillOf('.card .x { color: var(--accent); }'), /rule is missing/);
     assert.deepEqual({ ...insertPillOf('.card .ins .ins-btn { color: var(--text); border: 1px solid var(--muted); background: var(--surface-2); }') }, { text: '--text', border: '--muted', fill: '--surface-2' });
+  });
+});
+
+// ---------- v1.4.3: select mode ----------
+
+/** The numbers and tokens of select mode in list.css and header.css; a throw for a rule of another shape (a stale number is never judged). */
+export function selectTokensOf(listCss, headerCss) {
+  const bar = /(?:^|\})\s*\.bulk\s*\{([^}]*)\}/.exec(listCss);
+  if (bar === null) throw new Error('the .bulk rule is missing');
+  const mix = /background:\s*color-mix\(in oklab,\s*var\(--surface\)\s+(\d+)%,\s*var\(--primary\)\s+(\d+)%\)/.exec(bar[1]);
+  if (mix === null) throw new Error('the .bulk background is not color-mix(in oklab, var(--surface) S%, var(--primary) P%)');
+  const sel = /body\.selecting \.card\.selected\s*\{([^}]*)\}/.exec(listCss);
+  if (sel === null) throw new Error('the body.selecting .card.selected rule is missing');
+  const border = /border-color:\s*var\((--[a-z0-9-]+)\)\s*;/.exec(sel[1]);
+  if (border === null) throw new Error('the selected card border-color is not a token');
+  const wash = /background:\s*color-mix\(in oklab,\s*var\(--accent\)\s+(\d+)%,\s*var\(--card-bg\)\)/.exec(sel[1]);
+  if (wash === null) throw new Error('the selected card background is not color-mix(in oklab, var(--accent) N%, var(--card-bg))');
+  // two rules name it: the forced-colors block's (system colors) and the pressed look's, the one with a `background`
+  const del = /\.bulk \.danger-btn\s*\{[^}]*background:\s*var\((--[a-z0-9-]+)\)\s*;/.exec(listCss);
+  if (del === null) throw new Error('the .bulk .danger-btn background is not a token');
+  const pressed = [...headerCss.matchAll(/#select-button\[aria-pressed="true"\]\s*\{([^}]*)\}/g)].find((m) => /background:/.test(m[1])) ?? null;
+  if (pressed === null) throw new Error('the pressed #select-button rule is missing');
+  const text = /(?:^|[;\s])color:\s*var\((--[a-z0-9-]+)\)\s*;/.exec(pressed[1]);
+  const pBorder = /border-color:\s*var\((--[a-z0-9-]+)\)\s*;/.exec(pressed[1]);
+  const pWash = /background:\s*color-mix\(in oklab,\s*var\(--accent\)\s+(\d+)%,\s*transparent\)/.exec(pressed[1]);
+  if (text === null || pBorder === null || pWash === null) throw new Error('the pressed #select-button rule is not tokens and color-mix(in oklab, var(--accent) N%, transparent)');
+  return Object.freeze({ barSurface: Number(mix[1]) / 100, barPrimary: Number(mix[2]) / 100, selectedBorder: border[1], selectedWash: Number(wash[1]) / 100, deleteFill: del[1],
+    pressedText: text[1], pressedBorder: pBorder[1], pressedWash: Number(pWash[1]) / 100 });
+}
+
+/** Select mode's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function selectPairsOf(theme, tokens) {
+  const c = (name) => colorOf(theme, name);
+  const bar = mixOklab(c('--surface'), tokens.barSurface, c('--primary'));
+  const card = mixOklab(c('--accent'), tokens.selectedWash, cardBgOf(theme));
+  const pressed = over(c('--accent'), tokens.pressedWash, c('--bg'));
+  const out = [
+    [`--text on the bulk bar (--surface ${Math.round(tokens.barSurface * 100)}% / --primary ${Math.round(tokens.barPrimary * 100)}%)`, 4.5, c('--text'), bar],
+    ['--muted (the note) on the bulk bar', 4.5, c('--muted'), bar],
+    ['--focus ring on the bulk bar', 3, c('--focus'), bar],
+    [`--danger (the Delete button) on its background (${tokens.deleteFill})`, 4.5, c('--danger'), c(tokens.deleteFill)],
+    [`the selected card's border (${tokens.selectedBorder}) as a non-text part on --bg`, 3, c(tokens.selectedBorder), c('--bg')],
+    [`the selected card's border (${tokens.selectedBorder}) as a non-text part on --surface`, 3, c(tokens.selectedBorder), c('--surface')],
+    [`--focus ring on a selected card (--accent ${Math.round(tokens.selectedWash * 100)}% over --card-bg)`, 3, c('--focus'), card],
+    [`${tokens.pressedText} on the pressed Select (--accent ${Math.round(tokens.pressedWash * 100)}% over --bg)`, 4.5, c(tokens.pressedText), pressed],
+    [`the pressed Select's border (${tokens.pressedBorder}) as a non-text part on --bg`, 3, c(tokens.pressedBorder), c('--bg')],
+    ['--focus ring on the pressed Select', 3, c('--focus'), pressed],
+  ];
+  for (const name of ['--text', '--muted', '--link', '--danger', '--warn', '--accent']) out.push([`${name} on a selected card (--accent ${Math.round(tokens.selectedWash * 100)}% over --card-bg)`, 4.5, c(name), card]);
+  return out;
+}
+
+/** Select mode's pairs of the themes that miss their ratio, as strings. */
+export function selectFailuresOf(themes, tokens) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of selectPairsOf(theme, tokens)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('select mode: the bulk bar, a selected card and the pressed Select (v1.4.3, item 13)', () => {
+  const tokensCss = readSheet('tokens.css');
+  const presets = presetThemesOf(tokensCss);
+  const modes = themesOf(tokensCss);
+  const sheetTokens = selectTokensOf(readSheet('list.css'), readSheet('header.css'));
+
+  test("the sheets' numbers are F3's (bar 82/18, pressed 14%; the wash is 6%, F3's 8% takes --warn under 4.5:1), the border and the pressed border are --accent, and the pressed text is --text", () => {
+    assert.deepEqual({ ...sheetTokens }, { barSurface: 0.82, barPrimary: 0.18, selectedBorder: '--accent', selectedWash: 0.06, deleteFill: '--surface', pressedText: '--text', pressedBorder: '--accent', pressedWash: 0.14 });
+  });
+
+  test('the ten presets and both modes pass every select-mode pair', () => {
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(selectFailuresOf(presets, sheetTokens), []);
+    assert.deepEqual(selectFailuresOf(modes, sheetTokens), []);
+  });
+
+  test('each theme is judged on 16 pairs', () => {
+    for (const theme of Object.values(presets)) assert.equal(selectPairsOf(theme, sheetTokens).length, 16);
+  });
+
+  test("planted: F3's --accent text on the pressed Select fails Soft Light (4.22:1) and Arctic Frost (4.11:1) by name", () => {
+    const f = selectFailuresOf(presets, { ...sheetTokens, pressedText: '--accent' });
+    assert.ok(f.some((l) => l.startsWith('Soft Light: --accent on the pressed Select')), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith('Arctic Frost: --accent on the pressed Select')), f.join('\n'));
+  });
+
+  test("planted: a --border (not --accent) selected border fails as a non-text part, and a 45% bar tint takes --muted under 4.5:1 somewhere", () => {
+    const f = selectFailuresOf(presets, { ...sheetTokens, selectedBorder: '--border' });
+    assert.ok(f.some((l) => /the selected card's border \(--border\) as a non-text part on --bg/.test(l)), f.join('\n'));
+    const g = selectFailuresOf(presets, { ...sheetTokens, barSurface: 0.55, barPrimary: 0.45 });
+    assert.ok(g.some((l) => / --muted \(the note\) on the bulk bar/.test(l) || / --text on the bulk bar/.test(l)), g.join('\n'));
+  });
+
+  test("planted: a pale --danger and a heavy 40% selected wash fail by name", () => {
+    const f = selectFailuresOf({ Midnight: { ...presets.Midnight, '--danger': '#7f1d1d' } }, sheetTokens);
+    assert.ok(f.some((l) => l.startsWith('Midnight: --danger (the Delete button) on its background')), f.join('\n'));
+    const g = selectFailuresOf(presets, { ...sheetTokens, selectedWash: 0.9 });
+    assert.ok(g.length >= 1, 'a 90% wash fails some pair');
+  });
+
+  test('a sheet whose bar, selected card or pressed rule is not made of tokens throws, so a changed rule is not judged on a stale number', () => {
+    const list = readSheet('list.css');
+    const header = readSheet('header.css');
+    assert.throws(() => selectTokensOf('.card { color: red; }', header), /\.bulk rule is missing/);
+    assert.throws(() => selectTokensOf(list.replace(/color-mix\(in oklab, var\(--surface\) 82%, var\(--primary\) 18%\)/, 'var(--surface)'), header), /\.bulk background/);
+    assert.throws(() => selectTokensOf(list.replace('border-color: var(--accent);\n  box-shadow: 0 0 0 2px', 'border-color: #0a0;\n  box-shadow: 0 0 0 2px'), header), /border-color is not a token/);
+    assert.throws(() => selectTokensOf(list.replace(/background: color-mix\(in oklab, var\(--accent\) 6%, var\(--card-bg\)\)/, 'background: var(--card-bg)'), header), /selected card background/);
+    assert.throws(() => selectTokensOf(list, header.replace(/color: var\(--text\);\n  background: color-mix\(in oklab, var\(--accent\) 14%/, 'color: #fff;\n  background: color-mix(in oklab, var(--accent) 14%')), /pressed #select-button rule is not tokens/);
+    assert.throws(() => selectTokensOf(list, ''), /pressed #select-button rule is missing/);
   });
 });
