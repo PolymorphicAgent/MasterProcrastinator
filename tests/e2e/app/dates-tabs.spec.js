@@ -13,13 +13,13 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   DT1  the dialog sending every field (A's title edit writes the stored `[1440, 60, 60]` sorted)
-//   DT2  the completed line read from the due date, not from `completedAt` (classic's complete shows no `completed Dec 19`); the clock or a draw writing a missing `completedAt`
+//   DT2  the completed line read from the due date, not from `completedAt` (the task due Dec 16 shows `completed Dec 16`)
 //   DT3  a time shown without a date (the label of the undated task keeps `2:00 PM`)
 //   DT4  the bell dropped from the copy's model
 //   DT5  `created` left out of `sameModel` (a setting change draws nothing) or the line shown with the setting off
 //   DT6  an Undo that writes the whole item (classic's title is overwritten)
-//   DT7  the passed rule applied to classic's label (not A's: pinned, not equal); an import that drops `dueTime` or `reminders`
-//   DT8  an import that rewrites `reminders` sorted; an Undo that writes an item that is gone; the hold timer touching a gone card
+//   DT7  the passed rule off (A says `due today` for the 08:30 task); an import that drops `reminders`
+//   DT8  an export that rewrites `reminders` sorted; an Undo that writes an item that is gone; a hold that outlives its deleted item and a timer that touches the gone card
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -141,6 +141,13 @@ test('DT2. classic completes a timed task: A shows "completed Dec 19" from class
   await expect(dueOf(page, 'Problem set 7')).toHaveText('Dec 19, 2026 2:00 PM'); // a completed task: the date and the time, no relative text
   await expect(bellOf(page, 'Problem set 7'), 'a completed task has no bell').toHaveCount(0);
   await titlesAre(page, 'completed', ['Problem set 7', 'Submit FAFSA', 'Old completed task', 'Last year form', 'Finished with a bell']);
+
+  // a task due on another day: the completed line is the day classic completed it (Dec 19), never the due date (Dec 16)
+  await setChecked(classicCard(b, 'Library book return').locator('.check'), true);
+  await expect(aCard(page, 'Library book return').locator('.metaline .completed')).toHaveText('completed Dec 19');
+  await expect(dueOf(page, 'Library book return')).toHaveText('Dec 16, 2026 5:00 PM');
+  await setChecked(classicCard(b, 'Library book return').locator('.check'), false);
+  await expect(aCard(page, 'Library book return').locator('.metaline .completed')).toHaveCount(0);
 
   await setChecked(classicCard(b, 'Problem set 7').locator('.check'), false);
   await expect.poll(async () => (await storedItem(page, id)).completed).toBe(false);
@@ -421,7 +428,7 @@ test('DT8b. A saves new lead times, classic deletes the task, A\'s Undo says the
 });
 
 test('DT8c. a card held after a check-off that classic deletes leaves the list and writes nothing at the timer', async ({ page, context }) => {
-  // The clock is the context's, so classic runs under it too: `install` and `pauseAt` after both pages are ready, and the test moves it in steps of 100 ms (classic's
+  // The clock is the context's, so classic runs under it too: `install` and `pauseAt` after both pages are ready, and the test moves it in small steps (classic's
   // 250 ms settle after its confirm needs 300) that stay under the hold's 600 ms.
   const { list } = await seedApp(page, DATES_FIXTURE);
   await page.addInitScript(STORAGE_SPY);
@@ -441,22 +448,25 @@ test('DT8c. a card held after a check-off that classic deletes leaves the list a
   const writes = (await taskWrites(page)).length;
   expect(writes).toBeGreaterThan(0);
 
-  // classic deletes the task from the list it has drawn (it reads the stored one at the write): 400 ms of the clock at most, so the hold is still running
+  // classic deletes the task from the list it has drawn (it reads the stored one at the write); the clock moves in steps of 50 ms, never past the hold's 600 ms, until A
+  // has read the deletion and drawn it (the paused clock gates A's own read of a storage event, so the draw happens while the hold still runs)
   const dialogs = answerDialogs(b, true);
   await classicCard(b, title).locator('.delete-btn').click();
   let spent = 0;
-  while ((await storedList(page)).some((t) => t.id === id) && spent < 400) {
-    await page.clock.runFor(100);
-    spent += 100;
+  const step = async () => {
+    await page.clock.runFor(50);
+    spent += 50;
     await page.waitForTimeout(100);
-  }
+  };
+  while ((await storedList(page)).some((t) => t.id === id) && spent < 400) await step();
   expect((await storedList(page)).some((t) => t.id === id), `classic deleted the task within ${spent} ms of the clock`).toBe(false);
-  expect(spent, 'the hold (600 ms) has not ended yet').toBeLessThan(500);
+  while ((await aCard(page, title).count()) > 0 && spent < 550) await step();
+  expect(await aCard(page, title).count(), `A drew the deletion within ${spent} ms of the clock, under the hold`).toBe(0);
   expect(dialogs.map((d) => d.message)).toEqual(['Delete this task?']);
   const after = await rawList(page);
 
-  // A's draw of a storage event waits for the (paused) clock, so the card leaves when the clock moves past the timer: no draw of a missing key (the guard fails the test on a
-  // page error), no write
+  // the card is gone (A drew the deletion while the hold ran: the hold of a gone key ends), the timer finds nothing and nothing throws (the guard fails the test on a page
+  // error), no write
   await page.clock.runFor(700);
   await expect(aCard(page, title)).toHaveCount(0);
   await expect(page.locator('#list li.card.completing')).toHaveCount(0);
