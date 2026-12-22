@@ -2323,6 +2323,28 @@ describe('the list with events (item 10): three sections, the clock, the focus r
     assert.equal(m.doc.activeElement, controlOf(li, 'edit'), 'Dismiss is gone: Edit');
   });
 
+  test('when the dialog closes after a save that switched the kind or moved the card to Past, the focus is on the REBUILT card\'s Edit, never #list (FX10-1)', async () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Beta' })] });
+    const li = m.card('Alpha');
+    const before = controlOf(li, 'edit');
+    before.click();
+    m.doc.activeElement = m.doc.body;
+    m.store.setList([ev('a', { title: 'Alpha' }), task('b', { title: 'Beta' })]); // the save: a task became an event
+    assert.equal(m.card('Alpha'), li, 'the same element, rebuilt');
+    assert.notEqual(controlOf(li, 'edit'), before, 'its Edit button is a new one');
+    m.openTask.calls[0].handle.close('saved');
+    await microtasks();
+    assert.equal(m.doc.activeElement, controlOf(li, 'edit'), 'the new Edit');
+    assert.notEqual(m.doc.activeElement, m.root);
+    controlOf(li, 'edit').click();
+    m.doc.activeElement = m.doc.body;
+    m.store.setList([ev('a', { title: 'Alpha', due: '2026-12-10' }), task('b', { title: 'Beta' })]); // the date moved to the past: Active becomes Past
+    m.openTask.calls[1].handle.close('saved');
+    await microtasks();
+    assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'edit'));
+    assert.deepEqual(m.titles('past'), ['Alpha']);
+  });
+
   test('openNew passes the kind and today a page gives (＋ Event) and nothing extra for ＋ New', () => {
     const m = mount({ list: [] });
     m.ui.openNew();

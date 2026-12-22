@@ -261,6 +261,7 @@ test('ED4. event to task keeps location and times stored; task to event needs a 
   expect(asTask.kind).toBe('task');
   expect(without(asTask, 'kind', 'updatedAt'), 'location and times stay stored').toBe(without(team, 'kind', 'updatedAt'));
   await expect(cardOfApp(page, 'Team sync').first().getByRole('checkbox')).toHaveCount(1);
+  await expect(cardOfApp(page, 'Team sync').first().getByRole('button', { name: 'Edit Team sync', exact: true }), 'FX10-1: the card was rebuilt, the focus is on its new Edit, not #list').toBeFocused();
 
   // task -> event: an undated task needs a date first
   const desk = seeded.find((t) => t.title === 'Clean the desk');
@@ -279,6 +280,15 @@ test('ED4. event to task keeps location and times stored; task to event needs a 
   await f.save.click();
   await expect(dialog).toHaveCount(0);
   expect(await itemOf(page, 'Clean the desk')).toMatchObject({ kind: 'event', due: '2026-12-30' });
+  await expect(cardOfApp(page, 'Clean the desk').first().getByRole('button', { name: 'Edit Clean the desk', exact: true }), 'FX10-1: task to event, the focus is on the rebuilt Edit').toBeFocused();
+  // the date moves to the past: the card goes to Past and the focus is on its Edit there
+  dialog = await openEdit(page, 'Clean the desk');
+  f = fieldsOf(dialog);
+  await f.date.fill('2026-12-01');
+  await f.save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(cardOfApp(page, 'Clean the desk').first().getByRole('button', { name: 'Edit Clean the desk', exact: true }), 'FX10-1: an event moved to Past keeps the focus on its Edit').toBeFocused();
+  expect(await cardTitles(page, 'past')).toContain('Clean the desk');
 
   // the end-only event: a title change saves and keeps the end byte for byte; a changed end alone asks for a start
   const endOnly = seeded.find((t) => t.title === 'Lab report window');

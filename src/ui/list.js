@@ -196,22 +196,22 @@ export function createList(doc, options = {}) {
   };
 
   // ---------- the task dialog ----------
-  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to its Edit button, else to `#list`. */
+  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to the card's Edit button (looked up again when the dialog closes: a save that changes the kind or moves the card to Past rebuilds the card in place), else to `#list`. */
   function openEdit(key) {
     const found = lookup(key);
     if (found === null) {
       toast(WORDS.missing);
       return null;
     }
-    const entry = cards.get(key);
-    const opener = entry === undefined ? null : controlOf(entry.li, 'edit');
     const first = taskDialogState().open === null;
     const reason = editReason(found.view, { views: store.tasks().views, state: stateOf() });
     const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason });
     if (first && handle !== null && handle !== undefined) {
       handle.result.then(() => {
         if (destroyed) return;
-        if (opener !== null && opener.isConnected === true) opener.focus();
+        const entry = cards.get(key);
+        const edit = entry === undefined ? null : controlOf(entry.li, 'edit');
+        if (edit !== null && edit.isConnected === true) edit.focus();
         else root.focus();
       });
     }
