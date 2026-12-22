@@ -1,5 +1,5 @@
 // src/ui/list-model.js (v1.3.6, item 8; roadmap sections 4.4, 4.11 and 5): everything the list decides that needs no DOM. Pure: it imports `time.js` and
-// `schema.js`'s `SORTS`, `FILTER_TYPES`, `isEventOver` and `isPastEvent`, and `task-model.js`' `leadLabel` only, has no DOM, no storage, no clock of its own (the caller passes today and now), logs nothing and never writes. Every user string
+// `schema.js`'s `SORTS`, `FILTER_TYPES`, `PLACE_IDS_MAX`, `isEventOver` and `isPastEvent`, and `task-model.js`' `leadLabel` only, has no DOM, no storage, no clock of its own (the caller passes today and now), logs nothing and never writes. Every user string
 // stays a string here: the list puts it in the page with `textContent` or as an attribute value. `now` is always the caller's (v1.4.0: `isPastEvent` is the one
 // rule of "past").
 //
@@ -18,16 +18,21 @@
 //   editReason(view, { views, state })  blockedReason, else `repeatedEdit` for a repeated string id after its first occurrence, else `identicalTwinEdit`
 //                                  for a view with no id and an exact twin (the store finds it by its JSON and would edit the first), else null
 //   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a type filter, a sort
+//   moveFacts(active, views, { query, sort, type, state, now })  v1.4.2: per view of the arranged Active section, null (completed, held or past) or frozen
+//                                  { topReason, bottomReason, swapReason, insert }: why Move to top, Move to bottom and Swap refuse (null: they work) and whether
+//                                  the card has an insert line. One notion of "unique" (no other view holds the id) serves the moves, the picker and the line
+//   insertPlace(ids, slot)         v1.4.2: the `place` a new item takes at an insert line: frozen { before, after } of ids (`before` cut at the first entry that is not a string)
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
 //
-// cardModel's context is `{ key, today, now, moving, blocked, files, repeat, showCreated, held }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
+// cardModel's context is `{ key, today, now, moving, blocked, files, repeat, showCreated, held, move }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
 // nothing else blocks the card); `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
 // date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
 // file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
 // own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it. `showCreated` (`true` shows the created line, anything else is
-// off) and `held` (`true`: the card is held in Active after a check-off) are v1.4.1's.
+// off) and `held` (`true`: the card is held in Active after a check-off) are v1.4.1's. `move` (v1.4.2) is the view's entry of `moveFacts` (null or absent: the card is
+// not live, so it has no move controls and no line).
 //
 // It must never: build a RegExp from the query (the match is `String.prototype.includes`), key a plain object by an id or a key (a Map), hold a data URL in a
 // model, or put a stored value in an error message (a TypeError names the function and the argument).
@@ -35,7 +40,7 @@
 import {
   formatDate, formatShortDate, formatWeekdayDate, formatTime, formatTimeRange, isDate, isTime, relativeDue, dueState, daysBetween, instantOf, localDate, MONTH_NAMES_SHORT,
 } from '../core/time.js';
-import { SORTS, FILTER_TYPES, isEventOver, isPastEvent } from '../core/schema.js';
+import { SORTS, FILTER_TYPES, PLACE_IDS_MAX, isEventOver, isPastEvent } from '../core/schema.js';
 import { leadLabel } from './task-model.js';
 
 /** How long a task the user just checked off stays in Active before it moves to Completed (v1.4.1, R4). The write is never delayed. */
@@ -90,6 +95,32 @@ export const WORDS = Object.freeze({
   lockWait: "Couldn't save: another tab is busy. Try again in a moment.",
   stale: "Couldn't save: this tab couldn't read your latest tasks. Try again.",
   failed: "Couldn't save your change. Try again, or reload the page.",
+  // the move controls and the insert line (v1.4.2, item 4); the bar's texts keep their glyphs, the menu's do not (a screen reader would say "upwards arrow")
+  moveTop: '↑ Move to top',
+  swap: '⇄ Swap with…',
+  menuMoveTop: 'Move to top',
+  menuMoveBottom: 'Move to bottom',
+  menuSwap: 'Swap with…',
+  moveTopLabel: (t) => `Move to top: ${t}`,
+  swapLabel: (t) => `Swap with… for ${t}`,
+  swapMenu: (t) => `Swap “${t}” with…`,
+  swapHeading: 'Swap position with…',
+  swapHint: (n, isEvent) => (isEvent === true ? `#${n} · event` : `#${n}`),
+  swapNotActive: "That item isn't active any more, so nothing was swapped.",
+  movedTop: (t) => `Moved “${t}” to the top`,
+  movedBottom: (t) => `Moved “${t}” to the bottom`,
+  swapped: (a, b) => `Swapped “${a}” and “${b}”`,
+  moveInline: "This item's files aren't in storage yet, so it can't be moved.",
+  moveNoId: "This item can't be moved until it has been changed once here (complete it or set a color).",
+  moveRepeated: "This item shares its id with another one, so it can't be moved here.",
+  moveSearch: 'Clear the search to move items.',
+  moveFilter: 'Choose All types to move items.',
+  moveSort: 'Choose Manual order to move items.',
+  atTop: 'Already at the top.',
+  atBottom: 'Already at the bottom.',
+  swapAlone: "There's nothing to swap it with.",
+  insertHere: '＋ New task here',
+  insertLabel: (t) => `New task here: after ${t}`,
   // why a card's controls refuse
   inline: "This item's files aren't in storage yet, so it can't be changed. You can still delete it.",
   movingReason: "This item's files are being moved into storage. Try again in a moment.",
@@ -384,6 +415,68 @@ export function repeatReasons(views) {
   });
 }
 
+// ---------- the move controls and the insert line (v1.4.2) ----------
+
+/**
+ * Why the move controls and the insert line of the cards of `active` (the arranged Active section, held views included) refuse. `views` are all the views
+ * (a repeated id is counted over them; a `Map` counts once, so it is O(n)). Frozen array, one entry per view of `active`: `null` for a view that is completed
+ * (a held card is) or past (when `now` is given), else frozen `{ topReason, bottomReason, swapReason, insert }`. The base reason, the first that applies:
+ * `blockedReason` (its `inline` and `inlineNoId` read `moveInline`; `movingReason` and the store's reasons as they are), no string id (`moveNoId`), a repeated
+ * id, either occurrence (`moveRepeated`: the store acts on the first), a query (`moveSearch`), a type other than `all` (`moveFilter`), a sort other than
+ * manual (`moveSort`). `topReason` is the base, else `atTop` for the first entry of `active`; `bottomReason` the base, else `atBottom` for its last; `swapReason`
+ * the base, else `swapAlone` when no other entry is live. `insert` is true in Manual order with no search and All types for a unique view, blocked or inline
+ * or not (a new item touches neither neighbour).
+ */
+export function moveFacts(active, views, { query = '', sort = 'manual', type = 'all', state, now } = {}) {
+  if (!Array.isArray(active)) throw fail('moveFacts', 'active must be an array');
+  if (!Array.isArray(views)) throw fail('moveFacts', 'views must be an array');
+  if (!isObj(state)) throw fail('moveFacts', 'state must be an object');
+  if (now !== undefined && (typeof now !== 'number' || !Number.isFinite(now))) throw fail('moveFacts', 'now must be a finite number');
+  const counts = new Map();
+  for (const v of views) {
+    if (isObj(v) && hasStringId(v)) counts.set(v.id, (counts.get(v.id) ?? 0) + 1);
+  }
+  const live = active.map((v) => isObj(v) && v.completed !== true && !(now !== undefined && isPastEvent(v, now)));
+  const liveCount = live.reduce((n, on) => n + (on ? 1 : 0), 0);
+  const searching = typeof query === 'string' && query.trim() !== '';
+  const manual = !searching && type === 'all' && sort === 'manual';
+  return Object.freeze(active.map((view, i) => {
+    if (!live[i]) return null;
+    const unique = hasStringId(view) && counts.get(view.id) === 1;
+    let base = blockedReason(view, state);
+    if (base === WORDS.inline || base === WORDS.inlineNoId) base = WORDS.moveInline;
+    if (base === null && !hasStringId(view)) base = WORDS.moveNoId;
+    if (base === null && !unique) base = WORDS.moveRepeated;
+    if (base === null && searching) base = WORDS.moveSearch;
+    if (base === null && type !== 'all') base = WORDS.moveFilter;
+    if (base === null && sort !== 'manual') base = WORDS.moveSort;
+    return Object.freeze({
+      topReason: base ?? (i === 0 ? WORDS.atTop : null),
+      bottomReason: base ?? (i === active.length - 1 ? WORDS.atBottom : null),
+      swapReason: base ?? (liveCount < 2 ? WORDS.swapAlone : null),
+      insert: manual && unique,
+    });
+  }));
+}
+
+/**
+ * The `place` of a new item at the insert line before slot `slot` of the Active section (`moveItem`'s and `addItem`'s `before` and `after`), as frozen
+ * `{ before, after }`. `ids` are the section's ids in order, `null` (or any non-string) for a view that is not unique; `slot` is an integer from 0 to their count.
+ * `after` is the string ids before `slot`, nearest first (as a drop's); `before` the ids from `slot` on, nearest first, up to the first entry that is not a string
+ * (an id-less or repeated card can't be named, so the item then lands right after the line's own card, not before a card beyond it). Each holds at most `PLACE_IDS_MAX`.
+ */
+export function insertPlace(ids, slot) {
+  if (!Array.isArray(ids)) throw fail('insertPlace', 'ids must be an array');
+  if (!Number.isInteger(slot) || slot < 0 || slot > ids.length) throw fail('insertPlace', 'slot must be an integer from 0 to the count of ids');
+  const before = [];
+  for (let i = slot; i < ids.length && before.length < PLACE_IDS_MAX && typeof ids[i] === 'string'; i++) before.push(ids[i]);
+  const after = [];
+  for (let i = slot - 1; i >= 0 && after.length < PLACE_IDS_MAX; i--) {
+    if (typeof ids[i] === 'string') after.push(ids[i]);
+  }
+  return Object.freeze({ before: Object.freeze(before), after: Object.freeze(after) });
+}
+
 // ---------- the model of one card ----------
 
 const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.fileId === b[i].fileId && x.inline === b[i].inline);
@@ -414,14 +507,15 @@ function shortDateOf(ms, today) {
  * v1.4.1 (item 3) adds `doneOn` (a completed **task**: `completedOn(date)` of its `completedAt`, or `completedUnknown` when that is not a usable instant; else null;
  * never stamped), `created` (with `ctx.showCreated === true`: `createdOn(date)` of `createdAt` or `createdUnknown`, both kinds; else null), `bell` (a showing,
  * dated item with at least one lead time: frozen `{ count, text }`, the labels in stored order; else null: completed, dismissed, past and undated items have none)
- * and `held` (`ctx.held === true`: the card stays in Active after a check-off). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
+ * and `held` (`ctx.held === true`: the card stays in Active after a check-off). v1.4.2 (item 4) adds `canMove` (`ctx.move`, the view's `moveFacts` entry, is given),
+ * `topReason`, `bottomReason` and `swapReason` (the entry's, else null) and `insert` (the entry's, else false). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
  * keeps its pre-check layout for the hold (FX11-1): its `due` is the Active label (`dueLabel` of the same date and time as an open task), `doneOn` is null and `bell` is the open task's (FX11-10); all three change when the hold ends,
  * so the checkbox, the title and the next card do not move at the click (`completed` stays true: checked, `.done`).
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
   if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
-  const { today, now, moving = false, blocked = null, files = true, repeat = null, showCreated = false, held = false } = ctx;
+  const { today, now, moving = false, blocked = null, files = true, repeat = null, showCreated = false, held = false, move = null } = ctx;
   if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('cardModel', 'ctx.now must be a finite number');
   const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
   const inline = view.holdsInline === true;
@@ -464,13 +558,18 @@ export function cardModel(view, ctx = {}) {
     created: showCreated === true ? (shortDateOf(view.createdAt, today) === '' ? WORDS.createdUnknown : WORDS.createdOn(shortDateOf(view.createdAt, today))) : null,
     bell: (view.completed !== true || holding) && !past && isDate(view.due) && leads.length > 0 ? Object.freeze({ count: leads.length, text: WORDS.reminders(leads.map(leadLabel)) }) : null,
     held: held === true,
+    canMove: isObj(move),
+    topReason: isObj(move) && typeof move.topReason === 'string' ? move.topReason : null,
+    bottomReason: isObj(move) && typeof move.bottomReason === 'string' ? move.bottomReason : null,
+    swapReason: isObj(move) && typeof move.swapReason === 'string' ? move.swapReason : null,
+    insert: isObj(move) && move.insert === true,
   });
 }
 
 /** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state; the badge by month and day; the bell by count and text). */
 export function sameModel(a, b) {
   if (!isObj(a) || !isObj(b)) return false;
-  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore', 'doneOn', 'created', 'held']) {
+  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore', 'doneOn', 'created', 'held', 'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert']) {
     if (a[name] !== b[name]) return false;
   }
   if ((a.badge === null) !== (b.badge === null)) return false;
@@ -523,8 +622,9 @@ export function focusAfter(before, after, key) {
  * The actions `resultText` knows: the six of the list, the dialog's `add` and `edit`, Clear completed's `clear` (v1.3.8), an event's `dismiss` and `restore`
  * and Clear past & dismissed events' `clearEvents` (v1.4.0; their Undos are `undoUpdates` and `undoClear`), and the Undos (named after the undo
  * functions of src/core/undo.js; `undoClear` is Clear completed's, `undoRemoval` over its `removed`: it follows `undoRemoval`'s rows).
+ * v1.4.2 (item 4) adds the keyboard reorder's `moveTop`, `moveBottom` and `swap`, and `undoSwap`, which follows `undoMoves`' rows (the same `moved`, `skipped`, `missing`).
  */
-export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'dismiss', 'restore', 'clearEvents', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear']);
+export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'dismiss', 'restore', 'clearEvents', 'moveTop', 'moveBottom', 'swap', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear', 'undoSwap']);
 
 const error = (text) => Object.freeze({ text, kind: 'error', undo: false });
 const info = (text) => Object.freeze({ text, kind: 'info', undo: false });
@@ -532,8 +632,13 @@ const withUndo = (text) => Object.freeze({ text, kind: 'info', undo: true });
 
 const count = (x) => (Array.isArray(x) ? x.length : 0);
 
-/** The error text of a refused or failed result, a missing one, or null for a status that is neither. */
-function errorTextOf(result) {
+const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap']);
+
+/**
+ * The error text of a refused or failed result, a missing one, or null for a status that is neither. A refused `inline` of one of the four move actions says
+ * `moveInline` (v1.4.2: "can't be moved", not "can't be changed"); a refused `repeated` (the store's: an item that shares its id) says `moveRepeated`.
+ */
+function errorTextOf(result, action) {
   // The dialog's file failures first: a refusal because file storage is down, a failed put (item 5's `stage: 'files'`) before the store's causes.
   if (result.status === 'refused' && result.reason === 'files') return WORDS.filesDown;
   if (result.status === 'failed' && result.stage === 'files') return result.cause === 'full' ? WORDS.fileFull : WORDS.fileNotStored;
@@ -542,7 +647,8 @@ function errorTextOf(result) {
       return WORDS.missing;
     case 'refused':
       switch (result.reason) {
-        case 'inline': return WORDS.inline;
+        case 'inline': return MOVE_ACTIONS.includes(action) ? WORDS.moveInline : WORDS.inline;
+        case 'repeated': return WORDS.moveRepeated;
         case 'read-only': return readOnlyText(result.why);
         case 'foreign-pending': return WORDS.foreign;
         case 'closed':
@@ -578,7 +684,7 @@ function undoText(action, result) {
         else changed = true;
       }
     }
-  } else if (action === 'undoMoves') {
+  } else if (action === 'undoMoves' || action === 'undoSwap') {
     done = count(result.moved);
     held = count(result.skipped);
     inline = held > 0;
@@ -608,14 +714,16 @@ function undoText(action, result) {
  * missing error: never a silent no-op). A refusal, a failure and `missing` are error texts. An Undo's own result is item 21's four rows.
  * `clear` (v1.3.8): a result that removed tasks says `cleared(n, kept)` with Undo (`n` the removed, `kept` the `skipped`: completed tasks whose files aren't in
  * storage yet); one that removed none says `nothingToClear`. `clearEvents` (v1.4.0) is the same with `clearedEvents`, which also counts `shared` (a repeated-id twin the store kept: its own clause, FX10-8). `dismiss` and `restore` (a written
- * result, with Undo) say `dismissed(t)` and `restored(t)`.
+ * result, with Undo) say `dismissed(t)` and `restored(t)`. v1.4.2: `moveTop` and `moveBottom` say `movedTop(t)` and `movedBottom(t)`, `swap` says `swapped(t, other)` (`other`,
+ * the second item's title, is shortened like `title`; absent or empty reads `(Untitled)`), each written result with Undo; the drop's `move` still says `Moved`.
  */
-export function resultText(action, result, title) {
+export function resultText(action, result, title, other) {
   if (!ACTIONS.includes(action)) throw fail('resultText', 'action must be one of ACTIONS');
   if (!isObj(result) || typeof result.status !== 'string') throw fail('resultText', 'result must be a store result');
-  const bad = errorTextOf(result);
+  const bad = errorTextOf(result, action);
   if (bad !== null) return error(bad);
   const t = shortTitle(typeof title === 'string' && title !== '' ? title : WORDS.untitled);
+  const o = shortTitle(typeof other === 'string' && other !== '' ? other : WORDS.untitled);
   if (action.startsWith('undo')) return undoText(action, result);
   if (action === 'clear' || action === 'clearEvents') {
     const removed = count(result.removed);
@@ -641,6 +749,9 @@ export function resultText(action, result, title) {
     case 'add': return withUndo(WORDS.added(t));
     case 'edit': return withUndo(WORDS.saved(t));
     case 'color': return withUndo(WORDS.colorSet);
+    case 'moveTop': return withUndo(WORDS.movedTop(t));
+    case 'moveBottom': return withUndo(WORDS.movedBottom(t));
+    case 'swap': return withUndo(WORDS.swapped(t, o));
     default: return withUndo(WORDS.moved); // move
   }
 }
