@@ -18,6 +18,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 - Add a task with **＋ New** or the **N** key, and change one with **Edit** on its card. Enter in the title or Ctrl+Enter (⌘Enter) saves, and Esc closes. Icon and attachment changes wait for Save, and Saved and Added show a toast with Undo. A task with no color follows your theme: the dialog says "Theme color" until you pick one.
 - A task another tab deleted while you were editing it can be saved as a new task, or discarded. A task that can't be changed here (one whose files are not in storage yet, one that shares its id with an earlier task, or one with no id that exactly matches another) opens read-only, with the reason.
 - Files download, and a picture shows only for real images.
+- A task can have a due time and **Remind me** lead times (1 day, 1 hour or your own): a task with a time is overdue from that minute and sorts before the date-only tasks of its day. Reminders are stored with the item, and sending them starts in version 1.8. The cards can show when a task was completed and, with **Show date created** (the ⋯ menu or **Settings ⚙️ › General**), when it was created. The classic version ignores times and lead times but keeps them.
 
 ## Events
 - Add an event with **＋ Event** in the toolbar, or with the **Task | Event** switch in the dialog. An event has a date (required), an optional start and end time and a location; an end time earlier than the start is the next day. An event card shows its date as a badge and an **Event** tag, and has no checkbox.
