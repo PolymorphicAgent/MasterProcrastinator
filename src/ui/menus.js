@@ -1,6 +1,6 @@
 // Menus of the new app (roadmap section 7 v1.3.2; the brief's item 15): the WAI-ARIA menu-button pattern, text only.
 //
-//   const m = openMenu(document, anchorButton, items, { focus: 'first' | 'last', onClose(reason) });   m.element, m.close()
+//   const m = openMenu(document, anchorButton, items, { focus: 'first' | 'last', label, onClose(reason) });   m.element, m.close()
 //   items: '-' (a separator), { heading }, { label, hint, onSelect, disabled, reason, danger, checked }, or (v1.3.6) a swatch item
 //          { swatch, label, onSelect, checked, disabled, reason }: `swatch` a stored color (#rgb or #rrggbb), `label` its name
 //   closeMenu()  isMenuOpen(anchor)  menuStep(count, index, key)
@@ -8,6 +8,8 @@
 // A swatch item (F3's `.sws`, v1.3.6) is a `button` with `role="menuitemradio"`, `aria-checked` and `aria-label` = its label, painted by
 // `applyUserColor` (`--c`, `--on-c`) and holding a `✓` (`aria-hidden`, shown only when checked, so the choice is not color alone). Consecutive swatch
 // items share one `div.sws` row (`role="none"`) inside the current group; they are in the one Arrow order, and a disabled one refuses with its reason.
+// `label` (v1.4.2, optional string) is the menu's `aria-label`; absent, the anchor's own `aria-label` or text as before. An item with a `hint` has the `aria-label`
+// `<label> <hint>` (one space): its two spans would otherwise be read joined ("Bravo#2") by some browsers.
 // Every label, hint, heading and reason is put in the page with `textContent`. A disabled item takes the focus like the others and refuses
 // activation; its reason is its title and, through `aria-describedby` on a hidden node outside the button, its description. Enter activates
 // on keydown, Space on keyup (so the keyup of the Space that activated never lands on the anchor). Tab and Shift+Tab close the menu and move
@@ -75,7 +77,8 @@ export function openMenu(doc, anchor, items, options = {}) {
   }
   checkItems(items);
   if (options === null || typeof options !== 'object') throw new TypeError('openMenu: options must be an object');
-  const { focus = 'first', onClose } = options;
+  const { focus = 'first', onClose, label: menuLabel } = options;
+  if (menuLabel !== undefined && typeof menuLabel !== 'string') throw new TypeError('openMenu: label must be a string');
   if (focus !== 'first' && focus !== 'last') throw new TypeError('openMenu: focus must be first or last');
   if (onClose !== undefined && typeof onClose !== 'function') throw new TypeError('openMenu: onClose must be a function');
 
@@ -85,7 +88,7 @@ export function openMenu(doc, anchor, items, options = {}) {
   const menu = doc.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', anchor.getAttribute('aria-label') ?? anchor.textContent.trim());
+  menu.setAttribute('aria-label', menuLabel ?? anchor.getAttribute('aria-label') ?? anchor.textContent.trim());
 
   const buttons = [];
   const reasons = [];
@@ -149,6 +152,7 @@ export function openMenu(doc, anchor, items, options = {}) {
         hint.className = 'hint';
         hint.textContent = it.hint;
         b.append(hint);
+        b.setAttribute('aria-label', `${it.label} ${it.hint}`);
       }
     }
     if (it.disabled === true) {
