@@ -280,6 +280,13 @@ function checkMoveResults(results) {
   }
 }
 
+/** Whether more than one object entry of `list` holds `id` (the first-entry lookups would pick one of the twins). */
+function sharesId(list, id) {
+  let n = 0;
+  for (const e of list) if (isObj(e) && e.id === id && ++n > 1) return true;
+  return false;
+}
+
 /**
  * The one rule of a reorder's Undo, for `undoMoves` and `undoSwap`'s fallback: the item `id` (the first entry with that id) goes back to the
  * place `from` recorded, by `moveInList`; gone is `missing`, an inline item `skipped` (the store's guard does not see a move). Reports into
@@ -293,7 +300,7 @@ function putBack(list, id, from, report, exact) {
   }
   const item = list[at];
   // an inline item, or an id another entry holds too (the first entry might not be the one that was moved), is skipped
-  if (holdsInlineData(item)) {
+  if (holdsInlineData(item) || sharesId(list, id)) {
     report.skipped.push(id);
     return;
   }
@@ -378,7 +385,7 @@ export async function undoSwap(store, result) {
     report = { moved: [], skipped: [], missing: [] };
     const ia = findItemIndex(list, a);
     const ib = findItemIndex(list, b);
-    const stands = ia >= 0 && ib >= 0 && !holdsInlineData(list[ia]) && !holdsInlineData(list[ib]) && (result.at[0] < result.at[1] ? ib < ia : ib > ia);
+    const stands = ia >= 0 && ib >= 0 && !holdsInlineData(list[ia]) && !holdsInlineData(list[ib]) && !sharesId(list, a) && !sharesId(list, b) && (result.at[0] < result.at[1] ? ib < ia : ib > ia);
     if (stands) {
       const first = list[ia];
       list[ia] = list[ib];

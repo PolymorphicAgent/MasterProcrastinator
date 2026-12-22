@@ -614,6 +614,27 @@ describe('undoMoves of a top or bottom (v1.4.2, item 1)', () => {
     assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id ?? 'anon'), ['t_a', 'anon', 't_x', 't_b', 't_n']); // the old rule's place, pinned
   });
 
+  test('a twin of the moved id added since the move: skipped, nothing moved, nothing written (FX12-2)', async () => {
+    const w = storeWorld({ initial: sealedLocal([item('t_a'), item('t_x'), item('t_b')]) });
+    const a = await openTab(w);
+    const m = await finish(a.store.moveItem('t_x', { top: true })); // [X, A, B]
+    otherTab(w, [item('t_x', { title: 'TWIN' }), ...readJSON(w, 'hw.tasks')]); // [TWIN, X, A, B]
+    await settle(400);
+    const n = storeWrites(w).length;
+    const u = await finish(undoMoves(a.store, [m]));
+    assert.deepEqual([u.status, u.moved, u.skipped], ['noop', [], ['t_x']]);
+    assert.equal(storeWrites(w).length, n);
+  });
+
+  test('a twin of a drag\'s moved id is skipped too (the neighbour rule path)', async () => {
+    const w = storeWorld({ initial: sealedLocal([item('t_a'), item('t_b'), item('t_c')]) });
+    const a = await openTab(w);
+    const m = await finish(a.store.moveItem('t_c', { before: ['t_a'] })); // [C, A, B]
+    otherTab(w, [...readJSON(w, 'hw.tasks'), item('t_c', { title: 'TWIN' })]);
+    await settle(400);
+    const u = await finish(undoMoves(a.store, [m]));
+    assert.deepEqual([u.status, u.moved, u.skipped], ['noop', [], ['t_c']]);
+  });
 });
 
 describe('undoSwap (v1.4.2, item 3)', () => {
@@ -764,6 +785,37 @@ describe('undoSwap (v1.4.2, item 3)', () => {
     assert.deepEqual([u.status, u.skipped, u.moved], ['written', [ids[1]], [ids[2]]]);
     assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id), [ids[2], ids[0], ids[1]]);
     assert.equal(JSON.stringify(readJSON(w, 'hw.tasks')[2]), JSON.stringify(INL[1]), 'the inline item is byte for byte');
+  });
+
+  test('FX12-2: a twin of b added since the swap, standing so that the exchange would pick it: the twin is skipped, never moved, and a goes back', async () => {
+    const w = storeWorld({ initial: sealedLocal([item('t_a'), item('t_x'), item('t_b'), item('t_c')]) });
+    const a = await openTab(w);
+    const r = await finish(a.store.swapItems('t_a', 't_b')); // [B, X, A, C]
+    otherTab(w, [item('t_b', { title: 'TWIN' }), ...readJSON(w, 'hw.tasks')]); // [TWIN, B, X, A, C]
+    await settle(400);
+    const before = w.read('hw.tasks');
+    const u = await finish(undoSwap(a.store, r));
+    assert.deepEqual(u.skipped, ['t_b']);
+    assert.deepEqual(u.missing, []);
+    const now = readJSON(w, 'hw.tasks');
+    assert.equal(now[0].title, 'TWIN', 'the twin stays first');
+    assert.deepEqual(now.map((e) => e.id).slice(0, 2), ['t_b', 't_b']);
+    assert.deepEqual(u.moved, ['t_a']);
+    assert.notEqual(w.read('hw.tasks'), before);
+  });
+
+  test('FX12-2: a twin of a, the swap\'s first id: a is skipped and b still goes back by its place', async () => {
+    const w = storeWorld({ initial: sealedLocal([item('t_a'), item('t_x'), item('t_b'), item('t_c')]) });
+    const a = await openTab(w);
+    const r = await finish(a.store.swapItems('t_a', 't_b')); // [B, X, A, C]
+    otherTab(w, [item('t_a', { title: 'TWIN' }), ...readJSON(w, 'hw.tasks')]); // [TWIN, B, X, A, C]
+    await settle(400);
+    const u = await finish(undoSwap(a.store, r));
+    assert.deepEqual([u.skipped, u.moved], [['t_a'], ['t_b']]);
+    const now = readJSON(w, 'hw.tasks');
+    assert.equal(now[0].title, 'TWIN');
+    assert.deepEqual(now.map((e) => e.id), ['t_a', 't_x', 't_a', 't_b', 't_c']);
+    assert.deepEqual(now.map((e) => e.title === 'TWIN'), [true, false, false, false, false], 'both a entries stay where they were, b before c');
   });
 
   test('nothing stamped: every entry\'s JSON is unchanged by the swap and its Undo', async () => {
