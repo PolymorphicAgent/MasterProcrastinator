@@ -12,7 +12,7 @@
 //
 // The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
 // `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
-// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with `mp.welcomed`) and `about` (an empty profile that holds only the active key).
+// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.3.9 with `mp.welcomed`: since the stamp 1.4.0 the 1.4 notes alone; 1.2.5 would show the 1.3 and 1.4 notes) and `about` (an empty profile that holds only the active key).
 // The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), `search` (`v2-classic-edited`,
 // the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and `drag-cards` (`v1-classic-shared-files` with `hw.sort`
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
@@ -134,7 +134,7 @@ const SCENES = [
   },
   {
     name: 'whatsnew',
-    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.2.5' } }),
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.3.9' } }), // the version before the current minor's notes, so one notes document shows (v1.5.0 moves it)
     reach: async (page) => {
       const dialog = dialogNamed(page, "What's new");
       await expect(dialog).toBeVisible();
