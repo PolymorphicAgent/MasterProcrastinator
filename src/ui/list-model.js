@@ -1,12 +1,15 @@
 // src/ui/list-model.js (v1.3.6, item 8; roadmap sections 4.4, 4.11 and 5): everything the list decides that needs no DOM. Pure: it imports `time.js` and
-// `schema.js`'s `SORTS`, `FILTER_TYPES`, `isEventOver` and `isPastEvent` only, has no DOM, no storage, no clock of its own (the caller passes today and now), logs nothing and never writes. Every user string
+// `schema.js`'s `SORTS`, `FILTER_TYPES`, `isEventOver` and `isPastEvent`, and `task-model.js`' `leadLabel` only, has no DOM, no storage, no clock of its own (the caller passes today and now), logs nothing and never writes. Every user string
 // stays a string here: the list puts it in the page with `textContent` or as an attribute value. `now` is always the caller's (v1.4.0: `isPastEvent` is the one
 // rule of "past").
 //
 //   WORDS                          every sentence the list shows (the exact strings; tests import them instead of copying)
 //   cardKeys(views)                the keys of the cards, in order, all distinct (injective: a string id is escaped, a repeat gets `#<n>`, no id is `@<index>`)
-//   arrange(views, { query, sort, type, now })  frozen { active, completed, past }: the query and the type filter all three, the sort orders Active only
-//   dueLabel(view, today)          frozen { text, state } in F3's words; state is none, today, overdue or upcoming (an event's: eventLabel, state none)
+//   arrange(views, { query, sort, type, now, hold })  frozen { active, completed, past }: the query and the type filter all three, the sort orders Active only;
+//                                  `hold(view)` keeps a task the user just checked off in Active (v1.4.1)
+//   COMPLETE_HOLD_MS               how long a checked-off task stays in place (600)
+//   dueLabel(view, today, now)     frozen { text, state } in F3's words; state is none, today, overdue or upcoming (an event's: eventLabel, state none); a task's
+//                                  due time is shown, and with `now` a passed one makes it `overdue` on its day (v1.4.1)
 //   eventLabel(view, today)        an event's `Sat, Dec 19 • 2:00 PM – 4:00 PM`, or `No date • set a date`
 //   cardModel(view, ctx)           the plain frozen data one card shows (no field holds a data URL)
 //   sameModel(a, b)                two models equal field by field
@@ -19,17 +22,24 @@
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
 //
-// cardModel's context is `{ key, today, now, moving, blocked, files, repeat }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
+// cardModel's context is `{ key, today, now, moving, blocked, files, repeat, showCreated, held }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
 // nothing else blocks the card); `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
 // date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
 // file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
-// own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it.
+// own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it. `showCreated` (`true` shows the created line, anything else is
+// off) and `held` (`true`: the card is held in Active after a check-off) are v1.4.1's.
 //
 // It must never: build a RegExp from the query (the match is `String.prototype.includes`), key a plain object by an id or a key (a Map), hold a data URL in a
 // model, or put a stored value in an error message (a TypeError names the function and the argument).
 
-import { formatDate, formatWeekdayDate, formatTimeRange, isDate, isTime, relativeDue, dueState, daysBetween, MONTH_NAMES_SHORT } from '../core/time.js';
+import {
+  formatDate, formatShortDate, formatWeekdayDate, formatTime, formatTimeRange, isDate, isTime, relativeDue, dueState, daysBetween, instantOf, localDate, MONTH_NAMES_SHORT,
+} from '../core/time.js';
 import { SORTS, FILTER_TYPES, isEventOver, isPastEvent } from '../core/schema.js';
+import { leadLabel } from './task-model.js';
+
+/** How long a task the user just checked off stays in Active before it moves to Completed (v1.4.1, R4). The write is never delayed. */
+export const COMPLETE_HOLD_MS = 600;
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -131,6 +141,13 @@ export const WORDS = Object.freeze({
   eventMark: "Events aren't completed. Dismiss them or let them pass.",
   noDate: 'No date',
   setDate: 'set a date',
+  // the due time, the completed and created lines, the reminders (v1.4.1, item 3)
+  overdueNow: 'overdue',
+  completedOn: (d) => `completed ${d}`,
+  completedUnknown: 'completed (date unknown)',
+  createdOn: (d) => `created ${d}`,
+  createdUnknown: 'created (date unknown)',
+  reminders: (labels) => `Reminders: ${labels.join(', ')}`,
   location: (l) => `📍 ${l}`,
   pastSummary: (n) => `Past & dismissed events (${n})`,
   emptyPast: 'No past or dismissed events.',
@@ -181,27 +198,39 @@ const matches = (view, needle) => needle === '' || shownTitle(view).toLowerCase(
   || (typeof view.description === 'string' && view.description.toLowerCase().includes(needle))
   || (isEvent(view) && typeof view.location === 'string' && view.location.toLowerCase().includes(needle));
 
+/**
+ * The due sorts' comparison (`sign` 1 soonest first, -1 latest first). Undated last in both directions. Within one date a view with a time comes before a
+ * date-only one (an item with only a date is due at the end of its day), timed ones by `dueTime`; `-1` reverses the whole order (date-only first, then the
+ * times descending). An equal date and time (or both date-only) is 0: stored order. An event counts by its start time.
+ */
 const byDue = (sign) => (a, b) => {
   const ua = a.due === '';
   const ub = b.due === '';
   if (ua || ub) return ua === ub ? 0 : ua ? 1 : -1; // undated last in both directions
-  return a.due === b.due ? 0 : (a.due < b.due ? -1 : 1) * sign;
+  if (a.due !== b.due) return (a.due < b.due ? -1 : 1) * sign;
+  const ta = isTime(a.dueTime);
+  const tb = isTime(b.dueTime);
+  if (ta !== tb) return (ta ? -1 : 1) * sign;
+  if (!ta || a.dueTime === b.dueTime) return 0;
+  return (a.dueTime < b.dueTime ? -1 : 1) * sign;
 };
 
 /**
  * The views to draw, in three sections. `now` (ms, the caller's clock; a finite number) decides which events are past: a view goes to `past` when
- * `isPastEvent(view, now)`, else to `completed` when it is completed, else to `active`. The `query` (trimmed; empty matches everything) is looked
+ * `isPastEvent(view, now)`, else to `completed` when it is completed (unless `hold(view)` is true for a task: v1.4.1's hold keeps a task the user just checked
+ * off in Active, ordered as any Active view; `hold` is an optional function, an event is never held), else to `active`. The `query` (trimmed; empty matches everything) is looked
  * for in the shown title, the description and an event's location, lower-cased, with `includes`; the `type` (`all`, `tasks`: views whose kind is not
  * `event`, `events`: events) filters; both filter all three sections. The `sort` (`manual`, `dueAsc`, `dueDesc`, `title`) orders Active only, with
  * ties in stored order and every undated view last in both due sorts (events and tasks interleave by `due`); Completed and Past keep stored order.
  * Frozen `{ active, completed, past }` arrays of the views (the views themselves are not copied).
  */
-export function arrange(views, { query = '', sort = 'manual', type = 'all', now } = {}) {
+export function arrange(views, { query = '', sort = 'manual', type = 'all', now, hold } = {}) {
   if (!Array.isArray(views)) throw fail('arrange', 'views must be an array');
   if (typeof query !== 'string') throw fail('arrange', 'query must be a string');
   if (!SORTS.includes(sort)) throw fail('arrange', 'sort must be one of the four sorts');
   if (typeof type !== 'string' || !FILTER_TYPES.includes(type)) throw fail('arrange', 'type must be one of the three types');
   if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('arrange', 'now must be a finite number');
+  if (hold !== undefined && typeof hold !== 'function') throw fail('arrange', 'hold must be a function');
   const needle = query.trim().toLowerCase();
   const active = [];
   const completed = [];
@@ -211,7 +240,7 @@ export function arrange(views, { query = '', sort = 'manual', type = 'all', now 
     if (type === 'events' && !isEvent(view)) continue;
     if (!matches(view, needle)) continue;
     if (isPastEvent(view, now)) past.push(view);
-    else (view.completed === true ? completed : active).push(view);
+    else (view.completed === true && !(hold !== undefined && !isEvent(view) && hold(view) === true) ? completed : active).push(view);
   }
   if (sort === 'dueAsc') active.sort(byDue(1));
   else if (sort === 'dueDesc') active.sort(byDue(-1));
@@ -225,17 +254,26 @@ export function arrange(views, { query = '', sort = 'manual', type = 'all', now 
 // ---------- the due label ----------
 
 /**
- * F3's due label as `{ text, state }`: `No date` (state `none`) for a view without a date; a completed view's date (`none`); due today `Today • due today`
- * (`today`); otherwise `<date> • <relative>` (`overdue` or `upcoming`). An event has its own label (`eventLabel`). `today` is a date, `YYYY-MM-DD`.
+ * F3's due label as `{ text, state }`. A task shows its due time after its date when it has a date and a valid `dueTime` (` 2:00 PM`; a time with no date is
+ * stale and never shown): `No date` (state `none`) for a view without a date; a completed view's date and time (`none`); due today `Today 2:00 PM • due today`
+ * (`today`), or `Today 8:30 AM • overdue` (`overdue`) when `now` is given and the task's due instant (`instantOf`) is `<= now`; otherwise
+ * `<date> <time> • <relative>` (`overdue` or `upcoming`). A date-only task stays `due today` until the day ends. `now` is optional (a finite number when given,
+ * else a TypeError; absent means no passed rule). An event has its own label (`eventLabel`). `today` is a date, `YYYY-MM-DD`.
  */
-export function dueLabel(view, today) {
+export function dueLabel(view, today, now) {
   if (!isObj(view)) throw fail('dueLabel', 'view must be an object');
   if (!isDate(today)) throw fail('dueLabel', 'today must be a date');
+  if (now !== undefined && (typeof now !== 'number' || !Number.isFinite(now))) throw fail('dueLabel', 'now must be a finite number');
   if (isEvent(view)) return eventLabel(view, today);
   if (!isDate(view.due)) return Object.freeze({ text: WORDS.noDate, state: 'none' });
-  if (view.completed === true) return Object.freeze({ text: formatDate(view.due), state: 'none' });
-  if (daysBetween(today, view.due) === 0) return Object.freeze({ text: 'Today • due today', state: 'today' });
-  return Object.freeze({ text: `${formatDate(view.due)} • ${relativeDue(view.due, today)}`, state: dueState(view.due, today) });
+  const timed = isTime(view.dueTime);
+  const t = timed ? ` ${formatTime(view.dueTime)}` : '';
+  if (view.completed === true) return Object.freeze({ text: `${formatDate(view.due)}${t}`, state: 'none' });
+  if (daysBetween(today, view.due) === 0) {
+    const passed = now !== undefined && timed && instantOf(view.due, view.dueTime) <= now;
+    return Object.freeze(passed ? { text: `Today${t} • ${WORDS.overdueNow}`, state: 'overdue' } : { text: `Today${t} • ${relativeDue(view.due, today)}`, state: 'today' });
+  }
+  return Object.freeze({ text: `${formatDate(view.due)}${t} • ${relativeDue(view.due, today)}`, state: dueState(view.due, today) });
 }
 
 /**
@@ -356,6 +394,13 @@ function badgeOf(due) {
   return Object.freeze({ month: MONTH_NAMES_SHORT[Number(due.slice(5, 7)) - 1].toUpperCase(), day: String(Number(due.slice(8, 10))) });
 }
 
+/** `Dec 2`, with `, <year>` when the year is not `today`'s (as `eventLabel` does), of a stored stamp's local date; '' when the stamp is not a usable instant. */
+function shortDateOf(ms, today) {
+  const date = typeof ms === 'number' && Number.isFinite(ms) ? localDate(ms) : '';
+  if (date === '') return '';
+  return `${formatShortDate(date)}${date.slice(0, 4) === today.slice(0, 4) ? '' : `, ${Number(date.slice(0, 4))}`}`;
+}
+
 /**
  * The plain frozen data one card shows: `{ key, id, title, completed, color, due, description, iconId, inlineIcon, attachments, inline, marker, reason,
  * deleteReason }`. `due` is `dueLabel`'s result, `inlineIcon` a boolean, `attachments` `[{ name, fileId, inline }]` (`fileId` is the reference's id when it is a
@@ -366,11 +411,15 @@ function badgeOf(due) {
  * `over` (`isEventOver`), `tag` (an event's `dismissedTag`, else `pastTag` when over, else `eventTag`; a task's null), `location` (an event's, else ''), `badge`
  * (an event's `{ month: 'DEC', day: '19' }`, undated `{ month: '---', day: '?' }`; a task's null), `canDismiss` (an event that is not past) and `canRestore`
  * (dismissed and not over). An event's `iconId` is null: the badge replaces the picture (the stored icon is untouched). `ctx.now` (ms, a finite number) is required.
+ * v1.4.1 (item 3) adds `doneOn` (a completed **task**: `completedOn(date)` of its `completedAt`, or `completedUnknown` when that is not a usable instant; else null;
+ * never stamped), `created` (with `ctx.showCreated === true`: `createdOn(date)` of `createdAt` or `createdUnknown`, both kinds; else null), `bell` (a showing,
+ * dated item with at least one lead time: frozen `{ count, text }`, the labels in stored order; else null: completed, dismissed, past and undated items have none)
+ * and `held` (`ctx.held === true`: the card stays in Active after a check-off). `due` is `dueLabel(view, today, now)`.
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
   if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
-  const { today, now, moving = false, blocked = null, files = true, repeat = null } = ctx;
+  const { today, now, moving = false, blocked = null, files = true, repeat = null, showCreated = false, held = false } = ctx;
   if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('cardModel', 'ctx.now must be a finite number');
   const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
   const inline = view.holdsInline === true;
@@ -378,6 +427,7 @@ export function cardModel(view, ctx = {}) {
   const dismissed = event && view.completed === true;
   const over = event && isEventOver(view, now);
   const past = isPastEvent(view, now); // the one predicate (FX10-7); `dismissed` and `over` stay for the tag
+  const leads = (Array.isArray(view.reminders) ? view.reminders : []).filter((m) => Number.isSafeInteger(m) && m >= 0);
   const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
     name: typeof a.name === 'string' && a.name !== '' ? a.name : WORDS.fileName,
     fileId: a.inline === true || files !== true || a.fileId !== true ? null : a.id,
@@ -389,7 +439,7 @@ export function cardModel(view, ctx = {}) {
     title: shownTitle(view),
     completed: view.completed === true,
     color: typeof view.color === 'string' ? view.color : null,
-    due: dueLabel(view, today),
+    due: dueLabel(view, today, now),
     description: typeof view.description === 'string' ? view.description : '',
     iconId: !event && files === true && typeof view.iconId === 'string' ? view.iconId : null,
     inlineIcon: typeof view.inlineIcon === 'string' && view.inlineIcon !== '',
@@ -407,17 +457,23 @@ export function cardModel(view, ctx = {}) {
     badge: event ? badgeOf(view.due) : null,
     canDismiss: event && !past,
     canRestore: dismissed && !over,
+    doneOn: !event && view.completed === true ? (shortDateOf(view.completedAt, today) === '' ? WORDS.completedUnknown : WORDS.completedOn(shortDateOf(view.completedAt, today))) : null,
+    created: showCreated === true ? (shortDateOf(view.createdAt, today) === '' ? WORDS.createdUnknown : WORDS.createdOn(shortDateOf(view.createdAt, today))) : null,
+    bell: view.completed !== true && !past && isDate(view.due) && leads.length > 0 ? Object.freeze({ count: leads.length, text: WORDS.reminders(leads.map(leadLabel)) }) : null,
+    held: held === true,
   });
 }
 
-/** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state; the badge by month and day). */
+/** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state; the badge by month and day; the bell by count and text). */
 export function sameModel(a, b) {
   if (!isObj(a) || !isObj(b)) return false;
-  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore']) {
+  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore', 'doneOn', 'created', 'held']) {
     if (a[name] !== b[name]) return false;
   }
   if ((a.badge === null) !== (b.badge === null)) return false;
   if (a.badge !== null && (a.badge.month !== b.badge.month || a.badge.day !== b.badge.day)) return false;
+  if ((a.bell === null) !== (b.bell === null)) return false;
+  if (a.bell !== null && (a.bell.count !== b.bell.count || a.bell.text !== b.bell.text)) return false;
   return a.due.text === b.due.text && a.due.state === b.due.state && sameAttachments(a.attachments, b.attachments);
 }
 
