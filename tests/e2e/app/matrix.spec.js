@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes): every preset in twenty-two scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Five tests per preset per project (150 runs, twenty-two PNGs per preset per project: 660), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes): every preset in twenty-four scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Six tests per preset per project (180 runs, twenty-four PNGs per preset per project: 720), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -36,6 +36,13 @@
 // `mp.settings: { filterType: 'events' }`, so the search bar opens at load with the type select showing Events and nothing written, then the ⋯ menu opened with its `Filter… by type` item). The `completed` and
 // `data-import` scenes seed `filterType: 'all'`, so a type another fixture stores can never change them.
 //
+// The sixth (`... in the dates scenes`, v1.4.1) has two, at `/` on `v2-task-dates` with `mp.settings: { showCreated: true }`, the matrix's clock: `task-dates` (the list with Completed opened and
+// scrolled to the middle of the screen: the last Active cards with their `🔔 n` bells and the `created` lines above, the Completed cards with `completed Dec 2`, `completed (date unknown)` and last year's
+// `completed Nov 30, 2025` under it) and `settings-general` (Settings › General: the "Show date created on cards" switch, on). Every other fixture that holds a completed task, a dated item with `reminders`
+// or a timed task, every scene that seeds `mp.settings` with `showCreated: true` (`v2-classic-edited`, `v2-future` and `v2-future-values` store it) and the task dialog (its Due time row and Remind me
+// field) change by design in v1.4.1: the Finalize look review starts from `event-cards`, `completed`, `task-new`, `task-edit`, `task-view`, `event-new` and `event-filter` (the list below says
+// where each is seeded).
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -53,7 +60,7 @@ import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
 import { fakes } from '../classic/inline-support.js';
 import {
-  completedSummary, dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, particlesState, pastSummary, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState,
+  completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState,
   waitBooted,
 } from './support.js';
 
@@ -413,6 +420,39 @@ const EVENT_SCENES = [
 ];
 
 /**
+ * The dates scenes (v1.4.1), at `/` on `v2-task-dates` (dated around the matrix's own clock, 2026-12-19 10:00) with `showCreated: true` stored, so the cards carry their `created` lines
+ * and Settings › General shows the switch on. `filterType: 'all'` keeps a type another fixture stores out of the shot (the fixture stores none; the same belt as `completed`'s).
+ */
+const DATES_SETTINGS = JSON.stringify({ showCreated: true, filterType: 'all' });
+const DATES_SCENES = [
+  {
+    name: 'task-dates',
+    seedIt: (page, id) => seedApp(page, 'v2-task-dates', { local: { [ACTIVE]: id, 'mp.settings': DATES_SETTINGS } }),
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(16);
+      await expect(createdLines(page).first()).toHaveText(/^created /);
+      await expect(page.locator('#list .active-cards .card .rembell')).toHaveCount(5); // Problem set 7, Gift wrapping, Flight check-in, Holiday dinner prep and Concert (the undated Someday errand has none)
+      await completedSummary(page).click();
+      await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toHaveAttribute('open', '');
+      await expect(page.locator('#list .completed-cards .card .metaline .completed')).toHaveText(['completed Dec 2', 'completed (date unknown)', 'completed Nov 30, 2025', 'completed Dec 17']);
+      // the shot: the Completed header in the middle of the screen, the last Active cards (bells, created lines) above it and the completed lines under it
+      await completedSummary(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.mouse.move(2, 2); // the click on the summary left the pointer over a card, whose action bar would show in the shot
+    },
+  },
+  {
+    name: 'settings-general',
+    seedIt: (page, id) => seedApp(page, 'v2-task-dates', { local: { [ACTIVE]: id, 'mp.settings': DATES_SETTINGS } }),
+    reach: async (page) => {
+      const dialog = await openSettingsDialog(page);
+      await expect(dialog.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
+      await expect(createdSwitch(dialog)).toBeChecked();
+      await expect(createdSwitch(dialog)).toBeVisible();
+    },
+  },
+];
+
+/**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
  */
@@ -520,6 +560,13 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(110_000);
     await prepare(page);
     for (const scene of EVENT_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the dates scenes @matrix`, async ({ page }, testInfo) => {
+    // two scenes of one load each (the list with Completed opened, scrolled to its header; Settings › General with the created switch)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of DATES_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {
