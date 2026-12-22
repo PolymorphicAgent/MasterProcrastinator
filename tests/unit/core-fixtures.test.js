@@ -18,13 +18,13 @@ import { sealOf } from '../helpers/seal.js';
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const T0 = 1797152400000;
 
-/** The nine files (seven from v1.2.1, `v2-export-v2.json` from v1.2.5, `v2-events.json` from v1.4.0): a new `v2-*.json` or a missing one fails the first test below. */
+/** The ten files (seven from v1.2.1, `v2-export-v2.json` from v1.2.5, `v2-events.json` from v1.4.0, `v2-task-dates.json` from v1.4.1): a new `v2-*.json` or a missing one fails the first test below. */
 const V2_FILES = [
   'v2-classic-edited.json', 'v2-classic11-export.json', 'v2-events.json', 'v2-export-v2.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json',
-  'v2-perm-settings.json', 'v2-themes.json',
+  'v2-perm-settings.json', 'v2-task-dates.json', 'v2-themes.json',
 ];
 /** The ones `seed()` takes: `{ description, local }`, no `files`. */
-const SEEDABLE = ['v2-classic-edited.json', 'v2-events.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json', 'v2-themes.json'];
+const SEEDABLE = ['v2-classic-edited.json', 'v2-events.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json', 'v2-task-dates.json', 'v2-themes.json'];
 
 const text = (file) => fs.readFileSync(new URL(file, FIXTURES), 'utf8');
 const load = (file) => parseJSON(text(file));
@@ -52,7 +52,7 @@ function withTitle(raw) {
 }
 
 describe('the v2 fixtures', () => {
-  test('the folder holds exactly the nine files of the briefs', () => {
+  test('the folder holds exactly the ten files of the briefs', () => {
     const found = fs.readdirSync(FIXTURES).filter((f) => /^v2-.*\.json$/.test(f)).sort();
     assert.deepEqual(found, [...V2_FILES].sort());
   });
@@ -118,7 +118,8 @@ describe('the v2 fixtures', () => {
       }
     }
     // Changes on purpose in v1.2.5: the eighth file adds its six tasks. Changes on purpose in v1.4.0: the ninth file adds its 17 items.
-    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7 + 6 + 17, 'the items of the nine files: perm 148, edited 8, themes 1, future 2, future-values 3, classic11 export 7, v2-export-v2 6, events 17');
+    // Changes on purpose in v1.4.1: the tenth file adds its 20 items.
+    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7 + 6 + 17 + 20, 'the items of the ten files: perm 148, edited 8, themes 1, future 2, future-values 3, classic11 export 7, v2-export-v2 6, events 17, task-dates 20');
   });
 });
 
@@ -185,6 +186,87 @@ describe('v2-events.json: events around 2026-12-19 10:00 local (v1.4.0, item 5)'
     assert.equal(byId(list, 't_ev_note_done').completed, true);
     assert.equal(byId(list, 't_ev_note_active').completed, false);
     assert.deepEqual(['t_ev_task_dated', 't_ev_task_undated', 't_ev_task_done'].map((id) => [byId(list, id).due === '', byId(list, id).completed]), [[false, false], [true, false], [false, true]]);
+  });
+});
+
+describe('v2-task-dates.json: task dates and reminders around 2026-12-19 10:00 local (v1.4.1, item 2)', () => {
+  const data = load('v2-task-dates.json');
+  const list = data.local['hw.tasks'];
+  const NOW = new Date(2026, 11, 19, 10, 0).getTime(); // the matrix's clock, local
+  const view = (id) => itemView(byId(list, id), 0);
+
+  test('20 items, all t_td_ ids and unique titles, hw.schema 2, a top-level t0 within a day of the local clock, sealed, no files and no inline data', () => {
+    assert.equal(list.length, 20);
+    assert.ok(list.every((t) => /^t_td_[a-z0-9_]+$/.test(t.id)));
+    assert.equal(new Set(list.map((t) => t.id)).size, 20);
+    assert.equal(new Set(list.map((t) => t.title)).size, 20, 'a unique title per item');
+    assert.equal(data.local['hw.schema'], '2');
+    assert.ok(Number.isSafeInteger(data.t0) && Math.abs(data.t0 - NOW) <= 14 * 3600000, 't0 is the matrix clock as ms');
+    assert.equal(Object.hasOwn(data, 'files'), false);
+    assert.equal(data.local['hw.tasksSeal'], sealOf(JSON.stringify(list)));
+  });
+
+  test('every createdAt and completedAt (and updatedAt) is 12:00:00.000Z, so its calendar date is the same from UTC-11 to UTC+11', () => {
+    let stamps = 0;
+    for (const t of list) {
+      for (const name of ['createdAt', 'completedAt', 'updatedAt']) {
+        if (typeof t[name] !== 'number') continue;
+        assert.equal(new Date(t[name]).toISOString().slice(11), '12:00:00.000Z', `${t.id}: ${name}`);
+        stamps++;
+      }
+    }
+    assert.ok(stamps >= 20, 'the stamps were found');
+  });
+
+  test('the dated rows: today at 14:00, 08:30 and untimed, tomorrow 23:59, 3 days overdue, and three on 2026-12-22 stored untimed, 07:15, 18:00', () => {
+    const row = (id) => { const t = byId(list, id); return [t.due, t.dueTime]; };
+    assert.deepEqual(row('t_td_today_1400'), ['2026-12-19', '14:00']);
+    assert.deepEqual(row('t_td_today_0830'), ['2026-12-19', '08:30']);
+    assert.deepEqual(row('t_td_today_untimed'), ['2026-12-19', undefined]);
+    assert.deepEqual(row('t_td_tomorrow_2359'), ['2026-12-20', '23:59']);
+    assert.deepEqual(row('t_td_overdue_3d'), ['2026-12-16', '17:00']);
+    assert.deepEqual(list.filter((t) => t.due === '2026-12-22').map((t) => t.dueTime), [undefined, '07:15', '18:00'], 'stored in this order');
+    assert.deepEqual(row('t_td_undated_time'), ['', '09:30']);
+    assert.equal(view('t_td_undated_time').due, '', 'a task with no date: its time is kept, never shown');
+    assert.deepEqual(byId(list, 't_td_undated_time').reminders, [60]);
+    assert.deepEqual(row('t_td_bad_time'), ['2026-12-21', '9:30']);
+    assert.deepEqual(view('t_td_bad_time').unknown, ['dueTime'], 'the invalid time is listed as unknown and shown as none');
+    assert.equal(view('t_td_bad_time').dueTime, '');
+    assert.deepEqual(byId(list, 't_td_today_1400').x_future, { keep: [1, 2, 3], nested: { a: null } });
+  });
+
+  test('the completed rows: completedAt 2026-12-02, none, and 2025-11-30; the created rows: none, and 2025-10-05; the others 2026-11-28', () => {
+    const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+    assert.equal(ymd(byId(list, 't_td_done_dec2').completedAt), '2026-12-02');
+    assert.equal(byId(list, 't_td_done_nostamp').completed, true);
+    assert.equal(byId(list, 't_td_done_nostamp').completedAt, null);
+    assert.equal(ymd(byId(list, 't_td_done_2025').completedAt), '2025-11-30');
+    assert.equal(Object.hasOwn(byId(list, 't_td_no_created'), 'createdAt'), false);
+    assert.equal(ymd(byId(list, 't_td_created_2025').createdAt), '2025-10-05');
+    assert.equal(ymd(byId(list, 't_td_today_1400').createdAt), '2026-11-28');
+    assert.deepEqual(list.filter((t) => t.completed === true).map((t) => t.id), ['t_td_done_dec2', 't_td_done_nostamp', 't_td_done_2025', 't_td_done_bell']);
+  });
+
+  test('the reminder rows: [1440, 60, 60] is shown [60, 1440] and listed unknown; [0]; four lead times; a completed task\'s; an event\'s', () => {
+    const unsorted = view('t_td_rem_unsorted');
+    assert.deepEqual(byId(list, 't_td_rem_unsorted').reminders, [1440, 60, 60]);
+    assert.deepEqual([...unsorted.reminders], [60, 1440]);
+    assert.deepEqual([...unsorted.unknown], ['reminders']);
+    assert.equal(unsorted.due, '2026-12-24');
+    const zero = view('t_td_rem_zero');
+    assert.deepEqual([[...zero.reminders], zero.dueTime, zero.due, [...zero.unknown]], [[0], '09:00', '2026-12-24', []]);
+    assert.deepEqual([...view('t_td_rem_four').reminders], [5, 60, 1440, 2880]);
+    assert.equal(byId(list, 't_td_rem_four').due, '2026-12-25');
+    assert.deepEqual([byId(list, 't_td_done_bell').completed, [...view('t_td_done_bell').reminders]], [true, [60]]);
+    const ev = view('t_td_event_bell');
+    assert.deepEqual([ev.kind, ev.due, ev.dueTime, [...ev.reminders]], ['event', '2026-12-23', '18:00', [60]]);
+    assert.deepEqual([...view('t_td_today_1400').reminders], [60, 1440]);
+    assert.deepEqual(list.filter((t) => t.kind !== undefined).map((t) => t.id), ['t_td_event_bell'], 'one event, the rest are tasks');
+  });
+
+  test('every item holds only valid values but the three the rows above name (the invalid time, the invalid list)', () => {
+    const odd = list.map((t) => [t.id, [...itemView(t, 0).unknown]]).filter(([, u]) => u.length > 0);
+    assert.deepEqual(odd, [['t_td_bad_time', ['dueTime']], ['t_td_rem_unsorted', ['reminders']]]);
   });
 });
 

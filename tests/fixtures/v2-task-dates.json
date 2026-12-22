@@ -1,0 +1,323 @@
+{
+  "description": "Task dates for v1.4.1 (item 2): one list of 20 items around 2026-12-19 10:00 local, the matrix clock (a Saturday; t0 is that instant in ms, written on a machine in America/New_York, and a spec that needs local time sets new Date(2026, 11, 19, 10, 0)). Seedable, sealed, no files, no inline data, hw.schema \"2\". Every createdAt and completedAt is 12:00 UTC of its day, so its calendar date is the same from UTC-11 to UTC+11. Tasks: t_td_today_1400 (14:00, reminders 60 and 1440, an unknown field x_future), t_td_today_0830 (passed at the clock), t_td_today_untimed, t_td_tomorrow_2359, t_td_overdue_3d (2026-12-16 17:00), three on 2026-12-22 stored untimed, 07:15, 18:00, t_td_undated_time (a dueTime and a reminder, no date), t_td_bad_time (dueTime \"9:30\", invalid), completed ones with completedAt 2026-12-02, none and 2025-11-30, t_td_no_created (no createdAt), t_td_created_2025, reminders [1440, 60, 60] (stored invalid, shown 60 and 1440), [0] with a 09:00 time, [5, 60, 1440, 2880], a completed task with a reminder, and one event with a reminder. Ids start with t_td_.",
+  "t0": 1797692400000,
+  "local": {
+    "noFirstVisit": "true",
+    "lastLoadedVersion": {
+      "major": 1,
+      "minor": 1,
+      "ver": 1.1
+    },
+    "hw.tasks": [
+      {
+        "id": "t_td_today_1400",
+        "title": "Problem set 7",
+        "due": "2026-12-19",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "14:00",
+        "reminders": [
+          60,
+          1440
+        ],
+        "x_future": {
+          "keep": [
+            1,
+            2,
+            3
+          ],
+          "nested": {
+            "a": null
+          }
+        },
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_today_0830",
+        "title": "Morning quiz",
+        "due": "2026-12-19",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "08:30",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_today_untimed",
+        "title": "Lab notebook",
+        "due": "2026-12-19",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_tomorrow_2359",
+        "title": "Essay draft",
+        "due": "2026-12-20",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "23:59",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_overdue_3d",
+        "title": "Library book return",
+        "due": "2026-12-16",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "17:00",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_dec22_untimed",
+        "title": "Call the bank",
+        "due": "2026-12-22",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_dec22_0715",
+        "title": "Gym session",
+        "due": "2026-12-22",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "07:15",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_dec22_1800",
+        "title": "Study group",
+        "due": "2026-12-22",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "18:00",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_undated_time",
+        "title": "Someday errand",
+        "due": "",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "09:30",
+        "reminders": [
+          60
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_bad_time",
+        "title": "Odd time entry",
+        "due": "2026-12-21",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "9:30",
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_done_dec2",
+        "title": "Submit FAFSA",
+        "due": "2026-12-03",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1795867200000,
+        "updatedAt": 1797595200000,
+        "completedAt": 1796212800000
+      },
+      {
+        "id": "t_td_done_nostamp",
+        "title": "Old completed task",
+        "due": "2026-12-01",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1795867200000,
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_done_2025",
+        "title": "Last year form",
+        "due": "2025-12-01",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1795867200000,
+        "updatedAt": 1797595200000,
+        "completedAt": 1764504000000
+      },
+      {
+        "id": "t_td_no_created",
+        "title": "Untracked task",
+        "due": "2026-12-26",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_created_2025",
+        "title": "Old created task",
+        "due": "2026-12-27",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1759665600000,
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_rem_unsorted",
+        "title": "Gift wrapping",
+        "due": "2026-12-24",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "reminders": [
+          1440,
+          60,
+          60
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_rem_zero",
+        "title": "Flight check-in",
+        "due": "2026-12-24",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "dueTime": "09:00",
+        "reminders": [
+          0
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_rem_four",
+        "title": "Holiday dinner prep",
+        "due": "2026-12-25",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "reminders": [
+          5,
+          60,
+          1440,
+          2880
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      },
+      {
+        "id": "t_td_done_bell",
+        "title": "Finished with a bell",
+        "due": "2026-12-18",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": true,
+        "createdAt": 1795867200000,
+        "reminders": [
+          60
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": 1797508800000
+      },
+      {
+        "id": "t_td_event_bell",
+        "title": "Concert",
+        "due": "2026-12-23",
+        "description": "",
+        "color": "#6d28d9",
+        "iconId": null,
+        "attachments": [],
+        "completed": false,
+        "createdAt": 1795867200000,
+        "kind": "event",
+        "dueTime": "18:00",
+        "reminders": [
+          60
+        ],
+        "updatedAt": 1797595200000,
+        "completedAt": null
+      }
+    ],
+    "hw.tasksSeal": "4859:b2333933",
+    "hw.schema": "2"
+  }
+}
