@@ -4,7 +4,8 @@
 //
 //   const list = createList(document, { store, files, sort, filter, raster, onExport, onClock });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control and `filter` the type filter's (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
 //   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, active: [keys], completed: [keys], past: [keys] }
-//   list.openSearch(focus)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects
+//   list.openSearch(focus, opener)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects; `opener` (v1.4.3, optional) is the
+//                            element that opened it (the toolbar's Search button): the bar's Close gives the focus back to it
 //   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
@@ -743,8 +744,8 @@ export function createList(doc, options = {}) {
         past: Object.freeze(keyOrder(pastUl)),
       });
     },
-    openSearch(focus) {
-      bar.open(focus);
+    openSearch(focus, opener) {
+      bar.open(focus, { from: opener });
     },
     openNew({ kind, today } = {}) {
       const opts = { store, raster, report: actions.report, view: null, reason: null };

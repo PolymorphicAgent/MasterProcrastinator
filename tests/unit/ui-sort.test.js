@@ -20,6 +20,8 @@
 // v1.4.3 (item 8), `createToolbarSearchControl` (the same rows over `toolbarSearch`; shown failing in a scratch copy, never committed): a write at creation, at a refresh
 //   or on an event; `change` accepting a non-boolean; the mutateKey name `showCreated` instead of `toolbarSearch`; the patch of `showCreated` instead of `toolbarSearch`
 //   (the independence row); a write when the shown value is unchanged; a failed save putting the page back; an event during a save applied at once.
+//   The bar's opener (`open(focus, { from })`): Close always going to ⋯; Close going to a hidden or disconnected opener; the opener kept after Close or after a later
+//   open without `from`; a `from` that is not an element accepted.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -651,6 +653,78 @@ describe('createSearchBar: Close', () => {
     b.doc.activeElement = b.el['more-button'];
     b.el['search-close'].fire('click');
     assert.deepEqual(b.doc.focusLog, []);
+  });
+
+  test('v1.4.3: an open with from (the Search button) gets the focus back on Close; an open without it, a hidden opener and an opener out of the page fall back to ⋯', () => {
+    const search = (doc) => {
+      const b = doc.createElement('button');
+      b.id = 'search-button';
+      doc.root.children[0].append(b);
+      return b;
+    };
+    const a = makeBar('manual');
+    const from = search(a.doc);
+    a.bar.open('search', { from });
+    assert.equal(a.doc.activeElement, a.el['search-input']);
+    a.doc.focusLog.length = 0;
+    a.el['search-close'].fire('click');
+    assert.deepEqual(a.doc.focusLog, ['search-button'], 'the opener, not ⋯');
+    // the opener is forgotten by Close: an open from the menu (no from) goes to ⋯
+    a.bar.open('search');
+    a.doc.focusLog.length = 0;
+    a.el['search-close'].fire('click');
+    assert.deepEqual(a.doc.focusLog, ['more-button']);
+    // a bar opened by a followed change (no open call) after a Close that used an opener does not go back to that opener
+    const f = makeBar('manual');
+    f.bar.open('search', { from: search(f.doc) });
+    f.el['search-close'].fire('click');
+    f.c.follow('title');
+    assert.equal(f.el['search-bar'].hidden, false);
+    f.el['search-close'].focus();
+    f.doc.focusLog.length = 0;
+    f.el['search-close'].fire('click');
+    assert.deepEqual(f.doc.focusLog, ['more-button'], 'the opener was forgotten at the first Close');
+    // a later open without from replaces the remembered opener
+    const b = makeBar('manual');
+    b.bar.open('search', { from: search(b.doc) });
+    b.bar.open('sort');
+    b.doc.focusLog.length = 0;
+    b.el['search-close'].fire('click');
+    assert.deepEqual(b.doc.focusLog, ['more-button']);
+    // the Search button switched off meanwhile (hidden): ⋯
+    const c = makeBar('manual');
+    const hiddenFrom = search(c.doc);
+    c.bar.open('search', { from: hiddenFrom });
+    hiddenFrom.hidden = true;
+    c.doc.focusLog.length = 0;
+    c.el['search-close'].fire('click');
+    assert.deepEqual(c.doc.focusLog, ['more-button']);
+    // out of the page (isConnected false): ⋯
+    const d = makeBar('manual');
+    const gone = search(d.doc);
+    gone.isConnected = false;
+    d.bar.open('search', { from: gone });
+    d.doc.focusLog.length = 0;
+    d.el['search-close'].fire('click');
+    assert.deepEqual(d.doc.focusLog, ['more-button']);
+  });
+
+  test('v1.4.3: the opener gets the focus only when it was inside the bar; a bad from or options is a TypeError and opens nothing', () => {
+    const { doc, el, bar } = makeBar('manual');
+    const from = doc.createElement('button');
+    from.id = 'search-button';
+    doc.root.children[0].append(from);
+    bar.open('search', { from });
+    doc.activeElement = el['more-button'];
+    doc.focusLog.length = 0;
+    el['search-close'].fire('click');
+    assert.deepEqual(doc.focusLog, [], 'the focus was elsewhere: left alone');
+    for (const bad of [{ from: 'x' }, { from: {} }, { from: 3 }]) assert.match(problem(() => bar.open('search', bad)), /^createSearchBar: open: from/);
+    assert.match(problem(() => bar.open('search', null)), /^createSearchBar: open: options/);
+    assert.match(problem(() => bar.open('search', 'x')), /^createSearchBar: open: options/);
+    assert.equal(el['search-bar'].hidden, true, 'the failed calls opened nothing');
+    bar.open('search', { from: null });
+    bar.open('search', {});
   });
 
   test('after Close the bar opens again with open()', () => {

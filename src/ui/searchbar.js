@@ -1,9 +1,12 @@
 // src/ui/searchbar.js (v1.3.6, item 11; v1.4.0, item 11; roadmap section 5, F3's `.searchbar`): the search bar of the list, with the type and sort selects.
 //
 //   const bar = createSearchBar(document, { sort, filter, onQuery });
-//   bar.open('search' | 'type' | 'sort')   shows the bar and focuses the field (and selects its text), the type select or the sort select
+//   bar.open('search' | 'type' | 'sort', { from })   shows the bar and focuses the field (and selects its text), the type select or the sort select;
+//                                 `from` (v1.4.3, item 8) is the element that opened it (the toolbar's 🔍 Search button), remembered for Close
 //   bar.close()                   F3's closeSearch: clears the query, returns the type to All types and the sort to manual (each a write only when it
-//                                 changes) and hides the bar
+//                                 changes) and hides the bar; when the focus was inside the bar it goes to the opener (`from`) while that is in the page and
+//                                 not hidden (the 🔍 Search button can be switched off meanwhile), else to the toolbar's ⋯ button (an open from the ⋯ menu
+//                                 gives no `from`)
 //   bar.state()                   frozen { open, query, type, sort } (`query` trimmed)
 //
 // `sort` is the sort control of src/ui/sort.js and `filter` the type filter's (`createFilterControl`): the bar reads only their `state`, `change` and
@@ -71,6 +74,8 @@ export function createSearchBar(doc, options = {}) {
 
   let query = '';
   let isOpen = false;
+  /** The element the last `open` came from (the toolbar's Search button), or null: where Close gives the focus back (v1.4.3). */
+  let opener = null;
 
   /** Run a sort change and show the toast for a failed one. The control never rejects; a TypeError of it is a caller's mistake. */
   function sendSort(value) {
@@ -136,8 +141,12 @@ export function createSearchBar(doc, options = {}) {
     onQuery(query);
   });
 
-  function open(focus = 'search') {
+  function open(focus = 'search', options = {}) {
     if (focus !== 'search' && focus !== 'type' && focus !== 'sort') throw typeError('open: focus must be search, type or sort');
+    if (options === null || typeof options !== 'object') throw typeError('open: options must be an object');
+    const { from } = options;
+    if (from !== undefined && from !== null && (typeof from !== 'object' || typeof from.focus !== 'function')) throw typeError('open: from must be an element');
+    opener = from ?? null;
     show(true);
     if (focus === 'sort') {
       select.focus();
@@ -158,8 +167,15 @@ export function createSearchBar(doc, options = {}) {
     if (filter.state().type !== 'all') sendType('all');
     if (sort.state().sort !== 'manual') sendSort('manual');
     show(false);
+    const from = opener;
+    opener = null;
     if (hadFocus) {
-      // The focused control is hidden now: hand the focus to the toolbar's ⋯ button, the place the bar was opened from.
+      // The focused control is hidden now: hand the focus back to what opened the bar (the Search button) while it is in the page and shown; else to the toolbar's
+      // ⋯ button, the place the bar is opened from in the menu.
+      if (from !== null && from.isConnected !== false && from.hidden !== true) {
+        from.focus();
+        return;
+      }
       const more = doc.getElementById('more-button');
       if (more !== null && typeof more.focus === 'function') more.focus();
     }

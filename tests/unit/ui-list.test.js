@@ -961,6 +961,20 @@ describe('the search bar of the list', () => {
     assert.equal(m.doc.activeElement, m.el('search-input'));
     assert.throws(() => m.ui.openSearch('nothing'), /createSearchBar: open/);
   });
+
+  test('v1.4.3: openSearch(focus, opener) hands the opener to the bar: Close gives the focus to it, not to ⋯', () => {
+    const m = mount({ list: [task('a')] });
+    const opener = m.doc.createElement('button');
+    opener.id = 'search-button';
+    m.el('toolbar').append(opener);
+    m.ui.openSearch('search', opener);
+    assert.equal(m.doc.activeElement, m.el('search-input'));
+    m.el('search-close').click();
+    assert.equal(m.doc.activeElement, opener);
+    m.ui.openSearch('search');
+    m.el('search-close').click();
+    assert.equal(m.doc.activeElement, m.el('more-button'), 'no opener: ⋯, as before');
+  });
 });
 
 // ---------- (g): focus and menus ----------
