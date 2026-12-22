@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { listView } from '../../src/core/schema.js';
 import { openTaskDialog, taskDialogState } from '../../src/ui/dialog-task.js';
 import { WORDS } from '../../src/ui/list-model.js';
-import { TASK_WORDS as W } from '../../src/ui/task-model.js';
+import { TASK_WORDS as W, leadLabel } from '../../src/ui/task-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
 
 // ---------- a fake document ----------
@@ -127,6 +127,14 @@ class El {
       n.parentNode = this;
       this.nodes.push(n);
     }
+  }
+
+  insertBefore(node, ref) {
+    this.detach(node);
+    node.parentNode = this;
+    const at = ref === null ? this.nodes.length : this.nodes.indexOf(ref);
+    this.nodes.splice(at < 0 ? this.nodes.length : at, 0, node);
+    return node;
   }
 
   replaceWith(node) {
@@ -785,14 +793,15 @@ describe('fix1 look and words (U7-1 to U7-5)', () => {
 
   test('while file storage is down the reason is on the page (the hint is shown); with files up it is hidden', async () => {
     const down = open({ list: [raw('a')], state: { ...READY, files: 'unavailable' } });
-    const hint = down.element.byClass('hint-line')[0];
+    // Changes on purpose in v1.4.1: Remind me has its own `p.hint-line`, so the files' hint is found by its id
+    const hint = down.element.find((n) => n.id.startsWith('task-files-hint-'))[0];
     assert.equal(hint.hidden, false);
     assert.equal(hint.textContent, WORDS.filesDown);
     assert.equal(down.btn(W.addFiles).getAttribute('aria-describedby'), hint.id);
     down.handle.close('x');
     await microtasks();
     const up = open({ list: [raw('a')] });
-    assert.equal(up.element.byClass('hint-line')[0].hidden, true);
+    assert.equal(up.element.find((n) => n.id.startsWith('task-files-hint-'))[0].hidden, true);
   });
 
   test('view mode has no Markdown hint beside the description (the field can\'t be typed in)', () => {
@@ -1295,10 +1304,11 @@ function tabOrder(f) {
     if (n.getAttribute('aria-label') !== null) return n.getAttribute('aria-label');
     if (n.tagName === 'TEXTAREA') return 'description';
     const l = ancestors(n).find((a) => a.tagName === 'LABEL');
+    if (l !== undefined && l.classList.contains('rem-opt')) return l.textContent; // a preset's checkbox is named by its label
     return n.getAttribute('aria-label') ?? (l === undefined ? n.type : l.children[0].textContent);
   };
   const shown = (n) => !n.hidden && !ancestors(n).some((a) => a.hidden) && !(n.type === 'file');
-  return f.element.find((n) => ['INPUT', 'TEXTAREA', 'BUTTON'].includes(n.tagName) && shown(n)).map(label);
+  return f.element.find((n) => ['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(n.tagName) && shown(n)).map(label);
 }
 
 describe('events: the segment', () => {
@@ -1330,7 +1340,9 @@ describe('events: the segment', () => {
     const dateCaption = () => f.date.parentNode.children[0].textContent;
     assert.equal(f.element.getAttribute('data-kind'), 'task');
     assert.equal(f.location.parentNode.hidden, true);
-    assert.equal(f.start.parentNode.parentNode.hidden, true, 'the time row');
+    // Changes on purpose in v1.4.1: the time row is both kinds' (a task's is `Due time (optional)`, with no `to` and no end input)
+    assert.equal(f.start.parentNode.parentNode.hidden, false, 'the time row is a task\'s too');
+    assert.equal(f.end.hidden, true, 'the end input is the event\'s');
     assert.equal(f.element.byClass('task-only')[0].hidden, false);
     assert.equal(f.color.getAttribute('aria-label'), W.taskColor);
     assert.equal(f.date.getAttribute('aria-required'), null);
@@ -1343,6 +1355,7 @@ describe('events: the segment', () => {
     assert.equal(f.kindBtn(W.kindTask).getAttribute('aria-pressed'), 'false');
     assert.equal(f.location.parentNode.hidden, false);
     assert.equal(f.start.parentNode.parentNode.hidden, false);
+    assert.equal(f.end.hidden, false);
     assert.equal(f.element.byClass('task-only')[0].hidden, true);
     assert.equal(f.color.getAttribute('aria-label'), W.eventColor);
     assert.equal(f.date.getAttribute('aria-required'), 'true');
@@ -1388,29 +1401,49 @@ describe('events: the segment', () => {
     assert.equal(f.kindBtn(W.kindEvent).getAttribute('aria-pressed'), 'true');
   });
 
-  test('the tab order of an event is Title, Task, Event, Location, date, start, end, Color, then the description and the files', () => {
+  // Changes on purpose in v1.4.1 (item 9): Remind me (the presets, the ×s, the amount, the unit, ＋ Add) sits between the time row and Color
+  test('the tab order of an event is Title, Task, Event, Location, date, start, end, the presets, the ×s, amount, unit, ＋ Add, Color, then the description and the files', () => {
     const f = open({ list: [evRaw('a')] });
     const order = tabOrder(f);
-    assert.deepEqual(order.slice(0, 8), [W.title, W.kindTask, W.kindEvent, W.location, W.eventDate, W.startTime, W.endTime, W.eventColor]);
-    assert.deepEqual(order.slice(8), ['description', W.addFiles, W.cancel, W.save], 'then the description, the files and the buttons (the icon controls are hidden)');
+    assert.deepEqual(order.slice(0, 7), [W.title, W.kindTask, W.kindEvent, W.location, W.eventDate, W.startTime, W.endTime]);
+    assert.deepEqual(order.slice(7, 12), [leadLabel(1440), leadLabel(60), W.customAmount, W.customUnit, W.addLead], 'the presets, then the custom row (no chips)');
+    assert.deepEqual(order.slice(12), [W.eventColor, 'description', W.addFiles, W.cancel, W.save], 'then Color, the description, the files and the buttons (the icon controls are hidden)');
     assert.equal(order.includes(W.upload), false, 'the Icon field is hidden for an event');
   });
 
-  test('the time row is a group named by its Starts at caption, after the date and its error; each error p is a sibling, outside every label', () => {
+  test('the tab order of a task is Title, Task, Event, date, Due time, the presets, the ×s, amount, unit, ＋ Add, Color, Upload…, (Remove icon), Description, Add files…, Cancel, Save', () => {
+    const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00', reminders: [5, 60, 1440, 2880], iconId: 'f_ic' })], records: { f_ic: { id: 'f_ic', blob: new Blob(['x']), name: 'i.png', type: 'image/png' } } });
+    assert.deepEqual(tabOrder(f), [
+      W.title, W.kindTask, W.kindEvent, W.due, W.dueTimeLabel, leadLabel(1440), leadLabel(60), W.removeLead(leadLabel(5)), W.removeLead(leadLabel(2880)), W.customAmount, W.customUnit, W.addLead,
+      W.taskColor, W.upload, W.removeIcon, 'description', W.addFiles, W.cancel, W.save,
+    ]);
+  });
+
+  test('the time row is a group named by its caption (Starts at for an event, Due time (optional) for a task), after the date and its error; each error p is a sibling, outside every label', () => {
     const f = open({ view: null });
     const grid = f.element.byClass('fgrid')[0];
     const group = f.start.parentNode.parentNode;
     assert.equal(group.getAttribute('role'), 'group');
     const caption = f.element.find((n) => n.id === group.getAttribute('aria-labelledby'))[0];
+    // Changes on purpose in v1.4.1: a task's time row is `Due time (optional)` with one input named `Due time`; `to` and the end input are the event's
+    assert.equal(caption.textContent, W.dueTimeCaption);
+    assert.equal(f.start.getAttribute('aria-label'), W.dueTimeLabel);
+    const to = group.find((n) => n.tagName === 'SPAN' && n.textContent === W.to);
+    assert.equal(to.length, 1);
+    assert.deepEqual([to[0].hidden, f.end.hidden], [true, true]);
+    f.kindBtn(W.kindEvent).click();
     assert.equal(caption.textContent, W.startsAt);
     assert.equal(f.start.getAttribute('aria-label'), W.startTime);
     assert.equal(f.end.getAttribute('aria-label'), W.endTime);
-    assert.deepEqual(group.find((n) => n.tagName === 'SPAN' && n.textContent === W.to).length, 1);
+    assert.deepEqual([to[0].hidden, f.end.hidden], [false, false]);
+    f.kindBtn(W.kindTask).click();
+    assert.equal(caption.textContent, W.dueTimeCaption);
     const kids = grid.children;
     const date = kids.findIndex((k) => k.children.includes(f.date));
     assert.equal(kids[date + 1], f.dateError());
     assert.equal(kids[date + 2], group);
     assert.equal(kids[date + 3], f.timeError());
+    assert.equal(kids[date + 4], f.element.find((n) => n.id.startsWith('task-rem-label-'))[0].parentNode, 'Remind me is right after the time\'s error');
     for (const p of [f.errorP(), f.dateError(), f.timeError()]) {
       assert.equal(ancestors(p).some((a) => a.tagName === 'LABEL'), false, 'never inside a label');
       assert.equal(p.getAttribute('role'), 'alert');
@@ -1453,16 +1486,19 @@ describe('events: opening New from ＋ Event', () => {
     assert.deepEqual(f.saves[0].fields, { title: 'Dinner', kind: 'event', due: '2026-12-19', dueTime: '18:00', endTime: '19:30', location: 'The Diner' });
   });
 
-  test('a New dialog with no kind is a task: no kind and no event field is sent; a task switched to Event and back sends none either', async () => {
+  // Changes on purpose in v1.4.1: the one time input is `dueTime` for both kinds, so the start typed while Event was pressed is the task's due time; the location and the end stay unsent
+  test('a New dialog with no kind is a task: no kind and no event field is sent; a task switched to Event and back sends only the shared time', async () => {
     const f = open({ view: null });
     assert.equal(f.element.getAttribute('data-kind'), 'task');
     f.title.value = 'Plain';
     f.kindBtn(W.kindEvent).click();
     f.location.value = 'Nowhere';
     f.start.value = '10:00';
+    f.end.value = '11:00';
     f.kindBtn(W.kindTask).click();
+    f.date.value = '2026-12-19';
     await f.save();
-    assert.deepEqual(f.saves[0].fields, { title: 'Plain' });
+    assert.deepEqual(f.saves[0].fields, { title: 'Plain', due: '2026-12-19', dueTime: '10:00' });
   });
 
   test('kind with a view, an unknown kind or a non-string today is a TypeError that names the function and no value', () => {
@@ -1611,8 +1647,18 @@ describe('events: what an edit sends', () => {
     f.start.value = '08:00';
     f.kindBtn(W.kindTask).click();
     await f.save();
-    assert.deepEqual(f.saves[0].fields, { kind: 'task' }, 'the hidden event fields are never written');
+    // Changes on purpose in v1.4.1: the start shown as the task's `Due time` is sent when it changed; `location` stays hidden and unsent
+    assert.deepEqual(f.saves[0].fields, { kind: 'task', dueTime: '08:00' }, 'the hidden event fields are never written');
+    assert.equal(f.start.getAttribute('aria-label'), W.dueTimeLabel);
     f.handle.close('x');
+    await microtasks();
+    const h = open({ list: [evRaw('a')] });
+    h.location.value = 'Changed place';
+    h.end.value = '18:00';
+    h.kindBtn(W.kindTask).click();
+    await h.save();
+    assert.deepEqual(h.saves[0].fields, { kind: 'task' }, 'an untouched time and the hidden end and location send nothing');
+    h.handle.close('x');
     await microtasks();
     const g = open({ list: [evRaw('a')] });
     g.kindBtn(W.kindTask).click();
