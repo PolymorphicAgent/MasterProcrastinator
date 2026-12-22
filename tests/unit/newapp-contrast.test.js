@@ -35,6 +35,11 @@
 // alpha data.css gives it (`dataTints`) over the page's --bg; its --text and --muted (4.5:1), its buttons' --danger text (4.5:1), the --focus ring (3:1) and
 // its --warn and --danger left borders against the notice and against --bg (3:1, non-text parts). The Data panel's --muted rows, --danger alert and --accent
 // meter fill sit on the dialog's --surface and the meter's --surface-2 track (4.5:1, 4.5:1 and 3:1).
+//
+// v1.4.1 (Task dates, item 12): `datesPairsOf` judges the metaline's "completed Dec 2" text (the token list.css gives `.card .metaline .completed`; --accent in the
+// sheet, --text if --accent ever failed) on the card and on a card in the Completed box, and Remind me (task.css): --text and the focus ring on a preset or chip at rest
+// (--surface-2) and pressed (`.rem-opt:has(input:checked)`: --accent N% over --surface-2, N read from the sheet), the chip's × (--text; its hover is --surface-2, the rest pair) on the pressed tint, and the pressed
+// border (--accent) against the dialog (3:1, non-text), in the ten presets and both modes.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -774,5 +779,102 @@ describe('the event card, the Past tag and the segment (v1.4.0, item 15)', () =>
     const base = '.card.event { background: color-mix(in oklab, var(--c) 12%, var(--card-bg)); } .card .evtag { background: color-mix(in oklab, var(--c) 20%, transparent); }';
     assert.throws(() => eventTints(base), /\.card\.past \.evtag rule/);
     assert.deepEqual({ ...eventTints(`${base} .card.past .evtag { background: color-mix(in oklab, var(--c) 5%, transparent); }`) }, { card: 0.12, tag: 0.2, pastTag: 0.05 });
+  });
+});
+
+// ---------- v1.4.1: the metaline's completed text and Remind me ----------
+
+/** The token of `.card .metaline .completed`'s color in list.css; a throw for any other rule. */
+export function completedTokenOf(listCss) {
+  const m = /\.card \.metaline \.completed\s*\{[^}]*color:\s*var\((--[a-z0-9-]+)\)/.exec(listCss);
+  if (m === null) throw new Error('the .card .metaline .completed rule is not a color of a token');
+  return m[1];
+}
+
+/** The pressed preset's tint of task.css: `{ mixed, alpha, base }` read from `.rem-opt:has(input:checked), .rem-opt.on`'s background; a throw for any other rule. */
+export function remTintOf(taskCss) {
+  const m = /\.rem-opt:has\(input:checked\),\s*\.rem-opt\.on\s*\{[^}]*background:\s*color-mix\(in oklab, var\((--[a-z0-9-]+)\) (\d+)%, var\((--[a-z0-9-]+)\)\)/.exec(taskCss);
+  if (m === null) throw new Error('the pressed .rem-opt rule is not a color-mix of two tokens');
+  return Object.freeze({ mixed: m[1], alpha: Number(m[2]) / 100, base: m[3] });
+}
+
+/** The token of the chip's × color in task.css (`.rem-opt.on .icon-btn`); a throw for any other rule. */
+export function crossTokenOf(taskCss) {
+  const m = /\.rem-opt\.on \.icon-btn\s*\{[^}]*color:\s*var\((--[a-z0-9-]+)\)/.exec(taskCss);
+  if (m === null) throw new Error('the .rem-opt.on .icon-btn rule is not a color of a token');
+  return m[1];
+}
+
+/** The dates pairs for one theme: [label, ratio needed, foreground, background]. `card` is the list's tints, `rem` the pressed tint, `completed` and `cross` the tokens. */
+export function datesPairsOf(theme, card, rem, completed, cross) {
+  const c = (name) => colorOf(theme, name);
+  const bg = c('--bg');
+  const onCard = over(cardBgOf(theme), card.card, bg);
+  const box = over(c('--surface-2'), card.box, bg);
+  const inBox = over(cardBgOf(theme), card.card, box);
+  const dialog = c('--surface');
+  const rest = c('--surface-2');
+  const pressed = over(c(rem.mixed), rem.alpha, c(rem.base));
+  return [
+    [`the completed text (${completed}) on the card`, 4.5, c(completed), onCard],
+    [`the completed text (${completed}) on a card in the Completed box`, 4.5, c(completed), inBox],
+    ['--text on a preset or a chip at rest (--surface-2)', 4.5, c('--text'), rest],
+    [`--text on a pressed preset or a chip (${rem.mixed} ${rem.alpha * 100}% over ${rem.base})`, 4.5, c('--text'), pressed],
+    [`the chip's × (${cross}) on the pressed tint (--muted fails there in five presets)`, 4.5, c(cross), pressed],
+    ['--focus ring on a preset at rest', 3, c('--focus'), rest],
+    ['--focus ring on a pressed preset', 3, c('--focus'), pressed],
+    ['the pressed border (--accent) as a non-text part on the dialog', 3, c('--accent'), dialog],
+  ];
+}
+
+/** The dates pairs of the themes that miss their ratio, as strings. */
+export function datesFailuresOf(themes, card, rem, completed, cross) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of datesPairsOf(theme, card, rem, completed, cross)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the metaline and Remind me (v1.4.1, item 12)', () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const card = cardTints(readSheet('list.css'));
+  const rem = remTintOf(readSheet('task.css'));
+  const completed = completedTokenOf(readSheet('list.css'));
+  const cross = crossTokenOf(readSheet('task.css'));
+
+  test('the completed text is --accent on the card, and the ten presets and both modes pass every pair (so one rule serves them all)', () => {
+    assert.equal(completed, '--accent');
+    assert.equal(cross, '--text');
+    assert.deepEqual({ ...rem }, { mixed: '--accent', alpha: 0.14, base: '--surface-2' });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(datesFailuresOf(presets, card, rem, completed, cross), []);
+    assert.deepEqual(datesFailuresOf(modes, card, rem, completed, cross), []);
+  });
+
+  test('each theme is judged on 8 pairs', () => {
+    for (const theme of Object.values(presets)) assert.equal(datesPairsOf(theme, card, rem, completed, cross).length, 8);
+  });
+
+  test('planted: a pale completed text and a --text that is lost on the pressed tint fail by name', () => {
+    const dim = datesFailuresOf({ 'Soft Light': { ...presets['Soft Light'], '--accent': '#8fe3c0' } }, card, rem, completed, cross);
+    assert.ok(dim.some((l) => l.startsWith('Soft Light: the completed text (--accent) on the card is ')), dim.join('\n'));
+    assert.ok(dim.some((l) => l.startsWith('Soft Light: the pressed border (--accent) as a non-text part on the dialog is ')), dim.join('\n'));
+    const tint = datesFailuresOf({ Midnight: { ...presets.Midnight, '--text': '#6d7a90' } }, card, { ...rem, alpha: 0.5 }, completed, cross);
+    assert.ok(tint.some((l) => l.startsWith('Midnight: --text on a pressed preset or a chip (--accent 50% over --surface-2) is ')), tint.join('\n'));
+  });
+
+  test('a sheet whose completed rule or pressed rule is not a token throws, so a changed rule is not judged on a stale number', () => {
+    assert.throws(() => completedTokenOf('.card .metaline .completed { color: #123456; }'), /completed rule/);
+    assert.equal(completedTokenOf('.card .metaline .completed { color: var(--text); }'), '--text');
+    assert.throws(() => remTintOf('.rem-opt:has(input:checked), .rem-opt.on { background: var(--surface-2); }'), /pressed \.rem-opt rule/);
+    assert.throws(() => crossTokenOf('.rem-opt.on .icon-btn { color: #888; }'), /icon-btn rule/);
+    assert.equal(crossTokenOf('.rem-opt.on .icon-btn { color: var(--muted); }'), '--muted');
+    assert.deepEqual({ ...remTintOf('.rem-opt:has(input:checked), .rem-opt.on { background: color-mix(in oklab, var(--accent) 20%, var(--surface)); }') }, { mixed: '--accent', alpha: 0.2, base: '--surface' });
   });
 });
