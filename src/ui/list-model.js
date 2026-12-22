@@ -376,7 +376,7 @@ export function cardModel(view, ctx = {}) {
   const event = isEvent(view);
   const dismissed = event && view.completed === true;
   const over = event && isEventOver(view, now);
-  const past = event && (dismissed || over);
+  const past = isPastEvent(view, now); // the one predicate (FX10-7); `dismissed` and `over` stay for the tag
   const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
     name: typeof a.name === 'string' && a.name !== '' ? a.name : WORDS.fileName,
     fileId: a.inline === true || files !== true || a.fileId !== true ? null : a.id,

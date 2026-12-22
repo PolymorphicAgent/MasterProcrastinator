@@ -1029,6 +1029,14 @@ describe('cardModel of an event (v1.4.0)', () => {
       { kind: 'event', past: true, dismissed: true, over: true, tag: 'Dismissed', location: '', canDismiss: false, canRestore: false });
   });
 
+  test('FX10-7: a card\'s past is the one predicate\'s (isPastEvent), for a task, an upcoming, a dismissed and an over event; the tag still reads dismissed and over', () => {
+    assert.equal(model({ kind: 'task', completed: true }).past, false, 'a task is never past');
+    assert.equal(model({ due: '2026-12-22' }).past, false);
+    assert.equal(model({ due: '2026-12-22', completed: true }).past, true, 'dismissed: past');
+    assert.equal(model({ due: '2026-12-10' }).past, true, 'over: past');
+    assert.equal(model({ due: '2026-12-10', completed: true }).tag, 'Dismissed', 'the tag still tells dismissed from over');
+  });
+
   test('an over, undismissed event is a Past event with neither button', () => {
     assert.deepEqual(pick(model({ due: '2026-12-18', dueTime: '09:00', endTime: '10:00' })),
       { kind: 'event', past: true, dismissed: false, over: true, tag: 'Past event', location: '', canDismiss: false, canRestore: false });
