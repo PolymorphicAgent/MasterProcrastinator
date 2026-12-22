@@ -35,6 +35,11 @@ const NO_BLOB = "Playwright's WebKit cannot store a Blob in IndexedDB: the store
 
 const toastOf = (page) => page.locator('#toasts .toast, dialog .toast').first();
 const undoButton = (page) => page.locator('.toast').getByRole('button', { name: 'Undo', exact: true });
+/** The hostile `x_future` of `Problem set 7` (v2-task-dates.json) is data: nothing ran and none of it is in the page (FX11-8). */
+async function expectHostileInert(page, where) {
+  expect(await page.evaluate(() => window.__xfuture), `${where}: nothing ran`).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.outerHTML.includes('__xfuture')), `${where}: none of x_future is in the page`).toBe(false);
+}
 const rawList = async (page) => (await readLocal(page, ['hw.tasks']))['hw.tasks'];
 const itemOf = async (page, title) => (await storedList(page)).find((t) => t !== null && typeof t === 'object' && t.title === title);
 const newButton = (page) => page.getByRole('button', { name: 'New task', exact: true });
@@ -226,9 +231,11 @@ test('DD3b. clearing a timed task\'s time writes an empty string and keeps every
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await openDates(page);
   const seeded = list.find((t) => t.title === 'Problem set 7');
+  expect(JSON.stringify(seeded.x_future), 'the fixture holds hostile data').toContain('onerror=');
   const dialog = await openEdit(page, 'Problem set 7');
   const f = fieldsOf(dialog);
   await expect(f.time).toHaveValue('14:00');
+  await expectHostileInert(page, 'the open dialog');
   if (browserName === 'chromium' && testInfo.project.name !== 'mobile') {
     // the keyboard, a segment at a time (a time input's own Backspace; the mobile project's time field is the touch picker, which a keyboard does not clear)
     await f.time.focus();
@@ -245,6 +252,8 @@ test('DD3b. clearing a timed task\'s time writes an empty string and keeps every
   const stored = await itemOf(page, 'Problem set 7');
   expect(stored.dueTime, 'an empty string, the key is not removed').toBe('');
   expect(without(stored, 'dueTime', 'updatedAt'), 'x_future and the reminders are untouched').toBe(without(seeded, 'dueTime', 'updatedAt'));
+  expect(JSON.stringify(stored.x_future), 'the hostile x_future is kept as data, byte for byte').toBe(JSON.stringify(seeded.x_future));
+  await expectHostileInert(page, 'after the save');
   await expect(cardOfApp(page, 'Problem set 7').first().locator('.due')).toHaveText('Today • due today');
   await undoButton(page).click();
   await expect.poll(async () => (await itemOf(page, 'Problem set 7')).dueTime).toBe('14:00');

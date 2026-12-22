@@ -462,6 +462,23 @@ describe('a task\'s dueTime and reminders (v1.4.1, item 1)', () => {
     assert.equal(w.read('hw.tasks'), JSON.stringify([{ ...odd, title: 'Renamed', updatedAt: NOW }, { ...zero, title: 'Zero 2', updatedAt: NOW }]));
   });
 
+  test('FX11-8: the hostile x_future of v2-task-dates.json (markup, a markup-like key, bidi, method-named keys) is kept as data by an updateItem and a saveTask: byte for byte, never shown, never run', async () => {
+    const fixture = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'v2-task-dates.json'), 'utf8'));
+    const seeded = fixture.local['hw.tasks'].find((t) => t.id === 't_td_today_1400');
+    assert.match(JSON.stringify(seeded.x_future), /onerror=.*<\/script>.*<b>key<\/b>/s, 'the fixture is hostile');
+    const w = storeWorld({ initial: sealedLocal(listOf(seeded, item('t_b'))) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_td_today_1400', { title: 'Renamed' }));
+    assert.equal(r.status, 'written');
+    assert.equal(w.read('hw.tasks'), JSON.stringify([{ ...seeded, title: 'Renamed', updatedAt: NOW }, item('t_b')]), 'the whole text but the title and the stamp');
+    const r2 = await finish(saveTask(a.store, edit('t_td_today_1400', { fields: { dueTime: '15:00', reminders: [30] } })));
+    assert.equal(r2.status, 'written');
+    const stored = readList(w)[0];
+    assert.equal(JSON.stringify(stored.x_future), JSON.stringify(seeded.x_future), 'the unknown field after a saveTask');
+    assert.deepEqual([stored.dueTime, stored.reminders], ['15:00', [30]]);
+    assert.equal(globalThis.__xfuture, undefined, 'nothing ran');
+  });
+
   test('saveTask throws a TypeError for a reminders list that is not strictly ascending, or not whole non-negative numbers, and writes nothing (mutation: the dry run skipped)', async () => {
     const w = storeWorld({ initial: sealedLocal(listOf(TIMED)) });
     const a = await openTab(w);

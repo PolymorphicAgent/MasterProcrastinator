@@ -1,5 +1,5 @@
 {
-  "description": "Task dates for v1.4.1 (item 2): one list of 20 items around 2026-12-19 10:00 local, the matrix clock (a Saturday; t0 is that instant in ms, written on a machine in America/New_York, and a spec that needs local time sets new Date(2026, 11, 19, 10, 0)). Seedable, sealed, no files, no inline data, hw.schema \"2\". Every createdAt and completedAt is 12:00 UTC of its day, so its calendar date is the same from UTC-11 to UTC+11. Tasks: t_td_today_1400 (14:00, reminders 60 and 1440, an unknown field x_future), t_td_today_0830 (passed at the clock), t_td_today_untimed, t_td_tomorrow_2359, t_td_overdue_3d (2026-12-16 17:00), three on 2026-12-22 stored untimed, 07:15, 18:00, t_td_undated_time (a dueTime and a reminder, no date), t_td_bad_time (dueTime \"9:30\", invalid), completed ones with completedAt 2026-12-02, none and 2025-11-30, t_td_no_created (no createdAt), t_td_created_2025, reminders [1440, 60, 60] (stored invalid, shown 60 and 1440), [0] with a 09:00 time, [5, 60, 1440, 2880], a completed task with a reminder, and one event with a reminder. Ids start with t_td_.",
+  "description": "Task dates for v1.4.1 (item 2): one list of 20 items around 2026-12-19 10:00 local, the matrix clock (a Saturday; t0 is that instant in ms, written on a machine in America/New_York, and a spec that needs local time sets new Date(2026, 11, 19, 10, 0)). Seedable, sealed, no files, no inline data, hw.schema \"2\". Every createdAt and completedAt is 12:00 UTC of its day, so its calendar date is the same from UTC-11 to UTC+11. Tasks: t_td_today_1400 (14:00, reminders 60 and 1440, an unknown field x_future that is hostile data: markup strings, a markup-like key, bidi characters and keys named like Object methods; kept as data, never shown), t_td_today_0830 (passed at the clock), t_td_today_untimed, t_td_tomorrow_2359, t_td_overdue_3d (2026-12-16 17:00), three on 2026-12-22 stored untimed, 07:15, 18:00, t_td_undated_time (a dueTime and a reminder, no date), t_td_bad_time (dueTime \"9:30\", invalid), completed ones with completedAt 2026-12-02, none and 2025-11-30, t_td_no_created (no createdAt), t_td_created_2025, reminders [1440, 60, 60] (stored invalid, shown 60 and 1440), [0] with a 09:00 time, [5, 60, 1440, 2880], a completed task with a reminder, and one event with a reminder. Ids start with t_td_.",
   "t0": 1797692400000,
   "local": {
     "noFirstVisit": "true",
@@ -32,7 +32,18 @@
           ],
           "nested": {
             "a": null
-          }
+          },
+          "html": "<img src=x onerror=\"window.__xfuture=1\">",
+          "script": "</script><script>window.__xfuture=1</script>",
+          "<b>key</b>": "<svg onload=\"window.__xfuture=1\">",
+          "bidi": "\u202etxet\u2066",
+          "toString": "not a function",
+          "hasOwnProperty": {
+            "a": 1
+          },
+          "valueOf": [
+            0
+          ]
         },
         "updatedAt": 1797595200000,
         "completedAt": null
@@ -317,7 +328,7 @@
         "completedAt": null
       }
     ],
-    "hw.tasksSeal": "4859:b2333933",
+    "hw.tasksSeal": "5101:7633c84b",
     "hw.schema": "2"
   }
 }

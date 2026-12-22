@@ -26,6 +26,18 @@ const V2_FILES = [
 /** The ones `seed()` takes: `{ description, local }`, no `files`. */
 const SEEDABLE = ['v2-classic-edited.json', 'v2-events.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json', 'v2-task-dates.json', 'v2-themes.json'];
 
+/** The unknown field of t_td_today_1400 (v2-task-dates.json): hostile data a view never shows and every write keeps (FX11-8). */
+const HOSTILE_X_FUTURE = Object.freeze({
+  keep: [1, 2, 3],
+  nested: { a: null },
+  html: '<img src=x onerror="window.__xfuture=1">',
+  script: '</script><script>window.__xfuture=1</script>',
+  '<b>key</b>': '<svg onload="window.__xfuture=1">',
+  bidi: '\u202etxet\u2066',
+  toString: 'not a function',
+  hasOwnProperty: { a: 1 },
+  valueOf: [0],
+});
 const text = (file) => fs.readFileSync(new URL(file, FIXTURES), 'utf8');
 const load = (file) => parseJSON(text(file));
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -232,7 +244,18 @@ describe('v2-task-dates.json: task dates and reminders around 2026-12-19 10:00 l
     assert.deepEqual(row('t_td_bad_time'), ['2026-12-21', '9:30']);
     assert.deepEqual(view('t_td_bad_time').unknown, ['dueTime'], 'the invalid time is listed as unknown and shown as none');
     assert.equal(view('t_td_bad_time').dueTime, '');
-    assert.deepEqual(byId(list, 't_td_today_1400').x_future, { keep: [1, 2, 3], nested: { a: null } });
+    assert.deepEqual(byId(list, 't_td_today_1400').x_future, HOSTILE_X_FUTURE);
+  });
+
+  test('FX11-8: x_future of t_td_today_1400 is hostile data (markup, a markup-like key, bidi, method-named keys), kept as data: an item view never shows it, and the file holds the bidi characters as escapes', () => {
+    const x = byId(list, 't_td_today_1400').x_future;
+    assert.equal(Object.keys(x).length, 9);
+    assert.ok(x.html.includes('onerror=') && x.script.includes('</script>') && x['<b>key</b>'].includes('<svg'), 'markup in values and in a key');
+    assert.ok(x.bidi.includes('\u202e') && x.bidi.includes('\u2066'));
+    assert.deepEqual([typeof x.toString, typeof x.hasOwnProperty, Array.isArray(x.valueOf)], ['string', 'object', true], 'keys named like Object methods are own data');
+    assert.equal(JSON.stringify(JSON.parse(JSON.stringify(x))), JSON.stringify(x), 'a JSON round trip is byte for byte');
+    assert.equal(JSON.stringify(view('t_td_today_1400')).includes('xfuture'), false, 'the view shows none of it');
+    assert.doesNotMatch(text('v2-task-dates.json'), /[\u202e\u2066]/, 'the file holds the characters as escapes, never raw');
   });
 
   test('the completed rows: completedAt 2026-12-02, none, and 2025-11-30; the created rows: none, and 2025-10-05; the others 2026-11-28', () => {

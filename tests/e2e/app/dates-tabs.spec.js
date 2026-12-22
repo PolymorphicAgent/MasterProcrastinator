@@ -103,12 +103,16 @@ test('DT1. classic edits the title of a task with dueTime, reminders and x_futur
   expect(afterTimed.title).toBe('Problem set 7 (classic)');
   expect(afterGift.title).toBe('Gift wrapping (classic)');
   expectKept(afterTimed, timed, ['title', 'updatedAt'], 'the timed task after classic\'s edit');
+  expect(JSON.stringify(afterTimed.x_future), 'the hostile x_future is kept as data (markup strings, bidi, method-named keys)').toBe(JSON.stringify(timed.x_future));
+  expect(JSON.stringify(timed.x_future)).toContain('onerror=');
   expectKept(afterGift, gift, ['title', 'updatedAt'], 'the unsorted list after classic\'s edit');
   expect(afterTimed.updatedAt, 'a content change stamps updatedAt').toBeGreaterThanOrEqual(timed.updatedAt);
 
   // A redraws from the storage event: the new title, the label with its time, the bell of the cleaned list
   await expect(dueOf(page, 'Problem set 7 (classic)')).toHaveText('Today 2:00 PM • due today');
   await expect(bellCount(page, 'Problem set 7 (classic)')).toHaveText('🔔 2');
+  expect(await page.evaluate(() => window.__xfuture), 'nothing of x_future ran in A').toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.outerHTML.includes('__xfuture')), 'none of x_future is in A\'s page').toBe(false);
   await expect(bellCount(page, 'Gift wrapping (classic)')).toHaveText('🔔 2');
   await expect(bellOf(page, 'Gift wrapping (classic)').locator('.rembell-text')).toHaveText('Reminders: 1 hour before, 1 day before');
 

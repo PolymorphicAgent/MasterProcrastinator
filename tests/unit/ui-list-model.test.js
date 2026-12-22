@@ -1490,6 +1490,13 @@ describe('cardModel: the completed line, the created line, the bell and the hold
     assert.equal(cardModelAt(e, ctxAt({ now: at(2026, 12, 19, 16, 0) })).bell, null);
   });
 
+  test('FX11-8 bell: a raw view (not itemView\'s cleaned one) with non-numeric, negative, fractional or huge entries keeps only the valid leads; a non-array list has no bell', () => {
+    const raw = (reminders) => cardModelAt({ ...view({ due: '2026-12-24' }), reminders }, ctxAt()).bell;
+    assert.deepEqual({ ...raw(['<img>', { a: 1 }, -5, 1.5, 60, null, NaN, Infinity, 1e30]) }, { count: 1, text: 'Reminders: 1 hour before' });
+    for (const bad of ['x', { length: 3 }, 60, null, undefined, [], ['<img>'], [-1], [1.5]]) assert.equal(raw(bad), null, JSON.stringify(bad) ?? String(bad));
+    assert.equal(raw(['60', 60]).count, 1, 'a numeric string is not a lead');
+  });
+
   test('held is true only for ctx.held === true', () => {
     assert.equal(m({}, { held: true }).held, true);
     for (const off of [false, undefined, null, 'true', 1]) assert.equal(m({}, { held: off }).held, false, String(off));
