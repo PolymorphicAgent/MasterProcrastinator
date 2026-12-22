@@ -2574,7 +2574,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - an item whose inline files haven't moved (§4.4) can't be moved, swapped or chosen as a swap target, and the
       controls say why.
 - [ ] **v1.4.3 — Multi-select and bulk actions** ★ (bulk Delete is the app's largest destructive action)
-  - **Status (2026-12-22 17:29 UTC):** planning (maps, the brief, three review lenses). Then the build on `v1.4.3-bulk`. v1.4.2 merged.
+  - **Status (2026-12-22 19:08 UTC):** planned (no owner questions, 9 told fills and B38, the Undo of a delete next to an id-less item); building on `v1.4.3-bulk`: Parts 1, 2, 3, 4a, 4b, 5, 6a, 6b, 6c, then Integrate.
   - Select in the toolbar, and "Select items" in the toolbar ⋯ (F3); click and shift-click.
   - The bulk bar (§5): Complete, Move ▾, Delete, Set color, each with one Undo made of inverse patches through the
     store (v1.2.4), never a snapshot. Bulk Delete queues each freed file for deferred deletion (§4.8).
