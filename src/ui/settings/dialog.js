@@ -12,6 +12,10 @@
 // General holds its switch (About's `label.switch` pattern): it always shows `created.state().on` (at open and from `created.onChange`, never its own `checked`), so another
 // tab's change shows while the dialog is open and a failed save leaves the switch and the cards on the page's value; a `failed` result toasts CREATED_NOT_SAVED.
 //
+// v1.4.3 (item 9): `search` (required: the page's toolbar Search control of src/ui/sort.js, `state`, `change`, `onChange`) is checked right after `created`. General's second
+// switch, "Search in the toolbar", is built as the first is: it always shows `search.state().on`, writes only through `search.change`, and a `failed` result toasts
+// SEARCH_NOT_SAVED. Neither switch is a `<form>` control (B11).
+//
 // v1.3.9: `local` (the page's local adapter; required in real mode by `buildAbout`, which checks it when About is built) goes to About's "Always open
 // classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
@@ -27,7 +31,7 @@ import { buildAbout } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
 import { buildParticles } from './particles.js';
-import { CREATED_NOT_SAVED } from '../sort.js';
+import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../sort.js';
 import { showToast } from '../toasts.js';
 
 export const SETTINGS_TABS = Object.freeze([
@@ -38,10 +42,13 @@ export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'about', label: 'About' }),
 ]);
 
-export const GENERAL_TEXT = 'More settings arrive in later versions: a default color and icon, and where the search and sort tools live.';
+export const GENERAL_TEXT = 'More settings arrive in later versions: a default color and icon.';
 /** v1.4.1 (item 11): General's one switch, "Show date created", bound to the page's `created` control (the toolbar ⋯ item is the same value). */
 export const CREATED_SWITCH_LABEL = 'Show date created on cards';
 export const CREATED_SWITCH_HINT = 'A small “created Nov 28” line on each card.';
+/** v1.4.3 (item 9): General's second switch, bound to the page's toolbar Search control (the label is the import preview's, data-model.js). */
+export const SEARCH_SWITCH_LABEL = 'Search in the toolbar';
+export const SEARCH_SWITCH_HINT = 'A 🔍 Search button in the toolbar. Search, filter and sort stay in the ⋯ menu too.';
 export const NOTIFICATIONS_TEXT = 'Reminders need a reminder server. They arrive in version 1.8.';
 /** The Data sections a deep link can focus (the headings `#data-<name>`). */
 export const DATA_FOCUS = Object.freeze(['storage', 'export', 'import', 'backups']);
@@ -65,22 +72,25 @@ function goTo(doc, tabs, tab, focus) {
   }
 }
 
-let createdCount = 0;
+let switchCount = 0;
 
-/** General's "Show date created" switch: { element, dispose }. It shows `created.state().on` and writes only through `created.change`. */
-function buildCreatedSwitch(doc, created) {
+/**
+ * One of General's switches: { element, dispose }. It shows `control.state().on` (at build and from `control.onChange`, never its own `checked`) and writes only through
+ * `control.change`; a `failed` result toasts `failText`; a TypeError of the control is rethrown from a timer. `prefix` names the ids (`mp-general-<prefix>-<n>`).
+ */
+function buildSwitch(doc, control, { prefix, label: labelText, hint: hintText, failText }) {
   const input = doc.createElement('input');
   input.type = 'checkbox';
-  input.id = `mp-general-created-${++createdCount}`;
+  input.id = `mp-general-${prefix}-${++switchCount}`;
   input.setAttribute('role', 'switch');
   input.setAttribute('aria-labelledby', `${input.id}-label`);
   input.setAttribute('aria-describedby', `${input.id}-hint`);
   const name = doc.createElement('b');
   name.id = `${input.id}-label`;
-  name.textContent = CREATED_SWITCH_LABEL;
+  name.textContent = labelText;
   const small = doc.createElement('small');
   small.id = `${input.id}-hint`;
-  small.textContent = CREATED_SWITCH_HINT;
+  small.textContent = hintText;
   const text = doc.createElement('span');
   text.append(name, small);
   const label = doc.createElement('label');
@@ -88,13 +98,13 @@ function buildCreatedSwitch(doc, created) {
   label.append(text, input);
 
   const sync = () => {
-    input.checked = created.state().on === true;
+    input.checked = control.state().on === true;
   };
   sync();
   input.addEventListener('change', () => {
     let result;
     try {
-      result = created.change(input.checked);
+      result = control.change(input.checked);
     } catch (error) {
       sync();
       setTimeout(() => { throw error; }, 0); // a caller's mistake, not the user's to see
@@ -102,10 +112,10 @@ function buildCreatedSwitch(doc, created) {
     }
     // The control shows the user's value at once (its `onChange` ran), so the switch already agrees; a failed save leaves both on the page's value.
     Promise.resolve(result).then((res) => {
-      if (res !== null && typeof res === 'object' && res.status === 'failed') showToast(doc, { text: CREATED_NOT_SAVED, kind: 'error' });
+      if (res !== null && typeof res === 'object' && res.status === 'failed') showToast(doc, { text: failText, kind: 'error' });
     });
   });
-  const off = created.onChange(sync);
+  const off = control.onChange(sync);
   let ended = false;
   return {
     element: label,
@@ -116,6 +126,11 @@ function buildCreatedSwitch(doc, created) {
     },
   };
 }
+
+/** General's "Show date created" switch (v1.4.1). */
+const buildCreatedSwitch = (doc, created) => buildSwitch(doc, created, { prefix: 'created', label: CREATED_SWITCH_LABEL, hint: CREATED_SWITCH_HINT, failText: CREATED_NOT_SAVED });
+/** General's "Search in the toolbar" switch (v1.4.3). */
+const buildSearchSwitch = (doc, search) => buildSwitch(doc, search, { prefix: 'search', label: SEARCH_SWITCH_LABEL, hint: SEARCH_SWITCH_HINT, failText: SEARCH_NOT_SAVED });
 
 function hint(doc, ...parts) {
   const p = doc.createElement('p');
@@ -144,6 +159,10 @@ export function openSettings(doc, options) {
   const { created } = options;
   if (created === null || typeof created !== 'object' || ['state', 'change', 'onChange'].some((m) => typeof created[m] !== 'function')) {
     throw fail('created must be a created control');
+  }
+  const { search } = options;
+  if (search === null || typeof search !== 'object' || ['state', 'change', 'onChange'].some((m) => typeof search[m] !== 'function')) {
+    throw fail('search must be a toolbar search control');
   }
   if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
     throw fail('local must be the local adapter in real mode'); // About's switch needs it; a late TypeError would be an unhandled rejection
@@ -185,7 +204,8 @@ export function openSettings(doc, options) {
   lastTab = tabs.selected();
 
   const createdSwitch = buildCreatedSwitch(doc, created);
-  panels.general.append(createdSwitch.element, hint(doc, GENERAL_TEXT));
+  const searchSwitch = buildSearchSwitch(doc, search);
+  panels.general.append(createdSwitch.element, searchSwitch.element, hint(doc, GENERAL_TEXT));
   const appearance = buildAppearance(doc, { theme });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
@@ -208,6 +228,7 @@ export function openSettings(doc, options) {
     particleSection.dispose();
     dataTab.dispose();
     createdSwitch.dispose();
+    searchSwitch.dispose();
     if (open === d) {
       open = null;
       openTabs = null;

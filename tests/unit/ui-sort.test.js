@@ -1233,8 +1233,10 @@ describe('createCreatedControl: change', () => {
 
   test('FX11-2: main.js\' same-tab mp.settings hook goes through refreshFromStore, never refresh() raw', () => {
     const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
-    assert.match(main, /S\.created\.refreshFromStore\(\)/);
-    assert.equal(/S\.created\.refresh\(\)/.test(main), false, 'only lookAgain\'s optional-chained call (a bf-cache return is no save) may call refresh');
+    // Changes on purpose in v1.4.3: the hook is one loop over the two setting controls that are not the sort and the filter (Show date created, toolbar Search).
+    assert.match(main, /for \(const control of \[S\.created, S\.search\]\) \{[\s\S]*?control\.refreshFromStore\(\)/);
+    assert.equal(/S\.(created|search)\.refresh\(\)/.test(main), false, 'only lookAgain\'s optional-chained calls (a bf-cache return is no save) may call refresh');
+    assert.match(main, /S\.search\?\.refresh\(\)/, 'lookAgain re-reads the Search setting too');
   });
 
   test('CREATED_NOT_SAVED is the sentence of the brief', () => {

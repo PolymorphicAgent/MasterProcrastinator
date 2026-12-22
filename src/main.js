@@ -35,7 +35,7 @@ import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
-import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl } from './ui/sort.js';
+import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
 import { COMPLETE_HOLD_MS, storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
@@ -130,6 +130,7 @@ const S = {
   sort: null,
   filter: null,
   created: null,
+  search: null,
   list: null,
   storage: null,
   io: null,
@@ -440,16 +441,20 @@ async function start() {
   // The same for `mp.settings` (v1.4.1, item 10): an import, a restore or a Reset of it happens in this tab and raises no `storage` event, so "Show date created"
   // reads the stored value again at once (a read only; the sort and the filter keep their v1.4.0 behaviour). It goes through the control's in-flight guard
   // (`refreshFromStore`), never `refresh()` raw: the store's `change` of the control's own write must not put an earlier pick back (FX11-2).
+  // v1.4.3 (item 8): the toolbar Search setting (`S.search`) follows the same hook, through the same in-flight guard.
   store.on('change', (e) => {
-    if (e.what !== KEYS.settings || S.created === null) return;
-    try {
-      S.created.refreshFromStore();
-    } catch (error) {
-      throwLater(error);
+    if (e.what !== KEYS.settings) return;
+    for (const control of [S.created, S.search]) {
+      if (control === null) continue;
+      try {
+        control.refreshFromStore();
+      } catch (error) {
+        throwLater(error);
+      }
     }
   });
   // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
-  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created });
+  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });
@@ -460,6 +465,9 @@ async function start() {
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
       : openMenu(document, anchor, moreItems(settings), { focus })),
+    // v1.4.3: ☑ Select does nothing yet (Part 4b wires select mode); 🔍 Search opens the search bar with the field focused and remembers the button for Close.
+    onSelect: () => {},
+    onSearch: (button) => S.list.openSearch('search', button),
   });
   // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort and type-filter controls over the mode's own
   // `local` (never the real adapter in preview mode), and the list, which builds the search bar and subscribes to the store itself.
@@ -476,6 +484,11 @@ async function start() {
   S.filter.connect(store);
   S.created = createCreatedControl({ local });
   S.created.connect(store);
+  // The toolbar Search setting (v1.4.3, item 8): the button shows from here, in the same synchronous step as `ready` (the stored value is read now), and follows the control.
+  S.search = createToolbarSearchControl({ local });
+  S.search.connect(store);
+  shell.setSearchShown(S.search.state().on);
+  S.search.onChange((state) => shell.setSearchShown(state.on));
   // The data surfaces (v1.3.8), in the same synchronous step: the storage readout, the io over the store, the page's one exporter (every Export entry runs it),
   // Ctrl+S, the notices, the old-tab question and, in real mode only, the preview copy (its check runs in the background, never before `ready`).
   S.storage = createStorageInfo();
@@ -576,7 +589,7 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh(), () => S.search?.refresh()]) {
     try {
       refresh();
     } catch (error) {
