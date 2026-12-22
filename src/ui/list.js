@@ -201,7 +201,6 @@ export function createList(doc, options = {}) {
     dropHold(key);
     const hold = { timer: null, seen: false };
     hold.timer = setTimeout(() => {
-      if (holds.get(key) !== hold) return;
       holds.delete(key);
       request();
     }, ms);
