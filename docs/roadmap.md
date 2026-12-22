@@ -2556,7 +2556,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
   - The type filter in ⋯ (All / Tasks / Events).
   - E2E with classic: an event edited, completed and date-cleared in classic.
 - [ ] **v1.4.1 — Task dates and reminder fields**
-  - **Status (2026-12-22 08:36 UTC):** fixing on `v1.4.1-task-dates`. Review done: 11 findings, all confirmed, none blocking (the one major: a checked-off card's text shifts during its half-second hold, so the checkbox moves up to 14 px on a phone); fix loop 1 runs them as 8 items. Then Finalize.
+  - **Status (2026-12-22 09:20 UTC):** fix loop 1 done: all 8 items (11 findings) rechecked fixed; full tests green (0 failures), 720 screenshots. Fix loop 2, the last, fixes two small issues the recheck found (a timing-bound unit test, the 🔔 hiding during the check-off hold). Finalize next.
   - An optional due time for tasks (O7).
   - "overdue N days" and "completed Dec 2" (S4).
   - A small animation on completing (R4).
