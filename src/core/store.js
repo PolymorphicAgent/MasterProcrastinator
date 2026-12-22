@@ -4,7 +4,7 @@
 //
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
-//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, `clearPastEvents`, `mutateKey`, `resetGroup`, `run`,
+//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
@@ -2027,9 +2027,36 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * v1.4.2 (item 1): `moveItem`'s own check of its place: `before` and `after` arrays as `checkPlaceOption` has them, plus `top` and `bottom`,
+   * each a boolean; one that is `true` stands alone (no `before`, no `after`, not the other); any other key is a TypeError. `addItem`'s
+   * `checkPlaceOption` is unchanged (it knows `top` itself).
+   */
+  function checkMovePlace(place) {
+    checkPlaceOption('moveItem', place);
+    for (const key of Object.keys(place)) {
+      if (key !== 'before' && key !== 'after' && key !== 'top' && key !== 'bottom') throw fail('moveItem', 'the place names a key that is not before, after, top or bottom');
+    }
+    for (const edge of ['top', 'bottom']) {
+      if (place[edge] === undefined) continue;
+      if (typeof place[edge] !== 'boolean') throw fail('moveItem', `place.${edge} must be a boolean`);
+      if (place[edge] && (place.before !== undefined || place.after !== undefined || place[edge === 'top' ? 'bottom' : 'top'] === true)) {
+        throw fail('moveItem', `place.${edge} stands alone`);
+      }
+    }
+  }
+
+  /** The ids of the entries of `list` that hold `id` as their string id, counted (an object entry only). */
+  const idCount = (list, id) => {
+    let n = 0;
+    for (const e of list) if (isObj(e) && e.id === id) n++;
+    return n;
+  };
+
   async function moveItem(target, place = {}) {
     const t = resolveTarget('moveItem', target);
-    checkPlaceOption('moveItem', place);
+    checkMovePlace(place);
+    const edge = place.top === true ? 'top' : place.bottom === true ? 'bottom' : null;
     return saveTasks((list, ctx, extras) => {
       const at = t === GONE ? -1 : findAt(list, t);
       if (at === null) return unprintable();
@@ -2037,16 +2064,58 @@ export function createStore(options) {
       const item = list[at];
       const id = stringId(item);
       if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
+      // top and bottom only: another tab may have added a twin since the click, and the store acts on the first (the drop's before/after is unchanged)
+      if (edge !== null && id !== null && idCount(list, id) > 1) return early('refused', { reason: 'repeated', ids: [id] });
       const from = placeOf(list, at);
       let to;
-      try {
-        to = moveInList(list, item, place); // its own finds print the item (and every entry, for an item with no id)
-      } catch {
-        return unprintable();
+      if (edge !== null) {
+        to = edge === 'top' ? 0 : list.length - 1;
+        if (to !== at) {
+          list.splice(at, 1);
+          list.splice(to, 0, item);
+        }
+      } else {
+        try {
+          to = moveInList(list, item, place); // its own finds print the item (and every entry, for an item with no id)
+        } catch {
+          return unprintable();
+        }
       }
       extras.id = id;
       extras.from = from;
       return to === at ? null : list;
+    });
+  }
+
+  /**
+   * v1.4.2 (item 2): exchange the places of two items in one write. `a` and `b` are different non-empty ids. Both are found on the fresh list
+   * (one or none: `missing`, naming the ids not found), neither id is held by more than one object entry (`refused` / `repeated`: another tab
+   * may have added a twin since the click) and neither item holds inline data (`refused` / `inline`, §4.4). Everything between the two stays
+   * where it is. Stamps nothing (§4.3). Result extras: `ids: [a, b]`, `at: [i, j]` (`a`'s index and `b`'s before the swap) and `from`: the
+   * place of each (`placeOf`) before the exchange, which `undoSwap` reads.
+   */
+  async function swapItems(a, b) {
+    if (typeof a !== 'string' || a === '') throw fail('swapItems', 'a must be a non-empty id');
+    if (typeof b !== 'string' || b === '') throw fail('swapItems', 'b must be a non-empty id');
+    if (a === b) throw fail('swapItems', 'a and b must be different ids');
+    return saveTasks((list, ctx, extras) => {
+      const i = findAt(list, a);
+      const j = findAt(list, b);
+      if (i === null || j === null) return unprintable();
+      if (i < 0 || j < 0) return early('missing', { missing: [...(i < 0 ? [a] : []), ...(j < 0 ? [b] : [])] });
+      const repeated = [a, b].filter((id) => idCount(list, id) > 1);
+      if (repeated.length > 0) return early('refused', { reason: 'repeated', ids: repeated });
+      const inline = [];
+      if (holdsInlineData(list[i])) inline.push(a);
+      if (holdsInlineData(list[j])) inline.push(b);
+      if (inline.length > 0) return early('refused', { reason: 'inline', ids: inline });
+      extras.ids = [a, b];
+      extras.at = [i, j];
+      extras.from = [placeOf(list, i), placeOf(list, j)];
+      const first = list[i];
+      list[i] = list[j];
+      list[j] = first;
+      return list;
     });
   }
 
@@ -2838,6 +2907,7 @@ export function createStore(options) {
     deleteItems,
     reinsertItems,
     moveItem,
+    swapItems,
     clearCompleted,
     clearPastEvents,
     mutateKey,
