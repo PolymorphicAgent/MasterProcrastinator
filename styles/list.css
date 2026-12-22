@@ -101,6 +101,15 @@ ul.cards {
   opacity: .6;
 }
 
+/* v1.4.3 (item 10): the selection box is on every card and shown only in select mode (Part 5 styles it and hides the card's other controls). */
+.selbox {
+  display: none;
+}
+
+body.selecting .selbox {
+  display: inline-flex;
+}
+
 .card .thumb {
   flex: none;
   width: 44px;
