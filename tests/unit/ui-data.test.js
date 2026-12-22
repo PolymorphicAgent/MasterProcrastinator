@@ -90,10 +90,13 @@ function world(over = {}) {
   const toast = (doc, opts) => { log.toasts.push(opts); return { close() {} }; };
   const save = (doc, blob, name) => { log.saves.push(name); };
   Object.assign(w, over.world ?? {});
-  const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save });
+  const clockFns = new Set();
+  const onClock = (fn) => { clockFns.add(fn); return () => clockFns.delete(fn); };
+  const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save, onClock });
   return {
     dom, log, w, st, store, io, exporter, storage, copy, gate, dialogs, build, setConfirm: (v) => { confirmAnswer = v; },
     emit: (name) => w.listeners.get(name)?.({}),
+    clockFns, tickClock: () => { for (const fn of [...clockFns]) fn(); },
   };
 }
 
@@ -591,6 +594,33 @@ describe('Past & dismissed events (v1.4.0, item 16)', () => {
     w.emit('change');
     assert.equal(textOf(data), 'Past & dismissed events: 1');
     assert.equal(off(clearBtn(data)), false);
+  });
+
+  test('FX10-3: the row and the button follow the page\'s clock with no store event: an event that goes over is counted and its Clear enabled; dispose unsubscribes', () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    w.w.views = [ev({ id: 'e', index: 0, due: '2026-12-19', dueTime: '12:00', endTime: '13:00' })];
+    const data = w.build();
+    assert.equal(w.clockFns.size, 1, 'one registration with the page\'s clock');
+    assert.equal(textOf(data), 'Past & dismissed events: 0');
+    assert.equal(off(clearBtn(data)), true);
+    assert.equal(clearBtn(data).getAttribute('title'), 'Nothing to clear.');
+    mock.timers.setTime(at(19, 13, 0)); // the end passes: no write, so no store event
+    w.tickClock();
+    assert.equal(textOf(data), 'Past & dismissed events: 1');
+    assert.equal(off(clearBtn(data)), false);
+    assert.equal(clearBtn(data).getAttribute('title'), null);
+    data.dispose();
+    assert.equal(w.clockFns.size, 0, 'dispose unsubscribes');
+  });
+
+  test('buildData: onClock is optional and must be a function', () => {
+    const w = world();
+    const data = w.build();
+    data.dispose();
+    const probe = (onClock) => { const dom = createFakeUiDom(); return buildData(dom.doc, { store: w.store, io: w.io, exporter: w.exporter, storage: w.storage, copy: null, mode: 'preview', onClock }); };
+    assert.throws(() => probe(5), /^TypeError: buildData: onClock must be a function/);
+    probe(undefined).dispose();
   });
 
   test('buildData needs clearPastEvents on the store', () => {

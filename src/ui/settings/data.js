@@ -1,9 +1,11 @@
 // Settings > Data (roadmap section 7 v1.3.8; the brief's items 13, 15, 17, 18 and 19's row): F3's Data panel grown by the roadmap. Text only: every string is put in
 // the page with `textContent` or as an attribute value, and no color is written here (the sheet is styles/data.css; this file adds no rule).
 //
-//   const data = buildData(document, { store, io, exporter, storage, copy, mode, dialogs, toast, save });   data.element, data.dispose()
+//   const data = buildData(document, { store, io, exporter, storage, copy, mode, dialogs, toast, save, onClock });   data.element, data.dispose()
 //   askDeleteCopy(document, dialogs)   the copy question (a promise of true only for Delete), shared with Welcome's "Delete it now"
 //
+// `onClock` (v1.4.0, optional): `onClock(fn)` registers `fn` for the list's clock and returns its unsubscribe; the page calls it when an event ends or the day changes, so the
+// events row and its Clear button follow the clock (no second timer here, FX10-3).
 // `store`, `io`, `exporter` (the page's single-flight export), `storage` (`createStorageInfo()`) and `copy` (the preview copy of core/previewcopy.js, `null` in
 // preview mode) are the page's; `dialogs` (`{ openDialog, confirmDialog }`), `toast` and `save` are the test seams of v1.3.7's L5 (the page passes none).
 //
@@ -64,7 +66,7 @@ export function buildData(doc, options) {
   if (!isObj(doc) || !isFn(doc.createElement)) throw fail('doc must be a document');
   if (!isObj(options)) throw fail('options must be an object');
   const {
-    store, io, exporter, storage, copy, mode, dialogs = { openDialog: defaultOpen, confirmDialog: defaultConfirm }, toast = showToast, save = saveFile,
+    store, io, exporter, storage, copy, mode, dialogs = { openDialog: defaultOpen, confirmDialog: defaultConfirm }, toast = showToast, save = saveFile, onClock,
   } = options;
   if (!isObj(store) || !['state', 'tasks', 'group', 'on', 'mutateKey', 'clearCompleted', 'clearPastEvents', 'listBackups', 'deleteBackup'].every((n) => isFn(store[n]))) {
     throw fail('store must be a store');
@@ -77,6 +79,7 @@ export function buildData(doc, options) {
   if (!isObj(dialogs) || !isFn(dialogs.openDialog) || !isFn(dialogs.confirmDialog)) throw fail('dialogs must have openDialog and confirmDialog');
   if (!isFn(toast)) throw fail('toast must be a function');
   if (!isFn(save)) throw fail('save must be a function');
+  if (onClock !== undefined && !isFn(onClock)) throw fail('onClock must be a function');
 
   const make = (tag, className, text) => {
     const node = doc.createElement(tag);
@@ -703,6 +706,7 @@ export function buildData(doc, options) {
   }
   syncAll();
   unsubscribers.push(store.on('state', syncAll), store.on('change', syncAll), exporter.onChange(syncAll));
+  if (onClock !== undefined) unsubscribers.push(onClock(syncAll)); // an event that ends with no write: the rows and gates follow isPastEvent at the new time
   refreshBackups();
 
   return Object.freeze({

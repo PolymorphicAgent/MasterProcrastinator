@@ -460,11 +460,27 @@ async function start() {
     S.copy = createPreviewCopy({ adapters, copyAdapter: createPreviewCopyAdapter(), files: () => store.fileStore(), io: S.io });
     S.copy.status().catch(throwLater); // it never rejects but for a wrong argument of its own
   }
-  S.data = Object.freeze({ store, io: S.io, exporter: S.exporter, storage: S.storage, copy: S.copy });
+  // The list's clock also wakes what is open on the page and shows the time's effect (the Data tab's events row): `onClock(fn)` registers one, no second timer.
+  const clockHooks = new Set();
+  const onClockHook = (fn) => {
+    clockHooks.add(fn);
+    return () => { clockHooks.delete(fn); };
+  };
+  const clockWake = () => {
+    render();
+    for (const fn of [...clockHooks]) {
+      try {
+        fn();
+      } catch (err) {
+        throwLater(err);
+      }
+    }
+  };
+  S.data = Object.freeze({ store, io: S.io, exporter: S.exporter, storage: S.storage, copy: S.copy, onClock: onClockHook });
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
   S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
-  S.list = createList(document, { store, files, sort: S.sort, filter: S.filter, raster, onExport: () => S.exporter.run(), onClock: () => render() });
+  S.list = createList(document, { store, files, sort: S.sort, filter: S.filter, raster, onExport: () => S.exporter.run(), onClock: clockWake });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),

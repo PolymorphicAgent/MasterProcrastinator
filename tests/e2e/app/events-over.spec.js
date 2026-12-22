@@ -8,13 +8,15 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   EO1  the clock armed at midnight only (the card stays in Active at 14:00:02)
 //   EO5  no `visibilitychange` handler (the card stays in Active when the page is shown again)
+//   EO6  the Data tab not registered with the page's clock (the row stays at 0 and Clear stays disabled)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
-import { cardOfApp, cardTitles, noWebGL, pastSummary, seedList, storeIdle, waitBooted } from './support.js';
+import { DATA_WORDS } from '../../../src/ui/data-model.js';
+import { cardOfApp, cardTitles, noWebGL, openData, pastSummary, seedList, storeIdle, waitBooted } from './support.js';
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
@@ -144,4 +146,18 @@ test('EO5. a page that was hidden when the event ended catches up when it is sho
   await titlesAre(page, 'active', ['Evening', 'A task']);
   await titlesAre(page, 'past', ['Ends at two']);
   await expect(page.locator('#active-count')).toHaveText('2');
+});
+
+test('EO6. Settings > Data open while an event ends: the events row and Clear past & dismissed events follow the list\'s clock, with no reopen (FX10-3)', async ({ page }) => {
+  await openAt(page, eventsOf(), new Date(2026, 11, 19, 13, 59, 30));
+  const dialog = await openData(page, 'completed');
+  const row = dialog.locator('.completed-text').nth(1);
+  const clear = dialog.getByRole('button', { name: DATA_WORDS.clearEvents, exact: true });
+  await expect(row).toHaveText('Past & dismissed events: 0');
+  await expect(clear).toHaveAttribute('aria-disabled', 'true');
+  await expect(clear).toHaveAttribute('title', DATA_WORDS.nothingToClear);
+  await page.clock.runFor(32_000); // 14:00:02: the first event is over
+  await expect(row).toHaveText('Past & dismissed events: 1');
+  await expect(clear).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(clear).not.toHaveAttribute('title', /./);
 });
