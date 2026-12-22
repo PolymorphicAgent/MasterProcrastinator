@@ -16,16 +16,18 @@
 //   classicCard(page, title), classicTitles(page), setChecked(locator, checked)   a classic card, every classic card's title (active list, then completed), a checkbox
 //   storedItem(page, id)            the item of `hw.tasks` with this id (parsed), or undefined
 //   freshContext(browser, testInfo, now)  a second, empty browser context of the same project (its viewport and touch), guarded, without WebGL, its clock fixed at `now`
+//
+// v1.4.1 (dates-tabs.spec.js) adds `addClassicTask(page, { title, due, description, color })`: classic's New Task, fill, Save (classic's `addTask`).
 
 import { expect } from '@playwright/test';
 import { REAL_URL } from '../../helpers/urls.js';
 import { createGuard } from '../../helpers/guard.js';
 import { STORAGE_SPY, cardOf, holdStale, openClassic, spyLog } from '../classic/store-support.js';
-import { fillDialog, openEdit as openClassicEdit, setChecked } from '../classic/tasks-support.js';
+import { addTask, fillDialog, openEdit as openClassicEdit, setChecked } from '../classic/tasks-support.js';
 import { noWebGL, storedList, waitBooted } from './support.js';
 
 export { STORAGE_SPY, holdStale, openClassic, spyLog, openClassicEdit, setChecked };
-export { fillDialog as fillClassicDialog, cardOf as classicCard };
+export { fillDialog as fillClassicDialog, cardOf as classicCard, addTask as addClassicTask };
 
 /** Open the root (`REAL_URL`) in a new page of the context, ready. `stale`: it hears no `storage` event. `spy`: the Storage spy is on from its first script. */
 export async function openV2(context, { stale = false, spy = false } = {}) {
