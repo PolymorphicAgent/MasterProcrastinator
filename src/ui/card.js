@@ -15,7 +15,7 @@
 // `h3.title` and `span.due`, `div.desc`, `div.attachments`, `div.foot` with `div.acts` (the Edit button, then ⋯) and `span.metaline`) and a hidden reason node.
 // **The metaline (v1.4.1, item 6; F3)** holds, in this order, `span.completed` (`doneOn`), `span.rembell` (`🔔 n` in an `aria-hidden` span, the text in a visually hidden
 // `span.rembell-text` and as `title`), `span.created`, then the inline mark; a piece exists only while its model field is not null, and `updateCard` inserts one before
-// the next present piece in that order (never appends). **The handle during the hold:** a completed task card keeps its `.drag-handle` while `model.held` is true.
+// the next present piece in that order (never appends). **The handle during the hold:** a completed task card keeps its `.drag-handle` while `model.held` is true, and `cardModel` keeps a held card's Active due label and a null `doneOn`, so the card's height and the places of its checkbox and title do not change at the click (FX11-1).
 // **An event's card (v1.4.0, item 8; F3's `cardHTML`)** is `li.card.event` (`past` when past; never `done`, which strikes the title): in place of the checkbox a
 // `span.evmark` (`◷`, `⊘` when dismissed; `aria-hidden`), in place of the picture a `div.thumb.datebadge` (`aria-hidden`, a `b` month and a `span` day), and in
 // `div.content` after the row a `span.evtag` and, when the event has a location, a `span.loc`; its bar is Edit, `✕ Dismiss` (Active) or `↺ Restore` (Past and

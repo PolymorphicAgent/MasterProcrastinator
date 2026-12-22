@@ -1496,6 +1496,26 @@ describe('cardModel: the completed line, the created line, the bell and the hold
     assert.equal(m({}).held, false);
   });
 
+  test('FX11-1: a held completed task keeps its pre-check layout: the Active due label and no doneOn; the end of the hold changes both', () => {
+    const raw = { due: '2026-12-19', dueTime: '14:00', completed: true, completedAt: dec2 };
+    const held = m(raw, { held: true });
+    const open = m({ ...raw, completed: false });
+    assert.deepEqual({ ...held.due }, { ...open.due }, 'the label is the open task\'s');
+    assert.match(held.due.text, /^Today 2:00 PM • /);
+    assert.equal(held.doneOn, null);
+    assert.equal(held.completed, true, 'still checked');
+    assert.equal(held.held, true);
+    const ended = m(raw);
+    assert.equal(ended.due.text, 'Dec 19, 2026 2:00 PM');
+    assert.equal(ended.doneOn, 'completed Dec 2');
+    assert.equal(sameModel(held, ended), false);
+    assert.equal(m({ ...raw, due: '2026-12-31', dueTime: null }, { held: true }).due.text.startsWith('Dec 31, 2026 • '), true, 'an untimed, dated task');
+    assert.equal(m({ completed: true, completedAt: dec2 }, { held: true }).due.text, WORDS.noDate, 'no date');
+    // an event is never held, and a held flag on an open task changes nothing
+    assert.equal(cardModelAt(ev({ completed: true, completedAt: dec2 }), ctxAt({ held: true })).due.state, 'none');
+    assert.deepEqual({ ...m({ due: '2026-12-24' }, { held: true }).due }, { ...m({ due: '2026-12-24' }).due });
+  });
+
   test('the model with the new fields stays frozen, and the three lines are plain strings', () => {
     const done = m({ completed: true, completedAt: dec2, due: '2026-12-24', reminders: [60] }, { showCreated: true });
     assert.equal(Object.isFrozen(done), true);

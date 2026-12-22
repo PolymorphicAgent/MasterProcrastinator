@@ -414,7 +414,9 @@ function shortDateOf(ms, today) {
  * v1.4.1 (item 3) adds `doneOn` (a completed **task**: `completedOn(date)` of its `completedAt`, or `completedUnknown` when that is not a usable instant; else null;
  * never stamped), `created` (with `ctx.showCreated === true`: `createdOn(date)` of `createdAt` or `createdUnknown`, both kinds; else null), `bell` (a showing,
  * dated item with at least one lead time: frozen `{ count, text }`, the labels in stored order; else null: completed, dismissed, past and undated items have none)
- * and `held` (`ctx.held === true`: the card stays in Active after a check-off). `due` is `dueLabel(view, today, now)`.
+ * and `held` (`ctx.held === true`: the card stays in Active after a check-off). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
+ * keeps its pre-check layout for the hold (FX11-1): its `due` is the Active label (`dueLabel` of the same date and time as an open task) and `doneOn` is null; both change when the hold ends,
+ * so the checkbox, the title and the next card do not move at the click (`completed` stays true: checked, `.done`).
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
@@ -427,6 +429,7 @@ export function cardModel(view, ctx = {}) {
   const dismissed = event && view.completed === true;
   const over = event && isEventOver(view, now);
   const past = isPastEvent(view, now); // the one predicate (FX10-7); `dismissed` and `over` stay for the tag
+  const holding = held === true && !event && view.completed === true; // FX11-1: a held card keeps its pre-check layout until the hold ends
   const leads = (Array.isArray(view.reminders) ? view.reminders : []).filter((m) => Number.isSafeInteger(m) && m >= 0);
   const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
     name: typeof a.name === 'string' && a.name !== '' ? a.name : WORDS.fileName,
@@ -439,7 +442,7 @@ export function cardModel(view, ctx = {}) {
     title: shownTitle(view),
     completed: view.completed === true,
     color: typeof view.color === 'string' ? view.color : null,
-    due: dueLabel(view, today, now),
+    due: holding ? dueLabel({ due: view.due, dueTime: view.dueTime, completed: false }, today, now) : dueLabel(view, today, now),
     description: typeof view.description === 'string' ? view.description : '',
     iconId: !event && files === true && typeof view.iconId === 'string' ? view.iconId : null,
     inlineIcon: typeof view.inlineIcon === 'string' && view.inlineIcon !== '',
@@ -457,7 +460,7 @@ export function cardModel(view, ctx = {}) {
     badge: event ? badgeOf(view.due) : null,
     canDismiss: event && !past,
     canRestore: dismissed && !over,
-    doneOn: !event && view.completed === true ? (shortDateOf(view.completedAt, today) === '' ? WORDS.completedUnknown : WORDS.completedOn(shortDateOf(view.completedAt, today))) : null,
+    doneOn: !event && !holding && view.completed === true ? (shortDateOf(view.completedAt, today) === '' ? WORDS.completedUnknown : WORDS.completedOn(shortDateOf(view.completedAt, today))) : null,
     created: showCreated === true ? (shortDateOf(view.createdAt, today) === '' ? WORDS.createdUnknown : WORDS.createdOn(shortDateOf(view.createdAt, today))) : null,
     bell: view.completed !== true && !past && isDate(view.due) && leads.length > 0 ? Object.freeze({ count: leads.length, text: WORDS.reminders(leads.map(leadLabel)) }) : null,
     held: held === true,

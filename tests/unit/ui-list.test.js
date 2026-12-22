@@ -2636,19 +2636,24 @@ describe('the hold of a checked-off task (item 7; R4)', () => {
   const summaryOf = (m) => m.root.children[1].children[0].textContent;
 
   test('the card stays in Active while held: checked, done, completing, its handle in place; the counts have moved; nothing is delayed', async () => {
-    const m = mount({ list: three(), holdMs: () => 600 });
-    completing(m);
+    const m = mount({ list: [task('a', { title: 'One', due: '2026-12-24' }), ...three().slice(1)], holdMs: () => 600 });
+    m.store.script.updateItem = () => {
+      m.store.setList(m.store.list.map((t) => (t.id === 'a' ? { ...t, completed: true, completedAt: NOW } : t)));
+      return { status: 'written', id: 'a', before: { values: { completed: false }, absent: [] }, after: { values: { completed: true }, absent: [] }, ctx: {} };
+    };
     const li = m.card('One');
     const handle = li.byClass('drag-handle')[0];
+    const dueBefore = li.byClass('due')[0].textContent;
     controlOf(li, 'chk').click();
     assert.deepEqual(m.store.calls, [['updateItem', 'a', { completed: true }]], 'the write was made at the click');
+    assert.equal(li.byClass('due')[0].textContent, dueBefore, 'the due label is the open task\'s for the hold (FX11-1)');
     assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'held, before the action even resolved');
     assert.equal(m.card('One'), li, 'the same card element');
     assert.ok(li.classList.contains('done') && li.classList.contains('completing'));
     assert.equal(controlOf(li, 'chk').checked, true);
     assert.equal(li.byClass('drag-handle')[0], handle, 'the handle keeps its place');
     assert.equal(summaryOf(m), 'Completed (1)', 'the count comes from the views, not the held sections');
-    assert.equal(li.byClass('completed')[0].textContent, 'completed Dec 19');
+    assert.equal(li.byClass('completed').length, 0, 'no completed line during the hold (the card keeps its layout: FX11-1)');
     await microtasks();
     assert.deepEqual(m.titles('active'), ['One', 'Two', 'Three'], 'the action resolving does not end the hold');
     mock.timers.tick(599);
@@ -2657,6 +2662,8 @@ describe('the hold of a checked-off task (item 7; R4)', () => {
     assert.deepEqual(m.titles('active'), ['Two', 'Three']);
     assert.deepEqual(m.titles('completed'), ['One']);
     assert.equal(m.card('One').classList.contains('completing'), false, 'completing is gone after the move');
+    assert.equal(m.card('One').byClass('completed')[0].textContent, 'completed Dec 19', 'the completed line comes with the move');
+    assert.notEqual(m.card('One').byClass('due')[0].textContent, dueBefore, 'and the completed task\'s due label');
     assert.equal(m.card('One').byClass('drag-handle').length, 0, 'and so is the handle');
     assert.equal(m.card('One'), li, 'still the same element');
   });

@@ -524,7 +524,7 @@ ul.cards {
 /* ---------- the check-off animation (v1.4.1, R4) ---------- */
 /* A task the user just checked off stays in Active for the hold (600 ms, list.js) and plays this once: the checkbox pops and the card glows --accent. Only
    `transform` and `box-shadow` move, so nothing changes layout and nothing the pointer is over shifts; no `opacity` (a faded card would take --muted under
-   4.5:1). The handle is hidden but keeps its place until the card moves, so the checkbox, the picture and the text stay where they were. */
+   4.5:1). The handle is hidden but keeps its place, and `cardModel` keeps the Active due label and no `completed` line for the hold (FX11-1), so the card's height, the checkbox, the picture and the text stay where they were until the card moves. */
 .card.completing {
   animation: completing-glow 560ms ease-out 1;
 }

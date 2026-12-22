@@ -325,7 +325,13 @@ test('DL7. checking a task off: it stays in Active for 0.6 s with its place kept
   const box = card.getByRole('checkbox', { name: WORDS.markComplete(title), exact: true });
   await expect(page.locator('#active-count')).toHaveText(String(ACTIVE.length));
   await expect(completedSummary(page)).toHaveText(`Completed (${COMPLETED.length})`);
-  const xOf = async () => ({ chk: (await box.boundingBox()).x, title: (await card.locator('.title').boundingBox()).x });
+  // FX11-1: the held card keeps its whole layout, so its box, the checkbox, the title and the next card are measured on both axes
+  const next = page.locator('#list li.card').filter({ has: page.locator('.title', { hasText: 'Essay draft' }) }).first();
+  // the checkbox's centre, not its top edge: its pop scales it about its left-centre
+  const xOf = async () => {
+    const [c, k, t, n] = await Promise.all([card.boundingBox(), box.boundingBox(), card.locator('.title').boundingBox(), next.boundingBox()]);
+    return { chk: k.x, chkY: k.y + k.height / 2, title: t.x, titleY: t.y, cardY: c.y, cardH: c.height, nextY: n.y };
+  };
   const before = await xOf();
   await box.focus();
   await box.click();
@@ -342,6 +348,8 @@ test('DL7. checking a task off: it stays in Active for 0.6 s with its place kept
   const during = await xOf();
   expect(Math.abs(during.chk - before.chk), 'the checkbox did not move under the pointer').toBeLessThanOrEqual(0.5);
   expect(Math.abs(during.title - before.title), 'the title did not move').toBeLessThanOrEqual(0.5);
+  for (const k of ['chkY', 'titleY', 'cardY', 'cardH', 'nextY']) expect(Math.abs(during[k] - before[k]), `${k}: nothing of the held card or the next card moved (before ${before[k]}, during ${during[k]})`).toBeLessThanOrEqual(0.5);
+  await expect(card.locator('.completed'), 'no completed line during the hold').toHaveCount(0);
   expect(await cardTitles(page, 'active'), 'the hold lasts 0.6 s: 0.5 s in, it is still in Active').toContain(title);
   await page.clock.runFor(700);
   await titlesAre(page, 'completed', [title, ...COMPLETED]);
