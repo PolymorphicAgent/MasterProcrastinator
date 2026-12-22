@@ -18,7 +18,8 @@ import { sealedLocal } from '../../helpers/seal.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, noWebGL, openEdit, pastSummary, seedApp, seedFixtureLocal, seedList, storedList, taskDialog, untestable, waitBooted,
+  canStoreBlob, cardOfApp, cardTitles, fixtureLocalOf, noWebGL, openEdit, pastSummary, seedApp, seedFixtureLocal, seedList, storedList, taskDialog, untestable, waitBooted,
+  withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -44,6 +45,7 @@ const fieldsOf = (dialog) => ({
   date: dialog.getByLabel('Date', { exact: true }), // the control's name while Event is pressed
   location: dialog.getByRole('textbox', { name: 'Location', exact: true }),
   start: dialog.getByLabel('Start time', { exact: true }),
+  dueTime: dialog.getByLabel('Due time', { exact: true }), // v1.4.1: the same input while Task is pressed
   end: dialog.getByLabel('End time', { exact: true }),
   task: dialog.getByRole('button', { name: 'Task', exact: true }),
   event: dialog.getByRole('button', { name: 'Event', exact: true }),
@@ -248,7 +250,11 @@ test('ED4. event to task keeps location and times stored; task to event needs a 
   let f = fieldsOf(dialog);
   await f.task.click();
   await expect(f.location).toBeHidden();
-  await expect(f.start).toBeHidden();
+  // Changes on purpose in v1.4.1: the event's start shows as the task's `Due time` (kept, never sent unless changed); the end input stays hidden
+  await expect(f.start).toHaveCount(0);
+  await expect(f.dueTime).toBeVisible();
+  await expect(f.dueTime).toHaveValue('14:00');
+  await expect(f.end).toBeHidden();
   await expect(dialog).toHaveAccessibleName(TASK_WORDS.editTitle);
   await f.event.click();
   await expect(f.location, 'switching back shows the stored values').toHaveValue('Room 204, Engineering Hall');
@@ -359,7 +365,8 @@ test('ED5. the undated event can be saved only with a date or as a task', async 
 // ---------- ED6: a read-only store ----------
 
 test('ED6. a newer schema opens View event with the segment disabled and every control read-only', async ({ page }) => {
-  await seedFixtureLocal(page, 'v2-future');
+  // Changes on purpose in v1.4.1: `v2-future` stores `showCreated: true` (created lines on every card); ED6 is not about it, so it seeds `false`
+  await seedFixtureLocal(page, 'v2-future', { local: withSettings(fixtureLocalOf('v2-future'), { showCreated: false }) });
   await page.addInitScript(STORAGE_SPY);
   await page.clock.setFixedTime(NOW);
   await page.goto(REAL_URL);

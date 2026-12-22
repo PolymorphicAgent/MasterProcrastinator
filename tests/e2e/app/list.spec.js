@@ -117,6 +117,7 @@ test('L1b. the due label and its class, the stored sort, the sections: v2-classi
   // Changes on purpose in v1.4.0: an event's label is its weekday date and times with no relative text and no overdue or today colour (F3), Completed
   // holds completed tasks only and the dismissed undated event is in Past & dismissed events. (seedApp seeds the list only: the fixture's own
   // `filterType: 'events'` is seeded in L1d.)
+  // Changes on purpose in v1.4.1: a task's due time shows in its label (the completed task's `dueTime` 17:00 reads `Dec 18, 2026 5:00 PM`).
   await seedApp(page, 'v2-classic-edited', { local: { 'mp.settings': JSON.stringify({ sort: 'dueAsc' }) } });
   await openList(page, { now: new Date(2026, 11, 22, 10, 0, 0) });
   await expect(page.locator('#search-bar')).toBeVisible();
@@ -138,7 +139,7 @@ test('L1b. the due label and its class, the stored sort, the sections: v2-classi
   // Completed keeps the stored order and shows only the date, whatever the state; its events are in Past
   await titlesAre(page, 'completed', ['Completed by classic 1.0', 'Task with every v2 field']);
   await titlesAre(page, 'past', ['Dismissed event with an empty date']);
-  await expect(due('Completed by classic 1.0')).toHaveText('Dec 18, 2026');
+  await expect(due('Completed by classic 1.0')).toHaveText('Dec 18, 2026 5:00 PM');
   await expect(due('Completed by classic 1.0')).toHaveClass('due');
   await expect(completedSummary(page)).toHaveText('Completed (2)');
   await expect(pastSummary(page)).toHaveText(WORDS.pastSummary(1));
@@ -150,7 +151,9 @@ test('L1b. the due label and its class, the stored sort, the sections: v2-classi
 test('L1d. v2-classic-edited seeded with its own settings: the bar is open with Events selected and only events show', async ({ page }) => {
   // The fixture stores `filterType: 'events'` (item 19); seeded as it is (every other spec seeds the list only, or `filterType: 'all'`), a stored
   // type opens the bar at load, writes nothing and shows only events (B27's rule: a stored "Events" never hides tasks silently).
-  const local = withSettings(fixtureLocalOf('v2-classic-edited'), {});
+  // Changes on purpose in v1.4.1: the fixture also stores `showCreated: true`, which now draws a created line on every card; this test is not about that
+  // (dates-list.spec.js DL8 is), so it seeds `showCreated: false`.
+  const local = withSettings(fixtureLocalOf('v2-classic-edited'), { showCreated: false });
   expect(local['mp.settings'].filterType, 'the fixture is pinned').toBe('events');
   await seedApp(page, 'v2-classic-edited', { local });
   await page.addInitScript(STORAGE_SPY);
@@ -287,6 +290,9 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
   await expect(completedSummary(page)).toHaveText('Completed (1)');
   await expect(completedSummary(page), 'the arrow glyph is decoration, not part of the name (FX6-5)').toHaveAccessibleName('Completed (1)');
   await completedSummary(page).click();
+  // Changes on purpose in v1.4.1: the card just checked off stays in Active for the 0.6 s hold; wait until it is in Completed, so the click below is on the
+  // Completed card (`chkOf` takes the first card of that title) and not on the held one
+  await titlesAre(page, 'completed', ['Shares the icon only']);
   await chkOf(page, 'Shares the icon only').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.uncompleted}Undo`);
   await titlesAre(page, 'completed', []);
@@ -442,6 +448,9 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   const more = page.getByRole('button', { name: 'More options', exact: true });
   const menu = page.getByRole('menu', { name: 'More options', exact: true });
   const item = (name) => menu.getByRole('menuitem', { name });
+  // Changes on purpose in v1.4.1: the menu starts with "Show date created", a checkbox item (`menuitemcheckbox`, not counted among the five
+  // `menuitem`s), so Enter and Home open and land on it, and the items after it are one ArrowDown further.
+  const created = menu.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true });
   const input = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
   const sortSelect = page.getByRole('combobox', { name: 'Sort', exact: true });
   const typeSelect = page.getByRole('combobox', { name: 'Filter by type', exact: true });
@@ -452,6 +461,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await more.click();
   await expect(menu).toBeVisible();
   // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
+  await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(1);
+  await expect(created).toHaveAttribute('aria-checked', 'false');
   await expect(menu.getByRole('menuitem')).toHaveCount(5);
   await expect(menu.getByRole('menuitem')).toHaveText(['Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
@@ -483,9 +494,12 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
 
-  // the keyboard: Enter opens with the first item focused, Enter selects; ArrowUp opens with the last (Settings), End reaches it from the first
+  // the keyboard: Enter opens with the first item (Show date created) focused, ArrowDown reaches Search and Enter selects; ArrowUp opens with the last
+  // (Settings), End reaches it from the first
   await more.focus();
   await page.keyboard.press('Enter');
+  await expect(created).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(item(/^Search tasks…/)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(input).toBeFocused();
@@ -493,12 +507,14 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await more.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
   await expect(item(/^Filter…/)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(typeSelect).toBeFocused();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await expect(item(/^Sort…/)).toBeFocused();
@@ -513,7 +529,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('ArrowDown');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(item(/^Search tasks…/)).toBeFocused();
+  await expect(created).toBeFocused();
   await page.keyboard.press('End');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Enter');

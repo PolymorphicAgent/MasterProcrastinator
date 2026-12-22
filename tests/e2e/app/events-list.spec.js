@@ -27,8 +27,8 @@ import { fakes, legacy } from '../classic/inline-support.js';
 import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, noWebGL, openCardMenu, openData, pastSummary, seedApp, seedFixtureLocal, seedList, storedList,
-  storedSettings, storeIdle, untestable, waitBooted,
+  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, noWebGL, openCardMenu, openData, pastSummary, seedApp, seedFixtureLocal, seedList,
+  storedList, storedSettings, storeIdle, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -468,7 +468,8 @@ test('EL10. a kind: "note" item shows as a task, in Completed when completed', a
 // ---------- EL11: a read-only store ----------
 
 test('EL11. a newer schema: Dismiss is disabled with the store\'s reason and a click writes nothing', async ({ page }) => {
-  await seedFixtureLocal(page, 'v2-future');
+  // Changes on purpose in v1.4.1: `v2-future` stores `showCreated: true` (created lines on every card); EL11 is not about it, so it seeds `false`
+  await seedFixtureLocal(page, 'v2-future', { local: withSettings(fixtureLocalOf('v2-future'), { showCreated: false }) });
   await page.addInitScript(STORAGE_SPY);
   await page.clock.setFixedTime(NOW);
   await page.goto(REAL_URL);

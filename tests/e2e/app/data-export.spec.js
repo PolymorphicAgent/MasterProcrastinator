@@ -249,7 +249,10 @@ test('E4. the ⋯ menu has five items and "Export all tasks" comes before Settin
   expect(names.slice(0, 3)).toEqual(['Search tasks… search bar', 'Filter… by type', 'Sort… manual by default'].map((n) => n.replace('… ', '…')));
   expect(names[3]).toMatch(/^Export all tasks\s?Ctrl\+S$/);
   expect(names[4]).toBe('Settings');
-  await expect(page.getByRole('separator')).toHaveCount(1);
+  // Changes on purpose in v1.4.1: the menu starts with the checkbox "Show date created" (a `menuitemcheckbox`, not counted above) and a separator, so
+  // there are two separators (one after it, one before Export all tasks)
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('separator')).toHaveCount(2);
 
   // by mouse
   const byMouse = await downloadOf(page, () => page.getByRole('menuitem', { name: /^Export all tasks/ }).click());
