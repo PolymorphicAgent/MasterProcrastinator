@@ -438,11 +438,12 @@ async function start() {
     }
   });
   // The same for `mp.settings` (v1.4.1, item 10): an import, a restore or a Reset of it happens in this tab and raises no `storage` event, so "Show date created"
-  // reads the stored value again at once (a read only; the sort and the filter keep their v1.4.0 behaviour).
+  // reads the stored value again at once (a read only; the sort and the filter keep their v1.4.0 behaviour). It goes through the control's in-flight guard
+  // (`refreshFromStore`), never `refresh()` raw: the store's `change` of the control's own write must not put an earlier pick back (FX11-2).
   store.on('change', (e) => {
     if (e.what !== KEYS.settings || S.created === null) return;
     try {
-      S.created.refresh();
+      S.created.refreshFromStore();
     } catch (error) {
       throwLater(error);
     }

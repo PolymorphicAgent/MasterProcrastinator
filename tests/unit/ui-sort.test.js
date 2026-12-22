@@ -1121,6 +1121,45 @@ describe('createCreatedControl: change', () => {
     assert.equal(control.state().source, 'stored');
   });
 
+  test('FX11-2: two quick changes and the store\'s same-tab change after write 1 lands: refreshFromStore waits for the saves, the page keeps the last pick, and a failed write 2 keeps it', async () => {
+    const world = fakeLocal();
+    const control = createCreatedControl({ local: world.local });
+    const gates = [gate(), gate()];
+    const results = [{ status: 'written' }, { status: 'failed', cause: 'lock-wait' }];
+    let n = 0;
+    control.connect({
+      mutateKey: async () => {
+        const i = n; n += 1;
+        await gates[i].p;
+        if (i === 0) world.data.set(KEYS.settings, '{"showCreated":true}'); // write 1 lands in storage
+        return results[i];
+      },
+    });
+    const heard = [];
+    control.onChange((s) => heard.push(s.on));
+    const p1 = control.change(true);
+    const p2 = control.change(false);
+    assert.equal(control.state().on, false, 'the page shows the last pick at once');
+    gates[0].release();
+    await p1;
+    control.refreshFromStore(); // the store\'s `change` of write 1, while write 2 is still in flight
+    assert.equal(control.state().on, false, 'write 1 landing does not put its value back');
+    assert.deepEqual(heard, [true, false], 'the listeners never heard the stored true');
+    gates[1].release();
+    assert.deepEqual(await p2, { status: 'failed', cause: 'lock-wait' });
+    assert.equal(control.state().on, false, 'a failed write 2 keeps the page value, not the stored true');
+    assert.deepEqual(heard, [true, false]);
+    // idle: the call reads storage (an import in this tab)
+    control.refreshFromStore();
+    assert.deepEqual({ ...control.state() }, { on: true, stored: true, source: 'stored' });
+  });
+
+  test('FX11-2: main.js\' same-tab mp.settings hook goes through refreshFromStore, never refresh() raw', () => {
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    assert.match(main, /S\.created\.refreshFromStore\(\)/);
+    assert.equal(/S\.created\.refresh\(\)/.test(main), false, 'only lookAgain\'s optional-chained call (a bf-cache return is no save) may call refresh');
+  });
+
   test('CREATED_NOT_SAVED is the sentence of the brief', () => {
     assert.equal(CREATED_NOT_SAVED, "Couldn't save “Show date created”, so it shows on this page only.");
   });

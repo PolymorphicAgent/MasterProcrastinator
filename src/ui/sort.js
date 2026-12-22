@@ -211,6 +211,16 @@ function createSettingControl(options, config) {
     show(v[field], v.stored, 'stored');
   }
 
+  /**
+   * The same-tab store's `change` of `mp.settings` (an import, a restore, a Reset, and the control's own write): read storage again, unless a save is in flight. While one
+   * is, nothing is read (FX11-2): the page shows the user's last pick, the store's `change` of the save's own write must not put an earlier pick back, and the save's tail
+   * reads storage once it is done unless it failed (a failed save keeps the page's value). Writes nothing.
+   */
+  function refreshFromStore() {
+    if (inflight > 0) return;
+    refresh();
+  }
+
   function connect(s) {
     if (!hasFunctions(s, ['mutateKey'])) throw typeError('connect', 'store must have a mutateKey function');
     store = s;
@@ -266,7 +276,7 @@ function createSettingControl(options, config) {
     refresh();
   });
 
-  return Object.freeze({ state, change, connect, refresh, onChange });
+  return Object.freeze({ state, change, connect, refresh, refreshFromStore, onChange });
 }
 
 /** The type filter's controller (v1.4.0, item 11): the twin of `createSortControl` over `filterTypeOf` and `filterTypePatch`; see the header. */
@@ -286,7 +296,7 @@ export function createFilterControl(options) {
  * "Show date created"'s controller (v1.4.1, item 8): the twin of the type filter's over `showCreatedOf` and `showCreatedPatch` (no classic seed). `state()` is
  * `{ on, stored, source }` (a stored non-boolean shows off with `stored: false` and is never written); `change(on)` takes a boolean (else a TypeError), shows it at
  * once, then writes through `store.mutateKey` (name `showCreated`) only when it differs from what storage shows; resolves `saved`, `unchanged`, `page-only` or `failed`
- * (on `failed` the page's value stays shown, as the filter's does); `connect`, `refresh` and `onChange` as the sort's. It never writes at creation, at a refresh or on an event.
+ * (on `failed` the page's value stays shown, as the filter's does); `connect`, `refresh` and `onChange` as the sort's; `refreshFromStore()` is `refresh` that waits while a save is in flight (the same-tab store's `change`: FX11-2). It never writes at creation, at a refresh or on an event.
  */
 export function createCreatedControl(options) {
   return createSettingControl(options, {
