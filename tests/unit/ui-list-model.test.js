@@ -55,7 +55,7 @@ describe('importing the module in Node', () => {
     // Changes on purpose in v1.4.0 (item 6, point 13): the reasons and results that can name an event say "item".
     assert.equal(WORDS.undoChanged, 'Not undone: the item was changed in another tab.');
     assert.equal(WORDS.undoMissing, 'Nothing to undo: the item was deleted elsewhere.');
-    assert.equal(WORDS.undoBack, 'Nothing to undo: the task is already back.');
+    assert.equal(WORDS.undoBack, 'Nothing to undo: the item is already back.');
     assert.equal(WORDS.missing, 'That item was deleted in another tab.');
     assert.equal(WORDS.readOnly.unreadable, "Your saved tasks can't be read, so nothing can be changed.");
     assert.equal(WORDS.readOnly['schema-newer'], 'A newer version of the app saved your tasks. Reload this page to update.');
@@ -71,10 +71,11 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.movingReason, "This item's files are being moved into storage. Try again in a moment.");
     assert.equal(WORDS.noId, "This item can't be dragged until it has been changed once here (complete it or set a color).");
     assert.equal(WORDS.repeatedId, "This item shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.identicalTwin, "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.inlineNoId, "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.dragSearch, 'Clear the search to drag tasks.');
-    assert.equal(WORDS.dragSort, 'Choose Manual order to drag tasks.');
+    // Changes on purpose in v1.4.0 (FX10-5, point 13 completed): identicalTwin, inlineNoId, identicalTwinEdit, undoBack, dragSearch and dragSort say "item" / "drag items" too.
+    assert.equal(WORDS.identicalTwin, "This item has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.inlineNoId, "This item's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.dragSearch, 'Clear the search to drag items.');
+    assert.equal(WORDS.dragSort, 'Choose Manual order to drag items.');
     assert.equal(WORDS.unreadableList, "Your saved tasks can't be read, so none are shown. Nothing has been changed.");
     // v1.3.7 (item 7)
     assert.equal(WORDS.edit, 'Edit');
@@ -82,7 +83,7 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.added('x'), 'Added “x”');
     assert.equal(WORDS.saved('x'), 'Saved “x”');
     assert.equal(WORDS.repeatedEdit, "This item shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.");
-    assert.equal(WORDS.identicalTwinEdit, "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.identicalTwinEdit, "This item has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
     assert.equal(WORDS.filesDown, "File storage isn't available right now, so files can't be added.");
     assert.equal(WORDS.fileNotStored, "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved. Settings › Data shows what uses the space.");

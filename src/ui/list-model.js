@@ -65,10 +65,10 @@ export const WORDS = Object.freeze({
   nothingToClear: 'Nothing to clear.',
   // the results of an Undo
   undoSome: 'Undone. Changes made elsewhere were kept.',
-  // Changes on purpose in v1.4.0 (point 13): a reason or result that can name an event says "item".
+  // Changes on purpose in v1.4.0 (point 13, completed by FX10-5): a reason or result that can name an event says "item" (also undoBack, identicalTwin, inlineNoId, dragSearch, dragSort, identicalTwinEdit).
   undoChanged: 'Not undone: the item was changed in another tab.',
   undoMissing: 'Nothing to undo: the item was deleted elsewhere.',
-  undoBack: 'Nothing to undo: the task is already back.',
+  undoBack: 'Nothing to undo: the item is already back.',
   // errors of a result
   missing: 'That item was deleted in another tab.',
   readOnly: READ_ONLY,
@@ -84,13 +84,13 @@ export const WORDS = Object.freeze({
   movingReason: "This item's files are being moved into storage. Try again in a moment.",
   noId: "This item can't be dragged until it has been changed once here (complete it or set a color).",
   repeatedId: "This item shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.",
-  identicalTwin: "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.",
-  inlineNoId: "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
-  dragSearch: 'Clear the search to drag tasks.',
-  dragSort: 'Choose Manual order to drag tasks.',
+  identicalTwin: "This item has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.",
+  inlineNoId: "This item's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
+  dragSearch: 'Clear the search to drag items.',
+  dragSort: 'Choose Manual order to drag items.',
   dragFilter: 'Choose All types to drag items.',
   repeatedEdit: "This item shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.",
-  identicalTwinEdit: "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.",
+  identicalTwinEdit: "This item has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.",
   // the dialog's file failures (v1.3.7)
   filesDown: "File storage isn't available right now, so files can't be added.",
   fileNotStored: "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.",
