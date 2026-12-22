@@ -80,17 +80,19 @@ const taskWrites = async (page) => (await spyLog(page)).filter((w) => w.key === 
  * v1.4.2: an inline card's move controls refuse with `reason` (↑ and ⇄ of the bar, the three ⋯ items), and its entry in another card's picker is disabled with it.
  * Forced clicks on every one of them write nothing (the caller checks the writes). `pickerOwner` is the title of a card whose picker lists `titles`.
  */
-async function expectMoveRefused(page, titles, reason, pickerOwner) {
+async function expectMoveRefused(page, titles, reason, pickerOwner, { quick = false } = {}) {
+  // `quick` (LI5, where the files' puts are held and a put's deadline is 10 s): the attributes of the bar's buttons and the picker only, no click and no menu
   for (const title of titles) {
     for (const btn of [topButtonOf(page, title), swapButtonOf(page, title)]) {
       await expect(btn, title).toHaveAttribute('aria-disabled', 'true');
       await expect(btn).toHaveAttribute('title', reason);
-      if (await btn.isVisible()) {
+      if (!quick && await btn.isVisible()) {
         await cardOfApp(page, title).first().hover();
         await btn.click({ force: true });
         await expect(toastOf(page)).toHaveText(reason);
       }
     }
+    if (quick) continue;
     const menu = await openCardMenu(page, title);
     for (const name of ['Move to top', 'Move to bottom', 'Swap with…']) {
       await expect(itemMenu(menu, name), `${title}: ${name}`).toHaveAttribute('aria-disabled', 'true');
@@ -108,6 +110,7 @@ async function expectMoveRefused(page, titles, reason, pickerOwner) {
     await expect(entry, `${title}'s entry in ${pickerOwner}'s picker`).toHaveAttribute('aria-disabled', 'true');
     await expect(entry).toHaveAttribute('title', reason);
     await expect(entry).toHaveAccessibleDescription(reason);
+    if (quick) continue;
     await entry.click({ force: true });
     await expect(picker, 'a disabled entry does not close the picker').toBeVisible();
   }
@@ -269,7 +272,7 @@ test('LI5. while the files move the cards say so and refuse with that reason; on
   await box.click({ force: true });
   await expect(toastOf(page)).toHaveText(WORDS.movingReason);
   // Changes on purpose in v1.4.2: the move controls say the same while the files move, and the cards' picker entries are disabled with it
-  await expectMoveRefused(page, [ICON_TITLE, ONLY_TITLE], WORDS.movingReason, LIVE_TITLE);
+  await expectMoveRefused(page, [ICON_TITLE, ONLY_TITLE], WORDS.movingReason, LIVE_TITLE, { quick: true });
   // release at once (a put's deadline is 10 s), and the move finishes
   await releaseHeld(page);
   await expect(first.locator('.inline-mark')).toHaveCount(0);
