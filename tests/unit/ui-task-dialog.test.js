@@ -1841,11 +1841,23 @@ describe('Remind me: the field', () => {
     assert.deepEqual(g.saves[0].fields, { title: 'Renamed' }, 'the cleaned list is not the stored one, and neither is sent');
   });
 
-  test('FX11-5: a stored list of 20,000 lead times (the fake DOM needs more than the 5,000 of the brief to tell a quadratic pass from a linear one: the earlier code took 76 ms at 5,000) opens with one chip each, in ascending order, within a time bound (the chips are built in one linear pass)', () => {
-    const many = Array.from({ length: 20000 }, (_, i) => i * 7);
-    const t0 = performance.now();
-    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: many })] });
-    const took = performance.now() - t0;
+  test('FX11-5: a stored list of 20,000 lead times opens with one chip each, in ascending order, and the work is counted, not timed: the elements the array methods scan while it opens stay linear (the earlier code sorted the chip keys per entry: about n squared)', () => {
+    const n = 20000;
+    const many = Array.from({ length: n }, (_, i) => i * 7);
+    // every element an Array.prototype scan method is given while the dialog opens (a method's `length` is an upper bound of its work; no clock is read, so a loaded machine cannot fail it; `indexOf` is left out: the fake DOM's insertBefore uses it, and a browser's does not)
+    const names = ['sort', 'filter', 'includes', 'find', 'findIndex', 'some', 'every', 'slice', 'map', 'forEach', 'reduce'];
+    const originals = names.map((k) => [k, Array.prototype[k]]);
+    let scanned = 0;
+    for (const [k, fn] of originals) {
+      Object.defineProperty(Array.prototype, k, { value: function counted(...args) { scanned += this.length; return fn.apply(this, args); }, writable: true, configurable: true });
+    }
+    let f;
+    try {
+      f = open({ list: [raw('a', { due: '2026-12-19', reminders: many })] });
+    } finally {
+      for (const [k, fn] of originals) Object.defineProperty(Array.prototype, k, { value: fn, writable: true, configurable: true });
+    }
+    assert.ok(scanned <= 100 * n, `opening scanned ${scanned} array elements for ${n} entries (a linear pass is a few n; a per-entry scan is n squared, ${n * n / 2})`);
     const r = remUI(f);
     const chips = r.chips();
     const expected = many.filter((m) => m !== 60 && m !== 1440);
@@ -1854,7 +1866,6 @@ describe('Remind me: the field', () => {
     assert.deepEqual(r.box.children.slice(0, 2).map((c) => c.className), ['rem-opt', 'rem-opt'], 'the presets first');
     assert.equal(r.box.children.at(-1).className, 'rem-custom', 'the custom row last');
     assert.deepEqual(r.presets.map((c) => c.checked), [false, false], '1 day (1440) is not a multiple of 7 here; 60 is not either');
-    assert.ok(took < 400, `opening took ${Math.round(took)} ms`);
     f.handle.close('x');
   });
 
