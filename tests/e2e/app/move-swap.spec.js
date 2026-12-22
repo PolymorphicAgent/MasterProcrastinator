@@ -14,6 +14,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   MS2   the refocus of `restoreFocus` dropped (the focus falls to the body when the card moves)
 //   MS4   the picker built from the drawn view instead of the fresh facts (a held card is listed: MS7 fails too)
+//   MS4b  the .menu grid column or the label span's min-width / overflow-wrap or the hint's `flex: none` dropped (a 60-character unbroken title widens the picker, its hints leave the menu)
 //   MS5   the sort rule of `moveFacts` dropped (↑ and ⇄ enabled under a due date sort); the dim rule of list.css dropped (opacity 1)
 //   MS6   the first twin accepted (`moveRepeated` for the second one only)
 //   MS7   `canMove` taken from the section instead of the model (a held card keeps its buttons)
@@ -314,6 +315,35 @@ test('MS4. ⇄ opens the picker (ArrowDown), its heading, name and entries; a pi
   await expect(picker).toHaveCount(0);
   await expect(more).toBeFocused();
   expect(await rawList(page)).toBe(seeded);
+});
+
+test('MS4b. the picker with a long unbroken title: it does not scroll sideways, the title wraps inside it and every #n hint stays inside the menu', async ({ page }) => {
+  const long = `https://docs.example.org/document/d/${'W'.repeat(24)}/edit`.slice(0, 60);
+  expect(long).toHaveLength(60);
+  await seedList(page, [item('t_a', 'Alpha'), item('t_l', long), item('t_c', 'Charlie')]);
+  await openList(page);
+  const { picker } = await swapOf(page, 'Alpha');
+  await expect(picker).toBeVisible();
+  const entries = picker.getByRole('menuitem');
+  await expect(entries).toHaveCount(2);
+  const metrics = await picker.evaluate((menu) => {
+    const box = menu.getBoundingClientRect();
+    return {
+      scrollWidth: menu.scrollWidth,
+      clientWidth: menu.clientWidth,
+      hints: [...menu.querySelectorAll('.hint')].map((h) => {
+        const r = h.getBoundingClientRect();
+        return { text: h.textContent, left: r.left - box.left, right: box.right - r.right };
+      }),
+    };
+  });
+  expect(metrics.scrollWidth, 'no sideways scroll').toBeLessThanOrEqual(metrics.clientWidth);
+  expect(metrics.hints.map((h) => h.text)).toEqual(['#2', '#3']);
+  for (const h of metrics.hints) {
+    expect(h.left, `the hint ${h.text} starts inside the menu`).toBeGreaterThanOrEqual(0);
+    expect(h.right, `the hint ${h.text} ends inside the menu`).toBeGreaterThanOrEqual(0);
+  }
+  await expect(entries.nth(0)).toHaveAccessibleName(new RegExp(`^${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+#2$`));
 });
 
 // ---------- MS5: the refusals under a sort, a search and a type ----------
