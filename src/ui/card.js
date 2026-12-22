@@ -5,12 +5,12 @@
 //                                     images of a kept card survive a redraw
 //   fillFiles(el, scope, isCurrent)   asks `scope` (one draw's blob-cache scope) for every file the card shows, synchronously, and fills the icon and the
 //                                     attachment pills as the reads resolve; `isCurrent()` is false once a later draw has begun (that read sets nothing)
-//   modelOf(el), controlOf(el, name)  the card's current model and its `chk`, `dismiss`, `restore`, `edit` or `more` control (the focus rule's)
+//   modelOf(el), controlOf(el, name)  the card's current model and its `chk`, `dismiss`, `restore`, `edit`, `top`, `swap`, `insert` or `more` control (the focus rule's)
 //   showFile(img, handle, { rasterize })  give `img` the picture of a file handle (or the placeholder); the one way the task dialog shows a file
 //   filePill(doc, att, from)          a pill of the card's kind for the task dialog: `from` is a file handle, or 'pending', 'inline' or 'unavailable'
 //
 // `model` is src/ui/list-model.js's `cardModel` result (no field holds a data URL). `handlers` are `{ onToggle(key, checked, input), onBlocked(reason),
-// onMenu(anchor, key, { focus }), onEdit(key), onDismiss(key), onRestore(key) }`. A task's card is `li.card` (`done` when completed) with `--c` and `--on-c` from
+// onMenu(anchor, key, { focus }), onEdit(key), onDismiss(key), onRestore(key), onMoveTop(key), onSwap(anchor, key, { focus }), onInsert(key, button) }`. A task's card is `li.card` (`done` when completed) with `--c` and `--on-c` from
 // `applyUserColor`, holding in order a `span.strip`, in the Active section only a `span.drag-handle`, the checkbox, `img.thumb`, `div.content` (`div.row` with
 // `h3.title` and `span.due`, `div.desc`, `div.attachments`, `div.foot` with `div.acts` (the Edit button, then ⋯) and `span.metaline`) and a hidden reason node.
 // **The metaline (v1.4.1, item 6; F3)** holds, in this order, `span.completed` (`doneOn`), `span.rembell` (`🔔 n` in an `aria-hidden` span, the text in a visually hidden
@@ -21,6 +21,13 @@
 // `div.content` after the row a `span.evtag` and, when the event has a location, a `span.loc`; its bar is Edit, `✕ Dismiss` (Active) or `↺ Restore` (Past and
 // restorable), then ⋯. Dismiss and Restore are blocked by the card's `reason` as the checkbox is. A change of `kind` or of `past` rebuilds the card in place
 // (the same `li`); any other change patches. No selector or reference names a task's id: the reason node's `id` is `card-reason-<n>` from a module counter.
+//
+// **The move controls and the insert line (v1.4.2, item 7; F3's `cardHTML`)** belong to a live card (`model.canMove`): its bar is Edit, `button.ghost-btn.small.move-top` (`↑ Move to
+// top`), `button.ghost-btn.small.move-swap` (`⇄ Swap with…`, `aria-haspopup="menu"` and `aria-expanded`), then Dismiss (an Active event), then ⋯; a completed, held or past card has
+// neither. Each refuses with its own reason (`topReason`, `swapReason`): `aria-disabled`, `title`, `aria-describedby` a hidden node of its own (`card-reason-<n>-top`, `-swap`), and
+// its click calls `onBlocked(reason)`. ⇄'s click and ArrowDown or ArrowUp call `onSwap(btn, key, { focus })` as ⋯ does. The insert line (`model.insert`) is `div.ins`, the card's
+// last child, holding `button.ins-btn` (its click calls `onInsert(key, btn)`): a child, not a sibling `li`, so the list's cards stay the only children of its `ul`. A focused control
+// that goes with a change of the model (↑, ⇄ or the line's button) hands the focus to Edit. Class names only: the rules are styles/list.css's.
 //
 // Every user string goes in with `textContent`, a text node or an attribute value; the description through src/ui/md-dom.js. The one `.src` and `.href`
 // assignments of the list are here (by property, never `setAttribute`), for the task dialog too: it holds no URL string, only handles (`showFile`, `filePill`). A card's blocked controls refuse with the reason: the checkbox is
@@ -34,7 +41,7 @@ import { WORDS, sameModel } from './list-model.js';
 export const PLACEHOLDER = 'img/placeholder.png';
 
 let counter = 0;
-/** li -> { model, handlers, doc, parts, pills, reasonId } */
+/** li -> { model, handlers, doc, li, parts, pills } */
 const STATE = new WeakMap();
 /** img -> { url, token }: what an `<img>` shows and the token of the assignment whose `error` handler may act. */
 const IMAGES = new WeakMap();
@@ -56,9 +63,9 @@ export function modelOf(el) {
   return st === undefined ? null : st.model;
 }
 
-const CONTROLS = Object.freeze(['chk', 'dismiss', 'restore', 'edit', 'more']);
+const CONTROLS = Object.freeze(['chk', 'dismiss', 'restore', 'edit', 'top', 'swap', 'insert', 'more']);
 
-/** The control of a card: `chk` (the checkbox of a task), `dismiss` or `restore` (an event's buttons), `edit` (the Edit button) or `more` (the ⋯ button), or null. */
+/** The control of a card: `chk` (the checkbox of a task), `dismiss` or `restore` (an event's buttons), `edit` (the Edit button), `top` (↑), `swap` (⇄), `insert` (the insert line's button) or `more` (the ⋯ button), or null. */
 export function controlOf(el, name) {
   const st = STATE.get(el);
   if (st === undefined || !CONTROLS.includes(name)) return null;
@@ -300,6 +307,129 @@ function buildAction(st, kind) {
   return btn;
 }
 
+/** A control that refuses with its own reason (↑ and ⇄): `aria-disabled`, `title` and `aria-describedby` its hidden node, or none of them. */
+function reasonOne(control, node, nodeId, reason) {
+  if (reason === null) {
+    control.removeAttribute('aria-disabled');
+    control.removeAttribute('aria-describedby');
+    control.removeAttribute('title');
+  } else {
+    control.setAttribute('aria-disabled', 'true');
+    control.setAttribute('aria-describedby', nodeId);
+    control.title = reason;
+  }
+  node.textContent = reason === null ? '' : reason;
+}
+
+/** The two hidden nodes' ids: the card's own, then `-top` and `-swap`. */
+const moveReasonId = (parts, kind) => `${parts.reasonId}-${kind}`;
+
+/** ↑ (`kind` 'top') or ⇄ (`kind` 'swap'): the button and its hidden reason node. A click on one that refuses calls `onBlocked(reason)`; the handlers read the card's model at the click. */
+function buildMove(st, kind, model) {
+  const { doc, parts } = st;
+  const top = kind === 'top';
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = top ? 'ghost-btn small move-top' : 'ghost-btn small move-swap';
+  btn.textContent = top ? WORDS.moveTop : WORDS.swap;
+  btn.setAttribute('aria-label', (top ? WORDS.moveTopLabel : WORDS.swapLabel)(model.title));
+  if (!top) {
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+  }
+  const node = doc.createElement('span');
+  node.className = 'card-reason';
+  node.id = moveReasonId(parts, kind);
+  node.hidden = true;
+  reasonOne(btn, node, node.id, top ? model.topReason : model.swapReason);
+  btn.addEventListener('click', () => {
+    if (btn.getAttribute('aria-disabled') === 'true') {
+      st.handlers.onBlocked(top ? st.model.topReason : st.model.swapReason);
+      return;
+    }
+    if (top) st.handlers.onMoveTop(st.model.key);
+    else st.handlers.onSwap(btn, st.model.key, { focus: 'first' });
+  });
+  if (!top) {
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      st.handlers.onSwap(btn, st.model.key, { focus: e.key === 'ArrowDown' ? 'first' : 'last' });
+    });
+  }
+  return { btn, node };
+}
+
+/** Put a hidden reason node in the card: after the card's own, before the insert line when there is one. */
+function placeReasonNode(st, node) {
+  const { parts } = st;
+  if (parts.ins !== null) st.li.insertBefore(node, parts.ins);
+  else st.li.append(node);
+}
+
+/** The insert line: `div.ins` with `button.ins-btn`. */
+function buildInsert(st, model) {
+  const { doc } = st;
+  const ins = doc.createElement('div');
+  ins.className = 'ins';
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ins-btn';
+  btn.textContent = WORDS.insertHere;
+  btn.setAttribute('aria-label', WORDS.insertLabel(model.title));
+  btn.addEventListener('click', () => st.handlers.onInsert(st.model.key, btn));
+  ins.append(btn);
+  return { ins, btn };
+}
+
+/** Add or remove ↑ and ⇄ (a `canMove` change); a focused one that goes hands the focus to Edit. */
+function setMoveButtons(st, model) {
+  const { parts, doc } = st;
+  if (!model.canMove) {
+    const active = doc.activeElement;
+    const focused = (parts.top !== null && active === parts.top) || (parts.swap !== null && active === parts.swap);
+    for (const name of ['top', 'swap']) {
+      if (parts[name] === null) continue;
+      parts[name].remove();
+      parts[name + 'Node'].remove();
+      parts[name] = null;
+      parts[name + 'Node'] = null;
+    }
+    if (focused) parts.edit.focus();
+    return;
+  }
+  if (parts.top !== null) return;
+  const top = buildMove(st, 'top', model);
+  const swap = buildMove(st, 'swap', model);
+  parts.top = top.btn;
+  parts.topNode = top.node;
+  parts.swap = swap.btn;
+  parts.swapNode = swap.node;
+  parts.edit.after(top.btn);
+  top.btn.after(swap.btn);
+  placeReasonNode(st, top.node);
+  placeReasonNode(st, swap.node);
+}
+
+/** Add or remove the insert line (an `insert` change); a focused line button that goes hands the focus to Edit. */
+function setInsert(st, model) {
+  const { parts, doc } = st;
+  if (!model.insert) {
+    if (parts.ins === null) return;
+    const focused = doc.activeElement === parts.insert;
+    parts.ins.remove();
+    parts.ins = null;
+    parts.insert = null;
+    if (focused) parts.edit.focus();
+    return;
+  }
+  if (parts.ins !== null) return;
+  const line = buildInsert(st, model);
+  parts.ins = line.ins;
+  parts.insert = line.btn;
+  st.li.append(line.ins);
+}
+
 function setLocation(doc, parts, model) {
   if (model.location === '') {
     if (parts.loc !== null) {
@@ -413,6 +543,7 @@ function assemble(li, st) {
 
   const parts = {
     strip, handle, chk, thumb, evmark, badge, badgeMonth, badgeDay, content, row, title, due, tag, loc: null, desc: null, attachments: null, foot, acts, edit, dismiss, restore, more, metaline, completedEl: null, bell: null, bellCount: null, bellText: null, createdEl: null, mark: null, reason, reasonId,
+    top: null, topNode: null, swap: null, swapNode: null, ins: null, insert: null,
   };
   st.parts = parts;
   st.pills = [];
@@ -447,19 +578,21 @@ function assemble(li, st) {
   li.append(strip);
   if (handle !== null) li.append(handle);
   li.append(event ? evmark : chk, event ? badge : thumb, content, reason);
+  setMoveButtons(st, model); // v1.4.2: ↑ and ⇄ after Edit and the insert line, for a live card
+  setInsert(st, model);
 }
 
 /** Build the card of `model`; see the header. Nothing is read from a file yet: `fillFiles` does that. */
 export function buildCard(doc, model, handlers) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('buildCard', 'doc must be a document');
   checkModel('buildCard', model);
-  if (!isObj(handlers) || ['onToggle', 'onBlocked', 'onMenu', 'onEdit', 'onDismiss', 'onRestore'].some((n) => typeof handlers[n] !== 'function')) {
-    throw typeError('buildCard', 'handlers must have onToggle, onBlocked, onMenu, onEdit, onDismiss and onRestore');
+  if (!isObj(handlers) || ['onToggle', 'onBlocked', 'onMenu', 'onEdit', 'onDismiss', 'onRestore', 'onMoveTop', 'onSwap', 'onInsert'].some((n) => typeof handlers[n] !== 'function')) {
+    throw typeError('buildCard', 'handlers must have onToggle, onBlocked, onMenu, onEdit, onDismiss, onRestore, onMoveTop, onSwap and onInsert');
   }
   const li = doc.createElement('li');
   li.setAttribute('data-key', model.key); // written, never queried
   applyUserColor(li, colorOf(model));
-  const st = { model, handlers, doc, parts: null, pills: [] };
+  const st = { model, handlers, doc, li, parts: null, pills: [] };
   STATE.set(li, st);
   assemble(li, st);
   return li;
@@ -520,6 +653,9 @@ export function updateCard(el, model) {
     if (parts.chk !== null) parts.chk.setAttribute('aria-label', WORDS.markComplete(model.title));
     if (parts.dismiss !== null) parts.dismiss.setAttribute('aria-label', WORDS.dismissLabel(model.title));
     if (parts.restore !== null) parts.restore.setAttribute('aria-label', WORDS.restoreLabel(model.title));
+    if (parts.top !== null) parts.top.setAttribute('aria-label', WORDS.moveTopLabel(model.title));
+    if (parts.swap !== null) parts.swap.setAttribute('aria-label', WORDS.swapLabel(model.title));
+    if (parts.insert !== null) parts.insert.setAttribute('aria-label', WORDS.insertLabel(model.title));
   }
   if (old.due.text !== model.due.text) parts.due.textContent = model.due.text;
   if (old.due.state !== model.due.state) parts.due.className = dueClass(model.due.state);
@@ -537,6 +673,10 @@ export function updateCard(el, model) {
   setMeta(doc, parts, model, old);
   st.model = model;
   if (old.reason !== model.reason || old.canRestore !== model.canRestore) setBlocked(parts, model);
+  if (old.canMove !== model.canMove) setMoveButtons(st, model);
+  if (parts.top !== null && old.topReason !== model.topReason) reasonOne(parts.top, parts.topNode, parts.topNode.id, model.topReason);
+  if (parts.swap !== null && old.swapReason !== model.swapReason) reasonOne(parts.swap, parts.swapNode, parts.swapNode.id, model.swapReason);
+  if (old.insert !== model.insert) setInsert(st, model);
 }
 
 /** Add or remove an event card's Restore button (a past card whose `canRestore` changed); a focused Restore that goes hands the focus to Edit. */

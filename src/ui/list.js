@@ -52,7 +52,7 @@ import { createActions } from './actions.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, moveFacts, repeatReasons, sameModel, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, insertPlace, moveFacts, repeatReasons, sameModel, storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
 import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
@@ -278,6 +278,9 @@ export function createList(doc, options = {}) {
     onDismiss: (key) => { actions.dismiss(key); },
     onRestore: (key) => { actions.restore(key); },
     onMenu: (anchor, key, opts) => actions.openMenu(anchor, key, opts), // the menu's element is recorded by `actions`' own onMenu (the picker's too)
+    onMoveTop: (key) => { actions.moveToTop(key); },
+    onSwap: (anchor, key, opts) => actions.openSwap(anchor, key, opts), // ⇄'s picker: recorded by `actions`' own onMenu like ⋯'s
+    onInsert: (key) => openInsert(key),
   };
 
   // ---------- the task dialog ----------
@@ -304,21 +307,73 @@ export function createList(doc, options = {}) {
     return handle;
   }
 
+  /**
+   * v1.4.2 (item 9): the insert line under the card of `key` opens New at that place. The store's reason comes first (a toast, no dialog, as ＋ New); then the card is looked up in
+   * the FRESH views: gone is `WORDS.missing`; one whose fresh move entry has no `insert` (completed, held, no longer unique, a sort, a search or a type since the draw) opens nothing.
+   * The slot is its place in the fresh arranged Active section plus one, `ids` the section's unique ids (`null` for a card that is not unique). The focus goes back to the line's
+   * button when the dialog closes, else to `#list`.
+   */
+  function openInsert(key) {
+    const reason = storeReason(stateOf());
+    if (reason !== null) {
+      toast(reason);
+      return null;
+    }
+    const fresh = freshState();
+    const at = fresh.keys.indexOf(key);
+    if (at < 0) {
+      toast(WORDS.missing);
+      return null;
+    }
+    const view = fresh.views[at];
+    const move = fresh.moveOf.get(view);
+    if (move === null || move === undefined || move.insert !== true) return null;
+    const counts = new Map();
+    for (const v of fresh.views) if (isObj(v) && typeof v.id === 'string') counts.set(v.id, (counts.get(v.id) ?? 0) + 1);
+    const ids = fresh.arranged.active.map((v) => (typeof v.id === 'string' && counts.get(v.id) === 1 ? v.id : null));
+    const slot = fresh.arranged.active.indexOf(view) + 1;
+    const place = insertPlace(ids, slot);
+    const first = taskDialogState().open === null;
+    const handle = openTask(doc, { store, raster, report: actions.report, view: null, reason: null, insert: { place, position: slot + 1 } });
+    if (first && handle !== null && handle !== undefined) {
+      handle.result.then(() => {
+        if (destroyed) return;
+        const entry = cards.get(key);
+        const line = entry === undefined ? null : controlOf(entry.li, 'insert');
+        if (line !== null && line.isConnected === true) line.focus();
+        if (line === null || line.isConnected !== true || doc.activeElement !== line) root.focus();
+      });
+    }
+    return handle;
+  }
+
   // ---------- the draw ----------
+  const MENU_ANCHORS = ['more', 'swap'];
   const isCard = (el) => cardEls.has(el);
   const cardsIn = (ul) => Array.from(ul.children).filter(isCard);
   const sectionKeys = (name) => [...cards].filter(([, e]) => e.section === name).map(([k]) => k);
   const keyOrder = (ul) => cardsIn(ul).map((li) => modelOf(li).key);
 
+  /** Close the open menu when it hangs from one of the card's menu buttons (⋯ or ⇄); true when it did. */
+  function closeMenuOf(li) {
+    for (const name of MENU_ANCHORS) {
+      const anchor = controlOf(li, name);
+      if (anchor !== null && isMenuOpen(anchor)) {
+        closeMenu();
+        return true;
+      }
+    }
+    return false;
+  }
+
   function removeEntry(key, entry) {
-    const more = controlOf(entry.li, 'more');
-    if (more !== null && isMenuOpen(more)) closeMenu();
+    closeMenuOf(entry.li);
     entry.li.remove();
     cards.delete(key);
   }
 
   /** The recorded control of a card the focus is in: the one that is focused, else `chk` (a link or a pill inside the card; an event has none, so the rule falls to Edit). */
-  const recordedControl = (li, active) => ['more', 'edit', 'dismiss', 'restore', 'chk'].find((name) => controlOf(li, name) === active) ?? 'chk';
+  const recordedControl = (li, active) => ['more', 'edit', 'dismiss', 'restore', 'top', 'swap', 'insert', 'chk'].find((name) => controlOf(li, name) === active) ?? 'chk';
 
   /** The same control of a card, else its Edit, else its ⋯, or null (the focus rule's fallback for every recorded control). */
   const controlOrNearest = (li, name) => controlOf(li, name) ?? controlOf(li, 'edit') ?? controlOf(li, 'more');
@@ -330,12 +385,14 @@ export function createList(doc, options = {}) {
       if (!entry.li.contains(active)) continue;
       return { key, section: entry.section, li: entry.li, el: active, menu: false, control: recordedControl(entry.li, active), before: keyOrder(ulOf(entry.section)) };
     }
-    // The focus is in a card's open menu (a child of body): the card's own control for the focus rule is its ⋯.
+    // The focus is in a card's open menu or swap picker (a child of body): the card's own control for the focus rule is the button it hangs from, its ⋯ or its ⇄.
     if (menuEl !== null && menuEl.contains(active)) {
       for (const [key, entry] of cards) {
-        const more = controlOf(entry.li, 'more');
-        if (more === null || !isMenuOpen(more)) continue;
-        return { key, section: entry.section, li: entry.li, el: active, menu: true, control: 'more', before: keyOrder(ulOf(entry.section)) };
+        for (const name of MENU_ANCHORS) {
+          const anchor = controlOf(entry.li, name);
+          if (anchor === null || !isMenuOpen(anchor)) continue;
+          return { key, section: entry.section, li: entry.li, el: active, menu: true, control: name, before: keyOrder(ulOf(entry.section)) };
+        }
       }
     }
     return null;
@@ -348,9 +405,12 @@ export function createList(doc, options = {}) {
       // A card that stays keeps the focus where it is: a link or a pill inside it, or its open menu (O6-3). Only a focused element the draw removed
       // (an `@` card that was replaced) goes to the new card's control.
       if (probe.menu) {
-        const more = controlOf(entry.li, 'more');
-        if (entry.li === probe.li && more !== null && isMenuOpen(more)) return;
+        const anchor = controlOf(entry.li, probe.control);
+        if (entry.li === probe.li && anchor !== null && isMenuOpen(anchor)) return;
       } else if (entry.li.contains(probe.el)) {
+        // A card that was moved by `place` loses the focus with the move (the browser drops the focus of a re-inserted node): it goes back to the same element, even when
+        // that control is now `aria-disabled` (↑ after Move to top). A card that was not moved keeps it as it is.
+        if (doc.activeElement !== probe.el) probe.el.focus();
         return;
       }
       const control = controlOrNearest(entry.li, probe.control);
@@ -419,9 +479,11 @@ export function createList(doc, options = {}) {
             entry = undefined;
           } else {
             const was = modelOf(entry.li);
-            if (was.kind !== model.kind || was.past !== model.past) { // the card is rebuilt, its ⋯ replaced: its open menu would stay behind, cut off from it (FX10-2)
-              const more = controlOf(entry.li, 'more');
-              if (more !== null && isMenuOpen(more)) closeMenu();
+            if (was.kind !== model.kind || was.past !== model.past) { // the card is rebuilt, its ⋯ and ⇄ replaced: an open menu would stay behind, cut off from them (FX10-2)
+              closeMenuOf(entry.li);
+            } else if (was.canMove && !model.canMove) { // ⇄ goes (the card was completed, held or went past in another tab): the picker it opened goes with it
+              const swap = controlOf(entry.li, 'swap');
+              if (swap !== null && isMenuOpen(swap)) closeMenu();
             }
             updateCard(entry.li, model);
           }

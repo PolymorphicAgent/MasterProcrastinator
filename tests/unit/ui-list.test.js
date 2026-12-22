@@ -817,7 +817,7 @@ describe('the keyed draw', () => {
     for (const n of m.root.find(() => true)) {
       for (const name of ['id', 'aria-describedby', 'aria-labelledby', 'aria-controls', 'for', 'name']) {
         const v = name === 'id' ? n.id : n.getAttribute(name);
-        if (v) assert.match(v, /^(card-reason-\d+|[a-z-]+)$/, `${name} of a ${n.tagName}`);
+        if (v) assert.match(v, /^(card-reason-\d+(-top|-swap)?|[a-z-]+)$/, `${name} of a ${n.tagName}`); // Changes on purpose in v1.4.2: ↑ and ⇄ have reason nodes of their own
       }
     }
   });
@@ -1470,7 +1470,9 @@ describe('Edit in the card bar and the list\'s openNew', () => {
       const acts = m.card(title).byClass('acts')[0];
       const buttons = acts.children;
       assert.equal(buttons[0], editOf(m, title), 'the Edit button is first');
-      assert.equal(buttons[1], controlOf(m.card(title), 'more'), 'then ⋯');
+      // Changes on purpose in v1.4.2: a live card's bar is Edit, ↑, ⇄, ⋯ (a completed card's stays Edit, ⋯)
+      assert.equal(buttons[buttons.length - 1], controlOf(m.card(title), 'more'), 'then ⋯ last');
+      assert.equal(buttons.length, title === 'One' ? 4 : 2);
       assert.equal(buttons[0].textContent, WORDS.edit);
       assert.equal(buttons[0].getAttribute('aria-label'), WORDS.editLabel(title));
       assert.equal(buttons[0].type, 'button');
@@ -1556,7 +1558,7 @@ describe('Edit in the card bar and the list\'s openNew', () => {
 
 describe('card.js alone', () => {
   const doc = () => fakeDoc();
-  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {} });
+  const handlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {} });
   const model = (extra = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW });
 
   test('buildCard and updateCard check their arguments and name the function', () => {
@@ -1691,6 +1693,9 @@ const handlersOf = (log) => ({
   onEdit: (k) => log.push(['edit', k]),
   onDismiss: (k) => log.push(['dismiss', k]),
   onRestore: (k) => log.push(['restore', k]),
+  onMoveTop: (k) => log.push(['top', k]),
+  onSwap: (anchor, k, opts) => log.push(['swap', k, opts.focus]),
+  onInsert: (k) => log.push(['insert', k]),
 });
 const eventModel = (extra = {}, ctx = {}) => cardModel(listView([ev('e', extra)])[0], { today: '2026-12-19', now: NOW, ...ctx });
 const names = (el) => el.byClass('acts')[0].children.map((b) => b.textContent);
@@ -1780,7 +1785,7 @@ describe('event cards (item 8)', () => {
     const dismissed = buildCard(d, eventModel({ completed: true, due: '2026-12-22' }), handlersOf(log));
     controlOf(dismissed, 'restore').click();
     assert.deepEqual(log, [['dismiss', 'e'], ['restore', 'e']]);
-    assert.throws(() => buildCard(d, eventModel({}), { onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} }), /^TypeError: buildCard: handlers must have .*onDismiss and onRestore/);
+    assert.throws(() => buildCard(d, eventModel({}), { onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {} }), /^TypeError: buildCard: handlers must have .*onDismiss, onRestore, onMoveTop, onSwap and onInsert/);
   });
 
   test('a blocked card refuses Dismiss and Restore as the checkbox: aria-disabled, the reason as title and as the described-by text, the click shows the reason', () => {
@@ -2434,7 +2439,7 @@ const at = (y, m, d) => new Date(y, m - 1, d, 12).getTime(); // local noon: the 
 const modelAt = (extra = {}, ctx = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW, ...ctx });
 const metaOf = (li) => li.byClass('metaline')[0];
 const metaNames = (li) => metaOf(li).children.map((n) => n.className);
-const noHandlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {} });
+const noHandlers = () => ({ onToggle() {}, onBlocked() {}, onMenu() {}, onEdit() {}, onDismiss() {}, onRestore() {}, onMoveTop() {}, onSwap() {}, onInsert() {} });
 
 describe('the card\'s metaline (item 6)', () => {
   test('the pieces in order: completed, rembell (🔔 n aria-hidden, the text visually hidden and as title), created, then the inline mark; each by textContent', () => {
