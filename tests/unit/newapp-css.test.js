@@ -1405,6 +1405,12 @@ function datesCssProblems(list, task) {
   need(task, 'task.css', '.rem-box', ['display: flex', 'flex-wrap: wrap', 'min-width: 0']);
   need(task, 'task.css', '.rem-opt', ['border: 1px solid var(--border)', 'border-radius: 99px', 'background: var(--surface-2)', 'color: var(--text)']);
   need(task, 'task.css', '.rem-opt:has(input:checked), .rem-opt.on', ['border-color: var(--accent)', 'background: color-mix(in oklab, var(--accent) 14%, var(--surface-2))']);
+  // FX11-6: a chip is not pressable, a disabled preset does not look pressed or pressable, and its rule comes after the pressed rule (equal specificity)
+  need(task, 'task.css', '.rem-opt.on', ['cursor: default']);
+  need(task, 'task.css', '.rem-opt:has(input:disabled)', ['border-color: var(--border)', 'background: var(--surface-2)', 'cursor: not-allowed']);
+  need(task, 'task.css', '.rem-opt.on .icon-btn', ['cursor: pointer']);
+  const order = rulesOf(task).map((r) => squash(r.selector));
+  if (!(order.indexOf('.rem-opt:has(input:disabled)') > order.indexOf('.rem-opt:has(input:checked), .rem-opt.on'))) out.push('task.css: .rem-opt:has(input:disabled) comes before the pressed rule');
   need(task, 'task.css', '.rem-custom', ['display: inline-flex', 'flex-wrap: wrap', 'min-width: 0']);
   need(task, 'task.css', '.rem-custom input[type="number"]', ['width: 76px']);
   need(task, 'task.css', '.rem-note', ['color: var(--danger)']);
@@ -1488,6 +1494,14 @@ describe('the dates judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swapList('  clip-path: inset(50%);\n', ''), goodTask).includes('list.css: .card .metaline .rembell-text lacks clip-path: inset(50%)'));
     assert.ok(problems(swapList('.card .metaline .completed {\n  color: var(--accent);', '.card .metaline .completed {\n  color: var(--muted);'), goodTask).includes('list.css: .card .metaline .completed lacks color: var(--accent)'));
     assert.ok(problems(swapList('  gap: 8px 10px;\n  min-width: 0;\n  font-size: 12px;', '  gap: 8px 10px;\n  min-width: 0;'), goodTask).includes('list.css: .card .metaline lacks font-size: 12px'));
+  });
+
+  test('FX11-6: a disabled preset that looks pressed or pressable, a chip with a pointer cursor, and a disabled rule before the pressed one fail', () => {
+    assert.ok(problems(goodList, swapTask('.rem-opt:has(input:disabled) {\n  border-color: var(--border);', '.rem-opt:has(input:disabled) {\n  border-color: var(--accent);')).includes('task.css: .rem-opt:has(input:disabled) lacks border-color: var(--border)'));
+    assert.ok(problems(goodList, swapTask('  background: var(--surface-2);\n  cursor: not-allowed;', '  background: var(--surface-2);\n  cursor: pointer;')).includes('task.css: .rem-opt:has(input:disabled) lacks cursor: not-allowed'));
+    assert.ok(problems(goodList, swapTask('.rem-opt.on {\n  cursor: default;', '.rem-opt.on {\n  cursor: pointer;')).includes('task.css: .rem-opt.on lacks cursor: default'));
+    const moved = goodTask.replace(/\.rem-opt:has\(input:disabled\) \{[^}]*\}\n\n/, '').replace('.rem-opt:has(input:checked),', '.rem-opt:has(input:disabled) {\n  border-color: var(--border);\n  background: var(--surface-2);\n  cursor: not-allowed;\n}\n\n.rem-opt:has(input:checked),');
+    assert.ok(problems(goodList, moved).includes('task.css: .rem-opt:has(input:disabled) comes before the pressed rule'));
   });
 
   test("a task's time row that stays full width, a Remind me box that cannot wrap, a pressed preset without --accent and an amount not 76 px fail", () => {

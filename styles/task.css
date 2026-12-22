@@ -193,13 +193,31 @@ input[type="color"]:disabled {
   background: color-mix(in oklab, var(--accent) 14%, var(--surface-2));
 }
 
+/* A chip is not pressable (only its × is), and a disabled preset (the read-only dialog) does not look pressable either: F3's `fieldset:disabled .rem-opt`, with
+   the same tokens as the rest state, so the text keeps its --text contrast; the checked state shows in the box only. After the pressed rule: same specificity. */
+.rem-opt.on {
+  cursor: default;
+}
+
+.rem-opt:has(input:disabled) {
+  border-color: var(--border);
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+
 .rem-opt input[type="checkbox"] {
   margin: 0;
   accent-color: var(--accent);
 }
 
+.rem-opt input[type="checkbox"]:disabled {
+  accent-color: var(--muted);
+  cursor: not-allowed;
+}
+
 /* The chip's × (a button of at least 24 px). */
 .rem-opt.on .icon-btn {
+  cursor: pointer;
   min-width: 24px;
   min-height: 24px;
   padding: 0 6px;
