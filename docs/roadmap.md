@@ -2544,9 +2544,9 @@ All five versions touch stored data, so their briefs name the data safety and cl
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
 - [ ] **v1.4.0 — Events** ★
-  - **Status (2026-12-22 01:38 UTC):** in review on `v1.4.0-events`. Built and integrated: unit 5020, server 501,
-    e2e 4223 passed (5 load failures that pass alone), matrix 660 (three new event scenes). Then fixes, Finalize. Next
-    checkpoint: CP-3a.
+  - **Status (2026-12-22 03:45 UTC):** fixing on `v1.4.0-events`. Review done: 11 findings, all confirmed, none
+    blocking (the one major: the focus after an Edit that turns a task into an event lands on the list, not the card); fix
+    loop 1 runs them as 8 items. Then Finalize. Next checkpoint: CP-3a.
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
     - events have a required date, optional start and end times (a time field that v1.4.1 reuses for tasks), and a location;
