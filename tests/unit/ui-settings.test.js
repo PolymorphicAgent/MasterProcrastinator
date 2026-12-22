@@ -37,8 +37,9 @@ import {
   ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, ALWAYS_CLASSIC_FAILED, ALWAYS_CLASSIC_HINT, ALWAYS_CLASSIC_TEXT, CLASSIC_LINK_TEXT, CLASSIC_TEXT_PREVIEW, CLASSIC_TEXT_REAL, buildAbout,
 } from '../../src/ui/settings/about.js';
 import {
-  DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SETTINGS_TABS, openSettings,
+  CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, DATA_FOCUS, GENERAL_TEXT, NOTIFICATIONS_TEXT, SETTINGS_TABS, openSettings,
 } from '../../src/ui/settings/dialog.js';
+import { CREATED_NOT_SAVED } from '../../src/ui/sort.js';
 import { WELCOME_TEXT, runFirstLoad } from '../../src/ui/firstload.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
@@ -489,6 +490,25 @@ function fakeControl(values = {}) {
   return c;
 }
 
+/**
+ * A fake "Show date created" control with the members of src/ui/sort.js's `createCreatedControl` that Settings uses (v1.4.1): `state()`, `change(on)` (it shows
+ * the user's value at once, as the real one does, then resolves `result`), `onChange(fn)`. `set(on)` is another tab's change; `changes` logs every `change`.
+ */
+function fakeCreated(on = false) {
+  const fns = new Set();
+  const c = {
+    on,
+    changes: [],
+    result: { status: 'saved' },
+    state: () => ({ on: c.on, stored: true, source: 'stored' }),
+    change(value) { c.changes.push(value); c.set(value); return Promise.resolve(c.result); },
+    onChange(fn) { fns.add(fn); return () => fns.delete(fn); },
+    set(value) { c.on = value; for (const fn of [...fns]) fn(c.state()); },
+    listeners: () => fns.size,
+  };
+  return c;
+}
+
 describe('buildParticles', () => {
   const ids = (a) => {
     const out = {};
@@ -932,7 +952,7 @@ describe('buildParticles', () => {
 describe('openSettings and the particles section', () => {
   test('openSettings without a particle control is the named TypeError, after the other arguments', () => {
     const doc = fakeDoc();
-    const base = { theme: fakeEngine(), version: '1.3.4', mode: 'real' };
+    const base = { theme: fakeEngine(), version: '1.3.4', mode: 'real', created: fakeCreated() };
     assert.equal(problem(() => openSettings(doc, base)), 'openSettings: particles must be a particle control');
     assert.equal(problem(() => openSettings(doc, { ...base, particles: {} })), 'openSettings: particles must be a particle control');
     assert.equal(problem(() => openSettings(doc, { ...base, particles: { state() {}, change() {} } })), 'openSettings: particles must be a particle control');
@@ -942,7 +962,7 @@ describe('openSettings and the particles section', () => {
   // v1.3.8 (item 12): `data` is required and checked after `particles`; `tab` and `focus` are checked before the page is touched.
   test('data, tab and focus are checked as the other options, before the page is touched', () => {
     const doc = fakeDoc();
-    const base = { theme: fakeEngine(), version: '1.3.8', mode: 'real', particles: fakeControl() };
+    const base = { theme: fakeEngine(), version: '1.3.8', mode: 'real', particles: fakeControl(), created: fakeCreated() };
     assert.equal(problem(() => openSettings(doc, base)), "openSettings: data must be the Data tab's surfaces");
     assert.equal(problem(() => openSettings(doc, { ...base, data: null })), "openSettings: data must be the Data tab's surfaces");
     assert.equal(problem(() => openSettings(doc, { ...base, data: {}, tab: 'nope' })), 'openSettings: tab must be the id of a tab');
@@ -956,6 +976,153 @@ describe('openSettings and the particles section', () => {
     const src = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'settings', 'dialog.js'), 'utf8');
     assert.match(src, /panels\.appearance\.append\(appearance\.element, particleSection\.element\)/);
     assert.match(src, /d\.result\.then\(\(\) => \{[\s\S]*particleSection\.dispose\(\)/);
+  });
+});
+
+// ---------- v1.4.1 (item 11): General's "Show date created" switch ----------
+
+describe('openSettings and the created control (v1.4.1, item 11)', () => {
+  const surfaces = () => ({
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+    exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+    storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+    copy: null,
+  });
+  const options = (created, extra = {}) => ({ theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, tab: 'general', ...extra });
+  const switchOf = (w) => w.doc.getElementById('settings-panel-general').byClass('switch')[0];
+  const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+  test('created is required, checked after data, tab and focus and before the page is touched, with its own message', () => {
+    const w = createFakeUiDom();
+    const base = { theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl() };
+    const msg = 'openSettings: created must be a created control';
+    assert.equal(problem(() => openSettings(w.doc, { ...base, data: surfaces() })), msg);
+    assert.equal(problem(() => openSettings(w.doc, { ...base, data: surfaces(), created: null })), msg);
+    assert.equal(problem(() => openSettings(w.doc, { ...base, data: surfaces(), created: {} })), msg);
+    for (const missing of ['state', 'change', 'onChange']) {
+      const c = fakeCreated();
+      delete c[missing];
+      assert.equal(problem(() => openSettings(w.doc, { ...base, data: surfaces(), created: c })), msg, missing);
+    }
+    // data, tab and focus come first, so their messages are unchanged for a call that also lacks `created`
+    assert.equal(problem(() => openSettings(w.doc, base)), "openSettings: data must be the Data tab's surfaces");
+    assert.equal(problem(() => openSettings(w.doc, { ...base, data: {}, tab: 'nope' })), 'openSettings: tab must be the id of a tab');
+    assert.equal(problem(() => openSettings(w.doc, { ...base, data: {}, focus: 'about' })), 'openSettings: focus must be storage, export, import or backups');
+    assert.deepEqual(w.dialogs(), [], 'no dialog was made by any of them');
+  });
+
+  test('General holds the switch: label.switch > span(b#-label, small#-hint) and an input role=switch named and described by them, then the text', async () => {
+    const w = createFakeUiDom();
+    const created = fakeCreated(false);
+    const d = openSettings(w.doc, options(created));
+    const label = switchOf(w);
+    assert.equal(label.tagName, 'LABEL');
+    const input = label.byTag('input')[0];
+    const b = label.byTag('b')[0];
+    const small = label.byTag('small')[0];
+    assert.equal(b.textContent, CREATED_SWITCH_LABEL);
+    assert.equal(small.textContent, CREATED_SWITCH_HINT);
+    assert.equal(input.type, 'checkbox');
+    assert.equal(input.getAttribute('role'), 'switch');
+    assert.equal(input.getAttribute('aria-labelledby'), b.id);
+    assert.equal(input.getAttribute('aria-describedby'), small.id);
+    assert.notEqual(b.id, '');
+    assert.notEqual(small.id, '');
+    assert.equal(input.checked, false);
+    const panel = w.doc.getElementById('settings-panel-general');
+    assert.deepEqual(panel.children.map((n) => n.className), ['switch', 'hint-line'], 'the switch, then the text');
+    assert.equal(panel.children[1].textContent, GENERAL_TEXT);
+    assert.deepEqual(created.changes, [], 'nothing is written by opening');
+    d.close();
+    await d.result;
+  });
+
+  test('the switch shows created.state().on at open (on and off), never its own checked', async () => {
+    for (const on of [true, false]) {
+      const w = createFakeUiDom();
+      const d = openSettings(w.doc, options(fakeCreated(on)));
+      assert.equal(switchOf(w).byTag('input')[0].checked, on);
+      d.close();
+      await d.result;
+    }
+  });
+
+  test('a user change goes through created.change with the checked value, and a saved or unchanged result shows no toast', async () => {
+    const w = createFakeUiDom();
+    const created = fakeCreated(false);
+    const d = openSettings(w.doc, options(created));
+    d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);
+    const input = switchOf(w).byTag('input')[0];
+    input.checked = true;
+    input.fire('change');
+    await settle();
+    created.result = { status: 'unchanged' };
+    input.checked = false;
+    input.fire('change');
+    await settle();
+    assert.deepEqual(created.changes, [true, false]);
+    assert.equal(d.element.byClass('toast').length, 0);
+    d.close();
+    await d.result;
+  });
+
+  test('another tab\'s change shows while the dialog is open; after it closes the listener is gone', async () => {
+    const w = createFakeUiDom();
+    const created = fakeCreated(false);
+    const d = openSettings(w.doc, options(created));
+    const input = switchOf(w).byTag('input')[0];
+    assert.equal(created.listeners(), 1);
+    created.set(true);
+    assert.equal(input.checked, true, 'it follows');
+    created.set(false);
+    assert.equal(input.checked, false);
+    d.close();
+    await d.result;
+    assert.equal(created.listeners(), 0);
+    assert.deepEqual(created.changes, [], 'following wrote nothing');
+  });
+
+  test('a failed save toasts CREATED_NOT_SAVED and leaves the switch on the page\'s value (the user\'s), as the particle switch does', async () => {
+    const w = createFakeUiDom();
+    const created = fakeCreated(false);
+    created.result = { status: 'failed', cause: 'read-only' };
+    const d = openSettings(w.doc, options(created));
+    try {
+      // the fake dialog's querySelector finds nothing: give showToast the toast host the real dialog holds
+      d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);
+      const input = switchOf(w).byTag('input')[0];
+      input.checked = true;
+      input.fire('change');
+      await settle();
+      assert.equal(input.checked, true, 'the switch is not put back');
+      assert.equal(created.state().on, true, 'the page keeps the value');
+      const toasts = d.element.byClass('toast-error');
+      assert.equal(toasts.length, 1);
+      assert.equal(toasts[0].textContent, CREATED_NOT_SAVED);
+    } finally {
+      d.close();
+      await d.result;
+    }
+  });
+
+  test('a TypeError of the control is rethrown from a timer (never swallowed) and the switch shows the control again', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const w = createFakeUiDom();
+      const created = fakeCreated(false);
+      created.change = () => { throw new TypeError('createCreatedControl: change: on must be a boolean'); };
+      const d = openSettings(w.doc, options(created));
+      const input = switchOf(w).byTag('input')[0];
+      input.checked = true;
+      input.fire('change');
+      assert.equal(input.checked, false);
+      assert.throws(() => mock.timers.tick(0), /on must be a boolean/);
+      d.close();
+      await d.result;
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 
@@ -980,7 +1147,11 @@ describe('the exported texts are the brief\'s', () => {
     assert.equal(CLASSIC_TEXT_PREVIEW, 'The classic version stays at /v1/ and shows your real tasks. This preview works on a copy of them, and its changes never reach them.');
     assert.equal(CLASSIC_LINK_TEXT, 'Open classic version');
     assert.equal(`${EDITOR_NOTE_BEFORE}${EDITOR_NOTE_LINK}${EDITOR_NOTE_AFTER}`, 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use the classic version.');
-    assert.equal(GENERAL_TEXT, 'More settings arrive in later versions: the date a task was created, a default color and icon, and where the search and sort tools live.');
+    // Changes on purpose in v1.4.1: the date a task was created is now a setting (General's switch), so the text no longer promises it.
+    assert.equal(GENERAL_TEXT, 'More settings arrive in later versions: a default color and icon, and where the search and sort tools live.');
+    assert.equal(CREATED_SWITCH_LABEL, 'Show date created on cards');
+    assert.equal(CREATED_SWITCH_HINT, 'A small “created Nov 28” line on each card.');
+    assert.equal(CREATED_NOT_SAVED, 'Couldn\'t save “Show date created”, so it shows on this page only.');
     assert.equal(NOTIFICATIONS_TEXT, 'Reminders need a reminder server. They arrive in version 1.8.');
     // Changes on purpose in v1.3.8: the Data tab's placeholder text and its pin are gone (the panel is settings/data.js: ui-data.test.js).
     assert.deepEqual(SETTINGS_TABS.map((t) => [t.id, t.label]), [['general', 'General'], ['appearance', 'Appearance'], ['notifications', 'Notifications'], ['data', 'Data'], ['about', 'About']]);
@@ -1026,7 +1197,7 @@ describe('openSettings with the Data tab', () => {
       },
     };
   };
-  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: s.data, ...extra });
+  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), data: s.data, ...extra });
   const hiddenPanels = (w) => Object.fromEntries(SETTINGS_TABS.map((t) => [t.id, w.doc.getElementById(`settings-panel-${t.id}`).hidden]));
 
   test('the Data panel is the built tab; tab and focus select Data and focus the section heading; lastTab follows; close disposes it', async () => {
@@ -1099,7 +1270,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), data: surfaces(), ...extra });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), created: fakeCreated(), data: surfaces(), ...extra });
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 
   test('the local passed to openSettings is the one About\'s switch reads and writes, once About is selected', async () => {

@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort control and `createList`, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -35,9 +35,9 @@ import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
-import { createFilterControl, createSortControl } from './ui/sort.js';
+import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
-import { storeReason } from './ui/list-model.js';
+import { COMPLETE_HOLD_MS, storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
 import { wireExportKey, wireNewKey } from './ui/keyboard.js';
 import { dragActive } from './ui/pointer-drag.js';
@@ -75,12 +75,15 @@ const theme = createThemeEngine(document);
 
 /**
  * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings.
+ * v1.4.1 (item 10): it starts with "Show date created", a checkbox item over the page's `created` control (F3; Select items joins above it in v1.4.3), then a separator.
  * "Filter…" (hint `by type`, v1.4.0) opens the search bar on the type select. Export is the page's one exporter: disabled with a
  * reason while an export runs.
  */
 function moreItems(settings) {
   const exporting = S.exporter !== null && S.exporter.running();
   return [
+    { label: 'Show date created', checked: S.created.state().on, onSelect: toggleCreated },
+    '-',
     { heading: 'Where did these go?' },
     { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
     { label: 'Filter…', hint: 'by type', onSelect: () => S.list.openSearch('type') },
@@ -89,6 +92,14 @@ function moreItems(settings) {
     { label: 'Export all tasks', hint: 'Ctrl+S', onSelect: () => S.exporter.run(), disabled: exporting, reason: 'An export is running.' },
     { label: 'Settings', onSelect: settings },
   ];
+}
+
+/** The ⋯ item and Settings' switch change the same value; a change that could not be stored stays on the page and says so (the particle switch's rule). */
+function toggleCreated() {
+  const control = S.created;
+  control.change(!control.state().on).then((res) => {
+    if (res.status === 'failed') showToast(document, { text: CREATED_NOT_SAVED, kind: 'error' });
+  });
 }
 
 /** A pick that could not be stored keeps its theme on this page and says so (`page-only` shows nothing). */
@@ -118,6 +129,7 @@ const S = {
   particles: null,
   sort: null,
   filter: null,
+  created: null,
   list: null,
   storage: null,
   io: null,
@@ -425,8 +437,18 @@ async function start() {
       throwLater(error);
     }
   });
+  // The same for `mp.settings` (v1.4.1, item 10): an import, a restore or a Reset of it happens in this tab and raises no `storage` event, so "Show date created"
+  // reads the stored value again at once (a read only; the sort and the filter keep their v1.4.0 behaviour).
+  store.on('change', (e) => {
+    if (e.what !== KEYS.settings || S.created === null) return;
+    try {
+      S.created.refresh();
+    } catch (error) {
+      throwLater(error);
+    }
+  });
   // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
-  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data });
+  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });
@@ -451,6 +473,8 @@ async function start() {
   S.sort.connect(store);
   S.filter = createFilterControl({ local });
   S.filter.connect(store);
+  S.created = createCreatedControl({ local });
+  S.created.connect(store);
   // The data surfaces (v1.3.8), in the same synchronous step: the storage readout, the io over the store, the page's one exporter (every Export entry runs it),
   // Ctrl+S, the notices, the old-tab question and, in real mode only, the preview copy (its check runs in the background, never before `ready`).
   S.storage = createStorageInfo();
@@ -480,7 +504,18 @@ async function start() {
   wireExportKey(document, window, { onExport: () => S.exporter.run(), live: () => !S.dead });
   S.notices = createNotices(document, { store, io: S.io, exporter: S.exporter, openData, reload: reloadPage });
   S.foreign = watchForeign(document, { store, exporter: S.exporter });
-  S.list = createList(document, { store, files, sort: S.sort, filter: S.filter, raster, onExport: () => S.exporter.run(), onClock: clockWake });
+  S.list = createList(document, {
+    store,
+    files,
+    sort: S.sort,
+    filter: S.filter,
+    created: S.created,
+    // The hold of a checked-off task (v1.4.1, R4): read at each click, so a change of the reduced-motion setting shows at the next one; 0 moves the card at once.
+    holdMs: () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : COMPLETE_HOLD_MS),
+    raster,
+    onExport: () => S.exporter.run(),
+    onClock: clockWake,
+  });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),
@@ -540,7 +575,7 @@ async function run() {
 // (a page in the back/forward cache gets no `storage` events, so classic or another tab may have changed them meanwhile; both only read).
 function lookAgain() {
   S.store.resync();
-  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh()]) {
+  for (const refresh of [() => theme.refresh(), () => S.particles?.refresh(), () => S.sort?.refresh(), () => S.filter?.refresh(), () => S.created?.refresh()]) {
     try {
       refresh();
     } catch (error) {

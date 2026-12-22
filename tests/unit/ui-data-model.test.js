@@ -455,7 +455,7 @@ describe('settingsChange', () => {
   test('a field of the fixed map by label, a value only after its own check', () => {
     assert.equal(settingsChange('sort', 'dueAsc'), 'Sort: Due date, earliest first');
     assert.equal(settingsChange('view', 'calendar'), 'View: Calendar');
-    assert.equal(settingsChange('showCreated', true), 'Show created date: on');
+    assert.equal(settingsChange('showCreated', true), 'Show date created: on');
     assert.equal(settingsChange('particles.on', false), 'Particles: off');
     assert.equal(settingsChange('particles.count', 20000), 'Particle count: 20,000');
     assert.equal(settingsChange('defaultColor', '#AABBCC'), 'Default color: #aabbcc');
