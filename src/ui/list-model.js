@@ -44,6 +44,7 @@ const READ_ONLY = Object.freeze({
 });
 
 /** Clear's kept clause: `kept` items stayed because their files aren't in storage yet. */
+const sharedClause = (shared) => (shared > 0 ? `; ${shared} stay: they share an id with another item` : '');
 const keptClause = (kept) => (kept > 0 ? `; ${kept} kept: their files aren't in storage yet` : '');
 
 /**
@@ -119,7 +120,7 @@ export const WORDS = Object.freeze({
   // events (v1.4.0, item 6): the card, its two buttons, the toasts, the Past section
   dismissed: (t) => `Dismissed “${t}”`,
   restored: (t) => `Restored “${t}”`,
-  clearedEvents: (n, kept) => `Cleared ${n} past or dismissed ${n === 1 ? 'event' : 'events'}${keptClause(kept)}`,
+  clearedEvents: (n, kept, shared = 0) => `Cleared ${n} past or dismissed ${n === 1 ? 'event' : 'events'}${keptClause(kept)}${sharedClause(shared)}`,
   dismiss: '✕ Dismiss',
   dismissLabel: (t) => `Dismiss ${t}`,
   restore: '↺ Restore',
@@ -547,7 +548,7 @@ function undoText(action, result) {
  * actions says what happened, with Undo; a `noop` says nothing, except a delete (`skipped` and nothing removed is the inline error, all `missing` the
  * missing error: never a silent no-op). A refusal, a failure and `missing` are error texts. An Undo's own result is item 21's four rows.
  * `clear` (v1.3.8): a result that removed tasks says `cleared(n, kept)` with Undo (`n` the removed, `kept` the `skipped`: completed tasks whose files aren't in
- * storage yet); one that removed none says `nothingToClear`. `clearEvents` (v1.4.0) is the same with `clearedEvents`. `dismiss` and `restore` (a written
+ * storage yet); one that removed none says `nothingToClear`. `clearEvents` (v1.4.0) is the same with `clearedEvents`, which also counts `shared` (a repeated-id twin the store kept: its own clause, FX10-8). `dismiss` and `restore` (a written
  * result, with Undo) say `dismissed(t)` and `restored(t)`.
  */
 export function resultText(action, result, title) {
@@ -560,7 +561,7 @@ export function resultText(action, result, title) {
   if (action === 'clear' || action === 'clearEvents') {
     const removed = count(result.removed);
     if (removed > 0 && (result.status === 'written' || result.status === 'noop')) {
-      return withUndo((action === 'clear' ? WORDS.cleared : WORDS.clearedEvents)(removed, count(result.skipped)));
+      return withUndo(action === 'clear' ? WORDS.cleared(removed, count(result.skipped)) : WORDS.clearedEvents(removed, count(result.skipped), count(result.shared)));
     }
     return result.status === 'written' || result.status === 'noop' ? info(WORDS.nothingToClear) : null;
   }

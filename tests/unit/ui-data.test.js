@@ -559,6 +559,18 @@ describe('Past & dismissed events (v1.4.0, item 16)', () => {
     assert.deepEqual(w.log.reinserts, [removed]);
   });
 
+  test('FX10-8: a twin the store kept (result.shared) is told in its own clause, a held one in the files clause', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    w.w.clearEventsResult = { status: 'written', removed: [{ id: 'over', json: '{"id":"over"}', before: [], after: [] }], skipped: ['held'], shared: ['dup', null] };
+    const data = w.build();
+    events(w);
+    w.emit('change');
+    clearBtn(data).click();
+    await settle();
+    assert.equal(w.log.toasts.at(-1).text, "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 2 stay: they share an id with another item");
+  });
+
   test('a refusal is an error toast without Undo; nothing removed says Nothing to clear.; two clicks in one tick make one call; read-only gates it with the store\'s reason', async () => {
     mock.timers.enable({ apis: ['Date'], now: NOW });
     const w = world();

@@ -2055,8 +2055,8 @@ export function createStore(options) {
    * resolved to the shown item's id, or for an item with no id its printed JSON), the same resolution, the same result `{ removed, skipped,
    * missing }`. `rule` is the per-item part: `held(view, now)` (kept and reported in `skipped`), `remove(view, now)` (the fresh item's own view and
    * the one `now` read in the lock), and `repeats` (a target that matches more than one fresh entry is removed from none and reported once
-   * in `skipped`, when one of its entries would have been removed: `reinsertItems` skips an id it finds, so an Undo could bring back only
-   * one of two removed twins).
+   * in `shared`, when one of its entries would have been removed: `reinsertItems` skips an id it finds, so an Undo could bring back only
+   * one of two removed twins). `skipped` holds only the held ones (FX10-8); `shared` is in a result of a rule with `repeats` only.
    */
   async function clearWith(fnName, opts, rule) {
     if (!isObj(opts) || !Array.isArray(opts.targets)) throw fail(fnName, 'options.targets must be an array');
@@ -2080,6 +2080,7 @@ export function createStore(options) {
       const now = Date.now(); // read here, in the lock: an event that went over since the click is over now
       const removed = [];
       const skipped = [];
+      const shared = [];
       const foundIds = new Set();
       const foundTexts = new Set();
       const idCount = new Map();
@@ -2124,7 +2125,7 @@ export function createStore(options) {
           const key = text === null ? e.id : text;
           if (!reported.has(key)) {
             reported.add(key);
-            skipped.push(stringId(e));
+            shared.push(stringId(e));
           }
           i++;
           continue;
@@ -2138,6 +2139,7 @@ export function createStore(options) {
       const missing = [...ids].filter((id) => !foundIds.has(id));
       for (let n = 0; n < texts.size - foundTexts.size + unresolved; n++) missing.push(null);
       Object.assign(extras, { removed, skipped, missing });
+      if (rule.repeats) extras.shared = shared;
       return removed.length > 0 ? list : null;
     });
   }
@@ -2152,7 +2154,7 @@ export function createStore(options) {
    * on the fresh list and one `Date.now()`: an event that is `isPastEvent` (dismissed or over, so one that went over since the click goes too)
    * is removed; a past event holding inline data is kept and reported in `skipped`; a task, an unknown kind, and an event another tab restored
    * or moved to a later date since the click stay; a target that matches more than one fresh entry is removed from none and reported in
-   * `skipped`. Stamps nothing; the files of removed items are queued by the write path (`freedFiles`, 24 h).
+   * `shared` (never in `skipped`, which holds the inline-held ones only). Stamps nothing; the files of removed items are queued by the write path (`freedFiles`, 24 h).
    */
   function clearPastEvents(opts) {
     return clearWith('clearPastEvents', opts, {

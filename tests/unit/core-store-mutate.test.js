@@ -736,19 +736,22 @@ describe('clearPastEvents (v1.4.0, item 3)', () => {
     const r = await finish(a.store.clearPastEvents({ targets: ['t_inl', 't_plain', 't_inl_future'] }));
     assert.equal(r.status, 'written');
     assert.deepEqual(r.skipped, ['t_inl']);
+    assert.deepEqual(r.shared, [], 'a held item is not a shared one');
     assert.deepEqual(r.removed.map((x) => x.id), ['t_plain']);
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_inl', 't_inl_future']);
     assert.equal(JSON.stringify(readJSON(w, 'hw.tasks')[0]), JSON.stringify(list[0]), 'the skipped item is written as read');
   });
 
-  test('a target whose id gains a twin between the click and the lock is not removed, and neither twin goes; it is reported once in skipped', async () => {
+  test('a target whose id gains a twin between the click and the lock is not removed, and neither twin goes; it is reported once in shared (FX10-8: not in skipped, which holds the held ones)', async () => {
     const { w, a } = await world([dismissed('t_dup'), dismissed('t_other'), ev('t_keep')]);
     const stored = readJSON(w, 'hw.tasks');
     otherTab(w, [...stored, { ...stored[0], title: 'the twin' }]); // classic 1.1's Replace import can store a repeated id
     await settle(400);
     const r = await finish(a.store.clearPastEvents({ targets: ['t_dup', 't_other'] }));
     assert.equal(r.status, 'written');
-    assert.deepEqual(r.skipped, ['t_dup']);
+    // Changes on purpose in v1.4.0 (FX10-8): a twin the store kept is reported under `shared`; `skipped` holds the inline-held ones only.
+    assert.deepEqual(r.shared, ['t_dup']);
+    assert.deepEqual(r.skipped, []);
     assert.deepEqual(r.removed.map((x) => x.id), ['t_other']);
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_dup', 't_keep', 't_dup']);
   });
@@ -757,17 +760,18 @@ describe('clearPastEvents (v1.4.0, item 3)', () => {
     const { w, a } = await world([item('t_dup', { completed: true, completedAt: 1 }), dismissed('t_dup'), ev('t_x')]);
     const r = await finish(a.store.clearPastEvents({ targets: ['t_dup'] }));
     assert.equal(r.status, 'noop');
-    assert.deepEqual(r.skipped, ['t_dup']);
+    assert.deepEqual(r.shared, ['t_dup'], 'FX10-8: under shared, not skipped');
+    assert.deepEqual(r.skipped, []);
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_dup', 't_dup', 't_x']);
   });
 
   test('a repeated id of two tasks reports nothing: no past event was at stake', async () => {
     const { a } = await world([item('t_dup'), item('t_dup')]);
     const r = await finish(a.store.clearPastEvents({ targets: ['t_dup'] }));
-    assert.deepEqual([r.status, r.skipped, r.removed], ['noop', [], []]);
+    assert.deepEqual([r.status, r.skipped, r.shared, r.removed], ['noop', [], [], []]);
   });
 
-  test('an id-less { index } target with an identical twin is not removed (both kept, skipped); a lone id-less past event goes', async () => {
+  test('an id-less { index } target with an identical twin is not removed (both kept, shared); a lone id-less past event goes', async () => {
     const lone = { ...dismissed('x'), id: undefined };
     delete lone.id;
     const twinA = { ...lone, title: 'twin' };
@@ -776,7 +780,8 @@ describe('clearPastEvents (v1.4.0, item 3)', () => {
     const { w, a } = await world(list);
     const r = await finish(a.store.clearPastEvents({ targets: [{ index: 1 }, { index: 0 }] }));
     assert.equal(r.status, 'written');
-    assert.deepEqual(r.skipped, [null]);
+    assert.deepEqual(r.shared, [null]);
+    assert.deepEqual(r.skipped, []);
     assert.deepEqual(r.removed.map((x) => JSON.parse(x.json).title), ['x']);
     assert.deepEqual(readJSON(w, 'hw.tasks').map((x) => x.title), ['twin', 't_k', 'twin']);
   });
@@ -794,6 +799,7 @@ describe('clearPastEvents (v1.4.0, item 3)', () => {
     const list = [dismissed('t_ev'), item('t_dup', { completed: true, completedAt: 1 }), item('t_dup', { completed: true, completedAt: 1, title: 'twin' }), item('t_done', { completed: true, completedAt: 1 })];
     const { w, a } = await world(list);
     const r = await finish(a.store.clearCompleted({ targets: ['t_ev', 't_dup', 't_done'] }));
+    assert.equal(Object.hasOwn(r, 'shared'), false, 'Clear completed has no shared field: its result is as it was');
     assert.deepEqual(r.removed.map((x) => x.id), ['t_dup', 't_dup', 't_done']);
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_ev']);
   });

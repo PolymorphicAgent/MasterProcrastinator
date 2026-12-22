@@ -106,6 +106,8 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.clearedEvents(1, 0), 'Cleared 1 past or dismissed event');
     assert.equal(WORDS.clearedEvents(3, 0), 'Cleared 3 past or dismissed events');
     assert.equal(WORDS.clearedEvents(3, 2), "Cleared 3 past or dismissed events; 2 kept: their files aren't in storage yet");
+    assert.equal(WORDS.clearedEvents(3, 0, 2), 'Cleared 3 past or dismissed events; 2 stay: they share an id with another item');
+    assert.equal(WORDS.clearedEvents(1, 1, 1), "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 1 stay: they share an id with another item");
     assert.equal(WORDS.dismiss, '✕ Dismiss');
     assert.equal(WORDS.dismissLabel('x'), 'Dismiss x');
     assert.equal(WORDS.restore, '↺ Restore');
@@ -1181,6 +1183,18 @@ describe('resultText and ACTIONS of events (v1.4.0)', () => {
       assert.equal(shown(a, { status: 'refused', reason: 'inline', ctx: {} }).text, WORDS.inline);
       assert.equal(shown(a, { status: 'failed', cause: 'full', ctx: {} }).kind, 'error');
     }
+  });
+
+  test('FX10-8: clearEvents counts `shared` (a repeated-id twin the store kept) in its own clause, never in the files clause; Clear completed ignores a `shared` field', () => {
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}, {}], skipped: [], shared: ['t_dup'], missing: [] }), {
+      text: 'Cleared 2 past or dismissed events; 1 stay: they share an id with another item', kind: 'info', undo: true,
+    });
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}], skipped: ['h'], shared: ['a', null], missing: [] }), {
+      text: "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 2 stay: they share an id with another item", kind: 'info', undo: true,
+    });
+    assert.equal(shown('clearEvents', { status: 'written', removed: [{}], skipped: [], missing: [] }).text, 'Cleared 1 past or dismissed event', 'no shared field: no clause');
+    assert.equal(shown('clear', { status: 'written', removed: [{}], skipped: [], shared: ['x'], missing: [] }).text, 'Cleared 1 completed task');
+    assert.deepEqual(shown('clearEvents', { status: 'noop', removed: [], skipped: [], shared: ['t_dup'], missing: [] }), { text: 'Nothing to clear.', kind: 'info', undo: false });
   });
 
   test('clearEvents: the count with Undo, the singular, the kept clause; nothing removed is Nothing to clear.', () => {
