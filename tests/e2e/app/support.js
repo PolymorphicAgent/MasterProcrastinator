@@ -17,6 +17,7 @@ import { backupFileIds } from '../../../src/core/backups.js';
 import { backupIdOf } from '../../../src/core/ids.js';
 import { localDate } from '../../../src/core/time.js';
 import { LOADED, STORAGE_SPY } from '../classic/store-support.js';
+import { fakes } from '../classic/inline-support.js';
 import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 
@@ -986,12 +987,12 @@ export const selectBoxOf = (page, title, { nth = 0 } = {}) => cardOfApp(page, ti
 
 /**
  * Click a card to select or deselect it: its box (the default), or the card's title (`via: 'card'`: a click on the card that is not on a control). `shift` holds Shift
- * (the range). Resolves nothing: the caller asserts the box, the count and the bar.
+ * (the range). `force` clicks a box that is `aria-disabled`. Resolves nothing: the caller asserts the box, the count and the bar.
  */
-export async function selectCard(page, title, { shift = false, via = 'box', nth = 0 } = {}) {
+export async function selectCard(page, title, { shift = false, via = 'box', nth = 0, force = false } = {}) {
   const modifiers = shift ? ['Shift'] : [];
-  if (via === 'card') await cardOfApp(page, title).nth(nth).locator('.title').click({ modifiers });
-  else await selectBoxOf(page, title, { nth }).click({ modifiers });
+  if (via === 'card') await cardOfApp(page, title).nth(nth).locator('.title').click({ modifiers, force });
+  else await selectBoxOf(page, title, { nth }).click({ modifiers, force }); // `force`: the box of a card that can't be selected is `aria-disabled` and takes the click to answer with its reason
 }
 
 /** A Shift+click on a card's box: the range from the last card clicked to this one is added (Active only). */
@@ -1040,4 +1041,39 @@ export async function confirmBulkDelete(page, n, { keep = false } = {}) {
 export const bulkToast = (page) => page.locator('.toast').first();
 export async function holdToast(page) {
   await bulkToast(page).hover();
+}
+
+/** The clock of the select specs (Sat 2026-12-19 10:00 local): the mixed list's event is live at it. */
+export const SELECT_NOW = new Date(2026, 11, 19, 10, 0, 0);
+
+/** An item as v2 and classic store it (the select specs' lists). */
+export const plainItem = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
+
+/**
+ * The mixed list of the select specs, in stored order: `Alpha` (`t_a`), `Xray` (`t_x`, completed), `Bravo` (`t_b`), `Team standup` (`t_ev`, an event today at 14:00, live at
+ * `SELECT_NOW`), `Charlie` (`t_c`, the Blue swatch's color), `Yankee` (`t_y`, completed), `Delta` (`t_d`). Active shows Alpha, Bravo, Team standup, Charlie, Delta; Completed Xray, Yankee.
+ */
+export const mixedList = () => [
+  plainItem('t_a', 'Alpha'),
+  plainItem('t_x', 'Xray', { completed: true, completedAt: 1757450100000 }),
+  plainItem('t_b', 'Bravo'),
+  plainItem('t_ev', 'Team standup', { kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '15:00' }),
+  plainItem('t_c', 'Charlie', { color: '#60a5fa' }),
+  plainItem('t_y', 'Yankee', { completed: true, completedAt: 1757450200000 }),
+  plainItem('t_d', 'Delta'),
+];
+
+/**
+ * Seed `list` (`seedList`) and open `/` at `now` (the fixed clock; null leaves the real one) with the Storage spy and, when `config` is given, `fakes(page, config)` (the
+ * inline seed's `{ putFail: 'files' }`), then wait for the ready boot and an idle store. Resolves `{ blobs }`.
+ */
+export async function openSelectList(page, list, { now = SELECT_NOW, config = null, local = {}, files = [] } = {}) {
+  const { blobs } = await seedList(page, list, { local, files });
+  if (config !== null) await fakes(page, config);
+  await page.addInitScript(STORAGE_SPY);
+  if (now !== null) await page.clock.setFixedTime(now);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  return { blobs };
 }
