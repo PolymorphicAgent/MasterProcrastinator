@@ -2,22 +2,27 @@
 // tasks only. The counts are pure functions of the store's item views. No DOM at import: `renderProgress` and `startToday` take the document; timers
 // and the clock are the globals, looked up at call time. A caller's mistake is a TypeError naming the function and the argument, never a value.
 
+import { isPastEvent } from '../core/schema.js';
 import { formatWeekdayDate, localDate } from '../core/time.js';
 
 /**
- * The counts of a list of item views (`store.tasks().views`): `items` all of them; `active` those not completed (events included, until v1.4.0's event
- * rules); `tasks` those whose kind is 'task' (O12: an event never counts in x / y) and `done` the completed ones among them; `percent` is
- * `done / tasks * 100`, not rounded, and 0 with no task. Frozen.
+ * The counts of a list of item views (`store.tasks().views`) at the instant `now` (ms; the caller reads the clock): `items` all of them; `active` the
+ * list's Active section, unfiltered (neither completed tasks nor past events, `isPastEvent`: an unknown kind is a task); `tasks` those whose kind is
+ * 'task' (O12: an event never counts in x / y) and `done` the completed ones among them; `percent` is `done / tasks * 100`, not rounded, and 0 with
+ * no task. Frozen.
  */
-export function countsOf(views) {
+export function countsOf(views, now) {
   if (!Array.isArray(views)) throw new TypeError('countsOf: views must be an array');
+  if (!Number.isFinite(now)) throw new TypeError('countsOf: now must be a finite number');
   let active = 0;
   let tasks = 0;
   let done = 0;
   for (const view of views) {
-    const completed = view !== null && typeof view === 'object' && view.completed === true;
-    if (!completed) active += 1;
-    if (view !== null && typeof view === 'object' && view.kind === 'task') {
+    const object = view !== null && typeof view === 'object';
+    const completed = object && view.completed === true;
+    const past = object && isPastEvent(view, now);
+    if (!past && !(completed && view.kind !== 'event')) active += 1;
+    if (object && view.kind === 'task') {
       tasks += 1;
       if (completed) done += 1;
     }

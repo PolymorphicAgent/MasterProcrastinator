@@ -1159,7 +1159,8 @@ item's types, v1.2.5). File references follow §4.12.
 - **Search, filter and sort (O26):** they live in the ⋯ menu.
   - Sort: manual (the default), due date ascending or descending, title.
   - Filter by text, plus a type filter (All, Tasks, Events) from v1.4.0.
-  - The text filter matches the title and the description, in Active and Completed; the sort orders Active only, with undated
+  - The text filter matches the title and the description, and an event's location, in Active, Completed and Past (a section that can't
+    hold the chosen type is hidden while the type filter is on); the sort orders Active only, with undated
     items last; drag reorders Active only (v1.3.6).
   - A toolbar Search button can be switched on in Settings (off by default).
   - Drag reordering is disabled while a filter or a non-manual sort is active.
@@ -1168,7 +1169,7 @@ item's types, v1.2.5). File references follow §4.12.
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
 - **Events (A7):**
-  - An event leaves the active list when it is dismissed, or automatically once it is over: after its end time, else its start time, else the end of its date.
+  - An event leaves the active list when it is dismissed, or automatically once it is over: after its end time, else its start time, else the end of its date (an end time earlier than the start time is the next day; an event is over from that instant).
   - Dismissed and past events are listed under **"Past & dismissed events (n)"**.
   - A dismissed event that is not over yet can be restored.
 - **Bulk actions (A8):** each has one Undo.
@@ -1209,7 +1210,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 19 scenes x 3 widths of PNGs (570: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 22 scenes x 3 widths of PNGs (660; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2543,8 +2544,7 @@ table at the switch-over). The root stays classic until the switch-over.
 All five versions touch stored data, so their briefs name the data safety and classic coexistence dimension. They form
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
-- [ ] **v1.4.0 — Events** ★
-  - **Status (2026-12-22 05:07 UTC):** Finalize on `v1.4.0-events` (docs, stamp 1.4.0, the 660 screenshots). Both fix loops done: all 9 items rechecked fixed. Then the merge to main.
+- [x] **v1.4.0 — Events** ★
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
     - events have a required date, optional start and end times (a time field that v1.4.1 reuses for tasks), and a location;

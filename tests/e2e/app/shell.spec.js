@@ -82,6 +82,13 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   const more = page.getByRole('button', { name: 'More options', exact: true });
   await expect(more).toHaveAttribute('aria-haspopup', 'menu');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+  // v1.4.0: the toolbar's tools are ＋ Event and ⋯, in that order, both in static markup (no layout shift when the page gets ready)
+  const addEvent = page.getByRole('button', { name: 'New event', exact: true });
+  await expect(addEvent).toHaveCount(1);
+  await expect(addEvent).toHaveText('＋ Event');
+  await expect(addEvent).toHaveAttribute('id', 'event-button');
+  await expect(page.locator('.b-tools > button')).toHaveText(['＋ Event', '⋯']);
+  expect(await page.evaluate(() => document.querySelector('#event-button').compareDocumentPosition(document.querySelector('#more-button')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
 
   await expect(page.locator('#progress-text')).toHaveText('0 / 0 done');
   await expect(page.locator('#active-count')).toHaveText('0');
@@ -114,12 +121,15 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
 test('2. progress and Active follow the store', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   const { list } = await seedApp(page, 'v2-classic-edited');
+  // v1.4.0: the list is time-aware (an event that is over is past), and the fixture's events pass on 2026-12-22 15:00: pin the date
+  await page.clock.setFixedTime(new Date(2026, 11, 20, 10, 0));
   await openReady(page);
 
   // the expected counts, from the fixture's list by the brief's rules, never from the page
   const objects = list.filter((x) => x !== null && typeof x === 'object' && !Array.isArray(x));
   const isTask = (x) => x.kind !== 'event';
   const completed = (x) => x.completed === true;
+  // v1.4.0: Active is neither a completed task nor a past event (a dismissed event is past; none is over at the fixed clock)
   const expectCounts = (items) => {
     const tasks = items.filter(isTask).length;
     const done = items.filter((x) => isTask(x) && completed(x)).length;
@@ -152,6 +162,24 @@ test('2. progress and Active follow the store', async ({ page, browserName }) =>
   });
   expect(status).toBe('written');
   expect(await check([...objects, { ...added, completed: true }])).toMatchObject({ tasks: 5, done: 3, active: 5, percent: 60 });
+
+  // v1.4.0: an event is in Active and never in x / y; its Dismiss takes it out of Active and leaves x / y alone
+  const eventStatus = await page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    return (await b.store.addItem({ title: 'an event', kind: 'event', due: '2026-12-25' })).status;
+  });
+  expect(eventStatus).toBe('written');
+  const doneItems = [...objects, { ...added, completed: true }];
+  expect(await check([...doneItems, { title: 'an event', kind: 'event', completed: false }])).toMatchObject({ tasks: 5, done: 3, active: 6 });
+  const dismissed = await page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    const b = await boot;
+    const id = b.store.tasks().views.find((v) => v.title === 'an event').id;
+    return (await b.store.updateItem(id, { completed: true })).status;
+  });
+  expect(dismissed).toBe('written');
+  expect(await check([...doneItems, { title: 'an event', kind: 'event', completed: true }])).toMatchObject({ tasks: 5, done: 3, active: 5, percent: 60 });
 });
 
 // The column and the title at the project's viewport, and (in the mobile project) at 360 and 320 px.
@@ -411,6 +439,17 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(dialog).toHaveCount(0);
   await expect(settingsButton, 'the focus is back on the opener').toBeFocused();
 
+  // v1.4.0: ＋ Event opens the New event dialog with Event pressed; Esc closes it with the focus back on the button
+  const eventButton = page.getByRole('button', { name: 'New event', exact: true });
+  await eventButton.click();
+  await expect(taskDialog(page)).toBeVisible();
+  await expect(taskDialog(page)).toHaveAccessibleName('New event');
+  await expect(taskDialog(page).getByRole('button', { name: 'Event', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(toasts).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(taskDialog(page)).toHaveCount(0);
+  await expect(eventButton, 'the focus is back on the opener').toBeFocused();
+
   // the menu button, by keyboard (v1.3.8: five items, Search, Filter, Sort, Export all tasks and Settings, the first has the focus; End reaches Settings, the last;
   // v1.3.6 had four, without Export): Enter
   // closes the menu, the focus is back on the button, then Settings opens
@@ -419,6 +458,7 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(menu).toHaveCount(1);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem')).toHaveCount(5); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
+  await expect(page.getByRole('menuitem').nth(1)).toHaveText('Filter…by type'); // Changes on purpose in v1.4.0: the second item filters by type
   await expect(page.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();

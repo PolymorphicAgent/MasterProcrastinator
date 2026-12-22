@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes): every preset in nineteen scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Four tests per preset per project (120 runs, nineteen PNGs per preset per project: 570), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes): every preset in twenty-two scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Five tests per preset per project (150 runs, twenty-two PNGs per preset per project: 660), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -12,7 +12,7 @@
 //
 // The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
 // `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
-// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.2.5 with `mp.welcomed`) and `about` (an empty profile that holds only the active key).
+// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.3.9 with `mp.welcomed`: since the stamp 1.4.0 the 1.4 notes alone; 1.2.5 would show the 1.3 and 1.4 notes) and `about` (an empty profile that holds only the active key).
 // The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), `search` (`v2-classic-edited`,
 // the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and `drag-cards` (`v1-classic-shared-files` with `hw.sort`
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
@@ -31,6 +31,11 @@
 // deterministic seed can not reach beside those three is left out: the first-load, read-only, write-failed, `backup-failed` and old-tab notices (data-notices.spec.js and
 // data-foreign.spec.js have them).
 //
+// The fifth (`... in the event scenes`, v1.4.0) has three, at `/` on `v2-events` (dated around the matrix's own clock, 2026-12-19 10:00): `event-cards` (the list with the Past & dismissed events section opened: the event
+// cards, their badge, tag and ◷ or ⊘, the over, dismissed and undated ones), `event-new` (＋ Event, the title `Team sync`, the date cleared, Save pressed: the date's error under the date) and `event-filter` (a stored
+// `mp.settings: { filterType: 'events' }`, so the search bar opens at load with the type select showing Events and nothing written, then the ⋯ menu opened with its `Filter… by type` item). The `completed` and
+// `data-import` scenes seed `filterType: 'all'`, so a type another fixture stores can never change them.
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -42,13 +47,14 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
-import { seed } from '../../helpers/seed.js';
+import { seed, readLocal } from '../../helpers/seed.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
 import { fakes } from '../classic/inline-support.js';
 import {
-  dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, particlesState, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState, waitBooted,
+  completedSummary, dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, particlesState, pastSummary, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState,
+  waitBooted,
 } from './support.js';
 
 guard();
@@ -128,7 +134,7 @@ const SCENES = [
   },
   {
     name: 'whatsnew',
-    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.2.5' } }),
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.3.9' } }), // the version before the current minor's notes, so one notes document shows (v1.5.0 moves it)
     reach: async (page) => {
       const dialog = dialogNamed(page, "What's new");
       await expect(dialog).toBeVisible();
@@ -171,10 +177,11 @@ const LIST_SCENES = [
   },
   {
     name: 'completed',
-    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id } }),
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ filterType: 'all' }) } }),
     reach: async (page) => {
-      await page.locator('#list summary').click();
-      await expect(page.locator('#list details.b-acc')).toHaveAttribute('open', '');
+      await expect(page.locator('#search-bar')).toBeHidden(); // a stored `all` is no choice: the bar stays closed
+      await completedSummary(page).click();
+      await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toHaveAttribute('open', '');
       expect(await page.locator('#list .completed-cards .card').count()).toBeGreaterThan(0);
     },
   },
@@ -227,7 +234,7 @@ const DIALOG_SCENES = [
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeFocused();
       // Save with no title: the error sits under the field, which is marked (the look of fix1's U7-1), and the untouched color says it is the theme's
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(dialog.locator('.task-error')).toBeVisible();
+      await expect(dialog.locator('.task-error:visible')).toBeVisible();
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(dialog.locator('.task-color-note')).toBeVisible();
       await dialogPicturesSettled(page);
@@ -314,7 +321,7 @@ const DATA_SCENES = [
   },
   {
     name: 'data-import',
-    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, ...migrated() } }),
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, ...migrated(), 'mp.settings': JSON.stringify({ filterType: 'all' }) } }),
     reach: async (page) => {
       const dialog = await openData(page, 'import');
       const [chooser] = await Promise.all([page.waitForEvent('filechooser'), dialog.getByRole('button', { name: 'Import a file…', exact: true }).click()]);
@@ -339,6 +346,68 @@ const DATA_SCENES = [
       await expect(page.locator('#notices [data-notice="inline"]')).toBeVisible();
       await expect(page.locator('#notices [data-notice="group:mp.tiles"]')).toBeVisible();
       await expect(page.locator('#notices [data-notice="marker"]')).toBeVisible();
+    },
+  },
+];
+
+/**
+ * The event scenes (v1.4.0), at `/` on `v2-events`, the matrix's clock (Sat 2026-12-19 10:00): the cards with Past opened, the new-event dialog with its date error, and the
+ * stored type filter with the ⋯ menu. At that moment Active holds eleven items, Completed two and Past four (events-list.spec.js has the table).
+ */
+const EVENT_FILTER = JSON.stringify({ filterType: 'events' });
+const EVENT_SCENES = [
+  {
+    name: 'event-cards',
+    seedIt: (page, id) => seedApp(page, 'v2-events', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ filterType: 'all' }) } }),
+    reach: async (page) => {
+      await expect(page.locator('#search-bar')).toBeHidden();
+      await expect(page.locator('#list .active-cards .card.event').first()).toBeVisible();
+      await pastSummary(page).click();
+      await expect(page.locator('#list details.b-acc:has(.past-cards)')).toHaveAttribute('open', '');
+      await expect(pastSummary(page)).toHaveText('Past & dismissed events (4)');
+      await expect(page.locator('#list .past-cards .card')).toHaveCount(4);
+      await expect(page.locator('#list .past-cards .card .evtag')).toHaveText(['Past event', 'Dismissed', 'Dismissed', 'Past event']);
+      // the shot shows the end of the list: the closed Completed accordion, the Past & dismissed events header and the four past cards under the fixed header
+      await completedSummary(page).evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        window.scrollBy(0, -110);
+      });
+      await page.mouse.move(2, 2); // the click on the summary left the pointer over a card, whose action bar would show in the shot
+    },
+  },
+  {
+    name: 'event-new',
+    seedIt: (page, id) => seedApp(page, 'v2-events', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      await page.getByRole('button', { name: 'New event', exact: true }).click();
+      const dialog = taskDialog(page);
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAccessibleName('New event');
+      await expect(dialog.getByRole('button', { name: 'Event', pressed: true })).toHaveCount(1);
+      await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Team sync');
+      const date = dialog.getByLabel('Date', { exact: true });
+      await date.fill('');
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      // the error sits under the date, which is marked; the dialog stays open and nothing is written
+      await expect(dialog.locator('.task-error:visible')).toHaveText('Events need a date.');
+      await expect(date).toHaveAttribute('aria-invalid', 'true');
+      await dialogPicturesSettled(page);
+    },
+  },
+  {
+    name: 'event-filter',
+    seedIt: (page, id) => seedApp(page, 'v2-events', { local: { [ACTIVE]: id, 'mp.settings': EVENT_FILTER } }),
+    reach: async (page) => {
+      // the stored type opens the bar at load, and the load wrote nothing: `mp.settings` is the seeded text
+      await expect(page.locator('#search-bar')).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Filter by type', exact: true })).toHaveValue('events');
+      expect((await readLocal(page, ['mp.settings']))['mp.settings']).toBe(EVENT_FILTER);
+      await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toBeHidden(); // Events hides Completed
+      await page.getByRole('button', { name: 'More options', exact: true }).click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole('menuitem')).toHaveCount(5);
+      await expect(menu.getByRole('menuitem', { name: /^Filter…/ })).toHaveText('Filter…by type');
     },
   },
 ];
@@ -444,6 +513,13 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(110_000);
     await prepare(page);
     for (const scene of DIALOG_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the event scenes @matrix`, async ({ page }, testInfo) => {
+    // three scenes of one load each (the cards with Past opened, the new-event dialog with its date error, the stored type filter with the ⋯ menu)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of EVENT_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {

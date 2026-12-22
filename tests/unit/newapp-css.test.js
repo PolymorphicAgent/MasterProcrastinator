@@ -25,6 +25,9 @@
 // icon and attachment rows) and `taskCssProblems` below asserts its rules, on planted sheets too.
 // Changes on purpose in v1.3.8: styles/ holds eleven sheets (`data.css`, linked after `settings.css` and before `preview.css`: the Data tab's `.kv` rows and
 // `.meter`, the backup rows, the notices, the import and restore dialogs' lines) and `dataCssProblems` below asserts its rules, on planted sheets too.
+// Changes on purpose in v1.4.0 (item 15): list.css holds the event card (`.card.event`, `.evmark`, the date badge, `.evtag`, `.loc`, the past card without an `opacity`
+// and the 560 px badge lines) and task.css the Task | Event segment, the time row and the forced-colors rule of the pressed button; `eventCssProblems` below asserts
+// them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -1154,5 +1157,176 @@ describe('the data judge, on planted sheets (it can fail)', () => {
     assert.ok(sheetProblems('data.css', swap('color: var(--danger);\n  border-left: 3px solid var(--danger);', 'color: #f87171;\n  border-left: 3px solid var(--danger);'), TOKENS()).some((p) => /hex #f87171/.test(p)));
     assert.ok(sheetProblems('data.css', `${good}\n.x { background: url(a.png); }\n`, TOKENS()).includes('url('));
     assert.ok(sheetProblems('data.css', swap('.backup-label {\n  font-weight: 600;', '.backup-label {\n  font-weight: 500;'), TOKENS()).includes('font-weight 500'));
+  });
+});
+
+// ---------- v1.4.0: the event card, the Past section's look, the segment and the time row ----------
+
+/** What item 15 fixes in list.css and task.css: [] when all hold. Both arguments have their comments removed. */
+function eventCssProblems(list, task) {
+  const out = [];
+  const bodyIn = (css, selector) => rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, '')).filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (css, name, selector, decls) => {
+    const body = bodyIn(css, selector);
+    if (body === '') {
+      out.push(`${name}: ${selector} has no rule`);
+      return;
+    }
+    // a whole declaration: `width: 0;` is not found inside `min-width: 0;`
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${name}: ${selector} lacks ${d}`);
+  };
+  need(list, 'list.css', '.card .evmark', ['display: grid', 'width: 20px', 'height: 20px', 'color: var(--accent)']);
+  need(list, 'list.css', '.card .datebadge', ['overflow: hidden', 'background: var(--surface)', 'border-color: color-mix(in oklab, var(--c) 60%, var(--border))']);
+  // F3's #111 month text is a literal that fails on a dark color: the month is the card's own --on-c over --c
+  need(list, 'list.css', '.card .datebadge b', ['background: var(--c)', 'color: var(--on-c)', 'font: 600 9px/14px var(--sans)']);
+  need(list, 'list.css', '.card .datebadge span', ['color: var(--text)', 'font: 600 17px/26px var(--sans)']);
+  need(list, 'list.css', '.card .loc', ['min-width: 0', 'overflow-wrap: anywhere', 'color: var(--muted)']);
+  need(list, 'list.css', '.card .evtag', ['border: 1px solid var(--c)', 'background: color-mix(in oklab, var(--c) 18%, transparent)', 'color: var(--text)', 'text-transform: uppercase']);
+  need(list, 'list.css', '.card.event', ['background: color-mix(in oklab, var(--c) 9%, var(--card-bg))', 'border-style: dashed', 'border-color: color-mix(in oklab, var(--c) 45%, var(--border))']);
+  need(list, 'list.css', '.card.past .due, .card.past .evtag', ['color: var(--muted)']);
+  // the event rule follows the hover rule (the same specificity): the hover keeps the tint
+  if (list.indexOf('.card.event {') < list.indexOf('.card:hover {')) out.push('list.css: .card.event comes before .card:hover');
+  // a past or completed card is never faded: an opacity takes --muted under 4.5:1
+  for (const r of rulesOf(list)) {
+    if (/\.(past|done|event)\b/.test(r.selector) && /\bopacity\s*:/.test(r.body)) out.push(`list.css: ${squash(r.selector)} sets an opacity`);
+  }
+  // the badge's lines fit its box: 14 + 26 px in the 42 px inside a 44 px thumb, 12 + 22 px in the 34 px inside the 36 px one at 560 px
+  const wide = [/font: 600 9px\/(\d+)px/.exec(bodyIn(list, '.card .datebadge b')), /font: 600 17px\/(\d+)px/.exec(bodyIn(list, '.card .datebadge span'))];
+  const thumb = /width: (\d+)px/.exec(bodyIn(list, '.card .thumb'));
+  if (wide.includes(null) || thumb === null) out.push('list.css: the badge lines or the thumb size are missing');
+  else if (Number(wide[0][1]) + Number(wide[1][1]) > Number(thumb[1]) - 2) out.push('list.css: the badge lines do not fit the thumb');
+  const narrow = mediaBlocks(list, '(max-width: 560px)');
+  if (narrow.length !== 1) out.push('list.css: the 560 px block is missing or repeated');
+  else {
+    const inner = rulesOf(narrow[0]);
+    const of = (sel) => inner.filter((r) => squash(r.selector) === sel).map((r) => squash(r.body)).join(' ');
+    const size = /width: (\d+)px/.exec(of('.card .thumb'));
+    const month = /line-height: (\d+)px/.exec(of('.card .datebadge b'));
+    const day = /line-height: (\d+)px/.exec(of('.card .datebadge span'));
+    if (size === null) out.push('list.css: the 560 px block lacks the thumb size');
+    else if (month === null || day === null) out.push('list.css: the 560 px block lacks the badge lines');
+    else if (Number(month[1]) + Number(day[1]) > Number(size[1]) - 2) out.push('list.css: the 560 px badge lines clip the day');
+    if (!of('.card .datebadge span').includes('font-size: 15px;')) out.push('list.css: the 560 px block lacks the day at 15px');
+  }
+  need(task, 'task.css', '.seg', ['display: inline-flex', 'background: var(--surface-2)', 'border: 1px solid var(--border)']);
+  need(task, 'task.css', '.seg button', ['background: transparent', 'color: var(--muted)']);
+  need(task, 'task.css', '.seg button[aria-pressed="true"]', ['background: var(--primary)', 'color: var(--on-primary)']);
+  need(task, 'task.css', '.seg button[aria-pressed="true"]:hover', ['background: var(--primary-500)', 'color: var(--on-primary-500)']);
+  need(task, 'task.css', '.mp-task .time-row', ['flex-wrap: nowrap']);
+  // width 0 and a zero flex basis: a time input's own width would be the grid track's minimum and push the row out of the dialog at 320 px
+  need(task, 'task.css', '.mp-task .time-row input', ['min-width: 0', 'flex: 1 1 0', 'width: 0']);
+  const tight = mediaBlocks(task, '(max-width: 400px)');
+  if (tight.length !== 1) out.push('task.css: the 400 px block is missing or repeated');
+  else {
+    const inputs = squash(rulesOf(tight[0]).filter((r) => squash(r.selector) === '.mp-task .time-row input').map((r) => r.body).join(' '));
+    for (const d of ['padding-inline: 6px', 'font-size: 13px']) if (!inputs.includes(`${d};`)) out.push(`task.css: the 400 px time inputs lack ${d}`);
+  }
+  const forced = mediaBlocks(task, '(forced-colors: active)');
+  if (forced.length !== 1) out.push('task.css: the forced-colors block is missing or repeated');
+  else {
+    const pressed = squash(rulesOf(forced[0]).filter((r) => squash(r.selector) === '.seg button[aria-pressed="true"]').map((r) => r.body).join(' '));
+    for (const d of ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']) {
+      if (!pressed.includes(`${d};`)) out.push(`task.css: forced-colors: the pressed segment button lacks ${d}`);
+    }
+  }
+  return out;
+}
+
+describe('the event sheets (v1.4.0, item 15)', () => {
+  const list = readSheet('list.css');
+  const task = readSheet('task.css');
+
+  test('list.css and task.css hold every rule of item 15', () => {
+    assert.deepEqual(eventCssProblems(list, task), []);
+  });
+
+  test('the new rules add no color literal, url(, gradient or weight outside 400, 600 and 800 (system colors aside)', () => {
+    assert.deepEqual(sheetProblems('list.css', list, TOKENS()), []);
+    assert.deepEqual(sheetProblems('task.css', task, TOKENS()), []);
+    assert.deepEqual(colorProblems(task.replace(/CanvasText|Highlight|HighlightText/g, '')), []);
+    assert.doesNotMatch(list, /#111|font-weight\s*:\s*500|gradient/);
+    assert.doesNotMatch(task, /gradient/, 'U4: a solid pressed segment');
+  });
+
+  test('the badge and the segment use only tokens: --on-c over --c, --on-primary over --primary', () => {
+    for (const name of usedVars(bodyOfRules(list, ['.card .datebadge b', '.card .datebadge span']))) assert.ok(TOKENS().has(name) || ['--c', '--on-c'].includes(name), name);
+  });
+});
+
+/** The concatenated bodies of the rules of `css` with one of the selectors. */
+function bodyOfRules(css, selectors) {
+  return rulesOf(css).filter((r) => selectors.includes(squash(r.selector))).map((r) => r.body).join('\n');
+}
+
+describe('the event judge, on planted sheets (it can fail)', () => {
+  const goodList = readSheet('list.css');
+  const goodTask = readSheet('task.css');
+  const swapList = (from, to) => {
+    assert.ok(goodList.includes(from), `list.css holds ${from}`);
+    return goodList.replace(from, to);
+  };
+  const swapTask = (from, to) => {
+    assert.ok(goodTask.includes(from), `task.css holds ${from}`);
+    return goodTask.replace(from, to);
+  };
+  const problems = (list, task) => eventCssProblems(list, task);
+
+  test('the real sheets pass', () => {
+    assert.deepEqual(problems(goodList, goodTask), []);
+  });
+
+  test("F3's #111 month text instead of --on-c, and a month that is not on --c, fail", () => {
+    assert.ok(problems(swapList('  background: var(--c);\n  color: var(--on-c);', '  background: var(--c);\n  color: var(--text);'), goodTask)
+      .includes('list.css: .card .datebadge b lacks color: var(--on-c)'));
+    assert.ok(problems(swapList('  background: var(--c);\n  color: var(--on-c);', '  background: var(--surface);\n  color: var(--on-c);'), goodTask)
+      .includes('list.css: .card .datebadge b lacks background: var(--c)'));
+  });
+
+  test('the 560 px badge rule dropped, or with lines that clip the day, fails', () => {
+    const dropped = goodList.replace(/  \.card \.datebadge b \{\n    line-height: 12px;\n  \}\n\n  \.card \.datebadge span \{[^}]*\}\n\n/, '');
+    assert.notEqual(dropped, goodList, 'the plant removed the block');
+    assert.ok(problems(dropped, goodTask).some((p) => /560 px block lacks the badge lines/.test(p)));
+    assert.ok(problems(swapList('    line-height: 22px;', '    line-height: 26px;'), goodTask).includes('list.css: the 560 px badge lines clip the day'));
+    assert.ok(problems(swapList('    line-height: 12px;', '    line-height: 14px;'), goodTask).includes('list.css: the 560 px badge lines clip the day'));
+    assert.ok(problems(swapList('  font: 600 17px/26px var(--sans);', '  font: 600 17px/30px var(--sans);'), goodTask).includes('list.css: the badge lines do not fit the thumb'));
+  });
+
+  test('an opacity on a past card, and the past rule dropped, fail', () => {
+    assert.ok(problems(swapList('.card.past .due,', '.card.past {\n  opacity: .92;\n}\n\n.card.past .due,'), goodTask).includes('list.css: .card.past sets an opacity'));
+    assert.ok(problems(swapList('.card.past .evtag {\n  color: var(--muted);', '.card.past .evtag {\n  color: var(--text);'), goodTask)
+      .includes('list.css: .card.past .due, .card.past .evtag lacks color: var(--muted)'));
+  });
+
+  test('the event card without its dashed tint, and placed before the hover rule, fail', () => {
+    assert.ok(problems(swapList('  border-style: dashed;\n', ''), goodTask).includes('list.css: .card.event lacks border-style: dashed'));
+    assert.ok(problems(swapList('background: color-mix(in oklab, var(--c) 9%, var(--card-bg));', 'background: var(--card-bg);'), goodTask)
+      .includes('list.css: .card.event lacks background: color-mix(in oklab, var(--c) 9%, var(--card-bg))'));
+    const moved = goodList.replace('.card.event {', '.cardX.event {').replace('.card:hover {', '.card.event {\n  border-style: dashed;\n}\n\n.card:hover {');
+    assert.ok(problems(moved, goodTask).includes('list.css: .card.event comes before .card:hover'));
+  });
+
+  test('the location that can widen the card (overflow-wrap dropped), the tag without its color and the ◷ mark without its size fail', () => {
+    assert.ok(problems(swapList('.card .loc {\n  min-width: 0;\n  font-size: 13px;\n  color: var(--muted);\n  overflow-wrap: anywhere;', '.card .loc {\n  min-width: 0;\n  font-size: 13px;\n  color: var(--muted);'), goodTask)
+      .includes('list.css: .card .loc lacks overflow-wrap: anywhere'));
+    assert.ok(problems(swapList('  border: 1px solid var(--c);\n', ''), goodTask).includes('list.css: .card .evtag lacks border: 1px solid var(--c)'));
+    assert.ok(problems(swapList('  width: 20px;\n  height: 20px;\n  color: var(--accent);', '  width: 20px;\n  color: var(--accent);'), goodTask).includes('list.css: .card .evmark lacks height: 20px'));
+  });
+
+  test('the segment: a gradient pressed button, the primary text dropped, the forced-colors rule dropped and the time row wrapping fail', () => {
+    assert.ok(problems(goodList, swapTask('  background: var(--primary);\n  color: var(--on-primary);\n  font-weight: 600;', '  background: var(--primary-500);\n  color: var(--on-primary);\n  font-weight: 600;'))
+      .includes('task.css: .seg button[aria-pressed="true"] lacks background: var(--primary)'));
+    assert.ok(problems(goodList, swapTask('  background: var(--primary);\n  color: var(--on-primary);\n  font-weight: 600;', '  background: var(--primary);\n  color: var(--text);\n  font-weight: 600;'))
+      .includes('task.css: .seg button[aria-pressed="true"] lacks color: var(--on-primary)'));
+    assert.ok(problems(goodList, goodTask.replace(/  \.seg button\[aria-pressed="true"\] \{\n    forced-color-adjust: none;[^}]*\}\n\n/, '')).some((p) => /forced-colors: the pressed segment button lacks/.test(p)));
+    assert.ok(problems(goodList, swapTask('    background: Highlight;\n    color: HighlightText;', '    background: Highlight;')).includes('task.css: forced-colors: the pressed segment button lacks color: HighlightText'));
+    assert.ok(problems(goodList, swapTask('.mp-task .time-row {\n  flex-wrap: nowrap;', '.mp-task .time-row {\n  flex-wrap: wrap;')).includes('task.css: .mp-task .time-row lacks flex-wrap: nowrap'));
+    assert.ok(problems(goodList, swapTask('  flex: 1 1 0;\n  width: 0;\n  min-width: 0;', '  flex: 1 1 0;\n  width: 0;')).includes('task.css: .mp-task .time-row input lacks min-width: 0'));
+    assert.ok(problems(goodList, swapTask('  flex: 1 1 0;\n  width: 0;\n  min-width: 0;', '  flex: 1 1 0;\n  width: auto;\n  min-width: 0;')).includes('task.css: .mp-task .time-row input lacks width: 0'));
+    assert.ok(problems(goodList, swapTask('    padding-inline: 6px;\n    font-size: 13px;', '    padding-inline: 6px;')).includes('task.css: the 400 px time inputs lack font-size: 13px'));
+    assert.ok(problems(goodList, goodTask.replace(/@media \(max-width: 400px\) \{[\s\S]*?\n\}\n/, '')).includes('task.css: the 400 px block is missing or repeated'));
+  });
+
+  test('a color literal in the event rules fails the sheet judge', () => {
+    assert.ok(sheetProblems('list.css', swapList('  background: var(--c);\n  color: var(--on-c);', '  background: var(--c);\n  color: #111111;'), TOKENS()).some((p) => /hex #111111/.test(p)));
   });
 });

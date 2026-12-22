@@ -26,6 +26,7 @@
 // the error's name (§4.4).
 
 import { isFileId } from './ids.js';
+import { eventEndInstant } from './time.js';
 
 // ---------- Parsing ----------
 
@@ -762,6 +763,59 @@ export function sortPatch(raw, classicSort, sort) {
   if (typeof sort !== 'string' || !SORTS.includes(sort)) throw new TypeError('sortPatch: sort must be one of the four sorts');
   if (sortOf(raw, classicSort).sort === sort) return null;
   return patchSettings(raw, { sort });
+}
+
+/** The three values of the type filter (§4.5, v1.4.0). */
+export const FILTER_TYPES = Object.freeze(['all', 'tasks', 'events']);
+
+/**
+ * The type filter the page shows (v1.4.0, §4.5 "filterType"). `raw` is a parsed `mp.settings` object (`{}` for an absent, empty or
+ * unreadable key). A `raw.filterType` that is one of `FILTER_TYPES` is the user's (`stored: true`); anything else, an unknown stored
+ * value included, shows `'all'` (`stored: false`) and is never written back. Returns a frozen `{ type, stored }`. Nothing is written.
+ */
+export function filterTypeOf(raw) {
+  checkObjectArg('filterTypeOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'filterType') && typeof raw.filterType === 'string' && FILTER_TYPES.includes(raw.filterType)) {
+    return Object.freeze({ type: raw.filterType, stored: true });
+  }
+  return Object.freeze({ type: 'all', stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for choosing the type filter `type`, or `null` when it is what `filterTypeOf` already shows. Every other
+ * field of `raw` is kept (`patchSettings`' copy rule). A `type` outside `FILTER_TYPES` is a TypeError.
+ */
+export function filterTypePatch(raw, type) {
+  checkRawArg('filterTypePatch', raw);
+  if (typeof type !== 'string' || !FILTER_TYPES.includes(type)) throw new TypeError('filterTypePatch: type must be one of the three types');
+  if (filterTypeOf(raw).type === type) return null;
+  return patchSettings(raw, { filterType: type });
+}
+
+function checkEventArgs(fn, view, now) {
+  if (!isObject(view)) throw new TypeError(`${fn}: view must be an object`);
+  if (typeof now !== 'number' || !Number.isFinite(now)) throw new TypeError(`${fn}: now must be a finite number`);
+}
+
+/**
+ * v1.4.0, the brief's item 2: an event that is over: `view.kind === 'event'`, it has an end (`eventEndInstant` of its own date and
+ * times) and `now` (ms, passed by the caller; this module never reads the clock) is at or after it. An undated event has no end
+ * and is never over. A task, or an item of an unknown kind (its view says `'task'`), is never over.
+ */
+export function isEventOver(view, now) {
+  checkEventArgs('isEventOver', view, now);
+  if (view.kind !== 'event') return false;
+  const end = eventEndInstant(view.due, view.dueTime, view.endTime);
+  return end !== null && now >= end;
+}
+
+/**
+ * The one "past" rule (v1.4.0): an event that is dismissed (`view.completed === true`, either app wrote it) or over. The list, the
+ * counts, Settings › Data, the store's Clear and the clock all use it; nothing else decides "past".
+ */
+export function isPastEvent(view, now) {
+  checkEventArgs('isPastEvent', view, now);
+  return view.kind === 'event' && (view.completed === true || isEventOver(view, now));
 }
 
 const wholeNumberString = (v) => typeof v === 'string' && /^[0-9]+$/.test(v);

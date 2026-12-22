@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  ITEM_FIELDS, holdsInlineData, inlineIconOf, isInlineAttachment, isObj, itemView, parseJSON, patchItem, patchSettings, patchTiles,
+  ITEM_FIELDS, holdsInlineData, inlineIconOf, isInlineAttachment, isObj, isPastEvent, itemView, parseJSON, patchItem, patchSettings, patchTiles,
   readVerdict, settingsView, tilesView,
 } from '../../src/core/schema.js';
 import { recognizeFile } from '../../src/core/io.js';
@@ -18,13 +18,13 @@ import { sealOf } from '../helpers/seal.js';
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const T0 = 1797152400000;
 
-/** The eight files (seven from v1.2.1, `v2-export-v2.json` from v1.2.5): a new `v2-*.json` or a missing one fails the first test below. */
+/** The nine files (seven from v1.2.1, `v2-export-v2.json` from v1.2.5, `v2-events.json` from v1.4.0): a new `v2-*.json` or a missing one fails the first test below. */
 const V2_FILES = [
-  'v2-classic-edited.json', 'v2-classic11-export.json', 'v2-export-v2.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json',
+  'v2-classic-edited.json', 'v2-classic11-export.json', 'v2-events.json', 'v2-export-v2.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json',
   'v2-perm-settings.json', 'v2-themes.json',
 ];
 /** The ones `seed()` takes: `{ description, local }`, no `files`. */
-const SEEDABLE = ['v2-classic-edited.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json', 'v2-themes.json'];
+const SEEDABLE = ['v2-classic-edited.json', 'v2-events.json', 'v2-future-values.json', 'v2-future.json', 'v2-perm-items.json', 'v2-themes.json'];
 
 const text = (file) => fs.readFileSync(new URL(file, FIXTURES), 'utf8');
 const load = (file) => parseJSON(text(file));
@@ -52,7 +52,7 @@ function withTitle(raw) {
 }
 
 describe('the v2 fixtures', () => {
-  test('the folder holds exactly the eight files of the briefs', () => {
+  test('the folder holds exactly the nine files of the briefs', () => {
     const found = fs.readdirSync(FIXTURES).filter((f) => /^v2-.*\.json$/.test(f)).sort();
     assert.deepEqual(found, [...V2_FILES].sort());
   });
@@ -117,8 +117,74 @@ describe('the v2 fixtures', () => {
         items++;
       }
     }
-    // Changes on purpose in v1.2.5: the eighth file adds its six tasks.
-    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7 + 6, 'the items of the eight files: perm 148, edited 8, themes 1, future 2, future-values 3, classic11 export 7, v2-export-v2 6');
+    // Changes on purpose in v1.2.5: the eighth file adds its six tasks. Changes on purpose in v1.4.0: the ninth file adds its 17 items.
+    assert.equal(items, 148 + 8 + 1 + 2 + 3 + 7 + 6 + 17, 'the items of the nine files: perm 148, edited 8, themes 1, future 2, future-values 3, classic11 export 7, v2-export-v2 6, events 17');
+  });
+});
+
+describe('v2-events.json: events around 2026-12-19 10:00 local (v1.4.0, item 5)', () => {
+  const data = load('v2-events.json');
+  const list = data.local['hw.tasks'];
+  const NOW = new Date(2026, 11, 19, 10, 0).getTime(); // the matrix's clock, local
+  const views = list.map((raw) => itemView(raw, 0));
+  const past = (id) => isPastEvent(itemView(byId(list, id), 0), NOW);
+
+  test('17 items, all t_ev_ ids, hw.schema 2, a top-level t0 within a day of the local clock, sealed, no files and no inline data', () => {
+    assert.equal(list.length, 17);
+    assert.ok(list.every((t) => /^t_ev_[a-z0-9_]+$/.test(t.id)));
+    assert.equal(data.local['hw.schema'], '2');
+    assert.ok(Number.isSafeInteger(data.t0) && Math.abs(data.t0 - NOW) <= 14 * 3600000, 't0 is the matrix clock as ms');
+    assert.equal(Object.hasOwn(data, 'files'), false);
+    assert.equal(data.local['hw.tasksSeal'], sealOf(JSON.stringify(list)));
+    assert.equal(new Set(list.map((t) => t.id)).size, 17);
+  });
+
+  test('the kinds: ten plain events, the hostile one and the 300-character one, two notes of an unknown kind, three tasks', () => {
+    const kinds = Object.fromEntries(['event', 'note', undefined].map((k) => [String(k), list.filter((t) => t.kind === k).map((t) => t.id)]));
+    assert.equal(kinds.event.length, 12);
+    assert.deepEqual(kinds.note, ['t_ev_note_active', 't_ev_note_done']);
+    assert.deepEqual(kinds.undefined, ['t_ev_task_dated', 't_ev_task_undated', 't_ev_task_done']);
+    for (const v of views) assert.equal(v.kind, list.find((t) => t.id === v.id).kind === 'event' ? 'event' : 'task', v.id);
+    assert.deepEqual(views.filter((v) => v.unknown.length > 0).map((v) => [v.id, [...v.unknown]]), [['t_ev_note_active', ['kind']], ['t_ev_note_done', ['kind']]], 'every field is valid but the notes\' kind');
+  });
+
+  test('which events are past at the clock: dismissed or over, and the undated, overnight, future and unknown-kind ones are not', () => {
+    const pastIds = list.filter((t) => past(t.id)).map((t) => t.id);
+    assert.deepEqual(pastIds.sort(), ['t_ev_dismissed_over', 't_ev_dismissed_upcoming', 't_ev_end_only', 't_ev_over']);
+    assert.equal(byId(list, 't_ev_dismissed_upcoming').completed, true);
+    assert.equal(typeof byId(list, 't_ev_dismissed_upcoming').completedAt, 'number');
+    assert.equal(byId(list, 't_ev_dismissed_over').completed, true);
+    const undated = itemView(byId(list, 't_ev_undated'), 0);
+    assert.equal(undated.undated, true);
+    assert.equal(undated.dueTime, '09:30');
+    assert.notEqual(undated.location, '');
+  });
+
+  test('the rows of the brief: the timed event, the overnight event, the end-only event, the start-only one with reminders', () => {
+    const timed = byId(list, 't_ev_timed_today');
+    assert.deepEqual([timed.due, timed.dueTime, timed.endTime, timed.location === ''], ['2026-12-19', '14:00', '16:00', false]);
+    const night = byId(list, 't_ev_overnight');
+    assert.deepEqual([night.due, night.dueTime, night.endTime], ['2026-12-19', '22:00', '01:00']);
+    const endOnly = byId(list, 't_ev_end_only');
+    assert.deepEqual([endOnly.dueTime, endOnly.endTime], [undefined, '09:00']);
+    assert.deepEqual([byId(list, 't_ev_start_only').due, byId(list, 't_ev_start_only').reminders.length], ['2026-12-23', 2]);
+    assert.equal(byId(list, 't_ev_2027').due, '2027-01-05');
+    assert.equal(byId(list, 't_ev_over').completed, false);
+  });
+
+  test('the hostile event, the long location and the unknown field', () => {
+    const h = byId(list, 't_ev_hostile');
+    assert.match(h.title, /^<img src=x onerror="window\.__pwned=1">$/);
+    assert.ok(h.location.includes('<b>Room</b>') && h.location.includes('\u202e'));
+    assert.deepEqual(h.x_future, { keep: [1, 2, 3], nested: { a: null } });
+    assert.equal(byId(list, 't_ev_long_location').location.length, 300);
+    assert.doesNotMatch(text('v2-events.json'), /\u202e/, 'the file holds the character as an escape, never raw');
+  });
+
+  test('the kind: \'note\' items (one completed) are tasks to a view, and the tasks include a dated, an undated and a completed one', () => {
+    assert.equal(byId(list, 't_ev_note_done').completed, true);
+    assert.equal(byId(list, 't_ev_note_active').completed, false);
+    assert.deepEqual(['t_ev_task_dated', 't_ev_task_undated', 't_ev_task_done'].map((id) => [byId(list, id).due === '', byId(list, id).completed]), [[false, false], [true, false], [false, true]]);
   });
 });
 

@@ -4,9 +4,11 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): persist() called on open; the switch written
 // without a change; Clear completed's targets taken from every `clearable` view; the counts fired in parallel; the counts not stopped by dispose; Delete
 // enabled in first-load; Restore enabled in schema-newer; a stored file name shown in the copy row; the copy deleted without the question.
+// v1.4.0 (item 16): Clear past & dismissed events' targets taken from every event view (and not from `isPastEvent`); the held or the repeated views not left out;
+// the clearCompleted store call used for the events button; the row not repainted on `change`.
 
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { afterEach, describe, mock, test } from 'node:test';
 import { KEYS } from '../../src/core/schema.js';
 import { buildData } from '../../src/ui/settings/data.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
@@ -29,7 +31,7 @@ const view = (over = {}) => ({ id: 't_1', index: 0, title: 'T', completed: true,
 /** The world: every collaborator with a log, a state the test changes, and the built panel. */
 function world(over = {}) {
   const dom = createFakeUiDom();
-  const log = { mutations: [], clears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0 };
+  const log = { mutations: [], clears: [], eventClears: [], reinserts: [], deletes: [], toasts: [], saves: [], confirms: [], dialogs: [], summaries: [], exports: [], runs: 0, persists: 0, subs: 0, unsubs: 0 };
   const st = { phase: 'ready', readOnly: null, files: 'available', groups: { [KEYS.settings]: 'ok', [KEYS.themes]: 'ok', [KEYS.tiles]: 'ok' }, pendingForeign: null, notices: [] };
   const w = { st, views: [], raw: '[]', settingsRaw: null, settingsState: 'ok', backups: { complete: true, backups: [], unreadable: [] }, listeners: new Map() };
   const store = {
@@ -44,6 +46,7 @@ function world(over = {}) {
       return w.mutateResult ?? { status: out === null ? 'noop' : 'written' };
     },
     async clearCompleted(opts) { log.clears.push(opts); return w.clearResult ?? { status: 'written', removed: [{ id: 't_1', json: '{}', before: [], after: [] }], skipped: [] }; },
+    async clearPastEvents(opts) { log.eventClears.push(opts); return w.clearEventsResult ?? { status: 'written', removed: [{ id: 'e_1', json: '{}', before: [], after: [] }], skipped: [] }; },
     async reinsertItems(removed) { log.reinserts.push(removed); return { status: 'written', reinserted: removed.map((r) => r.id), skipped: [] }; },
     async listBackups() { return w.backups; },
     async deleteBackup(id) { log.deletes.push(id); return w.deleteResult ?? { status: 'deleted' }; },
@@ -87,10 +90,13 @@ function world(over = {}) {
   const toast = (doc, opts) => { log.toasts.push(opts); return { close() {} }; };
   const save = (doc, blob, name) => { log.saves.push(name); };
   Object.assign(w, over.world ?? {});
-  const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save });
+  const clockFns = new Set();
+  const onClock = (fn) => { clockFns.add(fn); return () => clockFns.delete(fn); };
+  const build = () => buildData(dom.doc, { store, io, exporter, storage, copy: copy === undefined ? null : copy, mode: over.mode ?? 'preview', dialogs, toast, save, onClock });
   return {
     dom, log, w, st, store, io, exporter, storage, copy, gate, dialogs, build, setConfirm: (v) => { confirmAnswer = v; },
     emit: (name) => w.listeners.get(name)?.({}),
+    clockFns, tickClock: () => { for (const fn of [...clockFns]) fn(); },
   };
 }
 
@@ -469,6 +475,170 @@ describe('Completed tasks (item 17)', () => {
     w.emit('state');
     assert.equal(off(b), true);
     assert.equal(b.getAttribute('title'), 'A newer version of the app saved your tasks. Reload this page to update.');
+  });
+});
+
+describe('Past & dismissed events (v1.4.0, item 16)', () => {
+  const NOW = new Date(2026, 11, 19, 10, 0).getTime();
+  const at = (d, h, mi) => new Date(2026, 11, d, h, mi).getTime();
+  const ev = (over = {}) => view({ kind: 'event', clearable: false, clearHeld: false, completed: false, due: '2026-12-25', dueTime: '', endTime: '', undated: false, ...over });
+  const textOf = (data) => data.element.byClass('completed-text')[1].textContent;
+  const clearBtn = (data) => btn(data, 'Clear past & dismissed events');
+  const events = (w) => { w.w.views = [
+    ev({ id: 'dis', index: 0, completed: true }), // dismissed, upcoming
+    ev({ id: 'over', index: 1, due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }), // over
+    ev({ id: 'later', index: 2, due: '2026-12-23' }), // upcoming, kept
+    ev({ id: 'undated', index: 3, due: '', undated: true }), // undated, never over
+    view({ id: 'done', index: 4, completed: true, kind: 'task', clearable: true }), // a completed task
+    ev({ id: 'note', index: 5, kind: 'task', completed: true }), // an unknown kind shows as a task
+  ]; };
+
+  afterEach(() => mock.timers.reset());
+
+  test('the second row of the Completed tasks section: the count over isPastEvent, then what stays and why; the button is disabled at 0 with "Nothing to clear."', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    const data = w.build();
+    const b = clearBtn(data);
+    assert.deepEqual(titles(data), ['data-storage', 'data-export', 'data-import', 'data-completed', 'data-backups'], 'no new section');
+    assert.equal(data.element.byClass('completed-text').length, 2);
+    assert.equal(textOf(data), 'Past & dismissed events: 0');
+    assert.deepEqual(b.className.split(' ').sort(), ['danger-btn', 'ghost-btn', 'small'], "ghost danger as Clear completed's");
+    assert.equal(off(b), true);
+    assert.equal(b.getAttribute('title'), 'Nothing to clear.');
+    events(w);
+    w.w.views.push(
+      ev({ id: 'held', index: 6, completed: true, holdsInline: true }),
+      ev({ id: 'dup', index: 7, completed: true }), ev({ id: 'dup', index: 8, due: '2026-12-01' }),
+      ev({ id: undefined, index: 9, title: 'twin', completed: true }), ev({ id: undefined, index: 10, title: 'twin', completed: true }),
+    );
+    w.emit('change');
+    assert.equal(textOf(data), 'Past & dismissed events: 2' + "1 kept: their files aren't in storage yet." + '4 stay: they share an id with another item; the classic version can delete them.');
+    assert.equal(off(b), false);
+    assert.equal(data.element.byClass('completed-text')[0].textContent, 'Completed tasks: 1', "Clear completed's row counts tasks only, as before");
+  });
+
+  test('the click builds the targets from the fresh views at Date.now(): past events only, without the held and the repeated; an id-less one is { index }', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    const data = w.build();
+    events(w);
+    w.w.views.push(
+      ev({ id: 'held', index: 6, completed: true, holdsInline: true }),
+      ev({ id: 'dup', index: 7, completed: true }), ev({ id: 'dup', index: 8, completed: true }),
+      ev({ id: undefined, index: 9, title: 'alone', completed: true }),
+    );
+    w.emit('change');
+    // the list and the clock move between the paint and the click: the targets are the fresh ones
+    mock.timers.setTime(at(24, 0, 1));
+    w.w.views = [ev({ id: 'later', index: 0, due: '2026-12-23' }), ev({ id: 'dis', index: 1, completed: true }), view({ id: 'done', index: 2, kind: 'task', clearable: true }), ev({ id: 'x', index: 3, due: '2026-12-31' }), ev({ id: undefined, index: 4, title: 'alone', completed: true }),
+      ev({ id: 'dup', index: 5, completed: true }), ev({ id: 'dup', index: 6, completed: true }), ev({ id: undefined, index: 7, title: 'twin', completed: true }), ev({ id: undefined, index: 8, title: 'twin', completed: true }), ev({ id: 'held', index: 9, completed: true, holdsInline: true })];
+    clearBtn(data).click();
+    await settle();
+    assert.deepEqual(w.log.eventClears, [{ targets: ['later', 'dis', { index: 4 }] }], 'later (a date-only event of the 23rd) is over at the click, at the next midnight');
+    assert.deepEqual(w.log.clears, [], 'not clearCompleted');
+  });
+
+  test('the toast says how many were cleared with Undo; Undo goes through undoRemoval; the row is repainted after the clear', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const removed = [{ id: 'dis', json: '{"id":"dis"}', before: [], after: [] }, { id: 'over', json: '{"id":"over"}', before: [], after: [] }];
+    const w = world();
+    w.w.clearEventsResult = { status: 'written', removed, skipped: ['held'] };
+    const data = w.build();
+    events(w);
+    w.emit('change');
+    clearBtn(data).click();
+    w.w.views = [ev({ id: 'later', index: 0, due: '2026-12-23' })]; // what the store holds afterwards
+    await settle();
+    const t = w.log.toasts.at(-1);
+    assert.equal(t.text, "Cleared 2 past or dismissed events; 1 kept: their files aren't in storage yet");
+    assert.equal(t.action.label, 'Undo');
+    assert.equal(t.action.undo, true);
+    assert.equal(textOf(data), 'Past & dismissed events: 0');
+    await t.action.run();
+    assert.deepEqual(w.log.reinserts, [removed]);
+  });
+
+  test('FX10-8: a twin the store kept (result.shared) is told in its own clause, a held one in the files clause', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    w.w.clearEventsResult = { status: 'written', removed: [{ id: 'over', json: '{"id":"over"}', before: [], after: [] }], skipped: ['held'], shared: ['dup', null] };
+    const data = w.build();
+    events(w);
+    w.emit('change');
+    clearBtn(data).click();
+    await settle();
+    assert.equal(w.log.toasts.at(-1).text, "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 2 stay: they share an id with another item");
+  });
+
+  test('a refusal is an error toast without Undo; nothing removed says Nothing to clear.; two clicks in one tick make one call; read-only gates it with the store\'s reason', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    events(w);
+    w.w.clearEventsResult = { status: 'failed', cause: 'full' };
+    const data = w.build();
+    const b = clearBtn(data);
+    b.click();
+    b.click();
+    await settle();
+    assert.equal(w.log.eventClears.length, 1);
+    assert.equal(w.log.toasts.at(-1).text, "Couldn't save: browser storage is full. Nothing was changed. Export your tasks (Ctrl+S) to keep a copy.");
+    assert.equal(w.log.toasts.at(-1).action, undefined);
+    w.w.clearEventsResult = { status: 'noop', removed: [], skipped: [] };
+    b.click();
+    await settle();
+    assert.equal(w.log.toasts.at(-1).text, 'Nothing to clear.');
+    w.st.phase = 'read-only';
+    w.st.readOnly = 'schema-newer';
+    w.emit('state');
+    assert.equal(off(b), true);
+    assert.equal(b.getAttribute('title'), 'A newer version of the app saved your tasks. Reload this page to update.');
+  });
+
+  test('the row follows the store: an event that goes over is counted at the next change, and the button is enabled', async () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    w.w.views = [ev({ id: 'e', index: 0, due: '2026-12-19', dueTime: '12:00', endTime: '13:00' })];
+    const data = w.build();
+    assert.equal(textOf(data), 'Past & dismissed events: 0');
+    assert.equal(off(clearBtn(data)), true);
+    mock.timers.setTime(at(19, 13, 0));
+    w.emit('change');
+    assert.equal(textOf(data), 'Past & dismissed events: 1');
+    assert.equal(off(clearBtn(data)), false);
+  });
+
+  test('FX10-3: the row and the button follow the page\'s clock with no store event: an event that goes over is counted and its Clear enabled; dispose unsubscribes', () => {
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    const w = world();
+    w.w.views = [ev({ id: 'e', index: 0, due: '2026-12-19', dueTime: '12:00', endTime: '13:00' })];
+    const data = w.build();
+    assert.equal(w.clockFns.size, 1, 'one registration with the page\'s clock');
+    assert.equal(textOf(data), 'Past & dismissed events: 0');
+    assert.equal(off(clearBtn(data)), true);
+    assert.equal(clearBtn(data).getAttribute('title'), 'Nothing to clear.');
+    mock.timers.setTime(at(19, 13, 0)); // the end passes: no write, so no store event
+    w.tickClock();
+    assert.equal(textOf(data), 'Past & dismissed events: 1');
+    assert.equal(off(clearBtn(data)), false);
+    assert.equal(clearBtn(data).getAttribute('title'), null);
+    data.dispose();
+    assert.equal(w.clockFns.size, 0, 'dispose unsubscribes');
+  });
+
+  test('buildData: onClock is optional and must be a function', () => {
+    const w = world();
+    const data = w.build();
+    data.dispose();
+    const probe = (onClock) => { const dom = createFakeUiDom(); return buildData(dom.doc, { store: w.store, io: w.io, exporter: w.exporter, storage: w.storage, copy: null, mode: 'preview', onClock }); };
+    assert.throws(() => probe(5), /^TypeError: buildData: onClock must be a function/);
+    probe(undefined).dispose();
+  });
+
+  test('buildData needs clearPastEvents on the store', () => {
+    const w = world();
+    delete w.store.clearPastEvents;
+    assert.throws(() => w.build(), /^TypeError: buildData: store must be a store/);
   });
 });
 

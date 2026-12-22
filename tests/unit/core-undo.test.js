@@ -6,6 +6,7 @@
 // replaced by an append (the neighbour case); `completedAt` restored without `completed` (the pair case); results handled in forward order
 // (the twice-edited case). v1.3.6's `undoDuplicate`: no compare-and-swap (the changed-copy case).
 // v1.3.7's `undoAdd`: no compare-and-swap (the changed-item case).
+// v1.4.0 (a Dismiss's Undo, `clearPastEvents`' Undo): no compare-and-swap (the classic-un-completed case); no `updatedAt` stamp (the fresh-stamp case).
 // Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
 // reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
@@ -13,7 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
-import { sealedLocal } from '../helpers/seal.js';
+import { sealOf, sealedLocal } from '../helpers/seal.js';
 import path from 'node:path';
 import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
@@ -348,6 +349,77 @@ describe('attachmentsInverse (written out)', () => {
     const out = attachmentsInverse(cur, [ref(1), ref(1)]);
     assert.equal(out.entries[0], cur[0]);
     assert.equal(out.entries[1], cur[1]);
+  });
+});
+
+describe('a Dismiss and its Undo, an event Clear and its Undo (v1.4.0, items 3 and 4)', () => {
+  const EV = item('t_ev', { kind: 'event', due: '2026-12-22', dueTime: '14:00', endTime: '16:00', location: 'Room 4', reminders: [10], x_future: { a: [1] } });
+  const EVNOSTAMP = without(EV, 'completedAt');
+
+  test('the Undo of a Dismiss gives back completed and completedAt, every other field equal, and a fresh updatedAt no earlier than the dismiss\'s', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(EV, { ...EVNOSTAMP, id: 't_ev2' })) });
+    const a = await openTab(w);
+    mock.timers.tick(5000);
+    const r1 = await finish(a.store.updateItem('t_ev', { completed: true }));
+    const r2 = await finish(a.store.updateItem('t_ev2', { completed: true }));
+    const dismissAt = readJSON(w, 'hw.tasks')[0].updatedAt;
+    assert.equal(dismissAt, NOW + 5000);
+    mock.timers.tick(7000);
+    const u = await finish(undoUpdates(a.store, [r1, r2]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(u.restored, [{ id: 't_ev2', fields: ['completed', 'completedAt'] }, { id: 't_ev', fields: ['completed', 'completedAt'] }]);
+    const [first, second] = readJSON(w, 'hw.tasks');
+    assert.deepEqual({ ...first, updatedAt: 0 }, { ...EV, updatedAt: 0 }, 'every field but updatedAt as before the dismiss');
+    assert.deepEqual({ ...second, updatedAt: 0 }, { ...EVNOSTAMP, id: 't_ev2', updatedAt: 0 });
+    assert.equal(Object.hasOwn(second, 'completedAt'), false, 'an absent completedAt is absent again');
+    assert.ok(first.updatedAt >= dismissAt, 'no earlier than the dismiss');
+    assert.equal(first.updatedAt, NOW + 12000, 'a fresh stamp: an undo is a content change');
+  });
+
+  test('an Undo after classic un-completed the event meanwhile reports changed and writes nothing', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(EV)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_ev', { completed: true }));
+    otherTab(w, [{ ...readJSON(w, 'hw.tasks')[0], completed: false, completedAt: null, title: 'classic edit' }]); // classic's un-complete and an edit
+    await settle(400);
+    const before = w.read('hw.tasks');
+    const writes = storeWrites(w).length;
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual(u.skipped[0].fields.map((f) => [f.name, f.reason]).sort(), [['completed', 'changed'], ['completedAt', 'changed']]);
+    assert.equal(storeWrites(w).length, writes);
+    assert.equal(w.read('hw.tasks'), before);
+  });
+
+  test('an Undo after another tab edited only the title restores completed and completedAt and leaves the title', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(EV)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_ev', { completed: true }));
+    otherTab(w, [{ ...readJSON(w, 'hw.tasks')[0], title: 'classic edit' }]);
+    await settle(400);
+    const u = await finish(undoUpdates(a.store, [r]));
+    assert.equal(u.status, 'written');
+    const t = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual([t.title, t.completed, t.completedAt], ['classic edit', false, null]);
+  });
+
+  test('the Undo of Clear past & dismissed events restores hw.tasks byte for byte (order and every field)', async () => {
+    const list = [
+      item('t_a'), { ...EV, id: 't_d1', completed: true, completedAt: 9 }, item('t_b', { completed: true, completedAt: 3 }),
+      { ...EV, id: 't_o1', due: '2026-12-01' }, { ...EV, id: 't_keep' }, { ...EV, id: 't_d2', completed: true, completedAt: 11 },
+    ];
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)) });
+    mock.timers.setTime(new Date(2026, 11, 19, 10, 0).getTime());
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    const c = await finish(a.store.clearPastEvents({ targets: ['t_d1', 't_o1', 't_keep', 't_d2'] }));
+    assert.deepEqual(c.removed.map((x) => x.id), ['t_d1', 't_o1', 't_d2']);
+    assert.notEqual(w.read('hw.tasks'), before);
+    mock.timers.tick(1000);
+    const u = await finish(undoRemoval(a.store, c.removed));
+    assert.equal(u.status, 'written');
+    assert.equal(w.read('hw.tasks'), before);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(before));
   });
 });
 

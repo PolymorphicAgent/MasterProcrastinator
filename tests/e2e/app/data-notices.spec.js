@@ -28,6 +28,7 @@ import { sealOf } from '../../helpers/seal.js';
 import { openClassic, spiedWrites, spyWrites } from '../classic/store-support.js';
 import { fakes, setFake, switchOff } from '../classic/inline-support.js';
 import { backupWhen } from '../../../src/ui/data-model.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 import { RAW_EXPORT_KEYS } from '../../../src/core/store.js';
 import {
   RECORDED_BOXES, downloadOf, movesOf, noWebGL, openCardMenu, realRecordIds, recordMoves, seedApp, seedBackup, seedFixtureLocal, seedKeys, stampOf, storedList, storeIdle, untestable, waitBooted,
@@ -342,7 +343,9 @@ test('N8. the inline Delete question: Export downloads and the question stays, K
   await openReal(page);
   const menu = await openCardMenu(page, 'Inline icon and two attachments');
   await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-  const ask = page.getByRole('dialog', { name: 'Delete this task?', exact: true });
+  // Changes on purpose in v1.4.0 (told point 13): the item-level questions say "item" for both kinds
+  const ask = page.getByRole('dialog', { name: WORDS.inlineDeleteTitle, exact: true });
+  await expect(ask).toHaveAccessibleName('Delete this item?');
   await expect(ask).toBeVisible();
   await expect(ask.getByRole('button', { name: 'Keep', exact: true })).toBeFocused();
   const got = await downloadOf(page, () => button(ask, 'Export').click());

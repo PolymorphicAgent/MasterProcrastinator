@@ -23,7 +23,7 @@ import { sealedLocal } from '../../helpers/seal.js';
 import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { fakeLog, fakes, heldCount, legacy, releaseHeld } from '../classic/inline-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
-import { cardOfApp, cardTitles, downloadOf, noWebGL, openCardMenu, seedApp, storeIdle, storedList, waitBooted } from './support.js';
+import { cardOfApp, cardTitles, completedSummary, downloadOf, noWebGL, openCardMenu, seedApp, storeIdle, storedList, waitBooted } from './support.js';
 
 test.beforeEach(async ({ context, browserName }) => {
   test.skip(browserName === 'webkit', "Playwright's WebKit cannot store a Blob in IndexedDB: the store is read-only there and nothing moves");
@@ -187,7 +187,7 @@ test('LI3. Keep deletes nothing; a confirmed Delete without Undo is gone after a
 test('LI4. another card of the same list changes and is stored; the inline cards stay byte for byte', async ({ page }) => {
   await open(page, { putFail: 'files' });
   const seeded = JSON.parse(await rawList(page));
-  await page.locator('#list summary').click();
+  await completedSummary(page).click();
   await expect(chkOf(page, PLAIN_TITLE)).toBeChecked();
   await chkOf(page, PLAIN_TITLE).click({ timeout: 5000 });
   await expect(toastOf(page)).toHaveText(`${WORDS.uncompleted}Undo`);

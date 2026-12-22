@@ -5,16 +5,24 @@
 // the sort applied to Completed; the old `id#n` keys without escaping; a RegExp-based match (the `(` case); a kept-only Undo result that shows
 // `Undone. ...`; a delete `noop` with `skipped` that shows nothing; v1.3.7 (item 7): `editReason` answering `repeatedEdit` for the FIRST occurrence of
 // an id; fix1 (FX7-4): `editReason` answering null for an id-less view with an exact twin; `resultText` checking the store's causes before a `stage: 'files'` failure's own (a files failure showing `WORDS.full`).
+// v1.4.0 (item 6): Past chosen by `completed` alone; `canRestore` without the over check; a task's location matched by the query; `past` left out of `sameModel`; no
+// `dragFilter` branch; the tasks filter letting events through; the year always shown on an event's label; the sort applied to Past; `clearEvents` worded as `clear`;
+// the dismissed and Past tags swapped; an event keeping its icon; a badge day with a leading zero; `canDismiss` ignoring past.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, WORDS, arrange, blockedReason, cardKeys, cardModel, dragReason, dueLabel, editReason, focusAfter, readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle,
-  storeReason,
+  ACTIONS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, readOnlyText, repeatReasons, resultText,
+  sameModel, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
 const TODAY = '2026-12-19';
+// v1.4.0 (item 6): `arrange` and `cardModel` need the caller's `now`. The older tests run at the matrix's clock; the new ones pass their own, and the TypeErrors are
+// asked of `arrangeAt` and `cardModelAt`, which add nothing.
+const NOW = new Date(2026, 11, 19, 10, 0).getTime();
+const arrange = (views, opts = {}) => arrangeAt(views, { now: NOW, ...opts });
+const cardModel = (v, ctx) => cardModelAt(v, ctx !== null && typeof ctx === 'object' ? { now: NOW, ...ctx } : ctx);
 const view = (raw, index = 0) => itemView({ id: `t_${index}`, title: 'T', ...raw }, index);
 const noId = (raw, index = 0) => itemView({ title: 'T', ...raw }, index);
 const READY = Object.freeze({ phase: 'ready', readOnly: null, pendingForeign: null, inline: Object.freeze({ moving: false }) });
@@ -44,10 +52,11 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.colorSet, 'Color set');
     assert.equal(WORDS.moved, 'Moved');
     assert.equal(WORDS.undoSome, 'Undone. Changes made elsewhere were kept.');
-    assert.equal(WORDS.undoChanged, 'Not undone: the task was changed in another tab.');
-    assert.equal(WORDS.undoMissing, 'Nothing to undo: the task was deleted elsewhere.');
-    assert.equal(WORDS.undoBack, 'Nothing to undo: the task is already back.');
-    assert.equal(WORDS.missing, 'That task was deleted in another tab.');
+    // Changes on purpose in v1.4.0 (item 6, point 13): the reasons and results that can name an event say "item".
+    assert.equal(WORDS.undoChanged, 'Not undone: the item was changed in another tab.');
+    assert.equal(WORDS.undoMissing, 'Nothing to undo: the item was deleted elsewhere.');
+    assert.equal(WORDS.undoBack, 'Nothing to undo: the item is already back.');
+    assert.equal(WORDS.missing, 'That item was deleted in another tab.');
     assert.equal(WORDS.readOnly.unreadable, "Your saved tasks can't be read, so nothing can be changed.");
     assert.equal(WORDS.readOnly['schema-newer'], 'A newer version of the app saved your tasks. Reload this page to update.');
     assert.equal(WORDS.readOnly['first-load'], "A safety backup couldn't be saved, so nothing can be changed.");
@@ -58,26 +67,27 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.lockWait, "Couldn't save: another tab is busy. Try again in a moment.");
     assert.equal(WORDS.stale, "Couldn't save: this tab couldn't read your latest tasks. Try again.");
     assert.equal(WORDS.failed, "Couldn't save your change. Try again, or reload the page.");
-    assert.equal(WORDS.inline, "This task's files aren't in storage yet, so it can't be changed. You can still delete it.");
-    assert.equal(WORDS.movingReason, "This task's files are being moved into storage. Try again in a moment.");
-    assert.equal(WORDS.noId, "This task can't be dragged until it has been changed once here (complete it or set a color).");
-    assert.equal(WORDS.repeatedId, "This task shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.identicalTwin, "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.inlineNoId, "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
-    assert.equal(WORDS.dragSearch, 'Clear the search to drag tasks.');
-    assert.equal(WORDS.dragSort, 'Choose Manual order to drag tasks.');
+    assert.equal(WORDS.inline, "This item's files aren't in storage yet, so it can't be changed. You can still delete it.");
+    assert.equal(WORDS.movingReason, "This item's files are being moved into storage. Try again in a moment.");
+    assert.equal(WORDS.noId, "This item can't be dragged until it has been changed once here (complete it or set a color).");
+    assert.equal(WORDS.repeatedId, "This item shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.");
+    // Changes on purpose in v1.4.0 (FX10-5, point 13 completed): identicalTwin, inlineNoId, identicalTwinEdit, undoBack, dragSearch and dragSort say "item" / "drag items" too.
+    assert.equal(WORDS.identicalTwin, "This item has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.inlineNoId, "This item's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.");
+    assert.equal(WORDS.dragSearch, 'Clear the search to drag items.');
+    assert.equal(WORDS.dragSort, 'Choose Manual order to drag items.');
     assert.equal(WORDS.unreadableList, "Your saved tasks can't be read, so none are shown. Nothing has been changed.");
     // v1.3.7 (item 7)
     assert.equal(WORDS.edit, 'Edit');
     assert.equal(WORDS.editLabel('x'), 'Edit x');
     assert.equal(WORDS.added('x'), 'Added “x”');
     assert.equal(WORDS.saved('x'), 'Saved “x”');
-    assert.equal(WORDS.repeatedEdit, "This task shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.");
-    assert.equal(WORDS.identicalTwinEdit, "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.repeatedEdit, "This item shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.");
+    assert.equal(WORDS.identicalTwinEdit, "This item has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.");
     assert.equal(WORDS.filesDown, "File storage isn't available right now, so files can't be added.");
     assert.equal(WORDS.fileNotStored, "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.");
     assert.equal(WORDS.fileFull, "Couldn't store the chosen file: storage is full. Nothing was saved. Settings › Data shows what uses the space.");
-    assert.match(WORDS.inlineDelete, /^This task holds files that couldn't be moved into storage\. Deleting it deletes them too, for good once the Undo is gone\./);
+    assert.match(WORDS.inlineDelete, /^This item holds files that couldn't be moved into storage\. Deleting it deletes them too, for good once the Undo is gone\./);
     // Changes on purpose in v1.3.8 (item 11): the question's last sentence
     assert.match(WORDS.inlineDelete, / To keep a copy, export your tasks first\.$/);
     assert.doesNotMatch(WORDS.inlineDelete, /classic/);
@@ -87,6 +97,30 @@ describe('importing the module in Node', () => {
     assert.equal(WORDS.cleared(3, 2), "Cleared 3 completed tasks; 2 kept: their files aren't in storage yet");
     assert.equal(WORDS.cleared(1, 1), "Cleared 1 completed task; 1 kept: their files aren't in storage yet");
     assert.equal(WORDS.nothingToClear, 'Nothing to clear.');
+  });
+
+  test('v1.4.0 (item 6): the words of events, the Past section and the type filter', () => {
+    assert.equal(WORDS.inlineDeleteTitle, 'Delete this item?');
+    assert.equal(WORDS.dismissed('x'), 'Dismissed “x”');
+    assert.equal(WORDS.restored('x'), 'Restored “x”');
+    assert.equal(WORDS.clearedEvents(1, 0), 'Cleared 1 past or dismissed event');
+    assert.equal(WORDS.clearedEvents(3, 0), 'Cleared 3 past or dismissed events');
+    assert.equal(WORDS.clearedEvents(3, 2), "Cleared 3 past or dismissed events; 2 kept: their files aren't in storage yet");
+    assert.equal(WORDS.clearedEvents(3, 0, 2), 'Cleared 3 past or dismissed events; 2 stay: they share an id with another item');
+    assert.equal(WORDS.clearedEvents(1, 1, 1), "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 1 stay: they share an id with another item");
+    assert.equal(WORDS.dismiss, '✕ Dismiss');
+    assert.equal(WORDS.dismissLabel('x'), 'Dismiss x');
+    assert.equal(WORDS.restore, '↺ Restore');
+    assert.equal(WORDS.restoreLabel('x'), 'Restore x');
+    assert.deepEqual([WORDS.eventTag, WORDS.pastTag, WORDS.dismissedTag], ['Event', 'Past event', 'Dismissed']);
+    assert.equal(WORDS.eventMark, "Events aren't completed. Dismiss them or let them pass.");
+    assert.deepEqual([WORDS.noDate, WORDS.setDate], ['No date', 'set a date']);
+    assert.equal(WORDS.location('Room 4'), '📍 Room 4');
+    assert.equal(WORDS.pastSummary(3), 'Past & dismissed events (3)');
+    assert.equal(WORDS.emptyPast, 'No past or dismissed events.');
+    assert.equal(WORDS.dragFilter, 'Choose All types to drag items.');
+    assert.equal(WORDS.activeLabel, 'Active tasks and events');
+    assert.equal(WORDS.pastLabel, 'Past and dismissed events');
   });
 });
 
@@ -267,8 +301,9 @@ describe('dueLabel', () => {
     assert.deepEqual({ ...label({ due: '', completed: true }) }, { text: 'No date', state: 'none' });
   });
 
-  test('an event is labeled as a task, the result is frozen, and an invalid stored due is "No date"', () => {
-    assert.equal(label({ kind: 'event', due: '2026-12-20' }).text, 'Dec 20, 2026 • due tomorrow');
+  test('a task is labeled as before, the result is frozen, and an invalid stored due is "No date"', () => {
+    // Changes on purpose in v1.4.0 (item 6): this row said an event is labeled as a task; an event has `eventLabel` now (the tests below).
+    assert.equal(label({ kind: 'note', due: '2026-12-20' }).text, 'Dec 20, 2026 • due tomorrow', 'an unknown kind is a task');
     assert.equal(Object.isFrozen(label({ due: '' })), true);
     assert.equal(label({ due: 'not a date' }).text, 'No date');
   });
@@ -286,7 +321,8 @@ describe('cardModel', () => {
   test('the fields of an ordinary card', () => {
     const v = view({ id: 't_1', title: 'Write', description: 'see **it**', color: '#7c3aed', due: '2026-12-20', iconId: 'f_icon1', completed: false }, 3);
     const m = cardModel(v, ctx());
-    assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason']);
+    assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason',
+      'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore']);
     assert.equal(m.key, 'k');
     assert.equal(m.id, 't_1');
     assert.equal(m.title, 'Write');
@@ -301,6 +337,8 @@ describe('cardModel', () => {
     assert.equal(m.marker, null);
     assert.equal(m.reason, null);
     assert.equal(m.deleteReason, null);
+    // v1.4.0 (item 6): a task has the event fields at rest
+    assert.deepEqual([m.kind, m.past, m.dismissed, m.over, m.tag, m.location, m.badge, m.canDismiss, m.canRestore], ['task', false, false, false, null, '', null, false, false]);
     assert.equal(Object.isFrozen(m), true);
     assert.equal(Object.isFrozen(m.attachments), true);
   });
@@ -851,5 +889,333 @@ describe('editReason (v1.3.7, item 7)', () => {
     assert.throws(() => editReason(null, { views: [], state: READY }), /^TypeError: blockedReason: /);
     assert.throws(() => editReason(view({}), { views: 5, state: READY }), /^TypeError: editReason: /);
     assert.throws(() => editReason(view({}), { views: [], state: null }), /^TypeError: storeReason: /);
+  });
+});
+
+// ---------- v1.4.0, item 6: events ----------
+
+const ev = (raw, index = 0) => view({ kind: 'event', due: '2026-12-19', ...raw }, index);
+const ctxAt = (extra = {}) => ({ key: 'k', today: TODAY, now: NOW, ...extra });
+
+describe('eventLabel and dueLabel of an event (v1.4.0)', () => {
+  const label = (raw, today = TODAY) => ({ ...eventLabel(ev(raw), today) });
+
+  test('the weekday date, the year only when it is not today\'s, and the times as given', () => {
+    assert.deepEqual(label({ dueTime: '14:00', endTime: '16:00' }), { text: 'Sat, Dec 19 • 2:00 PM – 4:00 PM', state: 'none' });
+    assert.deepEqual(label({}), { text: 'Sat, Dec 19', state: 'none' });
+    assert.deepEqual(label({ due: '2027-01-05', dueTime: '18:00' }), { text: 'Tue, Jan 5, 2027 • 6:00 PM', state: 'none' });
+    assert.deepEqual(label({ dueTime: '22:00', endTime: '01:00' }), { text: 'Sat, Dec 19 • 10:00 PM – 1:00 AM', state: 'none' }, 'an overnight range as given');
+    assert.deepEqual(label({ dueTime: '09:30' }), { text: 'Sat, Dec 19 • 9:30 AM', state: 'none' });
+    assert.deepEqual(label({ due: '2025-12-19' }), { text: 'Fri, Dec 19, 2025', state: 'none' }, 'a past year shows too');
+  });
+
+  test('an end with no start shows no time', () => {
+    assert.deepEqual(label({ endTime: '09:00' }), { text: 'Sat, Dec 19', state: 'none' });
+  });
+
+  test('the state is always none: no overdue, today or relative text, also for a dismissed or over event', () => {
+    for (const raw of [{ due: '2026-12-18' }, { due: '2026-12-19' }, { due: '2026-12-20' }, { due: '2026-12-18', completed: true }]) {
+      const l = label(raw);
+      assert.equal(l.state, 'none', JSON.stringify(raw));
+      assert.doesNotMatch(l.text, /overdue|due |Today|tomorrow/);
+    }
+  });
+
+  test('an undated event is "No date • set a date"', () => {
+    assert.deepEqual(label({ due: '' }), { text: 'No date • set a date', state: 'none' });
+    assert.deepEqual(label({ due: '', dueTime: '09:30' }), { text: 'No date • set a date', state: 'none' });
+    assert.deepEqual(label({ due: 'not a date' }), { text: 'No date • set a date', state: 'none' });
+  });
+
+  test('dueLabel gives an event its eventLabel, a task and an unknown kind their own', () => {
+    assert.deepEqual({ ...dueLabel(ev({ dueTime: '14:00' }), TODAY) }, { text: 'Sat, Dec 19 • 2:00 PM', state: 'none' });
+    assert.deepEqual({ ...dueLabel(view({ kind: 'task', due: '2026-12-19' }), TODAY) }, { text: 'Today • due today', state: 'today' });
+    assert.deepEqual({ ...dueLabel(view({ kind: 'note', due: '2026-12-19' }), TODAY) }, { text: 'Today • due today', state: 'today' });
+    assert.equal(Object.isFrozen(eventLabel(ev({}), TODAY)), true);
+  });
+
+  test('a bad view or today is a TypeError naming eventLabel', () => {
+    assert.throws(() => eventLabel(null, TODAY), /^TypeError: eventLabel: /);
+    assert.throws(() => eventLabel(ev({}), undefined), /^TypeError: eventLabel: /);
+    assert.throws(() => eventLabel(ev({}), '2026-13-01'), /^TypeError: eventLabel: /);
+  });
+});
+
+describe('arrange: sections, the type and the location (v1.4.0)', () => {
+  const DAY = 24 * 3600 * 1000;
+  const set = [
+    view({ title: 'task active', due: '2026-12-21' }, 0),
+    view({ title: 'task done', completed: true }, 1),
+    ev({ title: 'ev today', dueTime: '14:00', endTime: '16:00', location: 'Room 4' }, 2),
+    ev({ title: 'ev over', due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }, 3),
+    ev({ title: 'ev dismissed', due: '2026-12-22', completed: true }, 4),
+    ev({ title: 'ev undated', due: '', dueTime: '09:30', location: 'Lab' }, 5),
+    ev({ title: 'ev dismissed undated', due: '', completed: true }, 6),
+    view({ title: 'note active', kind: 'note', due: '2026-12-20' }, 7),
+    view({ title: 'note done', kind: 'note', completed: true }, 8),
+    view({ title: 'task located', location: 'Room 4' }, 9),
+  ];
+
+  test('every view goes to exactly one section: past (dismissed or over), else completed, else active', () => {
+    const r = arrange(set);
+    assert.deepEqual(titles(r.active), ['task active', 'ev today', 'ev undated', 'note active', 'task located']);
+    assert.deepEqual(titles(r.completed), ['task done', 'note done']);
+    assert.deepEqual(titles(r.past), ['ev over', 'ev dismissed', 'ev dismissed undated']);
+    assert.equal(r.active.length + r.completed.length + r.past.length, set.length);
+    for (const part of [r, r.active, r.completed, r.past]) assert.equal(Object.isFrozen(part), true);
+  });
+
+  test('the clock moves an event between sections and nothing else', () => {
+    const end = new Date(2026, 11, 19, 16, 0).getTime();
+    assert.deepEqual(titles(arrange(set, { now: end - 1 }).past), ['ev over', 'ev dismissed', 'ev dismissed undated']);
+    assert.deepEqual(titles(arrange(set, { now: end }).past), ['ev today', 'ev over', 'ev dismissed', 'ev dismissed undated'], 'at its end it is over');
+    assert.deepEqual(titles(arrange(set, { now: end + 40 * DAY }).active), ['task active', 'ev undated', 'note active', 'task located'], 'an undated event is never over');
+  });
+
+  test('the type filters all three sections: tasks are every view whose kind is not event', () => {
+    const t = arrange(set, { type: 'tasks' });
+    assert.deepEqual(titles(t.active), ['task active', 'note active', 'task located']);
+    assert.deepEqual(titles(t.completed), ['task done', 'note done']);
+    assert.deepEqual(titles(t.past), []);
+    const e = arrange(set, { type: 'events' });
+    assert.deepEqual(titles(e.active), ['ev today', 'ev undated']);
+    assert.deepEqual(titles(e.completed), []);
+    assert.deepEqual(titles(e.past), ['ev over', 'ev dismissed', 'ev dismissed undated']);
+    assert.deepEqual(titles(arrange(set, { type: 'all' }).active), titles(arrange(set).active));
+  });
+
+  test('the query matches an event\'s location, never a task\'s, in every section', () => {
+    assert.deepEqual(titles(arrange(set, { query: 'room 4' }).active), ['ev today'], 'the task with a stored location is not matched');
+    assert.deepEqual(titles(arrange(set, { query: 'LAB' }).active), ['ev undated']);
+    const withPastLocation = [...set, ev({ title: 'old', due: '2026-12-01', location: 'Hall' }, 10)];
+    assert.deepEqual(titles(arrange(withPastLocation, { query: 'hall' }).past), ['old']);
+    assert.deepEqual(titles(arrange(set, { query: 'room 4', type: 'tasks' }).active), [], 'the type and the query both apply');
+    assert.deepEqual(titles(arrange(set, { query: 'lab', type: 'events' }).active), ['ev undated']);
+  });
+
+  test('the sort orders Active only: events and tasks interleave by due, undated last, Completed and Past keep stored order', () => {
+    const vs = [
+      ev({ title: 'e-dec21', due: '2026-12-21' }, 0), view({ title: 't-dec20', due: '2026-12-20' }, 1), ev({ title: 'e-undated', due: '' }, 2),
+      view({ title: 't-dec22', due: '2026-12-22' }, 3), ev({ title: 'p2', due: '2026-12-02', completed: true }, 4), ev({ title: 'p1', due: '2026-12-01', completed: true }, 5),
+      ev({ title: 'e-dec20', due: '2026-12-20' }, 6),
+    ];
+    assert.deepEqual(titles(arrange(vs, { sort: 'dueAsc' }).active), ['t-dec20', 'e-dec20', 'e-dec21', 't-dec22', 'e-undated']);
+    assert.deepEqual(titles(arrange(vs, { sort: 'dueDesc' }).active), ['t-dec22', 'e-dec21', 't-dec20', 'e-dec20', 'e-undated']);
+    for (const sort of ['dueAsc', 'dueDesc', 'title']) assert.deepEqual(titles(arrange(vs, { sort }).past), ['p2', 'p1'], sort);
+  });
+
+  test('a bad now or type is a TypeError naming arrange and the argument', () => {
+    for (const now of [undefined, NaN, Infinity, '5', null]) assert.throws(() => arrangeAt(set, { now }), /^TypeError: arrange: now must be a finite number$/, String(now));
+    assert.throws(() => arrangeAt(set), /^TypeError: arrange: now must be/);
+    for (const type of ['task', 'EVENTS', '', 5, null, 'constructor']) assert.throws(() => arrangeAt(set, { now: NOW, type }), /^TypeError: arrange: type must be one of the three types$/, String(type));
+  });
+});
+
+describe('cardModel of an event (v1.4.0)', () => {
+  const model = (raw, extra = {}) => cardModelAt(ev(raw), ctxAt(extra));
+  const FIELDS = ['kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore'];
+  const pick = (m) => Object.fromEntries(FIELDS.map((f) => [f, m[f]]));
+
+  test('an upcoming event: Event tag, Dismiss, no Restore, its badge and location', () => {
+    const m = model({ dueTime: '14:00', endTime: '16:00', location: '  Room 4 ' });
+    assert.deepEqual(pick(m), { kind: 'event', past: false, dismissed: false, over: false, tag: 'Event', location: '  Room 4 ', canDismiss: true, canRestore: false });
+    assert.deepEqual({ ...m.badge }, { month: 'DEC', day: '19' });
+    assert.equal(Object.isFrozen(m.badge), true);
+    assert.deepEqual({ ...m.due }, { text: 'Sat, Dec 19 • 2:00 PM – 4:00 PM', state: 'none' });
+  });
+
+  test('a dismissed upcoming event can be restored; a dismissed event that is over cannot', () => {
+    assert.deepEqual(pick(model({ due: '2026-12-22', completed: true })),
+      { kind: 'event', past: true, dismissed: true, over: false, tag: 'Dismissed', location: '', canDismiss: false, canRestore: true });
+    assert.deepEqual(pick(model({ due: '2026-12-10', completed: true })),
+      { kind: 'event', past: true, dismissed: true, over: true, tag: 'Dismissed', location: '', canDismiss: false, canRestore: false });
+  });
+
+  test('FX10-7: a card\'s past is the one predicate\'s (isPastEvent), for a task, an upcoming, a dismissed and an over event; the tag still reads dismissed and over', () => {
+    assert.equal(model({ kind: 'task', completed: true }).past, false, 'a task is never past');
+    assert.equal(model({ due: '2026-12-22' }).past, false);
+    assert.equal(model({ due: '2026-12-22', completed: true }).past, true, 'dismissed: past');
+    assert.equal(model({ due: '2026-12-10' }).past, true, 'over: past');
+    assert.equal(model({ due: '2026-12-10', completed: true }).tag, 'Dismissed', 'the tag still tells dismissed from over');
+  });
+
+  test('an over, undismissed event is a Past event with neither button', () => {
+    assert.deepEqual(pick(model({ due: '2026-12-18', dueTime: '09:00', endTime: '10:00' })),
+      { kind: 'event', past: true, dismissed: false, over: true, tag: 'Past event', location: '', canDismiss: false, canRestore: false });
+  });
+
+  test('an undated event: the dashed badge, never over, Dismiss; dismissed it can be restored', () => {
+    const m = model({ due: '', dueTime: '09:30', location: 'Lab' });
+    assert.deepEqual({ ...m.badge }, { month: '---', day: '?' });
+    assert.deepEqual(pick(m), { kind: 'event', past: false, dismissed: false, over: false, tag: 'Event', location: 'Lab', canDismiss: true, canRestore: false });
+    const d = model({ due: '', completed: true });
+    assert.deepEqual([d.past, d.canRestore, d.tag], [true, true, 'Dismissed']);
+  });
+
+  test('the badge day has no leading zero and the month is in capitals', () => {
+    assert.deepEqual({ ...model({ due: '2027-01-05' }).badge }, { month: 'JAN', day: '5' });
+    assert.deepEqual({ ...model({ due: '2026-03-31' }).badge }, { month: 'MAR', day: '31' });
+  });
+
+  test('the moment of its end is the moment it is over (now is the draw\'s)', () => {
+    const v = ev({ dueTime: '14:00', endTime: '16:00' });
+    const end = new Date(2026, 11, 19, 16, 0).getTime();
+    assert.equal(cardModelAt(v, ctxAt({ now: end - 1 })).over, false);
+    const at = cardModelAt(v, ctxAt({ now: end }));
+    assert.deepEqual([at.over, at.past, at.tag, at.canDismiss], [true, true, 'Past event', false]);
+  });
+
+  test('an event has no picture: iconId is null, the stored icon untouched; the same item as a task shows it', () => {
+    assert.equal(model({ iconId: 'f_icon1' }).iconId, null);
+    assert.equal(cardModelAt(view({ iconId: 'f_icon1' }), ctxAt()).iconId, 'f_icon1');
+  });
+
+  test('a task, a completed task and an unknown kind have no event fields', () => {
+    for (const raw of [{}, { completed: true }, { kind: 'task', completed: true }, { kind: 'note' }, { kind: 'note', completed: true, due: '2026-12-01' }]) {
+      const m = cardModelAt(view(raw), ctxAt());
+      assert.deepEqual(pick(m), { kind: 'task', past: false, dismissed: false, over: false, tag: null, location: '', canDismiss: false, canRestore: false }, JSON.stringify(raw));
+      assert.equal(m.badge, null);
+    }
+  });
+
+  test('a task\'s stored location is not shown', () => {
+    assert.equal(cardModelAt(view({ location: 'Room 4' }), ctxAt()).location, '');
+  });
+
+  test('the reasons are the same as for a task: the store\'s, else the inline one', () => {
+    assert.equal(model({}, { blocked: WORDS.foreign }).reason, WORDS.foreign);
+    const inline = ev({ attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] });
+    assert.equal(cardModelAt(inline, ctxAt()).reason, WORDS.inline);
+  });
+
+  test('now is required: a missing or non-finite one is a TypeError naming cardModel', () => {
+    for (const now of [undefined, NaN, Infinity, '5', null]) assert.throws(() => cardModelAt(ev({}), { key: 'k', today: TODAY, now }), /^TypeError: cardModel: ctx\.now must be a finite number$/, String(now));
+    assert.throws(() => cardModelAt(ev({}), { key: 'k', today: TODAY }), /^TypeError: cardModel: /);
+  });
+});
+
+describe('sameModel sees every event field (v1.4.0)', () => {
+  const base = () => cardModelAt(ev({ title: 'E', due: '2026-12-19', dueTime: '14:00', endTime: '16:00', location: 'Room' }), ctxAt());
+  const at = (raw, c = {}) => cardModelAt(ev({ title: 'E', due: '2026-12-19', dueTime: '14:00', endTime: '16:00', location: 'Room', ...raw }), ctxAt(c));
+
+  test('equal events are the same', () => {
+    assert.equal(sameModel(base(), base()), true);
+  });
+
+  test('a clock move that changes past, over, the tag and canRestore alone is seen', () => {
+    const end = new Date(2026, 11, 19, 16, 0).getTime();
+    const before = at({ completed: true }, { now: end - 1 });
+    const after = at({ completed: true }, { now: end });
+    assert.deepEqual([before.over, after.over, before.canRestore, after.canRestore], [false, true, true, false]);
+    assert.equal(sameModel(before, after), false, 'over and canRestore changed with nothing stored');
+    assert.equal(sameModel(at({}, { now: end - 1 }), at({}, { now: end })), false, 'past and the tag changed with nothing stored');
+  });
+
+  test('each field alone: kind, location, the badge, the label', () => {
+    const changed = [
+      cardModelAt(view({ title: 'E', due: '2026-12-19' }), ctxAt()), // kind (and more)
+      at({ location: 'Hall' }), at({ location: '' }), at({ due: '2026-12-20' }), at({ due: '' }), at({ due: '2027-12-19' }), at({ dueTime: '15:00' }), at({ completed: true }),
+    ];
+    changed.forEach((m, i) => assert.equal(sameModel(base(), m), false, `case ${i}`));
+  });
+
+  test('every new field on its own: a model that differs in one only is not the same', () => {
+    const a = base();
+    for (const [field, value] of [['kind', 'task'], ['past', true], ['dismissed', true], ['over', true], ['tag', 'Past event'], ['location', 'Elsewhere'], ['canDismiss', false], ['canRestore', true]]) {
+      assert.notEqual(a[field], value, field);
+      assert.equal(sameModel(a, { ...a, [field]: value }), false, field);
+    }
+  });
+
+  test('the badge is compared by month and day, not by identity; a task\'s null badge differs from an event\'s', () => {
+    const a = base();
+    const b = { ...base(), badge: { ...base().badge } };
+    assert.equal(sameModel(a, b), true);
+    assert.equal(sameModel(a, { ...b, badge: { month: 'JAN', day: '19' } }), false);
+    assert.equal(sameModel(a, { ...b, badge: { month: 'DEC', day: '20' } }), false);
+    assert.equal(sameModel(a, { ...b, badge: null }), false);
+    assert.equal(sameModel({ ...a, badge: null }, a), false);
+  });
+});
+
+describe('dragReason with the type filter (v1.4.0)', () => {
+  const views = [ev({ id: 'e1' }, 0), view({ id: 't1' }, 1)];
+  const ctx = (over = {}) => ({ views, query: '', sort: 'manual', type: 'all', state: READY, ...over });
+
+  test('an event is draggable as a task is; a type other than all is dragFilter', () => {
+    assert.equal(dragReason(views[0], ctx()), null);
+    assert.equal(dragReason(views[1], ctx()), null);
+    assert.equal(dragReason(views[0], { views, state: READY }), null, 'type defaults to all');
+    assert.equal(dragReason(views[0], ctx({ type: 'events' })), WORDS.dragFilter);
+    assert.equal(dragReason(views[1], ctx({ type: 'tasks' })), WORDS.dragFilter);
+  });
+
+  test('the order: blocked, no id, repeated id, the query, then the type, then the sort', () => {
+    assert.equal(dragReason(views[0], ctx({ type: 'events', query: 'x' })), WORDS.dragSearch);
+    assert.equal(dragReason(views[0], ctx({ type: 'events', sort: 'title' })), WORDS.dragFilter);
+    assert.equal(dragReason(views[0], ctx({ type: 'events', state: { ...READY, readOnly: 'unreadable', phase: 'read-only' } })), WORDS.readOnly.unreadable);
+    assert.equal(dragReason(noId({ kind: 'event' }, 2), ctx({ type: 'events' })), WORDS.noId);
+  });
+});
+
+describe('resultText and ACTIONS of events (v1.4.0)', () => {
+  const written = { status: 'written', ctx: {} };
+  const shown = (action, result, title = 'Team sync') => {
+    const r = resultText(action, result, title);
+    return r === null ? null : { text: r.text, kind: r.kind, undo: r.undo };
+  };
+
+  test('ACTIONS gains dismiss, restore and clearEvents', () => {
+    for (const a of ['dismiss', 'restore', 'clearEvents']) assert.ok(ACTIONS.includes(a), a);
+  });
+
+  test('a written dismiss and restore say what happened, with Undo, the title shortened', () => {
+    assert.deepEqual(shown('dismiss', written), { text: 'Dismissed “Team sync”', kind: 'info', undo: true });
+    assert.deepEqual(shown('restore', written), { text: 'Restored “Team sync”', kind: 'info', undo: true });
+    assert.equal(resultText('dismiss', written, 'x'.repeat(50)).text, `Dismissed “${'x'.repeat(39)}…”`);
+    assert.equal(resultText('restore', written, '').text, 'Restored “(Untitled)”');
+  });
+
+  test('a noop says nothing; a refusal, a failure and missing are the usual error texts', () => {
+    for (const a of ['dismiss', 'restore']) {
+      assert.equal(resultText(a, { status: 'noop', ctx: {} }, 't'), null, a);
+      assert.equal(shown(a, { status: 'missing', ctx: {} }).text, WORDS.missing);
+      assert.equal(shown(a, { status: 'refused', reason: 'inline', ctx: {} }).text, WORDS.inline);
+      assert.equal(shown(a, { status: 'failed', cause: 'full', ctx: {} }).kind, 'error');
+    }
+  });
+
+  test('FX10-8: clearEvents counts `shared` (a repeated-id twin the store kept) in its own clause, never in the files clause; Clear completed ignores a `shared` field', () => {
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}, {}], skipped: [], shared: ['t_dup'], missing: [] }), {
+      text: 'Cleared 2 past or dismissed events; 1 stay: they share an id with another item', kind: 'info', undo: true,
+    });
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}], skipped: ['h'], shared: ['a', null], missing: [] }), {
+      text: "Cleared 1 past or dismissed event; 1 kept: their files aren't in storage yet; 2 stay: they share an id with another item", kind: 'info', undo: true,
+    });
+    assert.equal(shown('clearEvents', { status: 'written', removed: [{}], skipped: [], missing: [] }).text, 'Cleared 1 past or dismissed event', 'no shared field: no clause');
+    assert.equal(shown('clear', { status: 'written', removed: [{}], skipped: [], shared: ['x'], missing: [] }).text, 'Cleared 1 completed task');
+    assert.deepEqual(shown('clearEvents', { status: 'noop', removed: [], skipped: [], shared: ['t_dup'], missing: [] }), { text: 'Nothing to clear.', kind: 'info', undo: false });
+  });
+
+  test('clearEvents: the count with Undo, the singular, the kept clause; nothing removed is Nothing to clear.', () => {
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}, {}, {}], skipped: [], missing: [] }), { text: 'Cleared 3 past or dismissed events', kind: 'info', undo: true });
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}], skipped: [], missing: [] }), { text: 'Cleared 1 past or dismissed event', kind: 'info', undo: true });
+    assert.deepEqual(shown('clearEvents', { status: 'written', removed: [{}, {}], skipped: ['x', 'y', 'z'], missing: [] }), {
+      text: "Cleared 2 past or dismissed events; 3 kept: their files aren't in storage yet", kind: 'info', undo: true,
+    });
+    assert.deepEqual(shown('clearEvents', { status: 'noop', removed: [], skipped: ['x'], missing: [] }), { text: 'Nothing to clear.', kind: 'info', undo: false });
+    assert.equal(shown('clearEvents', { status: 'failed', cause: 'full', ctx: {} }).text, WORDS.full);
+    assert.equal(shown('clearEvents', { status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }).text, WORDS.readOnly.unreadable);
+  });
+
+  test('clear is unchanged: it still says completed tasks', () => {
+    assert.equal(shown('clear', { status: 'written', removed: [{}, {}], skipped: [], missing: [] }).text, 'Cleared 2 completed tasks');
+  });
+
+  test('their Undos are the existing rows: undoUpdates and undoClear', () => {
+    assert.equal(shown('undoUpdates', { status: 'written', restored: [{}], skipped: [], missing: [] }), null);
+    assert.deepEqual(shown('undoUpdates', { status: 'written', restored: [], skipped: [{ fields: [{ field: 'completed', reason: 'changed' }] }], missing: [] }),
+      { text: WORDS.undoChanged, kind: 'error', undo: false }, 'an Undo after classic un-completed the event: reported, never overwritten');
+    assert.equal(shown('undoClear', { status: 'written', reinserted: ['a'], skipped: [] }), null);
   });
 });

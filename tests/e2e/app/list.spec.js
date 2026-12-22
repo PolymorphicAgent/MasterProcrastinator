@@ -27,8 +27,8 @@ import { fakes, setFake } from '../classic/inline-support.js';
 import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, dragCard, imagesSettled, listState, noWebGL, openCardMenu, sealOf, seedApp, seedList, storedList, storedSettings,
-  toastText, untestable, waitBooted,
+  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, listState, noWebGL, openCardMenu, pastSummary, sealOf, seedApp, seedList,
+  storedList, storedSettings, storeIdle, toastText, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -108,11 +108,15 @@ test('L1. the cards show the stored list: titles, due labels, colour, icon, pill
     await expect(first.locator('span.attachment-pill')).toHaveText([`shared.txt ${WORDS.unavailable}`, `solo.txt ${WORDS.unavailable}`]);
     await expect(first.locator('a.attachment-pill')).toHaveCount(0);
   }
-  await expect(page.locator('#list summary')).toHaveText('Completed (0)');
+  await expect(completedSummary(page)).toHaveText('Completed (0)');
+  await expect(pastSummary(page)).toHaveText(WORDS.pastSummary(0));
   await expect(page.locator('#list .completed-cards .empty')).toHaveText(WORDS.emptyCompleted);
 });
 
 test('L1b. the due label and its class, the stored sort, the sections: v2-classic-edited @smoke', async ({ page }) => {
+  // Changes on purpose in v1.4.0: an event's label is its weekday date and times with no relative text and no overdue or today colour (F3), Completed
+  // holds completed tasks only and the dismissed undated event is in Past & dismissed events. (seedApp seeds the list only: the fixture's own
+  // `filterType: 'events'` is seeded in L1d.)
   await seedApp(page, 'v2-classic-edited', { local: { 'mp.settings': JSON.stringify({ sort: 'dueAsc' }) } });
   await openList(page, { now: new Date(2026, 11, 22, 10, 0, 0) });
   await expect(page.locator('#search-bar')).toBeVisible();
@@ -120,24 +124,51 @@ test('L1b. the due label and its class, the stored sort, the sections: v2-classi
   await titlesAre(page, 'active', [
     'Un-completed by classic 1.0', 'Retitled by classic 1.0', 'Event that classic 1.1 un-completed', 'Event with every v2 field', 'Event whose date classic cleared',
   ]);
-  await page.locator('#list summary').click(); // Completed starts closed
+  await completedSummary(page).click(); // Completed starts closed
+  await pastSummary(page).click();
   const due = (title) => cardOfApp(page, title).first().locator('.due');
   await expect(due('Un-completed by classic 1.0')).toHaveText('Dec 19, 2026 • overdue 3 days');
   await expect(due('Un-completed by classic 1.0')).toHaveClass('due overdue');
   await expect(due('Retitled by classic 1.0')).toHaveText('Dec 21, 2026 • overdue 1 day');
-  await expect(due('Event that classic 1.1 un-completed')).toHaveText('Today • due today');
-  await expect(due('Event that classic 1.1 un-completed')).toHaveClass('due today');
-  await expect(due('Event with every v2 field')).toHaveText('Dec 23, 2026 • due tomorrow');
+  await expect(due('Event that classic 1.1 un-completed')).toHaveText('Tue, Dec 22 • 2:00 PM – 3:00 PM');
+  await expect(due('Event that classic 1.1 un-completed')).toHaveClass('due');
+  await expect(due('Event with every v2 field')).toHaveText('Wed, Dec 23 • 6:00 PM – 7:30 PM');
   await expect(due('Event with every v2 field')).toHaveClass('due');
-  await expect(due('Event whose date classic cleared')).toHaveText('No date');
-  // Completed keeps the stored order and shows only the date, whatever the state
-  await titlesAre(page, 'completed', ['Completed by classic 1.0', 'Dismissed event with an empty date', 'Task with every v2 field']);
+  await expect(due('Event whose date classic cleared')).toHaveText('No date • set a date');
+  // Completed keeps the stored order and shows only the date, whatever the state; its events are in Past
+  await titlesAre(page, 'completed', ['Completed by classic 1.0', 'Task with every v2 field']);
+  await titlesAre(page, 'past', ['Dismissed event with an empty date']);
   await expect(due('Completed by classic 1.0')).toHaveText('Dec 18, 2026');
   await expect(due('Completed by classic 1.0')).toHaveClass('due');
-  await expect(page.locator('#list summary')).toHaveText('Completed (3)');
+  await expect(completedSummary(page)).toHaveText('Completed (2)');
+  await expect(pastSummary(page)).toHaveText(WORDS.pastSummary(1));
   await expect(page.locator('#active-count')).toHaveText('5');
   // a card's colour is its strip's `--c` (the stored one), and an item without a colour has none inline
   expect(await cardOfApp(page, 'Event with every v2 field').first().evaluate((el) => el.style.getPropertyValue('--c'))).toBe('#f59e0b');
+});
+
+test('L1d. v2-classic-edited seeded with its own settings: the bar is open with Events selected and only events show', async ({ page }) => {
+  // The fixture stores `filterType: 'events'` (item 19); seeded as it is (every other spec seeds the list only, or `filterType: 'all'`), a stored
+  // type opens the bar at load, writes nothing and shows only events (B27's rule: a stored "Events" never hides tasks silently).
+  const local = withSettings(fixtureLocalOf('v2-classic-edited'), {});
+  expect(local['mp.settings'].filterType, 'the fixture is pinned').toBe('events');
+  await seedApp(page, 'v2-classic-edited', { local });
+  await page.addInitScript(STORAGE_SPY);
+  await openList(page, { now: new Date(2026, 11, 22, 10, 0, 0) });
+  await expect(page.locator('#search-bar')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Filter by type', exact: true })).toHaveValue('events');
+  await titlesAre(page, 'active', ['Event that classic 1.1 un-completed', 'Event with every v2 field', 'Event whose date classic cleared']);
+  await titlesAre(page, 'past', ['Dismissed event with an empty date']);
+  await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toBeHidden();
+  await expect(page.locator('#list details.b-acc:has(.past-cards)')).toBeVisible();
+  // the counts are the sections', not the filter's
+  await expect(page.locator('#active-count')).toHaveText('5');
+  await storeIdle(page); // a write the load queued has landed
+  expect((await spyLog(page)).map((w) => w.key).filter((k) => k === 'mp.settings' || k === 'hw.tasks'), 'the load writes neither the settings nor the list').toEqual([]);
+  // All types shows the tasks and the Completed section again
+  await page.getByRole('combobox', { name: 'Filter by type', exact: true }).selectOption('all');
+  await titlesAre(page, 'active', ['Un-completed by classic 1.0', 'Retitled by classic 1.0', 'Event that classic 1.1 un-completed', 'Event with every v2 field', 'Event whose date classic cleared']);
+  await expect(page.locator('#list details.b-acc:has(.completed-cards)')).toBeVisible();
 });
 
 test('L1c. the description: its link, code and list; a task without an id and a null entry', async ({ page }) => {
@@ -179,6 +210,12 @@ for (const [name, fixture] of [['long URLs', 'v1-classic-long-urls'], ['one long
         cards: [...document.querySelectorAll('#list .card')].map((el) => ({ right: el.getBoundingClientRect().right, scroll: el.scrollWidth, client: el.clientWidth })),
       }));
       expect(m.scrollWidth, `${width} px: the page scrolls sideways`).toBeLessThanOrEqual(m.clientWidth);
+      // v1.4.0: ＋ Event joins the toolbar: both of its buttons stay inside the viewport
+      for (const id of ['#event-button', '#more-button', '#new-button']) {
+        const box = await page.locator(id).boundingBox();
+        expect(box.x, `${width} px: ${id} starts inside the viewport`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `${width} px: ${id} ends inside the viewport`).toBeLessThanOrEqual(m.clientWidth);
+      }
       for (const c of m.cards) {
         expect(c.right, `${width} px: a card runs past the viewport`).toBeLessThanOrEqual(m.clientWidth + 0.5);
         expect(c.scroll, `${width} px: a card's content is wider than the card`).toBeLessThanOrEqual(c.client + 1);
@@ -219,7 +256,7 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
   await expect(toastOf(page)).toHaveText(`${WORDS.completed(first)}Undo`);
   await titlesAre(page, 'active', ['Shares icon and attachment (copy)', 'Shares the icon only']);
   await titlesAre(page, 'completed', [first]);
-  await expect(page.locator('#list summary')).toHaveText('Completed (1)');
+  await expect(completedSummary(page)).toHaveText('Completed (1)');
   await expect(chkOf(page, 'Shares icon and attachment (copy)'), 'the focus is on the same control of the card that took its place').toBeFocused();
   const done = await storedItem(page, first);
   expect(done).toMatchObject({ completed: true, completedAt: NOW_MS, updatedAt: NOW_MS });
@@ -247,9 +284,9 @@ test('L3. complete from the checkbox and Undo, by the button and by Ctrl+Z; the 
 
   // un-completing from the Completed section says so, with an Undo of its own
   await chkOf(page, 'Shares the icon only').click();
-  await expect(page.locator('#list summary')).toHaveText('Completed (1)');
-  await expect(page.locator('#list summary'), 'the arrow glyph is decoration, not part of the name (FX6-5)').toHaveAccessibleName('Completed (1)');
-  await page.locator('#list summary').click();
+  await expect(completedSummary(page)).toHaveText('Completed (1)');
+  await expect(completedSummary(page), 'the arrow glyph is decoration, not part of the name (FX6-5)').toHaveAccessibleName('Completed (1)');
+  await completedSummary(page).click();
   await chkOf(page, 'Shares the icon only').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.uncompleted}Undo`);
   await titlesAre(page, 'completed', []);
@@ -361,7 +398,7 @@ test('L5. duplicate puts the copy right after the original; classic reads it; Un
 test('L5b. a duplicate of a completed task is an active one', async ({ page }) => {
   await seedList(page, [item('t_c1', 'Finished', { completed: true, completedAt: 1757450001000 })]);
   await openList(page);
-  await page.locator('#list summary').click();
+  await completedSummary(page).click();
   const menu = await openCardMenu(page, 'Finished');
   await itemMenu(menu, 'Duplicate').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.duplicated('Finished (copy)')}Undo`);
@@ -407,6 +444,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   const item = (name) => menu.getByRole('menuitem', { name });
   const input = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
   const sortSelect = page.getByRole('combobox', { name: 'Sort', exact: true });
+  const typeSelect = page.getByRole('combobox', { name: 'Filter by type', exact: true });
   const bar = page.locator('#search-bar');
   await expect(bar).toBeHidden();
 
@@ -415,10 +453,11 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await expect(menu).toBeVisible();
   // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
   await expect(menu.getByRole('menuitem')).toHaveCount(5);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Search tasks…search bar', 'Filter…by text', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
   await expect(item(/^Search tasks…/)).toHaveText('Search tasks…search bar');
-  await expect(item(/^Filter…/)).toHaveText('Filter…by text');
+  // Changes on purpose in v1.4.0: Filter… says "by type" and focuses the bar's type select (the text is the Search item's)
+  await expect(item(/^Filter…/)).toHaveText('Filter…by type');
   await expect(item(/^Sort…/)).toHaveText('Sort…manual by default');
   await item(/^Search tasks…/).click();
   await expect(bar).toBeVisible();
@@ -430,7 +469,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await more.click();
   await item(/^Filter…/).click();
   await expect(bar).toBeVisible();
-  await expect(input).toBeFocused();
+  await expect(typeSelect).toBeFocused();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.click();
   await item(/^Sort…/).click();
@@ -456,7 +495,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('ArrowDown');
   await expect(item(/^Filter…/)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(input).toBeFocused();
+  await expect(typeSelect).toBeFocused();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('Enter');
@@ -495,13 +534,13 @@ test('L8. the query filters both sections, says No matches., and Close clears it
   await page.getByRole('button', { name: 'More options', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
   const input = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
-  await page.locator('#list summary').click(); // open Completed
+  await completedSummary(page).click(); // open Completed
   await input.fill('milk');
   await titlesAre(page, 'active', ['Buy milk', 'Call Bob']);
   await titlesAre(page, 'completed', ['Milk run']);
   // the counts are the sections', not the matches'
   await expect(page.locator('#active-count')).toHaveText('3');
-  await expect(page.locator('#list summary')).toHaveText('Completed (2)');
+  await expect(completedSummary(page)).toHaveText('Completed (2)');
   await input.fill('  MILK  ');
   await titlesAre(page, 'active', ['Buy milk', 'Call Bob']);
   // no RegExp is built from the text
@@ -524,6 +563,36 @@ test('L8. the query filters both sections, says No matches., and Close clears it
   await titlesAre(page, 'completed', ['Milk run', 'Old chore']);
   await expect(page.locator('#list .active-cards .empty')).toBeHidden();
   expect(await listState(page)).toMatchObject({ query: '', sort: 'manual', searchOpen: false });
+});
+
+test('L8b. the query matches an event\'s location, in Active and Past, and never a task\'s stored location', async ({ page }) => {
+  // Changes on purpose in v1.4.0: the text filter also matches an event's location and filters Past (§5). Fixed clock: the sections follow it.
+  await seedList(page, [
+    item('t_e1', 'Planning', { kind: 'event', due: '2026-12-21', dueTime: '14:00', location: 'The Cobalt Room' }),
+    item('t_e2', 'Retro', { kind: 'event', due: '2026-12-18', dueTime: '09:00', endTime: '10:00', location: 'cobalt annex' }),
+    item('t_e3', 'Standup', { kind: 'event', due: '2026-12-21', dueTime: '09:00', location: 'Atrium' }),
+    item('t_t1', 'Errand', { location: 'Cobalt Street' }), // a task's stored location is never shown, so never matched
+    item('t_t2', 'Cobalt paint', {}),
+  ]);
+  await openList(page, { now: new Date(2026, 11, 19, 10, 0, 0) });
+  await page.getByRole('button', { name: 'More options', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Search tasks…/ }).click();
+  await pastSummary(page).click();
+  const input = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
+  await expect(input).toHaveAttribute('placeholder', 'Search tasks and events…');
+  await titlesAre(page, 'active', ['Planning', 'Standup', 'Errand', 'Cobalt paint']);
+  await titlesAre(page, 'past', ['Retro']);
+  await input.fill('cobalt');
+  await titlesAre(page, 'active', ['Planning', 'Cobalt paint']);
+  await titlesAre(page, 'past', ['Retro']);
+  await input.fill('atrium');
+  await titlesAre(page, 'active', ['Standup']);
+  await expect(page.locator('#list .past-cards .empty')).toHaveText(WORDS.noMatches);
+  // the counts are the sections', not the matches'
+  await expect(page.locator('#active-count')).toHaveText('4');
+  await expect(pastSummary(page)).toHaveText(WORDS.pastSummary(1));
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await titlesAre(page, 'past', ['Retro']);
 });
 
 // ---------- L9: the sort ----------
@@ -566,6 +635,31 @@ test('L9. a stored sort opens the bar and orders Active; a change writes mp.sett
   await titlesAre(page, 'active', ['Beta', 'Undated', 'alpha', 'Zulu']);
   await expect.poll(async () => (await storedSettings(page))?.sort ?? null).toBe('manual');
   expect(await taskWrites(page), 'a sort never writes the list').toEqual([]);
+});
+
+test('L9d. a change of the type writes mp.settings only; Close writes All types back; a stored type opens the bar and is never written at load', async ({ page }) => {
+  // The type's rule is the sort's (§5, item 11): shown at once, one `mp.settings` write per change, none at load, Close resets it.
+  await seedList(page, [item('t_a', 'Task A'), item('t_e', 'Event E', { kind: 'event', due: '2026-12-25' })], { local: { 'mp.settings': { filterType: 'events' } } });
+  await openList(page, { spy: true });
+  const select = page.getByRole('combobox', { name: 'Filter by type', exact: true });
+  await expect(page.locator('#search-bar'), 'a stored type is never hidden (B27)').toBeVisible();
+  await expect(select).toHaveValue('events');
+  await expect(select.locator('option:checked')).toHaveText('Events');
+  await titlesAre(page, 'active', ['Event E']);
+  await storeIdle(page); // a write the load queued has landed
+  expect((await spyLog(page)).map((w) => w.key).filter((k) => k === 'mp.settings'), 'the load writes no mp.settings').toEqual([]);
+  const mark = (await spyLog(page)).length;
+  await select.selectOption('tasks');
+  await titlesAre(page, 'active', ['Task A']);
+  await expect.poll(async () => (await storedSettings(page))?.filterType ?? null).toBe('tasks');
+  expect((await spyLog(page)).slice(mark).map((w) => w.key).filter((k) => k !== 'mp.lockGen'), 'only mp.settings is written').toEqual(['mp.settings']);
+  expect(await listState(page)).toMatchObject({ type: 'tasks' });
+  await select.selectOption('tasks'); // the same value again writes nothing
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('#search-bar')).toBeHidden();
+  await titlesAre(page, 'active', ['Task A', 'Event E']);
+  await expect.poll(async () => (await storedSettings(page))?.filterType ?? null).toBe('all');
+  expect(await taskWrites(page), 'a filter never writes the list').toEqual([]);
 });
 
 test('L9b. a change of classic\'s sort moves the new app\'s until its first own change, and not after it', async ({ page, context }) => {
@@ -650,6 +744,15 @@ test('L10b. a drag is refused under a query and under a sort: a toast and nothin
   await expect.poll(async () => (await storedSettings(page))?.sort ?? null).toBe('title');
   await dragCard(page, 'Alpha', 'Delta');
   await expect(toastOf(page)).toHaveText(WORDS.dragSort);
+  expect(await rawList(page)).toBe(seeded);
+  expect(await taskWrites(page)).toEqual([]);
+  // v1.4.0: a type other than All types refuses a drag as well (a manual sort and no query, so only the type is in the way)
+  await page.getByRole('combobox', { name: 'Sort', exact: true }).selectOption('manual');
+  await page.getByRole('combobox', { name: 'Filter by type', exact: true }).selectOption('tasks');
+  await expect.poll(async () => (await storedSettings(page))?.filterType ?? null).toBe('tasks');
+  await dragCard(page, 'Alpha', 'Delta');
+  await expect(toastOf(page)).toHaveText(WORDS.dragFilter);
+  await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   expect(await rawList(page)).toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);
 });

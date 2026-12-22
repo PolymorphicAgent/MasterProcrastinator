@@ -41,7 +41,10 @@ const exportButton = (dialog) => dialog.getByRole('button', { name: /^(Export al
 const clearButton = (dialog) => dialog.getByRole('button', { name: 'Clear completed', exact: true });
 const importButton = (dialog) => dialog.getByRole('button', { name: 'Import a file…', exact: true });
 const attachSwitch = (dialog) => dialog.getByRole('switch', { name: 'Include attachments in exports', exact: true });
-const completedRow = (dialog) => dialog.locator('.completed-text');
+// v1.4.0: two rows share the class (Completed tasks, then Past & dismissed events)
+const completedRow = (dialog) => dialog.locator('.completed-text').first();
+const eventsRow = (dialog) => dialog.locator('.completed-text').nth(1);
+const clearEventsButton = (dialog) => dialog.getByRole('button', { name: 'Clear past & dismissed events', exact: true });
 
 /** Assert that `button` is disabled with `reason`: `aria-disabled`, the `title`, the accessible description; a click does nothing. */
 async function expectDisabled(button, reason) {
@@ -199,10 +202,14 @@ test('T3. Clear completed counts the tasks it can bring back, leaves the others 
     { ...twin },
   ];
   await seedList(page, list);
+  await page.clock.setFixedTime(NOW); // v1.4.0: the Past count follows the clock
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
   const seededRaw = await rawOf(page, 'hw.tasks');
   const dialog = await openData(page, 'completed');
+  // v1.4.0: the second row counts the dismissed event; Clear completed leaves it alone
+  await expect(eventsRow(dialog)).toHaveText('Past & dismissed events: 1');
+  await expectEnabled(clearEventsButton(dialog));
 
   // 2 can be cleared and brought back; 3 stay: the completed task whose id another task has, and the two with no id and the same content. Events and other kinds are not counted.
   await expect(completedRow(dialog)).toContainText('Completed tasks: 2');
@@ -216,6 +223,7 @@ test('T3. Clear completed counts the tasks it can bring back, leaves the others 
   expect(after.find((t) => t.id === 't_event').kind).toBe('event');
   await expect(completedRow(dialog)).toContainText('Completed tasks: 0');
   await expect(completedRow(dialog)).toContainText('3 stay');
+  await expect(eventsRow(dialog)).toHaveText('Past & dismissed events: 1'); // Clear completed keeps events (§4.6)
   await expectDisabled(clearButton(dialog), 'Nothing to clear.'); // nothing left it may take
   await clearButton(dialog).click({ force: true });
   await expect(page.locator('.toast')).toHaveCount(1); // no second toast
@@ -225,6 +233,7 @@ test('T3. Clear completed counts the tasks it can bring back, leaves the others 
   await expect.poll(() => rawOf(page, 'hw.tasks')).toBe(seededRaw);
   await expect(completedRow(dialog)).toContainText('Completed tasks: 2');
   await expectEnabled(clearButton(dialog));
+  await expect(eventsRow(dialog)).toHaveText('Past & dismissed events: 1');
 });
 
 test('T3b. completed tasks whose files are not in storage yet are not cleared and the row counts them', async ({ page, browserName }) => {
@@ -239,6 +248,8 @@ test('T3b. completed tasks whose files are not in storage yet are not cleared an
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
   const dialog = await openData(page, 'completed');
+  await expect(eventsRow(dialog)).toHaveText('Past & dismissed events: 0');
+  await expectDisabled(clearEventsButton(dialog), DATA_WORDS.nothingToClear);
   await expect(completedRow(dialog)).toContainText('Completed tasks: 1');
   await expect(completedRow(dialog)).toContainText("1 stay: their files aren't in storage yet.");
   await clearButton(dialog).click();
@@ -258,6 +269,7 @@ test('T4. each control is disabled with its reason in a read-only store: a newer
   const newer = readOnlyText('schema-newer');
   await expectDisabled(importButton(dialog), newer);
   await expectDisabled(clearButton(dialog), newer);
+  await expectDisabled(clearEventsButton(dialog), newer); // v1.4.0: the second row has the same reason
   await expectDisabled(attachSwitch(dialog), DATA_WORDS.includeAttachmentsReadOnly);
   await expectEnabled(exportButton(dialog)); // an export writes nothing
   const seeded = await rawOf(page, 'hw.tasks');
@@ -280,6 +292,7 @@ test('T4. each control is disabled with its reason in a read-only store: a newer
   dialog = await openData(second, 'export');
   await expectDisabled(exportButton(dialog), DATA_WORDS.exportUnreadableReason);
   await expectDisabled(clearButton(dialog), readOnlyText('unreadable'));
+  await expectDisabled(clearEventsButton(dialog), readOnlyText('unreadable'));
   await expectDisabled(attachSwitch(dialog), DATA_WORDS.includeAttachmentsReadOnly);
   await expectEnabled(importButton(dialog));
   await exportButton(dialog).click({ force: true });

@@ -1,23 +1,25 @@
 // src/ui/list-model.js (v1.3.6, item 8; roadmap sections 4.4, 4.11 and 5): everything the list decides that needs no DOM. Pure: it imports `time.js` and
-// `schema.js`'s `SORTS` only, has no DOM, no storage, no clock of its own (the caller passes today), logs nothing and never writes. Every user string
-// stays a string here: the list puts it in the page with `textContent` or as an attribute value.
+// `schema.js`'s `SORTS`, `FILTER_TYPES`, `isEventOver` and `isPastEvent` only, has no DOM, no storage, no clock of its own (the caller passes today and now), logs nothing and never writes. Every user string
+// stays a string here: the list puts it in the page with `textContent` or as an attribute value. `now` is always the caller's (v1.4.0: `isPastEvent` is the one
+// rule of "past").
 //
 //   WORDS                          every sentence the list shows (the exact strings; tests import them instead of copying)
 //   cardKeys(views)                the keys of the cards, in order, all distinct (injective: a string id is escaped, a repeat gets `#<n>`, no id is `@<index>`)
-//   arrange(views, { query, sort }) frozen { active, completed }: the query filters both, the sort orders Active only
-//   dueLabel(view, today)          frozen { text, state } in F3's words; state is none, today, overdue or upcoming
+//   arrange(views, { query, sort, type, now })  frozen { active, completed, past }: the query and the type filter all three, the sort orders Active only
+//   dueLabel(view, today)          frozen { text, state } in F3's words; state is none, today, overdue or upcoming (an event's: eventLabel, state none)
+//   eventLabel(view, today)        an event's `Sat, Dec 19 • 2:00 PM – 4:00 PM`, or `No date • set a date`
 //   cardModel(view, ctx)           the plain frozen data one card shows (no field holds a data URL)
 //   sameModel(a, b)                two models equal field by field
 //   storeReason(state)             the reason the STORE refuses every write, or null (closed or not loaded, read-only, pendingForeign)
 //   blockedReason(view, state)     the first reason a card's controls that change it refuse, or null
 //   editReason(view, { views, state })  blockedReason, else `repeatedEdit` for a repeated string id after its first occurrence, else `identicalTwinEdit`
 //                                  for a view with no id and an exact twin (the store finds it by its JSON and would edit the first), else null
-//   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a sort
+//   dragReason(view, ctx)          blockedReason, then no id, a repeated id, a query, a type filter, a sort
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
 //
-// cardModel's context is `{ key, today, moving, blocked, files, repeat }`: `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
+// cardModel's context is `{ key, today, now, moving, blocked, files, repeat }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
 // nothing else blocks the card); `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
 // date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
 // file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
@@ -26,8 +28,8 @@
 // It must never: build a RegExp from the query (the match is `String.prototype.includes`), key a plain object by an id or a key (a Map), hold a data URL in a
 // model, or put a stored value in an error message (a TypeError names the function and the argument).
 
-import { formatDate, isDate, relativeDue, dueState, daysBetween } from '../core/time.js';
-import { SORTS } from '../core/schema.js';
+import { formatDate, formatWeekdayDate, formatTimeRange, isDate, isTime, relativeDue, dueState, daysBetween, MONTH_NAMES_SHORT } from '../core/time.js';
+import { SORTS, FILTER_TYPES, isEventOver, isPastEvent } from '../core/schema.js';
 
 const fail = (fn, what) => new TypeError(`${fn}: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -40,6 +42,10 @@ const READ_ONLY = Object.freeze({
   'schema-newer': 'A newer version of the app saved your tasks. Reload this page to update.',
   'first-load': "A safety backup couldn't be saved, so nothing can be changed.",
 });
+
+/** Clear's kept clause: `kept` items stayed because their files aren't in storage yet. */
+const sharedClause = (shared) => (shared > 0 ? `; ${shared} stay: they share an id with another item` : '');
+const keptClause = (kept) => (kept > 0 ? `; ${kept} kept: their files aren't in storage yet` : '');
 
 /**
  * Every sentence the list shows. A later version changes a sentence here and in no other place. A text that holds a title is a function of it.
@@ -56,15 +62,16 @@ export const WORDS = Object.freeze({
   colorSet: 'Color set',
   moved: 'Moved',
   // Clear completed (v1.3.8, item 11): `kept` completed tasks stayed because their files aren't in storage yet
-  cleared: (n, kept) => `Cleared ${n} completed ${n === 1 ? 'task' : 'tasks'}${kept > 0 ? `; ${kept} kept: their files aren't in storage yet` : ''}`,
+  cleared: (n, kept) => `Cleared ${n} completed ${n === 1 ? 'task' : 'tasks'}${keptClause(kept)}`,
   nothingToClear: 'Nothing to clear.',
   // the results of an Undo
   undoSome: 'Undone. Changes made elsewhere were kept.',
-  undoChanged: 'Not undone: the task was changed in another tab.',
-  undoMissing: 'Nothing to undo: the task was deleted elsewhere.',
-  undoBack: 'Nothing to undo: the task is already back.',
+  // Changes on purpose in v1.4.0 (point 13, completed by FX10-5): a reason or result that can name an event says "item" (also undoBack, identicalTwin, inlineNoId, dragSearch, dragSort, identicalTwinEdit).
+  undoChanged: 'Not undone: the item was changed in another tab.',
+  undoMissing: 'Nothing to undo: the item was deleted elsewhere.',
+  undoBack: 'Nothing to undo: the item is already back.',
   // errors of a result
-  missing: 'That task was deleted in another tab.',
+  missing: 'That item was deleted in another tab.',
   readOnly: READ_ONLY,
   foreign: 'Another tab running an older version changed your tasks. Close it and reload this page.',
   reload: 'This page has stopped saving. Reload it.',
@@ -74,16 +81,17 @@ export const WORDS = Object.freeze({
   stale: "Couldn't save: this tab couldn't read your latest tasks. Try again.",
   failed: "Couldn't save your change. Try again, or reload the page.",
   // why a card's controls refuse
-  inline: "This task's files aren't in storage yet, so it can't be changed. You can still delete it.",
-  movingReason: "This task's files are being moved into storage. Try again in a moment.",
-  noId: "This task can't be dragged until it has been changed once here (complete it or set a color).",
-  repeatedId: "This task shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.",
-  identicalTwin: "This task has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.",
-  inlineNoId: "This task's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
-  dragSearch: 'Clear the search to drag tasks.',
-  dragSort: 'Choose Manual order to drag tasks.',
-  repeatedEdit: "This task shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.",
-  identicalTwinEdit: "This task has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.",
+  inline: "This item's files aren't in storage yet, so it can't be changed. You can still delete it.",
+  movingReason: "This item's files are being moved into storage. Try again in a moment.",
+  noId: "This item can't be dragged until it has been changed once here (complete it or set a color).",
+  repeatedId: "This item shares its id with another one, so it can't be dragged or deleted here. Open the classic version to delete it.",
+  identicalTwin: "This item has no id and another one is exactly like it, so it can't be deleted here. Open the classic version to delete it.",
+  inlineNoId: "This item's files aren't in storage yet, and it has no id, so it can't be deleted here. Open the classic version to delete it.",
+  dragSearch: 'Clear the search to drag items.',
+  dragSort: 'Choose Manual order to drag items.',
+  dragFilter: 'Choose All types to drag items.',
+  repeatedEdit: "This item shares its id with an earlier one, so it can't be changed here. Open the classic version to change it.",
+  identicalTwinEdit: "This item has no id and another one is exactly like it, so it can't be changed here. Open the classic version to change it.",
   // the dialog's file failures (v1.3.7)
   filesDown: "File storage isn't available right now, so files can't be added.",
   fileNotStored: "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.",
@@ -92,8 +100,8 @@ export const WORDS = Object.freeze({
   // the marker of a card whose files never moved into storage, and the delete question that card asks
   notStored: 'Files not in storage yet',
   moving: 'Moving files…',
-  inlineDeleteTitle: 'Delete this task?',
-  inlineDelete: "This task holds files that couldn't be moved into storage. Deleting it deletes them too, for good once the Undo is gone. To keep a copy, export your tasks first.",
+  inlineDeleteTitle: 'Delete this item?',
+  inlineDelete: "This item holds files that couldn't be moved into storage. Deleting it deletes them too, for good once the Undo is gone. To keep a copy, export your tasks first.",
   inlineDeleteConfirm: 'Delete',
   inlineDeleteCancel: 'Keep',
   // the card and its menu
@@ -109,6 +117,25 @@ export const WORDS = Object.freeze({
   edit: 'Edit',
   editLabel: (t) => `Edit ${t}`,
   undo: 'Undo',
+  // events (v1.4.0, item 6): the card, its two buttons, the toasts, the Past section
+  dismissed: (t) => `Dismissed “${t}”`,
+  restored: (t) => `Restored “${t}”`,
+  clearedEvents: (n, kept, shared = 0) => `Cleared ${n} past or dismissed ${n === 1 ? 'event' : 'events'}${keptClause(kept)}${sharedClause(shared)}`,
+  dismiss: '✕ Dismiss',
+  dismissLabel: (t) => `Dismiss ${t}`,
+  restore: '↺ Restore',
+  restoreLabel: (t) => `Restore ${t}`,
+  eventTag: 'Event',
+  pastTag: 'Past event',
+  dismissedTag: 'Dismissed',
+  eventMark: "Events aren't completed. Dismiss them or let them pass.",
+  noDate: 'No date',
+  setDate: 'set a date',
+  location: (l) => `📍 ${l}`,
+  pastSummary: (n) => `Past & dismissed events (${n})`,
+  emptyPast: 'No past or dismissed events.',
+  activeLabel: 'Active tasks and events',
+  pastLabel: 'Past and dismissed events',
   // the empty sections
   emptyActive: 'Nothing here. Suspiciously productive.',
   emptyCompleted: 'Nothing completed yet.',
@@ -147,8 +174,12 @@ export function shownTitle(view) {
   return typeof view.title === 'string' && view.title !== '' ? view.title : WORDS.untitled;
 }
 
+const isEvent = (view) => view.kind === 'event';
+
+// The location is searched for an event only: a task's stored `location` is never shown, so it is never matched (v1.4.0, item 6).
 const matches = (view, needle) => needle === '' || shownTitle(view).toLowerCase().includes(needle)
-  || (typeof view.description === 'string' && view.description.toLowerCase().includes(needle));
+  || (typeof view.description === 'string' && view.description.toLowerCase().includes(needle))
+  || (isEvent(view) && typeof view.location === 'string' && view.location.toLowerCase().includes(needle));
 
 const byDue = (sign) => (a, b) => {
   const ua = a.due === '';
@@ -158,20 +189,29 @@ const byDue = (sign) => (a, b) => {
 };
 
 /**
- * The views to draw: `query` (trimmed; empty matches everything) is looked for in the shown title and the description, lower-cased, with `includes`, in both
- * sections; the `sort` (`manual`, `dueAsc`, `dueDesc`, `title`) orders Active only, with ties in stored order, and every undated view last in both due sorts;
- * Completed keeps stored order. Frozen `{ active, completed }` arrays of the views (the views themselves are not copied).
+ * The views to draw, in three sections. `now` (ms, the caller's clock; a finite number) decides which events are past: a view goes to `past` when
+ * `isPastEvent(view, now)`, else to `completed` when it is completed, else to `active`. The `query` (trimmed; empty matches everything) is looked
+ * for in the shown title, the description and an event's location, lower-cased, with `includes`; the `type` (`all`, `tasks`: views whose kind is not
+ * `event`, `events`: events) filters; both filter all three sections. The `sort` (`manual`, `dueAsc`, `dueDesc`, `title`) orders Active only, with
+ * ties in stored order and every undated view last in both due sorts (events and tasks interleave by `due`); Completed and Past keep stored order.
+ * Frozen `{ active, completed, past }` arrays of the views (the views themselves are not copied).
  */
-export function arrange(views, { query = '', sort = 'manual' } = {}) {
+export function arrange(views, { query = '', sort = 'manual', type = 'all', now } = {}) {
   if (!Array.isArray(views)) throw fail('arrange', 'views must be an array');
   if (typeof query !== 'string') throw fail('arrange', 'query must be a string');
   if (!SORTS.includes(sort)) throw fail('arrange', 'sort must be one of the four sorts');
+  if (typeof type !== 'string' || !FILTER_TYPES.includes(type)) throw fail('arrange', 'type must be one of the three types');
+  if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('arrange', 'now must be a finite number');
   const needle = query.trim().toLowerCase();
   const active = [];
   const completed = [];
+  const past = [];
   for (const view of views) {
+    if (type === 'tasks' && isEvent(view)) continue;
+    if (type === 'events' && !isEvent(view)) continue;
     if (!matches(view, needle)) continue;
-    (view.completed === true ? completed : active).push(view);
+    if (isPastEvent(view, now)) past.push(view);
+    else (view.completed === true ? completed : active).push(view);
   }
   if (sort === 'dueAsc') active.sort(byDue(1));
   else if (sort === 'dueDesc') active.sort(byDue(-1));
@@ -179,22 +219,37 @@ export function arrange(views, { query = '', sort = 'manual' } = {}) {
     const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
     active.sort((a, b) => collator.compare(shownTitle(a), shownTitle(b)));
   }
-  return Object.freeze({ active: Object.freeze(active), completed: Object.freeze(completed) });
+  return Object.freeze({ active: Object.freeze(active), completed: Object.freeze(completed), past: Object.freeze(past) });
 }
 
 // ---------- the due label ----------
 
 /**
  * F3's due label as `{ text, state }`: `No date` (state `none`) for a view without a date; a completed view's date (`none`); due today `Today • due today`
- * (`today`); otherwise `<date> • <relative>` (`overdue` or `upcoming`). Every kind uses it until v1.4.0. `today` is a date, `YYYY-MM-DD`.
+ * (`today`); otherwise `<date> • <relative>` (`overdue` or `upcoming`). An event has its own label (`eventLabel`). `today` is a date, `YYYY-MM-DD`.
  */
 export function dueLabel(view, today) {
   if (!isObj(view)) throw fail('dueLabel', 'view must be an object');
   if (!isDate(today)) throw fail('dueLabel', 'today must be a date');
-  if (!isDate(view.due)) return Object.freeze({ text: 'No date', state: 'none' });
+  if (isEvent(view)) return eventLabel(view, today);
+  if (!isDate(view.due)) return Object.freeze({ text: WORDS.noDate, state: 'none' });
   if (view.completed === true) return Object.freeze({ text: formatDate(view.due), state: 'none' });
   if (daysBetween(today, view.due) === 0) return Object.freeze({ text: 'Today • due today', state: 'today' });
   return Object.freeze({ text: `${formatDate(view.due)} • ${relativeDue(view.due, today)}`, state: dueState(view.due, today) });
+}
+
+/**
+ * An event's label as `{ text, state }`, state always `none` (no overdue or today colour, no relative text: F3): `Sat, Dec 19` (`, <year>` when the year is not
+ * `today`'s), then ` • ` and `formatTimeRange(dueTime, endTime)` when there is a start time (the times as given: an overnight range shows as stored). An
+ * undated event is `No date • set a date`. `today` is a date.
+ */
+export function eventLabel(view, today) {
+  if (!isObj(view)) throw fail('eventLabel', 'view must be an object');
+  if (!isDate(today)) throw fail('eventLabel', 'today must be a date');
+  if (!isDate(view.due)) return Object.freeze({ text: `${WORDS.noDate} • ${WORDS.setDate}`, state: 'none' });
+  const year = view.due.slice(0, 4) === today.slice(0, 4) ? '' : `, ${Number(view.due.slice(0, 4))}`;
+  const times = isTime(view.dueTime) ? ` • ${formatTimeRange(view.dueTime, view.endTime)}` : '';
+  return Object.freeze({ text: `${formatWeekdayDate(view.due)}${year}${times}`, state: 'none' });
 }
 
 // ---------- why a control refuses ----------
@@ -228,9 +283,10 @@ export function blockedReason(view, state) {
 
 /**
  * Why a card can't be dragged: `blockedReason`, then no string id (`noId`), then a repeated id that is not the first occurrence in `views` (`repeatedId`:
- * every action resolves the first item with that id), then a query (`dragSearch`), then a sort other than manual (`dragSort`); else null.
+ * every action resolves the first item with that id), then a query (`dragSearch`), then a type other than `all` (`dragFilter`, v1.4.0), then a sort other
+ * than manual (`dragSort`); else null. An event is draggable in Active as a task is.
  */
-export function dragReason(view, { views, query = '', sort = 'manual', state } = {}) {
+export function dragReason(view, { views, query = '', sort = 'manual', type = 'all', state } = {}) {
   const blocked = blockedReason(view, state);
   if (blocked !== null) return blocked;
   if (!hasStringId(view)) return WORDS.noId;
@@ -238,6 +294,7 @@ export function dragReason(view, { views, query = '', sort = 'manual', state } =
   const first = views.find((v) => isObj(v) && v.id === view.id);
   if (first !== undefined && first !== view && !(Number.isInteger(first.index) && first.index === view.index)) return WORDS.repeatedId;
   if (typeof query === 'string' && query.trim() !== '') return WORDS.dragSearch;
+  if (type !== 'all') return WORDS.dragFilter;
   if (sort !== 'manual') return WORDS.dragSort;
   return null;
 }
@@ -293,19 +350,34 @@ export function repeatReasons(views) {
 
 const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.fileId === b[i].fileId && x.inline === b[i].inline);
 
+/** An event's date badge: the month in capitals and the day without a leading zero; `---` and `?` for no date. */
+function badgeOf(due) {
+  if (!isDate(due)) return Object.freeze({ month: '---', day: '?' });
+  return Object.freeze({ month: MONTH_NAMES_SHORT[Number(due.slice(5, 7)) - 1].toUpperCase(), day: String(Number(due.slice(8, 10))) });
+}
+
 /**
  * The plain frozen data one card shows: `{ key, id, title, completed, color, due, description, iconId, inlineIcon, attachments, inline, marker, reason,
  * deleteReason }`. `due` is `dueLabel`'s result, `inlineIcon` a boolean, `attachments` `[{ name, fileId, inline }]` (`fileId` is the reference's id when it is a
  * file id and the files are usable, else null, which shows `(unavailable)`; an inline entry is `{ name, fileId: null, inline: true }`), `marker` the text of an
  * inline card (`moving` while the move runs, else `notStored`) or null, `reason` the blocked reason or null and `deleteReason` the reason Delete refuses
  * (the store's, else `inlineNoId` for an inline view without a string id, else `ctx.repeat`, else null). No field holds a data URL. See the header for `ctx`.
+ * v1.4.0 (item 6) adds `kind` (`task` or `event`: the view's own, so an unknown kind is a task), `past` (`isPastEvent`), `dismissed` (an event with `completed`),
+ * `over` (`isEventOver`), `tag` (an event's `dismissedTag`, else `pastTag` when over, else `eventTag`; a task's null), `location` (an event's, else ''), `badge`
+ * (an event's `{ month: 'DEC', day: '19' }`, undated `{ month: '---', day: '?' }`; a task's null), `canDismiss` (an event that is not past) and `canRestore`
+ * (dismissed and not over). An event's `iconId` is null: the badge replaces the picture (the stored icon is untouched). `ctx.now` (ms, a finite number) is required.
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
   if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
-  const { today, moving = false, blocked = null, files = true, repeat = null } = ctx;
+  const { today, now, moving = false, blocked = null, files = true, repeat = null } = ctx;
+  if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('cardModel', 'ctx.now must be a finite number');
   const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
   const inline = view.holdsInline === true;
+  const event = isEvent(view);
+  const dismissed = event && view.completed === true;
+  const over = event && isEventOver(view, now);
+  const past = isPastEvent(view, now); // the one predicate (FX10-7); `dismissed` and `over` stay for the tag
   const attachments = (Array.isArray(view.attachments) ? view.attachments : []).map((a) => Object.freeze({
     name: typeof a.name === 'string' && a.name !== '' ? a.name : WORDS.fileName,
     fileId: a.inline === true || files !== true || a.fileId !== true ? null : a.id,
@@ -319,22 +391,33 @@ export function cardModel(view, ctx = {}) {
     color: typeof view.color === 'string' ? view.color : null,
     due: dueLabel(view, today),
     description: typeof view.description === 'string' ? view.description : '',
-    iconId: files === true && typeof view.iconId === 'string' ? view.iconId : null,
+    iconId: !event && files === true && typeof view.iconId === 'string' ? view.iconId : null,
     inlineIcon: typeof view.inlineIcon === 'string' && view.inlineIcon !== '',
     attachments: Object.freeze(attachments),
     inline,
     marker: inline ? (moving === true ? WORDS.moving : WORDS.notStored) : null,
     reason: blocked ?? inlineReason(view, moving),
     deleteReason: blocked ?? (inline && !hasStringId(view) ? WORDS.inlineNoId : typeof repeat === 'string' ? repeat : null),
+    kind: event ? 'event' : 'task',
+    past,
+    dismissed,
+    over,
+    tag: !event ? null : dismissed ? WORDS.dismissedTag : over ? WORDS.pastTag : WORDS.eventTag,
+    location: event && typeof view.location === 'string' ? view.location : '',
+    badge: event ? badgeOf(view.due) : null,
+    canDismiss: event && !past,
+    canRestore: dismissed && !over,
   });
 }
 
-/** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state). */
+/** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state; the badge by month and day). */
 export function sameModel(a, b) {
   if (!isObj(a) || !isObj(b)) return false;
-  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason']) {
+  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore']) {
     if (a[name] !== b[name]) return false;
   }
+  if ((a.badge === null) !== (b.badge === null)) return false;
+  if (a.badge !== null && (a.badge.month !== b.badge.month || a.badge.day !== b.badge.day)) return false;
   return a.due.text === b.due.text && a.due.state === b.due.state && sameAttachments(a.attachments, b.attachments);
 }
 
@@ -378,10 +461,11 @@ export function focusAfter(before, after, key) {
 // ---------- the toast of a result ----------
 
 /**
- * The actions `resultText` knows: the six of the list, the dialog's `add` and `edit`, Clear completed's `clear` (v1.3.8), and the Undos (named after the undo
+ * The actions `resultText` knows: the six of the list, the dialog's `add` and `edit`, Clear completed's `clear` (v1.3.8), an event's `dismiss` and `restore`
+ * and Clear past & dismissed events' `clearEvents` (v1.4.0; their Undos are `undoUpdates` and `undoClear`), and the Undos (named after the undo
  * functions of src/core/undo.js; `undoClear` is Clear completed's, `undoRemoval` over its `removed`: it follows `undoRemoval`'s rows).
  */
-export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear']);
+export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'dismiss', 'restore', 'clearEvents', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear']);
 
 const error = (text) => Object.freeze({ text, kind: 'error', undo: false });
 const info = (text) => Object.freeze({ text, kind: 'info', undo: false });
@@ -464,7 +548,8 @@ function undoText(action, result) {
  * actions says what happened, with Undo; a `noop` says nothing, except a delete (`skipped` and nothing removed is the inline error, all `missing` the
  * missing error: never a silent no-op). A refusal, a failure and `missing` are error texts. An Undo's own result is item 21's four rows.
  * `clear` (v1.3.8): a result that removed tasks says `cleared(n, kept)` with Undo (`n` the removed, `kept` the `skipped`: completed tasks whose files aren't in
- * storage yet); one that removed none says `nothingToClear`.
+ * storage yet); one that removed none says `nothingToClear`. `clearEvents` (v1.4.0) is the same with `clearedEvents`, which also counts `shared` (a repeated-id twin the store kept: its own clause, FX10-8). `dismiss` and `restore` (a written
+ * result, with Undo) say `dismissed(t)` and `restored(t)`.
  */
 export function resultText(action, result, title) {
   if (!ACTIONS.includes(action)) throw fail('resultText', 'action must be one of ACTIONS');
@@ -473,9 +558,11 @@ export function resultText(action, result, title) {
   if (bad !== null) return error(bad);
   const t = shortTitle(typeof title === 'string' && title !== '' ? title : WORDS.untitled);
   if (action.startsWith('undo')) return undoText(action, result);
-  if (action === 'clear') {
+  if (action === 'clear' || action === 'clearEvents') {
     const removed = count(result.removed);
-    if (removed > 0 && (result.status === 'written' || result.status === 'noop')) return withUndo(WORDS.cleared(removed, count(result.skipped)));
+    if (removed > 0 && (result.status === 'written' || result.status === 'noop')) {
+      return withUndo(action === 'clear' ? WORDS.cleared(removed, count(result.skipped)) : WORDS.clearedEvents(removed, count(result.skipped), count(result.shared)));
+    }
     return result.status === 'written' || result.status === 'noop' ? info(WORDS.nothingToClear) : null;
   }
   if (action === 'delete') {
@@ -489,6 +576,8 @@ export function resultText(action, result, title) {
   switch (action) {
     case 'complete': return withUndo(WORDS.completed(t));
     case 'uncomplete': return withUndo(WORDS.uncompleted);
+    case 'dismiss': return withUndo(WORDS.dismissed(t));
+    case 'restore': return withUndo(WORDS.restored(t));
     case 'duplicate': return withUndo(WORDS.duplicated(t));
     case 'add': return withUndo(WORDS.added(t));
     case 'edit': return withUndo(WORDS.saved(t));

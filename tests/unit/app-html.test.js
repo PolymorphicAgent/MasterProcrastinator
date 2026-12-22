@@ -15,6 +15,9 @@
 // Changes on purpose in v1.3.6: the page links a ninth sheet (`styles/list.css`, after `forms.css`) and holds `<section id="list" class="v-list"
 // aria-label="Tasks" tabindex="-1">` right after #boot-fallback inside <main> (still 8 buttons and 4 `hidden` attributes); `listProblems` below judges
 // it, on planted pages too.
+// Changes on purpose in v1.4.0 (item 13): the toolbar gains `<button type="button" id="event-button" class="ghost-btn small" aria-label="New event">＋ Event</button>`
+// before #more-button (nine buttons: the four of the banner and the five of the shell; the `hidden` count stays five) and #list's `aria-label` is
+// `Tasks and events` (the list's spoken name, told point 13).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -121,7 +124,7 @@ describe('index.html, the new app', () => {
     for (const id of [
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
-      'new-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
+      'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
       'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'notices',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
@@ -140,12 +143,12 @@ describe('index.html, the new app', () => {
     assert.deepEqual(canvasProblems(read()), []);
   });
 
-  test('every button has type="button": the four of the banner and the four of the shell', () => {
+  test('every button has type="button": the four of the banner and the five of the shell', () => {
     const buttons = [...read().matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
-    assert.equal(buttons.length, 8);
+    assert.equal(buttons.length, 9);
     for (const b of buttons) assert.match(b, /\stype="button"/, b);
     const shell = buttons.map((b) => /\sid="([^"]+)"/.exec(b)[1]).filter((id) => !id.startsWith('preview-'));
-    assert.deepEqual(shell, ['new-button', 'theme-button', 'settings-button', 'more-button']);
+    assert.deepEqual(shell, ['new-button', 'theme-button', 'settings-button', 'event-button', 'more-button']);
   });
 
   test('the html element, the theme mode and the color-scheme meta', () => {
@@ -177,6 +180,18 @@ describe('index.html, the new app', () => {
     assert.match(html, /<button type="button" id="new-button" class="primary-btn" aria-label="New task">＋ New <kbd>N<\/kbd><\/button>/);
     assert.match(html, /<aside class="rail rail-wide" aria-label="Upcoming events"><\/aside>/);
     assert.match(html, /<div id="app" class="app" data-view="list">/);
+  });
+
+  test('v1.4.0: ＋ Event is static markup in .b-tools, right before ⋯ (nothing is inserted after the first paint); #list is "Tasks and events"', () => {
+    const html = read();
+    const event = '<button type="button" id="event-button" class="ghost-btn small" aria-label="New event">＋ Event</button>';
+    const more = '<button type="button" id="more-button"';
+    assert.equal((html.match(/id="event-button"/g) || []).length, 1);
+    assert.ok(html.includes(event), 'the button is the brief\'s element');
+    const tools = /<div class="b-tools">\s*([\s\S]*?)\s*<\/div>/.exec(html);
+    assert.ok(tools !== null && tools[1].startsWith(`${event}\n`), '＋ Event is the first child of .b-tools');
+    assert.ok(html.indexOf(event) < html.indexOf(more), 'before #more-button');
+    assert.match(html, /<section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"><\/section>/);
   });
 
   test('the top bar is aria-hidden and the strip holds the one progressbar', () => {
@@ -289,7 +304,7 @@ const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'tas
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
   const out = [];
-  const section = '<section id="list" class="v-list" aria-label="Tasks" tabindex="-1"></section>';
+  const section = '<section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"></section>';
   if (count(page, section) !== 1) out.push('the #list section is missing, repeated or changed');
   const main = /<main class="f-main">([\s\S]*?)<\/main>/.exec(page);
   if (main === null) return [...out, 'no <main>'];
@@ -299,7 +314,7 @@ function listProblems(page) {
   if (!/^\s*<\/div>\s*<section id="list"/.test(afterFallback)) out.push('#list does not follow #boot-fallback');
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
-  if ((page.match(/<button\b/g) || []).length !== 8) out.push('the page does not hold exactly 8 buttons');
+  if ((page.match(/<button\b/g) || []).length !== 9) out.push('the page does not hold exactly 9 buttons');
   if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 5) out.push('the page does not hold exactly 5 hidden attributes');
   return out;
 }
@@ -311,7 +326,7 @@ describe('the list section (v1.3.6, item 20)', () => {
 
   test('planted: a missing section, a changed section, a section before the fallback and a sheet out of order fail', () => {
     const html = read();
-    const section = '        <section id="list" class="v-list" aria-label="Tasks" tabindex="-1"></section>\n';
+    const section = '        <section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"></section>\n';
     assert.ok(html.includes(section));
     assert.deepEqual(listProblems(html.replace(section, '')), ['the #list section is missing, repeated or changed', '#list does not follow #boot-fallback']);
     assert.ok(listProblems(html.replace('tabindex="-1"></section>', '></section>')).includes('the #list section is missing, repeated or changed'));
@@ -329,9 +344,9 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 12, 'the fonts and the eleven sheets');
   });
 
-  test('planted: a ninth button or a sixth hidden attribute fails', () => {
+  test('planted: a tenth button or a sixth hidden attribute fails', () => {
     const html = read();
-    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 8 buttons'));
+    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 9 buttons'));
     assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
   });
 });

@@ -69,6 +69,11 @@ function readFixture(name) {
   return { list, files: fx.files ?? [] };
 }
 
+/** A fixture's whole `local` (data: its `mp.settings` and `mp.tiles` are objects; `seed()` stores a non-string as JSON). For `withSettings`. */
+export function fixtureLocalOf(name) {
+  return JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'tests', 'fixtures', `${name}.json`), 'utf8')).local;
+}
+
 /** Can this engine store a Blob in IndexedDB? (Playwright's WebKit cannot.) Probed in a scratch database that is deleted again. */
 export async function canStoreBlob(page) {
   return page.evaluate(async () => {
@@ -227,8 +232,26 @@ export async function storedSettings(page) {
 /** The card (the `listitem` of the list that holds a `heading` of exactly this name) of a task. A title that repeats gives several: `.first()` or `.nth()` them. */
 export const cardOfApp = (page, title) => page.locator('#list').getByRole('listitem').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
-/** The titles of the cards of a section (`'active'` or `'completed'`), in the order they are drawn (a closed Completed accordion still has them in the DOM). */
-export const cardTitles = (page, section = 'active') => page.locator(`#list .${section === 'completed' ? 'completed-cards' : 'active-cards'} .card .title`).allTextContents();
+/**
+ * The titles of the cards of a section (`'active'`, `'completed'` or, from v1.4.0, `'past'`), in the order they are drawn (a closed accordion still has them in the DOM).
+ */
+export const cardTitles = (page, section = 'active') => page.locator(`#list .${SECTION_UL[section] ?? SECTION_UL.active} .card .title`).allTextContents();
+const SECTION_UL = Object.freeze({ active: 'active-cards', completed: 'completed-cards', past: 'past-cards' });
+
+/** The summaries of the list's two accordions (v1.4.0: `#list .b-acc summary` is two elements): Completed's and the Past & dismissed events'. */
+export const completedSummary = (page) => page.locator('#list details.b-acc:has(.completed-cards) > summary');
+export const pastSummary = (page) => page.locator('#list details.b-acc:has(.past-cards) > summary');
+
+/**
+ * A seed's `local` with `mp.settings` set to the fixture's own `mp.settings` (an object, or `{}` when it has none) merged with `patch` (v1.4.0; the
+ * fixture `v2-classic-edited` stores `filterType: 'events'`, so a spec that is not about the filter seeds `withSettings(fx.local, { filterType: 'all' })`).
+ * `fixtureLocal` is a fixture's `local` (as `readFixture(name).local`) or `{}`; the result also carries every other key given in `extra`.
+ */
+export function withSettings(fixtureLocal, patch, extra = {}) {
+  const raw = fixtureLocal?.['mp.settings'];
+  const base = typeof raw === 'string' ? JSON.parse(raw) : (raw ?? {});
+  return { 'mp.settings': { ...base, ...patch }, ...extra };
+}
 
 /**
  * Every picture of the list is settled: all `<img>` are `complete` and the list's pictures and links have not changed for five frames in a row (a card
@@ -543,8 +566,8 @@ export async function movesOf(page) {
   });
 }
 
-/** The open task dialog (v1.3.7): New, Edit or View (`mp-task`; the question "This task was deleted" is another dialog). */
-export const taskDialog = (page) => page.getByRole('dialog', { name: /^(New|Edit|View) task$/ });
+/** The open task dialog (v1.3.7; v1.4.0 adds the event's titles): New, Edit or View a task or an event (`mp-task`; the question "This item was deleted" is another dialog). */
+export const taskDialog = (page) => page.getByRole('dialog', { name: /^(New|Edit|View) (task|event)$/ });
 
 /**
  * Open a card's Edit dialog with the mouse: the bar shows on hover (and always on a touch screen), so the card is hovered first. `title` is the card's title;

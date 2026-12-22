@@ -80,6 +80,10 @@ class El {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(x);
       const d = m === null ? null : new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
       x = d !== null && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? x : '';
+    } else if (this.type === 'time') {
+      // a browser keeps `HH:MM` and `HH:MM:SS(.fff)` and drops anything else (probe 2 of the v1.4.0 brief)
+      const m = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(x);
+      x = m !== null && +m[1] < 24 && +m[2] < 60 ? x : '';
     } else if (this.type === 'file') {
       this.files = [];
       x = '';
@@ -196,6 +200,7 @@ function fakeDoc() {
 
 // ---------- the seams ----------
 
+let fakeHeadings = 0;
 /** A fake `dialogs`: every dialog it opens is a record with the options, the busy history and a result the test can read. */
 function fakeDialogs(doc) {
   const stack = [];
@@ -204,6 +209,12 @@ function fakeDialogs(doc) {
     opened,
     openDialog(d, opts) {
       const element = new El(d, 'dialog');
+      // dialogs.js: the heading the dialog names with aria-labelledby (the task dialog changes its text with the pressed kind)
+      const heading = new El(d, 'h2');
+      heading.id = `fake-dlg-title-${++fakeHeadings}`;
+      heading.textContent = opts.title;
+      element.setAttribute('aria-labelledby', heading.id);
+      element.append(heading);
       const body = new El(d, 'div');
       body.className = 'dlg-body';
       element.append(body);
@@ -335,7 +346,7 @@ let last = null;
  * Open a dialog over a fake world. `scripts.save` is what the recording `save` answers (a function of the request, or a result); the default is a written
  * result with the id of the item (`t_new` for a new one).
  */
-function open({ list = [raw('a')], view, reason = null, state, records = {}, save } = {}) {
+function open({ list = [raw('a')], view, reason = null, state, records = {}, save, kind, today } = {}) {
   const doc = fakeDoc();
   const store = fakeStore(list, { state, records });
   const dialogs = fakeDialogs(doc);
@@ -352,7 +363,7 @@ function open({ list = [raw('a')], view, reason = null, state, records = {}, sav
   const views = store.tasks().views;
   const v = view === undefined ? views[0] : view;
   const handle = openTaskDialog(doc, {
-    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
+    store, raster: { svg() {}, bitmap() {} }, report: (...args) => reports.push(args), view: v, reason, kind, today, save: saveFn, dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
   });
   const rec = dialogs.opened[0];
   const fx = {
@@ -360,6 +371,13 @@ function open({ list = [raw('a')], view, reason = null, state, records = {}, sav
     inputs: (type) => handle.element.find((n) => n.tagName === 'INPUT' && n.type === type),
     get title() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'text')[0]; },
     get date() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'date')[0]; },
+    get location() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'text')[1]; },
+    get start() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'time')[0]; },
+    get end() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'time')[1]; },
+    get heading() { return handle.element.find((n) => n.tagName === 'H2')[0]; },
+    kindBtn: (name) => handle.element.byClass('seg')[0].children.find((b) => b.textContent === name),
+    dateError: () => handle.element.find((n) => n.id.startsWith('task-date-error-'))[0],
+    timeError: () => handle.element.find((n) => n.id.startsWith('task-time-error-'))[0],
     get color() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'color')[0]; },
     get desc() { return handle.element.find((n) => n.tagName === 'TEXTAREA')[0]; },
     btn: (label) => handle.element.find((n) => n.tagName === 'BUTTON' && n.textContent === label)[0] ?? null,
@@ -1263,5 +1281,431 @@ describe('the question: a task another tab deleted', () => {
     dialogs.opened[1].handle.close('x');
     rec.handle.close('x');
     await microtasks();
+  });
+});
+
+// ---------- events (v1.4.0, item 12) ----------
+
+const evRaw = (id, extra = {}) => raw(id, { kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '16:00', location: 'Room 4', ...extra });
+const ancestors = (node) => { const out = []; for (let n = node.parentNode; n !== null; n = n.parentNode) out.push(n); return out; };
+/** The controls a Tab visits, in document order, by their accessible name. */
+function tabOrder(f) {
+  const label = (n) => {
+    if (n.tagName === 'BUTTON') return n.getAttribute('aria-label') ?? n.textContent;
+    if (n.getAttribute('aria-label') !== null) return n.getAttribute('aria-label');
+    if (n.tagName === 'TEXTAREA') return 'description';
+    const l = ancestors(n).find((a) => a.tagName === 'LABEL');
+    return n.getAttribute('aria-label') ?? (l === undefined ? n.type : l.children[0].textContent);
+  };
+  const shown = (n) => !n.hidden && !ancestors(n).some((a) => a.hidden) && !(n.type === 'file');
+  return f.element.find((n) => ['INPUT', 'TEXTAREA', 'BUTTON'].includes(n.tagName) && shown(n)).map(label);
+}
+
+describe('events: the segment', () => {
+  test('the segment is a group named Item type with two type="button" toggles, right after the Title and its error; Title is the first control', () => {
+    const f = open({ view: null });
+    const grid = f.element.byClass('fgrid')[0];
+    const seg = f.element.byClass('seg')[0];
+    assert.equal(seg.getAttribute('role'), 'group');
+    assert.equal(seg.getAttribute('aria-label'), W.kindGroup);
+    assert.deepEqual(seg.children.map((b) => [b.tagName, b.type, b.textContent, b.getAttribute('aria-pressed')]), [['BUTTON', 'button', W.kindTask, 'true'], ['BUTTON', 'button', W.kindEvent, 'false']]);
+    const at = grid.children.indexOf(seg);
+    assert.equal(grid.children[at - 1].classList.contains('task-error'), true, 'right after the title error');
+    assert.equal(grid.children[at - 2].children[1], f.title, 'which is right after the Title field');
+    assert.equal(f.rec.opts.initialFocus, 'first');
+    assert.equal(tabOrder(f)[0], W.title);
+  });
+
+  test('Task is pressed for a task and for an unknown kind, Event for an event', () => {
+    for (const [extra, task, ev] of [[{}, 'true', 'false'], [{ kind: 'note' }, 'true', 'false'], [{ kind: 'event' }, 'false', 'true']]) {
+      const f = open({ list: [raw('a', extra)] });
+      assert.deepEqual([f.kindBtn(W.kindTask).getAttribute('aria-pressed'), f.kindBtn(W.kindEvent).getAttribute('aria-pressed')], [task, ev]);
+      assert.equal(f.element.getAttribute('data-kind'), extra.kind === 'event' ? 'event' : 'task');
+      f.handle.close('x');
+    }
+  });
+
+  test('a click presses a kind; data-kind, the date caption, the colour name and aria-required follow; the other kind\'s controls are hidden, never cleared', () => {
+    const f = open({ view: null });
+    const dateCaption = () => f.date.parentNode.children[0].textContent;
+    assert.equal(f.element.getAttribute('data-kind'), 'task');
+    assert.equal(f.location.parentNode.hidden, true);
+    assert.equal(f.start.parentNode.parentNode.hidden, true, 'the time row');
+    assert.equal(f.element.byClass('task-only')[0].hidden, false);
+    assert.equal(f.color.getAttribute('aria-label'), W.taskColor);
+    assert.equal(f.date.getAttribute('aria-required'), null);
+    assert.equal(dateCaption(), W.due);
+    f.location.value = 'Room 9';
+    f.start.value = '09:00';
+    f.kindBtn(W.kindEvent).click();
+    assert.equal(f.element.getAttribute('data-kind'), 'event');
+    assert.equal(f.kindBtn(W.kindEvent).getAttribute('aria-pressed'), 'true');
+    assert.equal(f.kindBtn(W.kindTask).getAttribute('aria-pressed'), 'false');
+    assert.equal(f.location.parentNode.hidden, false);
+    assert.equal(f.start.parentNode.parentNode.hidden, false);
+    assert.equal(f.element.byClass('task-only')[0].hidden, true);
+    assert.equal(f.color.getAttribute('aria-label'), W.eventColor);
+    assert.equal(f.date.getAttribute('aria-required'), 'true');
+    assert.equal(dateCaption(), W.eventDate);
+    assert.equal(f.location.value, 'Room 9', 'nothing was cleared');
+    f.kindBtn(W.kindTask).click();
+    assert.equal(f.location.parentNode.hidden, true);
+    assert.equal(f.location.value, 'Room 9');
+    assert.equal(f.start.value, '09:00');
+    assert.equal(f.date.getAttribute('aria-required'), null);
+  });
+
+  test('the dialog\'s heading and its title option follow the pressed kind, in every mode', () => {
+    const n = open({ view: null });
+    assert.equal(n.rec.opts.title, W.newTitle);
+    assert.equal(n.heading.textContent, W.newTitle);
+    n.kindBtn(W.kindEvent).click();
+    assert.equal(n.heading.textContent, W.newEventTitle);
+    n.kindBtn(W.kindTask).click();
+    assert.equal(n.heading.textContent, W.newTitle);
+    n.handle.close('x');
+    const e = open({ list: [evRaw('a')] });
+    assert.equal(e.rec.opts.title, W.editEventTitle);
+    assert.equal(e.heading.textContent, W.editEventTitle);
+    e.kindBtn(W.kindTask).click();
+    assert.equal(e.heading.textContent, W.editTitle);
+    e.handle.close('x');
+    const v = open({ list: [evRaw('a')], reason: 'no' });
+    assert.equal(v.rec.opts.title, W.viewEventTitle);
+    const vt = (v.handle.close('x'), open({ list: [raw('a')], reason: 'no' }));
+    assert.equal(vt.rec.opts.title, W.viewTitle);
+  });
+
+  test('in view mode both toggles are disabled with the view\'s reason; Location and both times are read-only like Title and the date; clicking changes nothing', () => {
+    const f = open({ list: [evRaw('a')], reason: 'Not here.' });
+    for (const name of [W.kindTask, W.kindEvent]) {
+      assert.equal(f.kindBtn(name).disabled, true);
+      assert.equal(f.kindBtn(name).title, 'Not here.');
+    }
+    assert.deepEqual([f.title, f.location, f.date, f.start, f.end].map((c) => c.readOnly), [true, true, true, true, true]);
+    f.kindBtn(W.kindTask).click();
+    assert.equal(f.element.getAttribute('data-kind'), 'event', 'no listener in view mode');
+    assert.equal(f.kindBtn(W.kindEvent).getAttribute('aria-pressed'), 'true');
+  });
+
+  test('the tab order of an event is Title, Task, Event, Location, date, start, end, Color, then the description and the files', () => {
+    const f = open({ list: [evRaw('a')] });
+    const order = tabOrder(f);
+    assert.deepEqual(order.slice(0, 8), [W.title, W.kindTask, W.kindEvent, W.location, W.eventDate, W.startTime, W.endTime, W.eventColor]);
+    assert.deepEqual(order.slice(8), ['description', W.addFiles, W.cancel, W.save], 'then the description, the files and the buttons (the icon controls are hidden)');
+    assert.equal(order.includes(W.upload), false, 'the Icon field is hidden for an event');
+  });
+
+  test('the time row is a group named by its Starts at caption, after the date and its error; each error p is a sibling, outside every label', () => {
+    const f = open({ view: null });
+    const grid = f.element.byClass('fgrid')[0];
+    const group = f.start.parentNode.parentNode;
+    assert.equal(group.getAttribute('role'), 'group');
+    const caption = f.element.find((n) => n.id === group.getAttribute('aria-labelledby'))[0];
+    assert.equal(caption.textContent, W.startsAt);
+    assert.equal(f.start.getAttribute('aria-label'), W.startTime);
+    assert.equal(f.end.getAttribute('aria-label'), W.endTime);
+    assert.deepEqual(group.find((n) => n.tagName === 'SPAN' && n.textContent === W.to).length, 1);
+    const kids = grid.children;
+    const date = kids.findIndex((k) => k.children.includes(f.date));
+    assert.equal(kids[date + 1], f.dateError());
+    assert.equal(kids[date + 2], group);
+    assert.equal(kids[date + 3], f.timeError());
+    for (const p of [f.errorP(), f.dateError(), f.timeError()]) {
+      assert.equal(ancestors(p).some((a) => a.tagName === 'LABEL'), false, 'never inside a label');
+      assert.equal(p.getAttribute('role'), 'alert');
+      assert.equal(p.hidden, true);
+    }
+  });
+});
+
+describe('events: opening New from ＋ Event', () => {
+  test('kind event and today open New with Event pressed, the heading New event and the date set; no time is prefilled', () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    assert.equal(f.rec.opts.title, W.newEventTitle);
+    assert.equal(f.heading.textContent, W.newEventTitle);
+    assert.equal(f.kindBtn(W.kindEvent).getAttribute('aria-pressed'), 'true');
+    assert.equal(f.element.getAttribute('data-kind'), 'event');
+    assert.equal(f.date.value, '2026-12-19');
+    assert.deepEqual([f.start.value, f.end.value, f.location.value], ['', '', '']);
+    assert.equal(taskDialogState().open, 'new');
+  });
+
+  test('the snapshot is taken before the prefill: Save sends kind, title and due and nothing else (no empty optional field)', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.title.value = ' Team sync ';
+    await f.save();
+    assert.equal(f.saves.length, 1);
+    assert.deepEqual(f.saves[0], {
+      mode: 'new', from: null, fields: { title: 'Team sync', kind: 'event', due: '2026-12-19' }, removeIds: [], files: { icon: null, attachments: [] }, place: { top: true },
+    });
+    assert.equal(f.rec.closed, 'saved');
+    assert.equal(f.reports[0][1], 'add');
+  });
+
+  test('a new event with everything sends the times as HH:MM and the location trimmed', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.title.value = 'Dinner';
+    f.location.value = '  The Diner ';
+    f.start.value = '18:00';
+    f.end.value = '19:30:15'; // a value with seconds is cut to HH:MM
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Dinner', kind: 'event', due: '2026-12-19', dueTime: '18:00', endTime: '19:30', location: 'The Diner' });
+  });
+
+  test('a New dialog with no kind is a task: no kind and no event field is sent; a task switched to Event and back sends none either', async () => {
+    const f = open({ view: null });
+    assert.equal(f.element.getAttribute('data-kind'), 'task');
+    f.title.value = 'Plain';
+    f.kindBtn(W.kindEvent).click();
+    f.location.value = 'Nowhere';
+    f.start.value = '10:00';
+    f.kindBtn(W.kindTask).click();
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Plain' });
+  });
+
+  test('kind with a view, an unknown kind or a non-string today is a TypeError that names the function and no value', () => {
+    const base = { store: fakeStore([raw('a')]), raster: {}, report() {} };
+    const doc = fakeDoc();
+    const v = base.store.tasks().views[0];
+    for (const [opts, re] of [[{ ...base, kind: 'note' }, /kind must be task or event/], [{ ...base, kind: 'event', view: v }, /kind needs a New dialog/], [{ ...base, today: 5 }, /today must be a date string/]]) {
+      assert.throws(() => openTaskDialog(doc, opts), (e) => e instanceof TypeError && /^openTaskDialog: /.test(e.message) && re.test(e.message));
+    }
+    assert.equal(taskDialogState().open, null);
+  });
+});
+
+describe('events: the Save errors', () => {
+  test('an event with no date says so under the date: no save, aria-invalid, aria-describedby, the focus on the date; typing in the date clears it', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.title.value = 'Team sync';
+    f.date.value = '';
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.dateError().textContent, W.dateNeeded);
+    assert.equal(f.dateError().hidden, false);
+    assert.equal(f.date.getAttribute('aria-invalid'), 'true');
+    assert.equal(f.date.getAttribute('aria-describedby'), f.dateError().id);
+    assert.equal(f.doc.activeElement, f.date);
+    assert.equal(f.rec.busy, false);
+    assert.equal(f.errorP().hidden, true, 'the title was fine');
+    f.date.value = '2026-12-20';
+    f.date.fire('input');
+    assert.equal(f.dateError().hidden, true);
+    assert.equal(f.date.getAttribute('aria-invalid'), null);
+    assert.equal(f.date.getAttribute('aria-describedby'), null);
+    await f.save();
+    assert.equal(f.saves.length, 1);
+  });
+
+  test('a new end with no start says Add a start time under the time row: no save, the focus on the start, either time input clears it', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.title.value = 'Team sync';
+    f.end.value = '16:00';
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.timeError().textContent, W.startNeeded);
+    assert.equal(f.timeError().hidden, false);
+    assert.equal(f.start.getAttribute('aria-invalid'), 'true');
+    assert.equal(f.start.getAttribute('aria-describedby'), f.timeError().id);
+    assert.equal(f.doc.activeElement, f.start);
+    f.end.value = '';
+    f.end.fire('input');
+    assert.equal(f.timeError().hidden, true);
+    assert.equal(f.start.getAttribute('aria-invalid'), null);
+    await f.save();
+    assert.equal(f.saves.length, 1);
+  });
+
+  test('the title and date errors show together and the focus goes to the title; the title wording follows the kind', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.date.value = '';
+    f.title.value = '  ';
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.errorP().textContent, W.eventTitleNeeded);
+    assert.equal(f.dateError().textContent, W.dateNeeded);
+    assert.equal(f.title.getAttribute('aria-invalid'), 'true');
+    assert.equal(f.date.getAttribute('aria-invalid'), 'true');
+    assert.equal(f.doc.activeElement, f.title);
+    f.title.value = 'x';
+    f.title.fire('input');
+    assert.equal(f.errorP().hidden, true);
+    assert.equal(f.dateError().hidden, false, 'each is cleared by its own control only');
+  });
+
+  test('switching the kind clears the errors that belong to the other kind; a task never asks for a date or a start', async () => {
+    const f = open({ view: null, kind: 'event', today: '2026-12-19' });
+    f.title.value = '';
+    f.date.value = '';
+    await f.save();
+    assert.equal(f.dateError().hidden, false);
+    f.kindBtn(W.kindTask).click();
+    assert.deepEqual([f.errorP().hidden, f.dateError().hidden, f.timeError().hidden], [true, true, true]);
+    assert.equal(f.date.getAttribute('aria-invalid'), null);
+    f.title.value = 'A task';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'A task' });
+  });
+
+  test('an undated stored event can be saved only with a date or as a task (D12); a stored end-only event saves a title edit and keeps its end', async () => {
+    const f = open({ list: [evRaw('a', { due: '', dueTime: '09:30', endTime: '' })] });
+    f.title.value = 'Renamed';
+    await f.save();
+    assert.equal(f.saves.length, 0, 'no date');
+    assert.equal(f.dateError().textContent, W.dateNeeded);
+    f.date.value = '2026-12-24';
+    f.date.fire('input');
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Renamed', due: '2026-12-24' });
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [evRaw('a', { due: '', dueTime: '09:30', endTime: '' })] });
+    g.kindBtn(W.kindTask).click();
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { kind: 'task' });
+    g.handle.close('x');
+    await microtasks();
+    const h = open({ list: [evRaw('a', { dueTime: '', endTime: '09:00' })] });
+    h.title.value = 'Only the title';
+    await h.save();
+    assert.equal(h.timeError().hidden, true, 'an untouched end with no start is not asked about');
+    assert.deepEqual(h.saves[0].fields, { title: 'Only the title' });
+    h.handle.close('x');
+    await microtasks();
+    const i = open({ list: [evRaw('a', { dueTime: '', endTime: '09:00' })] });
+    i.end.value = '10:00';
+    await i.save();
+    assert.equal(i.saves.length, 0, 'a changed end with no start asks');
+    assert.equal(i.timeError().textContent, W.startNeeded);
+  });
+});
+
+describe('events: what an edit sends', () => {
+  test('Edit event sends only the changed fields; an unchanged event closes with no save', async () => {
+    const f = open({ list: [evRaw('a')] });
+    assert.deepEqual([f.title.value, f.location.value, f.date.value, f.start.value, f.end.value], ['Task a', 'Room 4', '2026-12-19', '14:00', '16:00']);
+    await f.save();
+    assert.equal(f.saves.length, 0);
+    assert.equal(f.rec.closed, 'unchanged');
+    const g = open({ list: [evRaw('a')] });
+    g.location.value = ' Room 5 ';
+    g.end.value = '17:00';
+    await g.save();
+    assert.deepEqual(g.saves[0].fields, { endTime: '17:00', location: 'Room 5' });
+    assert.equal(g.saves[0].target, 'a');
+  });
+
+  test('an untouched stored 9:30 (invalid) shows empty and is never sent; a location that only differs by spaces is not a change', async () => {
+    const f = open({ list: [evRaw('a', { dueTime: '9:30', endTime: '', location: ' Hall ' })] });
+    assert.equal(f.start.value, '');
+    f.title.value = 'Renamed';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Renamed' });
+  });
+
+  test('event to task sends only { kind: task } and keeps location and times stored; the controls keep their values, and switching back shows them', async () => {
+    const f = open({ list: [evRaw('a')] });
+    f.location.value = 'Changed place';
+    f.start.value = '08:00';
+    f.kindBtn(W.kindTask).click();
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { kind: 'task' }, 'the hidden event fields are never written');
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [evRaw('a')] });
+    g.kindBtn(W.kindTask).click();
+    g.kindBtn(W.kindEvent).click();
+    assert.equal(g.location.value, 'Room 4');
+    assert.equal(g.location.parentNode.hidden, false);
+    await g.save();
+    assert.equal(g.saves.length, 0, 'Task and back to Event is no change');
+  });
+
+  test('task to event sends kind; a task with no date needs one; a completed task becomes a dismissed event with `completed` untouched', async () => {
+    const f = open({ list: [raw('a', { completed: true, completedAt: 5 })] });
+    f.kindBtn(W.kindEvent).click();
+    await f.save();
+    assert.equal(f.saves.length, 0, 'an event needs a date');
+    assert.equal(f.dateError().textContent, W.dateNeeded);
+    f.date.value = '2026-12-24';
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { kind: 'event', due: '2026-12-24' });
+    assert.equal('completed' in f.saves[0].fields, false);
+    assert.equal('remove' in f.saves[0], false);
+  });
+
+  test('a kind: note item: its segment shows Task and a title edit keeps the kind (none sent), also after Event and then Task', async () => {
+    const f = open({ list: [raw('a', { kind: 'note' })] });
+    assert.equal(f.kindBtn(W.kindTask).getAttribute('aria-pressed'), 'true');
+    f.title.value = 'Edited note';
+    f.kindBtn(W.kindEvent).click();
+    f.kindBtn(W.kindTask).click();
+    await f.save();
+    assert.deepEqual(f.saves[0].fields, { title: 'Edited note' });
+  });
+
+  test('Edit event: an icon of the stored item is neither shown nor written; a staged icon change waits while Event is pressed and is written once Task is', async () => {
+    const f = open({ list: [evRaw('a', { iconId: 'f_1' })], records: { f_1: { id: 'f_1', blob: new Blob(['x']), name: 'i.png', type: 'image/png' } } });
+    assert.equal(f.element.byClass('task-only')[0].hidden, true);
+    f.title.value = 'Renamed';
+    await f.save();
+    assert.deepEqual(f.saves[0].files, { icon: null, attachments: [] });
+    assert.equal('iconId' in f.saves[0].fields, false);
+    f.handle.close('x');
+    await microtasks();
+    const g = open({ list: [evRaw('a')] });
+    pick(g.iconInput(), [file('p.png', 'image/png')]);
+    await g.save();
+    assert.equal(g.saves.length, 0, 'a staged icon alone is not a save for an event (hidden)');
+    assert.equal(g.rec.closed, 'unchanged');
+    g.handle.close('x');
+    await microtasks();
+    const h = open({ list: [evRaw('a')] });
+    pick(h.iconInput(), [file('p.png', 'image/png')]);
+    h.kindBtn(W.kindTask).click();
+    await h.save();
+    assert.equal(h.saves[0].files.icon.name, 'p.png');
+    assert.deepEqual(h.saves[0].fields, { kind: 'task' });
+  });
+});
+
+describe('events: the keys', () => {
+  test('Enter in Location, the date and both time inputs saves; in the description it does not; Ctrl+Enter saves from anywhere', async () => {
+    for (const control of ['location', 'date', 'start', 'end']) {
+      const f = open({ list: [evRaw('a')] });
+      f.title.value = `By ${control}`;
+      const ev = f[control].key('Enter');
+      assert.equal(ev.defaultPrevented, true, control);
+      await microtasks();
+      assert.equal(f.saves.length, 1, control);
+      f.handle.close('x');
+      await microtasks();
+    }
+    const g = open({ list: [evRaw('a')] });
+    g.title.value = 'Not by the description';
+    g.desc.key('Enter');
+    await microtasks();
+    assert.equal(g.saves.length, 0);
+    g.desc.key('Enter', { ctrlKey: true });
+    await microtasks();
+    assert.equal(g.saves.length, 1);
+  });
+
+  test('Enter while composing, repeating or in view mode does nothing in the new inputs', async () => {
+    const f = open({ list: [evRaw('a')] });
+    f.title.value = 'x';
+    f.location.key('Enter', { isComposing: true });
+    f.start.key('Enter', { repeat: true });
+    f.end.key('Enter', { keyCode: 229 });
+    await microtasks();
+    assert.equal(f.saves.length, 0);
+    f.handle.close('x');
+    await microtasks();
+    const v = open({ list: [evRaw('a')], reason: 'no' });
+    v.location.key('Enter');
+    await microtasks();
+    assert.equal(v.saves.length, 0);
   });
 });

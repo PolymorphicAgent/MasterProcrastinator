@@ -1,5 +1,5 @@
 // tests/unit/core-store-mutate.test.js (v1.2.3, part 3b, brief items 12, 13, 15, 16 and 21): the store's operations (`addItem`, `updateItem`,
-// `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
+// `deleteItems`, `reinsertItems`, `moveItem`, `clearCompleted`, v1.4.0's `clearPastEvents`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
 // failures and `run`, over v1.2.1's fakes with the real adapters (tests/helpers/store-world.js), `mock.timers` driving every timer.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): write the list before the seal; leave
@@ -20,7 +20,7 @@ import { sealOf, sealedLocal } from '../helpers/seal.js';
 import { loadStore } from '../helpers/store-vm.js';
 import path from 'node:path';
 import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
-import { LOCK_GEN_KEY, ReadOnlyError, withTasksLock } from '../../src/core/adapters.js';
+import { LOCK_GEN_KEY, LOCK_TASKS, ReadOnlyError, withTasksLock } from '../../src/core/adapters.js';
 import { createBackup } from '../../src/core/backups.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf } from '../../src/core/store.js';
 import { holdsInlineData as holds, parseJSON } from '../../src/core/schema.js';
@@ -587,6 +587,259 @@ describe('clear completed takes the confirmed set (item 12)', () => {
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', 't_e', 't_b']);
     await assert.rejects(a.store.clearCompleted({}), TypeError);
     await assert.rejects(a.store.clearCompleted({ targets: [5] }), TypeError);
+  });
+});
+
+// ---------- v1.4.0: Clear past & dismissed events, Dismiss and Restore (brief items 3 and 4) ----------
+//
+// Mutations this block must fail on (shown once in a scratch copy, never committed): the click's view used in place of the fresh one (a target
+// decided from `tasks()` at the call); `clearable` as the rule (a dismissed event is then never removed); `now` read before the lock (the held-lock
+// row); the rule without the repeat check (the twin rows); a Dismiss that writes no `completedAt`.
+
+describe('clearPastEvents (v1.4.0, item 3)', () => {
+  const T0 = new Date(2026, 11, 19, 10, 0).getTime(); // the matrix's clock, a Saturday 10:00 local
+  const ev = (id, extra = {}) => item(id, { kind: 'event', due: '2026-12-22', dueTime: '14:00', endTime: '16:00', ...extra });
+  const dismissed = (id, extra = {}) => ev(id, { completed: true, completedAt: 1_799_500_000_000, ...extra });
+  const MIX = [
+    ev('t_future'), dismissed('t_dism'), ev('t_over', { due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }),
+    dismissed('t_dundated', { due: '', dueTime: '09:30', endTime: '' }), ev('t_undated', { due: '', dueTime: '09:30', endTime: '' }),
+    item('t_task_done', { completed: true, completedAt: 1_799_500_000_000 }), item('t_note_done', { kind: 'note', due: '2020-01-01', completed: true, completedAt: 1 }),
+    item('t_task_old', { due: '2020-01-01' }), item('t_note', { kind: 'note', due: '2020-01-01' }),
+  ];
+  const ALL = MIX.map((x) => x.id);
+
+  async function world(list, opts = {}) {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)), ...opts });
+    mock.timers.setTime(T0);
+    const a = await openTab(w);
+    return { w, a };
+  }
+  /** Another tab's write of a whole list, sealed. */
+  function otherTab(w, list) {
+    const sealed = sealedLocal(list);
+    w.origin.write('hw.tasksSeal', sealed['hw.tasksSeal']);
+    w.origin.write('hw.tasks', sealed['hw.tasks']);
+  }
+
+  test('removes a dismissed event, an over event and a dismissed undated event; keeps a future event, an undated one, tasks and unknown kinds', async () => {
+    const { w, a } = await world(MIX);
+    const r = await finish(a.store.clearPastEvents({ targets: ALL }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_dism', 't_over', 't_dundated']);
+    assert.deepEqual(r.skipped, []);
+    assert.deepEqual(r.missing, []);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_future', 't_undated', 't_task_done', 't_note_done', 't_task_old', 't_note']);
+    assert.equal(w.read('hw.tasksSeal'), sealOf(w.read('hw.tasks')), 'sealed');
+    assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
+    const kept = JSON.parse(w.read('hw.tasks'));
+    for (const k of kept) assert.equal(JSON.stringify(k), JSON.stringify(MIX.find((x) => x.id === k.id)), `${k.id} is written as read: nothing is stamped`);
+    for (const x of r.removed) assert.deepEqual(Object.keys(x).sort(), ['after', 'before', 'id', 'json']);
+  });
+
+  test('a call with only tasks and future events writes nothing (noop); a target that is gone is missing', async () => {
+    const { w, a } = await world(MIX);
+    const writes = storeWrites(w).length;
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_future', 't_task_done', 't_note_done', 't_gone'] }));
+    assert.equal(r.status, 'noop');
+    assert.deepEqual(r.removed, []);
+    assert.deepEqual(r.missing, ['t_gone']);
+    assert.equal(storeWrites(w).length, writes);
+    await assert.rejects(a.store.clearPastEvents({}), (e) => e instanceof TypeError && /clearPastEvents/.test(e.message));
+    await assert.rejects(a.store.clearPastEvents({ targets: [5] }), (e) => e instanceof TypeError && /clearPastEvents/.test(e.message));
+  });
+
+  test('only the targets go: a past event that is not a target stays, and the click\'s own view decides nothing (a target that is a future event stays)', async () => {
+    const { w, a } = await world(MIX);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_dism', 't_future'] }));
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_dism']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ALL.filter((id) => id !== 't_dism'));
+  });
+
+  test('an event another tab restored or moved to a later date since the click stays; one dismissed since goes', async () => {
+    const { w, a } = await world(MIX);
+    const stored = readJSON(w, 'hw.tasks');
+    const next = stored.map((x) => {
+      if (x.id === 't_dism') return { ...x, completed: false, completedAt: null }; // restored: upcoming again
+      if (x.id === 't_over') return { ...x, due: '2026-12-30' }; // moved to a later date
+      if (x.id === 't_future') return { ...x, completed: true, completedAt: 5 }; // dismissed in the meantime
+      return x;
+    });
+    otherTab(w, next);
+    await settle(400);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_dism', 't_over', 't_future', 't_dundated'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_future', 't_dundated']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_dism', 't_over', 't_undated', 't_task_done', 't_note_done', 't_task_old', 't_note']);
+  });
+
+  test('an event that goes over between the click and the lock is removed: now is read in the lock', async () => {
+    const list = [ev('t_soon', { due: '2026-12-19', dueTime: '09:59', endTime: '10:00' }), item('t_task')];
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)) });
+    const a = await openTab(w);
+    mock.timers.setTime(new Date(2026, 11, 19, 9, 59, 58).getTime());
+    let release;
+    const holder = navigator.locks.request(LOCK_TASKS, () => new Promise((r) => { release = r; }));
+    await settle(0);
+    const p = a.store.clearPastEvents({ targets: ['t_soon'] }); // queues: the event ends in 2 s
+    await settle(0);
+    mock.timers.setTime(new Date(2026, 11, 19, 10, 0, 1).getTime());
+    release();
+    await holder;
+    const r = await finish(p);
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_soon']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_task']);
+  });
+
+  test('an event another tab restores between the click and the lock stays: the fresh item decides, not the shown one', async () => {
+    const { w, a } = await world([dismissed('t_dism'), dismissed('t_dism2')]);
+    let release;
+    const holder = navigator.locks.request(LOCK_TASKS, () => new Promise((r) => { release = r; }));
+    await settle(0);
+    const p = a.store.clearPastEvents({ targets: ['t_dism', 't_dism2'] }); // both dismissed as shown
+    await settle(0);
+    otherTab(w, readJSON(w, 'hw.tasks').map((x) => (x.id === 't_dism' ? { ...x, completed: false, completedAt: null } : x)));
+    release();
+    await holder;
+    const r = await finish(p);
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_dism2']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_dism']);
+  });
+
+  test('an event that is still upcoming at the lock stays (the same held-lock shape, the clock not moved)', async () => {
+    const list = [ev('t_soon', { due: '2026-12-19', dueTime: '09:59', endTime: '10:00' })];
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)) });
+    const a = await openTab(w);
+    mock.timers.setTime(new Date(2026, 11, 19, 9, 59, 58).getTime());
+    let release;
+    const holder = navigator.locks.request(LOCK_TASKS, () => new Promise((r) => { release = r; }));
+    await settle(0);
+    const p = a.store.clearPastEvents({ targets: ['t_soon'] });
+    await settle(0);
+    mock.timers.setTime(new Date(2026, 11, 19, 9, 59, 59).getTime());
+    release();
+    await holder;
+    const r = await finish(p);
+    assert.equal(r.status, 'noop');
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_soon']);
+  });
+
+  test('a past event that holds inline data is kept and reported in skipped; a plain one goes', async () => {
+    const inlineAtt = [{ name: 'a.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' }];
+    const list = [dismissed('t_inl', { attachments: inlineAtt }), dismissed('t_plain'), ev('t_inl_future', { attachments: inlineAtt })];
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list)) });
+    w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' }); // the files are not in storage yet: the inline items stay in place
+    mock.timers.setTime(T0);
+    const a = tabOf(w, 'A');
+    await finish(a.store.load(), 6000);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_inl', 't_plain', 't_inl_future'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.skipped, ['t_inl']);
+    assert.deepEqual(r.shared, [], 'a held item is not a shared one');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_plain']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_inl', 't_inl_future']);
+    assert.equal(JSON.stringify(readJSON(w, 'hw.tasks')[0]), JSON.stringify(list[0]), 'the skipped item is written as read');
+  });
+
+  test('a target whose id gains a twin between the click and the lock is not removed, and neither twin goes; it is reported once in shared (FX10-8: not in skipped, which holds the held ones)', async () => {
+    const { w, a } = await world([dismissed('t_dup'), dismissed('t_other'), ev('t_keep')]);
+    const stored = readJSON(w, 'hw.tasks');
+    otherTab(w, [...stored, { ...stored[0], title: 'the twin' }]); // classic 1.1's Replace import can store a repeated id
+    await settle(400);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_dup', 't_other'] }));
+    assert.equal(r.status, 'written');
+    // Changes on purpose in v1.4.0 (FX10-8): a twin the store kept is reported under `shared`; `skipped` holds the inline-held ones only.
+    assert.deepEqual(r.shared, ['t_dup']);
+    assert.deepEqual(r.skipped, []);
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_other']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_dup', 't_keep', 't_dup']);
+  });
+
+  test('a repeated id that holds a task and a past event: the event is not removed either', async () => {
+    const { w, a } = await world([item('t_dup', { completed: true, completedAt: 1 }), dismissed('t_dup'), ev('t_x')]);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_dup'] }));
+    assert.equal(r.status, 'noop');
+    assert.deepEqual(r.shared, ['t_dup'], 'FX10-8: under shared, not skipped');
+    assert.deepEqual(r.skipped, []);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_dup', 't_dup', 't_x']);
+  });
+
+  test('a repeated id of two tasks reports nothing: no past event was at stake', async () => {
+    const { a } = await world([item('t_dup'), item('t_dup')]);
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_dup'] }));
+    assert.deepEqual([r.status, r.skipped, r.shared, r.removed], ['noop', [], [], []]);
+  });
+
+  test('an id-less { index } target with an identical twin is not removed (both kept, shared); a lone id-less past event goes', async () => {
+    const lone = { ...dismissed('x'), id: undefined };
+    delete lone.id;
+    const twinA = { ...lone, title: 'twin' };
+    const twinB = { ...lone, title: 'twin' };
+    const list = [lone, twinA, ev('t_k'), twinB];
+    const { w, a } = await world(list);
+    const r = await finish(a.store.clearPastEvents({ targets: [{ index: 1 }, { index: 0 }] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.shared, [null]);
+    assert.deepEqual(r.skipped, []);
+    assert.deepEqual(r.removed.map((x) => JSON.parse(x.json).title), ['x']);
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((x) => x.title), ['twin', 't_k', 'twin']);
+  });
+
+  test('a removed event\'s file is queued for deletion at least 24 h on; a kept event\'s is not', async () => {
+    const att = (id) => [{ id, name: `${id}.txt`, type: 'text/plain' }];
+    const list = [dismissed('t_gone', { attachments: att('f_gone') }), ev('t_stay', { attachments: att('f_stay') })];
+    const { w, a } = await world(list, { files: ['f_gone', 'f_stay'] });
+    const r = await finish(a.store.clearPastEvents({ targets: ['t_gone', 't_stay'] }));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(w.queue(), [{ id: 'f_gone', notBefore: T0 + DAY }]);
+  });
+
+  test('Clear completed still leaves every event, and keeps its own twin behaviour (both completed twins of a target id go)', async () => {
+    const list = [dismissed('t_ev'), item('t_dup', { completed: true, completedAt: 1 }), item('t_dup', { completed: true, completedAt: 1, title: 'twin' }), item('t_done', { completed: true, completedAt: 1 })];
+    const { w, a } = await world(list);
+    const r = await finish(a.store.clearCompleted({ targets: ['t_ev', 't_dup', 't_done'] }));
+    assert.equal(Object.hasOwn(r, 'shared'), false, 'Clear completed has no shared field: its result is as it was');
+    assert.deepEqual(r.removed.map((x) => x.id), ['t_dup', 't_dup', 't_done']);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_ev']);
+  });
+
+  test('a Clear removes nothing it has not been told: no target, no write', async () => {
+    const { w, a } = await world(MIX);
+    const writes = storeWrites(w).length;
+    const r = await finish(a.store.clearPastEvents({ targets: [] }));
+    assert.equal(r.status, 'noop');
+    assert.equal(storeWrites(w).length, writes);
+  });
+});
+
+describe('Dismiss and Restore are updateItem on an event (v1.4.0, item 4)', () => {
+  const DISMISSABLE = item('t_ev', { kind: 'event', due: '2026-12-22', dueTime: '14:00', location: 'Room 4', reminders: [10], x_future: { a: [1] } });
+
+  test('a dismiss stamps updatedAt and completedAt and changes nothing else; a restore clears completedAt and stamps updatedAt', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(DISMISSABLE, item('t_other'))) });
+    const a = await openTab(w);
+    mock.timers.tick(5000);
+    const d = await finish(a.store.updateItem('t_ev', { completed: true }));
+    assert.deepEqual([d.status, d.id], ['written', 't_ev']);
+    let stored = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual(stored, { ...DISMISSABLE, completed: true, completedAt: NOW + 5000, updatedAt: NOW + 5000 });
+    assert.deepEqual(Object.keys(stored), Object.keys(DISMISSABLE), 'key order kept');
+    assert.equal(JSON.stringify(readJSON(w, 'hw.tasks')[1]), JSON.stringify(item('t_other')), 'the other item is untouched');
+    mock.timers.tick(5000);
+    const r = await finish(a.store.updateItem('t_ev', { completed: false }));
+    assert.equal(r.status, 'written');
+    stored = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual(stored, { ...DISMISSABLE, completed: false, completedAt: null, updatedAt: NOW + 10000 });
+  });
+
+  test('a dismiss of an item that is already dismissed is a noop and writes nothing', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf({ ...DISMISSABLE, completed: true, completedAt: 7 })) });
+    const a = await openTab(w);
+    const writes = storeWrites(w).length;
+    const r = await finish(a.store.updateItem('t_ev', { completed: true }));
+    assert.equal(r.status, 'noop');
+    assert.equal(storeWrites(w).length, writes);
   });
 });
 

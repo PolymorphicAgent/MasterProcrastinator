@@ -1,7 +1,9 @@
 // src/ui/actions.js (v1.3.6, item 17; roadmap sections 4.3, 4.4 and 4.11): the list's actions. Each is ONE store operation, never a browser dialog, and
 // each says what happened as a toast with an Undo (the words are list-model.js's `resultText`):
 //
-//   complete / un-complete   store.updateItem(target, { completed })         Undo: undoUpdates(store, [result])
+//   complete / un-complete   store.updateItem(target, { completed })         Undo: undoUpdates(store, [result])  (a task; an event is refused here)
+//   dismiss / restore        store.updateItem(target, { completed })         Undo: undoUpdates(store, [result])  (an event, v1.4.0: the store stamps updatedAt and
+//                                                                            sets or clears completedAt; the kind guard is this module's)
 //   delete                   store.deleteItems([target])                      Undo: undoRemoval(store, result.removed)
 //                            (a task whose files never moved asks first, then deleteItems([target], { confirmedInline: [id] }))
 //   duplicate                store.duplicateItem(target)                      Undo: undoDuplicate(store, result)
@@ -9,7 +11,7 @@
 //   move                     store.moveItem(target, place)                    Undo: undoMoves(store, [result])
 //
 //   const actions = createActions(doc, { store, lookup, ask, onExport });
-//   actions.complete(key, checked), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
+//   actions.complete(key, checked), actions.dismiss(key), actions.restore(key), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
 //                            each resolves the store's result, or null (the item is not found, or an error was thrown again from a timer); never rejects
 //   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: Duplicate, Set color… with the six swatches, Delete
 //   actions.report(result, action, title)        the toast of a result (the drop uses it for a refusal of its own)
@@ -21,8 +23,13 @@
 // with a third button, Export, between Keep (the focus) and Delete: it runs `onExport` and leaves the question open, so a person can keep a copy of the
 // files that never moved before deleting the task. An Undo runs in a function that catches its own rejection and throws it again from a timer, and shows its own result's
 // text. Nothing here writes storage or calls `mutateTasks`; no browser dialog is called.
+// **Dismiss and Restore (v1.4.0, item 9)** check the view the target resolves to at the click: a card whose id repeats (`repeatReasons`: `repeatedId` or
+// `identicalTwin`, as Delete checks) writes nothing and shows that reason as an error toast (the first item with the id may be a task or another event); a view
+// that is not an event writes nothing and shows nothing; Restore also writes nothing once the event is over (`isEventOver` at `Date.now()`: it went over between
+// the draw and the click, and the clock's draw removes the button). `complete` refuses an event view the same quiet way.
 
 import { SWATCHES } from '../theme/presets.js';
+import { isEventOver } from '../core/schema.js';
 import { undoDuplicate, undoMoves, undoRemoval, undoUpdates } from '../core/undo.js';
 import { DATA_WORDS } from './data-model.js';
 import { confirmDialog, openDialog } from './dialogs.js';
@@ -146,6 +153,7 @@ export function createActions(doc, options = {}) {
   function complete(key, checked) {
     const item = found(key);
     if (item === null) return Promise.resolve(null);
+    if (item.view.kind === 'event') return Promise.resolve(null); // events are never completed (unreachable from the UI: an event card has no checkbox)
     const done = checked === true;
     return perform(
       () => store.updateItem(targetOf(item.view), { completed: done }),
@@ -154,6 +162,28 @@ export function createActions(doc, options = {}) {
       (res) => ({ name: 'undoUpdates', fn: () => undoUpdates(store, [res]) }),
     );
   }
+
+  /** Dismiss (`completed: true`) or Restore (`false`) the event of `key`; see the header for the checks made at the click. */
+  function setDismissed(key, dismissed) {
+    const item = found(key);
+    if (item === null) return Promise.resolve(null);
+    const { view } = item;
+    if (item.model.deleteReason === WORDS.repeatedId || item.model.deleteReason === WORDS.identicalTwin) {
+      showText(item.model.deleteReason, 'error', null); // the first item with this id may be another kind: nothing is written
+      return Promise.resolve(null);
+    }
+    if (view.kind !== 'event') return Promise.resolve(null);
+    if (!dismissed && isEventOver(view, Date.now())) return Promise.resolve(null);
+    return perform(
+      () => store.updateItem(targetOf(view), { completed: dismissed }),
+      dismissed ? 'dismiss' : 'restore',
+      (res) => titleById(res.id),
+      (res) => ({ name: 'undoUpdates', fn: () => undoUpdates(store, [res]) }),
+    );
+  }
+
+  const dismiss = (key) => setDismissed(key, true);
+  const restore = (key) => setDismissed(key, false);
 
   async function remove(key) {
     const item = found(key);
@@ -265,6 +295,8 @@ export function createActions(doc, options = {}) {
 
   return Object.freeze({
     complete,
+    dismiss,
+    restore,
     remove,
     duplicate,
     setColor,

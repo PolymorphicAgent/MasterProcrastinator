@@ -309,3 +309,23 @@ export function reminderInstant(due, dueTime, leadMinutes, allDayTime) {
   const at = instantOf(date, isTime(dueTime) ? dueTime : allDayTimeOf(allDayTime));
   return at === null ? null : at - rest * MS_PER_MINUTE;
 }
+
+// Events (v1.4.0, brief item 1).
+
+/**
+ * The instant an event ends, or null when `due` is not a date or the end falls beyond 9999-12-31. With an `endTime` it is
+ * that time on `due`, or on the next day when `dueTime` is a time and `endTime` is earlier than it (an overnight event;
+ * an equal end is that instant). With no end time but a start, it is the start. With neither, it is the end of the date:
+ * the next local midnight. Built on `instantOf` only (local time; a time in a spring-forward gap moves forward), never on
+ * `dueInstant`, whose all-day time is not the end of a date. Pure: no clock.
+ */
+export function eventEndInstant(due, dueTime, endTime) {
+  if (!isDate(due)) return null;
+  if (isTime(endTime)) {
+    const date = isTime(dueTime) && endTime < dueTime ? addDays(due, 1) : due;
+    return date === '' ? null : instantOf(date, endTime);
+  }
+  if (isTime(dueTime)) return instantOf(due, dueTime);
+  const next = addDays(due, 1);
+  return next === '' ? null : instantOf(next, '00:00');
+}

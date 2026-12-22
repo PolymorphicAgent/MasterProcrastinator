@@ -246,7 +246,7 @@ test('E4. the ⋯ menu has five items and "Export all tasks" comes before Settin
   await more.click();
   await expect(menuItems()).toHaveCount(5);
   const names = (await menuItems().allTextContents()).map((n) => n.replace(/\s+/g, ' ').trim());
-  expect(names.slice(0, 3)).toEqual(['Search tasks… search bar', 'Filter… by text', 'Sort… manual by default'].map((n) => n.replace('… ', '…')));
+  expect(names.slice(0, 3)).toEqual(['Search tasks… search bar', 'Filter… by type', 'Sort… manual by default'].map((n) => n.replace('… ', '…')));
   expect(names[3]).toMatch(/^Export all tasks\s?Ctrl\+S$/);
   expect(names[4]).toBe('Settings');
   await expect(page.getByRole('separator')).toHaveCount(1);

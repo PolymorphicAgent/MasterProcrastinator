@@ -1015,7 +1015,7 @@ describe('openSettings with the Data tab', () => {
           group: () => ({ raw: null, state: 'absent' }),
           on: () => { subs.n += 1; return () => { subs.off += 1; }; },
           mutateKey: async () => ({ status: 'noop' }),
-          clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }),
+          clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }),
           listBackups: async () => ({ complete: true, backups: [], unreadable: [] }),
           deleteBackup: async () => ({ status: 'missing' }),
         },
@@ -1093,7 +1093,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
   });
   afterEach(() => { globalThis.fetch = realFetch; });
   const surfaces = () => ({
-    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
     io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
     exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
@@ -1243,12 +1243,13 @@ describe('buildAbout', () => {
     assert.equal(real.byClass('hint-line').filter((p) => p.textContent === ABOUT_PREVIEW_NOTE).length, 0);
   });
 
+  // Changes on purpose in v1.4.0: 1.4 has a notes file now, so the minor with none is 1.5 (it was 1.4)
   test('a minor with no notes file shows no details and fetches no notes', async () => {
     stub({ 'ABOUT.md': ABOUT });
-    const root = await buildAbout(fakeDoc(), { version: '1.4.0', mode: 'real', local: fakeChoice() });
+    const root = await buildAbout(fakeDoc(), { version: '1.5.0', mode: 'real', local: fakeChoice() });
     assert.equal(root.all((n) => n.tagName === 'DETAILS').length, 0);
     assert.deepEqual(calls, ['ABOUT.md']);
-    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.4.0');
+    assert.equal(root.children[0].children[1].children[1].textContent, 'v1.5.0');
   });
 
   test('a failed ABOUT fetch, a failed notes fetch and a text with a problem give the failed text and never reject', async () => {

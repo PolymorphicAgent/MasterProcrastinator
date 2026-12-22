@@ -35,8 +35,9 @@ import { REPO_ROOT } from '../../helpers/paths.js';
 import { REAL_URL, SEED_URL, V1_URL } from '../../helpers/urls.js';
 import { isBackedUpKey } from '../../../src/core/backups.js';
 import { NOT_COUNTED_KEYS } from '../../../src/core/migrate.js';
-import { listView } from '../../../src/core/schema.js';
-import { noWebGL, stampOf, storeIdle, waitBooted } from './support.js';
+import { isPastEvent, listView } from '../../../src/core/schema.js';
+import { countsOf } from '../../../src/ui/progress.js';
+import { completedSummary, noWebGL, pastSummary, stampOf, storeIdle, waitBooted } from './support.js';
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
@@ -73,6 +74,7 @@ const ROW_OF = Object.freeze({
   'v1-inline-near-quota': 'absent',
   'v1-inline-odd-shapes': 'absent',
   'v2-classic-edited': 'schema2',
+  'v2-events': 'schema2',
   'v2-future': 'newer',
   'v2-future-values': 'absent',
   'v2-perm-items': 'absent',
@@ -276,12 +278,17 @@ async function checkVisit(page, context, profile, local, row) {
     expect(count('daily')).toBe(0);
   }
 
-  // the items show: the stored list's views (the first load of an inline profile rewrites the list, so the counts are the seed's)
+  // the items show: the stored list's views (the first load of an inline profile rewrites the list, so the counts are the seed's), sorted into the
+  // sections at the page's own clock (v1.4.0: `t0` where the fixture has one, else the real one, so no fixture's event goes over under the assertion)
+  const now = await page.evaluate(() => Date.now());
   const views = listView(facts.list);
-  const active = views.filter((v) => !v.completed).length;
-  const completed = views.length - active;
+  const past = views.filter((v) => isPastEvent(v, now)).length;
+  const completed = views.filter((v) => v.completed === true && v.kind !== 'event').length;
+  const active = countsOf(views, now).active;
+  expect(active + completed + past, `${profile.name}: every item is in one section`).toBe(views.length);
   await expect(page.locator('#active-count'), `${profile.name}: Active`).toHaveText(String(active));
-  await expect(page.locator('#list summary'), `${profile.name}: Completed`).toHaveText(`Completed (${completed})`);
+  await expect(completedSummary(page), `${profile.name}: Completed`).toHaveText(`Completed (${completed})`);
+  await expect(pastSummary(page), `${profile.name}: Past`).toHaveText(`Past & dismissed events (${past})`);
   await expect(page.locator('#notices [data-notice="read-only"]')).toHaveCount(0);
 }
 
@@ -290,7 +297,7 @@ test('S9. every fixture and case has a row of the table, and the row follows fro
   expect(names.filter((n) => !(n in ROW_OF)), 'a fixture or case without a row').toEqual([]);
   expect(Object.keys(ROW_OF).filter((n) => !names.includes(n)), 'a row without a fixture or case').toEqual([]);
   for (const p of PROFILES) expect(rowOf(p.local), p.name).toBe(ROW_OF[p.name]);
-  expect(PROFILES.filter((p) => !p.name.startsWith(CORRUPT)).length, 'the seedable fixtures listed today').toBe(27);
+  expect(PROFILES.filter((p) => !p.name.startsWith(CORRUPT)).length, 'the seedable fixtures listed today').toBe(28);
   expect(PROFILES.filter((p) => p.name.startsWith(CORRUPT)).length, 'the corrupt cases').toBe(6);
 });
 

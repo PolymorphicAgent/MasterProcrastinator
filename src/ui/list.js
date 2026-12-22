@@ -1,13 +1,14 @@
-// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
-// the Active section (a `ul` of cards, the Active empty text) and the Completed accordion (`details.b-acc`), filtered and sorted by the search bar, and is
-// the one place that decides WHEN a draw may happen.
+// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; v1.4.0, items 10 and 11; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
+// the Active section (a `ul` of cards, the Active empty text), the Completed accordion and, from v1.4.0, the Past & dismissed events accordion (each a `details.b-acc`),
+// filtered and sorted by the search bar, and is the one place that decides WHEN a draw may happen.
 //
-//   const list = createList(document, { store, files, sort, raster, onExport });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
-//   list.state()          frozen { query, sort, sortStored, searchOpen, deferred, active: [keys], completed: [keys] }
-//   list.openSearch(focus)  'search' or 'sort': opens the search bar and focuses its field or its select
-//   list.openNew()        opens the task dialog in New mode (＋ New and `N`) with this list's `report`; returns its handle
+//   const list = createList(document, { store, files, sort, filter, raster, onExport, onClock });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control and `filter` the type filter's (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
+//   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, active: [keys], completed: [keys], past: [keys] }
+//   list.openSearch(focus)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects
+//   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
+//   `onClock` (v1.4.0, item 10, optional): called when the clock wakes the list (a local midnight, the end of an event, the page becoming visible), so the page can redraw what shows counts.
 //
 // It subscribes to the store itself: a `change` of `tasks` whose `tasks().views` is a new array, and every `state` event that changes what a card shows
 // (a store state's phase, read-only reason, files, inline move or pending foreign write), redraw; `busy` is `aria-busy` and the class `busy` on `#list` at once.
@@ -22,13 +23,18 @@
 // **Edit** (v1.3.7): a card's Edit button looks the card up in the FRESH views and opens the task dialog (src/ui/dialog-task.js) with `editReason`; a card removed
 // while its dialog is open leaves the dialog alone, and when the dialog closes the focus goes to the Edit button it came from if that is still in the page, else `#list`.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
+// **Past is derived, never stored (v1.4.0):** a draw reads `Date.now()` once; `arrange` puts an event in Past when `isPastEvent(view, now)` (dismissed or over). **The clock** is
+// the list's one timer: after every draw it is set to the earlier of the next local midnight and the smallest end (`eventEndInstant`) of an event that ends after `now`, plus a
+// second (so no delay passes 25 hours and none needs a cap); it wakes, draws, calls `onClock` and re-arms; the page becoming visible does the same (a page that slept past an end
+// catches up). Nothing on the clock reads or writes storage. **The type filter** (`events` hides the Completed section, `tasks` the Past section; the counts stay unfiltered).
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
 //
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
 // the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
 
-import { localDate } from '../core/time.js';
+import { eventEndInstant, localDate } from '../core/time.js';
+import { isPastEvent } from '../core/schema.js';
 import { createActions } from './actions.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
@@ -72,23 +78,25 @@ export function keepFlags(positions) {
 export function createList(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
-  const { store, files, sort, raster } = options;
+  const { store, files, sort, filter, raster } = options;
   if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem'])) throw typeError('store must be a store');
   if (!hasFns(files, ['scope'])) throw typeError('files must be a blob cache');
   if (!hasFns(sort, ['state', 'change', 'onChange'])) throw typeError('sort must have state, change and onChange');
+  if (!hasFns(filter, ['state', 'change', 'onChange'])) throw typeError('filter must have state, change and onChange');
   if (!hasFns(raster, ['svg', 'bitmap'])) throw typeError('raster must have svg and bitmap');
   const openTask = options.openTask ?? openTaskDialog;
   if (typeof openTask !== 'function') throw typeError('openTask must be a function');
   const drag = options.drag ?? { createPointerDrag, dragActive, dropPlace };
   if (!hasFns(drag, ['createPointerDrag', 'dragActive', 'dropPlace'])) throw typeError('drag must hold the engine');
   if (options.onExport !== undefined && typeof options.onExport !== 'function') throw typeError('onExport must be a function');
+  if (options.onClock !== undefined && typeof options.onClock !== 'function') throw typeError('onClock must be a function');
   const root = doc.getElementById('list');
   if (root === null) throw typeError('the page has no #list');
 
   // ---------- the structure ----------
   const activeUl = doc.createElement('ul');
   activeUl.className = 'cards active-cards';
-  activeUl.setAttribute('aria-label', 'Active tasks');
+  activeUl.setAttribute('aria-label', WORDS.activeLabel);
   const activeEmpty = doc.createElement('li');
   activeEmpty.className = 'empty';
   activeUl.append(activeEmpty);
@@ -102,14 +110,25 @@ export function createList(doc, options = {}) {
   completedEmpty.className = 'empty';
   completedUl.append(completedEmpty);
   details.append(summary, completedUl);
-  root.append(activeUl, details);
+  const pastDetails = doc.createElement('details');
+  pastDetails.className = 'b-acc';
+  const pastSummary = doc.createElement('summary');
+  const pastUl = doc.createElement('ul');
+  pastUl.className = 'cards past-cards';
+  pastUl.setAttribute('aria-label', WORDS.pastLabel);
+  const pastEmpty = doc.createElement('li');
+  pastEmpty.className = 'empty';
+  pastUl.append(pastEmpty);
+  pastDetails.append(pastSummary, pastUl);
+  root.append(activeUl, details, pastDetails);
+  const SECTIONS = ['active', 'completed', 'past'];
+  const ulOf = (section) => (section === 'active' ? activeUl : section === 'completed' ? completedUl : pastUl);
 
   // ---------- what the list holds ----------
   /** key -> { li, section }: the cards in the page. */
   const cards = new Map();
   const cardEls = new WeakSet();
   let query = '';
-  let today = localDate(Date.now());
   let gen = 0;
   let scope = null;
   let deferred = false;
@@ -118,7 +137,8 @@ export function createList(doc, options = {}) {
   let lastViews = null;
   let lastSignature = '';
   let completedCount = -1;
-  let dayTimer = null;
+  let pastCount = -1;
+  let clockTimer = null;
   let menuEl = null;
 
   /** `aria-busy` and the class `busy` on `#list` while the store waits for the lock (the result's toast says the rest). */
@@ -135,9 +155,11 @@ export function createList(doc, options = {}) {
   const busyDrag = () => drag.dragActive() || movePending > 0;
   const stateOf = () => store.state();
 
+  /** What a card model needs now: the clock is read here, once per call (a draw's `now` and `today` are one instant). */
   function context() {
     const state = stateOf();
-    return { today, moving: isObj(state.inline) && state.inline.moving === true, blocked: storeReason(state), files: state.files === 'available' };
+    const now = Date.now();
+    return { today: localDate(now), now, moving: isObj(state.inline) && state.inline.moving === true, blocked: storeReason(state), files: state.files === 'available' };
   }
 
   /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it). */
@@ -164,6 +186,8 @@ export function createList(doc, options = {}) {
     },
     onBlocked: (reason) => toast(reason),
     onEdit: (key) => openEdit(key),
+    onDismiss: (key) => { actions.dismiss(key); },
+    onRestore: (key) => { actions.restore(key); },
     onMenu: (anchor, key, opts) => {
       const menu = actions.openMenu(anchor, key, opts);
       if (menu !== null && menu !== undefined) menuEl = menu.element;
@@ -172,23 +196,24 @@ export function createList(doc, options = {}) {
   };
 
   // ---------- the task dialog ----------
-  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to its Edit button, else to `#list`. */
+  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to the card's Edit button (looked up again when the dialog closes: a save that changes the kind or moves the card to Past rebuilds the card in place), else to `#list`. */
   function openEdit(key) {
     const found = lookup(key);
     if (found === null) {
       toast(WORDS.missing);
       return null;
     }
-    const entry = cards.get(key);
-    const opener = entry === undefined ? null : controlOf(entry.li, 'edit');
     const first = taskDialogState().open === null;
     const reason = editReason(found.view, { views: store.tasks().views, state: stateOf() });
     const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason });
     if (first && handle !== null && handle !== undefined) {
       handle.result.then(() => {
         if (destroyed) return;
-        if (opener !== null && opener.isConnected === true) opener.focus();
-        else root.focus();
+        const entry = cards.get(key);
+        const edit = entry === undefined ? null : controlOf(entry.li, 'edit');
+        if (edit !== null && edit.isConnected === true) edit.focus();
+        // A card moved into a closed Past accordion cannot take the focus (focus() does nothing there): the list root does (FX10-9).
+        if (edit === null || edit.isConnected !== true || doc.activeElement !== edit) root.focus();
       });
     }
     return handle;
@@ -207,21 +232,25 @@ export function createList(doc, options = {}) {
     cards.delete(key);
   }
 
+  /** The recorded control of a card the focus is in: the one that is focused, else `chk` (a link or a pill inside the card; an event has none, so the rule falls to Edit). */
+  const recordedControl = (li, active) => ['more', 'edit', 'dismiss', 'restore', 'chk'].find((name) => controlOf(li, name) === active) ?? 'chk';
+
+  /** The same control of a card, else its Edit, else its ⋯, or null (the focus rule's fallback for every recorded control). */
+  const controlOrNearest = (li, name) => controlOf(li, name) ?? controlOf(li, 'edit') ?? controlOf(li, 'more');
+
   function focusProbe() {
     const active = doc.activeElement;
     if (active === null || active === undefined) return null;
     for (const [key, entry] of cards) {
       if (!entry.li.contains(active)) continue;
-      const ul = entry.section === 'active' ? activeUl : completedUl;
-      return { key, section: entry.section, li: entry.li, el: active, menu: false, control: active === controlOf(entry.li, 'more') ? 'more' : active === controlOf(entry.li, 'edit') ? 'edit' : 'chk', before: keyOrder(ul) };
+      return { key, section: entry.section, li: entry.li, el: active, menu: false, control: recordedControl(entry.li, active), before: keyOrder(ulOf(entry.section)) };
     }
     // The focus is in a card's open menu (a child of body): the card's own control for the focus rule is its ⋯.
     if (menuEl !== null && menuEl.contains(active)) {
       for (const [key, entry] of cards) {
         const more = controlOf(entry.li, 'more');
         if (more === null || !isMenuOpen(more)) continue;
-        const ul = entry.section === 'active' ? activeUl : completedUl;
-        return { key, section: entry.section, li: entry.li, el: active, menu: true, control: 'more', before: keyOrder(ul) };
+        return { key, section: entry.section, li: entry.li, el: active, menu: true, control: 'more', before: keyOrder(ulOf(entry.section)) };
       }
     }
     return null;
@@ -239,14 +268,13 @@ export function createList(doc, options = {}) {
       } else if (entry.li.contains(probe.el)) {
         return;
       }
-      const control = controlOf(entry.li, probe.control);
+      const control = controlOrNearest(entry.li, probe.control);
       if (control !== null && doc.activeElement !== control) control.focus();
       return;
     }
-    const ul = probe.section === 'active' ? activeUl : completedUl;
-    const next = focusAfter(probe.before, keyOrder(ul), probe.key);
+    const next = focusAfter(probe.before, keyOrder(ulOf(probe.section)), probe.key);
     const target = next === null ? null : cards.get(next);
-    const control = target === undefined || target === null ? null : controlOf(target.li, probe.control) ?? controlOf(target.li, 'chk');
+    const control = target === undefined || target === null ? null : controlOrNearest(target.li, probe.control);
     if (control !== null) control.focus();
     else root.focus();
   }
@@ -278,12 +306,13 @@ export function createList(doc, options = {}) {
     const keys = cardKeys(views);
     const keyOf = new Map(views.map((v, i) => [v, keys[i]]));
     const base = context();
-    const arranged = arrange(views, { query, sort: sort.state().sort });
+    const type = filter.state().type;
+    const arranged = arrange(views, { query, sort: sort.state().sort, type, now: base.now });
     const probe = focusProbe();
 
     const wanted = new Set();
-    const plan = { active: [], completed: [] };
-    for (const name of ['active', 'completed']) {
+    const plan = { active: [], completed: [], past: [] };
+    for (const name of SECTIONS) {
       for (const view of arranged[name]) {
         const key = keyOf.get(view);
         const model = cardModel(view, { ...base, key });
@@ -294,6 +323,11 @@ export function createList(doc, options = {}) {
             removeEntry(key, entry);
             entry = undefined;
           } else {
+            const was = modelOf(entry.li);
+            if (was.kind !== model.kind || was.past !== model.past) { // the card is rebuilt, its ⋯ replaced: its open menu would stay behind, cut off from it (FX10-2)
+              const more = controlOf(entry.li, 'more');
+              if (more !== null && isMenuOpen(more)) closeMenu();
+            }
             updateCard(entry.li, model);
           }
         }
@@ -310,25 +344,37 @@ export function createList(doc, options = {}) {
     for (const [key, entry] of [...cards]) if (!wanted.has(key)) removeEntry(key, entry);
     place(activeUl, activeEmpty, plan.active);
     place(completedUl, completedEmpty, plan.completed);
+    place(pastUl, pastEmpty, plan.past);
 
     const searching = query !== '';
-    setEmpty(activeEmpty, plan.active.length === 0, state.readOnly === 'unreadable' ? WORDS.unreadableList : searching ? WORDS.noMatches : WORDS.emptyActive);
+    setEmpty(activeEmpty, plan.active.length === 0, state.readOnly === 'unreadable' ? WORDS.unreadableList : searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyActive);
     setEmpty(completedEmpty, plan.completed.length === 0, searching ? WORDS.noMatches : WORDS.emptyCompleted);
-    const done = views.filter((v) => v.completed === true).length;
+    setEmpty(pastEmpty, plan.past.length === 0, searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyPast);
+    // The counts are the sections' unfiltered sizes: Completed counts completed tasks only (a completed event is a dismissed one, in Past).
+    const past = views.filter((v) => isPastEvent(v, base.now)).length;
+    const done = views.filter((v) => v.completed === true && !isPastEvent(v, base.now)).length;
     if (done !== completedCount) {
       completedCount = done;
       summary.textContent = `Completed (${done})`;
     }
+    if (past !== pastCount) {
+      pastCount = past;
+      pastSummary.textContent = WORDS.pastSummary(past);
+    }
+    // A section that can't hold the chosen type is hidden while the filter is on.
+    details.hidden = type === 'events';
+    pastDetails.hidden = type === 'tasks';
 
     // The files: a new scope asks for every file now, and only then does the previous scope close.
     const next = files.scope();
     const isCurrent = () => myGen === gen && !destroyed;
-    for (const li of [...plan.active, ...plan.completed]) fillFiles(li, next, isCurrent);
+    for (const li of [...plan.active, ...plan.completed, ...plan.past]) fillFiles(li, next, isCurrent);
     const previous = scope;
     scope = next;
     if (previous !== null) previous.close();
 
     restoreFocus(probe);
+    armClock(views, base.now);
   }
 
   function signatureOf(state) {
@@ -340,10 +386,15 @@ export function createList(doc, options = {}) {
       draw();
     } catch (err) {
       throwLater(err);
+      try {
+        armClock(store.tasks().views, Date.now()); // the clock must not stop because one draw failed
+      } catch {
+        // nothing more to do: the error above is the one that matters
+      }
     }
   }
 
-  /** The sort listeners of the search bar whose call was held back by a drag. */
+  /** The sort and type listeners of the search bar whose call was held back by a drag: `{ fn, control, pending }`. */
   const barListeners = new Set();
 
   function flush() {
@@ -353,7 +404,7 @@ export function createList(doc, options = {}) {
       if (!rec.pending) continue;
       rec.pending = false;
       try {
-        rec.fn(sort.state());
+        rec.fn(rec.control.state());
       } catch (err) {
         throwLater(err);
       }
@@ -383,24 +434,31 @@ export function createList(doc, options = {}) {
   }));
 
   // ---------- search and sort ----------
-  const sortForBar = {
-    state: () => sort.state(),
-    change: (s) => sort.change(s),
+  /** The bar's view of a control: the same, except that a followed change is held back while a drag or a drop's move is pending (item 19 for the sort, item 10 for the type). */
+  const deferring = (control) => ({
+    state: () => control.state(),
+    change: (v) => control.change(v),
     onChange(fn) {
-      const rec = { fn, pending: false };
+      const rec = { fn, control, pending: false };
       barListeners.add(rec);
       return () => { barListeners.delete(rec); };
     },
-  };
-  offs.push(sort.onChange((s) => {
-    request();
-    for (const rec of [...barListeners]) {
-      if (busyDrag()) rec.pending = true;
-      else rec.fn(s);
-    }
-  }));
+  });
+  const sortForBar = deferring(sort);
+  const filterForBar = deferring(filter);
+  for (const control of [sort, filter]) {
+    offs.push(control.onChange((s) => {
+      request();
+      for (const rec of [...barListeners]) {
+        if (rec.control !== control) continue;
+        if (busyDrag()) rec.pending = true;
+        else rec.fn(s);
+      }
+    }));
+  }
   const bar = createSearchBar(doc, {
     sort: sortForBar,
+    filter: filterForBar,
     onQuery: (q) => {
       query = q;
       request();
@@ -408,7 +466,7 @@ export function createList(doc, options = {}) {
   });
 
   // ---------- drag ----------
-  const dragContext = (view) => ({ views: store.tasks().views, query, sort: sort.state().sort, state: stateOf(), view });
+  const dragContext = (view) => ({ views: store.tasks().views, query, sort: sort.state().sort, type: filter.state().type, state: stateOf(), view });
 
   function startReason(li) {
     const model = modelOf(li);
@@ -458,32 +516,52 @@ export function createList(doc, options = {}) {
     },
   });
 
-  // ---------- the day ----------
-  function checkDay() {
-    const now = localDate(Date.now());
-    if (now === today) return;
-    today = now;
-    request();
+  // ---------- the clock ----------
+  const callClock = () => {
+    if (options.onClock === undefined) return;
+    try {
+      options.onClock();
+    } catch (err) {
+      throwLater(err);
+    }
+  };
+
+  /**
+   * (Re)arm the list's one timer: the earlier of the next local midnight and the smallest end (`eventEndInstant`) of an event of `views` that ends after `now`,
+   * a second later. Every delay is under 25 hours (the midnight bound), so none needs a cap. It reads and writes no storage.
+   */
+  function armClock(views, now) {
+    if (clockTimer !== null) clearTimeout(clockTimer);
+    clockTimer = null;
+    if (destroyed) return;
+    let wait = msToNextLocalMidnight(now);
+    for (const view of views) {
+      if (view.kind !== 'event') continue;
+      const end = eventEndInstant(view.due, view.dueTime, view.endTime);
+      if (end !== null && end > now && end - now < wait) wait = end - now;
+    }
+    if (!Number.isFinite(wait)) return;
+    clockTimer = setTimeout(wake, wait + 1000);
   }
-  function armDay() {
-    if (dayTimer !== null) clearTimeout(dayTimer);
-    dayTimer = setTimeout(() => {
-      dayTimer = null;
-      if (destroyed) return;
-      checkDay();
-      armDay();
-    }, msToNextLocalMidnight(Date.now()) + 1000);
+
+  /** The clock woke the list: draw with the new `now` (and date), tell the page, and arm again (the draw arms, but a draw held back by a drag does not). */
+  function wake() {
+    clockTimer = null;
+    if (destroyed) return;
+    request();
+    callClock();
+    armClock(store.tasks().views, Date.now());
   }
   const onVisible = () => {
     if (destroyed || doc.visibilityState !== 'visible') return;
-    checkDay();
-    armDay();
+    request(); // a page that slept past a midnight or an end catches up at once
+    callClock();
+    armClock(store.tasks().views, Date.now());
   };
   doc.addEventListener('visibilitychange', onVisible);
 
   applyBusyState(stateOf());
   safeDraw();
-  armDay();
 
   return Object.freeze({
     state() {
@@ -492,24 +570,31 @@ export function createList(doc, options = {}) {
         query,
         sort: s.sort,
         sortStored: s.stored,
+        type: filter.state().type,
         searchOpen: bar.state().open,
         deferred,
         active: Object.freeze(keyOrder(activeUl)),
         completed: Object.freeze(keyOrder(completedUl)),
+        past: Object.freeze(keyOrder(pastUl)),
       });
     },
     openSearch(focus) {
       bar.open(focus);
     },
-    openNew() {
-      return openTask(doc, { store, raster, report: actions.report, view: null, reason: null });
+    openNew({ kind, today } = {}) {
+      const opts = { store, raster, report: actions.report, view: null, reason: null };
+      if (kind !== undefined) {
+        opts.kind = kind; // ＋ Event: the dialog opens with Event pressed and `today` (a date the page passes) set
+        opts.today = today;
+      }
+      return openTask(doc, opts);
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       for (const off of offs) off();
-      if (dayTimer !== null) clearTimeout(dayTimer);
-      dayTimer = null;
+      if (clockTimer !== null) clearTimeout(clockTimer);
+      clockTimer = null;
       doc.removeEventListener('visibilitychange', onVisible);
       engine.destroy();
       if (scope !== null) scope.close();

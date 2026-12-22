@@ -13,10 +13,16 @@
 //                    (false: seeded from `hw.sort` or the default); `source` is 'stored' or 'page' (shown before its save settled)
 //   sort.change(s)   shows `s` at once (source 'page'), then writes; resolves { status: 'saved' | 'unchanged' | 'page-only' | 'failed', cause? }
 //   sort.connect(store), sort.refresh(), sort.onChange(fn) -> unsubscribe (fn gets the new state, only when something shown changed)
+//
+// v1.4.0 (item 11): `createFilterControl({ local })` is the same controller for the type filter (`filterType` of `mp.settings`: all, tasks, events), over
+// `filterTypeOf` and `filterTypePatch`, with no classic seed. `state()` is `{ type, stored, source }`; `change(type)` shows it at once, then writes through
+// `store.mutateKey` (name `filterType`) only when it differs from what is shown by storage; `connect`, `refresh` and `onChange` as the sort's. It never writes at
+// creation, at a refresh or on an event.
 
-import { KEYS, SORTS, SORT_SEED_KEY, readVerdict, sortOf, sortPatch } from '../core/schema.js';
+import { FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, sortOf, sortPatch } from '../core/schema.js';
 
 export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
+export const FILTER_NOT_SAVED = "Couldn't save the filter, so it applies to this page only.";
 
 const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
 
@@ -135,6 +141,113 @@ export function createSortControl(options) {
     if (key !== null && key !== undefined && !FOLLOWED_KEYS.includes(key)) return;
     if (inflight > 0) {
       stale = true; // applied when the write settles, so the select never jumps back while the page's own write waits for the lock
+      return;
+    }
+    refresh();
+  });
+
+  return Object.freeze({ state, change, connect, refresh, onChange });
+}
+
+/** The type filter's controller (v1.4.0, item 11): the twin of `createSortControl` over `filterTypeOf` and `filterTypePatch`; see the header. */
+export function createFilterControl(options) {
+  if (options === null || typeof options !== 'object') throw typeError('createFilterControl', 'options must be an object');
+  const { local } = options;
+  if (!hasFunctions(local, ['get', 'onChange'])) throw typeError('createFilterControl', 'local must have get and onChange');
+
+  let store = null;
+  let shown = Object.freeze({ type: 'all', stored: false, source: 'stored' });
+  let inflight = 0;
+  let stale = false;
+  const listeners = new Set();
+
+  const read = (key) => {
+    try {
+      const v = local.get(key);
+      return typeof v === 'string' ? v : null;
+    } catch {
+      return null; // a read that throws counts as absent
+    }
+  };
+
+  function readSettings() {
+    const verdict = readVerdict(KEYS.settings, read(KEYS.settings));
+    return verdict.state === 'unreadable' ? {} : verdict.value;
+  }
+
+  const state = () => shown;
+
+  function notify() {
+    for (const fn of [...listeners]) {
+      try {
+        fn(shown);
+      } catch (err) {
+        throwLater(err);
+      }
+    }
+  }
+
+  function show(type, stored, source) {
+    if (type === shown.type && stored === shown.stored && source === shown.source) return;
+    shown = Object.freeze({ type, stored, source });
+    notify();
+  }
+
+  /** Read what storage says now and show it. Writes nothing. */
+  function refresh() {
+    const v = filterTypeOf(readSettings());
+    show(v.type, v.stored, 'stored');
+  }
+
+  function connect(s) {
+    if (!hasFunctions(s, ['mutateKey'])) throw typeError('connect', 'store must have a mutateKey function');
+    store = s;
+  }
+
+  async function save(type) {
+    inflight += 1;
+    let result;
+    try {
+      const res = await store.mutateKey(KEYS.settings, (raw) => filterTypePatch(raw, type), { name: 'filterType' });
+      result = statusOf(res);
+    } catch {
+      result = Object.freeze({ status: 'failed', cause: 'unexpected' }); // never a rejection
+    } finally {
+      inflight -= 1;
+    }
+    if (inflight === 0) {
+      const wasStale = stale;
+      if (result.status !== 'failed' || wasStale) {
+        stale = false;
+        try {
+          refresh();
+        } catch (err) {
+          throwLater(err);
+        }
+      }
+    }
+    return result;
+  }
+
+  function change(type) {
+    if (typeof type !== 'string' || !FILTER_TYPES.includes(type)) throw typeError('change', `type must be one of ${FILTER_TYPES.join(', ')}`);
+    show(type, shown.stored, 'page'); // a bad type was a TypeError above, before anything changed
+    if (store === null) return Promise.resolve(Object.freeze({ status: 'page-only' }));
+    return save(type);
+  }
+
+  function onChange(fn) {
+    if (typeof fn !== 'function') throw typeError('onChange', 'fn must be a function');
+    listeners.add(fn);
+    return () => { listeners.delete(fn); };
+  }
+
+  refresh();
+  local.onChange((e) => {
+    const key = e === null || typeof e !== 'object' ? undefined : e.key;
+    if (key !== null && key !== undefined && key !== KEYS.settings) return;
+    if (inflight > 0) {
+      stale = true;
       return;
     }
     refresh();
