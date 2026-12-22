@@ -66,6 +66,16 @@ describe('TASK_WORDS: the brief\'s exact strings', () => {
     assert.equal(W.titleNeeded, 'Give the task a title.', 'a task keeps its sentence');
   });
 
+  test('v1.4.2 (item 5): the titles of a dialog opened from an insert line say the place', () => {
+    const W = TASK_WORDS;
+    assert.equal(W.newAtTitle(3), 'New task at position 3');
+    assert.equal(W.newEventAtTitle(3), 'New event at position 3');
+    assert.equal(W.newAtTitle(1), 'New task at position 1');
+    assert.equal(W.newEventAtTitle(12), 'New event at position 12');
+    assert.equal(W.newTitle, 'New task', 'the plain titles stay');
+    assert.equal(W.newEventTitle, 'New event');
+  });
+
   test('every value is a string or a function of a name, and nothing holds markup, a URL or a color literal', () => {
     for (const [key, value] of Object.entries(TASK_WORDS)) {
       const text = typeof value === 'function' ? value('x') : value;

@@ -88,6 +88,7 @@ dialog.mp-dialog::backdrop {
   box-shadow: var(--popover-shadow);
   padding: 6px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
 }
 
@@ -126,7 +127,13 @@ dialog.mp-dialog::backdrop {
   margin: 4px 2px;
 }
 
+.menu button > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .menu .hint {
+  flex: none;
   color: var(--muted);
   font-size: 12px;
 }

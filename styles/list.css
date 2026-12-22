@@ -61,6 +61,12 @@ ul.cards {
   border-color: color-mix(in oklab, var(--c) 50%, var(--border));
 }
 
+/* v1.4.2 (item 10): each card is a stacking context (backdrop-filter) painted in DOM order, so a keyboard-focused insert line's pill, which sticks out of its
+   16 px gap, would be hidden by the next card without this (the hover rule's z-index, for the focus). */
+.card:focus-within {
+  z-index: 6;
+}
+
 .card .strip {
   align-self: stretch;
   flex: none;
@@ -398,10 +404,109 @@ ul.cards {
   border: 0;
 }
 
+/* v1.4.2 (item 10): a bar button that can't act right now (↑ and ⇄ under a sort, a search or a type filter, and on the first card; a blocked Dismiss or Restore) is
+   dimmed, as the Data tab's controls are (data.css): its reason is in its title and description, and it never brightens on hover. */
+.card .acts button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+/* v1.4.2 (item 10): the insert line (F3's .ins): a child of its card, in the 16 px gap below it. At rest the dashed line is transparent and the pill is not
+   hit-testable; hover or focus on the line shows both. */
+.card .ins {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 16px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.card .ins::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 50%;
+  height: 0;
+  border-top: 2px dashed transparent;
+  transition: border-color .15s;
+}
+
+.card .ins:hover::before,
+.card .ins:focus-within::before {
+  border-color: var(--accent);
+}
+
+.card .ins .ins-btn {
+  position: relative;
+  opacity: 0;
+  transform: scale(.9);
+  padding: 2px 12px;
+  font-size: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: none;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity .15s, transform .15s;
+}
+
+.card .ins:hover .ins-btn,
+.card .ins:focus-within .ins-btn {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* The room for the last card's line, above the Completed box. */
+ul.active-cards.lines {
+  padding-bottom: 16px;
+}
+
+/* No chrome during a drag (the ghost is a copy of a card under the same root). */
+[data-dragging] .ins {
+  visibility: hidden;
+}
+
 @media (hover: none) {
   .card .acts {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* v1.4.2: no hover here, so the insert line is always shown: the dashed line at 35 % (decoration), the pill at opacity 1 (F3's .85 would take its --accent
+     text under 4.5:1 in Soft Light) and at least 24 px tall (WCAG 2.5.8), fully inside a 28 px gap. The pill sits at the left: every card's bar is shown at
+     all times at the card's top edge on the right, in the gap where the previous card's line is, and the next card (a later stacking context) would paint over
+     a centred pill and take its taps. The 560 px block below centres it again for phones, where the bar is static. */
+  ul.active-cards {
+    gap: 28px;
+  }
+
+  ul.active-cards.lines {
+    padding-bottom: 28px;
+  }
+
+  .card .ins {
+    height: 28px;
+    justify-content: flex-start;
+    padding-left: 20px;
+  }
+
+  .card .ins::before {
+    border-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+
+  .card .ins .ins-btn {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    min-height: 24px;
   }
 }
 
@@ -442,6 +547,17 @@ ul.cards {
     border: 1px solid var(--border);
     white-space: nowrap;
     flex: none;
+  }
+
+  /* v1.4.2: the ⋯ menu has Move to top and Swap with…; the bar keeps room for the title, the due label and EL13's 34 px rows. */
+  .card .acts .move-top,
+  .card .acts .move-swap {
+    display: none;
+  }
+
+  .card .ins {
+    justify-content: center;
+    padding-left: 0;
   }
 }
 
@@ -571,8 +687,14 @@ ul.cards {
 @media (prefers-reduced-motion: reduce) {
   .card,
   .card .acts,
+  .card .ins::before,
+  .card .ins .ins-btn,
   .b-acc summary::after {
     transition: none;
+  }
+
+  .card .ins .ins-btn {
+    transform: none;
   }
 
   .card.completing,
@@ -588,5 +710,20 @@ ul.cards {
 
   .card .strip {
     forced-color-adjust: none;
+  }
+
+  .card .acts button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  /* The line's dashes are drawn in a color of ours (transparent at rest), so they stay as they are and Highlight shows them. */
+  .card .ins::before {
+    forced-color-adjust: none;
+  }
+
+  .card .ins:hover::before,
+  .card .ins:focus-within::before {
+    border-color: Highlight;
   }
 }

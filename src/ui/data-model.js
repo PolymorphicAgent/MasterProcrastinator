@@ -284,6 +284,8 @@ export const DATA_WORDS = Object.freeze({
   putBackChanged: 'Your tasks changed meanwhile, so nothing was put back. Try Restore again.',
   putBackNone: 'Nothing was put back: the list stored now is the one from before.',
   gaveUp: 'Answer the question about the older tab first.',
+  // v1.4.2: the store's refusal of a move or swap of an item whose id another item shares (the list words it as `moveRepeated`; no Data surface moves items)
+  repeatedMove: "An item shares its id with another one, so it can't be moved.",
   // the inline notice
   inlineManage: 'Manage backups',
 });
@@ -336,6 +338,7 @@ export function reasonText(reason, detail = {}, action = 'generic') {
     case 'unreadable': return "Your saved tasks can't be read, so nothing was changed.";
     case 'inline': return "Some tasks hold files that aren't in storage yet, so they can't be changed until the move succeeds.";
     case 'foreign-pending': return DATA_WORDS.gaveUp;
+    case 'repeated': return DATA_WORDS.repeatedMove;
     case 'first-load': return "Couldn't save the safety backup the new version makes first, so nothing was changed.";
     case 'not-malformed': {
       const g = groupName(d.key);

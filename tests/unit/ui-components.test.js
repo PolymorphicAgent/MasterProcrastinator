@@ -10,7 +10,8 @@
 // (ArrowDown from 0 giving 2: the table fails), the timer's `resume` restarting from `ms` instead of the time left (the "time left" case
 // fails), and no upper bound on `ms` (the 2 ** 31 case fails). v1.3.6 (swatch items of `openMenu`, item 7): a swatch with `role="menuitem"`,
 // every swatch in its own row, a disabled swatch that still activates, `onSelect` called with the color, `applyUserColor` not called, and a
-// swatch check that lets a name through.
+// swatch check that lets a name through. v1.4.2 (Part 3a, `openMenu`'s `label` and the hint's `aria-label`; shown once in a scratch copy): the item's
+// `aria-label` dropped, `label` ignored for the anchor's name, the `label` type check dropped.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -283,6 +284,8 @@ describe('the components check their arguments before the first DOM access', () 
     }
     assert.match(problem(() => openMenu(doc, anchor, [], { focus: 'middle' })), /openMenu: focus/);
     assert.match(problem(() => openMenu(doc, anchor, [], { onClose: 5 })), /openMenu: onClose/);
+    // v1.4.2: the menu's label is a string, and the message never holds the value
+    for (const label of [5, null, {}, ['x'], true]) assert.match(problem(() => openMenu(doc, anchor, [], { label })), /openMenu: label must be a string/);
   });
 
   test('createSelect: options, value, the name (exactly one of label and labelledBy), id and onChange', () => {
@@ -330,6 +333,7 @@ describe('the components check their arguments before the first DOM access', () 
       () => openMenu(doc, anchor, [{ swatch: SECRET, label: 'x', onSelect() {} }]),
       () => openMenu(doc, anchor, [{ swatch: { toString: () => SECRET }, label: 'x', onSelect() {} }]),
       () => openMenu(doc, anchor, [], { focus: SECRET }),
+      () => openMenu(doc, anchor, [], { label: { toString: () => SECRET } }),
       () => createSelect(doc, { options: [o[0], o[0]], label: SECRET }),
       () => createSelect(doc, { options: o, value: `${SECRET}!`, label: SECRET }),
       () => createSelect(doc, { options: o, label: SECRET, labelledBy: SECRET }),
@@ -419,6 +423,36 @@ const swatchItems = (picked, checked = null) => COLORS.map(([label, swatch]) => 
   swatch, label, checked: checked === swatch, onSelect: (...args) => picked.push([label, args.length]),
 }));
 const buttonsOf = (menu) => menu.all((n) => n.tag === 'button');
+
+describe('openMenu: the label option and the hint (v1.4.2)', () => {
+  test('label is the menu\'s aria-label; absent, the anchor\'s own as before', () => {
+    const { doc, anchor } = menuWorld();
+    const a = openMenu(doc, anchor, [{ label: 'x', onSelect() {} }], { label: 'Swap “Bravo” with…' });
+    assert.equal(a.element.getAttribute('aria-label'), 'Swap “Bravo” with…');
+    a.close();
+    const b = openMenu(doc, anchor, [{ label: 'x', onSelect() {} }]);
+    assert.equal(b.element.getAttribute('aria-label'), 'More actions');
+    b.close();
+    const c = openMenu(doc, anchor, [{ label: 'x', onSelect() {} }], { label: '' });
+    assert.equal(c.element.getAttribute('aria-label'), '', 'an empty string is a label too (only absent falls back)');
+    c.close();
+  });
+
+  test('an item with a hint has the aria-label "label hint" with one space; an item without has none; the spans stay', () => {
+    const { doc, anchor } = menuWorld();
+    const m = openMenu(doc, anchor, [
+      { label: 'Bravo', hint: '#2', onSelect() {} },
+      { label: 'Yankee', hint: '#3 · event', onSelect() {}, disabled: true, reason: 'why' },
+      { label: 'Plain', onSelect() {} },
+    ]);
+    const [bravo, yankee, plain] = buttonsOf(m.element);
+    assert.equal(bravo.getAttribute('aria-label'), 'Bravo #2');
+    assert.equal(yankee.getAttribute('aria-label'), 'Yankee #3 · event');
+    assert.equal(plain.hasAttribute('aria-label'), false);
+    assert.deepEqual(bravo.children.map((c) => [c.className, c.textContent]), [['', 'Bravo'], ['hint', '#2']]);
+    m.close();
+  });
+});
 
 describe('openMenu: swatch items', () => {
   test('a heading, three swatches, a separator and Delete: one group holding one .sws row of menuitemradio buttons', () => {

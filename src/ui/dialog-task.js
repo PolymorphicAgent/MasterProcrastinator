@@ -1,13 +1,15 @@
-// src/ui/dialog-task.js (v1.3.7, items 10 to 14; roadmap sections 4.4 and 7; F3's `#dlgTask`): the task dialog of the new app, in three modes: `new`, `edit` and
+// src/ui/dialog-task.js (v1.3.7, items 10 to 14; v1.4.2 item 6: `insert`; roadmap sections 4.4 and 7; F3's `#dlgTask`): the task dialog of the new app, in three modes: `new`, `edit` and
 // `view` (read-only, for a task that can't be changed here). It builds the form, stages every file change in memory until Save (B9), saves through the one
 // sequence of src/core/tasksave.js (`saveTask`) and says what happened as a toast with an Undo (actions.js' `report`).
 //
-//   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, save, dialogs, cache });
+//   const handle = openTaskDialog(document, { store, raster, report, view, reason, kind, today, insert, save, dialogs, cache });
 //   taskDialogState()   frozen { open: 'new' | 'edit' | 'view' | null, saving }
 //
 // `view` is an item view for Edit and View (null for New); `reason` is `editReason(view, ...)`: a string opens the read-only view mode with that text, null
 // opens Edit. `kind: 'event'` with `today` (a `YYYY-MM-DD` the page passes) opens New with the Event segment pressed and the date set to `today`, after the
-// snapshot is taken, so `kind` and `due` differ from it and are sent (v1.4.0, ＋ Event). `report(result, action, title, undo)` is actions.js'. `save` (default `saveTask`), `dialogs` (`{ openDialog, topDialog }`) and `cache` (default
+// snapshot is taken, so `kind` and `due` differ from it and are sent (v1.4.0, ＋ Event). `insert: { place, position }` (v1.4.2, New only: a TypeError with a `view`) is an insert line's: `place` holds the string ids
+// `before` and `after` (each at most PLACE_IDS_MAX), `position` a positive integer; the heading becomes `New task at position N` (`New event at position N` while Event is pressed) and the one `new` save
+// sends a copy of `place` in place of `{ top: true }`. Save as new (an edit whose item another tab deleted) still sends `{ top: true }`. `report(result, action, title, undo)` is actions.js'. `save` (default `saveTask`), `dialogs` (`{ openDialog, topDialog }`) and `cache` (default
 // `createBlobCache`) are test seams. One dialog at a time: a call while one is open returns that one's handle (dialogs.js' `{ element, body, result, close,
 // setBusy }; its `close` also forgets the dialog in the same synchronous step, so an open right after it makes a new one). The handle's `result` settles when the dialog closes.
 //
@@ -41,6 +43,7 @@
 
 import { createBlobCache } from '../core/blobs.js';
 import { newFileId } from '../core/ids.js';
+import { PLACE_IDS_MAX } from '../core/schema.js';
 import { saveTask } from '../core/tasksave.js';
 import { undoAdd, undoUpdates } from '../core/undo.js';
 import { filePill, showFile } from './card.js';
@@ -90,13 +93,26 @@ function caption(doc, text, id = null) {
   return s;
 }
 
+/** `insert: { place, position }` (v1.4.2, item 6): an insert line's place (`before` and `after`, arrays of at most PLACE_IDS_MAX strings) and the position the heading names. */
+function checkInsert(insert) {
+  if (!isObj(insert)) throw typeError('insert must be an object');
+  const { place, position } = insert;
+  if (!isObj(place)) throw typeError('insert.place must be an object');
+  for (const side of ['before', 'after']) {
+    const list = place[side];
+    if (!Array.isArray(list) || list.some((id) => typeof id !== 'string')) throw typeError(`insert.place.${side} must be an array of strings`);
+    if (list.length > PLACE_IDS_MAX) throw typeError(`insert.place.${side} holds too many ids`);
+  }
+  if (!Number.isSafeInteger(position) || position < 1) throw typeError('insert.position must be a positive integer');
+}
+
 const composing = (e) => e.isComposing === true || e.keyCode === 229;
 
 export function openTaskDialog(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const {
-    store, raster, report, view = null, reason = null, kind: openKind, today, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
+    store, raster, report, view = null, reason = null, kind: openKind, today, insert, save = saveTask, dialogs = { openDialog: (d, o) => openDialog(d, o), topDialog }, cache = createBlobCache,
   } = options;
   if (!isObj(store) || ['tasks', 'state', 'fileStore'].some((n) => typeof store[n] !== 'function')) throw typeError('store must be a store');
   if (!isObj(raster)) throw typeError('raster must be a rasterizer');
@@ -107,6 +123,8 @@ export function openTaskDialog(doc, options = {}) {
   if (openKind !== undefined && openKind !== 'task' && openKind !== 'event') throw typeError('kind must be task or event');
   if (openKind !== undefined && view !== null) throw typeError('kind needs a New dialog');
   if (today !== undefined && typeof today !== 'string') throw typeError('today must be a date string');
+  if (insert !== undefined && view !== null) throw typeError('insert needs a New dialog');
+  if (insert !== undefined) checkInsert(insert);
   if (typeof save !== 'function') throw typeError('save must be a function');
   if (!isObj(dialogs) || typeof dialogs.openDialog !== 'function' || typeof dialogs.topDialog !== 'function') throw typeError('dialogs must have openDialog and topDialog');
   if (typeof cache !== 'function') throw typeError('cache must be a function');
@@ -129,6 +147,8 @@ export function openTaskDialog(doc, options = {}) {
     }
   }
   const editable = mode !== 'view';
+  /** The insert line's place, copied now so the caller's object is never sent or kept; `null` without `insert` (the new item then goes to the top). */
+  const insertPlace = insert === undefined ? null : { before: [...insert.place.before], after: [...insert.place.after] };
   const n = ++counter;
 
   // ---------- the controls ----------
@@ -516,7 +536,7 @@ export function openTaskDialog(doc, options = {}) {
   let saveBtn = null;
 
   const titleFor = () => {
-    const t = { new: [W.newTitle, W.newEventTitle], edit: [W.editTitle, W.editEventTitle], view: [W.viewTitle, W.viewEventTitle] }[mode];
+    const t = { new: insert === undefined ? [W.newTitle, W.newEventTitle] : [W.newAtTitle(insert.position), W.newEventAtTitle(insert.position)], edit: [W.editTitle, W.editEventTitle], view: [W.viewTitle, W.viewEventTitle] }[mode];
     return kind === 'event' ? t[1] : t[0];
   };
 
@@ -659,7 +679,7 @@ export function openTaskDialog(doc, options = {}) {
     const files = stagedFiles();
     const request = mode === 'edit'
       ? { mode: 'edit', target: targetOf(), fields, removeIds: [...staged.removeIds], files }
-      : { mode: 'new', from: null, fields, removeIds: [], files, place: { top: true } };
+      : { mode: 'new', from: null, fields, removeIds: [], files, place: insertPlace === null ? { top: true } : { before: [...insertPlace.before], after: [...insertPlace.after] } };
     const action = mode === 'edit' ? 'edit' : 'add';
     const { result, error } = await run(request);
     if (error !== undefined) {

@@ -11,13 +11,17 @@
 // v1.4.1 (item 3): `>` for `>=` at the due instant; untimed first in `dueAsc`; `dueDesc` not reversing the time order; `created` (and `doneOn`, `held`, the bell) left out of
 // `sameModel`; the bell on a completed task; `hold` ignored (a held task in Completed); a held event; the year always shown or never shown in a completed or created line;
 // an out-of-range stamp read as a date; a date-only task overdue on its day.
+// v1.4.2 (item 4): `atTop` taken from `views` instead of `active`; `insert` true under a sort; each of the five move fields left out of `sameModel`; `views.find` per card (the
+// counting proxy); the first twin accepted; `insertPlace`'s `before` not cut at a non-string, `after` not nearest first, the cap off by one; the moves' toasts worded as `Moved`;
+// `other` ignored; a refused `inline` of a move not saying `moveInline` (or every action saying it); a refused `repeated` unmapped; `undoSwap` not following `undoMoves`' rows;
+// `swapAlone` counting held entries; `now` ignored; the base reasons out of order; `swapHint` without the event mark.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, readOnlyText, repeatReasons, resultText,
-  sameModel, shortTitle, shownTitle, storeReason,
+  ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason, eventLabel, focusAfter, insertPlace, moveFacts,
+  readOnlyText, repeatReasons, resultText, sameModel, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
 const TODAY = '2026-12-19';
@@ -325,7 +329,8 @@ describe('cardModel', () => {
     const v = view({ id: 't_1', title: 'Write', description: 'see **it**', color: '#7c3aed', due: '2026-12-20', iconId: 'f_icon1', completed: false }, 3);
     const m = cardModel(v, ctx());
     assert.deepEqual(Object.keys(m), ['key', 'id', 'title', 'completed', 'color', 'due', 'description', 'iconId', 'inlineIcon', 'attachments', 'inline', 'marker', 'reason', 'deleteReason',
-      'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore', 'doneOn', 'created', 'bell', 'held']);
+      'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'badge', 'canDismiss', 'canRestore', 'doneOn', 'created', 'bell', 'held',
+      'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert']);
     assert.equal(m.key, 'k');
     assert.equal(m.id, 't_1');
     assert.equal(m.title, 'Write');
@@ -344,6 +349,8 @@ describe('cardModel', () => {
     assert.deepEqual([m.kind, m.past, m.dismissed, m.over, m.tag, m.location, m.badge, m.canDismiss, m.canRestore], ['task', false, false, false, null, '', null, false, false]);
     // v1.4.1 (item 3): nothing of the new lines at rest
     assert.deepEqual([m.doneOn, m.created, m.bell, m.held], [null, null, null, false]);
+    // v1.4.2 (item 4): no move facts given, so no move controls and no line
+    assert.deepEqual([m.canMove, m.topReason, m.bottomReason, m.swapReason, m.insert], [false, null, null, null, false]);
     assert.equal(Object.isFrozen(m), true);
     assert.equal(Object.isFrozen(m.attachments), true);
   });
@@ -1585,5 +1592,338 @@ describe('sameModel sees the new fields (v1.4.1, item 3)', () => {
   test('the due label moves with the clock: a passed time alone changes the model', () => {
     const v = view({ due: '2026-12-19', dueTime: '14:00' });
     assert.equal(sameModel(cardModelAt(v, ctxAt({ now: at(2026, 12, 19, 13, 59) })), cardModelAt(v, ctxAt({ now: at(2026, 12, 19, 14, 0) }))), false);
+  });
+});
+
+// ---------- v1.4.2 (item 4): the move controls, the insert line and the toasts of a move ----------
+// Mutations (shown once in a scratch copy, never committed): `atTop` taken from `views` instead of `active`; `insert` true under a sort; a field left out of `sameModel`;
+// `views.find` per card (the counting proxy); the first twin accepted (`dragReason`'s rule); `before` not cut at a non-string; the moves' toasts worded as `Moved`.
+
+describe('the words of the move controls (v1.4.2, item 4)', () => {
+  test('the exact strings', () => {
+    assert.deepEqual([WORDS.moveTop, WORDS.swap], ['↑ Move to top', '⇄ Swap with…']);
+    assert.deepEqual([WORDS.menuMoveTop, WORDS.menuMoveBottom, WORDS.menuSwap], ['Move to top', 'Move to bottom', 'Swap with…']);
+    assert.equal(WORDS.moveTopLabel('x'), 'Move to top: x');
+    assert.equal(WORDS.swapLabel('x'), 'Swap with… for x');
+    assert.equal(WORDS.swapMenu('x'), 'Swap “x” with…');
+    assert.equal(WORDS.swapHeading, 'Swap position with…');
+    assert.equal(WORDS.swapHint(2, false), '#2');
+    assert.equal(WORDS.swapHint(3, true), '#3 · event');
+    assert.equal(WORDS.swapHint(4), '#4');
+    assert.equal(WORDS.swapNotActive, "That item isn't active any more, so nothing was swapped.");
+    assert.equal(WORDS.movedTop('x'), 'Moved “x” to the top');
+    assert.equal(WORDS.movedBottom('x'), 'Moved “x” to the bottom');
+    assert.equal(WORDS.swapped('a', 'b'), 'Swapped “a” and “b”');
+    assert.equal(WORDS.moveInline, "This item's files aren't in storage yet, so it can't be moved.");
+    assert.equal(WORDS.moveNoId, "This item can't be moved until it has been changed once here (complete it or set a color).");
+    assert.equal(WORDS.moveRepeated, "This item shares its id with another one, so it can't be moved here.");
+    assert.equal(WORDS.moveSearch, 'Clear the search to move items.');
+    assert.equal(WORDS.moveFilter, 'Choose All types to move items.');
+    assert.equal(WORDS.moveSort, 'Choose Manual order to move items.');
+    assert.equal(WORDS.atTop, 'Already at the top.');
+    assert.equal(WORDS.atBottom, 'Already at the bottom.');
+    assert.equal(WORDS.swapAlone, "There's nothing to swap it with.");
+    assert.equal(WORDS.insertHere, '＋ New task here');
+    assert.equal(WORDS.insertLabel('x'), 'New task here: after x');
+    assert.equal('moveBottom' in WORDS, false, 'only the action name stays');
+    assert.equal('swapEvent' in WORDS, false);
+  });
+
+  test('every visible label is contained in its accessible name (WCAG 2.5.3), the glyph set aside; the menu items carry no glyph', () => {
+    const bare = (text) => text.replace(/^[^\p{L}]+/u, '');
+    assert.ok(WORDS.moveTopLabel('x').includes(bare(WORDS.moveTop)));
+    assert.ok(WORDS.swapLabel('x').includes(bare(WORDS.swap)));
+    assert.ok(WORDS.insertLabel('x').includes(bare(WORDS.insertHere)));
+    for (const text of [WORDS.menuMoveTop, WORDS.menuMoveBottom, WORDS.menuSwap]) assert.match(text, /^\p{L}/u, text);
+  });
+});
+
+describe('moveFacts (v1.4.2, item 4)', () => {
+  const T = (n, raw = {}) => view({ id: `t_${n}`, ...raw }, n);
+  const facts = (active, extra = {}) => moveFacts(active, extra.views ?? active, { state: READY, ...extra });
+  const reasons = (e) => [e.topReason, e.bottomReason, e.swapReason];
+
+  test('an ordinary list: the first can\'t go up, the last can\'t go down, the middle is free; every entry is frozen', () => {
+    const a = [T(0), T(1), T(2)];
+    const out = facts(a);
+    assert.equal(Object.isFrozen(out), true);
+    assert.equal(out.length, 3);
+    assert.deepEqual(reasons(out[0]), [WORDS.atTop, null, null]);
+    assert.deepEqual(reasons(out[1]), [null, null, null]);
+    assert.deepEqual(reasons(out[2]), [null, WORDS.atBottom, null]);
+    for (const e of out) {
+      assert.equal(Object.isFrozen(e), true);
+      assert.deepEqual(Object.keys(e), ['topReason', 'bottomReason', 'swapReason', 'insert']);
+      assert.equal(e.insert, true);
+    }
+  });
+
+  test('the first and the last are taken from `active`, not from `views`', () => {
+    const all = [T(0, { completed: true }), T(1), T(2), T(3, { completed: true })];
+    const active = [all[1], all[2]];
+    const out = facts(active, { views: all });
+    assert.deepEqual(reasons(out[0]), [WORDS.atTop, null, null]);
+    assert.deepEqual(reasons(out[1]), [null, WORDS.atBottom, null]);
+  });
+
+  test('a held first entry (completed, in Active) is null and the next one is not atTop; likewise at the end', () => {
+    const active = [T(0, { completed: true }), T(1), T(2), T(3, { completed: true })];
+    const out = facts(active);
+    assert.equal(out[0], null);
+    assert.equal(out[3], null);
+    assert.deepEqual(reasons(out[1]), [null, null, null]);
+    assert.deepEqual(reasons(out[2]), [null, null, null]);
+  });
+
+  test('completed and past views are null; with `now`, an event that is over is past', () => {
+    const over = ev({ due: '2026-12-18', dueTime: '09:00', endTime: '10:00' }, 1);
+    const upcoming = ev({ due: '2026-12-25' }, 2);
+    assert.deepEqual(facts([T(0, { completed: true }), upcoming]).map((e) => e === null), [true, false]);
+    assert.deepEqual(facts([over, upcoming], { now: NOW }).map((e) => e === null), [true, false]);
+    assert.deepEqual(facts([over, upcoming]).map((e) => e === null), [false, false], 'without now the caller\'s section is taken as arranged');
+    assert.deepEqual(facts([ev({ completed: true }, 1), upcoming], { now: NOW }).map((e) => e === null), [true, false], 'a dismissed event');
+  });
+
+  test('swapAlone: one live entry has nothing to swap with, even when the section holds held ones', () => {
+    assert.deepEqual(reasons(facts([T(0)])[0]), [WORDS.atTop, WORDS.atBottom, WORDS.swapAlone]);
+    const out = facts([T(0, { completed: true }), T(1), T(2, { completed: true })]);
+    assert.equal(out[1].swapReason, WORDS.swapAlone);
+    assert.equal(facts([T(0), T(1)])[0].swapReason, null);
+  });
+
+  test('the base reason, in order: the store\'s, the item\'s inline one (moveInline), no id, a repeated id, a query, a type, a sort', () => {
+    const only = (view1, extra = {}) => facts([T(0), view1, T(2)], extra)[1];
+    const sorted = { sort: 'title', query: ' a ', type: 'tasks' };
+    // the store's reason beats everything
+    for (const state of [{ phase: 'closed' }, { ...READY, readOnly: 'unreadable' }, { ...READY, pendingForeign: {} }]) {
+      const e = only(noId({ holdsInline: true }, 1), { state, ...sorted });
+      assert.deepEqual(reasons(e), [storeReason(state), storeReason(state), storeReason(state)]);
+    }
+    // inline: both inline reasons read moveInline; moving is its own
+    const inlineView = T(1, { attachments: [{ name: 'a', dataURL: 'data:text/plain,x' }] });
+    assert.equal(inlineView.holdsInline, true);
+    assert.deepEqual(reasons(only(inlineView, sorted)), Array(3).fill(WORDS.moveInline));
+    assert.deepEqual(reasons(only(noId({ attachments: [{ name: 'a', dataURL: 'data:text/plain,x' }] }, 1), sorted)), Array(3).fill(WORDS.moveInline));
+    const moving = { ...READY, inline: { moving: true } };
+    assert.deepEqual(reasons(only(inlineView, { state: moving, ...sorted })), Array(3).fill(WORDS.movingReason));
+    // no id, before the repeated, query, type and sort
+    assert.deepEqual(reasons(only(noId({}, 1), sorted)), Array(3).fill(WORDS.moveNoId));
+    // a repeated id (here both views share it) before the query
+    const twins = [T(0), T(1, { id: 't_0' }), T(2)];
+    assert.deepEqual(reasons(facts(twins, sorted)[1]), Array(3).fill(WORDS.moveRepeated));
+    // then the query, the type, the sort
+    assert.deepEqual(reasons(only(T(1), sorted)), Array(3).fill(WORDS.moveSearch));
+    assert.deepEqual(reasons(only(T(1), { type: 'tasks', sort: 'title' })), Array(3).fill(WORDS.moveFilter));
+    assert.deepEqual(reasons(only(T(1), { sort: 'dueAsc' })), Array(3).fill(WORDS.moveSort));
+    assert.deepEqual(reasons(only(T(1), { query: '   ' })), [null, null, null], 'a query of spaces is none');
+  });
+
+  test('a base reason wins over atTop, atBottom and swapAlone', () => {
+    const out = facts([T(0)], { sort: 'title' });
+    assert.deepEqual(reasons(out[0]), Array(3).fill(WORDS.moveSort));
+  });
+
+  test('BOTH twins of a repeated id get moveRepeated (dragReason lets the first one drag)', () => {
+    const a = T(0, { id: 't_x' });
+    const b = T(1, { id: 't_x' });
+    const views = [a, T(2), b];
+    const out = facts([a, views[1], b], { views });
+    assert.equal(out[0].topReason, WORDS.moveRepeated);
+    assert.equal(out[2].bottomReason, WORDS.moveRepeated);
+    assert.equal(out[0].swapReason, WORDS.moveRepeated);
+    assert.equal(out[2].swapReason, WORDS.moveRepeated);
+    assert.equal(dragReason(a, { views, state: READY }), null, 'the drag is unchanged: the first twin drags');
+    assert.deepEqual([out[0].insert, out[2].insert, out[1].insert], [false, false, true]);
+  });
+
+  test('a twin outside the arranged section (completed, or filtered out of Active) still makes the id repeated', () => {
+    const a = T(0, { id: 't_x' });
+    const done = T(1, { id: 't_x', completed: true });
+    assert.equal(facts([a, T(2)], { views: [a, done, T(2)] })[0].topReason, WORDS.moveRepeated);
+  });
+
+  test('insert: Manual order, no search, All types, a unique string id; blocked or inline views keep it', () => {
+    const a = [T(0), T(1), noId({}, 2), T(3, { id: 't_0' })];
+    assert.deepEqual(facts(a).map((e) => e.insert), [false, true, false, false], 'a twin of t_0 and the id-less one have none');
+    assert.equal(facts([T(0)], { query: 'x' })[0].insert, false);
+    assert.equal(facts([T(0)], { type: 'events' })[0].insert, false);
+    assert.equal(facts([T(0)], { sort: 'dueAsc' })[0].insert, false);
+    assert.equal(facts([T(0)], { sort: 'title' })[0].insert, false);
+    assert.equal(facts([T(0)], { query: '  ' })[0].insert, true);
+    assert.equal(facts([T(0)], { state: { phase: 'closed' } })[0].insert, true, 'the store is the handler\'s check');
+    const inlineView = T(0, { attachments: [{ name: 'a', dataURL: 'data:text/plain,x' }] });
+    assert.equal(facts([inlineView])[0].insert, true);
+    assert.equal(facts([inlineView], { state: { ...READY, inline: { moving: true } } })[0].insert, true);
+  });
+
+  test('1,000 views are counted in linear time: a counting proxy sees each view read a constant number of times', () => {
+    const list = Array.from({ length: 1000 }, (_, i) => T(i));
+    let reads = 0;
+    const counted = new Proxy(list, { get(target, key, receiver) { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, receiver); } });
+    const out = moveFacts(list, counted, { state: READY });
+    assert.equal(out.length, 1000);
+    assert.ok(reads <= 2 * list.length, `reads: ${reads}`);
+  });
+
+  test('a bad argument is a TypeError naming moveFacts', () => {
+    assert.throws(() => moveFacts(null, [], { state: READY }), /^TypeError: moveFacts: /);
+    assert.throws(() => moveFacts([], null, { state: READY }), /^TypeError: moveFacts: /);
+    assert.throws(() => moveFacts([], [], {}), /^TypeError: moveFacts: /);
+    assert.throws(() => moveFacts([], [], { state: READY, now: 'x' }), /^TypeError: moveFacts: /);
+  });
+});
+
+describe('insertPlace (v1.4.2, item 4)', () => {
+  const ids = (n) => Array.from({ length: n }, (_, i) => `t_${i}`);
+
+  test('a slot in the middle: after is the ids before it nearest first, before the ids from it on', () => {
+    const p = insertPlace(['a', 'b', 'c', 'd'], 2);
+    assert.deepEqual([...p.after], ['b', 'a']);
+    assert.deepEqual([...p.before], ['c', 'd']);
+    assert.equal(Object.isFrozen(p), true);
+    assert.equal(Object.isFrozen(p.before), true);
+    assert.equal(Object.isFrozen(p.after), true);
+  });
+
+  test('the ends: slot 0 has no after, the count has no before; an empty list has neither', () => {
+    assert.deepEqual([[...insertPlace(['a', 'b'], 0).before], [...insertPlace(['a', 'b'], 0).after]], [['a', 'b'], []]);
+    assert.deepEqual([[...insertPlace(['a', 'b'], 2).before], [...insertPlace(['a', 'b'], 2).after]], [[], ['b', 'a']]);
+    assert.deepEqual([[...insertPlace([], 0).before], [...insertPlace([], 0).after]], [[], []]);
+  });
+
+  test('before stops at the first entry that is not a string (an id-less or repeated card), after skips them like a drop\'s', () => {
+    const p = insertPlace(['a', 'b', null, 'd', 'e'], 1);
+    assert.deepEqual([...p.before], ['b'], 'cut at the null');
+    assert.deepEqual([...p.after], ['a']);
+    assert.deepEqual([...insertPlace(['a', null, 'c'], 1).before], [], 'the next card can\'t be named: only after is left');
+    assert.deepEqual([...insertPlace(['a', null, 'c'], 1).after], ['a']);
+    assert.deepEqual([...insertPlace(['a', null, 'c', 'd'], 3).after], ['c', 'a'], 'after skips the null');
+    assert.deepEqual([...insertPlace([undefined, 3, 'x'], 0).before], [], 'any non-string stops it');
+  });
+
+  test('each list holds at most PLACE_IDS_MAX (50) ids, the nearest', () => {
+    const p = insertPlace(ids(200), 100);
+    assert.equal(p.before.length, 50);
+    assert.equal(p.after.length, 50);
+    assert.deepEqual([p.before[0], p.before[49]], ['t_100', 't_149']);
+    assert.deepEqual([p.after[0], p.after[49]], ['t_99', 't_50']);
+  });
+
+  test('a bad ids or slot is a TypeError naming insertPlace', () => {
+    for (const [i, s] of [['a', 0], [null, 0], [[], -1], [['a'], 2], [['a'], 0.5], [['a'], '0'], [['a'], NaN]]) assert.throws(() => insertPlace(i, s), /^TypeError: insertPlace: /, String(s));
+  });
+});
+
+describe('cardModel and sameModel: the move facts (v1.4.2, item 4)', () => {
+  const entry = { topReason: 'up', bottomReason: 'down', swapReason: 'alone', insert: true };
+  const m = (move) => cardModelAt(view({ id: 't_1', title: 'A' }), { key: 'k', today: TODAY, now: NOW, ...(move === undefined ? {} : { move }) });
+
+  test('the five fields come from ctx.move; null or absent is a card with no move controls and no line', () => {
+    const on = m(entry);
+    assert.deepEqual([on.canMove, on.topReason, on.bottomReason, on.swapReason, on.insert], [true, 'up', 'down', 'alone', true]);
+    const free = m({ topReason: null, bottomReason: null, swapReason: null, insert: false });
+    assert.deepEqual([free.canMove, free.topReason, free.bottomReason, free.swapReason, free.insert], [true, null, null, null, false]);
+    for (const none of [undefined, null]) {
+      const off = m(none);
+      assert.deepEqual([off.canMove, off.topReason, off.bottomReason, off.swapReason, off.insert], [false, null, null, null, false]);
+    }
+  });
+
+  test('sameModel sees each of the five on its own', () => {
+    const base = m({ topReason: null, bottomReason: null, swapReason: null, insert: false });
+    assert.equal(sameModel(base, m({ topReason: null, bottomReason: null, swapReason: null, insert: false })), true);
+    assert.equal(sameModel(base, m(null)), false, 'canMove');
+    assert.equal(sameModel(base, m({ topReason: 'x', bottomReason: null, swapReason: null, insert: false })), false, 'topReason: a move that changes which card is first');
+    assert.equal(sameModel(base, m({ topReason: null, bottomReason: 'x', swapReason: null, insert: false })), false, 'bottomReason');
+    assert.equal(sameModel(base, m({ topReason: null, bottomReason: null, swapReason: 'x', insert: false })), false, 'swapReason');
+    assert.equal(sameModel(base, m({ topReason: null, bottomReason: null, swapReason: null, insert: true })), false, 'insert');
+    for (const field of ['canMove', 'topReason', 'bottomReason', 'swapReason', 'insert']) {
+      const a = m(entry);
+      assert.equal(sameModel(a, { ...a, [field]: field === 'canMove' || field === 'insert' ? !a[field] : 'other' }), false, field);
+    }
+  });
+
+  test('moveFacts feeds cardModel: the entry of a real list', () => {
+    const a = [view({ id: 't_a' }, 0), view({ id: 't_b' }, 1)];
+    const out = moveFacts(a, a, { state: READY });
+    const first = cardModelAt(a[0], { key: 'a', today: TODAY, now: NOW, move: out[0] });
+    assert.deepEqual([first.canMove, first.topReason, first.bottomReason, first.insert], [true, WORDS.atTop, null, true]);
+  });
+});
+
+describe('resultText: the keyboard reorder\'s toasts (v1.4.2, item 4)', () => {
+  const shown = (action, result, title = 't', other) => {
+    const out = resultText(action, result, title, other);
+    return out === null ? null : { text: out.text, kind: out.kind, undo: out.undo };
+  };
+  const written = { status: 'written', ctx: {} };
+
+  test('ACTIONS gains moveTop, moveBottom, swap and undoSwap; the old names stay', () => {
+    for (const name of ['moveTop', 'moveBottom', 'swap', 'undoSwap', 'move', 'undoMoves']) assert.ok(ACTIONS.includes(name), name);
+  });
+
+  test('a written moveTop, moveBottom and swap say what happened, with Undo; the drop\'s move still says Moved', () => {
+    assert.deepEqual(shown('moveTop', written, 'Alpha'), { text: 'Moved “Alpha” to the top', kind: 'info', undo: true });
+    assert.deepEqual(shown('moveBottom', written, 'Alpha'), { text: 'Moved “Alpha” to the bottom', kind: 'info', undo: true });
+    assert.deepEqual(shown('swap', written, 'Alpha', 'Bravo'), { text: 'Swapped “Alpha” and “Bravo”', kind: 'info', undo: true });
+    assert.deepEqual(shown('move', written, 'Alpha'), { text: WORDS.moved, kind: 'info', undo: true });
+  });
+
+  test('titles are shortened to 40 code points; an absent or empty other (or title) reads (Untitled)', () => {
+    const long = 'x'.repeat(60);
+    assert.equal(shown('swap', written, long, long).text, `Swapped “${shortTitle(long)}” and “${shortTitle(long)}”`);
+    assert.equal(shown('moveTop', written, long).text, `Moved “${shortTitle(long)}” to the top`);
+    assert.equal(shown('swap', written, 'A').text, 'Swapped “A” and “(Untitled)”');
+    assert.equal(shown('swap', written, 'A', '').text, 'Swapped “A” and “(Untitled)”');
+    assert.equal(shown('swap', written, '', 'B').text, 'Swapped “(Untitled)” and “B”');
+    assert.equal(shown('moveBottom', written, null).text, 'Moved “(Untitled)” to the bottom');
+  });
+
+  test('a noop says nothing; missing is the missing error', () => {
+    for (const action of ['moveTop', 'moveBottom', 'swap']) {
+      assert.equal(shown(action, { status: 'noop', ctx: {} }), null, action);
+      assert.deepEqual(shown(action, { status: 'missing', ctx: {} }), { text: WORDS.missing, kind: 'error', undo: false }, action);
+    }
+  });
+
+  test('a refused inline says moveInline for the four move actions and the old text for every other action', () => {
+    const inline = { status: 'refused', reason: 'inline', ids: ['a'], ctx: {} };
+    for (const action of ['move', 'moveTop', 'moveBottom', 'swap']) assert.deepEqual(shown(action, inline), { text: WORDS.moveInline, kind: 'error', undo: false }, action);
+    for (const action of ACTIONS.filter((a) => !['move', 'moveTop', 'moveBottom', 'swap'].includes(a))) assert.equal(shown(action, inline).text, WORDS.inline, action);
+  });
+
+  test('a refused repeated says moveRepeated, for every action', () => {
+    for (const action of ACTIONS) assert.deepEqual(shown(action, { status: 'refused', reason: 'repeated', ids: ['a'], ctx: {} }), { text: WORDS.moveRepeated, kind: 'error', undo: false }, action);
+  });
+
+  test('the other refusals and failures read as for every action', () => {
+    for (const action of ['moveTop', 'moveBottom', 'swap']) {
+      assert.equal(shown(action, { status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }).text, WORDS.readOnly.unreadable, action);
+      assert.equal(shown(action, { status: 'refused', reason: 'closed', ctx: {} }).text, WORDS.reload, action);
+      assert.equal(shown(action, { status: 'failed', cause: 'full', ctx: {} }).text, WORDS.full, action);
+    }
+  });
+
+  test('undoSwap follows undoMoves\' rows, row by row', () => {
+    const rows = [
+      [{ status: 'written', moved: ['a', 'b'], skipped: [], missing: [] }, null],
+      [{ status: 'written', moved: ['a'], skipped: ['b'], missing: [] }, { text: WORDS.undoSome, kind: 'info', undo: false }],
+      [{ status: 'written', moved: ['a'], skipped: [], missing: ['b'] }, { text: WORDS.undoSome, kind: 'info', undo: false }],
+      [{ status: 'noop', moved: [], skipped: ['a'], missing: [] }, { text: WORDS.inline, kind: 'error', undo: false }],
+      [{ status: 'noop', moved: [], skipped: [], missing: ['a'] }, { text: WORDS.undoMissing, kind: 'error', undo: false }],
+      [{ status: 'noop', moved: [], skipped: [], missing: [] }, null],
+    ];
+    for (const [result, expected] of rows) {
+      assert.deepEqual(shown('undoSwap', result), expected, JSON.stringify(result));
+      assert.deepEqual(shown('undoSwap', result), shown('undoMoves', result), `the same as undoMoves: ${JSON.stringify(result)}`);
+    }
+    assert.equal(resultText('undoSwap', { status: 'written', moved: ['a'], skipped: ['b'], missing: [] }, 't').undo, false);
+    assert.equal(shown('undoSwap', { status: 'refused', reason: 'read-only', why: 'unreadable', ctx: {} }).text, WORDS.readOnly.unreadable);
+    assert.equal(shown('undoSwap', { status: 'failed', cause: 'full', ctx: {} }).text, WORDS.full);
+  });
+
+  test('the old actions are as before when `other` is passed', () => {
+    assert.equal(shown('complete', written, 'A', 'B').text, 'Completed “A”');
+    assert.equal(shown('move', written, 'A', 'B').text, WORDS.moved);
   });
 });

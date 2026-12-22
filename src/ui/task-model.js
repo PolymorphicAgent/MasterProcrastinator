@@ -2,7 +2,8 @@
 // the theme presets' `SWATCHES`, `time.js`' `isTime` and `schema.js`' `ITEM_FIELDS` only, has no DOM, no storage, no clock, logs nothing and never writes. Every user string
 // stays a string here: the dialog puts it in the page with `textContent` or as an attribute value.
 //
-//   TASK_WORDS                  every sentence the dialog shows (frozen; tests import them instead of copying; a later version changes one here only)
+//   TASK_WORDS                  every sentence the dialog shows (frozen; tests import them instead of copying; a later version changes one here only;
+//                               v1.4.2: `newAtTitle(n)` and `newEventAtTitle(n)`, the titles of a dialog opened from an insert line)
 //   sizeOf(bytes)               a file's size for a row: `512 B`, `12 KB`, `3.4 MB`
 //   controlValues(view)         what the controls get at open: { title, due, description, color, kind, dueTime, endTime, location, reminders }
 //   timeValue(v)                a time control's value cut to `HH:MM` (a value with seconds is cut), else ''
@@ -34,6 +35,9 @@ const isObj = (v) => v !== null && typeof v === 'object';
 export const TASK_WORDS = Object.freeze({
   // the title of each mode
   newTitle: 'New task',
+  // v1.4.2 (item 5): the title of a dialog opened from an insert line; `n` is the 1-based place the new item takes in the Active section
+  newAtTitle: (n) => `New task at position ${n}`,
+  newEventAtTitle: (n) => `New event at position ${n}`,
   editTitle: 'Edit task',
   viewTitle: 'View task',
   // the labels

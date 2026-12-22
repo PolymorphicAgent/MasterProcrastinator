@@ -8,6 +8,8 @@
 //     reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3).
 //   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded neighbour, byte for byte, stamping nothing.
 //   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
+//   - `undoSwap(store, result)` (v1.4.2): a `swapItems` result's Undo, one write: the two items' CURRENT positions exchanged while both stand in the
+//     order the swap left them, else each item back to its `from` place (`undoMoves`' rule); stamps nothing.
 //   - `undoDuplicate(store, result)` (v1.3.6): removes the copy a `duplicateItem` result names, only while it is still byte for byte what was written.
 //   - `undoAdd(store, result)` (v1.3.7): the same for the item an `addItem` result names (a New or Save as new of the task dialog).
 //   - `attachmentsInverse(current, desired)`: the pure helper that works out an attachments list's inverse.
@@ -278,9 +280,48 @@ function checkMoveResults(results) {
   }
 }
 
+/** Whether more than one object entry of `list` holds `id` (the first-entry lookups would pick one of the twins). */
+function sharesId(list, id) {
+  let n = 0;
+  for (const e of list) if (isObj(e) && e.id === id && ++n > 1) return true;
+  return false;
+}
+
+/**
+ * The one rule of a reorder's Undo, for `undoMoves` and `undoSwap`'s fallback: the item `id` (the first entry with that id) goes back to the
+ * place `from` recorded, by `moveInList`; gone is `missing`, an inline item `skipped` (the store's guard does not see a move). Reports into
+ * `report` and changes `list` in place.
+ */
+function putBack(list, id, from, report, exact) {
+  const at = findItemIndex(list, id);
+  if (at < 0) {
+    report.missing.push(id);
+    return;
+  }
+  const item = list[at];
+  // an inline item, or an id another entry holds too (the first entry might not be the one that was moved), is skipped
+  if (holdsInlineData(item) || sharesId(list, id)) {
+    report.skipped.push(id);
+    return;
+  }
+  // v1.4.2 (fix1, FX12-1): a top or bottom result's exact inverse: still at the edge it moved to and the list is as long as the write left it
+  if (exact && at === (exact.edge === 'top' ? 0 : exact.size - 1) && list.length === exact.size) {
+    if (at !== exact.index) {
+      list.splice(at, 1);
+      list.splice(exact.index, 0, item);
+      report.moved.push(id);
+    }
+    return;
+  }
+  const to = moveInList(list, item, { before: from.before ?? [], after: from.after ?? [] });
+  if (to !== at) report.moved.push(id);
+}
+
 /**
  * Undoes `moveItem` results (each `written`, with `id` and `from: { before, after }`) in one `mutateTasks` write, in reverse order: each item
- * goes back to the place its result recorded, by classic's rule (`moveInList`). There is no compare-and-swap: the order holds no data, and an
+ * goes back to the place its result recorded, by classic's rule (`moveInList`); a v1.4.2 top or bottom result (`edge`, `index`, `size`) first
+ * tries the exact inverse: while the item still stands at that edge and the list is `size` long it is spliced back to `index` (an id-less or
+ * `null` entry next to it cannot be named in `from`), else the neighbour rule. An id held by more than one object entry is `skipped`. There is no compare-and-swap: the order holds no data, and an
  * item another tab moved since goes back to where this action found it. A result with no id is reported `missing` as `null` without a lookup;
  * an inline item is skipped (the store's guard does not see a move). Stamps nothing (§4.3: reordering is not a content change).
  *
@@ -301,19 +342,59 @@ export async function undoMoves(store, results) {
         report.missing.push(null);
         continue;
       }
-      const at = findItemIndex(list, r.id);
-      if (at < 0) {
-        report.missing.push(r.id);
-        continue;
-      }
-      const item = list[at];
-      if (holdsInlineData(item)) {
-        report.skipped.push(r.id);
-        continue;
-      }
-      const to = moveInList(list, item, { before: r.from.before ?? [], after: r.from.after ?? [] });
-      if (to !== at) report.moved.push(r.id);
+      putBack(list, r.id, r.from, report, (r.edge === 'top' || r.edge === 'bottom') && isIndex(r.index) && isIndex(r.size) ? r : null);
     }
+    return report.moved.length > 0 ? list : null;
+  };
+  const res = await store.mutateTasks(apply, { name: 'undo' });
+  const reported = ran && (res.status === 'written' || res.status === 'noop');
+  return { ...res, moved: reported ? report.moved : [], skipped: reported ? report.skipped : [], missing: reported ? report.missing : [] };
+}
+
+// ---------- undoSwap (v1.4.2) ----------
+
+const isPlace = (p) => isObj(p) && (p.before === undefined || Array.isArray(p.before)) && (p.after === undefined || Array.isArray(p.after));
+const isIndex = (n) => Number.isSafeInteger(n) && n >= 0;
+
+function checkSwapResult(result) {
+  const ok = isObj(result) && result.status === 'written'
+    && Array.isArray(result.ids) && result.ids.length === 2 && isNonEmptyString(result.ids[0]) && isNonEmptyString(result.ids[1]) && result.ids[0] !== result.ids[1]
+    && Array.isArray(result.at) && result.at.length === 2 && isIndex(result.at[0]) && isIndex(result.at[1]) && result.at[0] !== result.at[1]
+    && Array.isArray(result.from) && result.from.length === 2 && isPlace(result.from[0]) && isPlace(result.from[1]);
+  if (!ok) throw fail('undoSwap', 'result must be a written swapItems result with ids, at and from');
+}
+
+/**
+ * Undoes a `swapItems` result (`status: 'written'`, with `ids: [a, b]`, `at: [i, j]` and `from`) in one `mutateTasks` write (`name: 'undo'`),
+ * stamping nothing. While `a` and `b` are each found in the fresh list (the first entry with the id), neither holds inline data and the two
+ * still stand in the order the swap left them (`b` before `a` when `at[0] < at[1]`, else after it), their CURRENT positions are exchanged:
+ * everything else stays, whatever another tab added, deleted or moved meanwhile. Otherwise (one gone or inline, or another writer moved one
+ * past the other) `undoMoves`' rule per id, `a` then `b`: gone is `missing`, inline `skipped`, else back to its `from` place. `at` is only
+ * read for the relative order, never used as an index here.
+ *
+ * Resolves the store's result plus `{ moved: [ids], skipped: [ids], missing: [ids] }` (empty on a refusal or a failure); `noop` when nothing moved.
+ */
+export async function undoSwap(store, result) {
+  checkStore('undoSwap', store, ['mutateTasks']);
+  checkSwapResult(result);
+  const [a, b] = result.ids;
+  let report = { moved: [], skipped: [], missing: [] };
+  let ran = false;
+  const apply = (list) => {
+    ran = true;
+    report = { moved: [], skipped: [], missing: [] };
+    const ia = findItemIndex(list, a);
+    const ib = findItemIndex(list, b);
+    const stands = ia >= 0 && ib >= 0 && !holdsInlineData(list[ia]) && !holdsInlineData(list[ib]) && !sharesId(list, a) && !sharesId(list, b) && (result.at[0] < result.at[1] ? ib < ia : ib > ia);
+    if (stands) {
+      const first = list[ia];
+      list[ia] = list[ib];
+      list[ib] = first;
+      report.moved.push(a, b);
+      return list;
+    }
+    putBack(list, a, result.from[0], report);
+    putBack(list, b, result.from[1], report);
     return report.moved.length > 0 ? list : null;
   };
   const res = await store.mutateTasks(apply, { name: 'undo' });
