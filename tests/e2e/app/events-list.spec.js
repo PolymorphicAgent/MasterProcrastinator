@@ -27,8 +27,8 @@ import { fakes, legacy } from '../classic/inline-support.js';
 import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, noWebGL, openCardMenu, openData, pastSummary, seedApp, seedFixtureLocal, seedList,
-  storedList, storedSettings, storeIdle, untestable, waitBooted, withSettings,
+  bar, canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, noWebGL, openCardMenu, openData, pastSummary, seedApp, seedFixtureLocal, seedList,
+  selectBoxOf, selectCard, selectMode, storedList, storedSettings, storeIdle, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -581,3 +581,70 @@ test('EL13. the event card\'s action bar never breaks a word at 340 and 320 px: 
     expect(overflow, `${width} px: the page does not scroll sideways`).toBeLessThanOrEqual(0);
   }
 });
+
+// ---------- EL14: an event card in select mode (v1.4.3) ----------
+
+test('EL14. an event card in select mode has its box and no mark or bar; events in Active and Past are selected, Complete says it leaves events alone, and leaving brings the mark back (v1.4.3)', async ({ page }, testInfo) => {
+  await openEvents(page);
+  const seeded = await rawList(page);
+  const sync = cardOfApp(page, 'Team sync').first();
+  await expect(sync.locator('.evmark')).toBeVisible();
+  await expect(selectBoxOf(page, 'Team sync')).toBeHidden(); // outside select mode the box is in the card and not drawn
+
+  await selectMode(page, true);
+  // the card of an event: the box in place of the mark; no mark, no checkbox (an event never has one), no action bar, no handle
+  await expect(selectBoxOf(page, 'Team sync')).toBeVisible();
+  await expect(selectBoxOf(page, 'Team sync')).not.toBeChecked();
+  await expect(sync.locator('.evmark')).toBeHidden();
+  expect(await sync.locator('.evmark').evaluate((el) => getComputedStyle(el).display)).toBe('none');
+  await expect(sync.getByRole('checkbox'), 'only the selection box').toHaveCount(1);
+  await expect(sync.locator('.drag-handle')).toBeHidden();
+  await expect(sync.getByRole('button', { name: WORDS.dismissLabel('Team sync'), exact: true })).toBeHidden();
+  await expect(sync.getByRole('button', { name: 'Edit Team sync', exact: true })).toBeHidden();
+  // a task card beside it, for contrast: its Mark complete checkbox is gone too
+  await expect(chkOfTask(page, 'Clean the desk')).toBeHidden();
+
+  await selectCard(page, 'Team sync');
+  await selectCard(page, 'Library day', { via: 'card' });
+  await expect(selectBoxOf(page, 'Team sync')).toBeChecked();
+  await expect(selectBoxOf(page, 'Library day')).toBeChecked();
+  await expect(bar(page).count).toHaveText('2 selected');
+  // two events: Complete leaves events alone, so it is disabled with its reason; Set color and Delete are not; the note is for a mix
+  await expect(bar(page).complete).toHaveAttribute('aria-disabled', 'true');
+  await expect(bar(page).complete).toHaveAttribute('title', WORDS.bulkOnlyEvents);
+  await expect(bar(page).note).toBeHidden();
+  await expect(bar(page).color).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(bar(page).remove).not.toHaveAttribute('aria-disabled', 'true');
+  // a task joins: the note shows and Complete works
+  await selectCard(page, 'Clean the desk');
+  await expect(bar(page).note).toHaveText(WORDS.bulkEventsNote);
+  await expect(bar(page).complete).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(bar(page).count).toHaveText('3 selected');
+
+  // a Past event has its box too, and is selectable while its accordion is open
+  await pastSummary(page).click();
+  await expect(selectBoxOf(page, 'Office hours')).toBeVisible();
+  await selectCard(page, 'Office hours');
+  await expect(selectBoxOf(page, 'Office hours')).toBeChecked();
+  await expect(bar(page).count).toHaveText('4 selected');
+  await expect(cardOfApp(page, 'Office hours').first().locator('.evmark')).toBeHidden();
+  // closing the accordion drops its card from the selection
+  await pastSummary(page).click();
+  await expect(bar(page).count).toHaveText('3 selected');
+
+  await selectMode(page, false, { via: 'cancel' });
+  await expect(sync.locator('.evmark')).toBeVisible();
+  await expect(selectBoxOf(page, 'Team sync')).toBeHidden();
+  await expect(cardOfApp(page, 'Clean the desk').first().getByRole('checkbox', { name: WORDS.markComplete('Clean the desk'), exact: true })).toBeVisible();
+  // nothing was written by any of it
+  if (await canStoreBlob(page)) {
+    await storeIdle(page);
+    expect(await rawList(page)).toBe(seeded);
+    expect(await taskWrites(page)).toEqual([]);
+    expect(await settingsWrites(page)).toEqual([]);
+  } else {
+    untestable(testInfo, NO_BLOB);
+  }
+});
+
+const chkOfTask = (page, title) => cardOfApp(page, title).first().getByRole('checkbox', { name: WORDS.markComplete(title), exact: true });

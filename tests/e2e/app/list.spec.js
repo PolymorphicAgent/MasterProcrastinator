@@ -203,9 +203,12 @@ test('L1c. the description: its link, code and list; a task without an id and a 
 
 // ---------- L2: long text ----------
 
+// Changes on purpose in v1.4.3: ☑ Select joins the toolbar (and 🔍 Search, shown when Settings turns it on): each loop runs once without and once with the setting, and
+// both buttons stay inside the viewport at every width (the toolbar's tools sit at the right of their own row at 480 px and narrower).
 for (const [name, fixture] of [['long URLs', 'v1-classic-long-urls'], ['one long URL', 'v1-bug-b03-long-url']]) {
-  test(`L2. ${name} never widen the page at 1440, 390 and 320 px`, async ({ page }) => {
-    await seedApp(page, fixture);
+  for (const search of [false, true]) {
+  test(`L2. ${name} never widen the page at 1440, 390 and 320 px${search ? ' (with the Search button on)' : ''}`, async ({ page }) => {
+    await seedApp(page, fixture, search ? { local: { 'mp.settings': { toolbarSearch: true } } } : {});
     await openList(page);
     await expect(countOfCards(page).first()).toBeVisible();
     for (const [width, height] of [[1440, 900], [390, 844], [320, 700]]) {
@@ -216,7 +219,8 @@ for (const [name, fixture] of [['long URLs', 'v1-classic-long-urls'], ['one long
       }));
       expect(m.scrollWidth, `${width} px: the page scrolls sideways`).toBeLessThanOrEqual(m.clientWidth);
       // v1.4.0: ＋ Event joins the toolbar: both of its buttons stay inside the viewport
-      for (const id of ['#event-button', '#more-button', '#new-button']) {
+      for (const id of ['#event-button', '#more-button', '#new-button', '#select-button', ...(search ? ['#search-button'] : [])]) {
+        await expect(page.locator(id), `${width} px: ${id} is shown`).toBeVisible();
         const box = await page.locator(id).boundingBox();
         expect(box.x, `${width} px: ${id} starts inside the viewport`).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, `${width} px: ${id} ends inside the viewport`).toBeLessThanOrEqual(m.clientWidth);
@@ -225,8 +229,10 @@ for (const [name, fixture] of [['long URLs', 'v1-classic-long-urls'], ['one long
         expect(c.right, `${width} px: a card runs past the viewport`).toBeLessThanOrEqual(m.clientWidth + 0.5);
         expect(c.scroll, `${width} px: a card's content is wider than the card`).toBeLessThanOrEqual(c.client + 1);
       }
+      expect(await page.locator('#search-button').isVisible(), `${width} px: Search shows only with the setting on`).toBe(search);
     }
   });
+  }
 }
 
 // ---------- L3: complete and Undo ----------
@@ -453,6 +459,9 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   // Changes on purpose in v1.4.1: the menu starts with "Show date created", a checkbox item (`menuitemcheckbox`, not counted among the five
   // `menuitem`s), so Enter and Home open and land on it, and the items after it are one ArrowDown further.
   const created = menu.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true });
+  // Changes on purpose in v1.4.3: the menu starts with "Select items" (a `menuitem`: six, five before), so Enter and Home land on it, "Show date created" is the
+  // second stop and every item after it is one ArrowDown further than in v1.4.1.
+  const selectItem = item(/^Select items/);
   const input = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
   const sortSelect = page.getByRole('combobox', { name: 'Sort', exact: true });
   const typeSelect = page.getByRole('combobox', { name: 'Filter by type', exact: true });
@@ -465,8 +474,8 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   // Changes on purpose in v1.3.8: Export all tasks (with its Ctrl+S hint) joins the menu before Settings (four items before)
   await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(1);
   await expect(created).toHaveAttribute('aria-checked', 'false');
-  await expect(menu.getByRole('menuitem')).toHaveCount(5);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
+  await expect(menu.getByRole('menuitem')).toHaveCount(6);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Select itemsmulti-select', 'Search tasks…search bar', 'Filter…by type', 'Sort…manual by default', 'Export all tasksCtrl+S', 'Settings']);
   await expect(menu.getByRole('group', { name: 'Where did these go?' })).toBeVisible();
   await expect(item(/^Search tasks…/)).toHaveText('Search tasks…search bar');
   // Changes on purpose in v1.4.0: Filter… says "by type" and focuses the bar's type select (the text is the Search item's)
@@ -496,10 +505,12 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
 
-  // the keyboard: Enter opens with the first item (Show date created) focused, ArrowDown reaches Search and Enter selects; ArrowUp opens with the last
+  // the keyboard: Enter opens with the first item (Select items) focused, two ArrowDowns reach Search and Enter selects; ArrowUp opens with the last
   // (Settings), End reaches it from the first
   await more.focus();
   await page.keyboard.press('Enter');
+  await expect(selectItem).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(created).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(item(/^Search tasks…/)).toBeFocused();
@@ -510,12 +521,14 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
   await expect(item(/^Filter…/)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(typeSelect).toBeFocused();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await more.focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
@@ -531,7 +544,7 @@ test('L7. the toolbar menu: Search, Filter, Sort, Export all tasks and Settings,
   await page.keyboard.press('ArrowDown');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(created).toBeFocused();
+  await expect(selectItem).toBeFocused();
   await page.keyboard.press('End');
   await expect(item('Settings')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -1062,6 +1075,25 @@ test('L13b. a read-only store blocks every control with its reason and a forced 
   await dragCard(page, title, 'Shares the icon only');
   await expect(toastOf(page)).toHaveText(reason);
   await titlesAre(page, 'active', ['Shares icon and attachment', 'Shares icon and attachment (copy)', 'Shares the icon only']);
+
+  // Changes on purpose in v1.4.3: select mode works on a read-only store (nothing is written to turn it on or to select), but every button of the bulk bar is
+  // `aria-disabled` with the store's reason (also with a selection) and a forced click toasts the reason and writes nothing
+  await page.getByRole('button', { name: WORDS.selectLabel, exact: true }).click();
+  await expect(page.locator('#bulk-bar')).toBeVisible();
+  await page.getByRole('checkbox', { name: WORDS.selectBox(title), exact: true }).check();
+  await expect(page.locator('#bulk-count')).toHaveText(WORDS.selectedCount(1));
+  for (const label of [WORDS.bulkCompleteLabel, WORDS.bulkMoveLabel, WORDS.bulkColorLabel, WORDS.bulkDeleteLabel]) {
+    const button = page.locator('#bulk-bar').getByRole('button', { name: label, exact: true });
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    await expect(button).toHaveAttribute('title', reason);
+    await expect(button).toHaveAccessibleDescription(reason);
+    await button.click({ force: true });
+    await expect(toastOf(page)).toHaveText(reason);
+  }
+  await expect(page.locator('dialog[open]'), 'Delete asks nothing on a read-only store').toHaveCount(0);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.locator('#bulk-count')).toHaveText(WORDS.selectedCount(1));
+  await expect(page.locator('#bulk-bar').getByRole('button', { name: WORDS.bulkCancelLabel, exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   expect(await rawList(page)).toBe(seeded);
   expect(await taskWrites(page)).toEqual([]);
 });

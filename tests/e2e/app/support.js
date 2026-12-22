@@ -17,7 +17,8 @@ import { backupFileIds } from '../../../src/core/backups.js';
 import { backupIdOf } from '../../../src/core/ids.js';
 import { localDate } from '../../../src/core/time.js';
 import { LOADED, STORAGE_SPY } from '../classic/store-support.js';
-import { CREATED_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
+import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -833,6 +834,9 @@ export async function openSettingsDialog(page) {
 /** General's "Show date created on cards" switch of an open Settings dialog. */
 export const createdSwitch = (dialog) => dialog.getByRole('switch', { name: CREATED_SWITCH_LABEL, exact: true });
 
+/** General's "Search in the toolbar" switch of an open Settings dialog (v1.4.3, the second switch). */
+export const searchSwitch = (dialog) => dialog.getByRole('switch', { name: SEARCH_SWITCH_LABEL, exact: true });
+
 /** The created lines of the list (every card's `span.created`, the Completed ones too: a closed accordion keeps them in the DOM). */
 export const createdLines = (page) => page.locator('#list .card .metaline .created');
 
@@ -929,4 +933,111 @@ export async function insertOf(page, title) {
   const pill = insertButtonOf(page, title);
   await pill.click();
   return pill;
+}
+
+// ---------- v1.4.3: select mode and the bulk bar ----------
+
+/**
+ * The bulk bar's parts as locators (`#bulk-bar`, F3's `.bulk`): the bar, its live count, the note, and the four actions and Cancel by their accessible names
+ * (`WORDS.bulk*Label`, exact). `count.locator('b')` is the number. The bar is `hidden` outside select mode.
+ */
+export function bar(page) {
+  const root = page.locator('#bulk-bar');
+  const named = (name) => root.getByRole('button', { name, exact: true });
+  return {
+    root,
+    count: page.locator('#bulk-count'),
+    note: page.locator('#bulk-note'),
+    complete: named(WORDS.bulkCompleteLabel),
+    move: named(WORDS.bulkMoveLabel),
+    color: named(WORDS.bulkColorLabel),
+    remove: named(WORDS.bulkDeleteLabel),
+    cancel: named(WORDS.bulkCancelLabel),
+  };
+}
+
+/** The toolbar's ☑ Select button (its accessible name is `Select items`; `aria-pressed` follows select mode). */
+export const selectButton = (page) => page.locator('#select-button');
+
+/**
+ * Turn select mode on or off the way a person does and wait for the page to follow (the bar shown or hidden, ☑ Select pressed or not). `via`: `'button'` (☑ Select,
+ * the default), `'menu'` (⋯ then its `Select items` or `Exit select mode` item), `'cancel'` (the bar's Cancel; off only) or `'esc'` (the Escape key; off only).
+ */
+export async function selectMode(page, on = true, { via = 'button' } = {}) {
+  if (via === 'button') {
+    await selectButton(page).click();
+  } else if (via === 'menu') {
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    await page.getByRole('menu', { name: 'More options', exact: true }).getByRole('menuitem', { name: on ? /^Select items/ : /^Exit select mode/ }).click();
+  } else if (via === 'cancel') {
+    await bar(page).cancel.click();
+  } else if (via === 'esc') {
+    await page.keyboard.press('Escape');
+  } else {
+    throw new Error(`selectMode: unknown via ${via}`);
+  }
+  await expect(selectButton(page)).toHaveAttribute('aria-pressed', on ? 'true' : 'false');
+  if (on) await expect(bar(page).root).toBeVisible();
+  else await expect(bar(page).root).toBeHidden();
+}
+
+/** A card's selection box (the checkbox named `Select <title>`; the first card of that title, or `nth`). */
+export const selectBoxOf = (page, title, { nth = 0 } = {}) => cardOfApp(page, title).nth(nth).getByRole('checkbox', { name: WORDS.selectBox(title), exact: true });
+
+/**
+ * Click a card to select or deselect it: its box (the default), or the card's title (`via: 'card'`: a click on the card that is not on a control). `shift` holds Shift
+ * (the range). Resolves nothing: the caller asserts the box, the count and the bar.
+ */
+export async function selectCard(page, title, { shift = false, via = 'box', nth = 0 } = {}) {
+  const modifiers = shift ? ['Shift'] : [];
+  if (via === 'card') await cardOfApp(page, title).nth(nth).locator('.title').click({ modifiers });
+  else await selectBoxOf(page, title, { nth }).click({ modifiers });
+}
+
+/** A Shift+click on a card's box: the range from the last card clicked to this one is added (Active only). */
+export const shiftSelect = (page, title, options = {}) => selectCard(page, title, { ...options, shift: true });
+
+/** The titles of the cards whose box is checked, in the DOM order of the three sections (Active, Completed, Past). */
+export const selectedTitles = (page) => page.locator('#list li.card.selected .title').allTextContents();
+
+/**
+ * Press one of the bulk bar's actions. `'complete'`; `'move'` with `choice` `'top'` or `'bottom'` (opens Move ▾ and clicks `To top` or `To bottom of Active`);
+ * `'color'` with `choice` a swatch name (`'Blue'`: opens Set color ▾ and clicks it); `'delete'` clicks Delete only (it asks: `confirmBulkDelete` answers).
+ * `force` clicks a button that is `aria-disabled` (the click is answered with its reason).
+ */
+export async function bulk(page, action, choice = null, { force = false } = {}) {
+  const b = bar(page);
+  if (action === 'complete') {
+    await b.complete.click({ force });
+  } else if (action === 'move') {
+    await b.move.click({ force });
+    if (force) return;
+    const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: WORDS.bulkToTop, exact: true }) });
+    await menu.getByRole('menuitem', { name: choice === 'bottom' ? WORDS.bulkToBottom : WORDS.bulkToTop, exact: true }).click();
+  } else if (action === 'color') {
+    await b.color.click({ force });
+    if (force) return;
+    await page.getByRole('menuitemradio', { name: choice, exact: true }).click();
+  } else if (action === 'delete') {
+    await b.remove.click({ force });
+  } else {
+    throw new Error(`bulk: unknown action ${action}`);
+  }
+}
+
+/** The bulk Delete question (an in-page dialog named `Delete <n> selected item(s)?`; Keep has the focus). */
+export const bulkDeleteDialog = (page, n) => page.getByRole('dialog', { name: WORDS.bulkDeleteTitle(n), exact: true });
+
+/** Answer the bulk Delete question for `n` items: Delete, or Keep with `keep: true`; waits for the question to close. */
+export async function confirmBulkDelete(page, n, { keep = false } = {}) {
+  const dialog = bulkDeleteDialog(page, n);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: keep ? WORDS.bulkDeleteCancel : WORDS.bulkDeleteConfirm, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** The shown toast, and a hover on it: `mouseenter` pauses its 6 s timer, so a test that reads or clicks Undo late does not race it. */
+export const bulkToast = (page) => page.locator('.toast').first();
+export async function holdToast(page) {
+  await bulkToast(page).hover();
 }

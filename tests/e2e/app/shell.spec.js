@@ -87,7 +87,15 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   await expect(addEvent).toHaveCount(1);
   await expect(addEvent).toHaveText('＋ Event');
   await expect(addEvent).toHaveAttribute('id', 'event-button');
-  await expect(page.locator('.b-tools > button')).toHaveText(['＋ Event', '⋯']);
+  // Changes on purpose in v1.4.3: the toolbar's tools are 🔍 Search (hidden until Settings turns it on), ☑ Select, ＋ Event and ⋯; Search and Select are in the static
+  // markup too (the button texts are read from the DOM: the hidden Search button has none to see)
+  await expect(page.locator('.b-tools > button')).toHaveText(['🔍 Search', '☑ Select', '＋ Event', '⋯']);
+  await expect(page.locator('#search-button')).toBeHidden();
+  const select = page.getByRole('button', { name: 'Select items', exact: true });
+  await expect(select).toHaveCount(1);
+  await expect(select).toHaveAttribute('id', 'select-button');
+  await expect(select).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => document.querySelector('#select-button').compareDocumentPosition(document.querySelector('#event-button')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   expect(await page.evaluate(() => document.querySelector('#event-button').compareDocumentPosition(document.querySelector('#more-button')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
 
   await expect(page.locator('#progress-text')).toHaveText('0 / 0 done');
@@ -457,10 +465,12 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(1);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('menuitem')).toHaveCount(5); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
-  await expect(page.getByRole('menuitem').nth(1)).toHaveText('Filter…by type'); // Changes on purpose in v1.4.0: the second item filters by type
-  // Changes on purpose in v1.4.1: the first item is "Show date created", a checkbox (`menuitemcheckbox`, not one of the five `menuitem`s); it has the focus
-  await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toBeFocused();
+  // Changes on purpose in v1.4.3: Select items joins the menu first (a `menuitem`: six, five before) and has the focus; "Show date created" stays the one `menuitemcheckbox`
+  await expect(page.getByRole('menuitem')).toHaveCount(6); // Changes on purpose in v1.3.8: Export all tasks joins the menu (four items before)
+  await expect(page.getByRole('menuitem').nth(0)).toHaveText('Select itemsmulti-select');
+  await expect(page.getByRole('menuitem').nth(2)).toHaveText('Filter…by type'); // Changes on purpose in v1.4.0: the second item filters by type (the third since v1.4.3)
+  await expect(page.getByRole('menuitemcheckbox')).toHaveCount(1);
+  await expect(page.getByRole('menuitem', { name: /^Select items/ })).toBeFocused();
   await page.keyboard.press('End');
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Enter');
@@ -516,7 +526,9 @@ test('10. "New task" opens the New dialog (v1.3.7); the settings button and the 
   await expect(settingsItem).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  // ArrowDown opens it with the first (v1.4.1: "Show date created", a `menuitemcheckbox`)
+  // ArrowDown opens it with the first (v1.4.3: "Select items", a `menuitem`; "Show date created" is the second)
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /^Select items/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitemcheckbox', { name: 'Show date created', exact: true })).toBeFocused();
 });

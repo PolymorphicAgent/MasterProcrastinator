@@ -24,9 +24,9 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
-import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT } from '../../../src/ui/settings/dialog.js';
+import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { EDITOR_NOTE_BEFORE, CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
-import { noWebGL, seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
+import { noWebGL, searchSwitch, seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
 
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('S6. ')
@@ -80,6 +80,15 @@ test('S1. ⚙️ and ⋯ open Settings; the last tab is remembered; Done, ✕ an
   await expect(created).not.toBeChecked();
   await expect(created).toHaveAccessibleDescription(CREATED_SWITCH_HINT);
   await expect(dialog.locator('#settings-panel-general')).toContainText(GENERAL_TEXT);
+  // Changes on purpose in v1.4.3: General holds a second switch, "Search in the toolbar" (off on a profile that stores nothing), right after the first, and the sentence
+  // about later settings names the default color and icon only
+  await expect(dialog.locator('#settings-panel-general').getByRole('switch')).toHaveCount(2);
+  const search = searchSwitch(dialog);
+  await expect(search).toBeVisible();
+  await expect(search).not.toBeChecked();
+  await expect(search).toHaveAccessibleDescription(SEARCH_SWITCH_HINT);
+  await expect(dialog.locator('#settings-panel-general').getByRole('switch').nth(0)).toHaveAccessibleName(CREATED_SWITCH_LABEL);
+  await expect(dialog.locator('#settings-panel-general').getByRole('switch').nth(1)).toHaveAccessibleName(SEARCH_SWITCH_LABEL);
   // About, then Done
   await tab(page, 'About').click();
   expect(await selectedTabName(page)).toBe('About');
