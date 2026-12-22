@@ -817,6 +817,32 @@ export function showCreatedPatch(raw, on) {
   return patchSettings(raw, { showCreated: on });
 }
 
+/**
+ * Whether the page shows the toolbar's Search button (v1.4.3, §4.5 "toolbarSearch"; the field exists since v1.2). `raw` is a parsed
+ * `mp.settings` object (`{}` for an absent, empty or unreadable key). A `raw.toolbarSearch` that is a boolean is the user's (`stored: true`);
+ * anything else shows off (`stored: false`) and is never written back. There is no classic seed. Returns a frozen `{ on, stored }`. Nothing
+ * is written.
+ */
+export function toolbarSearchOf(raw) {
+  checkObjectArg('toolbarSearchOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'toolbarSearch') && typeof raw.toolbarSearch === 'boolean') {
+    return Object.freeze({ on: raw.toolbarSearch, stored: true });
+  }
+  return Object.freeze({ on: false, stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for turning the toolbar's Search button `on` or off, or `null` when it is what `toolbarSearchOf` already shows.
+ * Built from the raw object, never from `settingsView` (a first write must not store the seeded sort or particle values, §4.5); every other
+ * field of `raw` is kept (`patchSettings`' copy rule). A non-boolean `on` is a TypeError.
+ */
+export function toolbarSearchPatch(raw, on) {
+  checkRawArg('toolbarSearchPatch', raw);
+  if (typeof on !== 'boolean') throw new TypeError('toolbarSearchPatch: on must be a boolean');
+  if (toolbarSearchOf(raw).on === on) return null;
+  return patchSettings(raw, { toolbarSearch: on });
+}
+
 function checkEventArgs(fn, view, now) {
   if (!isObject(view)) throw new TypeError(`${fn}: view must be an object`);
   if (typeof now !== 'number' || !Number.isFinite(now)) throw new TypeError(`${fn}: now must be a finite number`);
