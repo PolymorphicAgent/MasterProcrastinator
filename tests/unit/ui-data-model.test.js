@@ -162,7 +162,7 @@ describe('every result has a sentence, read from the sources of io.js and store.
 
   test('the sources still hold the strings this table is about (the table is not vacuous)', () => {
     for (const r of ['changed', 'closed', 'done', 'files', 'malformed', 'missing', 'mp-backup', 'mp-theme', 'newer-version', 'not-json', 'not-loaded', 'raw-export', 'read-only', 'size',
-      'stale-plan', 'unknown-format', 'unreadable', 'unreadable-backup', 'unreadable-file', 'first-load', 'foreign-pending', 'inline', 'no-memory', 'not-malformed', 'not-pending']) {
+      'stale-plan', 'unknown-format', 'unreadable', 'unreadable-backup', 'unreadable-file', 'first-load', 'foreign-pending', 'inline', 'no-memory', 'not-malformed', 'not-pending', 'repeated']) {
       assert.ok(reasons.includes(r), `reason ${r} is in the sources`);
     }
     for (const c of ['closed', 'lock', 'protect', 'unavailable', 'lock-wait', 'stale', 'stringify', 'unstable']) assert.ok(causes.includes(c), `cause ${c} is in the sources`);
@@ -270,6 +270,16 @@ describe('every result has a sentence, read from the sources of io.js and store.
     assert.equal(reasonText('missing'), 'This backup is gone.');
     assert.equal(reasonText('unreadable-backup'), "This backup's tasks can't be read. Export it to keep its raw data.");
     assert.equal(reasonText('changed', {}, 'reset'), 'Your saved data changed meanwhile, so nothing was reset.');
+  });
+
+  test("v1.4.2: the store's `repeated` (a Move to top, Move to bottom or Swap of an id another item shares) has a sentence of its own", () => {
+    const text = 'An item shares its id with another one, so it can\'t be moved.';
+    assert.equal(DATA_WORDS.repeatedMove, text);
+    for (const action of ['generic', 'import', 'restore', 'export', 'delete', 'reset', 'answer', 'clear']) {
+      assert.equal(reasonText('repeated', { ids: ['t_a'] }, action), text, action);
+      assert.doesNotMatch(reasonText('repeated', {}, action), /^Nothing was changed\. /, action);
+    }
+    assert.equal(refusalText({ status: 'refused', reason: 'repeated', ids: ['t_a'] }), text);
   });
 
   test('a hostile `at`, `key` and `why` never reach a sentence', () => {
