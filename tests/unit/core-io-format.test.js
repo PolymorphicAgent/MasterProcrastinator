@@ -15,6 +15,9 @@
 // partial chunk; a chunk size that isn't a multiple of 3; markers ignored on replace; no de-duplication for fresh-id inserts;
 // `mergeList` cloning local items; `patchTiles` fed the stored entries as they are; one placeholder for every file; the user's max
 // from `settingsView`; a missing local record compared as nothing.
+// v1.4.1 (item 1's core rows): a task's `dueTime` and `reminders` through the import and the export, the invalid stored values byte for byte.
+// Mutations (scratch copy of src/core/io.js): a written item's `reminders` cleaned (sorted, de-duplicated) like `itemView` does (the invalid
+// `reminders: [1440, 60, 60]` rows); `reminders` left out of `exportItems`' copy; a Merge conflict copy that drops `reminders`.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1627,5 +1630,60 @@ describe('the export file as classic and v2 read it', () => {
     assert.deepEqual(Object.keys(data).slice(0, 5), ['description', 'format', 'version', 'app', 'exportedAt']);
     assert.deepEqual(Object.keys(data).slice(5), ['tasks', 'tiles', 'defaults', 'themes', 'settings']);
     assert.equal(data.tasks.every(isObj), true);
+  });
+});
+
+describe('a task\'s dueTime and reminders through the import and the export (v1.4.1, item 1)', () => {
+  const TASKS = [
+    { id: 't_td1', title: 'Timed', due: '2026-12-24', dueTime: '09:30', reminders: [60, 1440], completed: false, updatedAt: 100 },
+    { id: 't_td2', title: 'Odd list', due: '2026-12-24', dueTime: '9:30', reminders: [1440, 60, 60], completed: false, updatedAt: 100 },
+    { id: 't_td3', title: 'At the time', due: '2026-12-24', dueTime: '09:00', reminders: [0], completed: false, updatedAt: 100 },
+    { id: 't_td4', title: 'Cleared', due: '2026-12-24', dueTime: '', reminders: [], completed: false, updatedAt: 100 },
+    { id: 't_td5', title: 'Undated, time kept', due: '', dueTime: '09:30', reminders: [60], completed: false, updatedAt: 100 },
+  ];
+  const ASKED = ['dueTime', 'reminders'];
+  const keep = (items) => items.map((t) => JSON.stringify(Object.fromEntries(ASKED.map((k) => [k, t[k]]))));
+
+  test('a v2 file and a v1-format file keep both on every task, the stored invalid ones byte for byte (Replace)', async () => {
+    const v1 = await prep({ version: 1, tasks: TASKS });
+    const v2 = await prep({ format: 'master-procrastinator', version: 2, app: '1.4.0', exportedAt: '2026-12-01T00:00:00.000Z', tasks: TASKS });
+    for (const prepared of [v1, v2]) {
+      const out = written(prepared);
+      assert.deepEqual(keep(out), keep(TASKS));
+      assert.equal(JSON.stringify(out[1].reminders), '[1440,60,60]');
+      assert.equal(out[1].dueTime, '9:30');
+      assert.deepEqual(out[2].reminders, [0]);
+    }
+  });
+
+  test('Merge: an inserted task and a replaced one (imported newer) hold both; a conflict copy keeps them too', async () => {
+    const local = { id: 't_td1', title: 'Old', due: '', completed: false, updatedAt: 50 };
+    const ins = await merge([], TASKS);
+    assert.deepEqual(keep(ins.list), keep(TASKS));
+    const upd = await merge([local], [TASKS[0]]);
+    assert.equal(upd.counts.updated, 1);
+    assert.deepEqual([upd.list[0].dueTime, upd.list[0].reminders], ['09:30', [60, 1440]]);
+    const conflict = await merge([{ ...TASKS[1], title: 'Local' }], [TASKS[1]]);
+    assert.equal(conflict.counts.conflicts, 1);
+    const copy = conflict.list.find((t) => t.importedFrom === 't_td2');
+    assert.ok(copy, 'a conflict copy');
+    assert.deepEqual(keep([copy]), keep([TASKS[1]]), 'the copy holds the file\'s invalid values as they were');
+  });
+
+  test('the export writes both fields as stored, invalid values and the empty ones included (with and without files)', async () => {
+    for (const opts of [{}, { includeAttachments: false }]) {
+      const { tasks } = await exportItems(TASKS, async () => undefined, opts);
+      assert.deepEqual(keep(tasks), keep(TASKS), JSON.stringify(opts));
+      assert.equal(JSON.stringify(tasks[1].reminders), '[1440,60,60]');
+      assert.equal(JSON.stringify(tasks[3]).includes('"reminders":[]'), true);
+    }
+  });
+
+  test('export then import is the identity on both fields', async () => {
+    const { tasks } = await exportItems(TASKS, async () => undefined);
+    const text = JSON.stringify({ version: 1, tasks });
+    const rec = recognizeFile(text);
+    const out = written(await prep(rec.data));
+    assert.deepEqual(keep(out), keep(TASKS));
   });
 });
