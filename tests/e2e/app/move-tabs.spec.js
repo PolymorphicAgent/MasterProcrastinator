@@ -99,9 +99,9 @@ test('MT2. classic renames Bravo, then a stale A swaps Alpha and Bravo: the rena
   // A heard nothing: it still draws Bravo, and its swap acts on the fresh list
   await titlesAre(page, 'active', ['Alpha', 'Bravo', 'Charlie']);
   await pickSwap(page, 'Alpha', 'Bravo');
-  await expect(toastOf(page), 'the toast names the item as it is stored now').toHaveText(`${WORDS.swapped('Alpha', 'Bravo renamed')}Undo`);
   await storedIdsAre(page, ['t_b', 't_x', 't_a', 't_y', 't_c']);
   expect(await storedItem(page, 't_b'), 'Bravo is classic\'s item, as it wrote it').toEqual(renamed);
+  await expect(toastOf(page), 'the toast names the item as it is stored now').toHaveText(`${WORDS.swapped('Alpha', 'Bravo renamed')}Undo`);
   await classicTitlesAre(b, ['Bravo renamed', 'Alpha', 'Charlie', 'Xray', 'Yankee']);
   await titlesAre(page, 'active', ['Bravo renamed', 'Alpha', 'Charlie']);
   expect(await questionsAsked(b)).toBe(0);
