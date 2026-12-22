@@ -10,6 +10,8 @@
 //   (c) retired with test 2 (the preview's Reset button)
 //   (d) `.title-slot { width: auto; }` with `.app-header { justify-content: flex-start; }`: the header's buttons move while the title types
 //   (e) item 7's `:has()` rule dropped: test 1 fails by the banner's height (the samples with `mode === null` sit lower than the later ones)
+//   (f) v1.4.3, test 2: 🔍 Search placed right of ☑ Select in index.html (`#select-button` moves left by the button's width when Search shows at ready)
+//   (g) v1.4.3, test 2: header.css's 480 px `.b-tools { margin-left: auto }` dropped (at 390 px the tools sit at the left of their row and Search's arrival moves them)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -20,8 +22,14 @@ guard();
 
 const EPS = 0.01;
 
-/** Assert the samples are a real record of the window and that no recorded box moved; the message names the box, the frame's time and the difference. */
-function expectNoMovement(samples, mode) {
+/**
+ * Assert the samples are a real record of the window and that no recorded box moved; the message names the box, the frame's time and the difference.
+ * Changes on purpose in v1.4.3: `skip` is a list of selectors of ids (`['#search-button']`) whose boxes are left out of the comparison and the count: 🔍 Search is
+ * hidden in the static markup and shown at ready when Settings turned it on, so its own box appears (it is the one box allowed to); every other box must hold.
+ */
+function expectNoMovement(samples, mode, { skip = [] } = {}) {
+  const kept = (boxes) => boxes.filter((box) => !skip.includes(`#${box[6]}`));
+  samples = samples.map((s) => ({ ...s, boxes: kept(s.boxes) }));
   expect(samples.length, 'the recorder took too few frames').toBeGreaterThanOrEqual(60);
   const first = samples[0];
   const last = samples[samples.length - 1];
@@ -54,4 +62,23 @@ test('1. the real page does not move while it loads @timing', async ({ page }) =
   await page.goto(REAL_URL);
   expect(await waitBooted(page)).toBe('ready');
   expectNoMovement(await movesOf(page), 'real');
+});
+
+// Changes on purpose in v1.4.3 (test 2): with the toolbar Search setting stored, 🔍 Search shows at ready, left of ☑ Select, and every other recorded box holds from the
+// document's start through ready, at 1440 (desktop), 1024 (tablet) and 390 px (mobile): the three projects run this file. The seed's `mp.settings` stores `toolbarSearch: true`.
+test('2. with the toolbar Search button on, nothing but that button moves while the page loads @timing', async ({ page }) => {
+  await seedApp(page, 'v1-classic-shared-files', { local: { 'mp.settings': { toolbarSearch: true } } });
+  await recordMoves(page);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(page.locator('#search-button')).toBeVisible();
+  const samples = await movesOf(page);
+  // the recorder saw the button's arrival: its box is 0 x 0 while hidden and has a size after ready (so the skip leaves out a real change, not an absent box)
+  const search = samples.map((s) => s.boxes.find((box) => box[6] === 'search-button')).filter((box) => box !== undefined);
+  expect(search.length, 'the recorder saw the Search button').toBeGreaterThan(0);
+  expect(Math.min(...search.map((box) => box[4])), 'hidden at the start').toBe(0);
+  expect(Math.max(...search.map((box) => box[4])), 'shown at the end').toBeGreaterThan(0);
+  expectNoMovement(samples, 'real', { skip: ['#search-button'] });
+  // and without the skip the arrival is a movement of that box: the test's own proof that the skip is the one allowance
+  expect(() => expectNoMovement(samples, 'real')).toThrow();
 });

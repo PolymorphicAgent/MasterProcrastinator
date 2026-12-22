@@ -513,7 +513,7 @@ export const RECORDED_BOXES = Object.freeze(['.app-header', '.app-header button'
  * Record how the shell moves while it loads (U7: nothing the page does after its first paint moves a box). Call it before `page.goto`. An init script
  * starts a `requestAnimationFrame` loop at document start and, from the first frame in which `.b-toolbar` exists, pushes one sample per frame into
  * `window.__moves`: `{ t: performance.now(), mode: <html data-mp-mode> or null, boot: <html data-mp-boot>, title: <the h1's width>, boxes: [[selector,
- * index, x, y, width, height], ...] }`, until `window.__movesStop` is set. It also notes in `window.__typingDoneAt` the time of the first frame that
+ * index, x, y, width, height, id], ...] }` (v1.4.3: the element's `id`, so a test can leave one box out), until `window.__movesStop` is set. It also notes in `window.__typingDoneAt` the time of the first frame that
  * saw the title's `typing` animation finished. `src/main.js` is held back `holdMs` before it is served, so frames are painted before the module ran
  * (`mode` is null until the module sets `data-mp-mode` at its start).
  */
@@ -533,7 +533,7 @@ export async function recordMoves(page, { holdMs = 500 } = {}) {
         for (const selector of selectors) {
           document.querySelectorAll(selector).forEach((el, index) => {
             const r = el.getBoundingClientRect();
-            boxes.push([selector, index, r.x, r.y, r.width, r.height]);
+            boxes.push([selector, index, r.x, r.y, r.width, r.height, el.id]);
           });
         }
         const title = document.querySelector('.typing-title');
