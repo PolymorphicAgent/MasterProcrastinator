@@ -11,6 +11,8 @@
 // `absentTarget` dropped), a cleared value comes back.
 // v1.4.2 (item 3), each shown in a scratch copy: `undoSwap` with the fallback only (the id-less and `null` rows fail); the exchange at the recorded indexes
 // `at` (the add-at-0 rows fail); the relative-order check dropped (the fallback row fails); the inline check dropped (the inline rows fail).
+// Fix loop 1 (FX12-1 to FX12-3), each shown in a scratch copy: the exact top/bottom branch dropped (its byte-for-byte rows fail), its length check dropped
+// (the longer-list row), `sharesId` dropped from `putBack` and from the exchange (the twin rows), the inline check on `b` dropped (the FX12-3 row).
 // Fix loop 1 (C4-3), also shown in a scratch copy: the `iconId` default and the `completed` default deleted, `id` not left out of the names, an unmoved item
 // reported moved, the non-TypeError rethrow removed, the `reported` gate dropped (updates and moves), `afterStateOf` without its absent branch.
 
@@ -781,6 +783,18 @@ describe('undoSwap (v1.4.2, item 3)', () => {
     const ids = INL.map((e) => e.id);
     // a = the inline ids[1], b = the plain ids[2]; at [2, 1]: b stands after a, as the swap left them, so the exchange would move the inline item
     const r = { status: 'written', ids: [ids[1], ids[2]], at: [2, 1], from: [{ before: [], after: [ids[2]] }, { before: [ids[0]], after: [] }] };
+    const u = await finish(undoSwap(a.store, r));
+    assert.deepEqual([u.status, u.skipped, u.moved], ['written', [ids[1]], [ids[2]]]);
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id), [ids[2], ids[0], ids[1]]);
+    assert.equal(JSON.stringify(readJSON(w, 'hw.tasks')[2]), JSON.stringify(INL[1]), 'the inline item is byte for byte');
+  });
+
+  test('FX12-3: b inline (a plain) while the two stand in the swap\'s order: b is skipped and byte for byte in place, a goes back by its place', async () => {
+    const w = storeWorld({ initial: sealedLocal(INL) });
+    const a = await openTab(w);
+    const ids = INL.map((e) => e.id);
+    // a = the plain ids[2], b = the inline ids[1]; at [0, 1] (a < b): b stands before a, as the swap left them, so the exchange would move the inline item
+    const r = { status: 'written', ids: [ids[2], ids[1]], at: [0, 1], from: [{ before: [ids[0]], after: [] }, { before: [ids[2]], after: [] }] };
     const u = await finish(undoSwap(a.store, r));
     assert.deepEqual([u.status, u.skipped, u.moved], ['written', [ids[1]], [ids[2]]]);
     assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id), [ids[2], ids[0], ids[1]]);
