@@ -118,6 +118,9 @@ class FEl {
     };
   }
 
+  get title() { return this.attrs.get('title') ?? ''; } // reflects the attribute, as an element's does: removeAttribute('title') clears it
+  set title(v) { this.attrs.set('title', String(v)); }
+
   get className() { return this.classes.join(' '); }
   set className(v) { this.classes = String(v).split(/\s+/).filter(Boolean); }
   get children() { return this.nodes.filter((n) => n.nodeType === 1); }
@@ -3359,5 +3362,434 @@ describe('v1.4.2: the moves over the real store, each with its Undo (items 8 and
     await click(m.toastButton());
     assert.deepEqual(ids(stored()), ['t_a', 't_x', 't_b', 't_y', 't_c']);
     assert.equal(stored()[4].title, 'Charlie renamed');
+  });
+});
+
+// ---------- v1.4.2, Part 3b: the card's bar buttons, the insert line, the handlers and the focus rule (items 7 and 9) ----------
+//
+// Mutations shown once in a scratch copy, never committed (the progress Log names them): the line built outside the card; ↑ or ⇄ built for a card that is not
+// `canMove`; a reason not patched on a change; a focused ↑ or ⇄ or line button that goes not handed to Edit; ⇄'s arrow keys not opening the picker; a click
+// on a disabled ↑ calling `onMoveTop`; `onInsert` without the fresh `insert` check, without `insertPlace`, with `position` = slot; the focus not given back to
+// the line; `restoreFocus`'s refocus dropped; `recordedControl` without `top`, `swap` or `insert`; a removed card's ⇄ picker left open.
+
+describe('v1.4.2: the card\'s bar buttons and insert line, card.js alone (item 7)', () => {
+  const free = { topReason: null, bottomReason: null, swapReason: null, insert: true };
+  const live = (extra = {}, move = {}) => cardModel(listView([task('a', { title: 'T', ...extra })])[0], { today: '2026-12-19', now: NOW, move: { ...free, ...move } });
+  const liveEvent = (extra = {}, move = {}) => cardModel(listView([ev('e', extra)])[0], { today: '2026-12-19', now: NOW, move: { ...free, ...move } });
+  const texts = (el) => el.byClass('acts')[0].children.map((b) => b.textContent);
+  const li = (log, model) => buildCard(fakeDoc(), model, handlersOf(log));
+
+  test('a live task\'s bar is Edit, ↑, ⇄, ⋯ with the classes, texts and names of item 7; ⇄ opens a menu; a card with no move entry has neither button nor line', () => {
+    const el = li([], live());
+    const acts = el.byClass('acts')[0].children;
+    assert.deepEqual(acts.map((b) => b.textContent), [WORDS.edit, WORDS.moveTop, WORDS.swap, '⋯']);
+    assert.equal(acts[1].className, 'ghost-btn small move-top');
+    assert.equal(acts[2].className, 'ghost-btn small move-swap');
+    assert.equal(acts[1].getAttribute('aria-label'), WORDS.moveTopLabel('T'));
+    assert.equal(acts[2].getAttribute('aria-label'), WORDS.swapLabel('T'));
+    assert.equal(acts[1].type, 'button');
+    assert.equal(acts[2].getAttribute('aria-haspopup'), 'menu');
+    assert.equal(acts[2].getAttribute('aria-expanded'), 'false');
+    assert.equal(acts[1].getAttribute('aria-haspopup'), null);
+    assert.equal(controlOf(el, 'top'), acts[1]);
+    assert.equal(controlOf(el, 'swap'), acts[2]);
+    // each visible label is part of its accessible name (WCAG 2.5.3)
+    assert.ok(acts[1].getAttribute('aria-label').includes('Move to top'));
+    assert.ok(acts[2].getAttribute('aria-label').includes('Swap with…'));
+    const plain = li([], cardModel(listView([task('a', { title: 'T' })])[0], { today: '2026-12-19', now: NOW }));
+    assert.deepEqual(texts(plain), [WORDS.edit, '⋯']);
+    assert.equal(controlOf(plain, 'top'), null);
+    assert.equal(controlOf(plain, 'swap'), null);
+    assert.equal(controlOf(plain, 'insert'), null);
+    assert.equal(plain.byClass('ins').length, 0);
+  });
+
+  test('an Active event\'s bar is Edit, ↑, ⇄, ✕ Dismiss, ⋯; a completed task, a Past event and a held card get neither button', () => {
+    assert.deepEqual(texts(li([], liveEvent())), [WORDS.edit, WORDS.moveTop, WORDS.swap, WORDS.dismiss, '⋯']);
+    const doneModel = cardModel(listView([task('a', { title: 'D', completed: true })])[0], { today: '2026-12-19', now: NOW, move: null });
+    assert.deepEqual(texts(li([], doneModel)), [WORDS.edit, '⋯']);
+    const past = cardModel(listView([ev('p', { completed: true, due: '2026-12-22' })])[0], { today: '2026-12-19', now: NOW, move: null }); // a dismissed event: Past, restorable
+    assert.deepEqual(texts(li([], past)), [WORDS.edit, WORDS.restore, '⋯']);
+    const held = cardModel(listView([task('h', { title: 'H', completed: true })])[0], { today: '2026-12-19', now: NOW, held: true, move: null });
+    assert.deepEqual(texts(li([], held)), [WORDS.edit, '⋯']);
+  });
+
+  test('a button that refuses is aria-disabled with its reason as title and as the text of its own hidden node; the card\'s own node keeps the card\'s reason; a click shows the reason and calls nothing else', () => {
+    const log = [];
+    const el = li(log, live({}, { topReason: WORDS.atTop, swapReason: WORDS.moveSearch }));
+    const top = controlOf(el, 'top');
+    const swap = controlOf(el, 'swap');
+    for (const [btn, reason, suffix] of [[top, WORDS.atTop, '-top'], [swap, WORDS.moveSearch, '-swap']]) {
+      assert.equal(btn.getAttribute('aria-disabled'), 'true');
+      assert.equal(btn.title, reason);
+      const id = btn.getAttribute('aria-describedby');
+      assert.match(id, new RegExp(`^card-reason-\\d+${suffix}$`));
+      const node = el.find((n) => n.id === id)[0];
+      assert.equal(node.textContent, reason);
+      assert.equal(node.hidden, true);
+      btn.click();
+    }
+    assert.deepEqual(log, [['blocked', WORDS.atTop], ['blocked', WORDS.moveSearch]], 'the click shows the reason: no move, no picker');
+    const own = controlOf(el, 'chk').getAttribute('aria-describedby');
+    assert.notEqual(own, top.getAttribute('aria-describedby'));
+    assert.notEqual(top.getAttribute('aria-describedby'), swap.getAttribute('aria-describedby'));
+    const ok = li([], live());
+    assert.equal(controlOf(ok, 'top').getAttribute('aria-disabled'), null);
+    assert.equal(controlOf(ok, 'top').getAttribute('aria-describedby'), null);
+    assert.equal(controlOf(ok, 'top').title, '');
+  });
+
+  test('↑ calls onMoveTop(key); ⇄ calls onSwap(button, key, { focus }) on a click (first) and on ArrowDown (first) and ArrowUp (last), with the key cancelled; other keys do nothing', () => {
+    const log = [];
+    const el = li(log, live());
+    controlOf(el, 'top').click();
+    controlOf(el, 'swap').click();
+    const down = controlOf(el, 'swap').fire('keydown', { key: 'ArrowDown' });
+    const up = controlOf(el, 'swap').fire('keydown', { key: 'ArrowUp' });
+    controlOf(el, 'swap').fire('keydown', { key: 'Enter' });
+    assert.deepEqual(log, [['top', 'a'], ['swap', 'a', 'first'], ['swap', 'a', 'first'], ['swap', 'a', 'last']]);
+    assert.ok(down.defaultPrevented && up.defaultPrevented);
+    const seen = [];
+    const withAnchor = buildCard(fakeDoc(), live(), { ...handlersOf([]), onSwap: (anchor) => seen.push(anchor) });
+    controlOf(withAnchor, 'swap').click();
+    assert.equal(seen[0], controlOf(withAnchor, 'swap'), 'the anchor is the ⇄ button');
+  });
+
+  test('the insert line is the card\'s last child: div.ins with button.ins-btn, its text and name; a click calls onInsert(key, button); none without `insert`', () => {
+    const log = [];
+    const el = li(log, live());
+    const last = el.children[el.children.length - 1];
+    assert.equal(last.className, 'ins');
+    assert.equal(last.tagName, 'DIV');
+    assert.equal(last.children.length, 1);
+    const btn = last.children[0];
+    assert.equal(btn.tagName, 'BUTTON');
+    assert.equal(btn.className, 'ins-btn');
+    assert.equal(btn.type, 'button');
+    assert.equal(btn.textContent, WORDS.insertHere);
+    assert.equal(btn.getAttribute('aria-label'), WORDS.insertLabel('T'));
+    assert.ok(btn.getAttribute('aria-label').includes('New task here'));
+    assert.equal(controlOf(el, 'insert'), btn);
+    const seen = [];
+    const probe = buildCard(fakeDoc(), live(), { ...handlersOf([]), onInsert: (key, b) => seen.push([key, b]) });
+    controlOf(probe, 'insert').click();
+    assert.deepEqual(seen, [['a', controlOf(probe, 'insert')]]);
+    const none = li([], live({}, { insert: false }));
+    assert.equal(none.byClass('ins').length, 0);
+    assert.equal(controlOf(none, 'insert'), null);
+    assert.equal(none.children[none.children.length - 1].className, 'card-reason', 'without a line the hidden reason nodes end the card');
+  });
+
+  test('updateCard adds ↑ and ⇄ after Edit when a card becomes live, and removes them when it stops; a focused one that goes hands the focus to Edit', () => {
+    const d = fakeDoc();
+    d.body.append(...[]);
+    const plain = cardModel(listView([task('a', { title: 'T' })])[0], { today: '2026-12-19', now: NOW });
+    const el = buildCard(d, plain, handlersOf([]));
+    d.listEl.append(el);
+    const more = controlOf(el, 'more');
+    updateCard(el, live());
+    assert.deepEqual(texts(el), [WORDS.edit, WORDS.moveTop, WORDS.swap, '⋯']);
+    assert.equal(controlOf(el, 'more'), more, 'the same ⋯ button');
+    assert.equal(el.byClass('ins').length, 1);
+    assert.equal(el.children[el.children.length - 1].className, 'ins', 'the line is still last');
+    const nodes = el.byClass('card-reason').map((n) => n.id);
+    assert.equal(nodes.length, 3);
+    assert.ok(nodes[1].endsWith('-top') && nodes[2].endsWith('-swap'));
+    controlOf(el, 'top').focus();
+    updateCard(el, plain);
+    assert.deepEqual(texts(el), [WORDS.edit, '⋯']);
+    assert.equal(d.activeElement, controlOf(el, 'edit'), 'the focused ↑ went: Edit has the focus');
+    assert.equal(el.byClass('card-reason').length, 1, 'their reason nodes went too');
+    assert.equal(el.byClass('ins').length, 0);
+    updateCard(el, live());
+    controlOf(el, 'swap').focus();
+    updateCard(el, plain);
+    assert.equal(d.activeElement, controlOf(el, 'edit'), 'and a focused ⇄');
+    updateCard(el, live());
+    controlOf(el, 'more').focus();
+    updateCard(el, plain);
+    assert.equal(d.activeElement, controlOf(el, 'more'), 'a focused ⋯ keeps it');
+  });
+
+  test('updateCard patches each reason on its change (the buttons stay), the three names on a rename, and adds or removes the line (a focused line button hands the focus to Edit)', () => {
+    const d = fakeDoc();
+    const el = buildCard(d, live(), handlersOf([]));
+    d.listEl.append(el);
+    const top = controlOf(el, 'top');
+    const swap = controlOf(el, 'swap');
+    const line = controlOf(el, 'insert');
+    updateCard(el, live({}, { topReason: WORDS.atTop }));
+    assert.equal(controlOf(el, 'top'), top);
+    assert.equal(top.getAttribute('aria-disabled'), 'true');
+    assert.equal(top.title, WORDS.atTop);
+    assert.equal(el.find((n) => n.id === top.getAttribute('aria-describedby'))[0].textContent, WORDS.atTop);
+    assert.equal(swap.getAttribute('aria-disabled'), null, 'the other button is not touched');
+    updateCard(el, live({}, { swapReason: WORDS.swapAlone }));
+    assert.equal(top.getAttribute('aria-disabled'), null, 'the reason is gone');
+    assert.equal(top.getAttribute('aria-describedby'), null);
+    assert.equal(top.title, '');
+    assert.equal(swap.title, WORDS.swapAlone);
+    updateCard(el, live({ title: 'Renamed' }));
+    assert.equal(top.getAttribute('aria-label'), WORDS.moveTopLabel('Renamed'));
+    assert.equal(swap.getAttribute('aria-label'), WORDS.swapLabel('Renamed'));
+    assert.equal(line.getAttribute('aria-label'), WORDS.insertLabel('Renamed'));
+    assert.equal(controlOf(el, 'insert'), line, 'the same line');
+    line.focus();
+    updateCard(el, live({ title: 'Renamed' }, { insert: false }));
+    assert.equal(el.byClass('ins').length, 0);
+    assert.equal(d.activeElement, controlOf(el, 'edit'));
+    updateCard(el, live({ title: 'Renamed' }));
+    assert.equal(el.byClass('ins').length, 1);
+    assert.equal(el.children[el.children.length - 1].className, 'ins');
+  });
+
+  test('a card whose kind or past changes is rebuilt with the right buttons (a task becomes an event); a focused ↑ stays focused through the rebuild', () => {
+    const d = fakeDoc();
+    const el = buildCard(d, live(), handlersOf([]));
+    d.listEl.append(el);
+    controlOf(el, 'top').focus();
+    updateCard(el, liveEvent({ id: 'a' }));
+    assert.deepEqual(texts(el), [WORDS.edit, WORDS.moveTop, WORDS.swap, WORDS.dismiss, '⋯']);
+    assert.equal(d.activeElement, controlOf(el, 'top'));
+  });
+});
+
+describe('v1.4.2: the list\'s handlers and focus rule for the bar and the line (item 9)', () => {
+  const menuOf = (m) => m.doc.body.find((n) => n.classList.contains('menu'))[0] ?? null;
+  const itemsOf = (menu) => menu.find((n) => n.tagName === 'BUTTON');
+  const labelOf = (b) => b.getAttribute('aria-label') ?? b.textContent;
+  const three = () => [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })];
+  const interleaved = () => [task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), task('b', { title: 'Bravo' }), task('y', { title: 'Yankee', completed: true }), task('c', { title: 'Charlie' })];
+  const noId = (title) => {
+    const t = task('n', { title });
+    delete t.id;
+    return t;
+  };
+  const insertOf = (m, title) => controlOf(m.card(title), 'insert');
+
+  test('the Active ul holds cards only: the insert line is inside its card, not a sibling', () => {
+    const m = mount({ list: three() });
+    const kids = m.activeUl().children;
+    assert.deepEqual(kids.filter((n) => !n.classList.contains('card') && !n.classList.contains('empty')), []);
+    assert.equal(kids.filter((n) => n.classList.contains('card')).length, 3);
+    assert.equal(m.cards().length, 3, 'the list counts three cards');
+    for (const card of m.cards()) assert.equal(card.children[card.children.length - 1].className, 'ins');
+    assert.equal(m.root.find((n) => n.classList.contains('ins')).length, 3);
+  });
+
+  test('↑ in the bar is one moveItem with { top: true } and the toast of the move; the first card\'s ↑ is disabled with Already at the top and a click only says so', async () => {
+    const m = mount({ list: three() });
+    m.store.script.moveItem = (id) => ({ status: 'written', id, from: { before: [], after: [] }, ctx: {} });
+    controlOf(m.card('Charlie'), 'top').click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['moveItem', 'c', { top: true }]]);
+    assert.deepEqual(m.toastText(), ['Moved “Charlie” to the top']);
+    const first = controlOf(m.card('Alpha'), 'top');
+    assert.equal(first.getAttribute('aria-disabled'), 'true');
+    assert.equal(first.title, WORDS.atTop);
+    first.click();
+    await microtasks();
+    assert.equal(m.store.calls.length, 1, 'nothing is asked of the store');
+    assert.equal(m.toastText().at(-1), WORDS.atTop);
+  });
+
+  test('each reason reaches the bar: a search, a type filter and a sort other than Manual disable ↑ and ⇄ with their reasons; the lines go', () => {
+    const m = mount({ list: three() });
+    const reasons = () => ['Bravo'].flatMap((t) => [controlOf(m.card(t), 'top').title, controlOf(m.card(t), 'swap').title]);
+    assert.deepEqual(reasons(), ['', '']);
+    m.sort.change('title');
+    assert.deepEqual(reasons(), [WORDS.moveSort, WORDS.moveSort]);
+    assert.equal(insertOf(m, 'Bravo'), null);
+    m.sort.change('manual');
+    m.filter.change('tasks');
+    assert.deepEqual(reasons(), [WORDS.moveFilter, WORDS.moveFilter]);
+    m.filter.change('all');
+    m.el('search-input').value = 'bravo';
+    m.el('search-input').fire('input');
+    assert.deepEqual(reasons(), [WORDS.moveSearch, WORDS.moveSearch]);
+    assert.equal(insertOf(m, 'Bravo'), null);
+    m.el('search-input').value = '';
+    m.el('search-input').fire('input');
+    assert.deepEqual(reasons(), ['', '']);
+    assert.notEqual(insertOf(m, 'Bravo'), null);
+  });
+
+  test('⇄ opens the swap picker anchored on itself (a click, ArrowDown, ArrowUp); a second click closes it; a pick is one swapItems; the same bar and ⋯ agree on the entries', async () => {
+    const m = mount({ list: three() });
+    m.store.script.swapItems = (a, b) => ({ status: 'written', id: a, ids: [a, b], at: [0, 2], from: [], ctx: {} });
+    const swap = controlOf(m.card('Alpha'), 'swap');
+    swap.click();
+    let picker = menuOf(m);
+    assert.equal(picker.getAttribute('aria-label'), 'Swap “Alpha” with…');
+    assert.equal(swap.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(itemsOf(picker).map(labelOf), ['Bravo #2', 'Charlie #3']);
+    assert.equal(m.doc.activeElement, itemsOf(picker)[0]);
+    swap.click();
+    assert.equal(menuOf(m), null, 'a click on ⇄ again closes it');
+    swap.fire('keydown', { key: 'ArrowUp' });
+    picker = menuOf(m);
+    assert.equal(m.doc.activeElement, itemsOf(picker)[1], 'ArrowUp opens on the last entry');
+    closeMenu();
+    swap.fire('keydown', { key: 'ArrowDown' });
+    picker = menuOf(m);
+    assert.equal(m.doc.activeElement, itemsOf(picker)[0], 'ArrowDown on the first');
+    itemsOf(picker)[1].click();
+    await microtasks();
+    assert.deepEqual(m.store.calls, [['swapItems', 'a', 'c']]);
+    assert.deepEqual(m.toastText(), ['Swapped “Alpha” and “Charlie”']);
+    assert.equal(m.doc.activeElement, swap, 'the focus is back on ⇄');
+  });
+
+  test('a lone live card\'s ⇄ is disabled with swapAlone; a click shows it and opens nothing', () => {
+    const m = mount({ list: [task('a', { title: 'Alone' }), task('x', { title: 'Done', completed: true })] });
+    const swap = controlOf(m.card('Alone'), 'swap');
+    assert.equal(swap.getAttribute('aria-disabled'), 'true');
+    swap.click();
+    assert.equal(menuOf(m), null);
+    assert.deepEqual(m.toastText(), [WORDS.swapAlone]);
+  });
+
+  test('the line under a card opens New with that card\'s place: the ids after it nearest first, the ids from the next card on, and the position', () => {
+    const m = mount({ list: interleaved() });
+    insertOf(m, 'Alpha').click();
+    assert.equal(m.openTask.calls.length, 1);
+    const opts = m.openTask.calls[0].opts;
+    assert.equal(opts.view, null);
+    assert.equal(opts.reason, null);
+    assert.deepEqual({ before: [...opts.insert.place.before], after: [...opts.insert.place.after] }, { before: ['b', 'c'], after: ['a'] });
+    assert.equal(opts.insert.position, 2, 'New task at position 2');
+    assert.equal(opts.store, m.store);
+    assert.equal(opts.report !== undefined, true);
+    m.openTask.calls[0].handle.close();
+    insertOf(m, 'Charlie').click();
+    const last = m.openTask.calls[1].opts.insert;
+    assert.deepEqual({ before: [...last.place.before], after: [...last.place.after] }, { before: [], after: ['c', 'b', 'a'] });
+    assert.equal(last.position, 4);
+  });
+
+  test('the place cuts `before` at a card that can\'t be named; a card with no id or a shared id has no line, and its neighbour\'s place does not name it', () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), noId('Loose'), task('c', { title: 'Charlie' }), task('r', { title: 'R one' }), task('r', { title: 'R two' })] });
+    assert.equal(insertOf(m, 'Loose'), null);
+    assert.equal(insertOf(m, 'R one'), null);
+    assert.equal(insertOf(m, 'R two'), null);
+    insertOf(m, 'Alpha').click();
+    const p1 = m.openTask.calls[0].opts.insert.place;
+    assert.deepEqual([[...p1.before], [...p1.after]], [[], ['a']], 'before is empty: the next card has no id');
+    m.openTask.calls[0].handle.close();
+    insertOf(m, 'Charlie').click();
+    const p2 = m.openTask.calls[1].opts.insert.place;
+    assert.deepEqual([[...p2.before], [...p2.after]], [[], ['c', 'a']], 'the id-less card is skipped in after; the repeated ones are not named in before');
+    assert.equal(m.openTask.calls[1].opts.insert.position, 4);
+  });
+
+  test('a store that refuses writes: the line says so and opens no dialog; a card deleted in another tab says missing', () => {
+    const m = mount({ list: three() });
+    const line = insertOf(m, 'Bravo');
+    m.store.setState({ readOnly: 'first-load' });
+    line.click();
+    assert.equal(m.openTask.calls.length, 0);
+    assert.equal(m.toastText().at(-1), WORDS.readOnly['first-load']);
+    const n = mount({ list: three() });
+    const stale = insertOf(n, 'Bravo');
+    n.store.list = three().filter((t) => t.id !== 'b'); // gone from the store, not yet drawn
+    stale.click();
+    assert.equal(n.openTask.calls.length, 0);
+    assert.deepEqual(n.toastText(), [WORDS.missing]);
+  });
+
+  test('a stale line: its card completed, or the sort changed, in another tab before the redraw: no dialog and no toast', () => {
+    const m = mount({ list: three() });
+    const line = insertOf(m, 'Bravo');
+    m.store.list = [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo', completed: true }), task('c', { title: 'Charlie' })];
+    line.click();
+    assert.equal(m.openTask.calls.length, 0);
+    assert.deepEqual(m.toastText(), []);
+    const n = mount({ list: three() });
+    const other = insertOf(n, 'Bravo');
+    n.sort.sort = 'title'; // followed from another tab, not drawn yet
+    other.click();
+    assert.equal(n.openTask.calls.length, 0, 'a sorted list has no insert place');
+    const r = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' })] });
+    const twin = insertOf(r, 'Bravo');
+    r.store.list = [task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('b', { title: 'Second b' })];
+    twin.click();
+    assert.equal(r.openTask.calls.length, 0, 'a card whose id another tab made shared');
+  });
+
+  test('when the dialog closes the focus goes back to the card\'s line button, else to #list; a second line click while a dialog is open does not move the focus on close', async () => {
+    const m = mount({ list: three() });
+    insertOf(m, 'Alpha').click();
+    m.openTask.calls[0].handle.close();
+    await microtasks();
+    assert.equal(m.doc.activeElement, insertOf(m, 'Alpha'));
+    insertOf(m, 'Bravo').click();
+    m.store.setList([task('a', { title: 'Alpha' }), task('c', { title: 'Charlie' })]);
+    m.openTask.calls[1].handle.close();
+    await microtasks();
+    assert.equal(m.doc.activeElement, m.root, 'the card is gone: #list');
+  });
+
+  test('the focus rule: a focused ↑ stays on the same ↑ when its card is moved by a redraw (even now disabled); a card that stays but is not moved is left alone', () => {
+    const m = mount({ list: three() });
+    const top = controlOf(m.card('Charlie'), 'top');
+    top.focus();
+    m.store.setList([task('c', { title: 'Charlie' }), task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' })]);
+    assert.equal(controlOf(m.card('Charlie'), 'top'), top, 'the same button');
+    assert.equal(m.doc.activeElement, top, 'the focus came back on ↑ after the move');
+    assert.equal(top.getAttribute('aria-disabled'), 'true');
+    assert.equal(top.title, WORDS.atTop, 'and it is now disabled: Already at the top');
+    // the same through ⋯, the line and ⇄
+    for (const name of ['swap', 'insert', 'more', 'edit']) {
+      const el = controlOf(m.card('Charlie'), name);
+      el.focus();
+      m.store.setList([task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })]);
+      assert.equal(m.doc.activeElement, el, `the ${name} control keeps the focus through the move`);
+      m.store.setList([task('c', { title: 'Charlie' }), task('a', { title: 'Alpha' }), task('b', { title: 'Bravo' })]);
+      assert.equal(m.doc.activeElement, el, `and back (${name})`);
+    }
+  });
+
+  test('the focus rule: a focused ↑, ⇄ or line button of a card that leaves Active goes to the same control of the card that took its place', () => {
+    for (const name of ['top', 'swap', 'insert']) {
+      const m = mount({ list: three() });
+      controlOf(m.card('Bravo'), name).focus();
+      m.store.setList([task('a', { title: 'Alpha' }), task('b', { title: 'Bravo', completed: true }), task('c', { title: 'Charlie' })]);
+      assert.equal(m.doc.activeElement, controlOf(m.card('Charlie'), name), `${name}: the next card's`);
+      controlOf(m.card('Charlie'), name).focus();
+      m.store.setList([task('a', { title: 'Alpha' }), task('b', { title: 'Bravo', completed: true }), task('c', { title: 'Charlie', completed: true })]);
+      assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), name), `${name}: no next card: the previous one's`);
+    }
+  });
+
+  test('the focus in the ⇄ picker counts as ⇄: its card removed closes the picker and the focus goes to the next card\'s ⇄; a card that stays keeps the picker and its focus', () => {
+    const m = mount({ list: three() });
+    controlOf(m.card('Bravo'), 'swap').click();
+    const picker = menuOf(m);
+    assert.ok(picker.contains(m.doc.activeElement));
+    m.store.setList([task('a', { title: 'Alpha' }), task('c', { title: 'Charlie' })]);
+    assert.equal(menuOf(m), null, 'the picker went with its card');
+    assert.equal(m.doc.activeElement, controlOf(m.card('Charlie'), 'swap'), 'the focus is on the next card\'s ⇄, not its ⋯');
+    const n = mount({ list: three() });
+    controlOf(n.card('Bravo'), 'swap').click();
+    const first = itemsOf(menuOf(n))[0];
+    n.store.setList([task('a', { title: 'Alpha renamed' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie' })]);
+    assert.equal(menuOf(n) !== null, true, 'the picker stays');
+    assert.equal(n.doc.activeElement, first, 'with the focus where it was');
+  });
+
+  test('a ⇄ picker whose card stops being live while it stays in Active (held after a check-off) is closed with the button', async () => {
+    const m = mount({ list: three(), holdMs: () => 600 });
+    m.store.script.updateItem = () => {
+      m.store.setList([task('a', { title: 'Alpha' }), task('b', { title: 'Bravo', completed: true, completedAt: NOW }), task('c', { title: 'Charlie' })]);
+      return { status: 'written', id: 'b', ctx: {} };
+    };
+    controlOf(m.card('Bravo'), 'swap').click();
+    assert.notEqual(menuOf(m), null);
+    controlOf(m.card('Bravo'), 'chk').click();
+    await microtasks();
+    assert.ok(m.titles('active').includes('Bravo'), 'held in Active');
+    assert.equal(controlOf(m.card('Bravo'), 'swap'), null, 'the held card has no ⇄: it is not live');
+    assert.equal(menuOf(m), null, 'the picker that hung from it is closed');
+    mock.timers.tick(600);
   });
 });
