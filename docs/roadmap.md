@@ -1210,7 +1210,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 19 scenes x 3 widths of PNGs (570: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 22 scenes x 3 widths of PNGs (660; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2544,9 +2544,7 @@ table at the switch-over). The root stays classic until the switch-over.
 All five versions touch stored data, so their briefs name the data safety and classic coexistence dimension. They form
 a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stacked.
 
-- [ ] **v1.4.0 — Events** ★
-  - **Status (2026-12-21 21:42 UTC):** planning (maps, brief, three Opus lenses). The switch-over is live (CP-2b
-    signed off 2026-12-21, tag `v1.3`).
+- [x] **v1.4.0 — Events** ★
   - **Events (O6):**
     - a Task | Event toggle in the dialog, and + Event in the toolbar;
     - events have a required date, optional start and end times (a time field that v1.4.1 reuses for tasks), and a location;
