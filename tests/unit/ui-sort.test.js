@@ -15,12 +15,17 @@
 //   - a write at creation, at a refresh or on an event (the filter control's nothing-written case)
 //   - Close leaving the type on Events
 //   - the bar hidden at load for a stored `events`
+// v1.4.1 (item 8), `createCreatedControl`: a write at creation, at a refresh or on an event; `change` accepting a non-boolean; a write when the shown value is
+//   unchanged; the patch dropping another field; a failed save putting the page back; a stored non-boolean treated as on; an event during a save applied at once.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, mock, test } from 'node:test';
 import { FILTER_TYPES, KEYS, readVerdict } from '../../src/core/schema.js';
 import { SORT_OPTIONS, TYPE_OPTIONS, createSearchBar } from '../../src/ui/searchbar.js';
-import { FILTER_NOT_SAVED, SORT_NOT_SAVED, createFilterControl, createSortControl } from '../../src/ui/sort.js';
+import {
+  CREATED_NOT_SAVED, FILTER_NOT_SAVED, SORT_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl,
+} from '../../src/ui/sort.js';
 
 // ---------- fakes ----------
 
@@ -953,5 +958,170 @@ describe('createSearchBar: the type select', () => {
     assert.deepEqual(store.calls.map((c) => [c.key, c.opts.name]), [[KEYS.settings, 'filterType']]);
     assert.equal(JSON.parse(world.data.get(KEYS.settings)).filterType, 'all');
     assert.equal(bar.state().type, 'all');
+  });
+});
+
+// ---------- "Show date created" (v1.4.1, item 8) ----------
+
+const createdMake = (initial = {}, { connect = true } = {}) => {
+  const world = fakeLocal(initial);
+  const control = createCreatedControl({ local: world.local });
+  const store = fakeStore(world);
+  if (connect) control.connect(store);
+  const heard = [];
+  control.onChange((s) => heard.push(s));
+  return { world, control, store, heard };
+};
+
+describe('createCreatedControl: arguments', () => {
+  test('a missing options or a local without get and onChange is a TypeError naming the function; connect, onChange and change check theirs', () => {
+    assert.throws(() => createCreatedControl(), (e) => e instanceof TypeError && /^createCreatedControl: options/.test(e.message));
+    assert.throws(() => createCreatedControl({}), (e) => e instanceof TypeError && /createCreatedControl: local/.test(e.message));
+    const { control } = createdMake();
+    assert.throws(() => control.connect({}), (e) => e instanceof TypeError && /^connect:/.test(e.message));
+    assert.throws(() => control.onChange(1), (e) => e instanceof TypeError && /^onChange:/.test(e.message));
+    for (const bad of ['true', 'yes', 1, 0, null, undefined, {}, []]) {
+      assert.throws(() => control.change(bad), (e) => e instanceof TypeError && /^change: on must be a boolean/.test(e.message));
+    }
+    assert.equal(control.state().on, false, 'a bad change changes nothing');
+  });
+});
+
+describe('createCreatedControl: reading', () => {
+  test('nothing stored: off, not stored, frozen; a stored boolean is shown; a stored non-boolean shows off and is not stored', () => {
+    const a = createdMake();
+    assert.deepEqual({ ...a.control.state() }, { on: false, stored: false, source: 'stored' });
+    assert.ok(Object.isFrozen(a.control.state()) && Object.isFrozen(a.control));
+    assert.deepEqual({ ...createdMake({ [KEYS.settings]: '{"showCreated":true}' }).control.state() }, { on: true, stored: true, source: 'stored' });
+    assert.deepEqual({ ...createdMake({ [KEYS.settings]: '{"showCreated":false}' }).control.state() }, { on: false, stored: true, source: 'stored' });
+    for (const bad of ['"yes"', '1', '0', 'null', '[]', '{}', '"true"']) {
+      assert.deepEqual({ ...createdMake({ [KEYS.settings]: `{"showCreated":${bad}}` }).control.state() }, { on: false, stored: false, source: 'stored' }, bad);
+    }
+    assert.deepEqual({ ...createdMake({ [KEYS.settings]: '{nope' }).control.state() }, { on: false, stored: false, source: 'stored' }, 'an unreadable key counts as absent');
+  });
+
+  test('every showCreated case of v2-perm-settings.json: a boolean shows, anything else is off with stored false', () => {
+    const file = JSON.parse(readFileSync(new URL('../fixtures/v2-perm-settings.json', import.meta.url), 'utf8'));
+    const cases = file.cases.filter((c) => typeof c.name === 'string' && c.name.startsWith('showCreated:'));
+    assert.ok(cases.length >= 3, 'the fixture holds showCreated cases');
+    for (const c of cases) {
+      const raw = c.value;
+      const state = createdMake({ [KEYS.settings]: JSON.stringify(raw) }).control.state();
+      const boolean = typeof raw.showCreated === 'boolean';
+      assert.deepEqual({ on: state.on, stored: state.stored }, { on: boolean ? raw.showCreated : false, stored: boolean }, c.name);
+    }
+  });
+
+  test('nothing is written at creation, at refresh or on an event of any key (and no hw.sort seed is read)', () => {
+    const { world, control, store } = createdMake({ [KEYS.settings]: '{"showCreated":true}', 'hw.sort': 'dueAsc' });
+    control.refresh();
+    for (const e of [{ key: KEYS.settings }, { key: 'hw.sort' }, { key: null }, {}, null]) world.emit(e);
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
+    assert.equal(world.reads.includes('hw.sort'), false, 'no classic seed');
+    assert.equal(JSON.parse(world.data.get(KEYS.settings)).showCreated, true);
+  });
+
+  test('another tab storing mp.settings is followed; an unrelated key is not even read; the listeners hear only a shown change', () => {
+    const { world, control, heard } = createdMake();
+    world.data.set(KEYS.settings, '{"showCreated":true}');
+    world.emit({ key: KEYS.settings });
+    assert.equal(control.state().on, true);
+    assert.equal(heard.length, 1);
+    world.emit({ key: KEYS.settings });
+    assert.equal(heard.length, 1, 'nothing changed');
+    const before = world.reads.length;
+    world.data.set(KEYS.settings, '{"showCreated":false}');
+    world.emit({ key: 'hw.tasks' });
+    assert.equal(world.reads.length, before);
+    assert.equal(control.state().on, true);
+  });
+});
+
+describe('createCreatedControl: change', () => {
+  test('writes only showCreated of mp.settings through mutateKey named showCreated; every other field is kept', async () => {
+    const { world, control, store } = createdMake({ [KEYS.settings]: '{"x":{"a":1},"sort":"title","particles":{"on":false}}', 'hw.sort': 'dueAsc' });
+    assert.deepEqual(await control.change(true), { status: 'saved' });
+    assert.deepEqual(store.calls.map((c) => [c.key, c.opts]), [[KEYS.settings, { name: 'showCreated' }]]);
+    assert.deepEqual(settingsOf(world), { x: { a: 1 }, sort: 'title', particles: { on: false }, showCreated: true });
+    assert.equal(world.data.get('hw.sort'), 'dueAsc');
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual({ ...control.state() }, { on: true, stored: true, source: 'stored' });
+  });
+
+  test('a first write adds only showCreated: no seeded sort or particle value is stored', async () => {
+    const { world, control } = createdMake({ 'hw.sort': 'dueDesc', 'hw.particles': 'false' });
+    await control.change(true);
+    assert.deepEqual(settingsOf(world), { showCreated: true });
+  });
+
+  test('what is shown is unchanged: off over an absent key writes nothing; the same stored value again is unchanged; a stored non-boolean is overwritten only by turning it on', async () => {
+    const a = createdMake();
+    assert.deepEqual(await a.control.change(false), { status: 'unchanged' });
+    assert.equal(a.world.data.has(KEYS.settings), false);
+    assert.deepEqual(await a.control.change(true), { status: 'saved' });
+    assert.deepEqual(await a.control.change(true), { status: 'unchanged' });
+    assert.deepEqual(await a.control.change(false), { status: 'saved' });
+    const b = createdMake({ [KEYS.settings]: '{"showCreated":"yes"}' });
+    assert.deepEqual(await b.control.change(false), { status: 'unchanged' }, 'a non-boolean shows off, so off is not a write');
+    assert.equal(settingsOf(b.world).showCreated, 'yes');
+  });
+
+  test('the page shows the new value at once (source page), the listeners hear it, and the saved result re-reads storage', async () => {
+    const { control, store, heard } = createdMake();
+    const g = gate();
+    store.gate = g.p;
+    const p = control.change(true);
+    assert.deepEqual({ ...control.state() }, { on: true, stored: false, source: 'page' });
+    assert.deepEqual(heard.map((s) => [s.on, s.source]), [[true, 'page']]);
+    g.release();
+    assert.deepEqual(await p, { status: 'saved' });
+    assert.deepEqual({ ...control.state() }, { on: true, stored: true, source: 'stored' });
+  });
+
+  test('not connected: page-only, nothing written, the page still shows the choice', async () => {
+    const { world, control } = createdMake({}, { connect: false });
+    assert.deepEqual(await control.change(true), { status: 'page-only' });
+    assert.equal(control.state().on, true);
+    assert.equal(world.data.size, 0);
+  });
+
+  test('every store result maps to a status; a failed save leaves the page value shown, and an unreadable mp.settings is refused malformed with nothing written', async () => {
+    const table = [
+      [{ status: 'written' }, { status: 'saved' }],
+      [{ status: 'noop' }, { status: 'unchanged' }],
+      [{ status: 'refused', reason: 'read-only' }, { status: 'failed', cause: 'read-only' }],
+      [{ status: 'failed', cause: 'full' }, { status: 'failed', cause: 'full' }],
+      [() => null, { status: 'failed', cause: 'unexpected' }],
+      [new Error('rejected'), { status: 'failed', cause: 'unexpected' }],
+    ];
+    for (const [force, want] of table) {
+      const { control, store } = createdMake();
+      store.force = force;
+      assert.deepEqual(await control.change(true), want, String(force));
+    }
+    const { world, control } = createdMake({ [KEYS.settings]: '{nope' });
+    assert.deepEqual(await control.change(true), { status: 'failed', cause: 'malformed' });
+    assert.equal(world.data.get(KEYS.settings), '{nope');
+    assert.equal(control.state().on, true, 'a failed save leaves the page value shown');
+  });
+
+  test('an event during a save is applied when the save settles, so the switch never jumps back', async () => {
+    const { world, control, store } = createdMake();
+    const g = gate();
+    store.gate = g.p;
+    const p = control.change(true);
+    world.data.set(KEYS.settings, '{"showCreated":false}');
+    world.emit({ key: KEYS.settings });
+    assert.equal(control.state().on, true, 'the event is held while the save waits');
+    store.force = { status: 'failed', cause: 'lock-wait' };
+    g.release();
+    await p;
+    assert.equal(control.state().on, false);
+    assert.equal(control.state().source, 'stored');
+  });
+
+  test('CREATED_NOT_SAVED is the sentence of the brief', () => {
+    assert.equal(CREATED_NOT_SAVED, "Couldn't save “Show date created”, so it shows on this page only.");
   });
 });
