@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes): every preset in twenty-four scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Six tests per preset per project (180 runs, twenty-four PNGs per preset per project: 720), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes): every preset in twenty-six scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Seven tests per preset per project (210 runs, twenty-six PNGs per preset per project: 780), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -43,6 +43,12 @@
 // field) change by design in v1.4.1: the Finalize look review starts from `event-cards`, `completed`, `task-new`, `task-edit`, `task-view`, `event-new` and `event-filter` (the list below says
 // where each is seeded).
 //
+// The seventh (`... in the move scenes`, v1.4.2) has two, at `/` on a list built here (no fixture: `moveList()`), the matrix's clock: `swap-menu` (the picker of the Active event `Team standup`, opened by the bar's
+// ⇄ at 1440 and 1024 px and, where ⇄ is `display: none` (the mobile project, 390 px), by ⋯ › Swap with…; the hints `#n` and `#n · event` shown, the legacy-inline item kept inline by
+// `fakes(page, { putFail: 'files' })` as `task-view` does, its entry disabled with its reason, and the scene waits for that card's inline marker before it opens the picker) and `insert-line` (the line under
+// the first card, focused by the keyboard: its pill shown, the focus ring on it). What changes by design in v1.4.2 and is for Finalize's look review: every list scene (the `lines` bottom room under each card; on
+// mobile the always-shown lines), `card-menu` (three more items and a separator) and any scene with a blocked bar button (now dimmed).
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -58,10 +64,10 @@ import { seed, readLocal } from '../../helpers/seed.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
-import { fakes } from '../classic/inline-support.js';
+import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
-  completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedPreviewDb, stampOf, taskDialog, themeState,
-  waitBooted,
+  completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
+  stampOf, swapEntry, swapOf, taskDialog, themeState, waitBooted,
 } from './support.js';
 
 guard();
@@ -453,6 +459,56 @@ const DATES_SCENES = [
 ];
 
 /**
+ * The move scenes (v1.4.2), at `/` on a list built here (the matrix's clock, Sat 2026-12-19 10:00): four tasks, the event `Team standup` (live: today 14:00 to 15:00), one legacy-inline item and a completed task.
+ * The inline item stays inline under `putFail: 'files'` (the first load's file puts fail), as in `task-view`.
+ */
+const INLINE_TITLE = 'Inline icon and attachment';
+const plain = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
+const moveList = () => [
+  plain('t_report', 'Write the lab report', { due: '2026-12-21' }),
+  plain('t_standup', 'Team standup', { kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '15:00', location: 'Room 204' }),
+  plain('t_shop', 'Buy groceries', { due: '2026-12-20' }),
+  legacy('t_inline', INLINE_TITLE, { icon: { dataURL: PNG_DATA, name: 'icon.png', type: 'image/png' }, atts: [{ name: 'notes.txt', text: 'inline notes' }] }),
+  plain('t_trip', 'Plan the trip'),
+  plain('t_done', 'Finished essay', { completed: true, completedAt: 1766000000000 }),
+];
+const MOVE_SETTINGS = JSON.stringify({ filterType: 'all' });
+const MOVE_SCENES = [
+  {
+    name: 'swap-menu',
+    seedIt: async (page, id) => {
+      await seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } });
+      await fakes(page, { putFail: 'files' });
+    },
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      // the inline item's files did not move (the puts fail): its card says so, and the picker below lists it disabled
+      await expect(page.locator('#list .active-cards .card').filter({ has: page.getByRole('heading', { name: INLINE_TITLE, exact: true }) }).locator('.inline-mark')).toBeVisible();
+      const { picker } = await swapOf(page, 'Team standup'); // the bar's ⇄ where it is shown, ⋯ › Swap with… in the mobile project
+      await expect(picker).toBeVisible();
+      await expect(picker.getByRole('menuitem')).toHaveCount(4);
+      await expect(swapEntry(picker, 'Write the lab report')).toHaveText(/#1$/);
+      await expect(swapEntry(picker, 'Buy groceries')).toHaveText(/#3$/);
+      await expect(swapEntry(picker, INLINE_TITLE)).toHaveAttribute('aria-disabled', 'true');
+    },
+  },
+  {
+    name: 'insert-line',
+    seedIt: (page, id) => seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } }),
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      await page.mouse.move(2, 2); // no card is hovered: only the focused line shows its pill (on a touch screen every line does)
+      const pill = insertButtonOf(page, 'Write the lab report');
+      await page.keyboard.press('Shift'); // the last input is the keyboard, so the focus ring (:focus-visible) shows
+      await pill.focus();
+      await expect(pill).toBeFocused();
+      expect(await pill.evaluate((el) => el.matches(':focus-visible')), 'the line was focused by the keyboard').toBe(true);
+      await expect(pill).toBeVisible();
+    },
+  },
+];
+
+/**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
  */
@@ -567,6 +623,13 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(110_000);
     await prepare(page);
     for (const scene of DATES_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the move scenes @matrix`, async ({ page }, testInfo) => {
+    // two scenes of one load each (the swap picker of an event, beside a card that stays inline; the insert line focused by the keyboard)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of MOVE_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {
