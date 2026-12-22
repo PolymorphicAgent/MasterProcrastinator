@@ -2566,7 +2566,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
   - **Reminder lead times per item (U3):** 1 day, 1 hour, or a custom number + unit; several, de-duplicated. Stored
     only for now; the field says "sending starts in 1.8".
 - [ ] **v1.4.2 — Insert line, move to top, swap**
-  - **Status (2026-12-22 15:36 UTC):** building on `v1.4.2-move-swap`: Parts 1–6 (logic, cards, page, app and classic e2e specs) done; Integrate (full test run and the 780-PNG matrix) running, then review.
+  - **Status (2026-12-22 16:11 UTC):** built on `v1.4.2-move-swap` (unit 5379, server 501, e2e 4419 passed with 7 load-only failures that pass alone, matrix 780 PNGs); review running.
   - "+ New task here" between cards: on hover or focus, and always visible on touch devices (O5).
   - **Move to top and Swap with… (O15)**, each with Undo, on active items:
     - the buttons **↑ Move to top** and **⇄ Swap with…** join the card action bar, as in F3 (hidden at 560 px and
