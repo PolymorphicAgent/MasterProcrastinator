@@ -26,13 +26,13 @@
 // while its dialog is open leaves the dialog alone, and when the dialog closes the focus goes to the Edit button it came from if that is still in the page, else `#list`.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
 // **Past is derived, never stored (v1.4.0):** a draw reads `Date.now()` once; `arrange` puts an event in Past when `isPastEvent(view, now)` (dismissed or over). **The clock** is
-// the list's one timer: after every draw it is set to the earlier of the next local midnight, the smallest end (`eventEndInstant`) of an event that ends after `now` and (v1.4.1) the smallest due instant (`instantOf`) of
+// the list's time-of-day timer (the holds have their own, item 7): after every draw it is set to the earlier of the next local midnight, the smallest end (`eventEndInstant`) of an event that ends after `now` and (v1.4.1) the smallest due instant (`instantOf`) of
 // a timed task that is not completed and lies after `now`, plus a
 // second (so no delay passes 25 hours and none needs a cap); it wakes, draws, calls `onClock` and re-arms; the page becoming visible does the same (a page that slept past an end
 // catches up). Nothing on the clock reads or writes storage. **The type filter** (`events` hides the Completed section, `tasks` the Past section; the counts stay unfiltered).
 // **The hold (v1.4.1, item 7; R4):** a checkbox click that checks a task, when `holdMs()` > 0, holds the card's key BEFORE `actions.complete` runs (the store's change can draw first) with a
 // timer; each draw passes `arrange` a `hold` over the held views, `held: true` in their `cardModel` context and toggles `completing` on their `li`. A held card is a normal completed card
-// (checked, `.done`, its handle kept until the move); a held view that is no longer completed or no longer there (Undo, another tab, a refused write) drops its hold; at the timer the hold ends
+// (checked, `.done`, its handle kept until the move; its Active due label kept and no `completed` line until then, so nothing of the card moves: FX11-1); a held view that is no longer completed or no longer there (Undo, another tab, a refused write) drops its hold; at the timer the hold ends
 // and the draw moves the card to Completed. Only a check-off made in this tab is held. `destroy()` clears the timers. The write is never delayed.
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
@@ -584,8 +584,8 @@ export function createList(doc, options = {}) {
   };
 
   /**
-   * (Re)arm the list's one timer: the earlier of the next local midnight and the smallest end (`eventEndInstant`) of an event of `views` that ends after `now`,
-   * a second later. Every delay is under 25 hours (the midnight bound), so none needs a cap. It reads and writes no storage.
+   * (Re)arm the clock (the list's time-of-day timer; each hold has its own): the earlier of the next local midnight, the smallest end (`eventEndInstant`) of an event
+   * of `views` that ends after `now` and the smallest due instant (`instantOf`) of a timed task that is not completed and lies after `now`, a second later. Every delay is under 25 hours (the midnight bound), so none needs a cap. It reads and writes no storage.
    */
   function armClock(views, now) {
     if (clockTimer !== null) clearTimeout(clockTimer);
