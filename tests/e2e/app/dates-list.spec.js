@@ -387,6 +387,35 @@ test('DL7. checking a task off: it stays in Active for 0.6 s with its place kept
   await expect(cardOfApp(page, 'Essay draft').first().getByRole('checkbox', { name: WORDS.markComplete('Essay draft'), exact: true })).toBeFocused();
 });
 
+test('DL7c. FX11-10: a held card keeps its bell for the whole hold, in the same place; it goes when the hold ends', async ({ page, browserName }, testInfo) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  test.skip(testInfo.project.name === 'tablet', 'the geometry is checked at the two widths that differ most: desktop and mobile');
+  await openDates(page, { now: DATES_NOW, install: true });
+  await page.clock.pauseAt(new Date(2026, 11, 19, 10, 1, 0));
+  const title = 'Problem set 7';
+  const card = cardOfApp(page, title).first();
+  const bell = card.locator('.rembell');
+  const box = card.getByRole('checkbox', { name: WORDS.markComplete(title), exact: true });
+  const geometry = async () => {
+    const [b, c] = await Promise.all([bell.boundingBox(), card.boundingBox()]);
+    return { x: b.x, y: b.y, cardH: c.height };
+  };
+  await expect(bell.locator('[aria-hidden="true"]')).toHaveText('🔔 2');
+  const before = await geometry();
+  await box.click();
+  await expect.poll(async () => (await storedList(page)).find((t) => t.title === title).completed).toBe(true);
+  await expect(card).toHaveClass(/\bcompleting\b/);
+  await page.clock.runFor(500);
+  await expect(bell, 'the bell stays under the hold').toHaveCount(1);
+  await expect(bell.locator('[aria-hidden="true"]')).toHaveText('🔔 2');
+  await expect(bell.locator('.rembell-text')).toHaveText('Reminders: 1 hour before, 1 day before');
+  const during = await geometry();
+  for (const k of ['x', 'y', 'cardH']) expect(Math.abs(during[k] - before[k]), `${k}: the bell and the card did not move (before ${before[k]}, during ${during[k]})`).toBeLessThanOrEqual(0.5);
+  await page.clock.runFor(700);
+  await titlesAre(page, 'completed', [title, ...COMPLETED]);
+  await expect(cardOfApp(page, title).first().locator('.rembell'), 'a completed card has no bell').toHaveCount(0);
+});
+
 test('DL7b. with reduced motion a checked-off task moves to Completed at once and no card ever gets the completing class', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
   await page.emulateMedia({ reducedMotion: 'reduce' });

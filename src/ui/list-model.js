@@ -415,7 +415,7 @@ function shortDateOf(ms, today) {
  * never stamped), `created` (with `ctx.showCreated === true`: `createdOn(date)` of `createdAt` or `createdUnknown`, both kinds; else null), `bell` (a showing,
  * dated item with at least one lead time: frozen `{ count, text }`, the labels in stored order; else null: completed, dismissed, past and undated items have none)
  * and `held` (`ctx.held === true`: the card stays in Active after a check-off). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
- * keeps its pre-check layout for the hold (FX11-1): its `due` is the Active label (`dueLabel` of the same date and time as an open task) and `doneOn` is null; both change when the hold ends,
+ * keeps its pre-check layout for the hold (FX11-1): its `due` is the Active label (`dueLabel` of the same date and time as an open task), `doneOn` is null and `bell` is the open task's (FX11-10); all three change when the hold ends,
  * so the checkbox, the title and the next card do not move at the click (`completed` stays true: checked, `.done`).
  */
 export function cardModel(view, ctx = {}) {
@@ -462,7 +462,7 @@ export function cardModel(view, ctx = {}) {
     canRestore: dismissed && !over,
     doneOn: !event && !holding && view.completed === true ? (shortDateOf(view.completedAt, today) === '' ? WORDS.completedUnknown : WORDS.completedOn(shortDateOf(view.completedAt, today))) : null,
     created: showCreated === true ? (shortDateOf(view.createdAt, today) === '' ? WORDS.createdUnknown : WORDS.createdOn(shortDateOf(view.createdAt, today))) : null,
-    bell: view.completed !== true && !past && isDate(view.due) && leads.length > 0 ? Object.freeze({ count: leads.length, text: WORDS.reminders(leads.map(leadLabel)) }) : null,
+    bell: (view.completed !== true || holding) && !past && isDate(view.due) && leads.length > 0 ? Object.freeze({ count: leads.length, text: WORDS.reminders(leads.map(leadLabel)) }) : null,
     held: held === true,
   });
 }

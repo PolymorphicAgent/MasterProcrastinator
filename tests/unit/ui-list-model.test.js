@@ -1523,6 +1523,19 @@ describe('cardModel: the completed line, the created line, the bell and the hold
     assert.deepEqual({ ...m({ due: '2026-12-24' }, { held: true }).due }, { ...m({ due: '2026-12-24' }).due });
   });
 
+  test('FX11-10: a held completed task keeps its bell for the hold (the Active bell, like its due label); the end of the hold, or no hold, drops it; an event or a past one is unchanged', () => {
+    const raw = { due: '2026-12-24', reminders: [60, 1440], completed: true, completedAt: dec2 };
+    const held = m(raw, { held: true });
+    assert.deepEqual({ ...held.bell }, { count: 2, text: 'Reminders: 1 hour before, 1 day before' });
+    assert.deepEqual({ ...held.bell }, { ...m({ ...raw, completed: false }).bell }, 'the open task\'s bell');
+    assert.equal(Object.isFrozen(held.bell), true);
+    assert.equal(m(raw).bell, null, 'the hold ended: a completed task has none');
+    assert.equal(m({ ...raw, due: '' }, { held: true }).bell, null, 'no date, no bell');
+    assert.equal(m({ ...raw, reminders: [] }, { held: true }).bell, null, 'no lead time, no bell');
+    assert.equal(cardModelAt(ev({ reminders: [60], completed: true }), ctxAt({ held: true })).bell, null, 'a dismissed event is never held');
+    assert.equal(sameModel(held, m(raw)), false, 'the end of the hold changes the model');
+  });
+
   test('the model with the new fields stays frozen, and the three lines are plain strings', () => {
     const done = m({ completed: true, completedAt: dec2, due: '2026-12-24', reminders: [60] }, { showCreated: true });
     assert.equal(Object.isFrozen(done), true);
