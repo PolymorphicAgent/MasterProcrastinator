@@ -2556,6 +2556,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
   - The type filter in ⋯ (All / Tasks / Events).
   - E2E with classic: an event edited, completed and date-cleared in classic.
 - [ ] **v1.4.1 — Task dates and reminder fields**
+  - **Status (2026-12-22 05:22 UTC):** planning (maps, the brief, three review lenses). Then the build on `v1.4.1-task-dates`.
   - An optional due time for tasks (O7).
   - "overdue N days" and "completed Dec 2" (S4).
   - A small animation on completing (R4).
