@@ -19,6 +19,8 @@
 //   DL4  a write of `mp.settings` at load; the patch built from `settingsView` (the sort and the particles are stored too)
 //   DL6  the clock waking for events only (the label stays `due today` at 14:00:02)
 //   DL7  no hold; the handle removed during the hold; the counts taken from the held sections
+//   DL5b `S.created?.refresh()` dropped from `lookAgain` AND the same-tab hook's refresh dropped (either alone passes: `store.resync()` in `lookAgain` raises a `change` of
+//        `mp.settings`, so each path covers the other; the two are kept as the brief's item 10 gives them)
 //   DL8  `showCreatedOf` ignoring the stored value; the General switch put back on a failed write
 
 import { test, expect } from '@playwright/test';
@@ -295,6 +297,32 @@ test('DL5. another page toggles Show date created: this page\'s cards and its op
   await expect(createdSwitch(dialog)).not.toBeChecked();
   expect(await storedSettings(page)).toEqual({ showCreated: false });
   await other.close();
+});
+
+test('DL5b. a page shown again (pageshow persisted, visibilitychange) reads mp.settings that changed with no storage event: the created lines, the ⋯ item and General\'s switch follow', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', NO_BLOB);
+  await openDates(page);
+  await expect(createdLines(page)).toHaveCount(0);
+  // a write made by this page's own script raises no `storage` event here, which is what a page in the back/forward cache is spared too
+  await page.evaluate(() => localStorage.setItem('mp.settings', '{"showCreated":true}'));
+  await page.waitForTimeout(300); // a negative check: nothing follows by itself
+  await expect(createdLines(page)).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(createdLines(page), 'pageshow persisted').toHaveCount(ACTIVE.length + COMPLETED.length);
+  await moreButton(page).click();
+  await expect(createdMenuItem(page), 'the ⋯ item follows').toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  // and back, through visibilitychange, with Settings open
+  const dialog = await openSettingsDialog(page);
+  await expect(createdSwitch(dialog)).toBeChecked();
+  await page.evaluate(() => localStorage.setItem('mp.settings', '{"showCreated":false}'));
+  await page.waitForTimeout(300);
+  await expect(createdSwitch(dialog)).toBeChecked();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is visible
+  await expect(createdSwitch(dialog), 'visibilitychange: the switch follows').not.toBeChecked();
+  await expect(createdLines(page)).toHaveCount(0);
+  // nothing was written by the page: the two values are the test's own
+  expect(await storedSettings(page)).toEqual({ showCreated: false });
 });
 
 // ---------- DL6: the clock ----------
