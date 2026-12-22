@@ -567,8 +567,11 @@ export async function movesOf(page) {
   });
 }
 
-/** The open task dialog (v1.3.7; v1.4.0 adds the event's titles): New, Edit or View a task or an event (`mp-task`; the question "This item was deleted" is another dialog). */
-export const taskDialog = (page) => page.getByRole('dialog', { name: /^(New|Edit|View) (task|event)$/ });
+/**
+ * The open task dialog (v1.3.7; v1.4.0 adds the event's titles): New, Edit or View a task or an event (`mp-task`; the question "This item was deleted" is another dialog).
+ * Changes on purpose in v1.4.2: the heading of a dialog opened from an insert line names its place (`New task at position 2`), so the pattern takes `at position N`.
+ */
+export const taskDialog = (page) => page.getByRole('dialog', { name: /^(New|Edit|View) (task|event)( at position \d+)?$/ });
 
 /**
  * Open a card's Edit dialog with the mouse: the bar shows on hover (and always on a touch screen), so the card is hovered first. `title` is the card's title;
@@ -836,4 +839,94 @@ export const createdLines = (page) => page.locator('#list .card .metaline .creat
 /** The writes of `mp.settings` that the Storage spy has seen (`openDates` puts the spy on). */
 export async function settingsWriteLog(page) {
   return (await page.evaluate(() => window.__writes)).filter((w) => w.key === 'mp.settings');
+}
+
+// ---------- v1.4.2: the move controls and the insert line ----------
+
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The card's ↑ Move to top button of the bar (in the DOM on every live card; `display: none` at 560 px and narrower, so the locator includes hidden elements: use `isVisible()` to ask). */
+export const topButtonOf = (page, title) => cardOfApp(page, title).first().getByRole('button', { name: `Move to top: ${title}`, exact: true, includeHidden: true });
+
+/** The card's ⇄ Swap with… button of the bar (same visibility as ↑). */
+export const swapButtonOf = (page, title) => cardOfApp(page, title).first().getByRole('button', { name: `Swap with… for ${title}`, exact: true, includeHidden: true });
+
+/** The card's ⋯ button. */
+export const moreOf = (page, title) => cardOfApp(page, title).first().getByRole('button', { name: `More actions for ${title}`, exact: true });
+
+/** The card's insert line's pill (`＋ New task here`): in the card, hit-testable only while the line is hovered or focused (or always on a touch screen). */
+export const insertButtonOf = (page, title) => cardOfApp(page, title).first().locator('.ins .ins-btn');
+
+/** The card's ⋯ menu (`role=menu`), opened by the mouse. */
+async function openMore(page, title) {
+  const card = cardOfApp(page, title).first();
+  await card.hover();
+  const more = moreOf(page, title);
+  await more.click();
+  const menu = page.getByRole('menu', { name: `More actions for ${title}`, exact: true });
+  await expect(menu).toBeVisible();
+  return { more, menu };
+}
+
+/**
+ * Move a card to the top with the mouse: the bar's ↑ where it is shown (the card is hovered first), else ⋯ then Move to top (the `mobile` project, 390 px, hides ↑
+ * and ⇄: the menu has them). `{ force: true }` clicks a control that is `aria-disabled` (it takes the click and answers with its reason). Resolves the control that was
+ * used (↑, or ⋯ in the menu path), for the focus assertions.
+ */
+export async function moveTopOf(page, title, { force = false } = {}) {
+  const card = cardOfApp(page, title).first();
+  await card.hover();
+  const top = topButtonOf(page, title);
+  if (await top.isVisible()) {
+    await top.click({ force });
+    return top;
+  }
+  const { more, menu } = await openMore(page, title);
+  await menu.getByRole('menuitem', { name: 'Move to top', exact: true }).click({ force });
+  return more;
+}
+
+/**
+ * Open a card's Swap picker (the menu `Swap “title” with…`) with the mouse: the bar's ⇄ where it is shown, else ⋯ then Swap with…. Resolves `{ control, picker }`: the
+ * control that was used (⇄, or ⋯) and the picker's locator. `{ force: true }` clicks a control that is `aria-disabled` (no picker opens then).
+ */
+export async function swapOf(page, title, { force = false } = {}) {
+  const card = cardOfApp(page, title).first();
+  await card.hover();
+  const swap = swapButtonOf(page, title);
+  const picker = page.getByRole('menu', { name: `Swap “${title}” with…`, exact: true });
+  if (await swap.isVisible()) {
+    await swap.click({ force });
+    return { control: swap, picker };
+  }
+  const { more, menu } = await openMore(page, title);
+  await menu.getByRole('menuitem', { name: 'Swap with…', exact: true }).click({ force });
+  return { control: more, picker };
+}
+
+/** A picker entry by its card's title (its name is `title #n` or `title #n · event`: the label and the hint, one space). */
+export const swapEntry = (picker, title) => picker.getByRole('menuitem', { name: new RegExp(`^${escapeRe(title)} #\\d+( · event)?$`) });
+
+/** Swap `title` with `other`: `swapOf`, then the entry of `other`. Resolves the control that opened the picker (⇄, or ⋯ in the menu path). */
+export async function pickSwap(page, title, other) {
+  const { control, picker } = await swapOf(page, title);
+  await expect(picker).toBeVisible();
+  await swapEntry(picker, other).click();
+  return control;
+}
+
+/**
+ * Open the insert line under a card with the mouse (the line's gap is hovered: the pill is shown and hit-testable then; on a touch screen it is always there) and click its pill.
+ * Resolves the pill's locator.
+ */
+export async function insertOf(page, title) {
+  const card = cardOfApp(page, title).first();
+  // the pointer and the focus start away from every card: a hovered or focused card's bar (an event's five buttons) can sit over the line above it, and Playwright
+  // checks what is under the target point before it moves the mouse there
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => document.activeElement?.blur());
+  await card.locator('.ins').hover();
+  const pill = insertButtonOf(page, title);
+  await pill.click();
+  return pill;
 }
