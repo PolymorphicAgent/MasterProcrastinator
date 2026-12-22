@@ -2083,6 +2083,9 @@ export function createStore(options) {
       }
       extras.id = id;
       extras.from = from;
+      // v1.4.2 (fix1, FX12-1): top and bottom also record the exact old index, the edge and the list length after the write, so `undoMoves`
+      // can splice the item back to where it was while it still stands at that edge (the neighbour form in `from` cannot name an id-less or null entry)
+      if (edge !== null) Object.assign(extras, { edge, index: at, size: list.length });
       return to === at ? null : list;
     });
   }

@@ -568,6 +568,52 @@ describe('undoMoves of a top or bottom (v1.4.2, item 1)', () => {
       assert.equal(w.read('hw.tasks'), before);
     });
   }
+
+  // v1.4.2 fix loop 1 (FX12-1): the result records `edge`, `index` and `size`, and the Undo splices the item back to `index` while it still stands
+  // at that edge in a list of that length; the neighbour rule (`from`) cannot name an id-less or `null` entry
+  const MIXED = () => [item('t_a'), item('t_x'), { title: 'anon' }, item('t_b')];
+  const NULLY = () => [item('t_a'), null, item('t_x'), { title: 'anon' }, null, item('t_b')];
+  for (const [label, list, id] of [['[A, X, anon, B]', MIXED, 't_x'], ['[A, null, X, anon, null, B]', NULLY, 't_x'], ['[A, X, anon, B] at the end', MIXED, 't_b'], ['[A, X, anon, B] at the start', MIXED, 't_a']]) {
+    for (const [name, place] of [['top', { top: true }], ['bottom', { bottom: true }]]) {
+      test(`exact Undo of a move to the ${name} on ${label} for ${id}: byte for byte, one write`, async () => {
+        const w = storeWorld({ initial: sealedLocal(list()) });
+        const a = await openTab(w);
+        const before = w.read('hw.tasks');
+        const m = await finish(a.store.moveItem(id, place));
+        if (m.status === 'noop') return; // already at that edge: nothing to undo
+        assert.equal(m.status, 'written');
+        assert.deepEqual([m.edge, m.index, m.size], [name, list().findIndex((e) => e !== null && e.id === id), list().length]);
+        const n = storeWrites(w).length;
+        const u = await finish(undoMoves(a.store, [m]));
+        assert.deepEqual([u.status, u.moved], ['written', [id]]);
+        assert.equal(w.read('hw.tasks'), before, 'byte for byte');
+        assert.equal(storeWrites(w).length - n, 2, 'one write: the seal and the list');
+      });
+    }
+  }
+
+  test('another writer added an entry at index 0 after a move to the top: the item is not at the edge, the neighbour rule puts it back', async () => {
+    const w = storeWorld({ initial: sealedLocal([item('t_a'), item('t_x'), item('t_b')]) });
+    const a = await openTab(w);
+    const m = await finish(a.store.moveItem('t_x', { top: true })); // [X, A, B]
+    otherTab(w, [item('t_n'), ...readJSON(w, 'hw.tasks')]); // [N, X, A, B]
+    await settle(400);
+    const u = await finish(undoMoves(a.store, [m]));
+    assert.deepEqual([u.status, u.moved], ['written', ['t_x']]);
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id), ['t_n', 't_a', 't_x', 't_b']);
+  });
+
+  test('the list is longer after the move to the top although the item is still first: the neighbour rule, not the old index', async () => {
+    const w = storeWorld({ initial: sealedLocal(MIXED()) });
+    const a = await openTab(w);
+    const m = await finish(a.store.moveItem('t_x', { top: true })); // [X, A, anon, B]
+    otherTab(w, [...readJSON(w, 'hw.tasks'), item('t_n')]); // [X, A, anon, B, N]
+    await settle(400);
+    const u = await finish(undoMoves(a.store, [m]));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(readJSON(w, 'hw.tasks').map((e) => e.id ?? 'anon'), ['t_a', 'anon', 't_x', 't_b', 't_n']); // the old rule's place, pinned
+  });
+
 });
 
 describe('undoSwap (v1.4.2, item 3)', () => {

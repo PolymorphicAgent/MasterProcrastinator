@@ -285,15 +285,25 @@ function checkMoveResults(results) {
  * place `from` recorded, by `moveInList`; gone is `missing`, an inline item `skipped` (the store's guard does not see a move). Reports into
  * `report` and changes `list` in place.
  */
-function putBack(list, id, from, report) {
+function putBack(list, id, from, report, exact) {
   const at = findItemIndex(list, id);
   if (at < 0) {
     report.missing.push(id);
     return;
   }
   const item = list[at];
+  // an inline item, or an id another entry holds too (the first entry might not be the one that was moved), is skipped
   if (holdsInlineData(item)) {
     report.skipped.push(id);
+    return;
+  }
+  // v1.4.2 (fix1, FX12-1): a top or bottom result's exact inverse: still at the edge it moved to and the list is as long as the write left it
+  if (exact && at === (exact.edge === 'top' ? 0 : exact.size - 1) && list.length === exact.size) {
+    if (at !== exact.index) {
+      list.splice(at, 1);
+      list.splice(exact.index, 0, item);
+      report.moved.push(id);
+    }
     return;
   }
   const to = moveInList(list, item, { before: from.before ?? [], after: from.after ?? [] });
@@ -302,7 +312,9 @@ function putBack(list, id, from, report) {
 
 /**
  * Undoes `moveItem` results (each `written`, with `id` and `from: { before, after }`) in one `mutateTasks` write, in reverse order: each item
- * goes back to the place its result recorded, by classic's rule (`moveInList`). There is no compare-and-swap: the order holds no data, and an
+ * goes back to the place its result recorded, by classic's rule (`moveInList`); a v1.4.2 top or bottom result (`edge`, `index`, `size`) first
+ * tries the exact inverse: while the item still stands at that edge and the list is `size` long it is spliced back to `index` (an id-less or
+ * `null` entry next to it cannot be named in `from`), else the neighbour rule. An id held by more than one object entry is `skipped`. There is no compare-and-swap: the order holds no data, and an
  * item another tab moved since goes back to where this action found it. A result with no id is reported `missing` as `null` without a lookup;
  * an inline item is skipped (the store's guard does not see a move). Stamps nothing (§4.3: reordering is not a content change).
  *
@@ -323,7 +335,7 @@ export async function undoMoves(store, results) {
         report.missing.push(null);
         continue;
       }
-      putBack(list, r.id, r.from, report);
+      putBack(list, r.id, r.from, report, (r.edge === 'top' || r.edge === 'bottom') && isIndex(r.index) && isIndex(r.size) ? r : null);
     }
     return report.moved.length > 0 ? list : null;
   };
