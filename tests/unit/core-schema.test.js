@@ -343,6 +343,19 @@ describe('the item field table', () => {
     assert.equal(ITEM_FIELDS.reminders.valid([1440, 60]), false);
     assert.equal(ITEM_FIELDS.reminders.valid([60, 60]), false);
   });
+
+  // v1.4.1, item 1: the 10-entry and 365-day limits are the dialog's only. A list an import or a hand edit stored (a 0, a value past a year)
+  // is valid for the schema, is shown in full and is not marked unknown. Mutation (scratch copy): a 525600 cap in `cleanReminders` and
+  // `remindersValid` makes this row fail.
+  test('reminders: no upper bound and no count cap in the schema (an imported [0, 600000] and an 11-entry list are kept whole)', () => {
+    const eleven = Array.from({ length: 11 }, (_, i) => i + 1);
+    for (const stored of [[0, 600000], [0], [525601], eleven]) {
+      const v = view({ reminders: stored });
+      assert.deepEqual([...v.reminders], stored, JSON.stringify(stored));
+      assert.deepEqual([...v.unknown], [], JSON.stringify(stored));
+      assert.equal(ITEM_FIELDS.reminders.valid(stored), true, JSON.stringify(stored));
+    }
+  });
 });
 
 describe('the item view', () => {
