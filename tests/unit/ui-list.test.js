@@ -2668,6 +2668,30 @@ describe('the hold of a checked-off task (item 7; R4)', () => {
     assert.equal(m.card('One'), li, 'still the same element');
   });
 
+  test('FX11-4: the first check-off: while it is held the Completed section never reads "Nothing completed yet." under a count of 1; it shows again if the hold ends by an Undo', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })], holdMs: () => 600 });
+    completing(m);
+    const emptyOf = () => m.completedUl().find((n) => n.classList.contains('empty'))[0];
+    assert.equal(emptyOf().hidden, false, 'no completed task yet: the sentence shows');
+    controlOf(m.card('One'), 'chk').click();
+    await microtasks();
+    assert.equal(summaryOf(m), 'Completed (1)');
+    assert.equal(emptyOf().hidden, true, 'held: the count says 1, so the sentence is hidden');
+    mock.timers.tick(599);
+    assert.equal(emptyOf().hidden, true);
+    mock.timers.tick(1);
+    assert.deepEqual(m.titles('completed'), ['One']);
+    assert.equal(emptyOf().hidden, true, 'moved: the section holds the card');
+    // an Undo ends a hold: the list is empty of completed tasks again and says so
+    const u = mount({ list: [task('a', { title: 'One' })], holdMs: () => 600 });
+    completing(u);
+    controlOf(u.card('One'), 'chk').click();
+    await microtasks();
+    u.store.setList([task('a', { title: 'One' })]);
+    assert.equal(summaryOf(u), 'Completed (0)');
+    assert.equal(u.completedUl().find((n) => n.classList.contains('empty'))[0].hidden, false, 'an Undo: nothing is completed, the sentence shows');
+  });
+
   test('the focus on the held card\'s checkbox moves with the card at the end of the hold, by the focus rule', async () => {
     const m = mount({ list: three(), holdMs: () => 600 });
     completing(m);

@@ -363,11 +363,13 @@ export function createList(doc, options = {}) {
 
     const wanted = new Set();
     const plan = { active: [], completed: [], past: [] };
+    let heldDrawn = 0; // held completed cards drawn in Active: the Completed section is not empty while one waits for its move (FX11-4)
     for (const name of SECTIONS) {
       for (const view of arranged[name]) {
         const key = keyOf.get(view);
         const held = holds.has(key) && view.completed === true;
         const model = cardModel(view, { ...base, key, held });
+        if (held) heldDrawn += 1;
         wanted.add(key);
         let entry = cards.get(key);
         if (entry !== undefined && !sameModel(modelOf(entry.li), model)) {
@@ -401,7 +403,7 @@ export function createList(doc, options = {}) {
 
     const searching = query !== '';
     setEmpty(activeEmpty, plan.active.length === 0, state.readOnly === 'unreadable' ? WORDS.unreadableList : searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyActive);
-    setEmpty(completedEmpty, plan.completed.length === 0, searching ? WORDS.noMatches : WORDS.emptyCompleted);
+    setEmpty(completedEmpty, plan.completed.length === 0 && heldDrawn === 0, searching ? WORDS.noMatches : WORDS.emptyCompleted);
     setEmpty(pastEmpty, plan.past.length === 0, searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyPast);
     // The counts are the sections' unfiltered sizes: Completed counts completed tasks only (a completed event is a dismissed one, in Past).
     const past = views.filter((v) => isPastEvent(v, base.now)).length;
