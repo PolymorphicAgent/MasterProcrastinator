@@ -8,10 +8,12 @@
 // date's section and classic's "due today" and "overdue" read the same in every run. What the fixture `v2-events` puts where at that moment is in events-list.spec.js.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   ET2  the list not redrawn on a `storage` event (the badge and the label stay)
+//   ET1  the dialog never sending `endTime` (the new event is stored without its end)
+//   ET2  the list not redrawn on a store change, which a `storage` event is (the badge and the label stay); ET6b fails on it too
 //   ET3  the clock writing `completed: true` on an over event (classic then shows it completed, not overdue)
 //   ET4  "event" decided by `due !== ''` (an event whose date classic cleared turns into a task card)
 //   ET5  an Undo that writes the whole item (classic's title is overwritten)
+//   ET6  a `missing` result that says nothing (no toast)
 //   ET7  `clearPastEvents` writing the list without the seal (classic's Put back opens)
 //   ET8  an import that drops `endTime`
 
@@ -255,7 +257,7 @@ test('ET5. A dismisses, classic edits the title, A\'s Undo restores only complet
 
 // ---------- ET6: a stale A, and a Past event classic deletes ----------
 
-test('ET6. a stale A dismisses an event classic deleted: the item is missing, nothing is written; classic deletes a Past event: A\'s count drops from the storage event', async ({ page, context }) => {
+test('ET6. a stale A dismisses an event classic deleted: the item is missing, nothing is written', async ({ page, context }) => {
   const { b } = await openBoth(page, context, [SYNC(), OVER(), GONE(), item('t_task', 'A plain task')], { stale: true });
   const dialogs = answerDialogs(b, true);
   await classicCard(b, 'Team sync').locator('.delete-btn').click();
@@ -271,7 +273,7 @@ test('ET6. a stale A dismisses an event classic deleted: the item is missing, no
   expect(await rawList(page), 'the stored list is what classic left').toBe(after);
 });
 
-test('ET6b. classic deletes an over event that is in A\'s Past: A\'s count and cards follow without a reload', async ({ page, context }) => {
+test('ET6b. classic deletes an over event that is in A\'s Past: A\'s count drops by one from the storage event and its cards follow', async ({ page, context }) => {
   const { b } = await openBoth(page, context, [SYNC(), OVER(), GONE(), item('t_task', 'A plain task')]);
   await expect(pastSummary(page)).toHaveText(WORDS.pastSummary(2));
   const dialogs = answerDialogs(b, true);
