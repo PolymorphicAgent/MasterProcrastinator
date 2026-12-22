@@ -285,7 +285,10 @@ for (const [width, height] of [[1024, 768], [768, 1024]]) {
         expect(await pill.evaluate((el) => getComputedStyle(el).opacity), `${title}: shown at rest`).toBe('1');
         const p = await pillOf(page, title);
         expect(p.height).toBeGreaterThanOrEqual(24);
-        expect(await pillHit(page, title, p.centre.x, p.centre.y), `${title}: the next card's bar does not cover the pill's centre`).toBe(true);
+        // the whole height of the pill at its centre column, not only its middle row: the next card's bar starts a few pixels above that card's top edge
+        for (const y of [p.y + 3, p.centre.y, p.y + p.height - 3]) {
+          expect(await pillHit(page, title, p.centre.x, y), `${title}: the next card's bar does not cover the pill (y ${Math.round(y - p.y)} of ${Math.round(p.height)})`).toBe(true);
+        }
         await pill.tap();
         const dialog = taskDialog(page);
         await expect(dialog).toHaveAccessibleName(`New task at position ${position}`);
