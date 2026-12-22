@@ -322,6 +322,11 @@ export function createList(doc, options = {}) {
             removeEntry(key, entry);
             entry = undefined;
           } else {
+            const was = modelOf(entry.li);
+            if (was.kind !== model.kind || was.past !== model.past) { // the card is rebuilt, its ⋯ replaced: its open menu would stay behind, cut off from it (FX10-2)
+              const more = controlOf(entry.li, 'more');
+              if (more !== null && isMenuOpen(more)) closeMenu();
+            }
             updateCard(entry.li, model);
           }
         }

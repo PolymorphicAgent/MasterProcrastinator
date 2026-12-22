@@ -2225,6 +2225,27 @@ describe('the list with events (item 10): three sections, the clock, the focus r
     m.ui.destroy();
   });
 
+  test('FX10-2: a card whose ⋯ menu is open is moved to Past by the clock (or rebuilt by a kind change from another tab): the menu is closed, no menu is left, the focus is on a control', () => {
+    const menusOf = (m) => m.doc.body.find((n) => n.classList.contains('menu'));
+    const m = mount({ list: [ev('e', { title: 'Meeting' }), ev('f', { title: 'Later', due: '2026-12-25' }), task('t', { title: 'Task' })] });
+    controlOf(m.card('Meeting'), 'more').click();
+    assert.equal(menusOf(m).length, 1);
+    mock.timers.tick(6 * HOUR + 1500); // the end of the 14:00 to 16:00 event: it goes to Past
+    assert.deepEqual(m.titles('past'), ['Meeting']);
+    assert.equal(menusOf(m).length, 0, 'no menu is left behind, anchored to a replaced button');
+    assert.ok(m.doc.activeElement !== null && m.doc.activeElement !== m.doc.body, 'the focus is on a control');
+    assert.ok(m.root.contains(m.doc.activeElement) && m.doc.activeElement.isConnected, 'in the list');
+    m.ui.destroy();
+    // a kind change in the same section: the rebuilt card's ⋯ takes the focus, the old menu is closed
+    const n = mount({ list: [task('a', { title: 'Alpha' }), task('b', { title: 'Beta' })] });
+    controlOf(n.card('Alpha'), 'more').click();
+    assert.equal(menusOf(n).length, 1);
+    n.store.setList([ev('a', { title: 'Alpha', due: '2026-12-30' }), task('b', { title: 'Beta' })]); // (the mocked clock is past 16:00 now)
+    assert.equal(menusOf(n).length, 0);
+    assert.equal(n.doc.activeElement, controlOf(n.card('Alpha'), 'more'));
+    n.ui.destroy();
+  });
+
   test('onClock is optional and a throwing one is rethrown from a timer, not into the clock', () => {
     const m = mount({ list: [task('a', { title: 'A' })], onClock: () => { throw new Error('page failed'); } });
     assert.throws(() => mock.timers.tick(14 * HOUR + 1500), /page failed/);
