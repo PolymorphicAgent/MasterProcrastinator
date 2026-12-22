@@ -86,7 +86,7 @@ describe('the new app imports only what production serves', () => {
 
   test('the scan sees the imports of main.js (it is not vacuous)', () => {
     const found = specifiers(stripComments(readSrc()['src/main.js']));
-    for (const want of ['./core/store.js', './core/adapters.js', './version.js', './ui/preview-banner.js']) assert.ok(found.includes(want), want);
+    for (const want of ['./core/store.js', './core/adapters.js', './version.js', './ui/preview-banner.js', './ui/select-mode.js']) assert.ok(found.includes(want), want);
   });
 
   const files = new Set(['src/core/store.js', 'src/ui/a.js', 'tests/harness/core.js', 'src/version.js', 'package.json']);

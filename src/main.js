@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -37,9 +37,10 @@ import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
 import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl } from './ui/sort.js';
 import { createList } from './ui/list.js';
-import { COMPLETE_HOLD_MS, storeReason } from './ui/list-model.js';
+import { COMPLETE_HOLD_MS, WORDS, storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
-import { wireExportKey, wireNewKey } from './ui/keyboard.js';
+import { wireExportKey, wireNewKey, wireSelectEsc } from './ui/keyboard.js';
+import { createSelectMode } from './ui/select-mode.js';
 import { dragActive } from './ui/pointer-drag.js';
 import { runFirstLoad } from './ui/firstload.js';
 import { createExporter } from './ui/exporter.js';
@@ -75,13 +76,16 @@ const theme = createThemeEngine(document);
 
 /**
  * The toolbar ⋯ menu (v1.3.6, F3's order, the items of later versions left out): where search, filter and sort went, then (v1.3.8) Export all tasks, then Settings.
- * v1.4.1 (item 10): it starts with "Show date created", a checkbox item over the page's `created` control (F3; Select items joins above it in v1.4.3), then a separator.
+ * v1.4.1 (item 10): it starts with "Show date created", a checkbox item over the page's `created` control (F3), then a separator. v1.4.3 (item 12): "Select items" (hint
+ * `multi-select`; "Exit select mode" while select mode is on) is first, above "Show date created", with no separator between them.
  * "Filter…" (hint `by type`, v1.4.0) opens the search bar on the type select. Export is the page's one exporter: disabled with a
  * reason while an export runs.
  */
 function moreItems(settings) {
   const exporting = S.exporter !== null && S.exporter.running();
+  const selecting = S.select !== null && S.select.selecting();
   return [
+    { label: selecting ? WORDS.menuSelectExit : WORDS.menuSelect, hint: WORDS.menuSelectHint, onSelect: () => { if (S.select !== null && !S.dead) S.select.toggle(); } },
     { label: 'Show date created', checked: S.created.state().on, onSelect: toggleCreated },
     '-',
     { heading: 'Where did these go?' },
@@ -132,6 +136,7 @@ const S = {
   created: null,
   search: null,
   list: null,
+  select: null,
   storage: null,
   io: null,
   exporter: null,
@@ -465,8 +470,8 @@ async function start() {
     onMore: (anchor, { focus }) => (isMenuOpen(anchor)
       ? closeMenu()
       : openMenu(document, anchor, moreItems(settings), { focus })),
-    // v1.4.3: ☑ Select does nothing yet (Part 4b wires select mode); 🔍 Search opens the search bar with the field focused and remembers the button for Close.
-    onSelect: () => {},
+    // v1.4.3: ☑ Select toggles select mode (`S.select`, built with the list below); 🔍 Search opens the search bar with the field focused and remembers the button for Close.
+    onSelect: () => { if (S.select !== null && !S.dead) S.select.toggle(); },
     onSearch: (button) => S.list.openSearch('search', button),
   });
   // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort and type-filter controls over the mode's own
@@ -529,6 +534,15 @@ async function start() {
     raster,
     onExport: () => S.exporter.run(),
     onClock: clockWake,
+  });
+  // Select mode (v1.4.3, items 11 and 12), over the list: it owns `body.selecting`, the bulk bar and the four bulk actions; Esc leaves it (keyboard.js's guards).
+  S.select = createSelectMode(document, { store, list: S.list, shell });
+  wireSelectEsc(document, window, {
+    onEsc: () => S.select.off(),
+    active: () => S.select !== null && S.select.selecting(),
+    dragActive,
+    menuOpen: () => document.querySelector('.menu[role="menu"]') !== null,
+    live: () => !S.dead,
   });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {

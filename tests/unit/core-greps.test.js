@@ -659,6 +659,8 @@ const PREVIEW_FILES = [
   // v1.3.8: the Data tab and every surface over stored data (skipped while missing; Part 1 writes the whole list, the later parts only create the files)
   'src/core/previewcopy.js', 'src/ui/data-model.js', 'src/ui/download.js', 'src/ui/exporter.js', 'src/ui/notices.js', 'src/ui/foreign.js',
   'src/ui/import.js', 'src/ui/settings/data.js',
+  // v1.4.3: select mode and the bulk bar
+  'src/ui/select-mode.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -2033,9 +2035,10 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // v1.3.6 (Part 3): the list rules.
 
-/** The eight files of the list and its pieces, and (v1.3.7) the three of the task dialog's UI. */
+/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI and (v1.4.3) select mode. */
 const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
-  'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js'];
+  'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js',
+  'src/ui/select-mode.js']; // v1.4.3: select mode (item 11)
 /** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
 const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
 const SRC_FILES = ['src/ui/card.js'];
@@ -2220,8 +2223,10 @@ describe('list: every write is a store operation, and the list files put no mark
     assert.deepEqual(listUses(sources), []);
   });
 
-  test('the eleven files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
+  test('the twelve files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
     const sources = readSources();
+    assert.equal(LIST_FILES.length, 12, 'v1.4.3 adds src/ui/select-mode.js to the eleven');
+    assert.ok(LIST_FILES.includes('src/ui/select-mode.js'));
     for (const f of LIST_FILES) {
       assert.ok(Object.hasOwn(sources, f), f);
       assert.ok(PREVIEW_FILES.includes(f), `${f} is in PREVIEW_FILES`);
