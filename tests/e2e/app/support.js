@@ -1077,3 +1077,30 @@ export async function openSelectList(page, list, { now = SELECT_NOW, config = nu
   await storeIdle(page);
   return { blobs };
 }
+
+/** A fixture's list and files, read from disk (`{ list, files }`): for a spec that builds its own list from a fixture's items with `seedList`. */
+export const fixtureItems = (name) => readFixture(name);
+
+/**
+ * Record every `completing` class a card ever gets (an init script: call it before the first navigation; v1.4.1's check-off hold sets it): `completingLog(page)` is the
+ * list of the texts of those cards, empty when no card was ever held.
+ */
+export function watchCompleting(page) {
+  return page.addInitScript(() => {
+    window.__completing = [];
+    const note = (el) => {
+      if (el instanceof Element && el.matches('li.card') && el.classList.contains('completing')) window.__completing.push(el.textContent.slice(0, 20));
+    };
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes') note(r.target);
+        for (const added of r.addedNodes) {
+          note(added);
+          if (added instanceof Element) added.querySelectorAll('li.card').forEach(note);
+        }
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  });
+}
+
+export const completingLog = (page) => page.evaluate(() => window.__completing);
