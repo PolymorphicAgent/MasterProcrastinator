@@ -2087,6 +2087,25 @@ describe('the list with events (item 10): three sections, the clock, the focus r
     assert.equal(detailsOf(m, 2).children[0].textContent, 'Past & dismissed events (3)', 'the section is hidden, its count is not filtered');
   });
 
+  test('FX10-6: Active\'s empty text is No matches. while a type filter is on (as Past\'s), the empty list\'s own text without one', () => {
+    const m = mount({ list: [task('t1', { title: 'Task one' })] });
+    assert.deepEqual(m.titles('active'), ['Task one']);
+    m.filter.follow('events');
+    assert.deepEqual(m.titles('active'), []);
+    assert.equal(emptyOf(m.activeUl()).textContent, WORDS.noMatches);
+    assert.equal(emptyOf(m.activeUl()).hidden, false);
+    m.filter.follow('all');
+    assert.equal(emptyOf(m.activeUl()).hidden, true);
+    const e = mount({ list: [] });
+    assert.equal(emptyOf(e.activeUl()).textContent, WORDS.emptyActive, 'no filter: still the empty list');
+    e.filter.follow('tasks');
+    assert.equal(emptyOf(e.activeUl()).textContent, WORDS.noMatches);
+    const u = mount({ list: [], store: undefined });
+    u.store.setState({ readOnly: 'unreadable' });
+    u.filter.follow('events');
+    assert.equal(emptyOf(u.activeUl()).textContent, WORDS.unreadableList, 'an unreadable list keeps its own text');
+  });
+
   test('the query finds an event by its location, and never a task by a stored location', () => {
     const m = mount({ list: [ev('e', { title: 'Sync', location: 'Atrium B' }), task('t', { title: 'Plain', location: 'Atrium B' })] });
     m.el('search-input').value = 'atrium';

@@ -344,6 +344,18 @@ test('EL5. the type filter: Events and Tasks in the bar, one write of mp.setting
   expect(await settingsWrites(page)).toHaveLength(1);
 });
 
+test('EL5b. Active\'s empty text says No matches. while a type filter hides every item, and the empty list still says it is empty (FX10-6)', async ({ page }) => {
+  await seedList(page, [item('t_a', 'Task A'), item('t_b', 'Task B')], { local: { 'mp.settings': { filterType: 'events' } } });
+  await page.clock.setFixedTime(NOW);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(page.locator('#search-bar')).toBeVisible();
+  await expect(page.locator('#list .active-cards .empty')).toHaveText(WORDS.noMatches);
+  await typeSelect(page).selectOption('tasks');
+  await titlesAre(page, 'active', ['Task A', 'Task B']);
+  await expect(page.locator('#list .active-cards .empty')).toBeHidden();
+});
+
 // ---------- EL6: the query ----------
 
 test('EL6. the query matches an event\'s location, in Active and in Past', async ({ page }) => {

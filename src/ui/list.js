@@ -346,7 +346,7 @@ export function createList(doc, options = {}) {
     place(pastUl, pastEmpty, plan.past);
 
     const searching = query !== '';
-    setEmpty(activeEmpty, plan.active.length === 0, state.readOnly === 'unreadable' ? WORDS.unreadableList : searching ? WORDS.noMatches : WORDS.emptyActive);
+    setEmpty(activeEmpty, plan.active.length === 0, state.readOnly === 'unreadable' ? WORDS.unreadableList : searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyActive);
     setEmpty(completedEmpty, plan.completed.length === 0, searching ? WORDS.noMatches : WORDS.emptyCompleted);
     setEmpty(pastEmpty, plan.past.length === 0, searching || type !== 'all' ? WORDS.noMatches : WORDS.emptyPast);
     // The counts are the sections' unfiltered sizes: Completed counts completed tasks only (a completed event is a dismissed one, in Past).
