@@ -234,7 +234,7 @@ const DIALOG_SCENES = [
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toBeFocused();
       // Save with no title: the error sits under the field, which is marked (the look of fix1's U7-1), and the untouched color says it is the theme's
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(dialog.locator('.task-error')).toBeVisible();
+      await expect(dialog.locator('.task-error:visible')).toBeVisible();
       await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(dialog.locator('.task-color-note')).toBeVisible();
       await dialogPicturesSettled(page);
