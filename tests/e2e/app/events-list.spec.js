@@ -16,6 +16,7 @@
 //   EL2  a dismiss that writes no `completedAt`
 //   EL5  the filter written at load
 //   EL12 targets taken from every past view (the held and the repeated ones too)
+//   EL13 the 560 px block's `white-space: nowrap` and `flex-wrap` left out of the bar (Edit and Dismiss break mid-word at 320 and 340 px)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -537,4 +538,29 @@ test('EL12b. the inline event and an event that shares an id stay, and the row s
   await expect(clear).toHaveAttribute('aria-disabled', 'true');
   await undoButton(page).click();
   await expect.poll(() => rawList(page)).toBe(seeded);
+});
+
+// ---------- EL13: the action bar at 320 and 340 px (FX10-4) ----------
+
+test('EL13. the event card\'s action bar never breaks a word at 340 and 320 px: every button is one line', async ({ page }) => {
+  await openEvents(page);
+  await pastSummary(page).click();
+  await completedSummary(page).click();
+  for (const width of [360, 340, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const heights = [];
+    for (const title of ['Team sync', 'Career fair', 'Return library books']) {
+      const card = cardOfApp(page, title).first();
+      await card.scrollIntoViewIfNeeded();
+      const bar = await card.locator('.acts button').evaluateAll((els) => els.map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, h: Math.round(el.getBoundingClientRect().height), lines: el.getClientRects().length, wrap: getComputedStyle(el).whiteSpace })));
+      expect(bar.length, `${title}: the bar has buttons`).toBeGreaterThan(1);
+      for (const b of bar) {
+        expect(b.wrap, `${width} px, ${title}: ${b.name} does not wrap its text`).toBe('nowrap');
+        heights.push(b.h);
+      }
+    }
+    expect(Math.max(...heights), `${width} px: every bar button is one line of text (a task card's are 32 px, two lines are 51 px), got ${heights}`).toBeLessThanOrEqual(34);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `${width} px: the page does not scroll sideways`).toBeLessThanOrEqual(0);
+  }
 });

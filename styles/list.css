@@ -408,10 +408,13 @@ ul.cards {
     box-shadow: none;
     opacity: 1;
     pointer-events: auto;
+    flex-wrap: wrap; /* an event's Edit, Dismiss and ⋯ at 320 px: the bar goes to two rows, never breaks a word (FX10-4) */
   }
 
   .card .acts button {
     border: 1px solid var(--border);
+    white-space: nowrap;
+    flex: none;
   }
 }
 
