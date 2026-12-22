@@ -15,6 +15,12 @@
 //   - `countsOf` without the `now` check (the TypeError row fails)
 //   - `past` ignored in `countsOf` (the over, dismissed and clock rows fail)
 //   - `#event-button`'s click never calling `onNewEvent` (the toolbar and shell rows fail)
+// v1.4.3 (item 8; shown failing in a scratch copy, never committed):
+//   - `#select-button`'s click calling `onSearch`, or `#search-button`'s calling `onSelect` (the v1.4.3 toolbar and shell rows fail)
+//   - `onSearch` called without the button (the opener row fails)
+//   - `setSearchShown` setting `hidden` the wrong way round (the show / hide rows fail)
+//   - `setSelectPressed` leaving `aria-pressed` alone or writing it on every call (the pressed rows fail)
+//   - `#select-button` or `#search-button` left out of `SHELL_IDS` (the missing-id rows fail)
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -162,7 +168,7 @@ function fakeElement() {
 
 const SHELL_IDS = [
   'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
-  'active-count', 'more-button', 'toasts',
+  'active-count', 'more-button', 'toasts', 'select-button', 'search-button',
 ];
 
 function fakeDoc(ids = SHELL_IDS) {
@@ -413,11 +419,63 @@ describe('wireToolbar', () => {
     assert.deepEqual(calls, [0], 'a setHandlers without onNewEvent clears it');
   });
 
+  test('v1.4.3: ☑ Select and 🔍 Search are inert until setHandlers gives them onSelect and onSearch; onSearch gets the Search button (the search bar\'s opener)', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    const select = doc.els.get('select-button');
+    const search = doc.els.get('search-button');
+    const calls = [];
+    select.fire('click');
+    search.fire('click');
+    assert.deepEqual(calls, [], 'no handler: nothing happens');
+    toolbar.setHandlers({ onSelect: (...args) => calls.push(['select', args.length]), onSearch: (...args) => calls.push(['search', args.length, args[0] === search]) });
+    select.fire('click');
+    search.fire('click');
+    assert.deepEqual(calls, [['select', 0], ['search', 1, true]]);
+    assert.equal(select.listenerCount('click'), 1, 'wired once');
+    assert.equal(search.listenerCount('click'), 1, 'wired once');
+    toolbar.setHandlers({ onMore: () => {} });
+    select.fire('click');
+    search.fire('click');
+    assert.equal(calls.length, 2, 'a setHandlers without them clears both');
+  });
+
+  test('v1.4.3: setSearchShown toggles the Search button\'s hidden and setSelectPressed Select\'s aria-pressed, each a write only when it changes', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    const select = doc.els.get('select-button');
+    const search = doc.els.get('search-button');
+    search.hidden = true; // the page's markup
+    select.setAttribute('aria-pressed', 'false');
+    const attrWrites = select.writes.attr;
+    toolbar.setSearchShown(true);
+    assert.equal(search.hidden, false);
+    toolbar.setSearchShown(false);
+    assert.equal(search.hidden, true);
+    toolbar.setSelectPressed(false);
+    assert.equal(select.writes.attr, attrWrites, 'the markup already says false: no write');
+    toolbar.setSelectPressed(true);
+    assert.equal(select.getAttribute('aria-pressed'), 'true');
+    toolbar.setSelectPressed(true);
+    assert.equal(select.writes.attr, attrWrites + 1, 'the same value again: no second write');
+    toolbar.setSelectPressed(false);
+    assert.equal(select.getAttribute('aria-pressed'), 'false');
+    for (const bad of ['true', 1, null, undefined]) {
+      assert.throws(() => toolbar.setSearchShown(bad), (e) => e instanceof TypeError && /setSearchShown/.test(e.message) && /on/.test(e.message));
+      assert.throws(() => toolbar.setSelectPressed(bad), (e) => e instanceof TypeError && /setSelectPressed/.test(e.message) && /on/.test(e.message));
+    }
+  });
+
   test('argument checks', () => {
+    const all = ['active-count', 'more-button', 'event-button', 'select-button', 'search-button'];
+    assert.throws(() => wireToolbar(fakeDoc(all.filter((id) => id !== 'select-button'))), (e) => e instanceof TypeError && /#select-button/.test(e.message));
+    assert.throws(() => wireToolbar(fakeDoc(all.filter((id) => id !== 'search-button'))), (e) => e instanceof TypeError && /#search-button/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['more-button', 'event-button'])), (e) => e instanceof TypeError && /active-count/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['active-count', 'event-button'])), (e) => e instanceof TypeError && /more-button/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['active-count', 'more-button'])), (e) => e instanceof TypeError && /event-button/.test(e.message));
     const toolbar = wireToolbar(fakeDoc());
+    assert.throws(() => toolbar.setHandlers({ onSelect: 3 }), (e) => e instanceof TypeError && /onSelect/.test(e.message));
+    assert.throws(() => toolbar.setHandlers({ onSearch: 'x' }), (e) => e instanceof TypeError && /onSearch/.test(e.message));
     assert.throws(() => toolbar.setHandlers({ onMore: 3 }), TypeError);
     assert.throws(() => toolbar.setHandlers({ onNewEvent: 3 }), (e) => e instanceof TypeError && /onNewEvent/.test(e.message));
     assert.throws(() => toolbar.render({}), TypeError);
@@ -464,6 +522,39 @@ describe('createShell', () => {
     }
   });
 
+  test('v1.4.3: ready also installs onSelect and onSearch (inert before it); setSearchShown and setSelectPressed work at any time', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
+    try {
+      const doc = fakeDoc();
+      const calls = [];
+      const shell = createShell(doc, { onToggleTheme: () => {} });
+      const search = doc.els.get('search-button');
+      const select = doc.els.get('select-button');
+      search.hidden = true;
+      select.setAttribute('aria-pressed', 'false');
+      select.fire('click');
+      search.fire('click');
+      assert.deepEqual(calls, [], 'inert before ready');
+      shell.setSearchShown(true);
+      shell.setSelectPressed(true);
+      assert.equal(search.hidden, false);
+      assert.equal(select.getAttribute('aria-pressed'), 'true');
+      shell.ready({ onSelect: () => calls.push('select'), onSearch: (button) => calls.push(button === search ? 'search' : 'wrong button') });
+      select.fire('click');
+      search.fire('click');
+      assert.deepEqual(calls, ['select', 'search']);
+      shell.setSelectPressed(false);
+      shell.setSearchShown(false);
+      assert.equal(select.getAttribute('aria-pressed'), 'false');
+      assert.equal(search.hidden, true);
+      assert.throws(() => shell.setSearchShown('yes'), (e) => e instanceof TypeError && /setSearchShown/.test(e.message));
+      assert.throws(() => shell.setSelectPressed(undefined), (e) => e instanceof TypeError && /setSelectPressed/.test(e.message));
+      assert.ok(Object.isFrozen(shell));
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
   test('ready checks its handlers before it changes anything, and takes no argument at all', () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
     try {
@@ -471,6 +562,8 @@ describe('createShell', () => {
       const shell = createShell(doc, { onToggleTheme: () => {} });
       assert.throws(() => shell.ready({ onNew: 'x' }), (e) => e instanceof TypeError && /onNew/.test(e.message));
       assert.throws(() => shell.ready({ onNewEvent: 'x' }), (e) => e instanceof TypeError && /onNewEvent/.test(e.message));
+      assert.throws(() => shell.ready({ onSelect: 'x' }), (e) => e instanceof TypeError && /onSelect/.test(e.message));
+      assert.throws(() => shell.ready({ onSearch: 3 }), (e) => e instanceof TypeError && /onSearch/.test(e.message));
       shell.ready(); // a failed call did not use the one call
     } finally {
       mock.timers.reset();

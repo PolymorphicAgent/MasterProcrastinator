@@ -9,12 +9,14 @@ import { wireToolbar } from './toolbar.js';
 
 const SHELL_IDS = Object.freeze([
   'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
-  'active-count', 'more-button', 'toasts',
+  'active-count', 'more-button', 'toasts', 'select-button', 'search-button',
 ]);
 
 /**
  * Check that the page holds every id of the shell (a TypeError naming the first missing one), wire the header, the toolbar and the date, and return
- * frozen { render(views, now), ready({ onNew, onNewEvent, onSettings, onMore }) }.
+ * frozen { render(views, now), ready({ onNew, onNewEvent, onSettings, onMore, onSelect, onSearch }), setSearchShown(on), setSelectPressed(on) }.
+ * v1.4.3 (item 8): ☑ Select and 🔍 Search answer only from `ready` too; `setSearchShown` shows or hides the Search button (the toolbar Search setting) and
+ * `setSelectPressed` sets ☑ Select's `aria-pressed`; both work at any time (static markup, no handler involved).
  */
 export function createShell(doc, { onToggleTheme } = {}) {
   for (const id of SHELL_IDS) {
@@ -30,14 +32,20 @@ export function createShell(doc, { onToggleTheme } = {}) {
       renderProgress(doc, counts);
       toolbar.render(counts);
     },
-    ready({ onNew, onNewEvent, onSettings, onMore } = {}) {
+    ready({ onNew, onNewEvent, onSettings, onMore, onSelect, onSearch } = {}) {
       if (isReady) throw new TypeError('ready: the shell is ready already');
-      for (const [name, value] of [['onNew', onNew], ['onNewEvent', onNewEvent], ['onSettings', onSettings], ['onMore', onMore]]) {
+      for (const [name, value] of [['onNew', onNew], ['onNewEvent', onNewEvent], ['onSettings', onSettings], ['onMore', onMore], ['onSelect', onSelect], ['onSearch', onSearch]]) {
         if (value !== undefined && typeof value !== 'function') throw new TypeError(`ready: ${name} must be a function or undefined`);
       }
       isReady = true;
       header.setHandlers({ onNew, onSettings });
-      toolbar.setHandlers({ onMore, onNewEvent });
+      toolbar.setHandlers({ onMore, onNewEvent, onSelect, onSearch });
+    },
+    setSearchShown(on) {
+      toolbar.setSearchShown(on);
+    },
+    setSelectPressed(on) {
+      toolbar.setSelectPressed(on);
     },
   });
 }

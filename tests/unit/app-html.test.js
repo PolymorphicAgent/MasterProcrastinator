@@ -26,6 +26,7 @@ import { before, describe, test } from 'node:test';
 import { isAllowed } from '../../server/lib/allowlist.mjs';
 import { APP_PAGE, REPO_ROOT, classicPath } from '../helpers/paths.js';
 import { htmlReferences, localTarget, trackedFiles } from '../helpers/repo-lint.js';
+import { WORDS } from '../../src/ui/list-model.js';
 
 const PREVIEW_MARKER = '<meta name="mp-mode" content="preview">';
 const REAL_MARKER = '<meta name="mp-mode" content="real">';
@@ -126,29 +127,33 @@ describe('index.html, the new app', () => {
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
       'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'notices',
+      'search-button', 'select-button', 'bulk-bar', 'bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
   });
 
-  test('#preview-reset, #preview-confirm, #preview-reload, #particles and #notices carry hidden, and nothing else but them does (v1.3.4: the canvas; v1.3.8: the notices)', () => {
+  test('#preview-reset, #preview-confirm, #preview-reload, #particles, #notices, #search-button, #bulk-bar and #bulk-note carry hidden, and nothing else but them does (v1.3.4: the canvas; v1.3.8: the notices; v1.4.3: three more)', () => {
     const html = read();
-    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles', 'notices']) {
+    for (const id of ['preview-reset', 'preview-confirm', 'preview-reload', 'particles', 'notices', 'search-button', 'bulk-bar', 'bulk-note']) {
       assert.match(html, new RegExp(`<[a-z]+ [^>]*id="${id}"[^>]*\\shidden(?:\\s|>)`), id);
     }
-    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 5);
+    assert.equal((html.match(/\shidden(?:\s|>)/g) || []).length, 8);
   });
 
   test('v1.3.4: the particle canvas is static markup, the first child of <body>, the only <canvas>, aria-hidden and hidden', () => {
     assert.deepEqual(canvasProblems(read()), []);
   });
 
-  test('every button has type="button": the four of the banner and the five of the shell', () => {
+  test('every button has type="button": the four of the banner and the twelve of the shell (v1.4.3: search, select and the bulk bar\'s five)', () => {
     const buttons = [...read().matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
-    assert.equal(buttons.length, 9);
+    assert.equal(buttons.length, 16);
     for (const b of buttons) assert.match(b, /\stype="button"/, b);
     const shell = buttons.map((b) => /\sid="([^"]+)"/.exec(b)[1]).filter((id) => !id.startsWith('preview-'));
-    assert.deepEqual(shell, ['new-button', 'theme-button', 'settings-button', 'event-button', 'more-button']);
+    assert.deepEqual(shell, [
+      'new-button', 'theme-button', 'settings-button', 'search-button', 'select-button', 'event-button', 'more-button',
+      'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-cancel',
+    ]);
   });
 
   test('the html element, the theme mode and the color-scheme meta', () => {
@@ -189,7 +194,8 @@ describe('index.html, the new app', () => {
     assert.equal((html.match(/id="event-button"/g) || []).length, 1);
     assert.ok(html.includes(event), 'the button is the brief\'s element');
     const tools = /<div class="b-tools">\s*([\s\S]*?)\s*<\/div>/.exec(html);
-    assert.ok(tools !== null && tools[1].startsWith(`${event}\n`), '＋ Event is the first child of .b-tools');
+    // Changes on purpose in v1.4.3: ＋ Event is the third child of .b-tools (🔍 Search and ☑ Select come before it), right before ⋯.
+    assert.ok(tools !== null && tools[1].includes(`${event}\n            ${more}`), '＋ Event is right before ⋯ in .b-tools');
     assert.ok(html.indexOf(event) < html.indexOf(more), 'before #more-button');
     assert.match(html, /<section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"><\/section>/);
   });
@@ -314,8 +320,8 @@ function listProblems(page) {
   if (!/^\s*<\/div>\s*<section id="list"/.test(afterFallback)) out.push('#list does not follow #boot-fallback');
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
-  if ((page.match(/<button\b/g) || []).length !== 9) out.push('the page does not hold exactly 9 buttons');
-  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 5) out.push('the page does not hold exactly 5 hidden attributes');
+  if ((page.match(/<button\b/g) || []).length !== 16) out.push('the page does not hold exactly 16 buttons');
+  if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 8) out.push('the page does not hold exactly 8 hidden attributes');
   return out;
 }
 
@@ -344,9 +350,9 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 12, 'the fonts and the eleven sheets');
   });
 
-  test('planted: a tenth button or a sixth hidden attribute fails', () => {
+  test('planted: a seventeenth button or a ninth hidden attribute fails', () => {
     const html = read();
-    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 9 buttons'));
+    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 16 buttons'));
     assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
   });
 });
@@ -363,7 +369,7 @@ function noticesProblems(page) {
   const inner = main[1];
   const at = inner.indexOf('id="notices"');
   if (at === -1 || at < inner.indexOf('id="app-status"') || at > inner.indexOf('id="boot-fallback"')) out.push('#notices is not after #app-status and before #boot-fallback');
-  if ((page.match(/aria-live="polite"/g) || []).length !== 3) out.push('the page does not hold exactly 3 polite live regions (the banner status, the notices and the toasts)');
+  if ((page.match(/aria-live="polite"/g) || []).length !== 4) out.push('the page does not hold exactly 4 polite live regions (the banner status, the notices, the toasts and the bulk bar\'s count)');
   if (count(page, '<kbd>Ctrl</kbd>+<kbd>S</kbd> export') !== 1) out.push("the footer does not hint Ctrl+S's export");
   return out;
 }
@@ -382,5 +388,89 @@ describe('the notices area and the footer (v1.3.8, item 22)', () => {
     assert.ok(noticesProblems(html.replace(' role="status" aria-live="polite"></div>\n        </section>', '></div>\n        </section>')).includes('the #notices section is missing, repeated or changed'));
     assert.ok(noticesProblems(html.replace(section, '').replace('        <section id="list"', `${section}        <section id="list"`)).includes('#notices is not after #app-status and before #boot-fallback'));
     assert.ok(noticesProblems(html.replace('<kbd>Ctrl</kbd>+<kbd>S</kbd> export • ', '')).includes("the footer does not hint Ctrl+S's export"));
+  });
+});
+
+// ---------- v1.4.3: the Search and Select buttons and the bulk bar (item 7) ----------
+
+const BAR_BUTTONS = [
+  ['bulk-complete', 'small', WORDS.bulkComplete, WORDS.bulkCompleteLabel],
+  ['bulk-move', 'small', WORDS.bulkMove, WORDS.bulkMoveLabel],
+  ['bulk-color', 'small', WORDS.bulkColor, WORDS.bulkColorLabel],
+  ['bulk-delete', 'small danger-btn', WORDS.bulkDelete, WORDS.bulkDeleteLabel],
+  ['bulk-cancel', 'ghost-btn small', WORDS.bulkCancel, WORDS.bulkCancelLabel],
+];
+
+/** The problems of the toolbar's new markup in one page's text: [] when all hold (so the test can be run on planted pages: it must be able to fail). */
+function bulkProblems(page) {
+  const out = [];
+  const tools = /<div class="b-tools">\s*([\s\S]*?)\s*<\/div>/.exec(page);
+  if (tools === null) return ['no .b-tools'];
+  const ids = [...tools[1].matchAll(/<button\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
+  if (JSON.stringify(ids) !== JSON.stringify(['search-button', 'select-button', 'event-button', 'more-button'])) out.push(`.b-tools holds ${ids.join(', ')}`);
+  const search = `<button type="button" id="search-button" class="ghost-btn small" aria-label="Search tasks and events" hidden>${'\u{1F50D}'} Search</button>`;
+  if (!tools[1].includes(search)) out.push('#search-button is not the brief\'s element');
+  const select = `<button type="button" id="select-button" class="ghost-btn small" aria-label="${WORDS.selectLabel}" aria-pressed="false">${WORDS.selectButton}</button>`;
+  if (!tools[1].includes(select)) out.push('#select-button is not the brief\'s element');
+  if (!WORDS.selectButton.includes('Select') || !WORDS.selectLabel.includes('Select')) out.push('the Select label is not in its name');
+  // #bulk-bar is #toolbar's next element sibling
+  if (!/<div id="toolbar" class="b-toolbar">(?:(?!<section|<p )[^])*?<\/div>\n        <\/div>\n        <section id="bulk-bar"/.test(page)) out.push('#bulk-bar does not follow #toolbar directly');
+  const bar = /<section id="bulk-bar" class="bulk" aria-label="Selected items" hidden>([\s\S]*?)<\/section>/.exec(page);
+  if (bar === null) return [...out, 'no #bulk-bar section'];
+  const inner = bar[1];
+  const count = /<span id="bulk-count" class="bulk-count" aria-live="polite" aria-atomic="true"><b>0<\/b> selected<\/span>/;
+  if (!count.test(inner)) out.push('#bulk-count is not the brief\'s element (polite and atomic)');
+  if (WORDS.selectedCount(0) !== '0 selected') out.push('WORDS.selectedCount drifted from the count\'s text');
+  const order = [...inner.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  if (JSON.stringify(order) !== JSON.stringify(['bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel'])) out.push(`the bar's ids are ${order.join(', ')}`);
+  for (const [id, cls, text, name] of BAR_BUTTONS) {
+    const menu = id === 'bulk-move' || id === 'bulk-color' ? ' aria-haspopup="menu" aria-expanded="false"' : '';
+    const want = `<button type="button" id="${id}" class="${cls}" aria-label="${name}"${menu}>${text}</button>`;
+    if (!inner.includes(want)) out.push(`#${id} is not ${want}`);
+    const visible = text.replace(/^[^\p{L}]+/u, '').replace(/ [^\p{L}]+$/u, '');
+    if (!name.includes(visible)) out.push(`#${id}: the visible label ${visible} is not in the name ${name}`);
+  }
+  if (!inner.includes(`<span id="bulk-note" class="bulk-note" hidden>${WORDS.bulkEventsNote}</span>`)) out.push('#bulk-note is not the brief\'s element');
+  if (!inner.includes('<span class="grow"></span>')) out.push('no .grow spacer');
+  return out;
+}
+
+describe('the Search and Select buttons and the bulk bar (v1.4.3, item 7)', () => {
+  test('the real page: the four tools in order, #bulk-bar right after #toolbar, its texts and names equal WORDS', () => {
+    assert.deepEqual(bulkProblems(read()), []);
+  });
+
+  test('#bulk-bar is inside <main class="f-main"> and the next element sibling of #toolbar (the search bar lands between them)', () => {
+    const html = read();
+    const main = html.match(/<main class="f-main">([\s\S]*?)<\/main>/)[1];
+    assert.ok(main.indexOf('id="bulk-bar"') > main.indexOf('id="toolbar"'));
+    assert.ok(main.indexOf('id="bulk-bar"') < main.indexOf('id="app-status"'));
+    assert.equal(count(html, 'id="bulk-bar"'), 1);
+  });
+
+  test('planted: a moved, renamed or changed element fails', () => {
+    const html = read();
+    const bar = /        <section id="bulk-bar"[\s\S]*?<\/section>\n/.exec(html)[0];
+    const swap = (a, b) => {
+      assert.ok(html.includes(a), a);
+      return html.replace(a, b);
+    };
+    const cases = [
+      ['the bar after the list', html.replace(bar, '').replace('        <section id="list"', `${bar}        <section id="list"`), /does not follow #toolbar/],
+      ['the bar gone', html.replace(bar, ''), /no #bulk-bar|does not follow/],
+      ['the count not atomic', swap(' aria-atomic="true"><b>0</b>', '><b>0</b>'), /#bulk-count is not/],
+      ['the count not polite', swap('class="bulk-count" aria-live="polite"', 'class="bulk-count"'), /#bulk-count is not/],
+      ['Complete renamed', swap('aria-label="Complete selected tasks"', 'aria-label="Finish selected tasks"'), /#bulk-complete/],
+      ['Move without aria-haspopup', swap('aria-label="Move selected items" aria-haspopup="menu"', 'aria-label="Move selected items"'), /#bulk-move/],
+      ['Delete without danger-btn', swap('class="small danger-btn" aria-label="Delete selected items"', 'class="small" aria-label="Delete selected items"'), /#bulk-delete/],
+      ['the note visible', swap('class="bulk-note" hidden>', 'class="bulk-note">'), /#bulk-note/],
+      ['Search right of Select', html.replace(/            <button type="button" id="search-button"[^\n]*\n/, '').replace('            <button type="button" id="event-button"', `${/            <button type="button" id="search-button"[^\n]*\n/.exec(html)[0]}            <button type="button" id="event-button"`), /\.b-tools holds/],
+      ['Search not hidden', swap('aria-label="Search tasks and events" hidden>', 'aria-label="Search tasks and events">'), /#search-button is not/],
+      ['Select not pressed false', swap(' aria-pressed="false"', ''), /#select-button is not/],
+    ];
+    for (const [name, page, re] of cases) {
+      const problems = bulkProblems(page);
+      assert.ok(problems.some((p) => re.test(p)), `${name}: ${JSON.stringify(problems)}`);
+    }
   });
 });
