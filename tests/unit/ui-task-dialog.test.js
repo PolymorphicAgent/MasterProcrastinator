@@ -1841,6 +1841,23 @@ describe('Remind me: the field', () => {
     assert.deepEqual(g.saves[0].fields, { title: 'Renamed' }, 'the cleaned list is not the stored one, and neither is sent');
   });
 
+  test('FX11-5: a stored list of 20,000 lead times (the fake DOM needs more than the 5,000 of the brief to tell a quadratic pass from a linear one: the earlier code took 76 ms at 5,000) opens with one chip each, in ascending order, within a time bound (the chips are built in one linear pass)', () => {
+    const many = Array.from({ length: 20000 }, (_, i) => i * 7);
+    const t0 = performance.now();
+    const f = open({ list: [raw('a', { due: '2026-12-19', reminders: many })] });
+    const took = performance.now() - t0;
+    const r = remUI(f);
+    const chips = r.chips();
+    const expected = many.filter((m) => m !== 60 && m !== 1440);
+    assert.equal(chips.length, expected.length);
+    assert.deepEqual([chips[0].nodes[0].data, chips[1].nodes[0].data, chips.at(-1).nodes[0].data], [leadLabel(0), leadLabel(7), leadLabel(expected.at(-1))]);
+    assert.deepEqual(r.box.children.slice(0, 2).map((c) => c.className), ['rem-opt', 'rem-opt'], 'the presets first');
+    assert.equal(r.box.children.at(-1).className, 'rem-custom', 'the custom row last');
+    assert.deepEqual(r.presets.map((c) => c.checked), [false, false], '1 day (1440) is not a multiple of 7 here; 60 is not either');
+    assert.ok(took < 400, `opening took ${Math.round(took)} ms`);
+    f.handle.close('x');
+  });
+
   test('in view mode the presets are disabled, the chips have no ×, and the custom row is hidden', () => {
     const f = open({ list: [raw('a', { due: '2026-12-19', reminders: [5, 60] })], reason: 'Not here.' });
     const r = remUI(f);

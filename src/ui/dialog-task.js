@@ -758,21 +758,31 @@ export function openTaskDialog(doc, options = {}) {
     return { chip, x: null };
   }
 
-  /** Patch the box to `leads`: the presets' checkboxes, a chip inserted at its place or removed. Nothing is rebuilt (a focused control stays where it is). */
+  /**
+   * Patch the box to `leads`: the presets' checkboxes, a chip inserted at its place or removed. Nothing is rebuilt (a focused control stays where it is). One linear pass
+   * (FX11-5): `leads` is ascending (the view's cleaned list, `addLead`'s and `removeLead`'s results), so the chips are walked from the largest down, each new one inserted
+   * before the chip that follows it, the first before the custom row; a stored list of thousands opens at once.
+   */
   function syncLeads() {
-    for (const [m, cb] of presetBoxes) cb.checked = leads.includes(m);
+    const want = new Set(leads);
+    for (const [m, cb] of presetBoxes) cb.checked = want.has(m);
     for (const [m, entry] of chips) {
-      if (!leads.includes(m)) {
+      if (!want.has(m)) {
         entry.chip.remove();
         chips.delete(m);
       }
     }
-    for (const m of leads) {
-      if (LEAD_PRESETS.includes(m) || chips.has(m)) continue;
-      const entry = newChip(m);
-      const after = [...chips.keys()].filter((k) => k > m).sort((a, b) => a - b)[0];
-      remBox.insertBefore(entry.chip, after === undefined ? remCustom : chips.get(after).chip);
-      chips.set(m, entry);
+    let before = remCustom;
+    for (let i = leads.length - 1; i >= 0; i -= 1) {
+      const m = leads[i];
+      if (LEAD_PRESETS.includes(m)) continue;
+      let entry = chips.get(m);
+      if (entry === undefined) {
+        entry = newChip(m);
+        remBox.insertBefore(entry.chip, before);
+        chips.set(m, entry);
+      }
+      before = entry.chip;
     }
   }
 
