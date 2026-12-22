@@ -40,6 +40,11 @@
 // sheet, --text if --accent ever failed) on the card and on a card in the Completed box, and Remind me (task.css): --text and the focus ring on a preset or chip at rest
 // (--surface-2) and pressed (`.rem-opt:has(input:checked)`: --accent N% over --surface-2, N read from the sheet), the chip's × (--text; its hover is --surface-2, the rest pair) on the pressed tint, and the pressed
 // border (--accent) against the dialog (3:1, non-text), in the ten presets and both modes.
+//
+// v1.4.2 (item 10): `insertPillPairsOf` judges "＋ New task here" (list.css, `.card .ins .ins-btn`): its text (12 px: 4.5:1) on the pill's own background (--surface)
+// and its border (1 px: the identifying boundary, 3:1) against the page's --bg, the three tokens read from the sheet, in the ten presets and both modes. The dashed
+// line (hovered, or at 35% on touch screens) is decoration and is not judged; the touch rule's `opacity: 1` on the pill is pinned in newapp-css.test.js (an opacity
+// under 1 would take the text under 4.5:1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -876,5 +881,73 @@ describe('the metaline and Remind me (v1.4.1, item 12)', () => {
     assert.throws(() => crossTokenOf('.rem-opt.on .icon-btn { color: #888; }'), /icon-btn rule/);
     assert.equal(crossTokenOf('.rem-opt.on .icon-btn { color: var(--muted); }'), '--muted');
     assert.deepEqual({ ...remTintOf('.rem-opt:has(input:checked), .rem-opt.on { background: color-mix(in oklab, var(--accent) 20%, var(--surface)); }') }, { mixed: '--accent', alpha: 0.2, base: '--surface' });
+  });
+});
+
+// ---------- v1.4.2: the insert line's pill ----------
+
+/** The tokens of `.card .ins .ins-btn` in list.css: `{ text, border, fill }`; a throw for any other rule (a literal or a mix would be judged on a stale pair). */
+export function insertPillOf(listCss) {
+  const m = /\.card \.ins \.ins-btn\s*\{([^}]*)\}/.exec(listCss);
+  if (m === null) throw new Error('the .card .ins .ins-btn rule is missing');
+  const token = (property) => {
+    const d = new RegExp(`(?:^|[;\\s])${property}:\\s*(?:1px solid )?var\\((--[a-z0-9-]+)\\)\\s*;`).exec(m[1]);
+    if (d === null) throw new Error(`the .ins-btn ${property} is not a token`);
+    return d[1];
+  };
+  return Object.freeze({ text: token('color'), border: token('border'), fill: token('background') });
+}
+
+/** The pill's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function insertPillPairsOf(theme, pill) {
+  const c = (name) => colorOf(theme, name);
+  return [
+    [`the pill's text (${pill.text}, 12 px) on its background (${pill.fill})`, 4.5, c(pill.text), c(pill.fill)],
+    [`the pill's border (${pill.border}) as a non-text part on the page (--bg)`, 3, c(pill.border), c('--bg')],
+  ];
+}
+
+/** The pill's pairs of the themes that miss their ratio, as strings. */
+export function insertPillFailuresOf(themes, pill) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of insertPillPairsOf(theme, pill)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the insert line pill (v1.4.2, item 10)', () => {
+  const tokens = readSheet('tokens.css');
+  const presets = presetThemesOf(tokens);
+  const modes = themesOf(tokens);
+  const pill = insertPillOf(readSheet('list.css'));
+
+  test('the pill is --accent on --surface with an --accent border, and the ten presets and both modes pass both pairs', () => {
+    assert.deepEqual({ ...pill }, { text: '--accent', border: '--accent', fill: '--surface' });
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(insertPillFailuresOf(presets, pill), []);
+    assert.deepEqual(insertPillFailuresOf(modes, pill), []);
+  });
+
+  test('each theme is judged on 2 pairs', () => {
+    for (const theme of Object.values(presets)) assert.equal(insertPillPairsOf(theme, pill).length, 2);
+  });
+
+  test('planted: a pale --accent fails the text and the border pair by name, and a --muted pill text fails where it is under 4.5:1', () => {
+    const f = insertPillFailuresOf({ 'Soft Light': { ...presets['Soft Light'], '--accent': '#8fe3c0' } }, pill);
+    assert.ok(f.some((l) => l.startsWith("Soft Light: the pill's text (--accent, 12 px) on its background (--surface) is ")), f.join('\n'));
+    assert.ok(f.some((l) => l.startsWith("Soft Light: the pill's border (--accent) as a non-text part on the page (--bg) is ")), f.join('\n'));
+    const g = insertPillFailuresOf({ Midnight: { ...presets.Midnight, '--accent': '#4a5568' } }, pill);
+    assert.ok(g.length >= 1, g.join('\n'));
+  });
+
+  test('a sheet whose pill is not made of tokens throws, so a changed rule is not judged on a stale pair', () => {
+    assert.throws(() => insertPillOf('.card .ins .ins-btn { color: #0a0; border: 1px solid var(--accent); background: var(--surface); }'), /color is not a token/);
+    assert.throws(() => insertPillOf('.card .ins .ins-btn { color: var(--accent); border: 1px solid var(--accent); background: color-mix(in oklab, var(--surface) 80%, transparent); }'), /background is not a token/);
+    assert.throws(() => insertPillOf('.card .x { color: var(--accent); }'), /rule is missing/);
+    assert.deepEqual({ ...insertPillOf('.card .ins .ins-btn { color: var(--text); border: 1px solid var(--muted); background: var(--surface-2); }') }, { text: '--text', border: '--muted', fill: '--surface-2' });
   });
 });

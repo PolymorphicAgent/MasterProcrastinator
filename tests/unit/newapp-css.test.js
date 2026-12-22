@@ -32,6 +32,9 @@
 // animation (`.card.completing`, its two keyframes with `transform` and `box-shadow` only, no `opacity`, 600 ms at most, `animation: none` in the one reduced-motion block,
 // the hidden but placed handle) and task.css a task's time row beside the date and Remind me (`.rem-box`, `.rem-opt`, `.rem-custom`, `.rem-note`); `datesCssProblems` below
 // asserts them, on planted sheets too.
+// Changes on purpose in v1.4.2 (item 10): list.css holds the insert line (`.card .ins`, its dashed `::before`, the `.ins-btn` pill, the `lines` room under the last card, no chrome during
+// a drag), `.card:focus-within`'s z-index, the dim rule of a bar button with `aria-disabled` (this also dims a blocked Dismiss or Restore, undimmed before), the two bar buttons
+// hidden at 560 px, and the touch block's always-shown line with its pill at the left (centred again at 560 px); `moveCssProblems` below asserts them, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -1515,5 +1518,135 @@ describe('the dates judge, on planted sheets (it can fail)', () => {
   test('a color literal and a url( in the new rules fail the sheet judge', () => {
     assert.ok(sheetProblems('task.css', swapTask('  color: var(--danger);\n  font-size: 13px;', '  color: #ff0000;\n  font-size: 13px;'), TOKENS()).some((p) => /hex #ff0000/.test(p)));
     assert.ok(sheetProblems('list.css', swapList('box-shadow: 0 0 0 2px var(--accent)', 'box-shadow: 0 0 0 2px red'), TOKENS()).length > 0);
+  });
+});
+
+// ---------- v1.4.2: the move controls' and the insert line's rules in list.css ----------
+
+/** What item 10 fixes in list.css: [] when all hold. `css` has its comments removed. */
+function moveCssProblems(css) {
+  const out = [];
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (list, where, selector, decls) => {
+    const body = bodyOf(list, selector);
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    // a declaration counts only whole: "color: GrayText;" is not found inside "border-color: GrayText;"
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  if (/!important/.test(css)) out.push('list.css has an !important');
+  need(plain, '', '.card:hover', ['z-index: 6']);
+  need(plain, '', '.card:focus-within', ['z-index: 6']);
+  need(plain, '', '.card .acts button[aria-disabled="true"]', ['opacity: .5', 'cursor: not-allowed', 'filter: none']);
+  need(plain, '', '.card .ins', ['position: absolute', 'left: 0', 'right: 0', 'top: 100%', 'height: 16px', 'display: flex', 'justify-content: center', 'align-items: center']);
+  need(plain, '', '.card .ins::before', ['border-top: 2px dashed transparent']);
+  need(plain, '', '.card .ins:hover::before, .card .ins:focus-within::before', ['border-color: var(--accent)']);
+  need(plain, '', '.card .ins .ins-btn', ['opacity: 0', 'transform: scale(.9)', 'padding: 2px 12px', 'font-size: 12px', 'border: 1px solid var(--accent)', 'border-radius: 99px',
+    'background: var(--surface)', 'color: var(--accent)', 'pointer-events: none']);
+  need(plain, '', '.card .ins:hover .ins-btn, .card .ins:focus-within .ins-btn', ['opacity: 1', 'transform: none', 'pointer-events: auto']);
+  need(plain, '', 'ul.active-cards.lines', ['padding-bottom: 16px']);
+  need(plain, '', '[data-dragging] .ins', ['visibility: hidden']);
+  const mq = (q) => mediaBlocks(css, q);
+  const inBlock = (q, label, fn) => {
+    const blocks = mq(q);
+    if (blocks.length !== 1) out.push(`the ${label} block is missing or repeated`);
+    else fn(rulesOf(blocks[0]), blocks[0]);
+  };
+  inBlock('(max-width: 560px)', '560 px', (rules) => {
+    need(rules, '560 px: ', '.card .acts .move-top, .card .acts .move-swap', ['display: none']);
+    need(rules, '560 px: ', '.card .ins', ['justify-content: center', 'padding-left: 0']);
+  });
+  inBlock('(hover: none)', '(hover: none)', (rules) => {
+    need(rules, 'touch: ', 'ul.active-cards', ['gap: 28px']);
+    need(rules, 'touch: ', 'ul.active-cards.lines', ['padding-bottom: 28px']);
+    need(rules, 'touch: ', '.card .ins', ['height: 28px', 'justify-content: flex-start', 'padding-left: 20px']);
+    need(rules, 'touch: ', '.card .ins::before', ['border-color: color-mix(in oklab, var(--accent) 35%, transparent)']);
+    need(rules, 'touch: ', '.card .ins .ins-btn', ['opacity: 1', 'pointer-events: auto', 'transform: none']);
+    // the pill is at least 24 px tall (WCAG 2.5.8) and fits the 28 px gap; an opacity under 1 would take its text under 4.5:1
+    const pill = bodyOf(rules, '.card .ins .ins-btn');
+    const min = /min-height:\s*(\d+)px/.exec(pill);
+    if (min === null || Number(min[1]) < 24 || Number(min[1]) > 28) out.push('touch: the pill is not 24 to 28 px tall');
+    for (const r of rules) {
+      if (!/\.ins-btn/.test(r.selector)) continue;
+      for (const m of r.body.matchAll(/opacity:\s*([^;]+);/g)) if (m[1].trim() !== '1') out.push(`touch: ${squash(r.selector)} sets an opacity under 1`);
+    }
+  });
+  inBlock('(prefers-reduced-motion: reduce)', 'reduced-motion', (rules) => {
+    const transition = rules.filter((r) => /transition: none;/.test(r.body)).map((r) => squash(r.selector)).join(' ');
+    for (const sel of ['.card .ins::before', '.card .ins .ins-btn']) if (!transition.includes(sel)) out.push(`reduced motion: ${sel} keeps its transition`);
+    need(rules, 'reduced motion: ', '.card .ins .ins-btn', ['transform: none']);
+  });
+  inBlock('(forced-colors: active)', 'forced-colors', (rules) => {
+    need(rules, 'forced colors: ', '.card .acts button[aria-disabled="true"]', ['color: GrayText', 'border-color: GrayText']);
+  });
+  return out;
+}
+
+describe('the move controls and the insert line in list.css (v1.4.2, item 10)', () => {
+  const list = readSheet('list.css');
+
+  test('list.css holds every rule of item 10, and is free of the problems of item 2', () => {
+    assert.deepEqual(moveCssProblems(list), []);
+    assert.deepEqual(listCssProblems(list), []);
+    assert.deepEqual(sheetProblems('list.css', list, TOKENS()), []);
+  });
+
+  test('there is no !important, one (hover: none) block, one 560 px block and one reduced-motion block', () => {
+    assert.doesNotMatch(list, /!important/);
+    assert.equal(mediaBlocks(list, '(hover: none)').length, 1);
+    assert.equal(mediaBlocks(list, '(max-width: 560px)').length, 1);
+    assert.equal(mediaBlocks(list, '(prefers-reduced-motion: reduce)').length, 1);
+  });
+
+  test('the 560 px block comes after the touch block (so phones centre the pill again) and both after the base rules', () => {
+    const base = list.indexOf('.card .ins {');
+    const touch = list.indexOf('@media (hover: none)');
+    const narrow = list.indexOf('@media (max-width: 560px)');
+    assert.ok(base !== -1 && touch !== -1 && narrow !== -1);
+    assert.ok(base < touch && touch < narrow, 'the order is base, touch, 560 px');
+  });
+});
+
+describe('the move judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('list.css');
+  const problems = moveCssProblems;
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test('the focus-within z-index dropped fails (the next card would hide a focused pill)', () => {
+    assert.ok(problems(swap('.card:focus-within {\n  z-index: 6;\n}', '.card:focus-within {\n  z-index: auto;\n}')).includes('.card:focus-within lacks z-index: 6'));
+    assert.ok(problems(swap('.card:focus-within {\n  z-index: 6;\n}', '')).includes('.card:focus-within has no rule'));
+  });
+
+  test('the dim rule of a blocked bar button dropped, and its forced-colors rule dropped, fail', () => {
+    assert.ok(problems(swap('.card .acts button[aria-disabled="true"] {\n  opacity: .5;', '.card .acts button[aria-disabled="true"] {\n  opacity: 1;')).includes('.card .acts button[aria-disabled="true"] lacks opacity: .5'));
+    assert.ok(problems(swap('  .card .acts button[aria-disabled="true"] {\n    color: GrayText;', '  .card .acts button[aria-disabled="true"] {\n    color: CanvasText;')).includes('forced colors: .card .acts button[aria-disabled="true"] lacks color: GrayText'));
+  });
+
+  test('the two bar buttons that stay at 560 px, and a pill that is not centred there again, fail', () => {
+    assert.ok(problems(swap('  .card .acts .move-top,\n  .card .acts .move-swap {\n    display: none;', '  .card .acts .move-top,\n  .card .acts .move-swap {\n    display: inline-block;')).some((l) => l.startsWith('560 px: .card .acts .move-top, .card .acts .move-swap lacks display: none')));
+    assert.ok(problems(swap('    justify-content: center;\n    padding-left: 0;', '    padding-left: 0;')).includes('560 px: .card .ins lacks justify-content: center'));
+  });
+
+  test('a touch pill that is centred, faded or under 24 px, and a touch line that is not always shown, fail', () => {
+    assert.ok(problems(swap('    justify-content: flex-start;\n    padding-left: 20px;', '    justify-content: center;\n    padding-left: 20px;')).includes('touch: .card .ins lacks justify-content: flex-start'));
+    assert.ok(problems(swap('    opacity: 1;\n    transform: none;\n    pointer-events: auto;\n    min-height: 24px;', '    opacity: .85;\n    transform: none;\n    pointer-events: auto;\n    min-height: 24px;')).includes('touch: .card .ins .ins-btn lacks opacity: 1'));
+    assert.ok(problems(swap('    opacity: 1;\n    transform: none;\n    pointer-events: auto;\n    min-height: 24px;', '    opacity: .85;\n    transform: none;\n    pointer-events: auto;\n    min-height: 24px;')).includes('touch: .card .ins .ins-btn sets an opacity under 1'));
+    assert.ok(problems(swap('    min-height: 24px;', '    min-height: 20px;')).includes('touch: the pill is not 24 to 28 px tall'));
+    assert.ok(problems(swap('    pointer-events: auto;\n    min-height: 24px;', '    min-height: 24px;')).includes('touch: .card .ins .ins-btn lacks pointer-events: auto'));
+    assert.ok(problems(swap('  ul.active-cards.lines {\n    padding-bottom: 28px;', '  ul.active-cards.lines {\n    padding-bottom: 16px;')).includes('touch: ul.active-cards.lines lacks padding-bottom: 28px'));
+  });
+
+  test('a line that is not hidden at rest, an !important, and a reduced-motion block that keeps the pill\'s transition fail', () => {
+    assert.ok(problems(swap('  opacity: 0;\n  transform: scale(.9);', '  opacity: 1;\n  transform: scale(.9);')).includes('.card .ins .ins-btn lacks opacity: 0'));
+    assert.ok(problems(swap('  pointer-events: none;\n  transition: opacity .15s, transform .15s;', '  pointer-events: auto;\n  transition: opacity .15s, transform .15s;')).includes('.card .ins .ins-btn lacks pointer-events: none'));
+    assert.ok(problems(swap('  height: 16px;\n  display: flex;', '  height: 16px !important;\n  display: flex;')).includes('list.css has an !important'));
+    assert.ok(problems(swap('  .card .ins .ins-btn,\n  .b-acc summary::after {\n    transition: none;', '  .b-acc summary::after {\n    transition: none;')).includes('reduced motion: .card .ins .ins-btn keeps its transition'));
+    assert.ok(problems(swap('[data-dragging] .ins {\n  visibility: hidden;', '[data-dragging] .ins {\n  visibility: visible;')).includes('[data-dragging] .ins lacks visibility: hidden'));
   });
 });
