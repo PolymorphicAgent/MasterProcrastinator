@@ -8,6 +8,8 @@
 //   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
+//   `created` (v1.4.1, item 7, optional): the "Show date created" control (src/ui/sort.js's `createCreatedControl`: `state`, `change`, `onChange`); `state().on` is the card model's `showCreated`,
+//                      a change redraws (held back by a drag as any redraw); absent: off. `holdMs` (optional): a function returning the ms a task just checked off stays in Active (absent: 0).
 //   `onClock` (v1.4.0, item 10, optional): called when the clock wakes the list (a local midnight, the end of an event, the page becoming visible), so the page can redraw what shows counts.
 //
 // It subscribes to the store itself: a `change` of `tasks` whose `tasks().views` is a new array, and every `state` event that changes what a card shows
@@ -24,16 +26,21 @@
 // while its dialog is open leaves the dialog alone, and when the dialog closes the focus goes to the Edit button it came from if that is still in the page, else `#list`.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
 // **Past is derived, never stored (v1.4.0):** a draw reads `Date.now()` once; `arrange` puts an event in Past when `isPastEvent(view, now)` (dismissed or over). **The clock** is
-// the list's one timer: after every draw it is set to the earlier of the next local midnight and the smallest end (`eventEndInstant`) of an event that ends after `now`, plus a
+// the list's one timer: after every draw it is set to the earlier of the next local midnight, the smallest end (`eventEndInstant`) of an event that ends after `now` and (v1.4.1) the smallest due instant (`instantOf`) of
+// a timed task that is not completed and lies after `now`, plus a
 // second (so no delay passes 25 hours and none needs a cap); it wakes, draws, calls `onClock` and re-arms; the page becoming visible does the same (a page that slept past an end
 // catches up). Nothing on the clock reads or writes storage. **The type filter** (`events` hides the Completed section, `tasks` the Past section; the counts stay unfiltered).
+// **The hold (v1.4.1, item 7; R4):** a checkbox click that checks a task, when `holdMs()` > 0, holds the card's key BEFORE `actions.complete` runs (the store's change can draw first) with a
+// timer; each draw passes `arrange` a `hold` over the held views, `held: true` in their `cardModel` context and toggles `completing` on their `li`. A held card is a normal completed card
+// (checked, `.done`, its handle kept until the move); a held view that is no longer completed or no longer there (Undo, another tab, a refused write) drops its hold; at the timer the hold ends
+// and the draw moves the card to Completed. Only a check-off made in this tab is held. `destroy()` clears the timers. The write is never delayed.
 // **Drag:** one `createPointerDrag` engine on the Active `ul`; a drop moves the card element at once and calls `moveItem`; a drop is checked again
 // (`dragReason`) on the fresh views, the live query and the live sort, and a source another tab deleted is `missing`.
 //
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
 // the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
 
-import { eventEndInstant, localDate } from '../core/time.js';
+import { eventEndInstant, instantOf, isDate, isTime, localDate } from '../core/time.js';
 import { isPastEvent } from '../core/schema.js';
 import { createActions } from './actions.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
@@ -90,6 +97,9 @@ export function createList(doc, options = {}) {
   if (!hasFns(drag, ['createPointerDrag', 'dragActive', 'dropPlace'])) throw typeError('drag must hold the engine');
   if (options.onExport !== undefined && typeof options.onExport !== 'function') throw typeError('onExport must be a function');
   if (options.onClock !== undefined && typeof options.onClock !== 'function') throw typeError('onClock must be a function');
+  const { created, holdMs } = options;
+  if (created !== undefined && !hasFns(created, ['state', 'change', 'onChange'])) throw typeError('created must have state, change and onChange');
+  if (holdMs !== undefined && typeof holdMs !== 'function') throw typeError('holdMs must be a function');
   const root = doc.getElementById('list');
   if (root === null) throw typeError('the page has no #list');
 
@@ -140,6 +150,8 @@ export function createList(doc, options = {}) {
   let pastCount = -1;
   let clockTimer = null;
   let menuEl = null;
+  /** key -> { timer, seen }: the cards of tasks checked off in this tab, kept in Active for `holdMs()` ms; `seen` is true once a draw has shown the view completed. */
+  const holds = new Map();
 
   /** `aria-busy` and the class `busy` on `#list` while the store waits for the lock (the result's toast says the rest). */
   function applyBusyState(state) {
@@ -159,7 +171,9 @@ export function createList(doc, options = {}) {
   function context() {
     const state = stateOf();
     const now = Date.now();
-    return { today: localDate(now), now, moving: isObj(state.inline) && state.inline.moving === true, blocked: storeReason(state), files: state.files === 'available' };
+    return {
+      today: localDate(now), now, moving: isObj(state.inline) && state.inline.moving === true, blocked: storeReason(state), files: state.files === 'available', showCreated: created !== undefined && created.state().on === true,
+    };
   }
 
   /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it). */
@@ -174,9 +188,40 @@ export function createList(doc, options = {}) {
 
   const toast = (text) => showToast(doc, { text, kind: 'error' });
 
+  /** End the hold of `key` (its timer too); true when there was one. */
+  function dropHold(key) {
+    if (!holds.has(key)) return false;
+    clearTimeout(holds.get(key).timer);
+    holds.delete(key);
+    return true;
+  }
+
+  /** Hold the card of `key` for `ms`: the timer ends it and draws (the card moves to Completed). */
+  function startHold(key, ms) {
+    dropHold(key);
+    const hold = { timer: null, seen: false };
+    hold.timer = setTimeout(() => {
+      if (holds.get(key) !== hold) return;
+      holds.delete(key);
+      request();
+    }, ms);
+    holds.set(key, hold);
+  }
+
   const handlers = {
     onToggle(key, checked, input) {
+      // The hold starts before the write: the store's change can draw before the action resolves, and that draw must already keep the card in place.
+      if (checked === true) {
+        const ms = holdMs === undefined ? 0 : holdMs();
+        if (Number.isFinite(ms) && ms > 0) startHold(key, ms);
+      }
       actions.complete(key, checked).then(() => {
+        // A write that did not complete the task (a refusal, a failure, another card of a repeated id) ends the hold at once.
+        const held = holds.has(key) ? cards.get(key) : undefined;
+        if (holds.has(key) && (held === undefined || !modelOf(held.li).completed)) {
+          dropHold(key);
+          request();
+        }
         // The browser already toggled the box. A refusal or a failure emits no change, and a card of a repeated id completes the FIRST item, so its own
         // model does not change either: after any result the box shows what the card's current model says (a moved card's redraw has run by now).
         const entry = cards.get(key);
@@ -307,7 +352,14 @@ export function createList(doc, options = {}) {
     const keyOf = new Map(views.map((v, i) => [v, keys[i]]));
     const base = context();
     const type = filter.state().type;
-    const arranged = arrange(views, { query, sort: sort.state().sort, type, now: base.now });
+    // A hold lasts while its view is completed: one that was seen completed and no longer is (an Undo, another tab) or is gone ends. One not yet seen completed waits for its write.
+    for (const [key, hold] of [...holds]) {
+      const view = views[keys.indexOf(key)];
+      if (view === undefined) dropHold(key);
+      else if (view.completed === true) hold.seen = true;
+      else if (hold.seen) dropHold(key);
+    }
+    const arranged = arrange(views, { query, sort: sort.state().sort, type, now: base.now, hold: holds.size === 0 ? undefined : (view) => holds.has(keyOf.get(view)) });
     const probe = focusProbe();
 
     const wanted = new Set();
@@ -315,7 +367,8 @@ export function createList(doc, options = {}) {
     for (const name of SECTIONS) {
       for (const view of arranged[name]) {
         const key = keyOf.get(view);
-        const model = cardModel(view, { ...base, key });
+        const held = holds.has(key) && view.completed === true;
+        const model = cardModel(view, { ...base, key, held });
         wanted.add(key);
         let entry = cards.get(key);
         if (entry !== undefined && !sameModel(modelOf(entry.li), model)) {
@@ -338,6 +391,7 @@ export function createList(doc, options = {}) {
           cards.set(key, entry);
         }
         entry.section = name;
+        entry.li.classList.toggle('completing', held);
         plan[name].push(entry.li);
       }
     }
@@ -446,6 +500,7 @@ export function createList(doc, options = {}) {
   });
   const sortForBar = deferring(sort);
   const filterForBar = deferring(filter);
+  if (created !== undefined) offs.push(created.onChange(() => request()));
   for (const control of [sort, filter]) {
     offs.push(control.onChange((s) => {
       request();
@@ -471,6 +526,7 @@ export function createList(doc, options = {}) {
   function startReason(li) {
     const model = modelOf(li);
     if (model === null) return WORDS.missing;
+    if (model.held || model.completed) return WORDS.missing; // a guard only: a held or completed card's handle is hidden and takes no pointer (a held card is not a drag source)
     const found = lookup(model.key);
     if (found === null) return WORDS.missing;
     const c = dragContext(found.view);
@@ -536,9 +592,13 @@ export function createList(doc, options = {}) {
     if (destroyed) return;
     let wait = msToNextLocalMidnight(now);
     for (const view of views) {
-      if (view.kind !== 'event') continue;
-      const end = eventEndInstant(view.due, view.dueTime, view.endTime);
-      if (end !== null && end > now && end - now < wait) wait = end - now;
+      if (view.kind === 'event') {
+        const end = eventEndInstant(view.due, view.dueTime, view.endTime);
+        if (end !== null && end > now && end - now < wait) wait = end - now;
+      } else if (view.completed !== true && isDate(view.due) && isTime(view.dueTime)) { // a timed task turns overdue at its instant
+        const at = instantOf(view.due, view.dueTime);
+        if (at !== null && at > now && at - now < wait) wait = at - now;
+      }
     }
     if (!Number.isFinite(wait)) return;
     clockTimer = setTimeout(wake, wait + 1000);
@@ -595,6 +655,7 @@ export function createList(doc, options = {}) {
       for (const off of offs) off();
       if (clockTimer !== null) clearTimeout(clockTimer);
       clockTimer = null;
+      for (const key of [...holds.keys()]) dropHold(key);
       doc.removeEventListener('visibilitychange', onVisible);
       engine.destroy();
       if (scope !== null) scope.close();
