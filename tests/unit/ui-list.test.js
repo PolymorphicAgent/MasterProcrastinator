@@ -3543,6 +3543,23 @@ describe('v1.4.2: the card\'s bar buttons and insert line, card.js alone (item 7
     assert.equal(el.children[el.children.length - 1].className, 'ins');
   });
 
+  test('FX12-4: a card built with no reason and updateCard\'d to one: a click on ↑ and on ⇄ reports exactly that text, calls neither move nor picker', () => {
+    const log = [];
+    const d = fakeDoc();
+    const el = buildCard(d, live(), handlersOf(log));
+    d.listEl.append(el);
+    const top = controlOf(el, 'top');
+    const swap = controlOf(el, 'swap');
+    top.click();
+    swap.click();
+    assert.deepEqual(log.map((e) => e[0]), ['top', 'swap'], 'built enabled: both act');
+    log.length = 0;
+    updateCard(el, live({}, { topReason: WORDS.atTop, swapReason: WORDS.swapAlone }));
+    top.click();
+    swap.click();
+    assert.deepEqual(log, [['blocked', WORDS.atTop], ['blocked', WORDS.swapAlone]]);
+  });
+
   test('a card whose kind or past changes is rebuilt with the right buttons (a task becomes an event); a focused ↑ stays focused through the rebuild', () => {
     const d = fakeDoc();
     const el = buildCard(d, live(), handlersOf([]));
