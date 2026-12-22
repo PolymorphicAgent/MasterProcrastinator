@@ -5,6 +5,9 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): `kept` worked out from the list the
 // caller saw when it called instead of the fresh item (the "another tab" cases); `completedAt` copied from `from`; `json` made of the item
 // before the stamps.
+// v1.4.1 (item 1's core rows, no code): a task's `dueTime` and `reminders` through `updateItem` and `saveTask`. Mutations (scratch copy): `dueTime`
+// and `reminders` left out of the content-change stamp (the `updatedAt` rows); the dry run of `saveTask` skipped (the unsorted row); the item
+// rebuilt through `itemView` on a write (the stored invalid `reminders` row).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,6 +17,7 @@ import { sealedLocal } from '../helpers/seal.js';
 import path from 'node:path';
 import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY } from '../../src/core/adapters.js';
+import { saveTask } from '../../src/core/tasksave.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 3_600_000;
@@ -413,5 +417,73 @@ describe('itemJSON', () => {
     assert.ok(r === null || typeof r === 'string');
     assert.equal(t.store.itemJSON(1), JSON.stringify(item('t_ok')));
     assert.equal(storeWrites(w).length, n);
+  });
+});
+
+describe('a task\'s dueTime and reminders (v1.4.1, item 1)', () => {
+  const TASK = item('t_a', { title: 'Essay', due: '2026-12-24', createdAt: NOW - 90_000, updatedAt: NOW - 8_000 });
+  const TIMED = item('t_t', { title: 'Timed', due: '2026-12-24', dueTime: '09:30', reminders: [60, 1440], updatedAt: NOW - 8_000, x_future: { a: [1] } });
+  const edit = (target, rest = {}) => ({ mode: 'edit', target, fields: {}, ...rest });
+
+  test('setting dueTime and reminders on a task that has neither writes both, stamps updatedAt, and reports the added keys as absent before', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TASK, item('t_b'))) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_a', { dueTime: '09:30', reminders: [60, 1440] }));
+    assert.equal(r.status, 'written');
+    const it = readList(w)[0];
+    assert.deepEqual([it.dueTime, it.reminders, it.updatedAt], ['09:30', [60, 1440], NOW], 'a due time and a lead list are content changes (4.3)');
+    assert.deepEqual(r.before.absent.sort(), ['dueTime', 'reminders']);
+    assert.deepEqual(r.after.values.reminders, [60, 1440]);
+    assert.deepEqual(readList(w)[1], item('t_b'), 'the neighbour is untouched');
+  });
+
+  test('clearing them (dueTime "" and reminders []) writes the empty values, stamps updatedAt, and keeps the keys', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TIMED)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_t', { dueTime: '', reminders: [] }));
+    assert.equal(r.status, 'written');
+    const it = readList(w)[0];
+    assert.deepEqual([it.dueTime, it.reminders, it.updatedAt], ['', [], NOW]);
+    assert.deepEqual(it.x_future, { a: [1] }, 'an unknown field stays');
+    assert.deepEqual(r.before.values, { dueTime: '09:30', reminders: [60, 1440], updatedAt: NOW - 8_000 });
+    assert.deepEqual(r.before.absent, []);
+  });
+
+  test('a stored invalid reminders list and a stored invalid dueTime survive an unrelated edit byte for byte', async () => {
+    const odd = item('t_o', { title: 'Odd', due: '2026-12-24', dueTime: '9:30', reminders: [1440, 60, 60], updatedAt: NOW - 8_000 });
+    const zero = item('t_z', { title: 'Zero', due: '2026-12-24', dueTime: '09:00', reminders: [0] });
+    const w = storeWorld({ initial: sealedLocal(listOf(odd, zero)) });
+    const a = await openTab(w);
+    const r = await finish(a.store.updateItem('t_o', { title: 'Renamed' }));
+    assert.equal(r.status, 'written');
+    assert.equal(w.read('hw.tasks'), JSON.stringify([{ ...odd, title: 'Renamed', updatedAt: NOW }, zero]), 'the whole stored text but the title and the stamp');
+    const r2 = await finish(a.store.updateItem('t_z', { title: 'Zero 2' }));
+    assert.equal(r2.status, 'written');
+    assert.equal(w.read('hw.tasks'), JSON.stringify([{ ...odd, title: 'Renamed', updatedAt: NOW }, { ...zero, title: 'Zero 2', updatedAt: NOW }]));
+  });
+
+  test('saveTask throws a TypeError for a reminders list that is not strictly ascending, or not whole non-negative numbers, and writes nothing (mutation: the dry run skipped)', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TIMED)) });
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    for (const bad of [[1440, 60], [60, 60], [-1], [1.5], ['60'], 'x', null]) {
+      await assert.rejects(finish(saveTask(a.store, edit('t_t', { fields: { reminders: bad } }))), (e) => e instanceof TypeError && /^saveTask: /.test(e.message), JSON.stringify(bad));
+    }
+    assert.equal(w.read('hw.tasks'), before);
+    const ok = await finish(saveTask(a.store, edit('t_t', { fields: { reminders: [0, 60, 1440] } })));
+    assert.equal(ok.status, 'written');
+    assert.deepEqual(readList(w)[0].reminders, [0, 60, 1440], 'a valid list, 0 included, is written');
+  });
+
+  test('saveTask sets and clears dueTime and reminders in one write and stamps updatedAt once', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TASK)) });
+    const a = await openTab(w);
+    const r = await finish(saveTask(a.store, edit('t_a', { fields: { dueTime: '18:00', reminders: [60] } })));
+    assert.equal(r.status, 'written');
+    assert.deepEqual([readList(w)[0].dueTime, readList(w)[0].reminders, readList(w)[0].updatedAt], ['18:00', [60], NOW]);
+    mock.timers.tick(1000);
+    const r2 = await finish(saveTask(a.store, edit('t_a', { fields: { dueTime: '', reminders: [] } })));
+    assert.equal(r2.status, 'written');
+    assert.deepEqual([readList(w)[0].dueTime, readList(w)[0].reminders, readList(w)[0].updatedAt], ['', [], NOW + 1000]);
   });
 });
