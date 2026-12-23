@@ -9,14 +9,19 @@
 // The list of BT1 to BT7 is `Xena` (`t_x`), `Wade` (`t_w`), `Yuri` (`t_y`), `Zoe` (`t_z`): X, Y and Z are what A selects, W is the one it leaves between them.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
-//   BT1 and BT2  the Undo of a bulk Delete putting back the item A drew (its `removed[].json` taken from A's views, not from the lock)
-//   BT4          `updateItems` writing the whole item (B's completion of Y is undone)
-//   BT5          a `missing` id answered with an error or dropped from the toast (the `1 deleted in another tab` clause); A not stale (no clause at all)
-//   BT5b         the ids not read again after the question (a TypeError in the store call, or a write by A)
-//   BT9          a Delete freeing its files at once (the records are gone at t0 + 23:59)
-//   BT10         an Undo that does not re-insert (the records are deleted at t0 + 24:21)
-//   BT11         `reinsertItems`' exact path without the length check (the second run)
-
+//   BT1 and BT2  the removed item's `json` not the one read in the lock (a drawn title, a changed id): the Undo puts back what A drew
+//   BT4          an unchanged id pushed into the results (the Undo undoes B's completion); BT4b the Undo's compare-and-swap dropped
+//   BT5          `missing` dropped from the extras (no `1 deleted in another tab`); A not stale (the question and the clause change)
+//   BT5b         the ids not read again after the question (`3 deleted in another tab` and a call to the store instead of `bulkNoneLeft`)
+//   BT6          no pruning notice and no redraw on the store's changes (the count stays 2)
+//   BT7          the title A drew written over B's rename
+//   BT8          `bulkReasons` ignoring the store's reason
+//   BT9, BT10    `DELETE_DELAY_MS` 0; an Undo that does not re-insert (the records are deleted); the tick without `maintain()`
+//   BT11         `reinsertItems`' exact path without the length check (BT11b) and off (BT11)
+//
+// A stale tab: `openBoth(..., { stale: true })` keeps A from hearing `storage` events (`holdStale`); `HEARD` counts them first, so a test waits until A was told (and ignored it)
+// before it asks A to act, instead of racing the event.
+//
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
@@ -28,16 +33,19 @@ import { answerDialogs, setChecked } from '../classic/tasks-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import {
-  bar, bulk, bulkToast, cardOfApp, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, realRecordIds, seedBackup, seedList, selectCard, selectMode, selectedTitles, stampOf,
+  bar, bulk, bulkToast, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, realRecordIds, seedBackup, seedList, selectCard, selectMode, selectedTitles, stampOf,
   storedList, storeIdle, waitBooted,
 } from './support.js';
 import {
   addClassicTask, classicCard, classicDelete, classicEdit, classicTitles, fillClassicDialog, openA, openClassic, openClassicEdit, storedItem,
 } from './tabs-support.js';
 
-test.beforeEach(async ({ context }, testInfo) => {
-  test.skip(testInfo.project.name === 'webkit' || testInfo.project.name === 'firefox', 'these specs are not @smoke: they run in the three Chromium projects');
+test.beforeEach(async ({ context }) => {
   await noWebGL(context);
+});
+
+test.beforeEach(async ({}, testInfo) => {
+  test.skip(testInfo.project.name === 'webkit' || testInfo.project.name === 'firefox', 'these specs are not @smoke: they run in the three Chromium projects');
 });
 
 guard();
