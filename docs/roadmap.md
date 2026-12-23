@@ -2614,7 +2614,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
 - [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 15:33 UTC):** reviewed on `v1.5.0-month`: no data or security finding; 3 nits confirmed (a white item's chip edge in light themes, ‹/› just after midnight at a month's end, a forced-colors test that could not fail). Fix loop 1 running, then Finalize.
+  - **Status (2026-12-23 16:10 UTC):** fix loop 1 done on `v1.5.0-month` (3 items rechecked fixed; unit 5894, server 501, e2e 4689 passed with 3 load-class failures that pass alone, matrix 960); Finalize (docs, stamp 1.5.0) running, then the merge.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
