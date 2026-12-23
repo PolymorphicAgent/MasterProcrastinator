@@ -16,6 +16,7 @@
 //   TF1, TF3  `downloadURL()` of blobs.js making a copy typed by the record instead of `application/octet-stream`
 //   TF5  the staged row's ✕ removing the row with no focus move (the focus falls to the page)
 //   TF4  classic's `pillBlobType` giving a text file a copy typed text/html (the picked HTML then runs on the origin)
+//   TF2  (v1.4.4) "+ Save current" (icon) not blocked with no icon
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -25,9 +26,11 @@ import { openClassic } from '../classic/store-support.js';
 import { hostileSeed } from '../classic/files-view-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import fs from 'node:fs';
 import {
-  blobSizes, blobTypes, canStoreBlob, cardOfApp, imagesSettled, noWebGL, openEdit, pickFiles, seedList, storeIdle, storedList, taskDialog, untestable, waitBooted, watchBlobTypes,
+  blobSizes, blobTypes, canStoreBlob, cardOfApp, imagesSettled, noWebGL, openEdit, pickFiles, saveCurrentIconButton, seedList, storeIdle, storedList, taskDialog, untestable,
+  waitBooted, watchBlobTypes,
 } from './support.js';
 
 test.use({ trace: 'off' });
@@ -188,7 +191,12 @@ test('TF2. picked files: no link before Save; an SVG icon is a PNG data URL; an 
   await open(page, [item('t_pick', 'Picked')], []);
   const dialog = await openEdit(page, 'Picked');
   const f = (name) => dialog.getByRole('button', { name, exact: true });
+  // Changes on purpose in v1.4.4: the Icon field has "+ Save current", blocked (and saying why) while there is no icon to save
+  const saveIcon = saveCurrentIconButton(dialog);
+  await expect(saveIcon).toHaveAttribute('aria-disabled', 'true');
+  await expect(saveIcon).toHaveAttribute('title', TILE_WORDS.chooseIcon);
   await pickFiles(page, TASK_WORDS.upload, { name: 'icon.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(SVG_SCRIPT) });
+  await expect(saveIcon).not.toHaveAttribute('aria-disabled', 'true');
   await pickFiles(page, TASK_WORDS.addFiles, [
     { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from(HTML_SCRIPT) },
     { name: 'image.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(SVG_SCRIPT) },

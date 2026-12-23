@@ -13,6 +13,7 @@
 //   BK1  an event completed (the store's `events` class off); the `already completed` clause dropped (BK1 and BK3); the Undo guard dropped (a forced click on the disabled
 //        button replaces the Undo)
 //   BK2  the selection moved to the top in click order; Move's sort rule dropped from `bulkReasons` (BK2c)
+//   BK3  (v1.4.4) the bar's menu listing the swatches only
 //   BK4  the question dropped (Delete at the click); the Undo guard dropped (the second Delete ends the Undo); a freed file queued with `notBefore: now`
 //   BK5  the `skipped: files not in storage yet` clause not counted
 //   BK7  a fixed 96 px lift of the toast; no `scroll-padding-bottom`; no footer room; `--bulk-room` never set
@@ -24,6 +25,7 @@ import { readFiles, readLocal } from '../../helpers/seed.js';
 import { spyLog } from '../classic/store-support.js';
 import { legacy, setFake } from '../classic/inline-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
   bar, bulk, bulkDeleteDialog, bulkToast, cardOfApp, cardTitles, completedSummary, completingLog, confirmBulkDelete, fixtureItems, holdToast, mixedList, noWebGL, openSelectList, plainItem,
   selectBoxOf, selectCard, selectMode, selectedTitles, storedList, storeIdle, watchCompleting,
@@ -261,14 +263,19 @@ test('BK2c. Move ▾ refuses under a search, a type filter and a sort, with thei
 test('BK3. Set color gives every selected item, an event too, the swatch\'s value: Charlie already has Blue; the cards are painted; the selection stays; Undo puts an absent color back as absent', async ({ page }) => {
   // Delta has no color key at all
   const list = mixedList().map((t) => (t.id === 't_d' ? (({ color, ...rest }) => rest)(t) : t));
-  await openSelectList(page, list);
+  // Changes on purpose in v1.4.4: the saved colors follow the six swatches in the bar's menu; one that is a swatch in another spelling is not listed twice
+  await openSelectList(page, list, { local: { 'mp.tiles': { colors: ['#60A5FA', '#123456'], icons: [] } } });
   const seeded = JSON.parse(await rawList(page));
   expect(Object.hasOwn(seeded.find((t) => t.id === 't_d'), 'color'), 'the seed has no color for Delta').toBe(false);
   const b = bar(page);
   await selectMode(page, true);
   for (const title of ['Bravo', 'Team standup', 'Charlie', 'Delta']) await selectCard(page, title);
 
-  await bulk(page, 'color', 'Blue');
+  await b.color.click();
+  const listed = ['Purple', 'Mint', 'Blue', 'Amber', 'Pink', 'Red', TILE_WORDS.menuColor('#123456')];
+  await expect(page.getByRole('menuitemradio')).toHaveCount(listed.length);
+  for (const [i, name] of listed.entries()) await expect(page.getByRole('menuitemradio').nth(i)).toHaveAccessibleName(name);
+  await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click();
   await toastIs(page, 'Color set for 3 items, 1 already that color');
   await holdToast(page);
   await expect(b.count, 'Set color keeps the selection').toHaveText(WORDS.selectedCount(4));

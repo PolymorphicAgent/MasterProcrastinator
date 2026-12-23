@@ -13,6 +13,7 @@
 //   K6   the in-flight flag and `setBusy` set after the first `await` (both double submits make two tasks)
 //   K6b  Escape closing a busy dialog (the keydown not prevented and the `cancel` listener ignoring `busy`: dialogs.js has three layers, one alone is not seen)
 //   K3   closing the dialog saving the draft;  K5  no Ctrl+Enter handler;  K7  `isTextEntry` not counting a textarea
+//   K8   (v1.4.4) the × of a tile without `tabindex="-1"` (two Tab stops per tile)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -24,7 +25,8 @@ import { fakeLog, fakes, heldCount, releaseHeld } from '../classic/inline-suppor
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import {
-  cardOfApp, dragCard, noWebGL, openCardMenu, openEdit, particleControls, pickFiles, seedApp, seedList, storeIdle, storedList, taskDialog, untestable, waitBooted,
+  cardOfApp, colorTile, dragCard, iconTile, noWebGL, openCardMenu, openEdit, particleControls, pickFiles, saveCurrentColorButton, saveCurrentIconButton, seedApp, seedList,
+  seedTiles, storeIdle, storedList, taskDialog, untestable, waitBooted,
 } from './support.js';
 import { taskWrites } from './tabs-support.js';
 
@@ -462,4 +464,24 @@ test('K7. Ctrl+Z in the description undoes the typing and leaves the list (and t
   await expect(toastOf(page), 'its Undo is still there').toHaveText(`${WORDS.completed('Delta')}Undo`);
   await f.cancel.click();
   await expect(dialog).toHaveCount(0);
+});
+
+// Changes on purpose in v1.4.4: the saved tiles and "+ Save current" sit in the Color and Icon fields, between the color input and Upload…
+test('K8. Tab goes from the color input through one stop per saved color (never its ×) to + Save current, then through the saved icons, their + Save current and Upload…', async ({ page }) => {
+  const ICON = { id: 'f_k8icon01', name: 'dot.png', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' };
+  await seedList(page, FOUR());
+  await seedTiles(page, { colors: ['#111111', '#222222'], icons: [ICON.id], files: [ICON] });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  const dialog = await openEdit(page, 'Alpha');
+  await expect(iconTile(dialog, 1, 'dot.png')).toBeVisible();
+  await dialog.getByLabel('Task color', { exact: true }).focus();
+  const stops = [
+    colorTile(dialog, '#111111'), colorTile(dialog, '#222222'), saveCurrentColorButton(dialog),
+    iconTile(dialog, 1, 'dot.png'), saveCurrentIconButton(dialog), dialog.getByRole('button', { name: TASK_WORDS.upload, exact: true }),
+  ];
+  for (const [i, stop] of stops.entries()) {
+    await page.keyboard.press('Tab');
+    await expect(stop, `Tab ${i + 1}`).toBeFocused();
+  }
 });

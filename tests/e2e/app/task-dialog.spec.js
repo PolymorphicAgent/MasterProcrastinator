@@ -18,6 +18,7 @@
 //   D9      the dialog never in view mode (D9b too);  D9c  `editReason` answering null for an id-less task with an exact twin
 //   D10     list.js not sending the focus to `#list` when the opener is gone
 //   D11     the target sent as `{ index }` instead of `{ json }`;  D11c  saveTask's id-less scan stopping at `views.length`
+//   D1      (v1.4.4) the tile rows shown with no saved tile
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -29,7 +30,8 @@ import { PNG_DATA, fakeLog, fakes, heldCount, releaseHeld, setFake } from '../cl
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import {
-  cardOfApp, cardTitles, dragCard, noWebGL, openCardMenu, openEdit, pickFiles, realRecordIds, seedApp, seedList, stampOf, storeIdle, storedList, taskDialog, untestable, waitBooted,
+  cardOfApp, cardTitles, dragCard, noWebGL, openCardMenu, openEdit, pickFiles, realRecordIds, saveCurrentColorButton, saveCurrentIconButton, savedColors, savedIcons, seedApp,
+  seedList, stampOf, storeIdle, storedList, taskDialog, untestable, waitBooted,
 } from './support.js';
 import { openV2, taskWrites } from './tabs-support.js';
 
@@ -121,6 +123,11 @@ test('D1. ＋ New: the title has the focus; Save puts the task first with its st
   await expect(f.dueTime).toHaveValue('');
   await expect(f.start).toHaveCount(0);
   await expect(f.end).toBeHidden();
+  // Changes on purpose in v1.4.4: the Color and Icon fields have "+ Save current"; with no saved tile there is no tile row
+  await expect(saveCurrentColorButton(dialog)).toBeVisible();
+  await expect(saveCurrentIconButton(dialog)).toBeVisible();
+  await expect(savedColors(dialog)).toHaveCount(0);
+  await expect(savedIcons(dialog)).toHaveCount(0);
   await f.title.fill('Brand new');
   const before = Date.now();
   await f.save.click();
