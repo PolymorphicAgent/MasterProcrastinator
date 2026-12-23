@@ -427,6 +427,106 @@ input[type="color"]:disabled {
   font-size: 14px;
 }
 
+/* v1.4.4 (item 8): the saved tiles (F3's `.tiles`, `.tile`, `.tw`, `.tx`), for the task dialog and Settings › General, so no rule here is scoped to
+   .mp-task. Departures from F3: × is 24 px (WCAG 2.5.8) at -8 px, --danger on --surface with a border, shown on hover and focus-within and always where
+   there is no hover; the gap is 12 px, so a × never touches the next tile, and the row's padding holds the × above and beside its tiles. A tile is 34 px,
+   and 44 px without hover, so its centre is never under its ×. The pressed ring is a box-shadow outside the tile: base.css' focus outline still shows. */
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 8px 4px 4px;
+}
+
+.tw {
+  position: relative;
+  display: inline-flex;
+}
+
+.tile {
+  --c: var(--primary);
+  --on-c: var(--on-primary);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 18px;
+}
+
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tile.tile-none {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* A color tile is its color, also in forced colors: the color is what it says. `--c` and `--on-c` are set by src/theme/usercolor.js. */
+.tile.sw,
+.tile.sw:hover {
+  border: 2px solid var(--surface);
+  background: var(--c);
+  color: var(--on-c);
+  forced-color-adjust: none;
+}
+
+.tile[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+
+.tx {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 2;
+  display: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--danger);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.tw:hover .tx,
+.tw:focus-within .tx {
+  display: grid;
+}
+
+.tile[aria-disabled="true"],
+.tx[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
+@media (hover: none) {
+  .tile {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tx {
+    display: grid;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mp-task * {
     transition: none;
@@ -453,5 +553,20 @@ input[type="color"]:disabled {
 
   .task-files li.removing .attachment-pill {
     text-decoration: line-through;
+  }
+
+  /* Forced colors drop box-shadows: a pressed tile gets a border of its own, and the × keeps an edge. */
+  .tile[aria-pressed="true"] {
+    border: 3px solid Highlight;
+  }
+
+  .tx {
+    border-color: ButtonText;
+  }
+
+  .tile[aria-disabled="true"],
+  .tx[aria-disabled="true"] {
+    border-color: GrayText;
+    color: GrayText;
   }
 }

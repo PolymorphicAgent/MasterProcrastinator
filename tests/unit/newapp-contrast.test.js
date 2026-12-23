@@ -53,6 +53,10 @@
 // ring on it; and the pressed ☑ Select (header.css: the token it uses for text on `--accent` N% over --bg, and its --accent border, 3:1). The ring
 // (`box-shadow`, --accent at 45%) is decoration: at 45% it is under 3:1 against the page in six presets, so the 1 px --accent border and the checked box carry the
 // state. F3's pressed text is --accent, which is under 4.5:1 on its 14% wash in Soft Light (4.22) and Arctic Frost (4.11): the sheet uses --text.
+//
+// v1.4.4 (item 8): `tilePairsOf` judges the saved tiles (task.css) over each of the ten presets and both modes, on the dialog's --surface: the × (its
+// color on its own background, 4.5:1), the None tile's text on a tile (4.5:1) and the pressed ring (its outer token against --surface, 3:1), the tokens
+// read from the sheet.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1070,5 +1074,73 @@ describe('select mode: the bulk bar, a selected card and the pressed Select (v1.
     assert.throws(() => selectTokensOf(list.replace(/background: color-mix\(in oklab, var\(--accent\) 6%, var\(--card-bg\)\)/, 'background: var(--card-bg)'), header), /selected card background/);
     assert.throws(() => selectTokensOf(list, header.replace(/color: var\(--text\);\n  background: color-mix\(in oklab, var\(--accent\) 14%/, 'color: #fff;\n  background: color-mix(in oklab, var(--accent) 14%')), /pressed #select-button rule is not tokens/);
     assert.throws(() => selectTokensOf(list, ''), /pressed #select-button rule is missing/);
+  });
+});
+
+// ---------- v1.4.4: the saved tiles (item 8) ----------
+
+/** The tokens of task.css' tiles, or a throw when a rule is gone or not made of tokens (a changed rule is not judged on a stale name). */
+export function tileTokensOf(taskCss) {
+  const body = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^{}]*)\\}`).exec(taskCss);
+    if (m === null) throw new Error(`no rule for ${selector}`);
+    return m[1];
+  };
+  const token = (selector, prop) => {
+    const m = new RegExp(`(?:^|[;\\s])${prop}:\\s*var\\((--[a-z0-9-]+)\\)\\s*;`).exec(body(selector));
+    if (m === null) throw new Error(`${selector} ${prop} is not a token`);
+    return m[1];
+  };
+  const ring = /box-shadow:\s*0 0 0 2px var\((--[a-z0-9-]+)\), 0 0 0 4px var\((--[a-z0-9-]+)\)\s*;/.exec(body('.tile[aria-pressed="true"]'));
+  if (ring === null) throw new Error('the pressed ring is not two token shadows');
+  return Object.freeze({
+    cross: token('.tx', 'color'), crossFill: token('.tx', 'background'), text: token('.tile', 'color'), fill: token('.tile', 'background'), gap: ring[1], ring: ring[2],
+  });
+}
+
+/** The tiles' pairs of the themes that miss their ratio, as strings. */
+export function tileFailuresOf(themes, tokens) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    const c = (t) => colorOf(theme, t);
+    for (const [label, need, fg, bg] of [
+      [`${tokens.cross} (the ×) on ${tokens.crossFill}`, 4.5, c(tokens.cross), c(tokens.crossFill)],
+      [`${tokens.text} (None) on a tile (${tokens.fill})`, 4.5, c(tokens.text), c(tokens.fill)],
+      [`the pressed ring (${tokens.ring}) against its gap (${tokens.gap})`, 3, c(tokens.ring), c(tokens.gap)],
+      [`the pressed ring (${tokens.ring}) against --surface`, 3, c(tokens.ring), c('--surface')],
+    ]) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the saved tiles (v1.4.4, item 8)', () => {
+  const tokensCss = readSheet('tokens.css');
+  const presets = presetThemesOf(tokensCss);
+  const modes = themesOf(tokensCss);
+  const sheet = tileTokensOf(readSheet('task.css'));
+
+  test('the × is --danger on --surface and the pressed ring --accent outside a --surface gap', () => {
+    assert.deepEqual({ ...sheet }, { cross: '--danger', crossFill: '--surface', text: '--text', fill: '--surface-2', gap: '--surface', ring: '--accent' });
+  });
+
+  test('the ten presets and both modes pass every tile pair', () => {
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(tileFailuresOf(presets, sheet), []);
+    assert.deepEqual(tileFailuresOf(modes, sheet), []);
+  });
+
+  test('planted: a --border ring, a --border × and a pale --danger fail by name; a sheet without the rules throws', () => {
+    const f = tileFailuresOf(presets, { ...sheet, ring: '--border' });
+    assert.ok(f.some((l) => /the pressed ring \(--border\) against --surface/.test(l)), f.join('\n'));
+    assert.ok(tileFailuresOf(presets, { ...sheet, cross: '--border' }).some((l) => /--border \(the ×\) on --surface/.test(l)));
+    assert.ok(tileFailuresOf({ Midnight: { ...presets.Midnight, '--danger': '#7f1d1d' } }, sheet).some((l) => l.startsWith('Midnight: --danger (the ×)')));
+    const task = readSheet('task.css');
+    assert.throws(() => tileTokensOf(''), /no rule for/);
+    assert.throws(() => tileTokensOf(task.replace('color: var(--danger);\n  font-size: 16px;', 'color: #fff;\n  font-size: 16px;')), /\.tx color is not a token/);
+    assert.throws(() => tileTokensOf(task.replace('0 0 0 4px var(--accent)', '0 0 0 4px #0a0')), /pressed ring/);
   });
 });

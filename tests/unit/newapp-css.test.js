@@ -39,6 +39,8 @@
 // action bar hidden by `visibility`, the selected card, the bulk bar) and header.css the pressed Select and the toolbar's 480 px `margin-left: auto`; overlays.css and
 // layout.css read `--bulk-room` (the toast's lift, the footer's room, the scroll padding); `selectCssProblems` below asserts them, on planted sheets too, and the
 // cascade of the `.acts` hide is computed (a specificity and source-order check against the five rules that show the bar).
+// Changes on purpose in v1.4.4 (item 8): task.css holds the saved tiles (`.tiles`, `.tile`, `.tw`, `.tx`) for the dialog and Settings › General; `tileCssProblems`
+// below asserts them, on planted sheets too, and computes that a tile's centre is never under its × and a × never reaches the next tile.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -1654,6 +1656,85 @@ describe('the move judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  height: 16px;\n  display: flex;', '  height: 16px !important;\n  display: flex;')).includes('list.css has an !important'));
     assert.ok(problems(swap('  .card .ins .ins-btn,\n  .b-acc summary::after,\n  .bulk,', '  .b-acc summary::after,\n  .bulk,')).includes('reduced motion: .card .ins .ins-btn keeps its transition'));
     assert.ok(problems(swap('[data-dragging] .ins {\n  visibility: hidden;', '[data-dragging] .ins {\n  visibility: visible;')).includes('[data-dragging] .ins lacks visibility: hidden'));
+  });
+});
+
+// ---------- v1.4.4: the saved tiles (item 8) ----------
+
+/** What item 8 fixes in task.css: [] when all hold. `css` has its comments removed. */
+function tileCssProblems(css) {
+  const out = [];
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (where, list, selector, decls) => {
+    const body = bodyOf(list, selector);
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  need('', plain, '.tiles', ['display: flex', 'flex-wrap: wrap', 'gap: 12px', 'min-width: 0', 'padding: 8px 8px 4px 4px']);
+  need('', plain, '.tw', ['position: relative', 'display: inline-flex']);
+  need('', plain, '.tile', ['width: 34px', 'height: 34px', 'padding: 0', 'overflow: hidden', 'border-radius: 11px']);
+  need('', plain, '.tile img', ['width: 100%', 'height: 100%', 'object-fit: cover']);
+  need('', plain, '.tile.sw, .tile.sw:hover', ['background: var(--c)', 'color: var(--on-c)', 'forced-color-adjust: none']);
+  need('', plain, '.tile[aria-pressed="true"]', ['box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent)']);
+  if (/outline\s*:/.test(bodyOf(plain, '.tile[aria-pressed="true"]'))) out.push('the pressed ring takes the outline, which is the focus ring\'s');
+  need('', plain, '.tx', ['position: absolute', 'top: -8px', 'right: -8px', 'display: none', 'width: 24px', 'height: 24px', 'padding: 0',
+    'color: var(--danger)', 'background: var(--surface)', 'border: 1px solid var(--border)']);
+  need('', plain, '.tw:hover .tx, .tw:focus-within .tx', ['display: grid']);
+  need('', plain, '.tile[aria-disabled="true"], .tx[aria-disabled="true"]', ['opacity: .5', 'cursor: not-allowed']);
+  for (const r of plain) if (/\.(tiles|tile|tw|tx)\b/.test(r.selector) && /\.mp-task/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to the task dialog`);
+
+  const block = (query) => mediaBlocks(css, query).flatMap((b) => rulesOf(b));
+  const touch = block('(hover: none)');
+  need('touch: ', touch, '.tile', ['width: 44px', 'height: 44px']);
+  need('touch: ', touch, '.tx', ['display: grid']);
+  const forced = block('(forced-colors: active)');
+  need('forced colors: ', forced, '.tile[aria-pressed="true"]', ['border: 3px solid Highlight']);
+  need('forced colors: ', forced, '.tx', ['border-color: ButtonText']);
+  need('forced colors: ', forced, '.tile[aria-disabled="true"], .tx[aria-disabled="true"]', ['border-color: GrayText', 'color: GrayText']);
+
+  // the geometry, from the sheet's own numbers: the × reaches `-right` px past its tile and is `cross` px wide
+  const px = (list, selector, prop) => Number(new RegExp(`(?:^| )${prop}: (-?\\d+)px;`).exec(bodyOf(list, selector))?.[1] ?? NaN);
+  const cross = px(plain, '.tx', 'width');
+  const past = -px(plain, '.tx', 'right');
+  const gap = px(plain, '.tiles', 'gap');
+  if (!(cross >= 24)) out.push('the × is under 24 px');
+  if (!(past < gap)) out.push('a × reaches the next tile');
+  for (const [where, size] of [['', px(plain, '.tile', 'width')], ['touch: ', px(touch, '.tile', 'width')]]) {
+    // the ×'s left edge is at size + past - cross: the tile's centre (size / 2) must be left of it
+    if (!(size / 2 < size + past - cross)) out.push(`${where}the × covers the tile's centre`);
+    if (where !== '' && !(size + past - cross >= 28)) out.push(`${where}less than 28 px of a tile stay free of its ×`);
+  }
+  return out;
+}
+
+describe('the saved tiles (v1.4.4, item 8)', () => {
+  const task = readSheet('task.css');
+
+  test('task.css holds every rule of the item, the × clear of the centre at 34 and 44 px', () => {
+    assert.deepEqual(tileCssProblems(task), []);
+  });
+
+  test('planted: a small or far × , a narrow gap, a small touch tile, an outline ring, a missing touch or forced rule and a scoped dimming fail', () => {
+    const planted = (from, to) => {
+      assert.ok(task.includes(from), `the sheet holds ${from}`);
+      return tileCssProblems(task.replace(from, to));
+    };
+    assert.ok(planted('  width: 24px;\n  height: 24px;\n  padding: 0;', '  width: 18px;\n  height: 18px;\n  padding: 0;').includes('the × is under 24 px'));
+    assert.ok(planted('  gap: 12px;\n  min-width: 0;', '  gap: 8px;\n  min-width: 0;').includes('a × reaches the next tile'));
+    assert.ok(planted('  top: -8px;\n  right: -8px;', '  top: -8px;\n  right: -2px;').includes("the × covers the tile's centre"));
+    assert.ok(planted('    width: 44px;\n    height: 44px;', '    width: 34px;\n    height: 34px;').includes('touch: less than 28 px of a tile stay free of its ×'));
+    assert.ok(planted('  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);', '  outline: 2px solid var(--accent);')
+      .includes("the pressed ring takes the outline, which is the focus ring's"));
+    assert.ok(planted('  .tx {\n    display: grid;\n  }', '').includes('touch: .tx has no rule'));
+    assert.ok(planted('    border: 3px solid Highlight;', '').includes('forced colors: .tile[aria-pressed="true"] has no rule'));
+    assert.ok(planted('  forced-color-adjust: none;\n}\n\n.tile[aria-pressed', '}\n\n.tile[aria-pressed').includes('.tile.sw, .tile.sw:hover lacks forced-color-adjust: none'));
+    assert.ok(planted('\n.tile[aria-disabled="true"],\n.tx[aria-disabled="true"] {\n  opacity', '\n.mp-task .tile[aria-disabled="true"] {\n  opacity')
+      .includes('.mp-task .tile[aria-disabled="true"] is scoped to the task dialog'));
+    assert.ok(planted('.tw:hover .tx,\n.tw:focus-within .tx {', '.tw:hover .tx {').includes('.tw:hover .tx, .tw:focus-within .tx has no rule'));
   });
 });
 
