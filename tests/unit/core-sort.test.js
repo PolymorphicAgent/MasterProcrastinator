@@ -6,13 +6,15 @@
 // has other fields (a stored `sort` read as `'manual'` whenever the object has another key, or classic's key read only for an empty object).
 // v1.4.1 (item 1), `showCreatedOf` / `showCreatedPatch` must fail on: `showCreatedOf` true for a truthy string; the patch built from
 // `settingsView` (a first write would store the seeded sort and particle values); `on` not checked as a boolean.
+// v1.5.0 (item 1), `viewOf` / `viewPatch` must fail on: an unknown stored value written back (the patch built from the stored string instead of the shown
+// view); `viewOf` accepting any string.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, showCreatedOf,
-  showCreatedPatch, sortOf, sortPatch,
+  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, showCreatedOf,
+  showCreatedPatch, sortOf, sortPatch, viewOf, viewPatch,
 } from '../../src/core/schema.js';
 
 describe('the constants', () => {
@@ -227,5 +229,71 @@ describe('showCreatedPatch', () => {
     }
     assert.throws(() => showCreatedPatch(null, true), TypeError);
     assert.throws(() => showCreatedPatch(settingsView({}), true), (e) => e instanceof TypeError && /showCreatedPatch/.test(e.message));
+  });
+});
+
+// ---------- the view (v1.5.0, brief item 1; roadmap section 4.5 "view") ----------
+
+/** The `view` values of the settings permutations, and of the two future fixtures. */
+const viewCases = () => {
+  const data = JSON.parse(fs.readFileSync(new URL('../fixtures/v2-perm-settings.json', import.meta.url), 'utf8'));
+  const values = data.cases.filter((c) => c.key === 'mp.settings' && /^view:/.test(c.name)).map((c) => c.value.view);
+  assert.equal(values.length, 9);
+  return [...values, 'agenda', 'List', 'Calendar', ' list'];
+};
+
+describe('VIEW_CHOICES and viewOf', () => {
+  test('VIEW_CHOICES is list then calendar, frozen, and what SETTINGS_FIELDS.view accepts', () => {
+    assert.deepEqual([...VIEW_CHOICES], ['list', 'calendar']);
+    assert.ok(Object.isFrozen(VIEW_CHOICES));
+    for (const v of VIEW_CHOICES) assert.equal(SETTINGS_FIELDS.view.valid(v), true, v);
+    assert.equal(SETTINGS_FIELDS.view.valid('week'), false);
+  });
+
+  test('every view value of the fixtures: list and calendar are the user\'s (stored: true), anything else shows the list (stored: false), nothing else read', () => {
+    for (const v of viewCases()) {
+      const want = v === 'list' || v === 'calendar' ? { view: v, stored: true } : { view: 'list', stored: false };
+      assert.deepEqual({ ...viewOf({ view: v }) }, want, JSON.stringify(v));
+    }
+    assert.deepEqual({ ...viewOf({}) }, { view: 'list', stored: false });
+    assert.deepEqual({ ...viewOf({ calendarMode: 'week', sort: 'title' }) }, { view: 'list', stored: false });
+    assert.deepEqual({ ...viewOf(Object.create({ view: 'calendar' })) }, { view: 'list', stored: false });
+  });
+
+  test('the result is frozen, and a non-object raw is a TypeError naming the function', () => {
+    assert.ok(Object.isFrozen(viewOf({})));
+    for (const bad of [null, undefined, 'x', 5, []]) assert.throws(() => viewOf(bad), (e) => e instanceof TypeError && /^viewOf: /.test(e.message));
+  });
+});
+
+describe('viewPatch', () => {
+  test('the view the page already shows is null, stored or default: an unknown stored value is never written back as the list', () => {
+    assert.equal(viewPatch({}, 'list'), null);
+    assert.equal(viewPatch({ view: 'calendar' }, 'calendar'), null);
+    assert.equal(viewPatch({ view: 'list' }, 'list'), null);
+    for (const v of viewCases()) {
+      if (v === 'calendar') continue;
+      assert.equal(viewPatch({ view: v }, 'list'), null, `shows the list, so choosing List writes nothing: ${JSON.stringify(v)}`);
+    }
+  });
+
+  test('another view is the patched settings: view set, every other field and unknown field kept, key order kept, calendarMode untouched', () => {
+    const raw = { calendarMode: 'week', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, view: 'list' };
+    const out = viewPatch(raw, 'calendar');
+    assert.deepEqual(out, { calendarMode: 'week', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, view: 'calendar' });
+    assert.deepEqual(Object.keys(out), Object.keys(raw));
+    assert.equal(raw.view, 'list', 'raw is not changed');
+    assert.deepEqual(viewPatch({}, 'calendar'), { view: 'calendar' });
+    assert.deepEqual(viewPatch({ view: 'calendar' }, 'list'), { view: 'list' });
+    assert.deepEqual(viewPatch({ view: 'agenda', calendarMode: 'year' }, 'calendar'), { view: 'calendar', calendarMode: 'year' }, 'a pick replaces an unknown value');
+    assert.equal(settingsView(viewPatch({}, 'calendar')).view, 'calendar');
+  });
+
+  test('a view outside the two is a TypeError naming the function and not the value; a settings view is not a raw', () => {
+    for (const bad of ['', 'bogus', 'List', null, undefined, 5, {}, ['list']]) {
+      assert.throws(() => viewPatch({}, bad), (e) => e instanceof TypeError && /^viewPatch: /.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.throws(() => viewPatch(null, 'calendar'), TypeError);
+    assert.throws(() => viewPatch(settingsView({}), 'calendar'), (e) => e instanceof TypeError && /viewPatch/.test(e.message));
   });
 });
