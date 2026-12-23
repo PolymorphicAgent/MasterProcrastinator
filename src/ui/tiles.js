@@ -13,7 +13,7 @@
 //
 // The markup: `div.tiles[role=group]`, per tile `span.tw` > `button.tile[aria-pressed]` and, for a saved value, `button.tx` (×, `tabindex="-1"`: one Tab stop
 // per tile, and Delete or Backspace on the tile does the same). `draw` patches by value and never rebuilds a tile, so a focused one keeps the focus;
-// when the focused tile (or its ×) goes, the focus moves to the tile now at its place, else the last one, else `fallback()`.
+// when the focused tile (or its ×) goes, or turns into the loose one, the focus moves to the tile now at its place, else the last one, else `fallback()`.
 //
 // It must never: hold a URL or set one (an icon goes through card.js' `showFile`), put a stored string in an attribute but a hex color and a file's name,
 // use an HTML sink, set a `style` string or log. A color reaches the page only through `applyUserColor`.
@@ -195,6 +195,7 @@ export function createTileRow(doc, options = {}) {
       return entry.tile === focused || (entry.x !== null && entry.x === focused);
     });
     const had = at < 0 ? null : order[at];
+    const wasLoose = had !== null && entries.get(had).loose;
 
     for (const [key, entry] of entries) {
       if (keys.includes(key)) continue;
@@ -215,8 +216,9 @@ export function createTileRow(doc, options = {}) {
     element.hidden = keys.length === 0;
 
     if (at < 0) return;
+    // a tile that has just turned loose was removed (General draws between a removal's two writes): it counts as gone, not as moved to the end
     const kept = entries.get(had);
-    if (kept !== undefined) {
+    if (kept !== undefined && (wasLoose || !kept.loose)) {
       if (doc.activeElement !== focused) (focused === kept.x || focused === kept.tile ? focused : kept.tile).focus();
       return;
     }

@@ -2205,6 +2205,20 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     await drive();
   });
 
+  test('Delete on the default icon\'s tile, the first of three, focuses the tile now at its place, not the end of the row; the next Delete removes that one', async () => {
+    const g = await world({ tiles: { icons: ['f_a', 'f_b', 'f_c'] }, settings: { defaultIconId: 'f_a' }, files: ['f_a', 'f_b', 'f_c'] });
+    g.tiles(g.iconRow)[1].focus();
+    g.press(g.tiles(g.iconRow)[1], 'Delete');
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_b', 'f_c'] });
+    focusIs(g.doc, g.tiles(g.iconRow)[1], 'the tile now at the removed place');
+    g.press(g.doc.activeElement, 'Delete');
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_c'] });
+    g.d.close();
+    await drive();
+  });
+
   test('one removal at a time: a second × while the first runs removes nothing, a pick stays live', async () => {
     const g = await world({ tiles: { colors: ['#112233', '#445566'] } });
     g.colorRow.byClass('tx')[0].click();

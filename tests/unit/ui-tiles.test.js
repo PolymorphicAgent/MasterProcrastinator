@@ -4,7 +4,8 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the progress Log names them): no guard for a repeated or modified
 // key; Delete not prevented or not stopped; None or the loose tile removable; the × a Tab stop; the focus after a removal going to the first tile, or
 // lost after the last one; a redraw that rebuilds the tiles or lets a moved one lose the focus; a blocked pick, × or Delete still acting; no description
-// on a blocked tile; a gone tile picking; the file's name left out of the labels; a late handle changing a tile that is gone or a disposed row.
+// on a blocked tile; a gone tile picking; the file's name left out of the labels; a late handle changing a tile that is gone or a disposed row; the
+// focus following a tile that has just turned loose to the end of the row.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -213,6 +214,18 @@ describe('the focus', () => {
       assert.equal(focusedIndex(w), expected);
     });
   }
+
+  test('a focused tile that turns loose counts as gone: the tile now at its place takes the focus; a loose tile that had it keeps it', () => {
+    for (const on of ['tiles', 'crosses']) {
+      const w = make({}, COLORS);
+      w[on]()[0].focus();
+      w.draw({ values: [B, C], loose: A }); // General between the two writes of a removal of the default's tile
+      assert.equal(focusedIndex(w), 0, on);
+      w.tiles()[2].focus();
+      w.draw({ values: [B, C], loose: A, pressed: A });
+      assert.equal(focusedIndex(w), 2, `${on}: the loose tile keeps it`);
+    }
+  });
 
   test('the × that had the focus goes with its tile: the tile at that place takes it', () => {
     const w = make({}, COLORS);
