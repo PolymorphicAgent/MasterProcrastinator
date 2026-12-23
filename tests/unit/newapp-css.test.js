@@ -42,6 +42,8 @@
 // Changes on purpose in v1.4.4 (item 8): task.css holds the saved tiles (`.tiles`, `.tile`, `.tw`, `.tx`) for the dialog and Settings › General; `tileCssProblems`
 // below asserts them, on planted sheets too, and computes that a tile's centre is never under its × and a × never reaches the next tile.
 // Changes on purpose in v1.4.4 (item 11): settings.css holds the row of General's default color and icon; `defaultsCssProblems` asserts that it wraps at 320 px.
+// Changes on purpose in v1.5.0 (item 6): styles/ holds twelve sheets (`calendar.css`, linked after `task.css`: the calendar's panel, grid, chips, notes and the
+// phone's dots); `calendarCssProblems` below asserts it, on planted sheets too.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -52,9 +54,9 @@ import { APP_PAGE, REPO_ROOT } from '../helpers/paths.js';
 import { HANDLE_CLASS, LINE_PX } from '../../src/ui/pointer-drag.js';
 
 const STYLES = path.join(REPO_ROOT, 'styles');
-const SHEETS = ['base.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
+const SHEETS = ['base.css', 'calendar.css', 'data.css', 'forms.css', 'header.css', 'layout.css', 'list.css', 'overlays.css', 'preview.css', 'settings.css', 'task.css', 'tokens.css'];
 /** The order index.html links them in (after the vendored fonts.css): tokens first, preview last so the banner's rules win ties. */
-const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
+const LINK_ORDER = ['tokens.css', 'base.css', 'layout.css', 'header.css', 'forms.css', 'list.css', 'task.css', 'calendar.css', 'overlays.css', 'settings.css', 'data.css', 'preview.css'];
 
 const MIDNIGHT = {
   '--bg': '#0b1220', '--text': '#e6eef8', '--surface': '#151f32', '--surface-2': '#1c2a42', '--link': '#60a5fa', '--muted': '#9aa4b8',
@@ -149,7 +151,7 @@ function sheetProblems(name, css, tokenNames) {
 }
 
 describe('styles/', () => {
-  test('holds exactly the eleven sheets, and index.html links them in order after the vendored fonts', () => {
+  test('holds exactly the twelve sheets, and index.html links them in order after the vendored fonts', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
@@ -616,7 +618,7 @@ describe('the pointer drag block (v1.3.5, item 9)', () => {
     assert.ok(overlays.indexOf('.drag-handle') > 0 && overlays.trimEnd().endsWith('}'));
   });
 
-  test('the eleven sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
+  test('the twelve sheets are in name and order, and the block adds no color literal, url( or gradient', () => {
     assert.deepEqual(sheets(), SHEETS);
     const html = fs.readFileSync(path.join(REPO_ROOT, APP_PAGE), 'utf8');
     assert.deepEqual([...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)"/g)].map((m) => m[1]), LINK_ORDER);
@@ -2066,5 +2068,149 @@ describe('General\'s default color and icon (v1.4.4, item 11)', () => {
     assert.ok(plant('.defaults-row {\n  display: flex;\n  flex-wrap: wrap;', '.defaults-row {\n  display: flex;\n  flex-wrap: nowrap;').includes('.defaults-row lacks flex-wrap: wrap'));
     assert.ok(plant('.defaults-row > * {\n  min-width: 0;', '.defaults-row > * {\n  min-width: auto;').includes('.defaults-row > * lacks min-width: 0'));
     assert.ok(plant('.defaults-row > * {', '.defaults-row > span {').includes('.defaults-row > * has no rule'));
+  });
+});
+
+// ---------- v1.5.0: the calendar's sheet ----------
+
+/** The bodies of the `@media` blocks whose condition is exactly `query` (mediaBlocks also takes a longer condition that starts with it). */
+const exactMediaBlocks = (css, query) => {
+  const marked = css.split(`@media ${query} {`).length - 1;
+  return mediaBlocks(css, `${query} {`).slice(0, marked);
+};
+
+/** What the brief's item 6 fixes in calendar.css: [] when all hold. `css` has its comments removed. */
+function calendarCssProblems(css) {
+  const out = [];
+  const rules = rulesOf(css);
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const narrowBlocks = exactMediaBlocks(css, '(max-width: 640px)');
+  const forcedBlocks = exactMediaBlocks(css, '(forced-colors: active)');
+  const dotBlocks = exactMediaBlocks(css, '(forced-colors: active) and (max-width: 640px)');
+  const needIn = (list, where, selector, decls) => {
+    const body = list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+
+  // no opacity anywhere: finished is --muted and struck through, a neighbouring month's number is full --muted
+  for (const r of rules) if (/(?<![a-z-])opacity\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets an opacity`);
+  // an outline on a chip, a row or a dot never replaces the focus ring
+  for (const r of rules) {
+    if (!/(?<![a-z-])outline(-style|-width|-color)?\s*:/.test(r.body)) continue;
+    for (const part of squash(r.selector).split(',')) {
+      if (/\.(chip|wev)(?![\w-])/.test(part) && !part.includes(':not(:focus-visible)')) out.push(`${part.trim()} sets an outline over the focus ring`);
+    }
+  }
+
+  // the panel and the grid
+  needIn(plain, '', '.cal', ['min-width: 0', 'padding: 18px', 'border: 1px solid var(--border)', 'border-radius: 20px',
+    'background: color-mix(in oklab, var(--surface-2) 55%, transparent)', 'box-shadow: var(--card-shadow)']);
+  needIn(plain, '', '.cal .vh', ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)']);
+  needIn(plain, '', '.cal-grid', ['width: 100%', 'table-layout: fixed']);
+  needIn(plain, '', '.cal-grid td', ['height: 112px', 'vertical-align: top', 'background: var(--surface)']);
+  needIn(plain, '', '.cal-grid td.out', ['background: color-mix(in oklab, var(--surface) 70%, var(--surface-2))']);
+  needIn(plain, '', '.dn', ['height: 22px', 'min-width: 22px', 'color: var(--text)']);
+  needIn(plain, '', '.cal-cell.out .dn', ['color: var(--muted)']);
+  needIn(plain, '', '.cal-cell.today .dn', ['background: var(--primary-500)', 'color: var(--on-primary-500)']);
+  const order = plain.map((r) => squash(r.selector));
+  if (!(order.indexOf('.cal-cell.today .dn') > order.indexOf('.cal-cell.out .dn'))) out.push('.cal-cell.today .dn comes before .cal-cell.out .dn');
+
+  // chips and rows: position: relative keeps a long title's hidden states from widening the page
+  needIn(plain, '', '.chip, .wev', ['--c: var(--primary)', 'position: relative', 'min-height: 24px', 'border-left: 3px solid var(--c)', 'color: var(--text)']);
+  needIn(plain, '', '.chip', ['overflow: hidden', 'white-space: nowrap', 'text-overflow: ellipsis', 'background: color-mix(in oklab, var(--c) 22%, var(--surface))']);
+  needIn(plain, '', '.wev', ['background: color-mix(in oklab, var(--c) 20%, var(--surface))', 'overflow-wrap: anywhere']);
+  needIn(plain, '', '.chip:hover, .wev:hover', ['border-color: var(--c)']);
+  needIn(plain, '', '.chip.done, .wev.done', ['background: color-mix(in oklab, var(--c) 8%, var(--surface))', 'color: var(--muted)', 'text-decoration: line-through']);
+  needIn(plain, '', '.chip.od:not(:focus-visible), .wev.od:not(:focus-visible)', ['outline: 1px solid var(--danger)', 'outline-offset: -1px']);
+  needIn(plain, '', '.wev small', ['color: var(--text)']);
+  needIn(plain, '', '.cal-note.overdue .cal-note-label', ['color: var(--danger)']);
+  needIn(plain, '', '.cal-note', ['color: var(--muted)']);
+  needIn(plain, '', '.day-agenda h4', ['text-transform: uppercase']);
+
+  // the phone
+  if (narrowBlocks.length !== 1) out.push('the 640 px block is missing or repeated');
+  else {
+    const narrow = rulesOf(narrowBlocks[0]);
+    const at = '640 px: ';
+    needIn(narrow, at, '.cal', ['padding: 10px 6px']);
+    needIn(narrow, at, '.cal-grid td', ['height: 54px']);
+    needIn(narrow, at, '.cal-grid td.sel', ['box-shadow: inset 0 0 0 2px var(--accent)']);
+    needIn(narrow, at, '.cal-grid button.day', ['width: 100%', 'height: 26px', 'border: 0', 'background: transparent', 'filter: none']);
+    needIn(narrow, at, '.cal-grid button.day:focus-visible', ['outline-offset: -2px']);
+    needIn(narrow, at, '.cal-grid .chips', ['grid-template-columns: repeat(2, minmax(0, 1fr))', 'gap: 14px 0', 'padding-top: 7px']);
+    needIn(narrow, at, '.cal-grid .chips li', ['height: 12px']);
+    needIn(narrow, at, '.cal-grid .chip', ['width: 12px', 'height: 12px', 'min-height: 0', 'padding: 0', 'border: 0', 'border-radius: 50%', 'overflow: visible',
+      'background: var(--c)', 'box-shadow: inset 0 0 0 1px var(--muted)', 'font-size: 0']);
+    needIn(narrow, at, '.cal-grid .chip::after', ['content: ""', 'position: absolute', 'inset: -7px']);
+    needIn(narrow, at, '.cal-grid .chip.done', ['background: var(--surface)', 'box-shadow: inset 0 0 0 1px var(--muted), inset 0 0 0 3px var(--c)']);
+    needIn(narrow, at, '.cal-grid .chip.done::before', ['position: absolute', 'height: 2px', 'background: var(--muted)']);
+    needIn(narrow, at, '.cal-grid .chip.od:not(:focus-visible)', ['outline: 2px solid var(--danger)', 'outline-offset: 1px']);
+  }
+
+  // forced colors
+  if (forcedBlocks.length !== 1) out.push('the forced-colors block is missing or repeated');
+  else {
+    const forced = rulesOf(forcedBlocks[0]);
+    const at = 'forced colors: ';
+    needIn(forced, at, '.chip, .wev', ['border: 1px solid CanvasText']);
+    needIn(forced, at, '.chip.od:not(:focus-visible), .wev.od:not(:focus-visible)', ['outline: 2px solid CanvasText', 'outline-offset: 1px']);
+    needIn(forced, at, '.cal-grid th, .cal-grid td', ['outline: 1px solid CanvasText']);
+    needIn(forced, at, '.cal-grid td.sel', ['outline: 2px solid Highlight']);
+    needIn(forced, at, '.cal-cell.today .dn', ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']);
+  }
+  if (dotBlocks.length !== 1) out.push('the forced-colors block of the dots is missing or repeated');
+  else {
+    needIn(rulesOf(dotBlocks[0]), 'forced colors, dots: ', '.cal-grid .chip',
+      ['forced-color-adjust: none', '--muted: CanvasText', '--surface: Canvas', '--danger: CanvasText', '--focus: Highlight']);
+  }
+  return out;
+}
+
+describe('the calendar sheet (v1.5.0, item 6)', () => {
+  const calendar = readSheet('calendar.css');
+
+  test('calendar.css holds every rule of item 6 (no opacity, the focus ring kept, cells of 112 and 54 px), and is free of the problems of item 2', () => {
+    assert.deepEqual(calendarCssProblems(calendar), []);
+    assert.deepEqual(sheetProblems('calendar.css', calendar, TOKENS()), []);
+  });
+});
+
+describe('the calendar judge, on planted sheets (it can fail)', () => {
+  const good = readSheet('calendar.css');
+  const problems = (css) => calendarCssProblems(css);
+  const swap = (from, to) => {
+    assert.ok(good.includes(from), `the sheet holds ${from}`);
+    return good.replace(from, to);
+  };
+
+  test("F3's plain .chip.od, an outline on a dot without :not(:focus-visible) and F3's .55 opacity fail", () => {
+    assert.ok(problems(`${good}\n.chip.od { outline: 1px solid var(--danger); }\n`).includes('.chip.od sets an outline over the focus ring'));
+    assert.ok(problems(swap('  .cal-grid .chip.od:not(:focus-visible) {', '  .cal-grid .chip.od {')).includes('.cal-grid .chip.od sets an outline over the focus ring'));
+    assert.ok(problems(`${good}\n.wev:focus-visible { outline-color: var(--danger); }\n`).includes('.wev:focus-visible sets an outline over the focus ring'));
+    assert.ok(problems(swap('  text-decoration: line-through;\n}', '  text-decoration: line-through;\n  opacity: .55;\n}')).includes('.chip.done, .wev.done sets an opacity'));
+    assert.ok(problems(`${good}\n.cal-cell.out .dn { opacity: .5; }\n`).includes('.cal-cell.out .dn sets an opacity'));
+  });
+
+  test("F3's 84 px cells, a phone cell without 54 px, the hit area dropped, a chip that can widen the page and a day ring outside the frame fail", () => {
+    assert.ok(problems(swap('  height: 112px;', '  height: 84px;')).includes('.cal-grid td lacks height: 112px'));
+    assert.ok(problems(swap('    height: 54px;', '    height: 44px;')).includes('640 px: .cal-grid td lacks height: 54px'));
+    assert.ok(problems(swap('    inset: -7px;', '    inset: 0;')).includes('640 px: .cal-grid .chip::after lacks inset: -7px'));
+    assert.ok(problems(swap('  position: relative;\n  display: block;', '  display: block;')).includes('.chip, .wev lacks position: relative'));
+    assert.ok(problems(swap('    outline-offset: -2px;', '    outline-offset: 2px;')).includes('640 px: .cal-grid button.day:focus-visible lacks outline-offset: -2px'));
+    assert.ok(problems(swap('    border: 0;\n    border-radius: 50%;', '    border: 1px solid var(--muted);\n    border-radius: 50%;')).includes('640 px: .cal-grid .chip lacks border: 0'));
+  });
+
+  test('a hollow dot without its line, a sel ring of --primary-500, a today circle before .out and a dropped forced-colors rule fail', () => {
+    assert.ok(problems(swap('  .cal-grid .chip.done::before {', '  .cal-grid .chip.done::selection {')).includes('640 px: .cal-grid .chip.done::before has no rule'));
+    assert.ok(problems(swap('inset 0 0 0 2px var(--accent)', 'inset 0 0 0 2px var(--primary-500)')).includes('640 px: .cal-grid td.sel lacks box-shadow: inset 0 0 0 2px var(--accent)'));
+    const todayFirst = swap('.cal-cell.out .dn {\n  color: var(--muted);\n}', '').replace('.chips {\n  display: grid;', '.cal-cell.out .dn {\n  color: var(--muted);\n}\n\n.chips {\n  display: grid;');
+    assert.ok(problems(todayFirst).includes('.cal-cell.today .dn comes before .cal-cell.out .dn'));
+    assert.ok(problems(swap('    forced-color-adjust: none;\n  }\n}', '  }\n}')).includes('forced colors, dots: .cal-grid .chip lacks forced-color-adjust: none'));
+    assert.ok(problems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
+    assert.ok(problems(good.replace(/@media \(max-width: 640px\) \{[\s\S]*?\n\}\n/, '')).includes('the 640 px block is missing or repeated'));
   });
 });

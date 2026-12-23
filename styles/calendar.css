@@ -1,0 +1,408 @@
+/* The calendar's month (F3 "calendar" and `#app .b-cal`, roadmap §7 v1.5.0, item 6), over the DOM of src/ui/calendar/month.js. Theme variables only: every
+   color is a token of tokens.css, or a chip's own --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
+   Where it leaves F3:
+   - No `opacity`. A finished chip or row is --muted, struck through, on an 8% tint (F3's .55 fails contrast); a neighbouring month's number is full --muted on
+     F3's darker cell (its .5 is 2.18:1) and the shown month's numbers are --text; the agenda's time is --text; the picked day's ring is --accent.
+   - The overdue outline yields to the focus ring (`:not(:focus-visible)`), and the day button's ring is inset.
+   - A phone's dot has a 1 px --muted ring (a shadow: a border would shrink its 26 px hit area), so a dot of any color shows on its cell. A finished dot is
+     hollow with a line across, an overdue one has a --danger outline as a second ring.
+   - A phone's side padding is 6 px, not 10, so a dot has 24 px of width at 390 px.
+   newapp-contrast.test.js reads the tints below. */
+
+.cal {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--surface-2) 55%, transparent);
+  box-shadow: var(--card-shadow);
+}
+
+/* Text for a screen reader only. A chip and a row are `position: relative`, so a long title's hidden states can't widen the page. */
+.cal .vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cal-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.cal-nav {
+  display: flex;
+  gap: 6px;
+}
+
+/* A real table: seven equal columns. The 1 px spacing over --border draws F3's grid lines; the corner cells carry the frame's radius. */
+.cal-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 1px;
+  background: var(--border);
+  border-radius: 14px;
+}
+
+.cal-dow {
+  padding: 6px 2px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: center;
+}
+
+.cal-dow:first-child {
+  border-top-left-radius: 13px;
+}
+
+.cal-dow:last-child {
+  border-top-right-radius: 13px;
+}
+
+.cal-grid tbody tr:last-child td:first-child {
+  border-bottom-left-radius: 13px;
+}
+
+.cal-grid tbody tr:last-child td:last-child {
+  border-bottom-right-radius: 13px;
+}
+
+/* `height` on a table cell is its least height: a full day grows its row. */
+.cal-grid td {
+  height: 112px;
+  padding: 4px;
+  vertical-align: top;
+  background: var(--surface);
+}
+
+.cal-grid td.out {
+  background: color-mix(in oklab, var(--surface) 70%, var(--surface-2));
+}
+
+.dn {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.cal-cell.out .dn {
+  color: var(--muted);
+}
+
+/* After `.out`: today can be a neighbouring month's day. */
+.cal-cell.today .dn {
+  background: var(--primary-500);
+  color: var(--on-primary-500);
+  font-weight: 600;
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chips li {
+  min-width: 0;
+}
+
+.chip,
+.wev {
+  --c: var(--primary);
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 24px;
+  border: 0;
+  border-left: 3px solid var(--c);
+  border-radius: 6px;
+  color: var(--text);
+  box-shadow: none;
+  text-align: left;
+}
+
+.chip {
+  overflow: hidden;
+  padding: 2px 6px;
+  background: color-mix(in oklab, var(--c) 22%, var(--surface));
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wev {
+  padding: 5px 7px;
+  background: color-mix(in oklab, var(--c) 20%, var(--surface));
+  font-size: 12.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* Over base.css's `button:hover`, which would recolor the color strip. */
+.chip:hover,
+.wev:hover {
+  border-color: var(--c);
+  filter: brightness(1.15);
+}
+
+.chip.ev {
+  font-style: italic;
+}
+
+.chip.done,
+.wev.done {
+  background: color-mix(in oklab, var(--c) 8%, var(--surface));
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* F3's plain `.chip.od` would come after base.css with the same weight and replace the focus ring. */
+.chip.od:not(:focus-visible),
+.wev.od:not(:focus-visible) {
+  outline: 1px solid var(--danger);
+  outline-offset: -1px;
+}
+
+.wev small {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font: 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wev.done small {
+  color: var(--muted);
+}
+
+.cal-empty {
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+}
+
+.day-agenda {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.day-agenda h4 {
+  margin: 0;
+  color: var(--muted);
+  font: 13px var(--mono);
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.agenda {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wnone {
+  margin: 0;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+
+/* The notes under the grid: a label, then text chips at every width. */
+.cal-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 10px 2px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.cal-note.overdue .cal-note-label {
+  color: var(--danger);
+}
+
+.cal-note ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-note li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cal-note .chip {
+  width: auto;
+}
+
+/* The phone: the chips of the grid are dots, two per row, rows 26 px apart, each with a hit area of 26 px; the day button above them picks the day. */
+@media (max-width: 640px) {
+  .cal {
+    padding: 10px 6px;
+  }
+
+  .cal-grid td {
+    height: 54px;
+    padding: 0 0 7px;
+    cursor: pointer;
+  }
+
+  .cal-grid td.sel {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+
+  .cal-grid button.day {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 26px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    filter: none;
+  }
+
+  /* Inset: the grid's frame would clip an outer ring. */
+  .cal-grid button.day:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .cal-grid .chips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: center;
+    gap: 14px 0;
+    margin: 0;
+    padding-top: 7px;
+  }
+
+  .cal-grid .chips li {
+    height: 12px;
+  }
+
+  /* The name stays for a screen reader (`font-size: 0`); the hit area is the `::after`. */
+  .cal-grid .chip {
+    width: 12px;
+    height: 12px;
+    min-height: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: inset 0 0 0 1px var(--muted);
+    font-size: 0;
+  }
+
+  .cal-grid .chip::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+
+  /* Hollow, with a line across: a hollow ring alone would not show for a white item in a light theme. */
+  .cal-grid .chip.done {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--muted), inset 0 0 0 3px var(--c);
+  }
+
+  .cal-grid .chip.done::before {
+    content: "";
+    position: absolute;
+    top: 5px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--muted);
+  }
+
+  .cal-grid .chip.od:not(:focus-visible) {
+    outline: 2px solid var(--danger);
+    outline-offset: 1px;
+  }
+}
+
+@media (forced-colors: active) {
+  /* Chips keep a border; an overdue one a second line outside it. */
+  .chip,
+  .wev {
+    border: 1px solid CanvasText;
+    border-left-width: 3px;
+  }
+
+  .chip.od:not(:focus-visible),
+  .wev.od:not(:focus-visible) {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+
+  /* The grid's lines and the picked day are drawn with backgrounds and shadows, which forced colors drop. */
+  .cal-grid th,
+  .cal-grid td {
+    outline: 1px solid CanvasText;
+  }
+
+  .cal-grid td.sel {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .cal-cell.today .dn {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* The dots are drawn with backgrounds and shadows: they keep them, with the system's colors for the tokens. */
+@media (forced-colors: active) and (max-width: 640px) {
+  .cal-grid .chip {
+    --muted: CanvasText;
+    --surface: Canvas;
+    --danger: CanvasText;
+    --focus: Highlight;
+    forced-color-adjust: none;
+  }
+}

@@ -19,7 +19,8 @@
 // before #more-button (nine buttons: the four of the banner and the five of the shell; the `hidden` count stays five) and #list's `aria-label` is
 // `Tasks and events` (the list's spoken name, told point 13).
 // Changes on purpose in v1.5.0 (items 4 to 6): `<section id="calendar" class="cal" aria-label="Calendar">` right after #list, empty (src/ui/calendar/month.js
-// fills it); layout.css hides it until the calendar view (newapp-css.test.js).
+// fills it); layout.css hides it until the calendar view (newapp-css.test.js). A thirteenth stylesheet link: `styles/calendar.css`, after `task.css` and before
+// `overlays.css` (twelve sheets and the fonts).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -313,7 +314,7 @@ describe('the page judge, on planted pages (it can fail)', () => {
 
 // ---------- v1.3.6: the list's section and sheet ----------
 
-const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'data', 'preview'];
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'calendar', 'overlays', 'settings', 'data', 'preview'];
 
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
@@ -334,7 +335,7 @@ function listProblems(page) {
 }
 
 describe('the list section (v1.3.6, item 20)', () => {
-  test('the real page holds #list after #boot-fallback and the eleven sheets (twelve stylesheet links with the fonts) in order', () => {
+  test('the real page holds #list after #boot-fallback and the twelve sheets (thirteen stylesheet links with the fonts) in order', () => {
     assert.deepEqual(listProblems(read()), []);
   });
 
@@ -355,7 +356,11 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.ok(listProblems(html.replace(task, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'task.css is required');
     assert.ok(listProblems(html.replace(task, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${task}  <link rel="stylesheet" href="styles/settings.css" />\n`))
       .some((p) => p.startsWith('the sheets are not linked in order')), 'task.css after overlays.css fails');
-    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 12, 'the fonts and the eleven sheets');
+    const calendar = '  <link rel="stylesheet" href="styles/calendar.css" />\n';
+    assert.ok(html.includes(calendar));
+    assert.ok(listProblems(html.replace(calendar, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css is required');
+    assert.ok(listProblems(html.replace(calendar, '').replace(task, `${calendar}${task}`)).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css before task.css fails');
+    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 13, 'the fonts and the twelve sheets');
   });
 
   test('planted: a seventeenth button or a ninth hidden attribute fails', () => {
