@@ -1,10 +1,14 @@
-// tests/unit/ui-calendar-month.test.js (v1.5.0, item 5): src/ui/calendar/month.js in Node, over tests/helpers/fake-ui-dom.js in its live mode (a moved or removed
-// element drops the focus, events bubble, writes to the page are counted, the media query can change) and a scripted fake store. `mock.timers` drives Date.
+// tests/unit/ui-calendar-month.test.js (v1.5.0, item 5; v1.5.1, items 3 and 4): src/ui/calendar/month.js and week.js in Node, over tests/helpers/fake-ui-dom.js in its
+// live mode (a moved or removed element drops the focus, events bubble, writes to the page are counted, the media query can change), a scripted fake store and a fake
+// Month | Week control. `mock.timers` drives Date.
 //
 // Mutations this file must fail on, each shown once in a scratch copy, never committed (the progress Log names the run): a draw while hidden; the draw without
 // its comparison; the comparison without `narrow` or `unreadable`; no focus rule; a focus rule without the other places; an `@` chip updated in place; chips
 // rebuilt at every change; a picked day kept over a month change; `chosen` kept when it is today's month; a color set with `setProperty`; the listeners kept by
-// `destroy`; a chip picking its day.
+// `destroy`; a chip picking its day. The week's (v1.5.1): the `drawnMonth` guard kept for both modes; the strip built as a grid too; a day's list without its name;
+// the first day's year passed to the day names; the week's rows kept at the place `day`; a press of the shown mode saved or drawn; a save at creation or
+// navigation; a toast per failure; the days rebuilt at every draw; a start date held in place of the offset; the week's Today resetting the month's place; the narrow
+// flag compared in the week.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,8 +18,11 @@ import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 import { listView } from '../../src/core/schema.js';
 import { NARROW_QUERY, createMonth } from '../../src/ui/calendar/month.js';
+import { createWeek } from '../../src/ui/calendar/week.js';
 import { WORDS } from '../../src/ui/list-model.js';
+import { MODE_NOT_SAVED } from '../../src/ui/sort.js';
 
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 const at = (y, m, d, h = 10, min = 0) => new Date(y, m - 1, d, h, min, 0).getTime();
 const NOW = at(2026, 12, 19); // a Saturday
 
@@ -55,15 +62,37 @@ function fakeStore(list, readOnly = null) {
   return s;
 }
 
-function mount({ list = [], narrow = false, readOnly = null, show = true } = {}) {
+/** The Month | Week control: state() and change(mode); `calls` collects the modes changed to, `result` is what change() resolves. */
+function fakeControl(mode = 'month', result = { status: 'saved' }) {
+  let state = Object.freeze({ mode, stored: true, source: 'stored' });
+  const calls = [];
+  return {
+    calls,
+    state: () => state,
+    change(next) {
+      calls.push(next);
+      state = Object.freeze({ mode: next, stored: true, source: 'stored' });
+      return Promise.resolve(result);
+    },
+  };
+}
+
+function mount({ list = [], narrow = false, readOnly = null, show = true, mode = 'month', result } = {}) {
   const w = createFakeUiDom({ live: true, narrow });
   const root = w.doc.createElement('section');
   root.id = 'calendar';
   w.doc.body.append(root);
+  const toasts = w.doc.createElement('div');
+  toasts.id = 'toasts';
+  w.doc.body.append(toasts);
   const s = fakeStore(list, readOnly);
   const opened = [];
   const openItem = (key, onClosed) => { opened.push({ key, onClosed }); return {}; };
-  const month = createMonth(w.doc, { store: s.store, openItem, media: w.media });
+  const control = fakeControl(mode, result);
+  const built = []; // the tag of every element the calendar builds, in the page or not
+  const make = w.doc.createElement;
+  w.doc.createElement = (tag) => { built.push(tag); return make(tag); };
+  const month = createMonth(w.doc, { store: s.store, openItem, control, media: w.media });
   if (show) month.show();
   const one = (name) => root.byClass(name)[0] ?? null;
   const all = (name) => root.byClass(name);
@@ -71,8 +100,16 @@ function mount({ list = [], narrow = false, readOnly = null, show = true } = {})
   const chip = (title, scope = root) => scope.find((n) => n.tagName === 'BUTTON' && n.byClass('ctt')[0]?.textContent === title)[0] ?? null;
   const dayChip = (title) => chip(title, one('cal-grid'));
   const navs = () => one('cal-nav').children;
+  const modeButton = (text) => one('seg').children.find((b) => b.textContent === text);
+  const days = () => one('week').children;
+  const day = (date) => days().find((li) => li.getAttribute('data-date') === date) ?? null;
+  const row = (title) => chip(title, one('week'));
   return {
-    ...w, root, s, month, opened, one, all, cell, chip, dayChip,
+    ...w, root, s, month, control, opened, built, one, all, cell, chip, dayChip, navs, days, day, row,
+    monthButton: () => modeButton('Month'),
+    weekButton: () => modeButton('Week'),
+    dayOf: (node) => node.closest('.wday')?.getAttribute('data-date') ?? null,
+    toastTexts: () => toasts.byClass('toast-text').map((el) => el.text()),
     title: () => one('cal-title'),
     focused: () => w.doc.activeElement,
     prev: () => navs()[0].click(),
@@ -253,17 +290,22 @@ describe('createMonth', () => {
 
   test('a draw with an equal model touches no node', () => {
     const list = () => [task('a', { due: '2026-12-18' }), event('e'), task('u', { due: '' })];
-    for (const narrow of [false, true]) {
-      const m = mount({ list: list(), narrow });
-      const before = m.changes();
-      m.s.set(list());
-      m.s.block(null);
-      m.month.refresh();
-      m.month.show();
-      m.media.set(narrow);
-      mock.timers.setTime(NOW + 60_000);
-      m.month.refresh();
-      assert.equal(m.changes(), before, `narrow ${narrow}`);
+    for (const mode of ['month', 'week']) {
+      for (const narrow of [false, true]) {
+        mock.timers.setTime(NOW);
+        const m = mount({ list: list(), narrow, mode });
+        const before = m.changes();
+        m.s.set(list());
+        m.s.block(null);
+        m.month.refresh();
+        m.month.show();
+        m.media.set(narrow);
+        if (mode === 'week') m.media.set(!narrow); // the strip is the same at every width
+        (mode === 'week' ? m.weekButton() : m.monthButton()).click();
+        mock.timers.setTime(NOW + 60_000);
+        m.month.refresh();
+        assert.equal(m.changes(), before, `${mode}, narrow ${narrow}`);
+      }
     }
   });
 
@@ -444,7 +486,7 @@ describe('createMonth', () => {
     w.doc.body.append(root);
     const asked = [];
     w.doc.defaultView.matchMedia = (q) => { asked.push(q); return w.media; };
-    createMonth(w.doc, { store: fakeStore([]).store, openItem: () => null }).show();
+    createMonth(w.doc, { store: fakeStore([]).store, openItem: () => null, control: fakeControl() }).show();
     assert.deepEqual(asked, [NARROW_QUERY]);
     assert.notEqual(root.byClass('day-agenda')[0], undefined);
   });
@@ -514,11 +556,11 @@ describe('createMonth', () => {
 
   test('‹ Today › move the month, drop the picked day and follow again in today\'s month; hide and show keep both', () => {
     const m = mount({ narrow: true });
-    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null });
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null, mode: 'month', offset: 0 });
     m.dayButton('2026-12-23').click();
     m.next();
     assert.equal(m.title().textContent, 'January 2027');
-    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null });
+    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null, mode: 'month', offset: 0 });
     assert.equal(m.pressed()[0], m.dayButton('2027-01-01'));
     m.dayButton('2027-01-05').click();
     m.month.hide();
@@ -601,11 +643,17 @@ describe('createMonth', () => {
     m.dayChip('Task a').click();
     m.opened[0].onClosed();
     m.month.hide();
+    m.month.show();
+    m.weekButton().click();
+    m.next();
+    m.row('Task a')?.click();
     m.month.destroy();
     assert.deepEqual([...m.s.used].sort(), ['on', 'state', 'tasks']);
     const source = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/calendar/month.js'), 'utf8');
     assert.doesNotMatch(source, /setInterval|localStorage|mutate|updateItem/);
     assert.equal(source.match(/setTimeout/g).length, 1, 'the rethrow of a failed draw');
+    const week = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/calendar/week.js'), 'utf8').replace(/^\s*(\/\/|\/?\*).*$/gm, '');
+    assert.doesNotMatch(week, /setTimeout|setInterval|localStorage|mutate|updateItem|addEventListener|Date\b|\.focus\(|innerHTML|\bstore\b/);
   });
 
   test('every argument is checked, with a message that names the function', () => {
@@ -616,8 +664,14 @@ describe('createMonth', () => {
     assert.throws(() => createMonth(w.doc, null), /^TypeError: createMonth: options/);
     assert.throws(() => createMonth(w.doc, { store: {}, openItem }), /^TypeError: createMonth: store/);
     assert.throws(() => createMonth(w.doc, { store: s.store }), /^TypeError: createMonth: openItem/);
-    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, media: {} }), /^TypeError: createMonth: media/);
-    assert.throws(() => createMonth(w.doc, { store: s.store, openItem }), /^TypeError: createMonth: the page has no #calendar/);
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem }), /^TypeError: createMonth: control/);
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control: { state: () => ({}) } }), /^TypeError: createMonth: control/);
+    const control = fakeControl();
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, media: {} }), /^TypeError: createMonth: media/);
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control }), /^TypeError: createMonth: the page has no #calendar/);
+    const good = { el: () => null, chipItems: () => [], setChildren: () => {} };
+    assert.throws(() => createWeek(null), /^TypeError: createWeek: options/);
+    for (const name of Object.keys(good)) assert.throws(() => createWeek({ ...good, [name]: null }), new RegExp(`^TypeError: createWeek: ${name}`), name);
   });
 
   test('destroy ends the subscriptions and listeners; later calls and presses do nothing', () => {
@@ -634,11 +688,382 @@ describe('createMonth', () => {
     m.month.show();
     m.month.refresh();
     m.next();
+    m.weekButton().click();
     m.dayChip('A').click();
     assert.equal(m.changes(), before);
     assert.equal(m.opened.length, 0);
+    assert.deepEqual(m.control.calls, []);
     assert.equal(m.month.state().shown, false);
     m.month.destroy();
     m.month.hide();
+  });
+});
+
+// ---------- the week (v1.5.1) ----------
+
+describe('the week', () => {
+  const titles = (li) => names(li);
+  const spoken = (li) => li.byTag('h4')[0].getAttribute('aria-label');
+
+  test('a page that opens in Week never builds the grid, and its ‹ Today › move the strip before any month was drawn', () => {
+    const m = mount({ list: [task('a', { title: 'A' })], mode: 'week' });
+    assert.equal(m.root.byTag('td').length, 0);
+    assert.equal(m.one('cal-grid'), null);
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', offset: 0 });
+    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    assert.equal(m.month.state().offset, 1);
+    m.prev();
+    m.prev();
+    assert.equal(m.title().textContent, 'Dec 12 – Dec 18');
+    assert.equal(m.month.state().offset, -1);
+    m.today();
+    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+    assert.equal(m.month.state().offset, 0);
+    m.media.set(true);
+    m.month.refresh();
+    assert.equal(m.root.byTag('td').length, 0);
+    assert.equal(m.one('day-agenda'), null);
+    assert.equal(m.month.state().month, null);
+    assert.equal(m.navs().length, 3);
+    assert.ok(!m.built.includes('td'), 'no cell of the grid was ever built');
+    m.monthButton().click();
+    assert.ok(m.built.includes('td'), 'the month builds them when it is first drawn');
+  });
+
+  test('the head, the strip and its days: the DOM, the roles and the names', () => {
+    const m = mount({
+      mode: 'week',
+      list: [
+        task('a', { title: 'A', due: '2026-12-19' }),
+        task('b', { title: 'B' }),
+        event('e', { title: 'Party', dueTime: '18:00', endTime: '20:00', color: '#ff0000' }),
+        task('late', { title: 'Late', due: '2026-12-01' }),
+        task('u', { title: 'U', due: '' }),
+      ],
+    });
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
+    const head = m.one('cal-head');
+    assert.deepEqual(head.children.map((n) => [n.tagName, n.className]), [['H3', 'cal-title'], ['DIV', 'seg'], ['DIV', 'cal-nav']]);
+    const seg = m.one('seg');
+    assert.deepEqual([seg.getAttribute('role'), seg.getAttribute('aria-label')], ['group', 'Calendar range']);
+    assert.deepEqual(seg.children.map((b) => [b.tagName, b.type, b.textContent, b.getAttribute('aria-pressed')]), [
+      ['BUTTON', 'button', 'Month', 'false'], ['BUTTON', 'button', 'Week', 'true'],
+    ]);
+    assert.deepEqual(m.navs().map((b) => [b.textContent, b.getAttribute('aria-label'), b.type]), [
+      ['‹', 'Previous week', 'button'], ['Today', null, 'button'], ['›', 'Next week', 'button'],
+    ]);
+
+    const week = m.one('week');
+    assert.equal(week.tagName, 'UL');
+    assert.equal(week.getAttribute('aria-labelledby'), m.title().id);
+    const days = m.days();
+    assert.deepEqual(days.map((li) => li.getAttribute('data-date')), [19, 20, 21, 22, 23, 24, 25].map((d) => `2026-12-${d}`));
+    assert.ok(days.every((li) => li.tagName === 'LI'));
+    assert.deepEqual(days.map((li) => li.className), ['wday today', 'wday', 'wday', 'wday', 'wday', 'wday', 'wday']);
+    assert.deepEqual(days.map((li) => li.getAttribute('aria-current')), ['date', null, null, null, null, null, null]);
+    assert.deepEqual(days.map((li) => li.byTag('h4')[0].textContent), ['Sat 19 · today', 'Sun 20', 'Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25']);
+    assert.equal(spoken(m.day('2026-12-19')), 'Saturday, December 19, today, 1 item');
+    assert.equal(spoken(m.day('2026-12-20')), 'Sunday, December 20, no items');
+    assert.equal(spoken(m.day('2026-12-21')), 'Monday, December 21, 2 items');
+    for (const li of days) {
+      const [h4, second] = li.children;
+      assert.equal(li.children.length, 2);
+      assert.equal(h4.tagName, 'H4');
+      if (second.tagName === 'UL') {
+        assert.equal(second.className, 'agenda');
+        assert.equal(second.getAttribute('aria-label'), spoken(li), 'a row reached by Tab is announced with its day');
+      } else {
+        assert.deepEqual([second.tagName, second.className, second.textContent], ['P', 'wnone', 'free']);
+      }
+    }
+    assert.equal(m.day('2026-12-20').byClass('agenda').length, 0);
+
+    assert.deepEqual(titles(m.day('2026-12-21')), ['Party', 'B']);
+    const party = m.row('Party');
+    assert.deepEqual([party.tagName, party.type, party.className], ['BUTTON', 'button', 'wev ev']);
+    assert.equal(party.parent.tagName, 'LI');
+    assert.equal(party.parent.parent.className, 'agenda');
+    assert.deepEqual(party.children.map((n) => [n.tagName, n.textContent]), [['SMALL', '◷ 6pm–8pm'], ['SPAN', 'Party'], ['SPAN', ', event']]);
+    assert.equal(party.style.map.get('--c'), '#ff0000');
+    assert.equal(party.title, 'Party • Mon, Dec 21 • 6:00 PM – 8:00 PM');
+    assert.deepEqual(m.row('B').children.map((n) => [n.tagName, n.textContent]), [['SMALL', 'all day'], ['SPAN', 'B']]);
+    party.click();
+    assert.equal(m.opened.at(-1).key, 'e');
+    assert.equal(m.root.find((n) => n.getAttribute('aria-current') !== null).length, 1);
+  });
+
+  test('text is text in the week and no attribute holds a key or an id', () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const m = mount({ mode: 'week', list: [task('secret-id', { title: hostile }), task('secret-undated', { title: 'U', due: '' })] });
+    assert.equal(m.row(hostile).byClass('ctt')[0].textContent, hostile);
+    assert.equal(m.root.byTag('img').length, 0);
+    for (const el of [m.root, ...everything(m.root)]) {
+      for (const [name, value] of el.attrs) assert.ok(!value.includes('secret'), `${name} of ${el.tagName} holds an id`);
+      assert.ok(!el.id.includes('secret') && !el.className.includes('secret'));
+      assert.equal(el.getAttribute('style'), null);
+    }
+  });
+
+  test('a day of another year than today\'s says its year, on both sides of a year\'s edge', () => {
+    const m = mount({ mode: 'week' });
+    m.next(); // Dec 26 to Jan 1, seen from 2026
+    assert.equal(spoken(m.day('2026-12-31')), 'Thursday, December 31, no items');
+    assert.equal(spoken(m.day('2027-01-01')), 'Friday, January 1, 2027, no items');
+    mock.timers.setTime(at(2027, 1, 1));
+    m.today();
+    m.prev(); // Dec 25 to 31, seen from 2027
+    assert.equal(m.title().textContent, 'Dec 25 – Dec 31, 2026');
+    assert.equal(spoken(m.day('2026-12-31')), 'Thursday, December 31, 2026, no items');
+    m.today();
+    assert.equal(spoken(m.day('2027-01-01')), 'Friday, January 1, today, no items');
+  });
+
+  // ---------- the switch ----------
+
+  test('a switch of mode keeps the head\'s nodes and the focus, and never mixes chips and rows', () => {
+    const list = [task('a', { title: 'A' }), task('late', { title: 'Late', due: '2026-12-01' }), task('u', { title: 'U', due: '' })];
+    for (const narrow of [false, true]) {
+      const m = mount({ list, narrow });
+      if (narrow) m.dayButton('2026-12-21').click();
+      const head = m.one('cal-head');
+      const parts = head.children;
+      const buttons = [...m.one('seg').children, ...m.navs()];
+      m.weekButton().focus();
+      m.weekButton().click();
+      assert.equal(m.focused(), m.weekButton());
+      assert.equal(m.one('cal-head'), head);
+      assert.ok(head.children.every((n, i) => n === parts[i]));
+      assert.ok([...m.one('seg').children, ...m.navs()].every((n, i) => n === buttons[i]), 'no button of the head is rebuilt');
+      assert.deepEqual(m.one('seg').children.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
+      assert.deepEqual(m.navs().map((b) => b.getAttribute('aria-label')), ['Previous week', null, 'Next week']);
+      assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+      assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
+      const rows = m.one('week').byTag('button');
+      assert.equal(rows.length, 1);
+      assert.ok(rows.every((b) => b.className === 'wev'), rows.map((b) => b.className).join());
+      assert.equal(m.one('week').byClass('chip').length, 0);
+      for (const note of m.all('cal-note')) assert.ok(note.byTag('button').every((b) => b.classList.contains('chip')));
+      assert.deepEqual(names(m.root).sort(), ['A', 'Late', 'U'], 'nothing of the month stays in the page');
+
+      m.monthButton().focus();
+      m.monthButton().click();
+      assert.equal(m.focused(), m.monthButton());
+      assert.equal(m.one('week'), null);
+      assert.equal(m.title().textContent, 'December 2026');
+      assert.deepEqual(m.navs().map((b) => b.getAttribute('aria-label')), ['Previous month', null, 'Next month']);
+      assert.deepEqual(m.one('seg').children.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
+      assert.equal(m.one('cal-grid').byClass('wev').length, 0);
+      assert.equal(m.dayChip('A').className, 'chip');
+      if (narrow) {
+        assert.equal(m.month.state().picked, '2026-12-21', 'the picked day stays over a switch');
+        assert.equal(m.one('agenda').byClass('wev')[0].className, 'wev');
+      }
+    }
+  });
+
+  test('a chip that has the focus at a switch gives it to the same item\'s row, and back', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' })] });
+    m.dayChip('B').focus();
+    m.weekButton().click(); // a browser that doesn't focus a pressed button
+    assert.equal(m.focused(), m.row('B'));
+    m.monthButton().click();
+    assert.equal(m.focused(), m.dayChip('B'));
+  });
+
+  test('one change() per press of the other mode; none for the shown one, a draw, navigation or creation', () => {
+    for (const mode of ['month', 'week']) {
+      const m = mount({ list: [task('a')], mode });
+      m.s.set([task('a'), task('b')]);
+      m.month.refresh();
+      m.next();
+      m.prev();
+      m.today();
+      m.media.set(true);
+      m.month.hide();
+      m.month.show();
+      (mode === 'week' ? m.weekButton() : m.monthButton()).click();
+      assert.deepEqual(m.control.calls, [], mode);
+      assert.equal(m.month.state().mode, mode);
+    }
+    const m = mount();
+    m.weekButton().click();
+    m.weekButton().click();
+    assert.deepEqual(m.control.calls, ['week']);
+    m.next();
+    m.month.refresh();
+    m.monthButton().click();
+    assert.deepEqual(m.control.calls, ['week', 'month']);
+  });
+
+  test('a write that fails says so once per page, and the mode stays', async () => {
+    const m = mount({ result: { status: 'failed', cause: 'quota' } });
+    m.weekButton().click();
+    await settle();
+    assert.deepEqual(m.toastTexts(), [MODE_NOT_SAVED]);
+    assert.equal(m.month.state().mode, 'week');
+    assert.notEqual(m.one('week'), null);
+    mock.timers.tick(60_000); // the toast has gone
+    m.monthButton().click();
+    await settle();
+    m.weekButton().click();
+    await settle();
+    assert.deepEqual(m.toastTexts(), []);
+    assert.deepEqual(m.control.calls, ['week', 'month', 'week']);
+    assert.equal(m.month.state().mode, 'week');
+
+    for (const status of ['saved', 'unchanged', 'page-only']) {
+      const n = mount({ result: { status } });
+      n.weekButton().click();
+      await settle();
+      assert.deepEqual(n.toastTexts(), [], status);
+    }
+  });
+
+  // ---------- the focus ----------
+
+  test('a re-dated row keeps its element and focus over days; one that leaves the strip gives it to its note\'s chip, else the title', () => {
+    const list = (due) => [task('a', { title: 'A', due }), task('b', { title: 'B' })];
+    const m = mount({ mode: 'week', list: list('2026-12-21') });
+    const a = m.row('A');
+    a.focus();
+    m.s.set(list('2026-12-23'));
+    assert.equal(m.row('A'), a);
+    assert.equal(m.dayOf(a), '2026-12-23');
+    assert.equal(m.focused(), a);
+    m.s.set(list('2026-12-19'));
+    assert.equal(m.dayOf(a), '2026-12-19');
+    assert.equal(m.focused(), a);
+    m.s.set([task('z', { title: 'Z', due: '2026-12-19', dueTime: '07:00' }), task('a', { title: 'A', due: '2026-12-19' })]);
+    assert.equal(m.focused(), a, 'moved down in its own day');
+
+    m.s.set(list('2027-02-01'));
+    assert.equal(m.row('A'), null);
+    assert.equal(m.focused(), m.title());
+    m.s.set(list('2026-12-21'));
+    m.row('A').focus();
+    m.s.set(list(''));
+    assert.equal(m.focused(), m.chip('A', m.one('undated')));
+    m.s.set(list('2026-12-21'));
+    assert.equal(m.focused(), m.row('A'), 'and back from the note');
+    m.s.set(list('2026-12-01'));
+    assert.equal(m.focused(), m.chip('A', m.one('overdue')));
+  });
+
+  test('the dialog of a row: the focus goes back to it, to its new day, or to the title', () => {
+    const list = (due) => [task('a', { title: 'A', due })];
+    const m = mount({ mode: 'week', list: list('2026-12-21') });
+    const a = m.row('A');
+    a.click();
+    m.doc.activeElement = m.doc.body;
+    m.opened[0].onClosed();
+    assert.equal(m.focused(), a);
+    a.click();
+    m.doc.activeElement = m.doc.body;
+    m.s.set(list('2026-12-24'));
+    m.opened[1].onClosed();
+    assert.equal(m.focused(), a);
+    assert.equal(m.dayOf(a), '2026-12-24');
+    a.click();
+    m.s.set([]);
+    m.opened[2].onClosed();
+    assert.equal(m.focused(), m.title());
+  });
+
+  // ---------- the clock and the places ----------
+
+  test('over midnight the strip moves on by a day, at this week and at another one, and keeps six of its days', () => {
+    mock.timers.setTime(at(2026, 12, 19, 23, 59));
+    const m = mount({ mode: 'week', list: [task('a', { title: 'A', due: '2026-12-21' })] });
+    const before = m.days();
+    const a = m.row('A');
+    a.focus();
+    mock.timers.setTime(at(2026, 12, 20, 0, 0));
+    m.month.refresh();
+    assert.equal(m.title().textContent, 'Dec 20 – Dec 26');
+    assert.equal(m.days()[0].byTag('h4')[0].textContent, 'Sun 20 · today');
+    assert.equal(m.days()[0].getAttribute('aria-current'), 'date');
+    assert.equal(spoken(m.days()[0]), 'Sunday, December 20, today, no items');
+    assert.ok(m.days().slice(0, 6).every((li, i) => li === before[i + 1]), 'six days are the same elements');
+    assert.equal(m.focused(), a);
+    assert.equal(m.row('A'), a);
+
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 27 – Jan 2, 2027');
+    mock.timers.setTime(at(2026, 12, 21, 0, 0));
+    m.month.refresh();
+    assert.equal(m.title().textContent, 'Dec 28 – Jan 3, 2027');
+    assert.equal(m.month.state().offset, 1);
+  });
+
+  test('a press after a midnight that no draw has seen counts from the day of the press', () => {
+    mock.timers.setTime(at(2026, 12, 19, 23, 59));
+    const m = mount({ mode: 'week' });
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    mock.timers.setTime(at(2026, 12, 20, 0, 0)); // no refresh: the list's clock has not woken
+    m.prev();
+    assert.equal(m.title().textContent, 'Dec 20 – Dec 26');
+    assert.equal(m.month.state().offset, 0);
+  });
+
+  test('Month and Week each keep their own place, over a switch and over hide and show; Today resets only the shown one', () => {
+    const m = mount({ narrow: true });
+    m.next();
+    m.next();
+    m.dayButton('2027-02-10').click();
+    m.weekButton().click();
+    assert.equal(m.title().textContent, 'Dec 19 – Dec 25', 'the week has its own place');
+    m.next();
+    m.today();
+    m.next();
+    m.monthButton().click();
+    assert.equal(m.title().textContent, 'February 2027');
+    assert.equal(m.month.state().picked, '2027-02-10');
+    m.today();
+    assert.equal(m.title().textContent, 'December 2026');
+    m.weekButton().click();
+    assert.equal(m.month.state().offset, 1, 'the month\'s Today leaves the week');
+    m.month.hide();
+    m.month.show();
+    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    m.monthButton().click();
+    m.next();
+    m.weekButton().click();
+    m.today();
+    m.monthButton().click();
+    assert.equal(m.title().textContent, 'January 2027', 'the week\'s Today leaves the month');
+  });
+
+  test('a following month moves on while Week is shown, and is drawn so at the switch', () => {
+    mock.timers.setTime(at(2026, 12, 31));
+    const m = mount();
+    m.weekButton().click();
+    mock.timers.setTime(at(2027, 1, 1));
+    m.month.refresh();
+    m.monthButton().click();
+    assert.equal(m.title().textContent, 'January 2027');
+    assert.equal(m.month.state().following, true);
+  });
+
+  // ---------- unreadable ----------
+
+  test('an unreadable list with no items has the sentence instead of the strip; one with items keeps them', () => {
+    const m = mount({ mode: 'week', readOnly: 'unreadable' });
+    assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'cal-empty']);
+    assert.equal(m.one('cal-empty').textContent, WORDS.unreadableList);
+    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    assert.equal(m.one('week'), null);
+    m.s.block(null);
+    assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'week']);
+
+    const n = mount({ mode: 'week', list: [task('a', { title: 'A' })] });
+    const a = n.row('A');
+    n.s.block('unreadable');
+    assert.equal(n.row('A'), a);
+    assert.equal(n.one('cal-empty'), null);
   });
 });
