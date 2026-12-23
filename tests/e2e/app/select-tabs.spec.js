@@ -21,9 +21,11 @@ import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
-import { STORAGE_SPY, countQuestions, questionsAsked, spyLog } from '../classic/store-support.js';
+import { STORAGE_SPY, countQuestions, openLive1, questionsAsked, spyLog } from '../classic/store-support.js';
+import { fakes, setFake } from '../classic/inline-support.js';
 import { answerDialogs, setChecked } from '../classic/tasks-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { DATA_WORDS } from '../../../src/ui/data-model.js';
 import {
   bar, bulk, bulkToast, cardOfApp, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, seedList, selectCard, selectMode, selectedTitles, storedList, storeIdle,
 } from './support.js';
@@ -334,4 +336,53 @@ test('BT7. A (stale) selects X and Y, B renames X, A sets a color: X keeps its n
   expect((await storedItem(page, 't_y')).color).toBe('#6d28d9');
   await classicTitlesAre(b, ['Xena renamed', 'Wade', 'Yuri', 'Zoe']);
   expect(await questionsAsked(b)).toBe(0);
+});
+
+test('BT8. classic 1.0 writes the list: A\'s bar blocks every action with the "older version" reason and a forced click writes nothing', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'classic 1.0 runs in Chromium only, in the desktop project (compat-live1.spec.js and store.spec.js say why)');
+  await seedList(page, LIST());
+  await fakes(page, {});
+  await page.addInitScript(STORAGE_SPY);
+  await openA(page);
+  await storeIdle(page);
+  await selectInA(page, ['Xena']);
+  const b = bar(page);
+  for (const button of [b.complete, b.move, b.color, b.remove]) await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+
+  // the backup of v2's own list can't be stored from now on, so a foreign write cannot be adopted: classic 1.0 edits a task
+  await setFake(page, { putFail: 'all' });
+  const old = await openLive1(context);
+  await old.evaluate(() => document.querySelector('.todo-item .edit-btn').click());
+  await expect(old.locator('#itemDialog')).toBeVisible();
+  await old.locator('#titleInput').fill('edited by classic 1.0');
+  await old.evaluate(() => document.getElementById('saveItemBtn').click());
+  await expect(old.locator('#itemDialog')).toBeHidden();
+  const pending = () => page.evaluate(async () => {
+    const { boot } = await import('/src/main.js');
+    return (await boot).store.state().pendingForeign !== null;
+  });
+  const heard = await expect.poll(pending, { timeout: 3000 }).toBe(true).then(() => true, () => false);
+  if (!heard) await page.evaluate(async () => (await (await import('/src/main.js')).boot).store.resync()); // no `storage` event in 3 s: the page-shown check
+  await expect.poll(pending).toBe(true);
+  const writes = (await taskWrites(page)).length;
+  const stored = await rawList(page);
+
+  // select mode is still on, Xena still selected; every action is blocked with the store's reason
+  await expect(b.count).toHaveText(WORDS.selectedCount(1));
+  for (const button of [b.complete, b.move, b.color, b.remove]) {
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    await expect(button).toHaveAttribute('title', WORDS.foreign);
+    await expect(button).toHaveAccessibleDescription(WORDS.foreign);
+  }
+  // the old-tab question (a modal dialog nobody can dismiss without answering) covers the page, so the click is sent to each button itself
+  await expect(page.getByRole('dialog', { name: DATA_WORDS.foreignTitle })).toBeVisible();
+  for (const [name, button] of [['complete', b.complete], ['move', b.move], ['color', b.color], ['delete', b.remove]]) {
+    await button.dispatchEvent('click');
+    await expect(bulkToast(page), `${name}'s reason`).toHaveText(WORDS.foreign);
+    await expect(bulkToast(page)).toHaveClass(/toast-error/);
+    await expect(page.locator('dialog.mp-foreign ~ dialog[open], dialog[open]:not(.mp-foreign)'), 'no menu and no bulk question').toHaveCount(0);
+  }
+  await storeIdle(page);
+  expect((await taskWrites(page)).length, 'A wrote nothing').toBe(writes);
+  expect(await rawList(page), 'the stored list is what classic 1.0 left').toBe(stored);
 });
