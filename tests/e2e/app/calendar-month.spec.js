@@ -105,18 +105,19 @@ test('CM1. December 2026: the cells, today, each day\'s chips in order with thei
   await expect(titleOf(page)).toHaveText('December 2026');
   await expect(calendar.getByRole('table', { name: 'December 2026', exact: true })).toBeVisible();
   const headers = calendar.getByRole('columnheader');
-  await expect(headers).toHaveText(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+  // Changes on purpose in v1.5.1: weeks start on Monday
+  await expect(headers).toHaveText(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
   for (let i = 0; i < 7; i++) await expect(headers.nth(i)).toHaveAccessibleName(CALENDAR_WORDS.weekdays[i]);
 
-  const grid = dates('2026-11-29', 35);
-  expect(await cells(page).evaluateAll((els) => els.map((el) => el.dataset.date)), 'five weeks, Sunday first').toEqual(grid);
+  const grid = dates('2026-11-30', 35);
+  expect(await cells(page).evaluateAll((els) => els.map((el) => el.dataset.date)), 'five weeks, Monday first').toEqual(grid);
   for (const date of grid) {
     await expect(chipsIn(page, date).locator('.ctt'), date).toHaveText(DECEMBER[date] ?? []);
     await expect(cellOf(page, date).locator('.dn'), date).toHaveText(String(Number(date.slice(8))));
   }
   await expect(cellOf(page, '2026-11-30')).toHaveClass(/\bout\b/);
   await expect(cellOf(page, '2026-12-01')).not.toHaveClass(/\bout\b/);
-  await expect(cellOf(page, '2027-01-02')).toHaveClass(/\bout\b/);
+  await expect(cellOf(page, '2027-01-03')).toHaveClass(/\bout\b/);
 
   // today: one `aria-current`, on the cell, or on the day's button on a phone
   await expect(cellOf(page, '2026-12-19')).toHaveClass(/\btoday\b/);
@@ -185,8 +186,9 @@ test('CM2. ‹, Today and › move the month: six weeks in August 2026, the year
   await press(CALENDAR_WORDS.next);
   await expect(titleOf(page)).toHaveText('January 2027');
   await expect(titleOf(page)).toHaveAttribute('aria-live', 'polite');
-  await expect(first()).toHaveAttribute('data-date', '2026-12-27');
-  await expect(last()).toHaveAttribute('data-date', '2027-02-06');
+  // Changes on purpose in v1.5.1: weeks start on Monday
+  await expect(first()).toHaveAttribute('data-date', '2026-12-28');
+  await expect(last()).toHaveAttribute('data-date', '2027-01-31');
   await expect(cellOf(page, '2026-12-31')).toHaveClass(/\bout\b/);
   await expect(cellOf(page, '2026-12-31').locator('span.vh').first()).toHaveText('Thursday, December 31, 2026, no items');
   await expect(calendarOf(page).locator('[aria-current="date"]'), 'today is not in this grid').toHaveCount(0);
@@ -200,8 +202,8 @@ test('CM2. ‹, Today and › move the month: six weeks in August 2026, the year
   await expect(titleOf(page)).toHaveText('August 2026');
   await expect(cells(page)).toHaveCount(42);
   await expect(calendarOf(page).locator('tbody tr')).toHaveCount(6);
-  await expect(first()).toHaveAttribute('data-date', '2026-07-26');
-  await expect(last()).toHaveAttribute('data-date', '2026-09-05');
+  await expect(first()).toHaveAttribute('data-date', '2026-07-27'); // Changes on purpose in v1.5.1: weeks start on Monday
+  await expect(last()).toHaveAttribute('data-date', '2026-09-06');
   await expect(nav(page, CALENDAR_WORDS.prev), 'the button keeps the focus').toBeFocused();
 
   // › back to December: the page follows today again, and Today changes nothing
@@ -375,14 +377,18 @@ test('CM6. on a phone the dots are tap targets, a day is picked by its number or
     day('t_cm6_4', 'Four', '2026-12-19'),
     day('t_cm6_5', 'Five', '2026-12-19'),
     day('t_cm6_6', 'Solo', '2026-12-21'),
-    day('t_cm6_7', 'Saturday end', '2026-12-26'),
-    day('t_cm6_8', 'Sunday start', '2026-12-27'),
+    // Changes on purpose in v1.5.1: weeks start on Monday, so these two are the grid's last and first columns
+    day('t_cm6_7', 'Sunday end', '2026-12-27'),
+    day('t_cm6_8', 'Monday start', '2026-12-28'),
     day('t_cm6_9', 'Fair', '2026-12-23', { kind: 'event', dueTime: '12:00', endTime: '15:00', completed: true }),
   ]);
   const calendar = calendarOf(page);
   const agenda = calendar.locator('.day-agenda');
   const heading = agenda.locator('h4');
   const rows = agenda.locator('.wev');
+
+  const column = (date) => cellOf(page, date).evaluate((el) => el.cellIndex);
+  expect([await column('2026-12-27'), await column('2026-12-28')], 'the last column and the first').toEqual([6, 0]);
 
   // every dot's centre hits it, and its hit area is at least 24 px both ways
   const dots = calendar.locator('table button.chip');
@@ -488,12 +494,15 @@ test('CM7. the clock strikes an ended event and outlines a due minute with nothi
   await page.clock.fastForward('24:00:00');
   await expect(cellOf(page, '2027-01-02')).toHaveClass(/\btoday\b/);
   await expect(titleOf(page)).toHaveText('December 2026');
-  await page.clock.fastForward('24:00:00'); // 3 January is not in December's grid
+  // Changes on purpose in v1.5.1: weeks start on Monday, so 3 January is in December's grid and 4 January is not
+  await page.clock.fastForward('24:00:00');
+  await expect(cellOf(page, '2027-01-03')).toHaveClass(/\btoday\b/);
+  await page.clock.fastForward('24:00:00');
   await expect(calendarOf(page).locator('td.today')).toHaveCount(0);
   await expect(titleOf(page)).toHaveText('December 2026');
   await nav(page, CALENDAR_WORDS.today).click();
   await expect(titleOf(page)).toHaveText('January 2027');
-  await expect(cellOf(page, '2027-01-03')).toHaveClass(/\btoday\b/);
+  await expect(cellOf(page, '2027-01-04')).toHaveClass(/\btoday\b/);
 });
 
 // ---------- CM8: what can't change ----------
