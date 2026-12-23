@@ -238,8 +238,9 @@ test('CW3. Monday to Sunday, today third: each row\'s day, order, text, class an
   await expect(calendar.locator('img')).toHaveCount(0);
   expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
 
-  // the notes stand below the week: the overdue one, oldest first, then the items with no date
-  expect(await calendar.locator(':scope > *').evaluateAll((els) => els.map((el) => el.className))).toEqual(['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
+  // the notes stand below the week: the overdue one, oldest first, then the items with no date; the hint is last
+  // Changes on purpose in v1.5.2: the hint that items can be dragged
+  expect(await calendar.locator(':scope > *').evaluateAll((els) => els.map((el) => el.className))).toEqual(['cal-head', 'week', 'cal-note overdue', 'cal-note undated', 'cal-hint']);
   await expect(overdueList(page)).toHaveAccessibleName(CALENDAR_WORDS.overdueNote(4));
   await expect(overdueList(page).locator('.ctt')).toHaveText(['Late one', 'Gym session', 'Black ink', 'Morning quiz']);
   await expect(undatedList(page).locator('.ctt')).toHaveText(['Sometime']);
