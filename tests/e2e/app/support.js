@@ -17,7 +17,9 @@ import { backupFileIds } from '../../../src/core/backups.js';
 import { backupIdOf } from '../../../src/core/ids.js';
 import { localDate } from '../../../src/core/time.js';
 import { LOADED, STORAGE_SPY } from '../classic/store-support.js';
-import { CREATED_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
+import { fakes } from '../classic/inline-support.js';
+import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -512,7 +514,7 @@ export const RECORDED_BOXES = Object.freeze(['.app-header', '.app-header button'
  * Record how the shell moves while it loads (U7: nothing the page does after its first paint moves a box). Call it before `page.goto`. An init script
  * starts a `requestAnimationFrame` loop at document start and, from the first frame in which `.b-toolbar` exists, pushes one sample per frame into
  * `window.__moves`: `{ t: performance.now(), mode: <html data-mp-mode> or null, boot: <html data-mp-boot>, title: <the h1's width>, boxes: [[selector,
- * index, x, y, width, height], ...] }`, until `window.__movesStop` is set. It also notes in `window.__typingDoneAt` the time of the first frame that
+ * index, x, y, width, height, id], ...] }` (v1.4.3: the element's `id`, so a test can leave one box out), until `window.__movesStop` is set. It also notes in `window.__typingDoneAt` the time of the first frame that
  * saw the title's `typing` animation finished. `src/main.js` is held back `holdMs` before it is served, so frames are painted before the module ran
  * (`mode` is null until the module sets `data-mp-mode` at its start).
  */
@@ -532,7 +534,7 @@ export async function recordMoves(page, { holdMs = 500 } = {}) {
         for (const selector of selectors) {
           document.querySelectorAll(selector).forEach((el, index) => {
             const r = el.getBoundingClientRect();
-            boxes.push([selector, index, r.x, r.y, r.width, r.height]);
+            boxes.push([selector, index, r.x, r.y, r.width, r.height, el.id]);
           });
         }
         const title = document.querySelector('.typing-title');
@@ -833,6 +835,9 @@ export async function openSettingsDialog(page) {
 /** General's "Show date created on cards" switch of an open Settings dialog. */
 export const createdSwitch = (dialog) => dialog.getByRole('switch', { name: CREATED_SWITCH_LABEL, exact: true });
 
+/** General's "Search in the toolbar" switch of an open Settings dialog (v1.4.3, the second switch). */
+export const searchSwitch = (dialog) => dialog.getByRole('switch', { name: SEARCH_SWITCH_LABEL, exact: true });
+
 /** The created lines of the list (every card's `span.created`, the Completed ones too: a closed accordion keeps them in the DOM). */
 export const createdLines = (page) => page.locator('#list .card .metaline .created');
 
@@ -930,3 +935,172 @@ export async function insertOf(page, title) {
   await pill.click();
   return pill;
 }
+
+// ---------- v1.4.3: select mode and the bulk bar ----------
+
+/**
+ * The bulk bar's parts as locators (`#bulk-bar`, F3's `.bulk`): the bar, its live count, the note, and the four actions and Cancel by their accessible names
+ * (`WORDS.bulk*Label`, exact). `count.locator('b')` is the number. The bar is `hidden` outside select mode.
+ */
+export function bar(page) {
+  const root = page.locator('#bulk-bar');
+  const named = (name) => root.getByRole('button', { name, exact: true });
+  return {
+    root,
+    count: page.locator('#bulk-count'),
+    note: page.locator('#bulk-note'),
+    complete: named(WORDS.bulkCompleteLabel),
+    move: named(WORDS.bulkMoveLabel),
+    color: named(WORDS.bulkColorLabel),
+    remove: named(WORDS.bulkDeleteLabel),
+    cancel: named(WORDS.bulkCancelLabel),
+  };
+}
+
+/** The toolbar's ☑ Select button (its accessible name is `Select items`; `aria-pressed` follows select mode). */
+export const selectButton = (page) => page.locator('#select-button');
+
+/**
+ * Turn select mode on or off the way a person does and wait for the page to follow (the bar shown or hidden, ☑ Select pressed or not). `via`: `'button'` (☑ Select,
+ * the default), `'menu'` (⋯ then its `Select items` or `Exit select mode` item), `'cancel'` (the bar's Cancel; off only) or `'esc'` (the Escape key; off only).
+ */
+export async function selectMode(page, on = true, { via = 'button' } = {}) {
+  if (via === 'button') {
+    await selectButton(page).click();
+  } else if (via === 'menu') {
+    await page.getByRole('button', { name: 'More options', exact: true }).click();
+    await page.getByRole('menu', { name: 'More options', exact: true }).getByRole('menuitem', { name: on ? /^Select items/ : /^Exit select mode/ }).click();
+  } else if (via === 'cancel') {
+    await bar(page).cancel.click();
+  } else if (via === 'esc') {
+    await page.keyboard.press('Escape');
+  } else {
+    throw new Error(`selectMode: unknown via ${via}`);
+  }
+  await expect(selectButton(page)).toHaveAttribute('aria-pressed', on ? 'true' : 'false');
+  if (on) await expect(bar(page).root).toBeVisible();
+  else await expect(bar(page).root).toBeHidden();
+}
+
+/** A card's selection box (the checkbox named `Select <title>`; the first card of that title, or `nth`). */
+export const selectBoxOf = (page, title, { nth = 0 } = {}) => cardOfApp(page, title).nth(nth).getByRole('checkbox', { name: WORDS.selectBox(title), exact: true });
+
+/**
+ * Click a card to select or deselect it: its box (the default), or the card's title (`via: 'card'`: a click on the card that is not on a control). `shift` holds Shift
+ * (the range). `force` clicks a box that is `aria-disabled`. Resolves nothing: the caller asserts the box, the count and the bar.
+ */
+export async function selectCard(page, title, { shift = false, via = 'box', nth = 0, force = false } = {}) {
+  const modifiers = shift ? ['Shift'] : [];
+  if (via === 'card') await cardOfApp(page, title).nth(nth).locator('.title').click({ modifiers, force });
+  else await selectBoxOf(page, title, { nth }).click({ modifiers, force }); // `force`: the box of a card that can't be selected is `aria-disabled` and takes the click to answer with its reason
+}
+
+/** A Shift+click on a card's box: the range from the last card clicked to this one is added (Active only). */
+export const shiftSelect = (page, title, options = {}) => selectCard(page, title, { ...options, shift: true });
+
+/** The titles of the cards whose box is checked, in the DOM order of the three sections (Active, Completed, Past). */
+export const selectedTitles = (page) => page.locator('#list li.card.selected .title').allTextContents();
+
+/**
+ * Press one of the bulk bar's actions. `'complete'`; `'move'` with `choice` `'top'` or `'bottom'` (opens Move ▾ and clicks `To top` or `To bottom of Active`);
+ * `'color'` with `choice` a swatch name (`'Blue'`: opens Set color ▾ and clicks it); `'delete'` clicks Delete only (it asks: `confirmBulkDelete` answers).
+ * `force` clicks a button that is `aria-disabled` (the click is answered with its reason).
+ */
+export async function bulk(page, action, choice = null, { force = false } = {}) {
+  const b = bar(page);
+  if (action === 'complete') {
+    await b.complete.click({ force });
+  } else if (action === 'move') {
+    await b.move.click({ force });
+    if (force) return;
+    const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: WORDS.bulkToTop, exact: true }) });
+    await menu.getByRole('menuitem', { name: choice === 'bottom' ? WORDS.bulkToBottom : WORDS.bulkToTop, exact: true }).click();
+  } else if (action === 'color') {
+    await b.color.click({ force });
+    if (force) return;
+    await page.getByRole('menuitemradio', { name: choice, exact: true }).click();
+  } else if (action === 'delete') {
+    await b.remove.click({ force });
+  } else {
+    throw new Error(`bulk: unknown action ${action}`);
+  }
+}
+
+/** The bulk Delete question (an in-page dialog named `Delete <n> selected item(s)?`; Keep has the focus). */
+export const bulkDeleteDialog = (page, n) => page.getByRole('dialog', { name: WORDS.bulkDeleteTitle(n), exact: true });
+
+/** Answer the bulk Delete question for `n` items: Delete, or Keep with `keep: true`; waits for the question to close. */
+export async function confirmBulkDelete(page, n, { keep = false } = {}) {
+  const dialog = bulkDeleteDialog(page, n);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: keep ? WORDS.bulkDeleteCancel : WORDS.bulkDeleteConfirm, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** The shown toast, and a hover on it: `mouseenter` pauses its 6 s timer, so a test that reads or clicks Undo late does not race it. */
+export const bulkToast = (page) => page.locator('.toast').first();
+export async function holdToast(page) {
+  await bulkToast(page).hover();
+}
+
+/** The clock of the select specs (Sat 2026-12-19 10:00 local): the mixed list's event is live at it. */
+export const SELECT_NOW = new Date(2026, 11, 19, 10, 0, 0);
+
+/** An item as v2 and classic store it (the select specs' lists). */
+export const plainItem = (id, title, extra = {}) => ({ id, title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1757450000000, ...extra });
+
+/**
+ * The mixed list of the select specs, in stored order: `Alpha` (`t_a`), `Xray` (`t_x`, completed), `Bravo` (`t_b`), `Team standup` (`t_ev`, an event today at 14:00, live at
+ * `SELECT_NOW`), `Charlie` (`t_c`, the Blue swatch's color), `Yankee` (`t_y`, completed), `Delta` (`t_d`). Active shows Alpha, Bravo, Team standup, Charlie, Delta; Completed Xray, Yankee.
+ */
+export const mixedList = () => [
+  plainItem('t_a', 'Alpha'),
+  plainItem('t_x', 'Xray', { completed: true, completedAt: 1757450100000 }),
+  plainItem('t_b', 'Bravo'),
+  plainItem('t_ev', 'Team standup', { kind: 'event', due: '2026-12-19', dueTime: '14:00', endTime: '15:00' }),
+  plainItem('t_c', 'Charlie', { color: '#60a5fa' }),
+  plainItem('t_y', 'Yankee', { completed: true, completedAt: 1757450200000 }),
+  plainItem('t_d', 'Delta'),
+];
+
+/**
+ * Seed `list` (`seedList`) and open `/` at `now` (the fixed clock; null leaves the real one) with the Storage spy and, when `config` is given, `fakes(page, config)` (the
+ * inline seed's `{ putFail: 'files' }`), then wait for the ready boot and an idle store. Resolves `{ blobs }`.
+ */
+export async function openSelectList(page, list, { now = SELECT_NOW, config = null, local = {}, files = [] } = {}) {
+  const { blobs } = await seedList(page, list, { local, files });
+  if (config !== null) await fakes(page, config);
+  await page.addInitScript(STORAGE_SPY);
+  if (now !== null) await page.clock.setFixedTime(now);
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  return { blobs };
+}
+
+/** A fixture's list and files, read from disk (`{ list, files }`): for a spec that builds its own list from a fixture's items with `seedList`. */
+export const fixtureItems = (name) => readFixture(name);
+
+/**
+ * Record every `completing` class a card ever gets (an init script: call it before the first navigation; v1.4.1's check-off hold sets it): `completingLog(page)` is the
+ * list of the texts of those cards, empty when no card was ever held.
+ */
+export function watchCompleting(page) {
+  return page.addInitScript(() => {
+    window.__completing = [];
+    const note = (el) => {
+      if (el instanceof Element && el.matches('li.card') && el.classList.contains('completing')) window.__completing.push(el.textContent.slice(0, 20));
+    };
+    new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes') note(r.target);
+        for (const added of r.addedNodes) {
+          note(added);
+          if (added instanceof Element) added.querySelectorAll('li.card').forEach(note);
+        }
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  });
+}
+
+export const completingLog = (page) => page.evaluate(() => window.__completing);

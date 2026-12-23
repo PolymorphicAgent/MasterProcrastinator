@@ -9,7 +9,7 @@ import { describe, test } from 'node:test';
 import {
   DROPPED_KEYS, ITEM_FIELDS, KEYS, KEY_RULES, LEGACY_INLINE, SETTINGS_FIELDS, clampSetting, holdsInlineData, inlineIconOf,
   isEventOver, isInlineAttachment, isPastEvent, itemView, listView, parseJSON, patchItem, patchSettings, patchTiles, readVerdict, seedSettings,
-  settingsView, tilesView,
+  settingsView, tilesView, toolbarSearchOf, toolbarSearchPatch,
 } from '../../src/core/schema.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -1289,5 +1289,78 @@ describe('isEventOver and isPastEvent', () => {
       'id', 'kind', 'title', 'description', 'location', 'color', 'iconId', 'due', 'dueTime', 'endTime', 'reminders', 'importedFrom', 'completed',
       'completedAt', 'createdAt', 'updatedAt', 'attachments', 'unknown', 'index', 'inlineIcon', 'holdsInline', 'undated', 'clearable', 'clearHeld',
     ]);
+  });
+});
+
+// ---------- the toolbar's Search switch (v1.4.3, item 5; roadmap section 4.5 "toolbarSearch") ----------
+// Mutations these rows must fail on (shown once in a scratch copy, never committed; the Log names them): `toolbarSearchOf` true for a truthy string; the patch
+// built from `settingsView` (a first write would store the seeded sort and particle values); `on` not checked as a boolean; the patch not `null` for what is shown.
+
+describe('toolbarSearchOf (v1.4.3)', () => {
+  test('a stored boolean is the user\'s (stored: true); nothing stored shows off (stored: false)', () => {
+    assert.deepEqual({ ...toolbarSearchOf({ toolbarSearch: true }) }, { on: true, stored: true });
+    assert.deepEqual({ ...toolbarSearchOf({ toolbarSearch: false }) }, { on: false, stored: true });
+    assert.deepEqual({ ...toolbarSearchOf({}) }, { on: false, stored: false });
+    assert.deepEqual({ ...toolbarSearchOf({ showCreated: true, sort: 'title' }) }, { on: false, stored: false }, 'showCreated is another switch');
+  });
+
+  test('a stored non-boolean shows off, is not stored, and is never an inherited key', () => {
+    for (const bad of ['true', 'yes', '', 1, 0, null, [], [true], {}, { on: true }]) {
+      assert.deepEqual({ ...toolbarSearchOf({ toolbarSearch: bad }) }, { on: false, stored: false }, JSON.stringify(bad));
+    }
+    assert.deepEqual({ ...toolbarSearchOf(Object.create({ toolbarSearch: true })) }, { on: false, stored: false });
+  });
+
+  test('every toolbarSearch case of v2-perm-settings.json: a boolean shows, anything else is off with stored: false', () => {
+    const data = JSON.parse(fixture('v2-perm-settings.json'));
+    const cases = data.cases.filter((c) => c.key === 'mp.settings' && /^toolbarSearch:/.test(c.name));
+    assert.equal(cases.length, 6);
+    for (const c of cases) {
+      const v = c.value.toolbarSearch;
+      const want = typeof v === 'boolean' ? { on: v, stored: true } : { on: false, stored: false };
+      assert.deepEqual({ ...toolbarSearchOf(c.value) }, want, c.name);
+    }
+  });
+
+  test('the result is frozen, and a non-object raw is a TypeError naming the function', () => {
+    assert.ok(Object.isFrozen(toolbarSearchOf({})));
+    for (const bad of [null, undefined, 'x', 5, []]) assert.throws(() => toolbarSearchOf(bad), (e) => e instanceof TypeError && /^toolbarSearchOf: /.test(e.message));
+  });
+});
+
+describe('toolbarSearchPatch (v1.4.3)', () => {
+  test('what the page already shows is null, stored or default', () => {
+    assert.equal(toolbarSearchPatch({}, false), null, 'the default is off: the first write is only for turning it on');
+    assert.equal(toolbarSearchPatch({ toolbarSearch: true }, true), null);
+    assert.equal(toolbarSearchPatch({ toolbarSearch: false }, false), null);
+    assert.equal(toolbarSearchPatch({ toolbarSearch: 'yes' }, false), null, 'a non-boolean shows off');
+  });
+
+  test('a first write from nothing is { toolbarSearch: true } and adds nothing else; a seeded sort or particle value is never stored', () => {
+    assert.deepEqual(toolbarSearchPatch({}, true), { toolbarSearch: true });
+    assert.deepEqual(Object.keys(toolbarSearchPatch({}, true)), ['toolbarSearch']);
+    const out = toolbarSearchPatch({ particles: { on: false } }, true);
+    assert.deepEqual(out, { particles: { on: false }, toolbarSearch: true });
+    assert.equal(Object.hasOwn(out, 'sort'), false);
+    assert.equal(Object.hasOwn(out.particles, 'count'), false);
+  });
+
+  test('another value is the patched settings: toolbarSearch set, every other and unknown field kept, key order kept', () => {
+    const raw = { view: 'calendar', unknown: { a: [1] }, sort: 'title', showCreated: true, particles: { on: false, extra: true }, toolbarSearch: true };
+    const out = toolbarSearchPatch(raw, false);
+    assert.deepEqual(out, { view: 'calendar', unknown: { a: [1] }, sort: 'title', showCreated: true, particles: { on: false, extra: true }, toolbarSearch: false });
+    assert.deepEqual(Object.keys(out), Object.keys(raw));
+    assert.equal(raw.toolbarSearch, true, 'raw is not changed');
+    assert.deepEqual(toolbarSearchPatch({ toolbarSearch: 'yes' }, true), { toolbarSearch: true }, 'an invalid stored value is replaced by a real one');
+    assert.deepEqual(toolbarSearchPatch({ toolbarSearch: true }, false), patchSettings({ toolbarSearch: true }, { toolbarSearch: false }));
+    assert.equal(settingsView(toolbarSearchPatch({}, true)).toolbarSearch, true);
+  });
+
+  test('an on that is not a boolean is a TypeError naming the function and not the value; a view is not a raw', () => {
+    for (const bad of ['', 'true', 'bogus-value', 1, 0, null, undefined, {}, [true]]) {
+      assert.throws(() => toolbarSearchPatch({}, bad), (e) => e instanceof TypeError && /^toolbarSearchPatch: /.test(e.message) && !e.message.includes('bogus-value'));
+    }
+    assert.throws(() => toolbarSearchPatch(null, true), TypeError);
+    assert.throws(() => toolbarSearchPatch(settingsView({}), true), (e) => e instanceof TypeError && /toolbarSearchPatch/.test(e.message));
   });
 });

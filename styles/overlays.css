@@ -220,6 +220,12 @@ dialog.mp-dialog::backdrop {
   border-color: var(--danger);
 }
 
+/* v1.4.3: in select mode the bulk bar is fixed at the bottom, so the toast rides above it. --bulk-room (the bar's height + 32 px) is measured live by
+   src/ui/select-mode.js; 112 px is the bar of one row until it is. */
+body.selecting .toast {
+  bottom: var(--bulk-room, 112px);
+}
+
 .toast-action {
   margin-left: 10px;
 }

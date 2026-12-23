@@ -66,10 +66,22 @@
         <div id="toolbar" class="b-toolbar">
           <h2>Active <span id="active-count" class="count"></span></h2>
           <div class="b-tools">
+            <button type="button" id="search-button" class="ghost-btn small" aria-label="Search tasks and events" hidden>🔍 Search</button>
+            <button type="button" id="select-button" class="ghost-btn small" aria-label="Select items" aria-pressed="false">☑ Select</button>
             <button type="button" id="event-button" class="ghost-btn small" aria-label="New event">＋ Event</button>
             <button type="button" id="more-button" class="ghost-btn small icon-btn" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false">⋯</button>
           </div>
         </div>
+        <section id="bulk-bar" class="bulk" aria-label="Selected items" hidden>
+          <span id="bulk-count" class="bulk-count" aria-live="polite" aria-atomic="true"><b>0</b> selected</span>
+          <button type="button" id="bulk-complete" class="small" aria-label="Complete selected tasks">✓ Complete</button>
+          <button type="button" id="bulk-move" class="small" aria-label="Move selected items" aria-haspopup="menu" aria-expanded="false">Move ▾</button>
+          <button type="button" id="bulk-color" class="small" aria-label="Set color for selected items" aria-haspopup="menu" aria-expanded="false">● Set color ▾</button>
+          <button type="button" id="bulk-delete" class="small danger-btn" aria-label="Delete selected items">Delete</button>
+          <span id="bulk-note" class="bulk-note" hidden>Complete leaves events alone.</span>
+          <span class="grow"></span>
+          <button type="button" id="bulk-cancel" class="ghost-btn small" aria-label="Cancel select mode">Cancel</button>
+        </section>
         <p id="app-status" class="app-status"></p>
         <section id="notices" class="notices" aria-label="Notices" hidden>
           <div class="notices-live" role="status" aria-live="polite"></div>

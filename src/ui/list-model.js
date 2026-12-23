@@ -25,14 +25,20 @@
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
+//   selectReason(view, counts)     v1.4.3: why a card can't be selected (`selectNoId`, `selectRepeated`) or null; `counts` the draw's Map of id counts
+//   selectRange(activeIds, anchor, id)  v1.4.3: the ids of a Shift+click's range in the arranged Active section, either direction, `null`s left out
+//   bulkReasons({ count, events, tasks, inline, live, storeReason, query, sort, type })  v1.4.3: frozen { complete, move, color, delete }, each a reason or null
+//   BULK_ACTIONS, bulkText(action, result)  v1.4.3: the toast of a bulk action's store result, frozen { text, kind, undo }, counting every class it skipped
+//   bulkUndoText(action, result)   v1.4.3: the toast of a bulk action's Undo (`undoUpdates`, `undoMoves`, `undoRemoval`) or null
 //
-// cardModel's context is `{ key, today, now, moving, blocked, files, repeat, showCreated, held, move }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
+// cardModel's context is `{ key, today, now, moving, blocked, files, repeat, showCreated, held, move, select }`: `now` (ms, required: it decides over and past) `repeat` the view's entry of `repeatReasons` (absent: null; it is Delete's reason when
 // nothing else blocks the card); `key` the card's key from `cardKeys` (absent: the key of the view alone), `today` a
 // date, `moving` `store.state().inline.moving`, `blocked` the store's reason (`storeReason(store.state())`, a string, or null/absent) and `files` whether the
 // file store is usable (absent: true; false makes every file reference and the icon read as unavailable, so the card shows its placeholders). The card's
 // own reason is then `blocked`, else the item's (inline) reason, exactly as `blockedReason` gives it. `showCreated` (`true` shows the created line, anything else is
 // off) and `held` (`true`: the card is held in Active after a check-off) are v1.4.1's. `move` (v1.4.2) is the view's entry of `moveFacts` (null or absent: the card is
-// not live, so it has no move controls and no line).
+// not live, so it has no move controls and no line). `select` (v1.4.3) is `{ on, selected, reason }`: the list's select mode, whether this card is in the selection and
+// `selectReason`'s answer (null or absent: selectable); absent means select mode is off.
 //
 // It must never: build a RegExp from the query (the match is `String.prototype.includes`), key a plain object by an id or a key (a Map), hold a data URL in a
 // model, or put a stored value in an error message (a TypeError names the function and the argument).
@@ -59,6 +65,7 @@ const READ_ONLY = Object.freeze({
 });
 
 /** Clear's kept clause: `kept` items stayed because their files aren't in storage yet. */
+const itemsOf = (n) => (n === 1 ? 'item' : 'items');
 const sharedClause = (shared) => (shared > 0 ? `; ${shared} stay: they share an id with another item` : '');
 const keptClause = (kept) => (kept > 0 ? `; ${kept} kept: their files aren't in storage yet` : '');
 
@@ -184,6 +191,55 @@ export const WORDS = Object.freeze({
   emptyPast: 'No past or dismissed events.',
   activeLabel: 'Active tasks and events',
   pastLabel: 'Past and dismissed events',
+  // select mode and the bulk bar (v1.4.3, items 6 and 11): each visible label is contained in its name (WCAG 2.5.3, the glyph set aside)
+  selectButton: '☑ Select',
+  selectLabel: 'Select items',
+  menuSelect: 'Select items',
+  menuSelectExit: 'Exit select mode',
+  menuSelectHint: 'multi-select',
+  selectBox: (t) => `Select ${t}`,
+  selectNoId: "This item can't be selected until it has been changed once here (complete it or set a color).",
+  selectRepeated: "This item shares its id with another one, so it can't be selected here.",
+  selectedCount: (n) => `${n} selected`,
+  bulkComplete: '✓ Complete',
+  bulkCompleteLabel: 'Complete selected tasks',
+  bulkMove: 'Move ▾',
+  bulkMoveLabel: 'Move selected items',
+  bulkColor: '● Set color ▾',
+  bulkColorLabel: 'Set color for selected items',
+  bulkDelete: 'Delete',
+  bulkDeleteLabel: 'Delete selected items',
+  bulkCancel: 'Cancel',
+  bulkCancelLabel: 'Cancel select mode',
+  bulkEventsNote: 'Complete leaves events alone.',
+  selectFirst: 'Select at least one item first.',
+  bulkOnlyEvents: 'Only events are selected, and Complete leaves events alone.',
+  bulkMoveMenu: (n) => `Move ${n} selected ${itemsOf(n)}`,
+  bulkToTop: 'To top',
+  bulkToBottom: 'To bottom of Active',
+  bulkColorMenu: (n) => `Set color for ${n} ${itemsOf(n)}`,
+  bulkDeleteTitle: (n) => `Delete ${n} selected ${itemsOf(n)}?`,
+  bulkDeleteText: (k) => `They leave the list now; Undo in the next message brings them back.${k > 0 ? ` ${k} ${itemsOf(k)} whose files aren't in storage yet ${k === 1 ? 'stays' : 'stay'}: delete those one at a time.` : ''}`,
+  bulkOnlyInline: "Only items whose files aren't in storage yet are selected: delete those one at a time.",
+  bulkNoneActive: 'Only completed or past items are selected, and Move works in Active.',
+  bulkNoneLeft: 'Nothing was changed: no selected item is shown any more.',
+  bulkDeleteConfirm: 'Delete',
+  bulkDeleteCancel: 'Keep',
+  bulkUndoNone: 'Nothing was undone: the items were changed or deleted in another tab.',
+  bulkUndoBack: 'Nothing to undo: the items are already back.',
+  // the toast of a bulk action: its lead (`n` written) and one clause per class that is not empty (each a count of distinct ids)
+  bulkCompleted: (n) => `${n} completed`,
+  bulkColored: (n) => `Color set for ${n} ${itemsOf(n)}`,
+  bulkMovedTop: (n) => `${n} moved to the top`,
+  bulkMovedBottom: (n) => `${n} moved to the bottom`,
+  bulkDeleted: (n) => `${n} deleted`,
+  bulkSkippedInline: (k) => `${k} skipped: files not in storage yet`,
+  bulkEventsLeft: (e) => `${e} ${e === 1 ? 'event' : 'events'} left alone`,
+  bulkNotActive: (c) => `${c} not active`,
+  bulkAlreadyCompleted: (a) => `${a} already completed`,
+  bulkAlreadyColor: (a) => `${a} already that color`,
+  bulkSkippedShared: (s) => `${s} skipped: shared id`,
+  bulkGone: (m) => `${m} deleted in another tab`,
   // the empty sections
   emptyActive: 'Nothing here. Suspiciously productive.',
   emptyCompleted: 'Nothing completed yet.',
@@ -477,6 +533,65 @@ export function insertPlace(ids, slot) {
   return Object.freeze({ before: Object.freeze(before), after: Object.freeze(after) });
 }
 
+// ---------- select mode and the bulk bar (v1.4.3) ----------
+
+/**
+ * Why a card can't be selected: `selectNoId` for a view without a string id (the selection is held by id, never by place), `selectRepeated` when `counts` (the
+ * draw's `Map` of id counts, computed once as `moveFacts` does) holds its id more than once (either twin), else null. A card that holds inline data is selectable
+ * (the bulk actions skip it and count it).
+ */
+export function selectReason(view, counts) {
+  if (!isObj(view)) throw fail('selectReason', 'view must be an object');
+  if (!(counts instanceof Map)) throw fail('selectReason', 'counts must be a Map');
+  if (!hasStringId(view)) return WORDS.selectNoId;
+  return (counts.get(view.id) ?? 0) > 1 ? WORDS.selectRepeated : null;
+}
+
+/**
+ * The ids of a Shift+click's range: those of `activeIds` (the arranged Active section's ids in order, `null` for a card that can't be selected) from `anchor` to
+ * `id` inclusive, in either direction, with the `null`s left out, as an array in the section's order. `[]` when either is not a string in `activeIds`.
+ */
+export function selectRange(activeIds, anchor, id) {
+  if (!Array.isArray(activeIds)) throw fail('selectRange', 'activeIds must be an array');
+  if (typeof anchor !== 'string' || typeof id !== 'string') return [];
+  const a = activeIds.indexOf(anchor);
+  const b = activeIds.indexOf(id);
+  if (a < 0 || b < 0) return [];
+  return activeIds.slice(Math.min(a, b), Math.max(a, b) + 1).filter((x) => typeof x === 'string');
+}
+
+const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
+
+/**
+ * Why each of the bulk bar's four buttons refuses, as frozen `{ complete, move, color, delete }`, each a reason or null: the first that applies is the store's
+ * (`storeReason`, a string or null), then `selectFirst` when `count` is 0, then Complete `bulkOnlyEvents` when `tasks` is 0, Move `moveSearch`, `moveFilter`,
+ * `moveSort` (v1.4.2's words and order, unless the list is manual, unfiltered and not searched) and then `bulkNoneActive` when `live` is 0, Delete `bulkOnlyInline`
+ * when every selected item is inline (`inline` equals `count`). These are the UI's facts at the draw: the store's classes still decide, and the toast counts what
+ * happened. `count`, `events`, `tasks`, `inline` and `live` are counts of the selection.
+ */
+export function bulkReasons(facts) {
+  if (!isObj(facts)) throw fail('bulkReasons', 'facts must be an object');
+  const { count: selected, events, tasks, inline, live, storeReason: store = null, query = '', sort = 'manual', type = 'all' } = facts;
+  for (const [name, n] of [['count', selected], ['events', events], ['tasks', tasks], ['inline', inline], ['live', live]]) {
+    if (!isCount(n)) throw fail('bulkReasons', `${name} must be a non-negative integer`);
+  }
+  if (store !== null && typeof store !== 'string') throw fail('bulkReasons', 'storeReason must be a string or null');
+  const base = store ?? (selected === 0 ? WORDS.selectFirst : null);
+  let move = base;
+  if (move === null) {
+    if (typeof query === 'string' && query.trim() !== '') move = WORDS.moveSearch;
+    else if (type !== 'all') move = WORDS.moveFilter;
+    else if (sort !== 'manual') move = WORDS.moveSort;
+    else if (live === 0) move = WORDS.bulkNoneActive;
+  }
+  return Object.freeze({
+    complete: base ?? (tasks === 0 ? WORDS.bulkOnlyEvents : null),
+    move,
+    color: base,
+    delete: base ?? (inline === selected ? WORDS.bulkOnlyInline : null),
+  });
+}
+
 // ---------- the model of one card ----------
 
 const sameAttachments = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.fileId === b[i].fileId && x.inline === b[i].inline);
@@ -508,14 +623,16 @@ function shortDateOf(ms, today) {
  * never stamped), `created` (with `ctx.showCreated === true`: `createdOn(date)` of `createdAt` or `createdUnknown`, both kinds; else null), `bell` (a showing,
  * dated item with at least one lead time: frozen `{ count, text }`, the labels in stored order; else null: completed, dismissed, past and undated items have none)
  * and `held` (`ctx.held === true`: the card stays in Active after a check-off). v1.4.2 (item 4) adds `canMove` (`ctx.move`, the view's `moveFacts` entry, is given),
- * `topReason`, `bottomReason` and `swapReason` (the entry's, else null) and `insert` (the entry's, else false). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
+ * `topReason`, `bottomReason` and `swapReason` (the entry's, else null) and `insert` (the entry's, else false). v1.4.3 (item 6) adds `selecting` (`ctx.select.on` is
+ * true), `selected` (selecting and `ctx.select.selected` is true) and `selectReason` (`ctx.select.reason` when a string, else null). `due` is `dueLabel(view, today, now)`. **A held completed task** (`held` true, a task, `completed`)
  * keeps its pre-check layout for the hold (FX11-1): its `due` is the Active label (`dueLabel` of the same date and time as an open task), `doneOn` is null and `bell` is the open task's (FX11-10); all three change when the hold ends,
  * so the checkbox, the title and the next card do not move at the click (`completed` stays true: checked, `.done`).
  */
 export function cardModel(view, ctx = {}) {
   if (!isObj(view)) throw fail('cardModel', 'view must be an object');
   if (!isObj(ctx)) throw fail('cardModel', 'ctx must be an object');
-  const { today, now, moving = false, blocked = null, files = true, repeat = null, showCreated = false, held = false, move = null } = ctx;
+  const { today, now, moving = false, blocked = null, files = true, repeat = null, showCreated = false, held = false, move = null, select = null } = ctx;
+  if (select !== null && select !== undefined && !isObj(select)) throw fail('cardModel', 'ctx.select must be an object');
   if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('cardModel', 'ctx.now must be a finite number');
   const key = typeof ctx.key === 'string' ? ctx.key : cardKeys([view])[0];
   const inline = view.holdsInline === true;
@@ -563,13 +680,16 @@ export function cardModel(view, ctx = {}) {
     bottomReason: isObj(move) && typeof move.bottomReason === 'string' ? move.bottomReason : null,
     swapReason: isObj(move) && typeof move.swapReason === 'string' ? move.swapReason : null,
     insert: isObj(move) && move.insert === true,
+    selecting: isObj(select) && select.on === true,
+    selected: isObj(select) && select.on === true && select.selected === true,
+    selectReason: isObj(select) && typeof select.reason === 'string' ? select.reason : null,
   });
 }
 
 /** Whether two models are equal field by field (the attachments by name, file id and inline flag; the due label by text and state; the badge by month and day; the bell by count and text). */
 export function sameModel(a, b) {
   if (!isObj(a) || !isObj(b)) return false;
-  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore', 'doneOn', 'created', 'held', 'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert']) {
+  for (const name of ['key', 'id', 'title', 'completed', 'color', 'description', 'iconId', 'inlineIcon', 'inline', 'marker', 'reason', 'deleteReason', 'kind', 'past', 'dismissed', 'over', 'tag', 'location', 'canDismiss', 'canRestore', 'doneOn', 'created', 'held', 'canMove', 'topReason', 'bottomReason', 'swapReason', 'insert', 'selecting', 'selected', 'selectReason']) {
     if (a[name] !== b[name]) return false;
   }
   if ((a.badge === null) !== (b.badge === null)) return false;
@@ -632,7 +752,7 @@ const withUndo = (text) => Object.freeze({ text, kind: 'info', undo: true });
 
 const count = (x) => (Array.isArray(x) ? x.length : 0);
 
-const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap']);
+const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap', 'bulkTop', 'bulkBottom']);
 
 /**
  * The error text of a refused or failed result, a missing one, or null for a status that is neither. A refused `inline` of one of the four move actions says
@@ -754,4 +874,76 @@ export function resultText(action, result, title, other) {
     case 'swap': return withUndo(WORDS.swapped(t, o));
     default: return withUndo(WORDS.moved); // move
   }
+}
+
+// ---------- the toasts of the bulk actions (v1.4.3, item 6) ----------
+
+/** The bulk bar's actions: ✓ Complete, ● Set color ▾, Move ▾ (to the top, to the bottom) and Delete. `bulkText` knows these. */
+export const BULK_ACTIONS = Object.freeze(['bulkComplete', 'bulkColor', 'bulkTop', 'bulkBottom', 'bulkDelete']);
+
+/** How many distinct ids `list` holds (a class is counted once per id, however the store listed it); 0 for what is not an array. */
+const distinct = (list) => (Array.isArray(list) ? new Set(list).size : 0);
+
+/**
+ * The toast of a bulk action's store result (`updateItems`, `moveItems`, `removeItems`), as frozen `{ text, kind, undo }`. A refusal, a failure or a `missing`
+ * status is `errorTextOf`'s error text, with no Undo. Else `n` is what was written (`results`, or `removed`, of a `written` result; 0 for a `noop`) and the text is
+ * the lead (`n completed`, `Color set for n items`, `n moved to the top`, `n moved to the bottom`, `n deleted`; left out when `n` is 0), then each class that is
+ * not empty, in this order, joined by `, `: `k skipped: files not in storage yet`, `e events left alone`, `c not active`, `a already completed` (`already that
+ * color`), `s skipped: shared id`, `m deleted in another tab` (each a count of distinct ids). `n > 0` is info with Undo, `n === 0` info without. A Move `noop`
+ * that has results (the selection already stood at that edge) says `atTop` or `atBottom`, its final period dropped when clauses follow, and has no Undo.
+ */
+export function bulkText(action, result) {
+  if (!BULK_ACTIONS.includes(action)) throw fail('bulkText', 'action must be one of BULK_ACTIONS');
+  if (!isObj(result) || typeof result.status !== 'string') throw fail('bulkText', 'result must be a store result');
+  const bad = errorTextOf(result, action);
+  if (bad !== null) return error(bad);
+  if (result.status !== 'written' && result.status !== 'noop') return error(WORDS.failed);
+  const written = result.status === 'written';
+  const moving = action === 'bulkTop' || action === 'bulkBottom';
+  const list = action === 'bulkDelete' ? result.removed : result.results;
+  const n = written ? count(list) : 0;
+  const clauses = [];
+  const clause = (ids, text) => {
+    const k = distinct(ids);
+    if (k > 0) clauses.push(text(k));
+  };
+  clause(result.skipped, WORDS.bulkSkippedInline);
+  clause(result.events, WORDS.bulkEventsLeft);
+  clause(result.inactive, WORDS.bulkNotActive);
+  clause(result.unchanged, action === 'bulkColor' ? WORDS.bulkAlreadyColor : WORDS.bulkAlreadyCompleted);
+  clause(result.shared, WORDS.bulkSkippedShared);
+  clause(result.missing, WORDS.bulkGone);
+  if (moving && !written && count(result.results) > 0) {
+    const head = action === 'bulkTop' ? WORDS.atTop : WORDS.atBottom;
+    return info(clauses.length > 0 ? `${head.replace(/\.$/, '')}, ${clauses.join(', ')}` : head);
+  }
+  const leads = {
+    bulkComplete: WORDS.bulkCompleted, bulkColor: WORDS.bulkColored, bulkTop: WORDS.bulkMovedTop, bulkBottom: WORDS.bulkMovedBottom, bulkDelete: WORDS.bulkDeleted,
+  };
+  if (n > 0) clauses.unshift(leads[action](n));
+  if (clauses.length === 0) return info(WORDS.bulkNoneLeft);
+  const text = clauses.join(', ');
+  return n > 0 ? withUndo(text) : info(text);
+}
+
+/** The Undos a bulk action offers: `undoUpdates` (Complete, Set color), `undoMoves` (Move) and `undoRemoval` (Delete). */
+const BULK_UNDOS = Object.freeze(['undoUpdates', 'undoMoves', 'undoRemoval']);
+
+/**
+ * The toast of a bulk action's Undo (`undoText` says "the item": a bulk Undo says "the items"), or null for no toast: `errorTextOf` first, then everything back is
+ * null (as `undoText`'s row 1), some back is `undoSome`, none back is `bulkUndoBack` (info) for a removal whose items were all in the list already, else
+ * `bulkUndoNone` (error: something else changed them). A status that is neither `written` nor `noop` has no toast of its own.
+ */
+export function bulkUndoText(action, result) {
+  if (!BULK_UNDOS.includes(action)) throw fail('bulkUndoText', 'action must be undoUpdates, undoMoves or undoRemoval');
+  if (!isObj(result) || typeof result.status !== 'string') throw fail('bulkUndoText', 'result must be a store result');
+  const bad = errorTextOf(result, action);
+  if (bad !== null) return error(bad);
+  if (result.status !== 'written' && result.status !== 'noop') return null;
+  const removal = action === 'undoRemoval';
+  const done = count(action === 'undoUpdates' ? result.restored : action === 'undoMoves' ? result.moved : result.reinserted);
+  const held = count(result.skipped);
+  const missing = removal ? 0 : count(result.missing);
+  if (done > 0) return held + missing > 0 ? info(WORDS.undoSome) : null;
+  return removal && held > 0 ? info(WORDS.bulkUndoBack) : error(WORDS.bulkUndoNone);
 }

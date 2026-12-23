@@ -213,6 +213,12 @@
   .prog-fill {
     forced-color-adjust: none;
   }
+
+  /* The pressed tint is forced away: the pressed Select keeps a Highlight border and a 2 px outline (never colour only). */
+  #select-button[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+  }
 }
 
 /* The toolbar row. */
@@ -253,8 +259,22 @@
   display: none;
 }
 
+/* v1.4.3: from 480 px down the title takes a row and the tools wrap to a row of their own: at the right, as on wider screens, so 🔍 Search (shown by a
+   setting) never moves ☑ Select, ＋ Event or ⋯. */
 @media (max-width: 480px) {
   .b-toolbar h2 {
     width: 100%;
   }
+
+  .b-tools {
+    margin-left: auto;
+  }
+}
+
+/* v1.4.3 (F3's pressed toggle): ☑ Select while select mode is on. The id selector outweighs `.ghost-btn:hover`, so a hover keeps the pressed look. F3's text
+   is --accent, which is under 4.5:1 on the 14% wash in Soft Light (4.22) and Arctic Frost (4.11): the text is --text, the --accent border and wash say "pressed". */
+#select-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
 }

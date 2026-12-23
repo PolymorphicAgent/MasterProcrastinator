@@ -5,10 +5,13 @@
 // dropped, `off()` not removing the listener.
 // v1.3.8 (item 10), the export key: the N guards reused (a focused field blocks Ctrl+S), `preventDefault` skipped on a repeat or when `live()` is false,
 // Alt or Shift accepted, Meta refused, `key` compared case-sensitively (Caps Lock `S` refused), `off()` not removing the listener.
+// v1.4.3 (item 12), Esc leaves select mode (shown failing in a scratch copy, never committed): `defaultPrevented` not checked (a menu's or the drag's Esc also leaves), the
+// dialog, menu, drag or IME guard left out (each its own row), `isTextEntry` replaced by the field rule or left out (a search field's Esc leaves; a checkbox's does not),
+// `active()` or `live()` not consulted, `preventDefault` dropped, `onEsc` called for another key, `off()` not removing the listener.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { exportKeyAllowed, newKeyAllowed, wireExportKey, wireNewKey } from '../../src/ui/keyboard.js';
+import { exportKeyAllowed, newKeyAllowed, selectEscAllowed, wireExportKey, wireNewKey, wireSelectEsc } from '../../src/ui/keyboard.js';
 
 const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
@@ -363,6 +366,152 @@ describe('wireExportKey', () => {
     const win = fakeWin();
     for (const name of ['onExport', 'live']) {
       assert.throws(() => wireExportKey(doc(), win, { ...ok, [name]: undefined }), new RegExp(`^TypeError: wireExportKey: ${name} must be a function$`), name);
+    }
+    assert.equal(win.listeners.size, 0);
+  });
+});
+
+// ---- v1.4.3 (item 12): Esc leaves select mode -------------------------------------------------------------------------------------
+
+describe('selectEscAllowed: the guard table, each guard alone', () => {
+  const esc = (over = {}) => event({ key: 'Escape', keyCode: 27, ...over });
+  const ok = (e, d = doc(), guards = FREE) => selectEscAllowed(e, d, guards);
+  const tagged = (tag) => el(tag);
+
+  test('a plain Escape on the page is allowed, with the focus on a checkbox or a button too', () => {
+    assert.equal(ok(esc()), true);
+    assert.equal(ok(esc({ target: Object.assign(el('input'), { type: 'checkbox' }) })), true, 'a card box: Esc leaves');
+    assert.equal(ok(esc({ target: tagged('button') })), true);
+  });
+
+  test('only the key Escape', () => {
+    for (const key of ['n', 'Enter', ' ', 'Esc', 'escape']) assert.equal(ok(event({ key })), false, key);
+  });
+
+  test('an Escape another handler already handled (a menu, the drag engine, a dialog) is not ours', () => {
+    assert.equal(ok(esc({ defaultPrevented: true })), false);
+  });
+
+  test('a composition and keyCode 229 refuse', () => {
+    assert.equal(ok(esc({ isComposing: true })), false, 'isComposing');
+    assert.equal(ok(esc({ keyCode: 229 })), false, 'keyCode 229');
+  });
+
+  test('an open dialog, an open menu and a drag each refuse', () => {
+    assert.equal(ok(esc(), doc({ openDialogs: 1 })), false, 'dialog[open]');
+    assert.equal(ok(esc(), doc(), { dragActive: () => false, menuOpen: () => true }), false, 'menu');
+    assert.equal(ok(esc(), doc(), { dragActive: () => true, menuOpen: () => false }), false, 'drag');
+  });
+
+  test('a text entry keeps its Esc: a text input, a textarea, a select; an untyped input is text; a checkbox is not', () => {
+    const input = (type) => Object.assign(el('input'), type === undefined ? {} : { type });
+    for (const target of [input('text'), input('search'), input(undefined), tagged('textarea'), tagged('select'), { tagName: 'DIV', isContentEditable: true }]) {
+      assert.equal(ok(esc({ target })), false, target.tagName + (target.type ?? ''));
+    }
+    assert.equal(ok(esc({ target: input('checkbox') })), true);
+  });
+
+  test('a bad event, document or guard is a TypeError naming the function', () => {
+    assert.throws(() => selectEscAllowed(null, doc(), FREE), /^TypeError: selectEscAllowed: e must be an event$/);
+    assert.throws(() => selectEscAllowed(esc(), null, FREE), /^TypeError: selectEscAllowed: doc must be a document$/);
+    assert.throws(() => selectEscAllowed(esc(), doc(), { menuOpen: () => false }), /^TypeError: selectEscAllowed: dragActive must be a function$/);
+    assert.throws(() => selectEscAllowed(esc(), doc(), { dragActive: () => false }), /^TypeError: selectEscAllowed: menuOpen must be a function$/);
+  });
+});
+
+describe('wireSelectEsc', () => {
+  function fakeWin() {
+    const listeners = new Set();
+    return {
+      listeners,
+      addEventListener(type, fn) {
+        assert.equal(type, 'keydown');
+        listeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        assert.equal(type, 'keydown');
+        listeners.delete(fn);
+      },
+    };
+  }
+  const press = (win, e) => {
+    const calls = { prevented: 0 };
+    const fake = { ...e, preventDefault() { calls.prevented++; } };
+    for (const fn of [...win.listeners]) fn(fake);
+    return calls.prevented;
+  };
+  const ESC = { key: 'Escape', keyCode: 27, isComposing: false, defaultPrevented: false, target: BODY };
+  const wire = (over = {}) => {
+    const win = fakeWin();
+    const seen = { esc: 0, live: 0, active: 0 };
+    const off = wireSelectEsc(doc(), win, {
+      onEsc: () => { seen.esc++; },
+      active: () => { seen.active++; return true; },
+      live: () => { seen.live++; return true; },
+      ...FREE,
+      ...over,
+    });
+    return { win, seen, off };
+  };
+
+  test('one keydown listener; Escape prevents the default and calls onEsc once', () => {
+    const { win, seen } = wire();
+    assert.equal(win.listeners.size, 1);
+    assert.equal(press(win, ESC), 1);
+    assert.equal(seen.esc, 1);
+  });
+
+  test('other keys, a handled Escape and a search field do nothing and prevent nothing', () => {
+    const { win, seen } = wire();
+    assert.equal(press(win, { ...ESC, key: 'n' }), 0);
+    assert.equal(press(win, { ...ESC, defaultPrevented: true }), 0);
+    assert.equal(press(win, { ...ESC, target: Object.assign(el('input'), { type: 'search' }) }), 0);
+    assert.equal(seen.esc, 0);
+  });
+
+  test('active() false (select mode is off) and live() false each do nothing, and are asked at each key', () => {
+    const off = wire({ active: () => false });
+    assert.equal(press(off.win, ESC), 0);
+    assert.equal(off.seen.esc, 0);
+    const dead = wire({ live: () => false });
+    assert.equal(press(dead.win, ESC), 0);
+    assert.equal(dead.seen.esc, 0);
+    let on = false;
+    const flip = wire({ active: () => on });
+    assert.equal(press(flip.win, ESC), 0);
+    on = true;
+    assert.equal(press(flip.win, ESC), 1);
+    assert.equal(flip.seen.esc, 1);
+  });
+
+  test('a menu, a drag and a dialog each leave the Escape alone', () => {
+    const menu = wire({ menuOpen: () => true });
+    assert.equal(press(menu.win, ESC), 0);
+    const drag = wire({ dragActive: () => true });
+    assert.equal(press(drag.win, ESC), 0);
+    const win = fakeWin();
+    const seen = { esc: 0 };
+    wireSelectEsc(doc({ openDialogs: 1 }), win, { onEsc: () => { seen.esc++; }, active: () => true, live: () => true, ...FREE });
+    assert.equal(press(win, ESC), 0);
+    assert.equal(seen.esc, 0);
+  });
+
+  test('off() removes the listener', () => {
+    const { win, seen, off } = wire();
+    off();
+    assert.equal(win.listeners.size, 0);
+    assert.equal(press(win, ESC), 0);
+    assert.equal(seen.esc, 0);
+  });
+
+  test('bad arguments are TypeErrors naming wireSelectEsc, and nothing is added', () => {
+    const ok = { onEsc: () => {}, active: () => true, live: () => true, ...FREE };
+    assert.throws(() => wireSelectEsc(null, fakeWin(), ok), /^TypeError: wireSelectEsc: doc must be a document$/);
+    assert.throws(() => wireSelectEsc(doc(), {}, ok), /^TypeError: wireSelectEsc: win must be a window$/);
+    assert.throws(() => wireSelectEsc(doc(), fakeWin(), null), /^TypeError: wireSelectEsc: /);
+    const win = fakeWin();
+    for (const name of ['onEsc', 'active', 'live', 'dragActive', 'menuOpen']) {
+      assert.throws(() => wireSelectEsc(doc(), win, { ...ok, [name]: undefined }), new RegExp(`^TypeError: wireSelectEsc: ${name} must be a function$`), name);
     }
     assert.equal(win.listeners.size, 0);
   });

@@ -4,7 +4,7 @@
 //
 // What it holds:
 //   - `createStore(options)` and the store it returns: `load`, `state`, `tasks`, `group`, `fileStore`, `on`, the writes (`mutateTasks`, the
-//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `mutateKey`, `resetGroup`, `run`,
+//     operations `addItem`, `duplicateItem`, `updateItem`, `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top` and `bottom`), `swapItems` (v1.4.2), `clearCompleted`, `clearPastEvents`, `updateItems`, `moveItems`, `removeItems` (v1.4.3: the bulk actions, one write each), `mutateKey`, `resetGroup`, `run`,
 //     `resolveForeign`), `itemJSON` (v1.3.7: a read, the JSON of the shown list's entry at an index), `rawExport`, `dismissNotice`, `resync`, `maintain`, `reportInlineFailure`, `track`, `pending`, `idle`, `close`;
 //     and, from v1.2.4, `moveInlineItem` and `trackInlineMove` (the inline-data move's one write and its state), `listBackups` and
 //     `deleteBackup` (a read-only store may still delete backups), and `noteBackupFailure` (the `daily` check's failure, shown once).
@@ -91,6 +91,8 @@ function attempt(fn) {
 }
 
 const isNonEmpty = (s) => typeof s === 'string' && s !== '';
+/** undo.js' `isIndex` (v1.4.3, B38: copied here, undo.js is not changed): a safe integer >= 0. */
+const isIndex = (n) => Number.isSafeInteger(n) && n >= 0;
 const hasObjectItem = (list) => list.some(isObj);
 
 /** The seal state of a read: `none` (no list: any seal is ignored), `ok`, `missing` (no seal) or `mismatch` (classic's `sealStatus`). */
@@ -1890,6 +1892,48 @@ export function createStore(options) {
     });
   }
 
+  /**
+   * v1.4.3 (item 1): the per-item body of an update, in the lock, shared by `updateItem` and `updateItems` so the stamp rules cannot drift. `item`
+   * is the fresh object, `effective` the patch (attachments already worked out by the caller), `{ remove, removeAttachmentIds, restore }`
+   * `patchItem`'s options. `nowOf()` is called only once the item changed (`updateItem` passes `Date.now`, `updateItems` its one lock read);
+   * `newId` (an item with no id) gives the written item a fresh `t_` id. `updatedAt` is stamped, and `completedAt` when `completed` flips (unless
+   * the options name it). Returns `null` (a value can't be printed: the caller answers `unprintable()`), `{ unchanged: true }`, or `{ out, before,
+   * after }` (`before` and `after`: `{ values, absent }` for the names that differ, the shape `undoUpdates` reads). A `patchItem` TypeError
+   * is thrown as it is (the caller renames it); it never returns `early(...)`.
+   */
+  function changeItem(item, effective, { remove, removeAttachmentIds, restore }, { nowOf, newId }) {
+    const next = patchItem(item, effective, { remove, removeAttachmentIds, restore });
+    const printedNext = printable(next);
+    const printedItem = printable(item);
+    if (printedNext === null || printedItem === null) return null;
+    if (printedNext === printedItem) return { unchanged: true };
+    const now = nowOf();
+    const stamp = { updatedAt: now };
+    const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
+    if (!namesCompletedAt && (item.completed === true) !== (next.completed === true)) stamp.completedAt = next.completed === true ? now : null;
+    if (newId) stamp.id = newTaskId();
+    const out = patchItem(next, stamp);
+    const values = {};
+    const absent = [];
+    // `after` (v1.2.4): for the names `before` covers, what the written item holds (a parse copy) or that it has no such field
+    const afterValues = {};
+    const afterAbsent = [];
+    for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
+      const had = Object.hasOwn(item, name);
+      const has = Object.hasOwn(out, name);
+      const was = had ? printable(item[name]) : null;
+      const printedOut = has ? printable(out[name]) : null;
+      if (had && was === null) return null;
+      if (has && printedOut === null) return null;
+      if (had && has && was === printedOut) continue;
+      if (had) values[name] = parseJSON(was);
+      else absent.push(name);
+      if (has) afterValues[name] = parseJSON(printedOut);
+      else afterAbsent.push(name);
+    }
+    return { out, before: { values, absent }, after: { values: afterValues, absent: afterAbsent } };
+  }
+
   async function updateItem(target, patch, opts = {}) {
     const t = resolveTarget('updateItem', target);
     if (!isObj(patch)) throw fail('updateItem', 'patch must be an object');
@@ -1915,48 +1959,22 @@ export function createStore(options) {
       const item = list[at];
       const id = stringId(item);
       if (holdsInlineData(item)) return early('refused', { reason: 'inline', ids: id === null ? [] : [id] });
-      let next;
+      let changed;
       try {
         // the attachment changes are worked out on the fresh item's own entries (an entry another tab added stays, one it removed is not brought back)
         const change = changes === null ? null : attachmentsPatchOf(item.attachments, changes);
         const effective = change === null ? patch : { ...patch, attachments: change.attachments };
-        next = patchItem(item, ownEntries(item, effective), { remove, removeAttachmentIds: change === null ? removeAttachmentIds : change.removeAttachmentIds, restore });
+        changed = changeItem(item, ownEntries(item, effective), { remove, removeAttachmentIds: change === null ? removeAttachmentIds : change.removeAttachmentIds, restore }, { nowOf: () => Date.now(), newId: id === null });
       } catch (err) {
         throw renamed('updateItem', err);
       }
-      const printedNext = printable(next);
-      const printedItem = printable(item);
-      if (printedNext === null || printedItem === null) return unprintable();
+      if (changed === null) return unprintable();
       if (id !== null) extras.id = id;
-      if (printedNext === printedItem) return null;
-      const now = Date.now();
-      const stamp = { updatedAt: now };
-      const namesCompletedAt = Object.hasOwn(restore, 'completedAt') || remove.includes('completedAt');
-      if (!namesCompletedAt && (item.completed === true) !== (next.completed === true)) stamp.completedAt = next.completed === true ? now : null;
-      if (id === null) stamp.id = newTaskId();
-      const out = patchItem(next, stamp);
-      const values = {};
-      const absent = [];
-      // `after` (v1.2.4): for the names `before` covers, what the written item holds (a parse copy) or that it has no such field
-      const afterValues = {};
-      const afterAbsent = [];
-      for (const name of new Set([...Object.keys(item), ...Object.keys(out)])) {
-        const had = Object.hasOwn(item, name);
-        const has = Object.hasOwn(out, name);
-        const was = had ? printable(item[name]) : null;
-        const printedOut = has ? printable(out[name]) : null;
-        if (had && was === null) return unprintable();
-        if (has && printedOut === null) return unprintable();
-        if (had && has && was === printedOut) continue;
-        if (had) values[name] = parseJSON(was);
-        else absent.push(name);
-        if (has) afterValues[name] = parseJSON(printedOut);
-        else afterAbsent.push(name);
-      }
-      extras.id = out.id;
-      extras.before = { values, absent };
-      extras.after = { values: afterValues, absent: afterAbsent };
-      list[at] = out;
+      if (changed.unchanged === true) return null;
+      extras.id = changed.out.id;
+      extras.before = changed.before;
+      extras.after = changed.after;
+      list[at] = changed.out;
       return list;
     });
   }
@@ -1986,9 +2004,10 @@ export function createStore(options) {
         const place = placeOf(list, at);
         const json = printable(item);
         if (json === null) return unprintable();
-        removed.push({ id: stringId(item), json, before: place.before, after: place.after });
+        removed.push({ id: stringId(item), json, before: place.before, after: place.after, index: at });
         list.splice(at, 1);
       }
+      for (const r of removed) r.size = list.length; // v1.4.3 (B38): where each stood, and the length the write leaves, for `reinsertItems`' exact path
       Object.assign(extras, { removed, skipped, missing });
       return removed.length > 0 ? list : null;
     }, confirmedInline);
@@ -2008,11 +2027,36 @@ export function createStore(options) {
         throw fail('reinsertItems', "an entry's json is not valid JSON");
       }
       if (!isObj(item)) throw fail('reinsertItems', "an entry's json must be an object");
-      return { item, place: { before: r.before ?? [], after: r.after ?? [] } };
+      return { item, place: { before: r.before ?? [], after: r.after ?? [] }, index: r.index, size: r.size };
     });
+    // v1.4.3 (B38, item 4): when EVERY entry carries the exact `index` it was removed from and the `size` the write left (safe integers >= 0,
+    // all sizes equal, each index within what the entries can add), the Undo is exact while the list is still that long and holds none of the
+    // items: splice them back in reverse at their indexes (an id-less or `null` neighbour cannot be named in `before`/`after`). Anything else, or
+    // a malformed `index` or `size` (not a TypeError), takes the neighbour rule below for every entry.
+    const exactShape = entries.length > 0 && entries.every((e) => isIndex(e.index) && isIndex(e.size))
+      && entries.every((e) => e.size === entries[0].size && e.index <= e.size + entries.length - 1);
     return saveTasks((list, ctx, extras) => {
       const skipped = [];
       const reinserted = [];
+      if (exactShape && list.length === entries[0].size) {
+        let none = true;
+        for (const { item } of entries) {
+          const at = findAt(list, item);
+          if (at === null) return unprintable();
+          if (at >= 0) {
+            none = false;
+            break;
+          }
+        }
+        if (none) {
+          for (let i = entries.length - 1; i >= 0; i--) {
+            list.splice(entries[i].index, 0, entries[i].item);
+            reinserted.push(stringId(entries[i].item));
+          }
+          Object.assign(extras, { skipped, reinserted });
+          return list;
+        }
+      }
       for (let i = entries.length - 1; i >= 0; i--) {
         const { item, place } = entries[i];
         if (findItemIndex(list, item) >= 0) {
@@ -2205,9 +2249,10 @@ export function createStore(options) {
         const place = placeOf(list, i);
         const json = printable(e);
         if (json === null) return unprintable();
-        removed.push({ id: stringId(e), json, before: place.before, after: place.after });
+        removed.push({ id: stringId(e), json, before: place.before, after: place.after, index: i });
         list.splice(i, 1);
       }
+      for (const r of removed) r.size = list.length; // v1.4.3 (B38), as in deleteItems
       const missing = [...ids].filter((id) => !foundIds.has(id));
       for (let n = 0; n < texts.size - foundTexts.size + unresolved; n++) missing.push(null);
       Object.assign(extras, { removed, skipped, missing });
@@ -2234,6 +2279,180 @@ export function createStore(options) {
       remove: (view, now) => !view.holdsInline && isPastEvent(view, now),
       repeats: true,
     });
+  }
+
+  /**
+   * v1.4.3 (bulk actions): the `ids` of every bulk operation: an array of 1 or more distinct non-empty strings, else a TypeError naming the
+   * function and `ids` (never a value). Returns the set.
+   */
+  function checkBulkIds(fnName, ids) {
+    if (!Array.isArray(ids) || ids.length === 0) throw fail(fnName, 'ids must be a non-empty array');
+    const set = new Set();
+    for (const id of ids) {
+      if (typeof id !== 'string' || id === '') throw fail(fnName, 'ids must hold non-empty strings');
+      if (set.has(id)) throw fail(fnName, 'ids must be distinct');
+      set.add(id);
+    }
+    return set;
+  }
+
+  /** How many object entries of `list` hold each of the ids in `set` as their string id. */
+  function bulkCounts(list, set) {
+    const counts = new Map();
+    for (const e of list) if (isObj(e) && typeof e.id === 'string' && set.has(e.id)) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
+    return counts;
+  }
+
+  /**
+   * v1.4.3 (item 1): bulk Complete and Set color, ONE write. `patch` is exactly `{ completed: true }` or `{ color: <string> }`. In the lock, on
+   * the fresh list and one `Date.now()`, each id lands in exactly one class (in this order): `missing` (no object entry holds it), `shared` (more
+   * than one does: both untouched), `skipped` (it holds inline data: never touched, so the inline guard never refuses the whole write), `events`
+   * (a `completed` patch on an item whose view is an event), `unchanged` (the patch changes nothing), else written: `updatedAt` stamped, and
+   * `completedAt` when `completed` flips (`changeItem`, as `updateItem`). Result extras: `results` (`{ status: 'written', id, before, after }`, the
+   * shape `undoUpdates` reads, in list order), `unchanged`, `skipped`, `events`, `shared`, `missing` (ids; their lengths add up to `ids.length`),
+   * also on a `noop`.
+   */
+  async function updateItems(ids, patch) {
+    const set = checkBulkIds('updateItems', ids);
+    const names = isObj(patch) ? Object.keys(patch) : [];
+    const completing = names.length === 1 && names[0] === 'completed' && patch.completed === true;
+    const coloring = names.length === 1 && names[0] === 'color' && typeof patch.color === 'string';
+    if (!completing && !coloring) throw fail('updateItems', 'patch must be { completed: true } or { color: a string }');
+    try {
+      patchItem({}, patch); // a value patchItem refuses is a caller's mistake, found before the lock
+    } catch (err) {
+      throw renamed('updateItems', err);
+    }
+    const effective = completing ? { completed: true } : { color: patch.color };
+    return saveTasks((list, ctx, extras) => {
+      const now = Date.now();
+      const counts = bulkCounts(list, set);
+      const results = [];
+      const unchanged = [];
+      const skipped = [];
+      const events = [];
+      const shared = [];
+      const writes = [];
+      const sharedSeen = new Set();
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!isObj(e) || typeof e.id !== 'string' || !set.has(e.id)) continue;
+        if (counts.get(e.id) > 1) {
+          if (!sharedSeen.has(e.id)) {
+            sharedSeen.add(e.id);
+            shared.push(e.id);
+          }
+          continue;
+        }
+        if (holdsInlineData(e)) {
+          skipped.push(e.id);
+          continue;
+        }
+        if (completing && itemView(e).kind === 'event') {
+          events.push(e.id);
+          continue;
+        }
+        let changed;
+        try {
+          changed = changeItem(e, effective, { remove: [], removeAttachmentIds: [], restore: {} }, { nowOf: () => now, newId: false });
+        } catch (err) {
+          throw renamed('updateItems', err);
+        }
+        if (changed === null) return unprintable();
+        if (changed.unchanged === true) {
+          unchanged.push(e.id);
+          continue;
+        }
+        writes.push([i, changed.out]);
+        results.push({ status: 'written', id: e.id, before: changed.before, after: changed.after });
+      }
+      const missing = [...set].filter((id) => !counts.has(id));
+      Object.assign(extras, { results, unchanged, skipped, events, shared, missing });
+      if (results.length === 0) return null;
+      for (const [i, out] of writes) list[i] = out;
+      return list;
+    });
+  }
+
+  /**
+   * v1.4.3 (item 2): bulk Move to the top or the bottom of the WHOLE stored list, ONE write. `place` is exactly `{ top: true }` or `{ bottom: true }`.
+   * Classes in the lock (one `Date.now()`), in this order: `missing`, `shared`, `skipped` (inline: never moved), `inactive` (completed, or
+   * `isPastEvent`: `moveItem` has no liveness rule, the UI's facts decide, so a stale selection would move an item another tab completed). The
+   * rest are moved in list order exactly as one edge move each: top from the last to the first (each spliced to index 0), bottom from the first to
+   * the last (each to the last index), so the selection stands at the edge in its own list order. Each step pushes `{ status: 'written', id, from:
+   * placeOf, edge, index, size }` into `results` in processing order (the shape and order `undoMoves` replays in reverse). The same objects in a
+   * new order: nothing stamped (§4.3); a selection already standing at the edge is a `noop` that still carries its extras.
+   * Result extras: `results`, `skipped`, `inactive`, `shared`, `missing`.
+   */
+  async function moveItems(ids, place) {
+    const set = checkBulkIds('moveItems', ids);
+    if (!isObj(place) || Object.keys(place).length !== 1 || (place.top !== true && place.bottom !== true)) {
+      throw fail('moveItems', 'place must be { top: true } or { bottom: true }');
+    }
+    const edge = place.top === true ? 'top' : 'bottom';
+    return saveTasks((list, ctx, extras) => {
+      const now = Date.now();
+      const counts = bulkCounts(list, set);
+      const movable = [];
+      const skipped = [];
+      const inactive = [];
+      const shared = [];
+      const sharedSeen = new Set();
+      for (const e of list) {
+        if (!isObj(e) || typeof e.id !== 'string' || !set.has(e.id)) continue;
+        if (counts.get(e.id) > 1) {
+          if (!sharedSeen.has(e.id)) {
+            sharedSeen.add(e.id);
+            shared.push(e.id);
+          }
+          continue;
+        }
+        if (holdsInlineData(e)) {
+          skipped.push(e.id);
+          continue;
+        }
+        const view = itemView(e);
+        if (view.completed || isPastEvent(view, now)) {
+          inactive.push(e.id);
+          continue;
+        }
+        movable.push(e);
+      }
+      const results = [];
+      const order = edge === 'top' ? movable.slice().reverse() : movable;
+      for (const e of order) {
+        const at = list.indexOf(e);
+        const to = edge === 'top' ? 0 : list.length - 1;
+        results.push({ status: 'written', id: e.id, from: placeOf(list, at), edge, index: at, size: list.length });
+        if (to !== at) {
+          list.splice(at, 1);
+          list.splice(to, 0, e);
+        }
+      }
+      const missing = [...set].filter((id) => !counts.has(id));
+      Object.assign(extras, { results, skipped, inactive, shared, missing });
+      return results.length > 0 ? list : null;
+    });
+  }
+
+  /**
+   * v1.4.3 (item 3): bulk Delete, ONE write: `clearWith`'s body with a rule of its own (an item that holds inline data is kept and reported in
+   * `skipped`; a target that matches more than one fresh entry is removed from none and reported in `shared`). `removed` is read from the FRESH
+   * items in the lock, in list order, and is `undoRemoval`'s input; the files freed are queued by the write path (24 h). Stamps nothing. Not
+   * `deleteItems` (the caller's order, no repeated-id check, the `confirmedInline` path). `clearWith` itself is unchanged, so its result is
+   * post-processed: it asks `held` before the repeats check and reports an inline twin pair as `skipped` twice with no `shared`, and a mixed pair
+   * in both, so an id that is in `shared` or repeated in `skipped` is reported once in `shared` and not in `skipped`, and `skipped` is
+   * deduplicated: each id lands in exactly one of `removed`, `skipped`, `shared`, `missing`.
+   */
+  async function removeItems(ids) {
+    checkBulkIds('removeItems', ids);
+    const res = await clearWith('removeItems', { targets: ids }, { held: (view) => view.holdsInline, remove: (view) => !view.holdsInline, repeats: true });
+    if (!Array.isArray(res.skipped) || !Array.isArray(res.shared)) return res;
+    const seen = new Map();
+    for (const id of res.skipped) seen.set(id, (seen.get(id) ?? 0) + 1);
+    const shared = [...new Set([...res.shared, ...[...seen].filter(([, n]) => n > 1).map(([id]) => id)])];
+    const skipped = [...seen.keys()].filter((id) => !shared.includes(id));
+    return { ...res, skipped, shared };
   }
 
   /**
@@ -2913,6 +3132,9 @@ export function createStore(options) {
     swapItems,
     clearCompleted,
     clearPastEvents,
+    updateItems,
+    moveItems,
+    removeItems,
     mutateKey,
     resetGroup,
     run,

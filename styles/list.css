@@ -101,6 +101,31 @@ ul.cards {
   opacity: .6;
 }
 
+/* v1.4.3 (items 10 and 13): the selection box is on every card and shown only in select mode (the select-mode block below hides the card's other controls). */
+.selbox {
+  display: none;
+  flex: none;
+  align-items: center;
+  cursor: pointer;
+}
+
+body.selecting .selbox {
+  display: inline-flex;
+}
+
+.selbox input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.selbox input[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
 .card .thumb {
   flex: none;
   width: 44px;
@@ -474,6 +499,92 @@ ul.active-cards.lines {
   visibility: hidden;
 }
 
+/* ---------- select mode (v1.4.3, item 13) ---------- */
+/* body.selecting is page state (src/ui/select-mode.js). The card's other controls are hidden: the handle, the checkbox, the event mark and the insert line
+   by `display`, and the action bar by `visibility: hidden` (F3 only faded it, which left Edit and the menu button in the Tab order). `visibility` takes the
+   bar out of the tab order and the accessibility tree and keeps its space, so on phones, where the bar is static, no card changes height at the toggle.
+   `body.selecting .card .acts` (0,3,1) beats the hover and focus-within rules (0,3,0), the touch and 560 px rules (0,2,0) and equals the open-menu rule
+   (0,3,1), which comes before it. */
+body.selecting .card .drag-handle,
+body.selecting .card .chk,
+body.selecting .card .evmark,
+body.selecting .card .ins {
+  display: none;
+}
+
+body.selecting .card .acts {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+body.selecting .card {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A selected card: F3's accent border and a 2 px ring at 45%, and a 6% wash (F3's 8% takes --warn, the due label, to 4.49:1 in Soft Light). The selector outweighs `.card.event`, `.card:hover` and `.b-acc .card`. */
+body.selecting .card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent), var(--card-shadow);
+  background: color-mix(in oklab, var(--accent) 6%, var(--card-bg));
+}
+
+/* The bulk bar: fixed at the bottom of the viewport, centred on the column (--col is #app's), over the cards (z 120) and under the menus (400) and toasts (600). */
+.bulk {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: min(var(--col), 94vw);
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklab, var(--primary-500) 60%, var(--border));
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--surface) 82%, var(--primary) 18%);
+  box-shadow: var(--popover-shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bulk-count {
+  margin-right: 4px;
+  font: 600 14px var(--sans);
+  white-space: nowrap;
+}
+
+.bulk-count b {
+  font-weight: 600;
+}
+
+.bulk-note {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The Delete button is --danger text on --surface (a pair every preset passes): --danger on the other buttons' --button-bg is under 4.5:1 in six presets. */
+.bulk .danger-btn {
+  background: var(--surface);
+}
+
+.bulk .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A bar button that can't act now (nothing selected, only events for Complete, ...) is dimmed with its reason in its title and description, as the card bar's are. */
+.bulk button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+  filter: none;
+}
+
 @media (hover: none) {
   .card .acts {
     opacity: 1;
@@ -689,7 +800,10 @@ ul.active-cards.lines {
   .card .acts,
   .card .ins::before,
   .card .ins .ins-btn,
-  .b-acc summary::after {
+  .b-acc summary::after,
+  .bulk,
+  .bulk button,
+  .selbox input {
     transition: none;
   }
 
@@ -715,6 +829,20 @@ ul.active-cards.lines {
   .card .acts button[aria-disabled="true"] {
     color: GrayText;
     border-color: GrayText;
+  }
+
+  .bulk button[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  /* v1.4.3: a selected card is also outlined (the ring and the wash are forced away) and the bar keeps a visible edge. */
+  body.selecting .card.selected {
+    outline: 2px solid Highlight;
+  }
+
+  .bulk {
+    border-color: CanvasText;
   }
 
   /* The line's dashes are drawn in a color of ours (transparent at rest), so they stay as they are and Highlight shows them. */

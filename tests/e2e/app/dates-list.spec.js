@@ -32,7 +32,7 @@ import { WORDS } from '../../../src/ui/list-model.js';
 import { CREATED_NOT_SAVED } from '../../../src/ui/sort.js';
 import {
   DATES_NOW, cardOfApp, cardTitles, completedSummary, createdLines, createdMenuItem, createdSwitch, listState, moreButton, noWebGL, openCardMenu, openDates,
-  openSettingsDialog, particlesState, seedFixtureLocal, settingsWriteLog, storedList, storedSettings, storeIdle, toggleCreatedItem, waitBooted,
+  openSettingsDialog, particlesState, searchSwitch, seedFixtureLocal, settingsWriteLog, storedList, storedSettings, storeIdle, toggleCreatedItem, waitBooted,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -206,6 +206,9 @@ test('DL4. ⋯ > Show date created: the created lines appear, mp.settings is wri
   const dialog = await openSettingsDialog(page);
   const sw = createdSwitch(dialog);
   await expect(sw).toBeChecked();
+  // Changes on purpose in v1.4.3: General has two switches; "Search in the toolbar" beside it stays off and is never part of this write
+  await expect(dialog.getByRole('switch')).toHaveCount(2);
+  await expect(searchSwitch(dialog)).not.toBeChecked();
   await sw.click();
   await expect(sw).not.toBeChecked();
   await expect(createdLines(page)).toHaveCount(0);
@@ -282,6 +285,9 @@ test('DL5. another page toggles Show date created: this page\'s cards and its op
   const dialog = await openSettingsDialog(page);
   await expect(createdSwitch(dialog)).not.toBeChecked();
   await expect(createdLines(page)).toHaveCount(0);
+  // Changes on purpose in v1.4.3: the second switch of General ("Search in the toolbar") does not follow the first one's changes
+  await expect(dialog.getByRole('switch')).toHaveCount(2);
+  await expect(searchSwitch(dialog)).not.toBeChecked();
 
   const other = await context.newPage();
   await other.clock.setFixedTime(DATES_NOW);
@@ -295,6 +301,7 @@ test('DL5. another page toggles Show date created: this page\'s cards and its op
   await toggleCreatedItem(other);
   await expect(createdLines(page)).toHaveCount(0);
   await expect(createdSwitch(dialog)).not.toBeChecked();
+  await expect(searchSwitch(dialog)).not.toBeChecked();
   expect(await storedSettings(page)).toEqual({ showCreated: false });
   await other.close();
 });

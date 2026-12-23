@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes): every preset in twenty-six scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Seven tests per preset per project (210 runs, twenty-six PNGs per preset per project: 780), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes): every preset in twenty-nine scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Eight tests per preset per project (240 runs, twenty-nine PNGs per preset per project: 870), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -49,6 +49,13 @@
 // the first card, focused by the keyboard: its pill shown, the focus ring on it). What changes by design in v1.4.2 and is for Finalize's look review: every list scene (the `lines` bottom room under each card; on
 // mobile the always-shown lines), `card-menu` (three more items and a separator) and any scene with a blocked bar button (now dimmed).
 //
+// The eighth (`... in the select scenes`, v1.4.3) has three, at `/` on the move scenes' list (`moveList()`: five Active cards, the legacy-inline item among them, and a completed task), the matrix's clock: `select-mode` (☑ Select on, two
+// tasks and the event `Team standup` selected, the bar with its count and note, no handles, checkboxes or card bars), `bulk-color` (the same selection, the bar's Set color ▾ menu open over it) and `bulk-skip` (under
+// `fakes(page, { putFail: 'files' })` the inline item stays inline; it and two tasks are selected and Set color Blue is chosen: the toast `Color set for 2 items, 1 skipped: files not in storage yet` above the bar, the
+// selection kept). The toast's 6 s timer runs in real time under `setFixedTime`, so the scene hovers the toast (`mouseenter` pauses the timer) and asserts it is still shown right after the shot (any later toast scene does
+// the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
+// fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -64,10 +71,11 @@ import { seed, readLocal } from '../../helpers/seed.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { presetById } from '../../../src/theme/presets.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
-  completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
-  stampOf, swapEntry, swapOf, taskDialog, themeState, waitBooted,
+  bar, bulk, bulkToast, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
+  selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, waitBooted,
 } from './support.js';
 
 guard();
@@ -180,8 +188,9 @@ const LIST_SCENES = [
   },
   {
     name: 'search',
-    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ sort: 'dueAsc' }) } }),
+    seedIt: (page, id) => seedApp(page, 'v2-classic-edited', { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ sort: 'dueAsc', toolbarSearch: true }) } }),
     reach: async (page) => {
+      await expect(page.locator('#search-button')).toBeVisible(); // the toolbar's 🔍 Search (v1.4.3, item 8): the one scene that shows it
       await expect(page.locator('#search-bar')).toBeVisible(); // a stored sort opens the bar
       await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveValue('dueAsc');
       await page.getByRole('searchbox', { name: 'Search tasks', exact: true }).fill('classic');
@@ -419,7 +428,7 @@ const EVENT_SCENES = [
       await page.getByRole('button', { name: 'More options', exact: true }).click();
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible();
-      await expect(menu.getByRole('menuitem')).toHaveCount(5);
+      await expect(menu.getByRole('menuitem')).toHaveCount(6); // v1.4.3: Select items joins the five
       await expect(menu.getByRole('menuitem', { name: /^Filter…/ })).toHaveText('Filter…by type');
     },
   },
@@ -509,6 +518,66 @@ const MOVE_SCENES = [
 ];
 
 /**
+ * The select scenes (v1.4.3), at `/` on the move scenes' list (`moveList()`: five Active cards, the legacy-inline item among them, and a completed task), the matrix's clock. `select-mode`: ☑ Select on, two tasks
+ * (`Write the lab report`, `Buy groceries`) and the event `Team standup` selected, the bar with its count and note. `bulk-color`: the same selection with the bar's Set color ▾ menu open over it. `bulk-skip`: under
+ * `fakes(page, { putFail: 'files' })` the legacy-inline item stays inline (the scene waits for its marker); it and the two tasks are selected and Set color Blue is chosen: the toast `Color set for 2 items, 1 skipped:
+ * files not in storage yet` above the bar, the selection kept. The toast's 6 s timer runs in real time (`setFixedTime` leaves it running), so the scene hovers the toast (`mouseenter` pauses it) before the shot and
+ * `holdsToast` makes the scene assert, right after the shot, that the toast is still there.
+ */
+const SELECT_PICK = ['Write the lab report', 'Buy groceries', 'Team standup'];
+async function pickSelected(page, titles) {
+  await selectMode(page, true);
+  for (const title of titles) await selectCard(page, title);
+  await expect(bar(page).count).toHaveText(WORDS.selectedCount(titles.length));
+}
+const SELECT_SCENES = [
+  {
+    name: 'select-mode',
+    seedIt: (page, id) => seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } }),
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      await pickSelected(page, SELECT_PICK);
+      await expect(bar(page).note).toBeVisible();
+      await expect(page.locator('#list li.card.selected')).toHaveCount(3);
+      for (const selector of ['.drag-handle', '.chk', '.acts']) { // no handle, completion checkbox or card bar is shown (they stay in the DOM, hidden)
+        await expect.poll(() => page.locator(`#list .card ${selector}`).evaluateAll((els) => els.filter((el) => el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })).length), { message: `${selector} shown` }).toBe(0);
+      }
+      await page.mouse.move(2, 2); // the last click left the pointer over a card
+    },
+  },
+  {
+    name: 'bulk-color',
+    seedIt: (page, id) => seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } }),
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      await pickSelected(page, SELECT_PICK);
+      await bar(page).color.click();
+      const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: 'Blue', exact: true }) });
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole('menuitemradio')).toHaveCount(6);
+    },
+  },
+  {
+    name: 'bulk-skip',
+    holdsToast: true,
+    seedIt: async (page, id) => {
+      await seedList(page, moveList(), { local: { [ACTIVE]: id, 'mp.settings': MOVE_SETTINGS } });
+      await fakes(page, { putFail: 'files' });
+    },
+    reach: async (page) => {
+      await expect(page.locator('#list .active-cards .card')).toHaveCount(5);
+      // the inline item's files did not move (the puts fail): wait for its marker before the selection
+      await expect(page.locator('#list .active-cards .card').filter({ has: page.getByRole('heading', { name: INLINE_TITLE, exact: true }) }).locator('.inline-mark')).toBeVisible();
+      await pickSelected(page, ['Write the lab report', 'Buy groceries', INLINE_TITLE]);
+      await bulk(page, 'color', 'Blue');
+      await expect(bulkToast(page)).toHaveText('Color set for 2 items, 1 skipped: files not in storage yet' + 'Undo');
+      await bulkToast(page).hover(); // the pointer inside the toast pauses its timer (`mouseenter`): it is still shown at the shot
+      await expect(bar(page).count).toHaveText(WORDS.selectedCount(3)); // the selection is kept
+    },
+  },
+];
+
+/**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
  */
@@ -579,6 +648,7 @@ async function appScene(page, testInfo, id, scene) {
   await imagesSettled(page);
   await settle(page);
   await page.screenshot({ path: shotPath(testInfo, id, scene) });
+  if (scene.holdsToast) await expect(bulkToast(page), `${scene.name}: the toast is still shown right after the shot`).toBeVisible();
   if (scene.finish) await scene.finish(page);
 }
 
@@ -630,6 +700,13 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(110_000);
     await prepare(page);
     for (const scene of MOVE_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the select scenes @matrix`, async ({ page }, testInfo) => {
+    // three scenes of one load each (select mode with its bar; the Set color menu open over the bar; the skip toast above the bar, held by a hover)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of SELECT_SCENES) await appScene(page, testInfo, id, scene);
   });
 
   test(`the ${id} preset in the data scenes @matrix`, async ({ page }, testInfo) => {

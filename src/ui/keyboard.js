@@ -1,11 +1,13 @@
-// src/ui/keyboard.js (v1.3.7, item 9; v1.3.8, item 10; roadmap section 3's `ui/keyboard`; O2, U8): the page's `N` key for a new task and Ctrl+S for an
-// export. DOM only through the `doc` and `win` the caller passes (no global is read), so Node can test it with fakes; it reaches no storage and no network,
+// src/ui/keyboard.js (v1.3.7, item 9; v1.3.8, item 10; v1.4.3, item 12; roadmap section 3's `ui/keyboard`; O2, U8): the page's `N` key for a new task, Ctrl+S for an
+// export and (v1.4.3) Esc for leaving select mode. DOM only through the `doc` and `win` the caller passes (no global is read), so Node can test it with fakes; it reaches no storage and no network,
 // and logs nothing.
 //
 //   newKeyAllowed(e, doc, { dragActive, menuOpen })  whether the keydown `e` opens the New dialog
 //   wireNewKey(doc, win, { onNew, dragActive, menuOpen, live })  one `keydown` listener on `win`; returns `off()`
 //   exportKeyAllowed(e)  whether the keydown `e` is Ctrl+S (or Cmd+S): see below
 //   wireExportKey(doc, win, { onExport, live })  one `keydown` listener on `win`; returns `off()`
+//   selectEscAllowed(e, doc, { dragActive, menuOpen })  whether the keydown `e` is an Esc that leaves select mode (v1.4.3): see `selectEscAllowed`
+//   wireSelectEsc(doc, win, { onEsc, active, dragActive, menuOpen, live })  one `keydown` listener on `win`; returns `off()`
 //
 // Allowed only for `e.key === 'n'` (so not Shift+N), with no Ctrl, Meta or Alt, not a repeat, not inside an IME composition (`isComposing` or `keyCode` 229),
 // not already handled (`defaultPrevented`), with no `dialog[open]` in `doc`, neither the target nor the focused element inside an input, textarea, select or
@@ -17,6 +19,8 @@
 // focused input and an input inside a `showModal()` dialog in Chromium, Firefox and WebKit. A match always gets `preventDefault()` (the browser's Save Page
 // never opens), then `onExport()` unless the key repeats or `live()` is false. Decided: Alt is excluded (AltGr is Ctrl+Alt on Windows: AltGr+S types a letter),
 // Shift is excluded (Ctrl+Shift+S is left to the browser), and a layout whose `key` is not `s` gets the browser's Save (Deferred). It calls only `onExport`.
+
+import { isTextEntry } from './toasts.js';
 
 /** The elements inside which `n` is typing (classic's rule, v1.1.4). */
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -101,6 +105,49 @@ export function wireExportKey(doc, win, options) {
     e.preventDefault();
     if (e.repeat === true || !live()) return;
     onExport();
+  };
+  win.addEventListener('keydown', onKeydown);
+  return () => win.removeEventListener('keydown', onKeydown);
+}
+
+/**
+ * Whether the keydown `e` is an Esc that may leave select mode (v1.4.3, item 12): `key` `Escape`, not already `defaultPrevented` (a menu, the drag engine and a dialog
+ * take their own Esc and prevent it), not inside an IME composition (`isComposing` or `keyCode` 229), no `dialog[open]`, no menu open (`menuOpen()`), no drag in
+ * progress (`dragActive()`), and the target not a text entry (`isTextEntry` of toasts.js: a focused search field, select or textarea keeps its native Esc; a
+ * checkbox or a button does not).
+ */
+export function selectEscAllowed(e, doc, guards) {
+  checkDoc('selectEscAllowed', doc);
+  checkGuards('selectEscAllowed', guards);
+  if (e === null || typeof e !== 'object') throw fail('selectEscAllowed', 'e must be an event');
+  if (e.key !== 'Escape') return false;
+  if (e.defaultPrevented === true) return false;
+  if (e.isComposing === true || e.keyCode === 229) return false;
+  if (doc.querySelector('dialog[open]') !== null) return false;
+  if (guards.menuOpen()) return false;
+  if (guards.dragActive()) return false;
+  if (isTextEntry(e.target)) return false;
+  return true;
+}
+
+/**
+ * Listen for Esc on `win`: when `live()` and `active()` are true and `selectEscAllowed`, the key's default is prevented and `onEsc()` is called. `active` is whether select
+ * mode is on; `live` turns the key off for the page's life. Returns `off()`, which removes the listener.
+ */
+export function wireSelectEsc(doc, win, options) {
+  checkDoc('wireSelectEsc', doc);
+  if (win === null || typeof win !== 'object' || typeof win.addEventListener !== 'function') throw fail('wireSelectEsc', 'win must be a window');
+  if (options === null || typeof options !== 'object') throw fail('wireSelectEsc', 'the options must be an object');
+  const { onEsc, active, dragActive, menuOpen, live } = options;
+  if (typeof onEsc !== 'function') throw fail('wireSelectEsc', 'onEsc must be a function');
+  if (typeof active !== 'function') throw fail('wireSelectEsc', 'active must be a function');
+  if (typeof live !== 'function') throw fail('wireSelectEsc', 'live must be a function');
+  checkGuards('wireSelectEsc', { dragActive, menuOpen });
+  const onKeydown = (e) => {
+    if (!live() || !active()) return;
+    if (!selectEscAllowed(e, doc, { dragActive, menuOpen })) return;
+    e.preventDefault();
+    onEsc();
   };
   win.addEventListener('keydown', onKeydown);
   return () => win.removeEventListener('keydown', onKeydown);

@@ -1157,6 +1157,7 @@ item's types, v1.2.5). File references follow §4.12.
     found that Chromium's forced dark (`WebContentsForceDark`) darkens a page that declares `only light`: the declaration
     protects the dark themes, and v1.6.1's probe and fallback protect the light ones.
 - **Search, filter and sort (O26):** they live in the ⋯ menu.
+  - A toolbar Search button can be switched on in Settings › General (off by default); it sits left of Select (v1.4.3).
   - Sort: manual (the default), due date ascending or descending, title.
   - Filter by text, plus a type filter (All, Tasks, Events) from v1.4.0.
   - The text filter matches the title and the description, and an event's location, in Active, Completed and Past (a section that can't
@@ -1177,7 +1178,7 @@ item's types, v1.2.5). File references follow §4.12.
 - **Bulk actions (A8):** each has one Undo.
   - Complete: tasks only. Selected events are left alone, and the bar says so.
   - Move ▾: to the top or the bottom of Active.
-  - Delete.
+  - Delete: asks first, with the count (v1.4.3).
   - Set color: applies to every selected item.
 - **Feedback (O23, A2):** the dialog builds the exact report it shows in its preview: kind, text, steps (problems
   only), optional email, and technical details only when ticked.
@@ -1212,7 +1213,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 26 scenes x 3 widths of PNGs (780; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 29 scenes x 3 widths of PNGs (870; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2573,8 +2574,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - the card ⋯ menu gets Move to top, Move to bottom and Swap with…;
     - an item whose inline files haven't moved (§4.4) can't be moved, swapped or chosen as a swap target, and the
       controls say why.
-- [ ] **v1.4.3 — Multi-select and bulk actions** ★ (bulk Delete is the app's largest destructive action)
-  - **Status (2026-12-23 02:12 UTC):** fix loop 1 done on `v1.4.3-bulk` (3 items rechecked fixed; unit 5607, e2e 4558 passed with 1 load-only failure, matrix 870); Finalize (docs, stamp 1.4.3, final runs) running.
+- [x] **v1.4.3 — Multi-select and bulk actions** ★ (bulk Delete is the app's largest destructive action)
   - Select in the toolbar, and "Select items" in the toolbar ⋯ (F3); click and shift-click.
   - The bulk bar (§5): Complete, Move ▾, Delete, Set color, each with one Undo made of inverse patches through the
     store (v1.2.4), never a snapshot. Bulk Delete queues each freed file for deferred deletion (§4.8).
@@ -3497,6 +3497,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B35 | **New (v1.1.3):** in classic 1.1, one stored file whose bytes can't be read makes Export say that file storage isn't available and, on OK, leave every stored file out of the export (Cancel exports nothing) | v1.1.4 |
 | B36 | **New (v1.1.3):** in classic 1.1, a decode or raster that passes its 10 s deadline goes on, and a later draw starts another decode of the same file while it runs (two at once, when memory is shortest) | v1.1.4 |
 | B37 | **New (v1.2.0's planning):** in classic 1.1, a link that shows its URL shows the URL's format and C1 control characters as typed (bidi controls, zero-width characters, U+0085), so `https://x.com/` + U+202E + `fdp.exe` reads as `…/exe.pdf` while it leads elsewhere | v1.2.0 (the new app); classic: not planned (the owner, 2026-12-14) |
+| B38 | **New (v1.4.3's planning):** the Undo of a delete (single Delete, Clear completed, Clear past) puts an item back at the end of the list when the item next to it has no id or is `null` | v1.4.3 |
 
 ## 11. Out of scope
 

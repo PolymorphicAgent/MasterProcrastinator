@@ -1,5 +1,6 @@
 // tests/unit/core-store-mutate.test.js (v1.2.3, part 3b, brief items 12, 13, 15, 16 and 21): the store's operations (`addItem`, `updateItem`,
-// `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top`, `bottom`), v1.4.2's `swapItems`, `clearCompleted`, v1.4.0's `clearPastEvents`), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
+// `deleteItems`, `reinsertItems`, `moveItem` (v1.4.2: `top`, `bottom`), v1.4.2's `swapItems`, `clearCompleted`, v1.4.0's `clearPastEvents`, v1.4.3's bulk `updateItems`,
+// `moveItems` and `removeItems` and B38's exact reinsertion), the inline guard, the group keys (`mutateKey`, `resetGroup`), the write
 // failures and `run`, over v1.2.1's fakes with the real adapters (tests/helpers/store-world.js), `mock.timers` driving every timer.
 //
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): write the list before the seal; leave
@@ -23,6 +24,7 @@ import path from 'node:path';
 import { REPO_ROOT } from '../helpers/paths.js'; // fixtures are the repository's, not classic's (v1.3.9: classic leaves the root)
 import { LOCK_GEN_KEY, LOCK_TASKS, ReadOnlyError, withTasksLock } from '../../src/core/adapters.js';
 import { createBackup } from '../../src/core/backups.js';
+import { undoMoves, undoRemoval, undoUpdates } from '../../src/core/undo.js';
 import { BUSY_AFTER_MS, LOCK_WAIT_MS, SEAL_REREAD_MS, SHADOW_DEBOUNCE_MS, rawExportOf } from '../../src/core/store.js';
 import { holdsInlineData as holds, parseJSON } from '../../src/core/schema.js';
 
@@ -216,7 +218,8 @@ describe('the operations (item 12): stamps, results and writes only on change', 
     assert.equal(d.status, 'written');
     assert.deepEqual(d.removed.map((r) => r.id), ['t_c', 't_d', 't_a']);
     assert.deepEqual(d.missing, ['t_gone']);
-    assert.deepEqual(d.removed[1], { id: 't_d', json: JSON.stringify(item('t_d', { title: 'd' })), before: [], after: ['t_b', 't_a'] });
+    // Changes on purpose in v1.4.3 (B38): each removed entry also holds `index` (where it stood at its removal) and `size` (the length after the write).
+    assert.deepEqual(d.removed[1], { id: 't_d', json: JSON.stringify(item('t_d', { title: 'd' })), before: [], after: ['t_b', 't_a'], index: 2, size: 1 });
     assert.deepEqual(ids(w.read('hw.tasks')), ['t_b']);
     const r = await finish(a.store.reinsertItems(d.removed));
     assert.deepEqual([r.status, r.reinserted], ['written', ['t_a', 't_d', 't_c']]);
@@ -634,7 +637,8 @@ describe('clearPastEvents (v1.4.0, item 3)', () => {
     assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
     const kept = JSON.parse(w.read('hw.tasks'));
     for (const k of kept) assert.equal(JSON.stringify(k), JSON.stringify(MIX.find((x) => x.id === k.id)), `${k.id} is written as read: nothing is stamped`);
-    for (const x of r.removed) assert.deepEqual(Object.keys(x).sort(), ['after', 'before', 'id', 'json']);
+    // Changes on purpose in v1.4.3 (B38): `index` and `size` join each removed entry.
+    for (const x of r.removed) assert.deepEqual(Object.keys(x).sort(), ['after', 'before', 'id', 'index', 'json', 'size']);
   });
 
   test('a call with only tasks and future events writes nothing (noop); a target that is gone is missing', async () => {
@@ -870,6 +874,11 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
           moveBottom: (a) => a.store.moveItem(target, { bottom: true }),
           ...(typeof target === 'string' ? { swapItems: (a) => a.store.swapItems(target, 't_ok') } : {}),
           clearCompleted: (a) => a.store.clearCompleted({ targets: [target] }),
+          // v1.4.3: the bulk operations take ids only (a completed item is inactive for moveItems, which never prints it: see the next test)
+          ...(typeof target === 'string' ? {
+            updateItems: (a) => a.store.updateItems([target], { color: '#123456' }),
+            removeItems: (a) => a.store.removeItems([target]),
+          } : {}),
         };
         for (const [name, run] of Object.entries(ops)) {
           test(`${name} by ${label} is failed 'stringify', not a RangeError, and writes nothing; the lock is free`, async () => {
@@ -896,6 +905,11 @@ describe('an item too deeply nested to print (fix loop 1, S3-1)', () => {
           () => a.store.moveItem('t_ok', { bottom: true }),
           ...(withId ? [() => a.store.swapItems('t_ok', 't_deep')] : []),
           () => a.store.clearCompleted({ targets: ['t_ok'] }),
+          // v1.4.3: the bulk operations
+          () => a.store.updateItems(['t_ok'], { color: '#123456' }),
+          () => a.store.moveItems(['t_ok'], { top: true }),
+          () => a.store.moveItems(['t_ok'], { bottom: true }),
+          () => a.store.removeItems(['t_ok']),
         ]) {
           const r = await finish(run());
           assert.ok(['failed', 'noop', 'written'].includes(r.status), `a result: ${r.status}`);
@@ -1205,6 +1219,511 @@ describe('v1.4.2 (items 1 and 2): moveItem top and bottom, swapItems', () => {
   });
 });
 
+// ---------- v1.4.3 (Part 1, items 1 to 4): updateItems, moveItems, removeItems and B38's exact reinsertion ----------
+//
+// Mutations this block must fail on (shown once in a scratch copy, never committed; the Log names them): the bulk operations as N single writes (the
+// write count); `deleteItems`' body as `removeItems` (the twin rows); `confirmedInline` passed (the inline rows); the inline items not classed first
+// (`refused` for all); top in list order instead of reverse (the order rows); results in list order for top (the Undo rows); a `noop` read as moved
+// (the noop row); `events` by raw kind (the unknown-kind row); `now` per item (the one-`now` row); the exact path without the length check (the
+// same-length row) and without the "none found" check (the re-added id row); `clearWith`'s result returned raw by `removeItems` (the twin-pair and sum
+// rows); `isIndex` as `Number.isSafeInteger` (the negative-index row).
+
+describe('v1.4.3 (Part 1, items 1 to 3): the bulk operations', () => {
+  const done = (id, extra = {}) => item(id, { title: id, completed: true, completedAt: 5, updatedAt: 6, ...extra });
+  const ev = (id, extra = {}) => item(id, { kind: 'event', due: '2099-01-01', dueTime: '14:00', endTime: '16:00', ...extra });
+  // the brief's mixed list, in stored order
+  const MIXED = () => [item('t_a'), done('t_x'), item('t_b'), ev('t_ev'), item('t_c', { color: '#60a5fa' }), done('t_y'), item('t_d')];
+  const otherTab = (w, list) => sealedWrite(w, JSON.stringify(list));
+  const permutation = (beforeRaw, afterRaw) => {
+    const sorted = (raw) => JSON.parse(raw).map((e) => JSON.stringify(e)).sort();
+    assert.deepEqual(sorted(afterRaw), sorted(beforeRaw), 'the same entries (byte for byte), only the order differs');
+  };
+  const sum = (r, keys, n) => assert.equal(keys.reduce((t, k) => t + r[k].length, 0), n, 'every id is in exactly one class');
+  async function openWith(list, opts = {}) {
+    const w = storeWorld({ initial: sealedLocal(list), ...opts });
+    return { w, a: await openTab(w) };
+  }
+  const INLINE = () => JSON.parse(JSON.stringify(fixture('v1-classic-legacy-inline.json').local['hw.tasks']));
+  async function openInline(list) {
+    const w = storeWorld({ initial: sealedLocal(list) });
+    w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+    const a = tabOf(w, 'A');
+    await finish(a.store.load(), 6000);
+    return { w, a };
+  }
+
+  describe('updateItems', () => {
+    test('Complete: events and already completed items are classed, the rest written with the one lock now; one seal and one list write', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      const before = w.read('hw.tasks');
+      mock.timers.tick(5000);
+      const n = storeWrites(w).length;
+      const r = await finish(a.store.updateItems(['t_a', 't_x', 't_ev', 't_c', 't_gone', 't_d'], { completed: true }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(r.results.map((x) => x.id), ['t_a', 't_c', 't_d'], 'list order');
+      assert.deepEqual([r.unchanged, r.events, r.missing, r.skipped, r.shared], [['t_x'], ['t_ev'], ['t_gone'], [], []]);
+      sum(r, ['results', 'unchanged', 'events', 'missing', 'skipped', 'shared'], 6);
+      const stored = JSON.parse(w.read('hw.tasks'));
+      const by = (id) => stored.find((x) => x.id === id);
+      for (const id of ['t_a', 't_c', 't_d']) assert.deepEqual([by(id).completed, by(id).updatedAt, by(id).completedAt], [true, NOW + 5000, NOW + 5000], id);
+      assert.equal(JSON.stringify(by('t_ev')), JSON.stringify(MIXED()[3]), 'the event is left alone byte for byte');
+      assert.equal(JSON.stringify(by('t_x')), JSON.stringify(done('t_x')), 'an already completed item is not stamped');
+      assert.equal(JSON.stringify(by('t_b')), JSON.stringify(item('t_b')), 'an item that was not selected is not touched');
+      for (const x of r.results) {
+        assert.equal(x.status, 'written');
+        assert.deepEqual(x.before.values.completed, false);
+        assert.equal(x.after.values.completed, true);
+        assert.equal(x.after.values.completedAt, NOW + 5000);
+      }
+      assert.equal(storeWrites(w).length - n, 2, 'one seal and one list write');
+      assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
+      assert.equal(w.read('hw.tasksSeal'), sealOf(w.read('hw.tasks')));
+      assert.notEqual(w.read('hw.tasks'), before);
+    });
+
+    test('the written items share ONE now, read in the lock (a clock that moves with every read still stamps them alike)', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      let n = NOW + 7000;
+      mock.method(Date, 'now', () => n++);
+      const r = await finish(a.store.updateItems(['t_a', 't_b', 't_c', 't_d'], { completed: true }));
+      assert.equal(r.status, 'written');
+      const stored = JSON.parse(w.read('hw.tasks')).filter((x) => ['t_a', 't_b', 't_c', 't_d'].includes(x.id));
+      assert.equal(new Set(stored.map((x) => x.updatedAt)).size, 1, 'one updatedAt');
+      assert.equal(new Set(stored.map((x) => x.completedAt)).size, 1, 'one completedAt');
+      assert.deepEqual(stored.map((x) => x.updatedAt === x.completedAt), [true, true, true, true]);
+    });
+
+    test('an unknown stored kind reads as a task and completes, as the card\'s own checkbox does', async () => {
+      const { w, a } = await openWith([item('t_note', { kind: 'note' }), item('t_a')]);
+      const r = await finish(a.store.updateItems(['t_note'], { completed: true }));
+      assert.deepEqual([r.status, r.events, r.results.map((x) => x.id)], ['written', [], ['t_note']]);
+      assert.equal(JSON.parse(w.read('hw.tasks'))[0].completed, true);
+    });
+
+    test('Set color writes events too; an item that already has the colour is unchanged; only updatedAt is stamped (completedAt stays)', async () => {
+      const { w, a } = await openWith(MIXED());
+      mock.timers.tick(3000);
+      const r = await finish(a.store.updateItems(['t_c', 't_ev', 't_x', 't_a'], { color: '#60a5fa' }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(r.results.map((x) => x.id), ['t_a', 't_x', 't_ev'], 'list order');
+      assert.deepEqual([r.unchanged, r.events], [['t_c'], []]);
+      const stored = JSON.parse(w.read('hw.tasks'));
+      const by = (id) => stored.find((x) => x.id === id);
+      assert.deepEqual([by('t_ev').color, by('t_ev').updatedAt, by('t_ev').completedAt], ['#60a5fa', NOW + 3000, null]);
+      assert.deepEqual([by('t_x').color, by('t_x').updatedAt, by('t_x').completedAt], ['#60a5fa', NOW + 3000, 5], 'a completed item keeps its completedAt');
+      assert.equal(JSON.stringify(by('t_c')), JSON.stringify(MIXED()[4]), 'the item with that colour is not stamped');
+      assert.deepEqual(r.results.find((x) => x.id === 't_a').before, { values: { color: '#6d28d9', updatedAt: 1_799_000_000_000 }, absent: [] });
+    });
+
+    test('all unchanged is a noop that still carries its classes; nothing is written', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      const n = storeWrites(w).length;
+      const r = await finish(a.store.updateItems(['t_x', 't_y', 't_ev', 't_gone'], { completed: true }));
+      assert.equal(r.status, 'noop');
+      assert.deepEqual([r.results, r.unchanged, r.events, r.missing], [[], ['t_x', 't_y'], ['t_ev'], ['t_gone']]);
+      assert.equal(storeWrites(w).length, n);
+    });
+
+    test('an inline item is skipped before anything touches it: the rest is written (never refused) and the inline bytes stay', async () => {
+      const inl = INLINE();
+      const { w, a } = await openInline(inl);
+      const r = await finish(a.store.updateItems(['t_inline001', 't_inline003', 't_inline002'], { color: '#112233' }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual([r.skipped, r.results.map((x) => x.id)], [['t_inline001', 't_inline002'], ['t_inline003']]);
+      sum(r, ['results', 'unchanged', 'events', 'missing', 'skipped', 'shared'], 3);
+      const stored = JSON.parse(w.read('hw.tasks'));
+      assert.equal(JSON.stringify(stored[0]), JSON.stringify(inl[0]));
+      assert.equal(JSON.stringify(stored[1]), JSON.stringify(inl[1]));
+      assert.equal(stored[2].color, '#112233');
+      const only = await finish(a.store.updateItems(['t_inline001'], { completed: true }));
+      assert.deepEqual([only.status, only.skipped, only.results], ['noop', ['t_inline001'], []]);
+    });
+
+    test('a twin another writer added since the click is shared: both twins untouched, the rest written', async () => {
+      const { w, a } = await openWith([item('t_a'), item('t_b'), item('t_c')]);
+      const stored = JSON.parse(w.read('hw.tasks'));
+      otherTab(w, [...stored, { ...stored[0], title: 'the twin' }]);
+      await settle(400);
+      const r = await finish(a.store.updateItems(['t_a', 't_b', 't_gone'], { completed: true }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual([r.shared, r.results.map((x) => x.id), r.missing], [['t_a'], ['t_b'], ['t_gone']]);
+      sum(r, ['results', 'unchanged', 'events', 'missing', 'skipped', 'shared'], 3);
+      const now = JSON.parse(w.read('hw.tasks'));
+      assert.deepEqual(now.map((x) => [x.id, x.completed]), [['t_a', false], ['t_b', true], ['t_c', false], ['t_a', false]]);
+      assert.equal(JSON.stringify(now[0]), JSON.stringify(stored[0]));
+    });
+
+    test('the TypeErrors name updateItems and the argument, never the value; nothing is written', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      const n = w.origin.log.length;
+      const bad = [
+        [[], { completed: true }], ['t_a', { completed: true }], [['t_a', 't_a'], { completed: true }], [['t_a', ''], { completed: true }], [['t_a', 5], { completed: true }],
+        [['t_a'], { completed: false }], [['t_a'], { completed: true, color: '#fff' }], [['t_a'], { title: 'x' }], [['t_a'], { color: 5 }], [['t_a'], {}], [['t_a'], null],
+        [['t_a'], { color: null }],
+      ];
+      for (const args of bad) await assert.rejects(a.store.updateItems(...args), (e) => e instanceof TypeError && /updateItems/.test(e.message), JSON.stringify(args));
+      await assert.rejects(a.store.updateItems(['t_secret', 't_secret'], { completed: true }), (e) => !/t_secret/.test(e.message));
+      assert.equal(w.origin.log.length, n);
+    });
+
+    test('undoUpdates over results puts every field back (updatedAt apart), byte for byte otherwise', async () => {
+      const { w, a } = await openWith(MIXED());
+      const before = JSON.parse(w.read('hw.tasks'));
+      mock.timers.tick(2000);
+      const r = await finish(a.store.updateItems(['t_a', 't_b', 't_c', 't_ev', 't_x'], { completed: true }));
+      assert.equal(r.status, 'written');
+      const u = await finish(undoUpdates(a.store, r.results));
+      assert.equal(u.status, 'written');
+      assert.deepEqual(u.skipped, []);
+      const strip = (list) => list.map(({ updatedAt, ...rest }) => rest);
+      assert.deepEqual(strip(JSON.parse(w.read('hw.tasks'))), strip(before));
+      const color = await finish(a.store.updateItems(['t_a', 't_ev'], { color: '#abcdef' }));
+      const u2 = await finish(undoUpdates(a.store, color.results));
+      assert.equal(u2.status, 'written');
+      assert.deepEqual(strip(JSON.parse(w.read('hw.tasks'))), strip(before));
+    });
+  });
+
+  describe('moveItems', () => {
+    const order = (w) => JSON.parse(w.read('hw.tasks')).map((e) => (e === null ? null : (e.id ?? 'idless')));
+
+    test('top: the selected active items go to the very top of the whole list in their list order; the rest keep theirs; nothing stamped; one write', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      const before = w.read('hw.tasks');
+      const n = storeWrites(w).length;
+      const r = await finish(a.store.moveItems(['t_d', 't_b', 't_c'], { top: true }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(order(w), ['t_b', 't_c', 't_d', 't_a', 't_x', 't_ev', 't_y']);
+      permutation(before, w.read('hw.tasks'));
+      assert.equal(storeWrites(w).length - n, 2, 'one seal and one list write');
+      assert.deepEqual(keyOrder(w).slice(-2), ['hw.tasksSeal', 'hw.tasks']);
+      assert.deepEqual(r.results.map((x) => x.id), ['t_d', 't_c', 't_b'], 'processing order: the last in list order first');
+      assert.deepEqual(r.results.map((x) => [x.edge, x.index, x.size]), [['top', 6, 7], ['top', 5, 7], ['top', 4, 7]]);
+      assert.deepEqual(r.results[0].from, { before: [], after: ['t_y', 't_c', 't_ev', 't_b', 't_x', 't_a'] });
+      assert.deepEqual([r.skipped, r.inactive, r.shared, r.missing], [[], [], [], []]);
+    });
+
+    test('bottom: the selected go to the very end, after the completed ones, in their list order; the results are in list order', async () => {
+      const { w, a } = await openWith(MIXED());
+      const before = w.read('hw.tasks');
+      const r = await finish(a.store.moveItems(['t_c', 't_a', 't_b'], { bottom: true }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(order(w), ['t_x', 't_ev', 't_y', 't_d', 't_a', 't_b', 't_c']);
+      permutation(before, w.read('hw.tasks'));
+      assert.deepEqual(r.results.map((x) => x.id), ['t_a', 't_b', 't_c']);
+      assert.deepEqual(r.results.map((x) => [x.edge, x.index, x.size]), [['bottom', 0, 7], ['bottom', 1, 7], ['bottom', 2, 7]]);
+      assert.ok(JSON.parse(w.read('hw.tasks')).every((x, i, all) => JSON.stringify(x) === JSON.stringify(MIXED().find((m) => m.id === x.id))), 'nothing stamped');
+    });
+
+    test('completed and past items are inactive and stay; an inline item is skipped; a twin is shared; a missing id is missing; the classes add up', async () => {
+      const dismissed = ev('t_dism', { completed: true, completedAt: 3 });
+      const over = ev('t_over', { due: '2020-01-01', dueTime: '09:00', endTime: '10:00' });
+      const list = [item('t_a'), done('t_x'), dismissed, over, item('t_dup'), item('t_b'), item('t_dup', { title: 'twin' })];
+      const { w, a } = await openWith(list);
+      const r = await finish(a.store.moveItems(['t_x', 't_dism', 't_over', 't_dup', 't_b', 't_gone'], { top: true }));
+      assert.equal(r.status, 'written');
+      assert.deepEqual([r.inactive, r.shared, r.missing, r.skipped, r.results.map((x) => x.id)], [['t_x', 't_dism', 't_over'], ['t_dup'], ['t_gone'], [], ['t_b']]);
+      sum(r, ['results', 'inactive', 'shared', 'missing', 'skipped'], 6);
+      assert.deepEqual(order(w), ['t_b', 't_a', 't_x', 't_dism', 't_over', 't_dup', 't_dup']);
+      const inl = INLINE();
+      inl[2].completed = false; // the fixture's plain task is completed (inactive): make it live
+      const b = await openInline(inl);
+      const rs = await finish(b.a.store.moveItems(['t_inline001', 't_inline003'], { top: true }));
+      assert.deepEqual([rs.status, rs.skipped, rs.results.map((x) => x.id)], ['written', ['t_inline001'], ['t_inline003']]);
+      assert.deepEqual(JSON.parse(b.w.read('hw.tasks')).map((x) => x.id), ['t_inline003', 't_inline001', 't_inline002']);
+      assert.equal(JSON.stringify(JSON.parse(b.w.read('hw.tasks'))[1]), JSON.stringify(inl[0]), 'the inline item is untouched');
+      const only = await finish(b.a.store.moveItems(['t_inline001'], { top: true }));
+      assert.deepEqual([only.status, only.skipped, only.results], ['noop', ['t_inline001'], []]);
+    });
+
+    test('a selection already at that edge in that order is a noop that still carries its results; nothing written', async () => {
+      const { w, a } = await openWith(MIXED());
+      await a.store.idle();
+      const n = storeWrites(w).length;
+      const top = await finish(a.store.moveItems(['t_a'], { top: true }));
+      assert.equal(top.status, 'noop');
+      assert.deepEqual(top.results.map((x) => x.id), ['t_a']);
+      const bottom = await finish(a.store.moveItems(['t_d'], { bottom: true }));
+      assert.deepEqual([bottom.status, bottom.results.map((x) => x.id)], ['noop', ['t_d']]);
+      assert.equal(storeWrites(w).length, n);
+      const two = await finish(a.store.moveItems(['t_b', 't_a'], { top: true }));
+      assert.equal(two.status, 'written', 't_b is not at the top: written');
+    });
+
+    test('the property: the selection stands at the edge in its list order, and undoMoves puts the list back byte for byte (id-less and null entries included)', async () => {
+      const kinds = ['id', 'anon', 'null'];
+      const cases = [];
+      const make = (assign) => assign.map((k, i) => (k === 'id' ? item(`t_${i}`) : k === 'anon' ? { title: `anon${i}`, completed: false } : null));
+      for (let n = 2; n <= 5; n++) {
+        const total = kinds.length ** n;
+        for (let c = 0; c < total; c++) {
+          const assign = [];
+          for (let i = 0, x = c; i < n; i++, x = Math.floor(x / kinds.length)) assign.push(kinds[x % kinds.length]);
+          cases.push(assign);
+        }
+      }
+      const { w, a } = await openWith([item('t_seed')]);
+      let checked = 0;
+      let unchanged = 0;
+      for (const assign of cases) {
+        const list = make(assign);
+        const idIdx = list.map((e, i) => (e !== null && typeof e.id === 'string' ? i : -1)).filter((i) => i >= 0);
+        if (idIdx.length === 0) continue;
+        const raw = JSON.stringify(list);
+        for (let mask = 1; mask < 1 << idIdx.length; mask++) {
+          const sel = idIdx.filter((_, k) => mask & (1 << k)).map((i) => list[i].id);
+          for (const edge of ['top', 'bottom']) {
+            await finish(a.store.mutateTasks(() => JSON.parse(raw)));
+            assert.equal(w.read('hw.tasks'), raw);
+            const r = await finish(a.store.moveItems(sel, { [edge]: true }));
+            const picked = list.filter((e) => e !== null && sel.includes(e.id));
+            const rest = list.filter((e) => !picked.includes(e));
+            const expected = edge === 'top' ? [...picked, ...rest] : [...rest, ...picked];
+            assert.equal(w.read('hw.tasks'), JSON.stringify(expected), `${JSON.stringify(assign)} ${edge} ${sel}`);
+            assert.deepEqual(r.results.map((x) => x.id), edge === 'top' ? sel.slice().reverse() : sel);
+            if (r.status === 'noop') {
+              unchanged++;
+              assert.equal(w.read('hw.tasks'), raw);
+              continue;
+            }
+            assert.equal(r.status, 'written');
+            const u = await finish(undoMoves(a.store, r.results));
+            assert.equal(w.read('hw.tasks'), raw, `undo: ${JSON.stringify(assign)} ${edge} ${sel}`);
+            assert.ok(['written'].includes(u.status));
+            // a classic-style add at index 0 between the move and the Undo: the id'd order is restored
+            await finish(a.store.mutateTasks(() => JSON.parse(raw)));
+            const r2 = await finish(a.store.moveItems(sel, { [edge]: true }));
+            await finish(a.store.addItem({ title: 'new' }, { top: true }));
+            await finish(undoMoves(a.store, r2.results));
+            const idOrder = (l) => l.filter((e) => e !== null && typeof e.id === 'string' && e.id.startsWith('t_') && e.title !== 'new').map((e) => e.id);
+            assert.deepEqual(idOrder(JSON.parse(w.read('hw.tasks'))), idOrder(list), `after an add: ${JSON.stringify(assign)} ${edge} ${sel}`);
+            checked++;
+          }
+        }
+      }
+      assert.ok(checked > 300, `many cases checked (${checked})`);
+      assert.ok(unchanged > 0, 'and some were already at the edge');
+    });
+
+    test('a list that holds an item too deep to print: the write fails stringify, a result and nothing written', async () => {
+      const deep = '['.repeat(10000) + ']'.repeat(10000);
+      const w = storeWorld({ initial: sealedLocal(`[{"id":"t_deep","title":"d","completed":false,"deep":${deep}},{"id":"t_ok","title":"ok","completed":false}]`) });
+      const a = await openTab(w);
+      const n = w.origin.log.length;
+      const r = await finish(a.store.moveItems(['t_ok'], { top: true }));
+      assert.deepEqual([r.status, r.cause], ['failed', 'stringify']);
+      assert.equal(w.origin.log.length, n);
+    });
+
+    test('the TypeErrors name moveItems and the argument, never the value', async () => {
+      const { a } = await openWith(MIXED());
+      for (const args of [[[], { top: true }], ['t_a', { top: true }], [['t_a', 't_a'], { top: true }], [['t_a', ''], { top: true }], [['t_a'], {}], [['t_a'], { top: false }],
+        [['t_a'], { top: true, bottom: true }], [['t_a'], { before: ['t_b'] }], [['t_a'], { top: true, before: [] }], [['t_a'], null], [['t_a'], { top: 1 }]]) {
+        await assert.rejects(a.store.moveItems(...args), (e) => e instanceof TypeError && /moveItems/.test(e.message), JSON.stringify(args));
+      }
+      await assert.rejects(a.store.moveItems(['t_secret', 't_secret'], { top: true }), (e) => !/t_secret/.test(e.message));
+    });
+  });
+
+  describe('removeItems', () => {
+    test('removes the selected in list order, reading `removed` from the fresh items; keeps the rest; stamps nothing; one write; undoRemoval byte for byte', async () => {
+      const { w, a } = await openWith([item('t_a'), item('t_b'), item('t_c'), item('t_d'), item('t_e')]);
+      await a.store.idle();
+      const before = w.read('hw.tasks');
+      const stored = JSON.parse(before);
+      stored[3].title = 'edited by another tab';
+      otherTab(w, stored); // between building `ids` and the lock
+      await settle(400);
+      const edited = w.read('hw.tasks');
+      const m = storeWrites(w).length;
+      const r = await finish(a.store.removeItems(['t_d', 't_a', 't_c', 't_gone']));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(r.removed.map((x) => x.id), ['t_a', 't_c', 't_d'], 'list order');
+      assert.equal(JSON.parse(r.removed[2].json).title, 'edited by another tab', 'json is the fresh item\'s');
+      assert.deepEqual([r.skipped, r.shared, r.missing], [[], [], ['t_gone']]);
+      sum(r, ['removed', 'skipped', 'shared', 'missing'], 4);
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_b', 't_e']);
+      assert.equal(storeWrites(w).length - m, 2, 'one seal and one list write');
+      for (const e of JSON.parse(w.read('hw.tasks'))) assert.equal(e.updatedAt, 1_799_000_000_000, 'nothing stamped');
+      const u = await finish(undoRemoval(a.store, r.removed));
+      assert.equal(u.status, 'written');
+      assert.equal(w.read('hw.tasks'), edited, 'byte for byte');
+    });
+
+    test('an inline item is skipped and kept (never refused), a twin is shared and both twins are kept, a missing id is missing', async () => {
+      const inl = INLINE();
+      const { w, a } = await openInline(inl);
+      const r = await finish(a.store.removeItems(['t_inline001', 't_inline003', 't_gone']));
+      assert.equal(r.status, 'written');
+      assert.deepEqual([r.skipped, r.removed.map((x) => x.id), r.shared, r.missing], [['t_inline001'], ['t_inline003'], [], ['t_gone']]);
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_inline001', 't_inline002']);
+      assert.equal(JSON.stringify(JSON.parse(w.read('hw.tasks'))[0]), JSON.stringify(inl[0]), 'the skipped item is written as read');
+      const only = await finish(a.store.removeItems(['t_inline002']));
+      assert.deepEqual([only.status, only.skipped, only.removed], ['noop', ['t_inline002'], []]);
+    });
+
+    test('an inline twin pair and a mixed pair each give shared: [id], skipped: [], both entries kept byte for byte; the classes add up', async () => {
+      const inl = INLINE();
+      const plainTwin = { ...inl[2], id: 't_inline001', title: 'plain twin' };
+      for (const [name, list] of [['inline pair', [inl[0], { ...inl[0] }, inl[2]]], ['mixed pair', [inl[0], plainTwin, inl[2]]], ['mixed pair, plain first', [plainTwin, inl[0], inl[2]]]]) {
+        const { w, a } = await openInline(list);
+        const before = w.read('hw.tasks');
+        const r = await finish(a.store.removeItems(['t_inline001', 't_inline003']));
+        assert.deepEqual([r.shared, r.skipped, r.removed.map((x) => x.id)], [['t_inline001'], [], ['t_inline003']], name);
+        sum(r, ['removed', 'skipped', 'shared', 'missing'], 2);
+        const kept = JSON.parse(w.read('hw.tasks')).filter((x) => x.id === 't_inline001').map((x) => JSON.stringify(x));
+        assert.deepEqual(kept, JSON.parse(before).filter((x) => x.id === 't_inline001').map((x) => JSON.stringify(x)), `${name}: both entries byte for byte`);
+        const n = await finish(a.store.removeItems(['t_inline001']));
+        assert.deepEqual([n.status, n.shared, n.skipped, n.removed], ['noop', ['t_inline001'], [], []], name);
+      }
+    });
+
+    test('a plain twin pair is shared too (not removed, reported once)', async () => {
+      const { w, a } = await openWith([item('t_dup'), item('t_other'), item('t_dup', { title: 'twin' })]);
+      const r = await finish(a.store.removeItems(['t_dup', 't_other']));
+      assert.deepEqual([r.shared, r.skipped, r.removed.map((x) => x.id)], [['t_dup'], [], ['t_other']]);
+      assert.deepEqual(ids(w.read('hw.tasks')), ['t_dup', 't_dup']);
+    });
+
+    test('the freed files are queued once each, 24 h on; a file a surviving item still references is not', async () => {
+      const att = (...fs) => fs.map((id) => ({ id, name: `${id}.txt`, type: 'text/plain' }));
+      const list = [item('t_a', { attachments: att('f_one', 'f_shared') }), item('t_b', { attachments: att('f_two') }), item('t_c', { attachments: att('f_shared') }), item('t_d', { attachments: att('f_one') })];
+      const { w, a } = await openWith(list, { files: ['f_one', 'f_two', 'f_shared'] });
+      const r = await finish(a.store.removeItems(['t_a', 't_b', 't_d']));
+      assert.equal(r.status, 'written');
+      assert.deepEqual(w.queue().map((q) => q.id).sort(), ['f_one', 'f_two']);
+      assert.deepEqual(w.queue().map((q) => q.notBefore), [NOW + DAY, NOW + DAY]);
+      assert.equal(w.origin.log.filter((e) => e.key === 'mp.pendingDeletes').length, 1, 'one queue write');
+    });
+
+    test('the TypeErrors name removeItems and the argument, never the value', async () => {
+      const { w, a } = await openWith(MIXED());
+      const n = w.origin.log.length;
+      for (const args of [[[]], ['t_a'], [['t_a', 't_a']], [['t_a', '']], [['t_a', 7]], [{ targets: ['t_a'] }]]) {
+        await assert.rejects(a.store.removeItems(...args), (e) => e instanceof TypeError && /removeItems/.test(e.message), JSON.stringify(args));
+      }
+      await assert.rejects(a.store.removeItems(['t_secret', 't_secret']), (e) => !/t_secret/.test(e.message));
+      assert.equal(w.origin.log.length, n);
+    });
+
+    test('clearCompleted and clearPastEvents keep their raw results (no shared on Clear completed; an inline twin pair is skipped twice)', async () => {
+      const inl = INLINE();
+      inl[0].completed = true;
+      const { a } = await openInline([inl[0], { ...inl[0] }, inl[2]]);
+      const r = await finish(a.store.clearCompleted({ targets: ['t_inline001'] }));
+      assert.deepEqual([r.skipped, r.shared], [['t_inline001', 't_inline001'], undefined]);
+    });
+  });
+});
+
+describe('v1.4.3 (item 4, B38): the Undo of a delete puts an item back where it stood, also beside an id-less or null neighbour', () => {
+  const done = (id) => item(id, { completed: true, completedAt: 5 });
+  const anon = { title: 'no id', completed: false };
+  const otherTab = (w, list) => sealedWrite(w, JSON.stringify(list));
+  async function openWith(list) {
+    const w = storeWorld({ initial: sealedLocal(list) });
+    return { w, a: await openTab(w) };
+  }
+  // probe 2's failing shapes: the neighbour form cannot name an id-less or null entry
+  const SHAPES = [[item('t_a'), anon], [null, item('t_a'), anon, item('t_b')], [anon, item('t_a'), null, item('t_b'), null]];
+  const ops = {
+    deleteItems: (a, sel) => a.store.deleteItems(sel),
+    removeItems: (a, sel) => a.store.removeItems(sel),
+    clearCompleted: (a, sel) => a.store.clearCompleted({ targets: sel }),
+  };
+
+  for (const [name, run] of Object.entries(ops)) {
+    test(`${name}: probe 2's shapes come back byte for byte, whatever the selection`, async () => {
+      for (const shape of SHAPES) {
+        const list = shape.map((e) => (e !== null && e.id !== undefined && name === 'clearCompleted' ? done(e.id) : e));
+        const raw = JSON.stringify(list);
+        const idIdx = list.map((e, i) => (e !== null && typeof e.id === 'string' ? i : -1)).filter((i) => i >= 0);
+        const { w, a } = await openWith(list);
+        for (let mask = 1; mask < 1 << idIdx.length; mask++) {
+          const sel = idIdx.filter((_, k) => mask & (1 << k)).map((i) => list[i].id);
+          await finish(a.store.mutateTasks(() => JSON.parse(raw)));
+          const r = await finish(run(a, sel));
+          assert.equal(r.status, 'written');
+          for (const x of r.removed) {
+            assert.ok(Number.isSafeInteger(x.index) && x.index >= 0, 'index');
+            assert.equal(x.size, JSON.parse(w.read('hw.tasks')).length, 'size is the length after the write');
+          }
+          const u = await finish(a.store.reinsertItems(r.removed));
+          assert.equal(u.status, 'written');
+          assert.equal(w.read('hw.tasks'), raw, `${name} ${JSON.stringify(sel)} over ${JSON.stringify(shape)}`);
+        }
+      }
+    });
+  }
+
+  test('another writer\'s add (the length changed): today\'s neighbour rule, pinned', async () => {
+    const { w, a } = await openWith([item('t_a'), anon]);
+    const r = await finish(a.store.deleteItems(['t_a']));
+    otherTab(w, [anon, item('t_new')]);
+    await settle(400);
+    const u = await finish(a.store.reinsertItems(r.removed));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(ids(w.read('hw.tasks')), [undefined, 't_new', 't_a'], 'at the end: the neighbour form cannot name the id-less entry');
+  });
+
+  test('one add and one delete (the same length): the items go back to their old indexes among the changed list; nothing lost or duplicated', async () => {
+    const { w, a } = await openWith([item('t_a'), anon, item('t_b')]);
+    const r = await finish(a.store.deleteItems(['t_a']));
+    otherTab(w, [anon, item('t_n')]); // b deleted, n added: still 2 long
+    await settle(400);
+    const u = await finish(a.store.reinsertItems(r.removed));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a', undefined, 't_n']);
+    assert.deepEqual(u.reinserted, ['t_a']);
+  });
+
+  test('an id that is in the list again (the same length): nothing is duplicated, the entry is skipped by today\'s rule', async () => {
+    const { w, a } = await openWith([item('t_a'), anon]);
+    const r = await finish(a.store.deleteItems(['t_a']));
+    otherTab(w, [item('t_a')]); // anon deleted, a re-added: 1 long, a found
+    await settle(400);
+    const u = await finish(a.store.reinsertItems(r.removed));
+    assert.deepEqual([u.status, u.skipped, u.reinserted], ['noop', ['t_a'], []]);
+    assert.deepEqual(ids(w.read('hw.tasks')), ['t_a']);
+  });
+
+  test('an entry without index or size (an older result) takes today\'s rule for ALL entries', async () => {
+    const { w, a } = await openWith([item('t_a'), anon, item('t_b')]);
+    const r = await finish(a.store.deleteItems(['t_a', 't_b']));
+    const old = r.removed.map(({ index, size, ...rest }) => rest);
+    const u = await finish(a.store.reinsertItems(old));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(ids(w.read('hw.tasks')), [undefined, 't_a', 't_b'], 'today\'s rule: the end');
+    const { w: w2, a: a2 } = await openWith([item('t_a'), anon, item('t_b')]);
+    const r2 = await finish(a2.store.deleteItems(['t_a', 't_b']));
+    const mixed = r2.removed.map((x, i) => (i === 0 ? { id: x.id, json: x.json, before: x.before, after: x.after } : x));
+    await finish(a2.store.reinsertItems(mixed));
+    assert.deepEqual(ids(w2.read('hw.tasks')), [undefined, 't_a', 't_b'], 'one entry without index: the whole call takes today\'s rule');
+  });
+
+  test('a malformed index or size is not a TypeError: the whole call takes today\'s rule', async () => {
+    for (const [name, patch] of [['negative index', { index: -1 }], ['fractional size', { size: 1.5 }], ['index past the end', { index: 9 }], ['string index', { index: '0' }], ['NaN size', { size: NaN }]]) {
+      const { w, a } = await openWith([item('t_a'), anon]);
+      const r = await finish(a.store.deleteItems(['t_a']));
+      const bad = r.removed.map((x) => ({ ...x, ...patch }));
+      const u = await finish(a.store.reinsertItems(bad));
+      assert.equal(u.status, 'written', name);
+      assert.deepEqual(ids(w.read('hw.tasks')), [undefined, 't_a'], `${name}: today's rule, the end`);
+    }
+    const { w, a } = await openWith([item('t_a'), anon, item('t_b')]);
+    const r = await finish(a.store.deleteItems(['t_a', 't_b']));
+    const unequal = r.removed.map((x, i) => (i === 0 ? { ...x, size: x.size + 1 } : x));
+    const u = await finish(a.store.reinsertItems(unequal));
+    assert.equal(u.status, 'written');
+    assert.deepEqual(ids(w.read('hw.tasks')), [undefined, 't_a', 't_b'], 'unequal sizes: today\'s rule');
+  });
+});
+
 describe('every fixture (item 12, §4.2)', () => {
   const dir = path.join(REPO_ROOT, 'tests', 'fixtures');
   const skipped = [];
@@ -1410,6 +1929,10 @@ describe('corrupt and malformed data (§7 test 11, item 15, item 17)', () => {
         moveBottom: () => a.store.moveItem('t_a', { bottom: true }),
         swapItems: () => a.store.swapItems('t_a', 't_b'),
         clearCompleted: () => a.store.clearCompleted({ targets: ['t_a'] }),
+        // v1.4.3: the bulk operations
+        updateItems: () => a.store.updateItems(['t_a'], { completed: true }),
+        moveItems: () => a.store.moveItems(['t_a'], { top: true }),
+        removeItems: () => a.store.removeItems(['t_a']),
         mutateTasks: () => a.store.mutateTasks((l) => l),
         mutateKey: () => a.store.mutateKey('mp.settings', (v) => ({ ...v, x: 1 })),
         run: () => a.store.run('x', async () => 1),

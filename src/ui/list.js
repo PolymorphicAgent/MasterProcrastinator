@@ -1,11 +1,21 @@
-// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; v1.4.0, items 10 and 11; v1.4.2, item 9's facts; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
+// src/ui/list.js (v1.3.6, items 12, 13, 18, 19 and 22; v1.3.7, items 15 and 16; v1.4.0, items 10 and 11; v1.4.2, item 9's facts; v1.4.3, items 8 and 10; roadmap sections 4.4, 5 and 7): the new app's list. It draws the store's views as F3's cards into `#list`:
 // the Active section (a `ul` of cards, the Active empty text), the Completed accordion and, from v1.4.0, the Past & dismissed events accordion (each a `details.b-acc`),
 // filtered and sorted by the search bar, and is the one place that decides WHEN a draw may happen.
 //
 //   const list = createList(document, { store, files, sort, filter, raster, onExport, onClock });   // `files` is a blob cache (src/core/blobs.js), `sort` a sort control and `filter` the type filter's (src/ui/sort.js), `raster` the rasterizer (src/ui/raster.js) the task dialog's own blob cache uses
-//   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, active: [keys], completed: [keys], past: [keys] }
-//   list.openSearch(focus)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects
+//   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, selecting, selected: [ids], active: [keys], completed: [keys], past: [keys] }
+//   list.openSearch(focus, opener)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects; `opener` (v1.4.3, optional) is the
+//                            element that opened it (the toolbar's Search button): the bar's Close gives the focus back to it
 //   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
+//   list.setSelecting(on) select mode (v1.4.3, item 10): on or off; either way the selection and the anchor are emptied and a draw follows (held back during a drag like any draw)
+//   list.selecting()      whether select mode is on
+//   list.selection()      frozen { on, ids, tasks, events, inline, live }: the selected ids in the order of the FRESH views, how many of them are tasks and events (`view.kind`), hold inline
+//                         data (`holdsInline`) and are live (not completed, not past at the list clock's `now`); only what is shown counts (see the pruning rule below); off: no ids, zeros
+//   list.clearSelection() empties the selection (select mode stays on) and the anchor
+//   list.onSelection(fn)  `fn()` is called after every change of the mode or the selection, a prune included; returns `off`
+//   list.setReasonGate(fn)  while `fn()` is true, a blocked control's `onBlocked` shows no toast (select mode's Undo guard: a refusal never ends the Undo before it); `null` removes the gate
+//   list.focusCardControl(key)  gives the focus to the control of the card with the key `key` (`li[data-key]`, `cardKeys`) the focus rule would (`controlOrNearest(li, 'chk')`: a task's checkbox, else Edit, else ⋯; in select mode its box);
+//                         true when the control took the focus, false when there is no such card or the control can't (a closed accordion)
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
 //   `created` (v1.4.1, item 7, optional): the "Show date created" control (src/ui/sort.js's `createCreatedControl`: `state`, `change`, `onChange`); `state().on` is the card model's `showCreated`,
@@ -43,6 +53,15 @@
 // `ul` has the class `lines` while any card has an insert line. `swapItems` is a required store function. The actions' own `onMenu` records the open menu's element (the
 // ⋯ menu's and the picker's) for the focus rule.
 //
+// **The selection (v1.4.3, item 10)** is a set of string ids held here, never card keys (an id-less card's key is a place, and a twin's `id#2` names the first twin); the mode and the
+// anchor (the id of the last card a click selected or deselected) live here too. A card is **selectable** when its view's id is a string no other view holds (`selectReason`); a card
+// that holds inline data is selectable (the bulk actions skip it and count it). `onSelect(key, checked, { shift })` looks the card up in the FRESH views (gone or not selectable: nothing
+// changes), adds the Shift range of the arranged Active section between the anchor and the card when `shift` and `checked` and both are in Active (it never removes), else adds or
+// removes the id; the anchor becomes the id; one draw. **The pruning rule: the selection keeps only the ids of shown, selectable cards** (a card in Active, or in Completed or Past while
+// that `details` is open and the type filter does not hide it, under the live search, type and sort): each draw prunes before it builds the models, so another tab's delete, a new twin,
+// a search or filter that hides a card and a closed accordion all drop it; closing an accordion draws. `selection()` applies the same rule at the call, so an action never acts on
+// an item the person can't see. Each draw's `cardModel` gets `select: { on, selected, reason }`. A toggle changes one card's model: no card is rebuilt or moved. It writes nothing.
+//
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
 // the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
 
@@ -52,7 +71,7 @@ import { createActions } from './actions.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, insertPlace, moveFacts, repeatReasons, sameModel, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, insertPlace, moveFacts, repeatReasons, sameModel, selectRange, selectReason, storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
 import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
@@ -158,6 +177,12 @@ export function createList(doc, options = {}) {
   let menuEl = null;
   /** key -> { timer, seen }: the cards of tasks checked off in this tab, kept in Active for `holdMs()` ms; `seen` is true once a draw has shown the view completed. */
   const holds = new Map();
+  /** v1.4.3: select mode, the selected ids, the anchor, the listeners of `onSelection` and the reason gate. */
+  let selectingOn = false;
+  const selected = new Set();
+  let anchor = null;
+  const selListeners = new Set();
+  let reasonGate = null;
 
   /** `aria-busy` and the class `busy` on `#list` while the store waits for the lock (the result's toast says the rest). */
   function applyBusyState(state) {
@@ -229,6 +254,35 @@ export function createList(doc, options = {}) {
     return out;
   }
 
+  /** The draw's `Map` of id counts over the views that are objects with a string id (what `selectReason` and the shown set read). */
+  function idCounts(views) {
+    const counts = new Map();
+    for (const v of views) if (isObj(v) && typeof v.id === 'string') counts.set(v.id, (counts.get(v.id) ?? 0) + 1);
+    return counts;
+  }
+
+  /** The ids of the selectable cards that are shown: Active; Completed while its `details` is open and the type filter keeps it; Past likewise (`type` is the live filter's). */
+  function shownIds(arranged, counts, type) {
+    const out = new Set();
+    const add = (views) => {
+      for (const v of views) if (isObj(v) && typeof v.id === 'string' && counts.get(v.id) === 1) out.add(v.id);
+    };
+    add(arranged.active);
+    if (type !== 'events' && details.open === true) add(arranged.completed);
+    if (type !== 'tasks' && pastDetails.open === true) add(arranged.past);
+    return out;
+  }
+
+  function notifySelection() {
+    for (const fn of [...selListeners]) {
+      try {
+        fn();
+      } catch (err) {
+        throwLater(err);
+      }
+    }
+  }
+
   const actions = createActions(doc, { store, lookup, peers, ask: options.ask, onExport: options.onExport, onMenu: (menu) => { menuEl = menu.element; } });
 
   const toast = (text) => showToast(doc, { text, kind: 'error' });
@@ -273,7 +327,10 @@ export function createList(doc, options = {}) {
         if (model !== null) input.checked = model.completed;
       });
     },
-    onBlocked: (reason) => toast(reason),
+    onBlocked: (reason) => {
+      if (reasonGate !== null && reasonGate() === true) return; // select mode's Undo guard: a refusal must not end the Undo of the write before it
+      toast(reason);
+    },
     onEdit: (key) => openEdit(key),
     onDismiss: (key) => { actions.dismiss(key); },
     onRestore: (key) => { actions.restore(key); },
@@ -281,7 +338,31 @@ export function createList(doc, options = {}) {
     onMoveTop: (key) => { actions.moveToTop(key); },
     onSwap: (anchor, key, opts) => actions.openSwap(anchor, key, opts), // ⇄'s picker: recorded by `actions`' own onMenu like ⋯'s
     onInsert: (key) => openInsert(key),
+    onSelect: (key, checked, opts) => selectCard(key, checked, opts),
   };
+
+  /** A box or a card click: see the header's selection paragraph. */
+  function selectCard(key, checked, { shift = false } = {}) {
+    if (selectingOn) {
+      const fresh = freshState();
+      const at = fresh.keys.indexOf(key);
+      const view = at < 0 ? null : fresh.views[at];
+      const counts = idCounts(fresh.views);
+      if (view !== null && selectReason(view, counts) === null && shownIds(fresh.arranged, counts, fresh.type).has(view.id)) {
+        const id = view.id;
+        let range = [];
+        if (shift && checked) {
+          range = selectRange(fresh.arranged.active.map((v) => (isObj(v) && typeof v.id === 'string' && counts.get(v.id) === 1 ? v.id : null)), anchor, id);
+        }
+        if (range.length > 0) for (const r of range) selected.add(r);
+        else if (checked) selected.add(id);
+        else selected.delete(id);
+        anchor = id;
+        notifySelection();
+      }
+    }
+    request(); // one draw: it puts every box back to what the selection says
+  }
 
   // ---------- the task dialog ----------
   /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to the card's Edit button (looked up again when the dialog closes: a save that changes the kind or moves the card to Past rebuilds the card in place), else to `#list`. */
@@ -373,10 +454,17 @@ export function createList(doc, options = {}) {
   }
 
   /** The recorded control of a card the focus is in: the one that is focused, else `chk` (a link or a pill inside the card; an event has none, so the rule falls to Edit). */
-  const recordedControl = (li, active) => ['more', 'edit', 'dismiss', 'restore', 'top', 'swap', 'insert', 'chk'].find((name) => controlOf(li, name) === active) ?? 'chk';
+  const recordedControl = (li, active) => ['sel', 'more', 'edit', 'dismiss', 'restore', 'top', 'swap', 'insert', 'chk'].find((name) => controlOf(li, name) === active) ?? 'chk';
 
-  /** The same control of a card, else its Edit, else its ⋯, or null (the focus rule's fallback for every recorded control). */
-  const controlOrNearest = (li, name) => controlOf(li, name) ?? controlOf(li, 'edit') ?? controlOf(li, 'more');
+  /**
+   * The same control of a card, else its Edit, else its ⋯, or null (the focus rule's fallback for every recorded control). In select mode a card's box is its one visible control
+   * (the checkbox, Edit and ⋯ are hidden), so it comes first for every name; outside it a recorded `sel` has no visible box to go to and falls to Edit.
+   */
+  const controlOrNearest = (li, name) => {
+    const selecting = modelOf(li)?.selecting === true;
+    if (selecting) return controlOf(li, 'sel') ?? controlOf(li, 'edit') ?? controlOf(li, 'more');
+    return (name === 'sel' ? null : controlOf(li, name)) ?? controlOf(li, 'edit') ?? controlOf(li, 'more');
+  };
 
   function focusProbe() {
     const active = doc.activeElement;
@@ -460,6 +548,16 @@ export function createList(doc, options = {}) {
       else if (hold.seen) dropHold(key);
     }
     const { arranged, moveOf } = arrangeFresh(views, keyOf, base);
+    const counts = idCounts(views);
+    let pruned = false;
+    if (selectingOn && selected.size > 0) { // the pruning rule: only the ids of shown, selectable cards stay
+      const shown = shownIds(arranged, counts, type);
+      for (const id of [...selected]) {
+        if (shown.has(id)) continue;
+        selected.delete(id);
+        pruned = true;
+      }
+    }
     const probe = focusProbe();
 
     const wanted = new Set();
@@ -469,7 +567,8 @@ export function createList(doc, options = {}) {
       for (const view of arranged[name]) {
         const key = keyOf.get(view);
         const held = holds.has(key) && view.completed === true;
-        const model = cardModel(view, { ...base, key, held, move: moveOf.get(view) ?? null });
+        const reason = selectReason(view, counts);
+        const model = cardModel(view, { ...base, key, held, move: moveOf.get(view) ?? null, select: { on: selectingOn, selected: selectingOn && reason === null && selected.has(view.id), reason } });
         if (held) heldDrawn += 1;
         wanted.add(key);
         let entry = cards.get(key);
@@ -534,6 +633,7 @@ export function createList(doc, options = {}) {
 
     restoreFocus(probe);
     armClock(views, base.now);
+    if (pruned) notifySelection();
   }
 
   function signatureOf(state) {
@@ -725,6 +825,65 @@ export function createList(doc, options = {}) {
   };
   doc.addEventListener('visibilitychange', onVisible);
 
+  // Closing (or opening) an accordion changes what is shown: in select mode the draw prunes the selection (v1.4.3).
+  const onAccordion = () => {
+    if (selectingOn) request();
+  };
+  details.addEventListener('toggle', onAccordion);
+  pastDetails.addEventListener('toggle', onAccordion);
+
+  // ---------- the selection (v1.4.3, item 10) ----------
+  /** The selected ids that are shown, with their counts, from the FRESH views at this call (see the header's pruning rule). */
+  function selectionNow() {
+    if (!selectingOn) return Object.freeze({ on: false, ids: Object.freeze([]), tasks: 0, events: 0, inline: 0, live: 0 });
+    const fresh = freshState();
+    const shown = shownIds(fresh.arranged, idCounts(fresh.views), fresh.type);
+    const ids = [];
+    let events = 0;
+    let inline = 0;
+    let live = 0;
+    for (const view of fresh.views) {
+      if (!isObj(view) || typeof view.id !== 'string' || !selected.has(view.id) || !shown.has(view.id)) continue;
+      ids.push(view.id);
+      if (view.kind === 'event') events += 1;
+      if (view.holdsInline === true) inline += 1;
+      if (view.completed !== true && !isPastEvent(view, fresh.base.now)) live += 1;
+    }
+    return Object.freeze({ on: true, ids: Object.freeze(ids), tasks: ids.length - events, events, inline, live });
+  }
+
+  function setSelecting(on) {
+    if (typeof on !== 'boolean') throw typeError('setSelecting: on must be a boolean');
+    if (destroyed) return;
+    const changed = selectingOn !== on || selected.size > 0;
+    selectingOn = on;
+    selected.clear();
+    anchor = null;
+    if (changed) notifySelection();
+    request();
+  }
+
+  function clearSelection() {
+    if (destroyed) return;
+    const changed = selected.size > 0;
+    selected.clear();
+    anchor = null;
+    if (changed) notifySelection();
+    request();
+  }
+
+  /** The control `controlOrNearest(li, 'chk')` names, of the card whose key (its `li[data-key]`, `cardKeys`: not always its id) is `key`, gets the focus; false when there is no such card. */
+  function focusCardControl(key) {
+    if (typeof key !== 'string') throw typeError('focusCardControl: key must be a string');
+    if (destroyed) return false;
+    const fresh = freshState();
+    const entry = fresh.keys.includes(key) ? cards.get(key) : undefined;
+    const control = entry === undefined ? null : controlOrNearest(entry.li, 'chk');
+    if (control === null) return false;
+    control.focus();
+    return doc.activeElement === control; // a control in a closed accordion takes no focus
+  }
+
   applyBusyState(stateOf());
   safeDraw();
 
@@ -738,14 +897,30 @@ export function createList(doc, options = {}) {
         type: filter.state().type,
         searchOpen: bar.state().open,
         deferred,
+        selecting: selectingOn,
+        selected: selectionNow().ids,
         active: Object.freeze(keyOrder(activeUl)),
         completed: Object.freeze(keyOrder(completedUl)),
         past: Object.freeze(keyOrder(pastUl)),
       });
     },
-    openSearch(focus) {
-      bar.open(focus);
+    openSearch(focus, opener) {
+      bar.open(focus, { from: opener });
     },
+    setSelecting,
+    selecting: () => selectingOn,
+    selection: selectionNow,
+    clearSelection,
+    onSelection(fn) {
+      if (typeof fn !== 'function') throw typeError('onSelection: fn must be a function');
+      selListeners.add(fn);
+      return () => { selListeners.delete(fn); };
+    },
+    setReasonGate(fn) {
+      if (fn !== null && typeof fn !== 'function') throw typeError('setReasonGate: fn must be a function or null');
+      reasonGate = fn;
+    },
+    focusCardControl,
     openNew({ kind, today } = {}) {
       const opts = { store, raster, report: actions.report, view: null, reason: null };
       if (kind !== undefined) {
@@ -762,6 +937,10 @@ export function createList(doc, options = {}) {
       clockTimer = null;
       for (const key of [...holds.keys()]) dropHold(key);
       doc.removeEventListener('visibilitychange', onVisible);
+      details.removeEventListener('toggle', onAccordion);
+      pastDetails.removeEventListener('toggle', onAccordion);
+      selListeners.clear();
+      reasonGate = null;
       engine.destroy();
       if (scope !== null) scope.close();
       scope = null;

@@ -21,14 +21,19 @@
 //
 // v1.4.1 (item 8): `createCreatedControl({ local })` is the same controller for "Show date created" (`showCreated` of `mp.settings`, over `showCreatedOf` and
 // `showCreatedPatch`, no classic seed): `state()` is `{ on, stored, source }`, `change(on)` takes a boolean. Both share one private factory (`createSettingControl`).
+//
+// v1.4.3 (item 8): `createToolbarSearchControl({ local })` is the same controller for the toolbar Search setting (`toolbarSearch` of `mp.settings`, over `toolbarSearchOf`
+// and `toolbarSearchPatch`, no classic seed): `state()` is `{ on, stored, source }`, `change(on)` takes a boolean and writes only on a user's change (name `toolbarSearch`).
 
 import {
-  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch,
+  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch, toolbarSearchOf,
+  toolbarSearchPatch,
 } from '../core/schema.js';
 
 export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
 export const FILTER_NOT_SAVED = "Couldn't save the filter, so it applies to this page only.";
 export const CREATED_NOT_SAVED = "Couldn't save “Show date created”, so it shows on this page only.";
+export const SEARCH_NOT_SAVED = "Couldn't save “Search in the toolbar”, so it shows on this page only.";
 
 const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
 
@@ -306,6 +311,24 @@ export function createCreatedControl(options) {
     initial: false,
     valueOf: showCreatedOf,
     patchOf: showCreatedPatch,
+    check: (on) => (typeof on !== 'boolean' ? 'on must be a boolean' : null),
+  });
+}
+
+/**
+ * The toolbar Search setting's controller (v1.4.3, item 8): the twin of "Show date created"'s over `toolbarSearchOf` and `toolbarSearchPatch` (no classic seed).
+ * `state()` is `{ on, stored, source }` (a stored non-boolean shows off with `stored: false` and is never written); `change(on)` takes a boolean (else a TypeError),
+ * shows it at once, then writes through `store.mutateKey` (name `toolbarSearch`) only when it differs from what storage shows; resolves `saved`, `unchanged`,
+ * `page-only` or `failed`; `connect`, `refresh`, `refreshFromStore` and `onChange` as the created control's. It never writes at creation, at a refresh or on an event.
+ */
+export function createToolbarSearchControl(options) {
+  return createSettingControl(options, {
+    fn: 'createToolbarSearchControl',
+    field: 'on',
+    name: 'toolbarSearch',
+    initial: false,
+    valueOf: toolbarSearchOf,
+    patchOf: toolbarSearchPatch,
     check: (on) => (typeof on !== 'boolean' ? 'on must be a boolean' : null),
   });
 }
