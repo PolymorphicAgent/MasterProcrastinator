@@ -2636,8 +2636,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - Colored chips, painted through `applyUserColor()` (v1.3.6) and ordered by time; completed and dismissed styling;
     notes for undated and overdue items.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
-- [ ] **v1.5.1 — Week view**
-  - **Status (2026-12-23 16:20 UTC):** planning (maps of the code, the brief, two review lenses), then the build on `v1.5.1-week`.
+- [x] **v1.5.1 — Week view**
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
 - [ ] **v1.5.2 — Drag to reschedule**
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
@@ -3420,7 +3419,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1–v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2, v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3463,7 +3462,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
-| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 |
+| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 (week view, Month or Week remembered: done) |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |

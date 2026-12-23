@@ -1119,7 +1119,9 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   shown and resolves `#calendar` (a press stores `mp.settings.view`, as a user's does; a page that opens with a stored `view: 'calendar'` is there already); `cellOf(page, date)`
   is the month grid's `td[data-date]` (the neighbouring months' days included); `chipOf(scope, title)` is the chips of exactly this title within the page or a locator, the grid's
   and the notes' `button.chip` and the agenda's `button.wev` (one item can have a chip in several places: scope it, or take `.first()`). Import `CALENDAR_WORDS` from
-  `src/ui/calendar/model.js` for a sentence; never copy one. Unit side: **`createFakeUiDom({ live: true })`** (`tests/helpers/fake-ui-dom.js`, opt-in; its other users are
+  `src/ui/calendar/model.js` for a sentence; never copy one. **v1.5.1:** `showWeek(page)` presses Week in the calendar's Month | Week (opening the calendar first), waits
+  until the week is shown and resolves `#calendar` (a press of Week stores `mp.settings.calendarMode`; a page that opens with a stored week is there already); `dayOf(page, date)`
+  is the week's `li.wday[data-date]`; `chipOf` matches the week's `button.wev` rows too. Unit side: **`createFakeUiDom({ live: true })`** (`tests/helpers/fake-ui-dom.js`, opt-in; its other users are
   unchanged) adds what a focus and a "nothing is touched" test needs: `insertBefore`, `before`, `after`, `classList`, `hasAttribute`; `fire` bubbles with `event.target`;
   `closest` for tags and classes; a moved or removed element drops the focus to `body`; `w.changes()` counts the writes to elements in the page; `w.media.set(narrow)` flips
   `matches` and fires `change`.
