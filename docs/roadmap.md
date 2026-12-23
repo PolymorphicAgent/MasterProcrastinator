@@ -2587,7 +2587,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - the files of bulk-deleted items survive 24 hours (fake clock) and are freed after that, unless Undo brought
       their items back.
 - [ ] **v1.4.4 — Saved tiles and defaults** ★
-  - **Status (2026-12-23 09:31 UTC):** building on `v1.4.4-tiles`: Parts 1–5 and 6a–6d (code, Settings defaults, e2e specs incl. tiles-tabs TT1–TT6, the matrix at 30 scenes / 900 PNGs) done; Integrate (the full test run) running, resumed after a usage-limit pause.
+  - **Status (2026-12-23 09:46 UTC):** built and integrated on `v1.4.4-tiles` (unit 5787, server 501, e2e 4630 passed with 2 load-class failures that pass alone, matrix 900 PNGs); review running (four Sonnet reviewers plus the Opus whole-version reviewer), then the fix loop and Finalize.
   - Saved color and icon tiles (O10, O11, U5):
     - apply, "save current", and remove with × or the keyboard, with Undo;
     - color tiles are painted through `applyUserColor()` (v1.3.6);
