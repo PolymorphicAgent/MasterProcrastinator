@@ -568,6 +568,17 @@ describe('createMonth', () => {
     assert.equal(m.title().textContent, 'February 2027');
   });
 
+  test('a press after a month\'s end that no draw has seen yet steps from the grid by the day of the press', () => {
+    mock.timers.setTime(at(2026, 12, 31, 23, 59));
+    const m = mount();
+    m.next();
+    assert.equal(m.title().textContent, 'January 2027');
+    mock.timers.setTime(at(2027, 1, 1, 0, 0)); // no refresh: the list's clock has not woken
+    m.prev();
+    assert.equal(m.title().textContent, 'December 2026');
+    assert.equal(m.month.state().following, false);
+  });
+
   test('a draw never throws: the error comes from a timer, and the next draw is done again', () => {
     const m = mount({ list: [task('a', { title: 'A' })] });
     const real = Object.getOwnPropertyDescriptor(m.s, 'list').value;

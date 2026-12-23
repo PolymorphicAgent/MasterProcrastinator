@@ -73,7 +73,6 @@ export function createMonth(doc, options = {}) {
   let chosen = null; // { year, month }, or null: following today's
   let picked = null; // a date
   let drawnMonth = null;
-  let drawnToday = null;
   let drawn = null; // what the last draw depended on, as one string
   /** place -> key -> { li, btn, signature }: the chips in the page. */
   const chips = Object.fromEntries(PLACES.map((place) => [place, new Map()]));
@@ -348,7 +347,6 @@ export function createMonth(doc, options = {}) {
     const month = shownMonth(chosen, today);
     if (drawnMonth !== null && !sameMonth(drawnMonth, month)) picked = null;
     drawnMonth = month;
-    drawnToday = today;
     const views = store.tasks().views;
     const model = calendarModel(views, { year: month.year, month: month.month, selected: selectedDay(picked, month, today), today, now });
     const narrow = media.matches === true;
@@ -376,10 +374,10 @@ export function createMonth(doc, options = {}) {
 
   // ---------- the presses ----------
 
-  /** ‹ (-1), Today (0) and › (1); each drops the picked day. The step is from the month in the grid. */
+  /** ‹ (-1), Today (0) and › (1); each drops the picked day. The step is from the month in the grid; today is read at the press. */
   function navigate(delta) {
     if (destroyed || !shown || drawnMonth === null) return;
-    chosen = delta === 0 ? null : stepMonth(drawnMonth, delta, drawnToday);
+    chosen = delta === 0 ? null : stepMonth(drawnMonth, delta, localDate(Date.now()));
     picked = null;
     safeDraw();
   }
