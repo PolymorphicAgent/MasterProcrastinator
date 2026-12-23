@@ -286,8 +286,8 @@ test('BK3. Set color gives every selected item, an event too, the swatch\'s valu
 
   await undoButton(page).click();
   await expect(bulkToast(page)).toHaveCount(0);
+  await expect.poll(async () => (await storedList(page)).map(bare), { message: 'the Undo restored the list' }).toEqual(seeded.map(bare));
   const back = await storedList(page);
-  expect(back.map(bare)).toEqual(seeded.map(bare));
   expect(Object.hasOwn(back.find((t) => t.id === 't_d'), 'color'), 'the absent color is removed again').toBe(false);
   await expect.poll(() => cardOfApp(page, 'Delta').first().evaluate((el) => el.style.getPropertyValue('--c'))).toBe('');
   await expect(b.count).toHaveText(WORDS.selectedCount(4));
