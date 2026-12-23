@@ -22,6 +22,7 @@ import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/setti
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
+import { EDGE } from '../../../src/ui/pointer-drag.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -283,6 +284,44 @@ export const cellOf = (page, date) => page.locator(`#calendar td[data-date="${da
  * can have a chip in several places, and a title that repeats gives several: scope them, or take `.first()`.
  */
 export const chipOf = (scope, title) => scope.locator(`:is(button.chip, button.wev):has(> .ctt:text-is(${JSON.stringify(title)}))`);
+
+/**
+ * Make two points of the page ready for a held pointer (v1.5.2): scroll so that the middle between the centres of the locators `from` and `to` is as near the middle
+ * of the band (the header's bottom to `innerHeight`) as the page scrolls, read both boxes again and assert that both centres are at least `EDGE` inside the band, so
+ * nothing autoscrolls under the pointer. Resolves the two centres, `{ from: { x, y }, to: { x, y } }`. Each locator must match one element.
+ */
+export async function bandPoints(page, from, to) {
+  const centre = async (locator) => {
+    const b = await locator.boundingBox();
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const band = () => page.evaluate(() => ({ top: Math.max(0, document.querySelector('.app-header').getBoundingClientRect().bottom), bottom: window.innerHeight }));
+  for (let pass = 0; pass < 2; pass += 1) { // twice: the header's bottom can change once the page has scrolled
+    const { top, bottom } = await band();
+    const by = ((await centre(from)).y + (await centre(to)).y) / 2 - (top + bottom) / 2;
+    await page.evaluate((dy) => window.scrollBy({ top: dy, left: 0, behavior: 'instant' }), by);
+  }
+  const points = { from: await centre(from), to: await centre(to) };
+  const { top, bottom } = await band();
+  for (const { y } of [points.from, points.to]) {
+    expect(y, 'a point of the drag is clear of the top edge zone').toBeGreaterThanOrEqual(top + EDGE);
+    expect(y, 'a point of the drag is clear of the bottom edge zone').toBeLessThanOrEqual(bottom - EDGE);
+  }
+  return points;
+}
+
+/**
+ * A drag with the mouse in the calendar (v1.5.2): press the middle of `chip` (a locator: a chip, a row or a grip), move to the middle of `day` (a day's cell or
+ * `li.wday`) in steps and release; `bandPoints` scrolls first. `{ hold: true }` leaves the button down (the caller ends it). Resolves the drop point `{ x, y }`.
+ */
+export async function dragChip(page, chip, day, { hold = false } = {}) {
+  const { from, to } = await bandPoints(page, chip, day);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  if (!hold) await page.mouse.up();
+  return to;
+}
 
 /**
  * A seed's `local` with `mp.settings` set to the fixture's own `mp.settings` (an object, or `{}` when it has none) merged with `patch` (v1.4.0; the
