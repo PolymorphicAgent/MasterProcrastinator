@@ -16,7 +16,7 @@
 //   actions.complete(key, checked), actions.dismiss(key), actions.restore(key), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
 //   actions.moveToTop(key), actions.moveToBottom(key), actions.swap(key, otherKey)
 //                            each resolves the store's result, or null (the item is not found, or an error was thrown again from a timer); never rejects
-//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: (a live card: Move to top, Move to bottom, Swap with…, a separator,) Duplicate, Set color… with the six swatches, Delete
+//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: (a live card: Move to top, Move to bottom, Swap with…, a separator,) Duplicate, Set color… with the six swatches and the saved colors, Delete
 //   actions.openSwap(anchor, key, { focus })     the swap picker (v1.4.2): one item per other live card, or null (a toggle; a source that can't swap shows its reason)
 //   actions.report(result, action, title, undo, other)  the toast of a result (the drop uses it for a refusal of its own); `other` is a swap's second title
 //
@@ -39,14 +39,14 @@
 // that is not an event writes nothing and shows nothing; Restore also writes nothing once the event is over (`isEventOver` at `Date.now()`: it went over between
 // the draw and the click, and the clock's draw removes the button). `complete` refuses an event view the same quiet way.
 
-import { SWATCHES } from '../theme/presets.js';
-import { isEventOver } from '../core/schema.js';
+import { ITEM_FIELDS, KEYS, hex6, isEventOver } from '../core/schema.js';
 import { undoDuplicate, undoMoves, undoRemoval, undoSwap, undoUpdates } from '../core/undo.js';
 import { DATA_WORDS } from './data-model.js';
 import { confirmDialog, openDialog } from './dialogs.js';
 import { openMenu, closeMenu, isMenuOpen } from './menus.js';
 import { showToast } from './toasts.js';
 import { WORDS, resultText } from './list-model.js';
+import { colorChoices } from './tile-model.js';
 
 const typeError = (fn, what) => new TypeError(`${fn}: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -94,7 +94,7 @@ export function createActions(doc, options = {}) {
   if (peers !== undefined && typeof peers !== 'function') throw typeError('createActions', 'peers must be a function');
   if (onMenu !== undefined && typeof onMenu !== 'function') throw typeError('createActions', 'onMenu must be a function');
   const ask = options.ask ?? (typeof onExport === 'function' ? (opts) => askWithExport(doc, opts, onExport) : (opts) => confirmDialog(doc, opts));
-  if (!isObj(store) || ['tasks', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'].some((n) => typeof store[n] !== 'function')) {
+  if (!isObj(store) || ['tasks', 'group', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'].some((n) => typeof store[n] !== 'function')) {
     throw typeError('createActions', 'store must be a store');
   }
   if (typeof lookup !== 'function') throw typeError('createActions', 'lookup must be a function');
@@ -372,17 +372,19 @@ export function createActions(doc, options = {}) {
       { label: WORDS.menuSwap, disabled: model.swapReason !== null, reason: model.swapReason ?? undefined, onSelect: () => { openSwap(anchor, key, { focus: 'first' }); } },
       '-',
     ];
+    // v1.4.4: the swatches and then the saved colors, read at this open; a color in another spelling is the same color
+    const color = ITEM_FIELDS.color.valid(model.color) ? hex6(model.color) : null;
     const items = [
       ...moves,
       { label: WORDS.menuDuplicate, disabled: blocked, reason, onSelect: () => { duplicate(key); } },
       { heading: WORDS.menuSetColor },
-      ...SWATCHES.map((s) => ({
-        swatch: s.value,
-        label: s.name,
-        checked: typeof model.color === 'string' && model.color.toLowerCase() === s.value,
+      ...colorChoices(store.group(KEYS.tiles)).map((c) => ({
+        swatch: c.value,
+        label: c.label,
+        checked: color === hex6(c.value),
         disabled: blocked,
         reason,
-        onSelect: () => { setColor(key, s.value); },
+        onSelect: () => { setColor(key, c.value); },
       })),
       '-',
       {
