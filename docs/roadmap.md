@@ -2574,7 +2574,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - an item whose inline files haven't moved (§4.4) can't be moved, swapped or chosen as a swap target, and the
       controls say why.
 - [ ] **v1.4.3 — Multi-select and bulk actions** ★ (bulk Delete is the app's largest destructive action)
-  - **Status (2026-12-23 00:32 UTC):** building on `v1.4.3-bulk`: Parts 1–6b done (store, models, toolbar and Search, selection, select mode, page, app e2e, two-tab and 24 h file e2e); Part 6c (the matrix, 870 PNGs) running, then Integrate. Paused about 3 hours by a usage limit.
+  - **Status (2026-12-23 01:18 UTC):** built on `v1.4.3-bulk` (unit 5605, server 501, e2e 4559 passed with 0 failed, matrix 870 PNGs); review running (four Sonnet reviewers and the Opus whole-version reviewer).
   - Select in the toolbar, and "Select items" in the toolbar ⋯ (F3); click and shift-click.
   - The bulk bar (§5): Complete, Move ▾, Delete, Set color, each with one Undo made of inverse patches through the
     store (v1.2.4), never a snapshot. Bulk Delete queues each freed file for deferred deletion (§4.8).
