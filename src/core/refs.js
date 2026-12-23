@@ -6,7 +6,8 @@
 //     `taskRefs` / `taskFileIds` (classic's `fileRefsOf`), `tasksHolders`, `tilesHolders`, `settingsHolders` and `readBackupHolders` (a
 //     complete view or not: "complete for holders").
 //   - `mp.protectedFiles`: `readProtected`, `recomputeProtected` (derived from every holder; it shrinks only on a complete view),
-//     `protectFiles` and `withProtection` (the union of the old and new holders is written before any reference leaves `hw.tasks`).
+//     `protectFiles` and `withProtection` (the union of the old and new holders is written before any reference leaves `hw.tasks`), and
+//     `holdFiles` (v1.4.4: protect, then look that the records exist, before a new reference to them is written).
 //   - The queue `mp.pendingDeletes` (frozen format `[{ id, notBefore }]`): classic's pure queue functions ported word for word, and
 //     `queueFileDeletes`.
 //   - The processor `processDueDeletes` (classic's `runDueDeletes` rule for rule, plus v2's holders) and `runFileMaintenance`, which is
@@ -312,6 +313,36 @@ export function withProtection(held, env, ids, commit) {
   const protect = protectFiles(held, env, ids);
   if (protect.status === 'failed') return { status: 'failed', stage: 'protect', cause: protect.cause, error: protect.error };
   return { status: 'committed', protect, result: commit() };
+}
+
+/**
+ * The look before a write that adds a reference to records that already exist (in-lock; v1.4.4): `protectFiles` FIRST, then `files.get(id)`
+ * for each id (each with the store's deadline), then the token. The order matters: classic takes no lock, so a look before the protect would
+ * leave a window in which its processor deletes the record. The caller writes in the same hold, and a caller whose write did not land runs
+ * `recomputeProtected` before the hold ends when `added` (an id only `mp.protectedFiles` held is not queued when a later recompute drops it).
+ * Resolves `{ status: 'held' }`, `{ status: 'gone', ids }` (no record) or `{ status: 'failed', stage: 'protect' | 'look', cause, error? }`
+ * (`cause` 'lock' when the token died), each with `added`: whether the protect wrote. No file store: a failed look, nothing written.
+ */
+export async function holdFiles(held, env, ids) {
+  assertEnv(held, env, 'holdFiles');
+  if (!Array.isArray(ids) || !ids.every(isFileId)) throw fail('holdFiles', 'ids must be an array of file ids');
+  if (env.files === null) return { status: 'failed', stage: 'look', cause: 'unavailable', added: false };
+  const protect = protectFiles(held, env, ids);
+  if (protect.status === 'failed') return { status: 'failed', stage: 'protect', cause: protect.cause, error: protect.error, added: false };
+  const added = protect.status === 'written';
+  const gone = [];
+  for (const id of ids) {
+    let record;
+    try {
+      record = await env.files.get(id);
+    } catch (err) {
+      guard(err);
+      return { status: 'failed', stage: 'look', cause: causeOf(err), error: err, added };
+    }
+    if (!isHeld(held)) return { status: 'failed', stage: 'look', cause: 'lock', added };
+    if (record === undefined || record === null) gone.push(id);
+  }
+  return gone.length > 0 ? { status: 'gone', ids: gone, added } : { status: 'held', added };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -24,7 +24,7 @@ import { createBackup } from '../../src/core/backups.js';
 import { openFileStore } from '../../src/core/db.js';
 import { backupIdOf } from '../../src/core/ids.js';
 import {
-  HOLDERS, protectFiles, readBackupHolders, readProtected, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders,
+  HOLDERS, holdFiles, protectFiles, readBackupHolders, readProtected, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders,
   taskFileIds, taskRefs, tasksHolders, tilesHolders, withProtection,
 } from '../../src/core/refs.js';
 
@@ -653,6 +653,83 @@ describe('protection before removal', () => {
     const b = await fresh.tab();
     assert.deepEqual(await inLock((held) => protectFiles(held, b.env, ['x'])), { status: 'noop' });
     assert.equal(fresh.read('mp.protectedFiles'), null, 'never created for nothing');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v1.4.4, item 2. Mutations this block must fail on (scratch copy, never committed): the look before the protect.
+describe('holdFiles (v1.4.4)', () => {
+  const rec = (id) => ({ id, blob: blob(id), name: id, type: 'text/plain' });
+  const hold = (a, list) => finish(withTasksLock((held) => holdFiles(held, a.env, list)), 11000);
+  const gets = (w) => w.fake.log.filter((e) => e.ops?.includes('get')).flatMap((e) => e.keys);
+
+  test('held: the protected set is written before the first get, and added says so', async () => {
+    const w = world({ initial: { 'mp.protectedFiles': ids('f_old') }, records: [rec('f_a'), rec('f_b')] });
+    const a = await w.tab();
+    let atFirstGet;
+    w.fake.onRequest = ({ op }) => {
+      if (op === 'get' && atFirstGet === undefined) atFirstGet = w.read('mp.protectedFiles');
+      return undefined;
+    };
+    assert.deepEqual(await hold(a, ['f_a', 'f_b']), { status: 'held', added: true });
+    assert.equal(atFirstGet, '["f_a","f_b","f_old"]', 'protected before the first look');
+    assert.deepEqual(gets(w), ['f_a', 'f_b']);
+    assert.equal(w.read('mp.protectedFiles'), '["f_a","f_b","f_old"]');
+    assert.deepEqual(await hold(a, ['f_a']), { status: 'held', added: false }, 'already protected: nothing written');
+  });
+
+  test('gone: the ids with no record, after every look; a stored set that is unreadable protects already and is left alone', async () => {
+    const w = world({ records: [rec('f_a')] });
+    const a = await w.tab();
+    assert.deepEqual(await hold(a, ['f_x', 'f_a', 'f_y']), { status: 'gone', ids: ['f_x', 'f_y'], added: true });
+    w.set('mp.protectedFiles', '{');
+    assert.deepEqual(await hold(a, ['f_a']), { status: 'held', added: false });
+    assert.equal(w.read('mp.protectedFiles'), '{');
+  });
+
+  test('a get that rejects or times out is a failed look, and the next id is not asked', async () => {
+    const w = world({ records: [rec('f_a'), rec('f_b')] });
+    const a = await w.tab();
+    w.fake.onRequest = ({ op }) => (op === 'get' ? { kind: 'error', name: 'UnknownError' } : undefined);
+    const bad = await hold(a, ['f_a', 'f_b']);
+    assert.deepEqual([bad.status, bad.stage, bad.cause, bad.added], ['failed', 'look', 'unavailable', true]);
+    assert.equal(bad.error.name, 'UnknownError');
+    w.fake.onRequest = ({ op }) => (op === 'get' ? { kind: 'never' } : undefined);
+    const slow = await hold(a, ['f_a', 'f_b']);
+    assert.deepEqual([slow.status, slow.stage, slow.cause, slow.added], ['failed', 'look', 'timeout', false]);
+    assert.equal(gets(w).filter((k) => k === 'f_b').length, 0);
+  });
+
+  test('a failed protect looks at nothing', async () => {
+    const w = world({ records: [rec('f_a')] });
+    const a = await w.tab();
+    w.origin.failWrites(({ key }) => key === 'mp.protectedFiles');
+    const result = await hold(a, ['f_a']);
+    w.origin.failWrites(null);
+    assert.deepEqual([result.status, result.stage, result.cause, result.added], ['failed', 'protect', 'full', false]);
+    assert.deepEqual(gets(w), []);
+  });
+
+  test('a token that dies during a look: failed, cause lock', async () => {
+    const w = world({ records: [rec('f_a')] });
+    const a = await w.tab();
+    let inner;
+    await finish(withTasksLock((held) => {
+      inner = holdFiles(held, a.env, ['f_a']); // not awaited: the token dies at once
+    }));
+    assert.deepEqual(await finish(inner), { status: 'failed', stage: 'look', cause: 'lock', added: true });
+  });
+
+  test('no file store is a failed look with nothing written; a bad id or token is a TypeError naming the function', async () => {
+    const w = world();
+    const n = w.nullTab();
+    assert.deepEqual(await inLock((held) => holdFiles(held, n.env, ['f_a'])), { status: 'failed', stage: 'look', cause: 'unavailable', added: false });
+    assert.equal(w.read('mp.protectedFiles'), null);
+    const a = await w.tab();
+    for (const bad of [['b_daily_5'], ['x'], 'f_a', [5]]) {
+      await assert.rejects(inLock((held) => holdFiles(held, a.env, bad)), (e) => e instanceof TypeError && /holdFiles/.test(e.message));
+    }
+    await assert.rejects(holdFiles({}, a.env, ['f_a']), (e) => e instanceof TypeError && /holdFiles/.test(e.message));
   });
 });
 
