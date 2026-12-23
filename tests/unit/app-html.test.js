@@ -18,6 +18,8 @@
 // Changes on purpose in v1.4.0 (item 13): the toolbar gains `<button type="button" id="event-button" class="ghost-btn small" aria-label="New event">＋ Event</button>`
 // before #more-button (nine buttons: the four of the banner and the five of the shell; the `hidden` count stays five) and #list's `aria-label` is
 // `Tasks and events` (the list's spoken name, told point 13).
+// Changes on purpose in v1.5.0 (items 4 to 6): `<section id="calendar" class="cal" aria-label="Calendar">` right after #list, empty (src/ui/calendar/month.js
+// fills it); layout.css hides it until the calendar view (newapp-css.test.js).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -126,7 +128,7 @@ describe('index.html, the new app', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'notices',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'calendar', 'notices',
       'search-button', 'select-button', 'bulk-bar', 'bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
@@ -198,6 +200,12 @@ describe('index.html, the new app', () => {
     assert.ok(tools !== null && tools[1].includes(`${event}\n            ${more}`), '＋ Event is right before ⋯ in .b-tools');
     assert.ok(html.indexOf(event) < html.indexOf(more), 'before #more-button');
     assert.match(html, /<section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"><\/section>/);
+  });
+
+  test('v1.5.0: #calendar is empty static markup, right after #list inside <main>', () => {
+    const html = read();
+    const main = html.match(/<main class="f-main">([\s\S]*?)<\/main>/)[1];
+    assert.match(main, /<section id="list" [^>]*><\/section>\s*<section id="calendar" class="cal" aria-label="Calendar"><\/section>/);
   });
 
   test('the top bar is aria-hidden and the strip holds the one progressbar', () => {

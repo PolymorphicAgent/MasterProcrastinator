@@ -36,6 +36,11 @@
   display: none;
 }
 
+/* v1.5.0: the calendar's section shows in the calendar view alone (an empty section would add the column's gap). */
+#app:not([data-view="calendar"]) #calendar {
+  display: none;
+}
+
 .boot-fallback {
   margin: 0;
   text-align: center;

@@ -220,6 +220,11 @@ describe('styles/', () => {
     assert.match(css, /\.rail\s*\{[^}]*display:\s*none/);
   });
 
+  test('v1.5.0: layout.css shows #calendar in the calendar view alone', () => {
+    const rules = rulesOf(readSheet('layout.css')).filter((r) => r.selector.includes('#calendar'));
+    assert.deepEqual(rules.map((r) => [squash(r.selector), squash(r.body)]), [['#app:not([data-view="calendar"]) #calendar', 'display: none;']]);
+  });
+
   test('header.css: the reserved slot, the keyframes, the reduced-motion block, the 380 px title rule and the forced-colors block', () => {
     const css = readSheet('header.css');
     assert.match(css, /\.title-slot\s*\{[^}]*width:\s*calc\(21ch \+ 3px\)/);
