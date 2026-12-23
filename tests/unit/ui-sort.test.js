@@ -24,6 +24,9 @@
 //   open without `from`; a `from` that is not an element accepted.
 // v1.5.0 (item 2), `createViewControl` (shown failing in a scratch copy, never committed): a write at creation; a write when the shown view is unchanged; the
 //   mutateKey name `filterType` instead of `view`; `change` accepting an unknown view; the field `calendarMode` dropped.
+// v1.5.1 (item 1), `createCalendarModeControl` (shown failing in a scratch copy, never committed): an unknown stored value written at creation; a write when the
+//   shown mode is unchanged; the mutateKey name `view` instead of `calendarMode`; `change` accepting an unknown mode; the field `view` dropped; a failed save
+//   putting the page back.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -31,8 +34,8 @@ import { describe, mock, test } from 'node:test';
 import { FILTER_TYPES, KEYS, readVerdict } from '../../src/core/schema.js';
 import { SORT_OPTIONS, TYPE_OPTIONS, createSearchBar } from '../../src/ui/searchbar.js';
 import {
-  CREATED_NOT_SAVED, FILTER_NOT_SAVED, SEARCH_NOT_SAVED, SORT_NOT_SAVED, VIEW_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl,
-  createToolbarSearchControl, createViewControl,
+  CREATED_NOT_SAVED, FILTER_NOT_SAVED, MODE_NOT_SAVED, SEARCH_NOT_SAVED, SORT_NOT_SAVED, VIEW_NOT_SAVED, createCalendarModeControl, createCreatedControl,
+  createFilterControl, createSortControl, createToolbarSearchControl, createViewControl,
 } from '../../src/ui/sort.js';
 
 // ---------- fakes ----------
@@ -1502,5 +1505,81 @@ describe('createViewControl', () => {
 
   test('VIEW_NOT_SAVED is the sentence of the brief', () => {
     assert.equal(VIEW_NOT_SAVED, "Couldn't save the view, so it applies to this page only.");
+  });
+});
+
+// ---------- Month | Week (v1.5.1, item 1) ----------
+
+const modeMake = (initial = {}, { connect = true } = {}) => {
+  const world = fakeLocal(initial);
+  const control = createCalendarModeControl({ local: world.local });
+  const store = fakeStore(world);
+  if (connect) control.connect(store);
+  const heard = [];
+  control.onChange((s) => heard.push(s));
+  return { world, control, store, heard };
+};
+
+describe('createCalendarModeControl', () => {
+  test('a missing options or local is a TypeError naming the function; change takes month or week and never names the value', () => {
+    assert.throws(() => createCalendarModeControl(), (e) => e instanceof TypeError && /^createCalendarModeControl: options/.test(e.message));
+    assert.throws(() => createCalendarModeControl({}), (e) => e instanceof TypeError && /createCalendarModeControl: local/.test(e.message));
+    const { control } = modeMake();
+    for (const bad of ['', 'year', 'Week', 'bogus-mode', null, undefined, 3, {}, ['week']]) {
+      assert.throws(() => control.change(bad), (e) => e instanceof TypeError && /^change: mode must be one of month, week/.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.equal(control.state().mode, 'month', 'a bad change changes nothing');
+  });
+
+  test('nothing stored shows the month (not stored), a stored mode is shown, an unknown one shows the month and is not written at creation', () => {
+    const a = modeMake();
+    assert.deepEqual({ ...a.control.state() }, { mode: 'month', stored: false, source: 'stored' });
+    assert.ok(Object.isFrozen(a.control.state()) && Object.isFrozen(a.control));
+    assert.deepEqual({ ...modeMake({ [KEYS.settings]: '{"calendarMode":"week"}' }).control.state() }, { mode: 'week', stored: true, source: 'stored' });
+    const b = modeMake({ [KEYS.settings]: '{"calendarMode":"year","view":"calendar"}' });
+    assert.deepEqual({ ...b.control.state() }, { mode: 'month', stored: false, source: 'stored' });
+    assert.equal(b.world.data.get(KEYS.settings), '{"calendarMode":"year","view":"calendar"}');
+    assert.deepEqual(b.world.writes, []);
+    assert.deepEqual(b.store.calls, []);
+    assert.equal(modeMake({ [KEYS.settings]: '{nope' }).control.state().mode, 'month', 'an unreadable key counts as absent');
+  });
+
+  test('nothing is written at creation, at refresh or on an event of any key', () => {
+    const { world, control, store } = modeMake({ [KEYS.settings]: '{"calendarMode":"week"}' });
+    control.refresh();
+    control.refreshFromStore();
+    for (const e of [{ key: KEYS.settings }, { key: 'hw.tasks' }, { key: null }, {}, null]) world.emit(e);
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
+  });
+
+  test('a choice writes only calendarMode through mutateKey named calendarMode, keeping view and every other field; the shown mode writes nothing', async () => {
+    const { world, control, store, heard } = modeMake({ [KEYS.settings]: '{"view":"calendar","x":{"a":1},"sort":"title"}' });
+    assert.deepEqual(await control.change('month'), { status: 'unchanged' });
+    assert.deepEqual(await control.change('week'), { status: 'saved' });
+    assert.deepEqual(store.calls.map((c) => [c.key, c.opts]).at(-1), [KEYS.settings, { name: 'calendarMode' }]);
+    assert.deepEqual(settingsOf(world), { view: 'calendar', x: { a: 1 }, sort: 'title', calendarMode: 'week' });
+    assert.deepEqual({ ...control.state() }, { mode: 'week', stored: true, source: 'stored' });
+    assert.deepEqual([heard.at(-1).mode, heard.at(-1).source], ['week', 'stored'], 'the listeners hear the saved mode');
+    assert.deepEqual(await control.change('week'), { status: 'unchanged' });
+    assert.deepEqual(world.writes, []);
+  });
+
+  test('another tab\'s mode is followed by the control; a failed save keeps the page\'s mode; not connected is page-only', async () => {
+    const a = modeMake();
+    a.world.data.set(KEYS.settings, '{"calendarMode":"week"}');
+    a.world.emit({ key: KEYS.settings });
+    assert.equal(a.control.state().mode, 'week');
+    const b = modeMake();
+    b.store.force = { status: 'failed', cause: 'full' };
+    assert.deepEqual(await b.control.change('week'), { status: 'failed', cause: 'full' });
+    assert.equal(b.control.state().mode, 'week');
+    const c = modeMake({}, { connect: false });
+    assert.deepEqual(await c.control.change('week'), { status: 'page-only' });
+    assert.equal(c.world.data.size, 0);
+  });
+
+  test('MODE_NOT_SAVED is the sentence of the brief', () => {
+    assert.equal(MODE_NOT_SAVED, "Couldn't save Month or Week, so it applies to this page only.");
   });
 });
