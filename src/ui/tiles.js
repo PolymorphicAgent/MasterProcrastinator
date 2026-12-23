@@ -126,7 +126,7 @@ export function createTileRow(doc, options = {}) {
     tile.addEventListener('click', () => {
       if (disposed) return;
       if (blocked !== null) onBlocked(blocked.reason);
-      else if (entry.gone) onBlocked(TILE_WORDS.tileGone);
+      else if (entry.gone) onBlocked(entry.loose ? TILE_WORDS.defaultGone : TILE_WORDS.tileGone);
       else onPick(entry.value);
     });
     tile.addEventListener('keydown', (e) => {

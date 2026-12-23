@@ -59,6 +59,7 @@ export const TILE_WORDS = Object.freeze({
   chooseIcon: 'Choose an icon first.',
   iconsDown: "File storage isn't available right now, so saved icons can't be used or changed.",
   tileGone: "This saved icon's file can't be read. Remove the tile and save the icon again.",
+  defaultGone: "The default icon's file can't be read. Choose another icon or None.", // General's loose tile: it has no × to remove
   undoGone: "Couldn't bring the icon back: its file is no longer stored.",
   unknown: "This list holds entries this version doesn't know, so it can't be changed here.",
   unreadable: "Your saved tiles and settings can't be read. See the notice under the toolbar.",

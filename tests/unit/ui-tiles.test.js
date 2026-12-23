@@ -144,10 +144,12 @@ describe('the markup', () => {
     assert.deepEqual(w.calls, [['pick', null], ['pick', 'f_d']]);
   });
 
-  test('a gone loose tile has its own name; a loose value that is saved is no second tile and takes its × back', async () => {
+  test('a gone loose tile has its own name and its own sentence; a loose value that is saved is no second tile and takes its × back', async () => {
     const w = make({ kind: 'icon', handleOf: async () => null }, { values: [], loose: 'f_d' });
     await tick();
     assert.equal(w.tiles()[0].getAttribute('aria-label'), TILE_WORDS.looseIconGone);
+    w.tiles()[0].click();
+    assert.deepEqual(w.calls, [['blocked', TILE_WORDS.defaultGone]], 'it has no × to remove: the sentence does not say so');
     assert.equal(w.crosses().length, 0);
     w.draw({ values: ['f_d'], loose: 'f_d' });
     assert.equal(w.tiles().length, 1);
