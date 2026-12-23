@@ -7,6 +7,8 @@
 // (the twice-edited case). v1.3.6's `undoDuplicate`: no compare-and-swap (the changed-copy case).
 // v1.3.7's `undoAdd`: no compare-and-swap (the changed-item case).
 // v1.4.0 (a Dismiss's Undo, `clearPastEvents`' Undo): no compare-and-swap (the classic-un-completed case); no `updatedAt` stamp (the fresh-stamp case).
+// v1.5.2 (item 1, a move to another day's Undo): `unique` ignored (the twin rows); `unique` true by default (the row without the option);
+// the date restored without the compare-and-swap (the re-dated row); the whole `before` view restored over the item (the retitled row).
 // v1.4.1 (item 1's core rows): the Undo of a task's `dueTime` / `reminders` edit: a key the edit added is removed (the `REMOVABLE_FIELDS` branch of
 // `absentTarget` dropped), a cleared value comes back.
 // v1.4.2 (item 3), each shown in a scratch copy: `undoSwap` with the fallback only (the id-less and `null` rows fail); the exchange at the recorded indexes
@@ -1192,5 +1194,95 @@ describe('an Undo of a task\'s dueTime and reminders edit (v1.4.1, item 1)', () 
     assert.equal(u.status, 'noop');
     assert.deepEqual(u.skipped[0].fields.map((f) => [f.name, f.reason]), [['reminders', 'changed']]);
     assert.equal(w.read('hw.tasks'), before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('the Undo of a move to another day (rescheduleItem, v1.5.2 item 1)', () => {
+  const EV = item('t_ev', {
+    title: 'overnight', kind: 'event', due: '2026-12-24', dueTime: '22:00', endTime: '02:00', location: 'Room 4', reminders: [60], x_future: { a: [1] },
+  });
+  const LIST = listOf(EV, item('t_b', { due: '2026-12-21' }));
+  const MOVE = { from: '2026-12-24', to: '2026-12-28' };
+
+  async function moved(list = LIST, id = 't_ev', move = MOVE) {
+    const w = storeWorld({ initial: sealedLocal(list) });
+    const a = await openTab(w);
+    const r = await finish(a.store.rescheduleItem(id, move));
+    assert.equal(r.status, 'written');
+    mock.timers.tick(5000);
+    return { w, a, r };
+  }
+
+  for (const unique of [true, false]) {
+    test(`the round trip leaves every other field byte for byte, with a fresh updatedAt (unique ${unique})`, async () => {
+      const { w, a, r } = await moved();
+      const u = await finish(undoUpdates(a.store, [r], { unique }));
+      assert.equal(u.status, 'written');
+      assert.deepEqual(u.restored, [{ id: 't_ev', fields: ['due'] }]);
+      assert.equal(w.read('hw.tasks'), JSON.stringify([{ ...EV, updatedAt: NOW + 5000 }, JSON.parse(LIST)[1]]));
+      assert.equal(w.read('hw.tasksSeal'), sealOf(w.read('hw.tasks')));
+    });
+  }
+
+  test("an absent date comes back as ''", async () => {
+    const bare = without(item('t_c'), 'due');
+    const { w, a, r } = await moved(listOf(bare), 't_c', { from: '', to: '2026-12-28' });
+    const u = await finish(undoUpdates(a.store, [r], { unique: true }));
+    assert.equal(u.status, 'written');
+    assert.equal(readJSON(w, 'hw.tasks')[0].due, '');
+  });
+
+  test('re-dated since: skipped, and nothing is written', async () => {
+    const { w, a, r } = await moved();
+    otherTab(w, [{ ...readJSON(w, 'hw.tasks')[0], due: '2026-12-30' }, JSON.parse(LIST)[1]]);
+    await settle(400);
+    const before = w.read('hw.tasks');
+    const writes = storeWrites(w).length;
+    const u = await finish(undoUpdates(a.store, [r], { unique: true }));
+    assert.equal(u.status, 'noop');
+    assert.deepEqual(u.skipped, [{ id: 't_ev', fields: [{ name: 'due', reason: 'changed' }] }]);
+    assert.equal(storeWrites(w).length, writes);
+    assert.equal(w.read('hw.tasks'), before);
+  });
+
+  test('retitled since: the date goes back and the new title stays', async () => {
+    const { w, a, r } = await moved();
+    otherTab(w, [{ ...readJSON(w, 'hw.tasks')[0], title: 'retitled' }, JSON.parse(LIST)[1]]);
+    await settle(400);
+    const u = await finish(undoUpdates(a.store, [r], { unique: true }));
+    assert.equal(u.status, 'written');
+    const stored = readJSON(w, 'hw.tasks')[0];
+    assert.deepEqual([stored.title, stored.due], ['retitled', '2026-12-24']);
+  });
+
+  test('a twin added ahead: unique writes nothing; without the option today\'s result (the first entry is compared)', async () => {
+    const run = async (opts) => {
+      const { w, a, r } = await moved();
+      const now = readJSON(w, 'hw.tasks');
+      const twin = { ...now[0], title: 'twin' }; // holds the date the move wrote, so only the twin rule tells it apart
+      otherTab(w, [twin, ...now]);
+      await settle(400);
+      const before = w.read('hw.tasks');
+      const writes = storeWrites(w).length;
+      const u = await finish(undoUpdates(a.store, [r], ...opts));
+      return { w, u, before, writes };
+    };
+    const skipped = await run([{ unique: true }]);
+    assert.equal(skipped.u.status, 'noop');
+    assert.deepEqual(skipped.u.skipped, [{ id: 't_ev', fields: [{ name: 'due', reason: 'repeated' }] }]);
+    assert.equal(storeWrites(skipped.w).length, skipped.writes);
+    assert.equal(skipped.w.read('hw.tasks'), skipped.before);
+    for (const opts of [[], [{}], [{ unique: false }]]) {
+      const today = await run(opts);
+      assert.equal(today.u.status, 'written', JSON.stringify(opts));
+      assert.deepEqual(readJSON(today.w, 'hw.tasks').map((t) => t.due), ['2026-12-24', '2026-12-28', '2026-12-21']);
+    }
+  });
+
+  test('the options are checked', async () => {
+    const { a, r } = await moved();
+    for (const bad of [null, 'x', [], 5]) await assert.rejects(undoUpdates(a.store, [r], bad), /undoUpdates: options must be an object/, JSON.stringify(bad));
+    await assert.rejects(undoUpdates(a.store, [r], { unique: 1 }), /undoUpdates: options\.unique must be a boolean/);
   });
 });

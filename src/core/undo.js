@@ -3,9 +3,10 @@
 // Each function takes the store and the result(s) of the action it undoes, makes ONE store write and resolves the store's result with
 // what the undo did. The UI keeps the results while its toast is shown (v1.3.2).
 //
-//   - `undoUpdates(store, results)`: the inverse of `updateItem` results (`before` and `after`). A field goes back only while the fresh
-//     item still holds what the action wrote (a compare-and-swap per field): a field another tab or action changed since is kept and
-//     reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3).
+//   - `undoUpdates(store, results, { unique })`: the inverse of `updateItem` (and v1.5.2 `rescheduleItem`) results (`before` and `after`). A field
+//     goes back only while the fresh item still holds what the action wrote (a compare-and-swap per field): a field another tab or action
+//     changed since is kept and reported. The restored item gets one fresh `updatedAt` (an undo is a content change, §4.3). `unique: true`
+//     (v1.5.2) skips an item whose id more than one entry holds.
 //   - `undoRemoval(store, removed)`: `reinsertItems`, each item back at its recorded index while the list is still `size` long and holds none
 //     of the items, else at its recorded neighbour; byte for byte, stamping nothing.
 //   - `undoMoves(store, results)`: each `moveItem` result's `from` place, in reverse order, stamping nothing.
@@ -147,19 +148,25 @@ function absentTarget(name) {
 }
 
 /**
- * Undoes `updateItem` results (each `written`, with `id`, `before: { values, absent }` and `after: { values, absent }`) in one `mutateTasks`
+ * Undoes `updateItem` (and `rescheduleItem`) results (each `written`, with `id`, `before: { values, absent }` and `after: { values, absent }`) in one `mutateTasks`
  * write, handling the results in reverse order on the freshly read list. A field is restored only while the item still holds what the
  * action wrote (present with the same JSON, or absent); otherwise it is skipped with reason `'changed'`. `completed` and `completedAt` are
  * restored together or skipped together. An inline item is skipped whole (`'inline'`), a leftover legacy inline key `'legacy'`, a name
  * no rule restores `'unknown'`, an attachments list `attachmentsInverse` can't restore `'attachments'`, and an item `patchItem` refuses
  * `'refused'`. The restored item gets one fresh `updatedAt` for the whole undo; `id` and `updatedAt` are never restored.
  *
+ * `unique: true` (v1.5.2, optional; default false) skips an item whose id more than one object entry holds (reason `'repeated'` for every field):
+ * the first entry might not be the one the action wrote.
+ *
  * Resolves the store's result plus `{ restored: [{ id, fields }], skipped: [{ id, fields: [{ name, reason }] }], missing: [ids] }` (all
  * three empty on a refusal or a failure); `noop` when nothing was restored.
  */
-export async function undoUpdates(store, results) {
+export async function undoUpdates(store, results, options = {}) {
   checkStore('undoUpdates', store, ['mutateTasks']);
   checkUpdateResults(results);
+  if (!isObj(options) || Array.isArray(options)) throw fail('undoUpdates', 'options must be an object');
+  const { unique = false } = options;
+  if (typeof unique !== 'boolean') throw fail('undoUpdates', 'options.unique must be a boolean');
   let report = { restored: [], skipped: [], missing: [] };
   let ran = false;
   const apply = (list) => {
@@ -178,7 +185,9 @@ export async function undoUpdates(store, results) {
       const names = [...new Set([...Object.keys(r.before.values), ...r.before.absent])].filter((n) => n !== 'updatedAt' && n !== 'id');
       const skipped = [];
       const wanted = [];
-      if (holdsInlineData(item)) {
+      if (unique && sharesId(list, r.id)) {
+        for (const name of names) skipped.push({ name, reason: 'repeated' });
+      } else if (holdsInlineData(item)) {
         for (const name of names) skipped.push({ name, reason: 'inline' });
       } else {
         for (const name of names) {
