@@ -900,6 +900,17 @@ describe('leaving select mode gives the focus back', () => {
     assert.deepEqual(calls.slice(-2), [['setSelecting', false], ['focus', 't_a']]);
   });
 
+  test('the card is handed over by its key as the card holds it, not by an id: a key with an escape (`t\\#1`, `a\\\\b`) arrives unchanged (O13-1)', async () => {
+    for (const key of ['t\\#1', 'a\\\\b', 't@2', '@3']) {
+      const m = await mount();
+      m.page.li.setAttribute('data-key', key);
+      m.select.on();
+      m.page.box.focus();
+      m.select.off();
+      assert.deepEqual(m.list.s.calls.slice(-2), [['setSelecting', false], ['focus', key]], key);
+    }
+  });
+
   test('from inside the bar (Cancel, Esc there) to ☑ Select', async () => {
     const m = await mount();
     m.select.on();

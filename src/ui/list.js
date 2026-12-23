@@ -14,7 +14,7 @@
 //   list.clearSelection() empties the selection (select mode stays on) and the anchor
 //   list.onSelection(fn)  `fn()` is called after every change of the mode or the selection, a prune included; returns `off`
 //   list.setReasonGate(fn)  while `fn()` is true, a blocked control's `onBlocked` shows no toast (select mode's Undo guard: a refusal never ends the Undo before it); `null` removes the gate
-//   list.focusCardControl(id)  gives the focus to the control of the card of `id` the focus rule would (`controlOrNearest(li, 'chk')`: a task's checkbox, else Edit, else ⋯; in select mode its box);
+//   list.focusCardControl(key)  gives the focus to the control of the card with the key `key` (`li[data-key]`, `cardKeys`) the focus rule would (`controlOrNearest(li, 'chk')`: a task's checkbox, else Edit, else ⋯; in select mode its box);
 //                         true when the control took the focus, false when there is no such card or the control can't (a closed accordion)
 //   list.destroy()        ends every subscription, timer and listener; later calls do nothing
 //   `onExport` (v1.3.8, item 21, optional): the page's one exporter; with it the inline Delete question gains an Export button (actions.js); absent: no button.
@@ -872,13 +872,12 @@ export function createList(doc, options = {}) {
     request();
   }
 
-  /** The control `controlOrNearest(li, 'chk')` names, of the card whose view holds `id`, gets the focus; false when there is no such card. */
-  function focusCardControl(id) {
-    if (typeof id !== 'string') throw typeError('focusCardControl: id must be a string');
+  /** The control `controlOrNearest(li, 'chk')` names, of the card whose key (its `li[data-key]`, `cardKeys`: not always its id) is `key`, gets the focus; false when there is no such card. */
+  function focusCardControl(key) {
+    if (typeof key !== 'string') throw typeError('focusCardControl: key must be a string');
     if (destroyed) return false;
     const fresh = freshState();
-    const at = fresh.views.findIndex((v) => isObj(v) && v.id === id);
-    const entry = at < 0 ? undefined : cards.get(fresh.keys[at]);
+    const entry = fresh.keys.includes(key) ? cards.get(key) : undefined;
     const control = entry === undefined ? null : controlOrNearest(entry.li, 'chk');
     if (control === null) return false;
     control.focus();

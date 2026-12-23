@@ -4321,7 +4321,7 @@ describe('v1.4.3: the list\'s selection and select mode (item 10)', () => {
     assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'edit'), 'select mode is off: Edit');
   });
 
-  test('focusCardControl(id): a task\'s checkbox, an event\'s Edit, and in select mode the box; false for a card that is not there', () => {
+  test('focusCardControl(key): a task\'s checkbox, an event\'s Edit, and in select mode the box; false for a card that is not there', () => {
     const list = [task('a', { title: 'Alpha' }), ev('e1', { title: 'Standup' }), task('x', { title: 'Done', completed: true, completedAt: NOW })];
     const m = mount({ list });
     assert.equal(m.ui.focusCardControl('a'), true);
@@ -4335,6 +4335,19 @@ describe('v1.4.3: the list\'s selection and select mode (item 10)', () => {
     assert.equal(m.ui.focusCardControl('nope'), false);
     assert.equal(m.doc.activeElement, m.doc.body, 'nothing focused');
     assert.throws(() => m.ui.focusCardControl(3), /^TypeError: createList: focusCardControl/);
+  });
+
+  test('focusCardControl takes the card\'s key: an id holding #, @ or a backslash has a different key and still gets the focus (O13-1)', () => {
+    const list = [task('t#1', { title: 'Hash' }), task('a\\b', { title: 'Slash' }), task('t@2', { title: 'At' })];
+    const m = mount({ list });
+    m.ui.setSelecting(true);
+    for (const [id, title] of [['t#1', 'Hash'], ['a\\b', 'Slash'], ['t@2', 'At']]) {
+      const key = m.card(title).getAttribute('data-key');
+      assert.notEqual(key, id, `${title}: the key differs from the id`);
+      m.doc.activeElement = m.doc.body;
+      assert.equal(m.ui.focusCardControl(key), true, `${title}: found by its key`);
+      assert.equal(m.doc.activeElement, sel(m, title), `${title}: its box has the focus`);
+    }
   });
 
   test('setReasonGate: while it answers true a blocked box or card shows no toast; null shows it again; a non-function is a TypeError', () => {

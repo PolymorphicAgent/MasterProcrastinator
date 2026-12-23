@@ -13,7 +13,7 @@
 // the bar (a TypeError naming the first missing one). `onSelectMenu(menu)` (optional) is called with every menu this module opens (the Move and Set color menus).
 // Test seams: `options.ask` (the Delete question), `options.menu(anchor, items, opts)` and `options.toast(opts)` replace `confirmDialog`, `openMenu` and `showToast`.
 //
-// **Leaving** gives the focus back where a person was working (WCAG 2.4.3): from a card's box to that card's control (`list.focusCardControl(id)`: its checkbox, else
+// **Leaving** gives the focus back where a person was working (WCAG 2.4.3): from a card's box to that card's control (`list.focusCardControl(key)`, the key not the id: its checkbox, else
 // Edit, else ⋯), from inside the bar (Cancel, Esc there) to ☑ Select, else it stays. **The bar's room:** one `ResizeObserver` on the bar (also read after each redraw) sets
 // `--bulk-room` (the bar's height + 32 px) on `document.documentElement` with `style.setProperty`; leaving removes it.
 // **The bar** redraws on `list.onSelection`, on the store's `state` and `change` events and, while select mode is on, after any `input`, `change` or `click` of the page
