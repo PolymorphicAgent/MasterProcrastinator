@@ -25,10 +25,11 @@ import { CLASSIC_URL, classicUrl } from '../../helpers/urls.js';
 
 guard();
 
+// Changes on purpose in v1.5.0 (item 1): `formatShortTime` joins time.js (35 names).
 const TIME_NAMES = [
   'DEFAULT_ALL_DAY_TIME', 'MONTH_NAMES', 'MONTH_NAMES_SHORT', 'WEEKDAY_NAMES_SHORT',
   'addDays', 'allDayTimeOf', 'dateOfDayNumber', 'dayNumber', 'daysBetween', 'daysFrom', 'daysInMonth', 'dueInstant', 'dueState', 'eventEndInstant',
-  'formatDate', 'formatMonthTitle', 'formatShortDate', 'formatTime', 'formatTimeRange', 'formatWeekRange', 'formatWeekdayDate',
+  'formatDate', 'formatMonthTitle', 'formatShortDate', 'formatShortTime', 'formatTime', 'formatTimeRange', 'formatWeekRange', 'formatWeekdayDate',
   'instantOf', 'isDate', 'isTime', 'localDate', 'localTime', 'monthGrid', 'monthOf', 'reminderInstant', 'relativeDue', 'shiftMonth',
   'weekDates', 'weekStart', 'weekday',
 ].sort();
@@ -50,7 +51,7 @@ test('the page loads both modules with no console error, and they export exactly
   expect(names.md).toEqual(MD_NAMES);
   expect(names.time).not.toContain('default');
   expect(names.md).not.toContain('default');
-  expect(TIME_NAMES.length).toBe(34);
+  expect(TIME_NAMES.length).toBe(35);
 });
 
 // ---------- parity with classic's links, in this engine ----------
