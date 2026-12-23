@@ -52,7 +52,10 @@ describe('firstLoadPlan: one case per row of the table', () => {
     assert.deepEqual(shape(plan({ lastSeen: '1.3.9', current: '1.4.0' })), { show: 'whatsnew', why: 'update', minors: ['1.4'], mark: { version: '1.4.0' } }, 'notes for 1.4');
     assert.deepEqual(shape(plan({ lastSeen: '1.2.5', current: '1.4.0' })), { show: 'whatsnew', why: 'update', minors: ['1.4', '1.3'], mark: { version: '1.4.0' } }, 'both minors, newest first');
     assert.deepEqual(shape(plan({ lastSeen: '1.4.0', current: '1.4.2', returning: true })), { show: null, why: 'patch', minors: [], mark: { version: '1.4.2' } }, 'the notes of 1.4 never show twice across 1.4.x');
-    assert.deepEqual(shape(plan({ lastSeen: '1.3.9', current: '1.5.0' })), { show: 'whatsnew', why: 'update', minors: ['1.4'], mark: { version: '1.5.0' } }, 'no notes for 1.5 yet');
+    // Changes on purpose in v1.5.0: 1.5 has notes (this row said ['1.4'], "no notes for 1.5 yet")
+    assert.deepEqual(shape(plan({ lastSeen: '1.3.9', current: '1.5.0' })), { show: 'whatsnew', why: 'update', minors: ['1.5', '1.4'], mark: { version: '1.5.0' } }, 'notes for 1.5');
+    assert.deepEqual(shape(plan({ lastSeen: '1.4.4', current: '1.5.0' })), { show: 'whatsnew', why: 'update', minors: ['1.5'], mark: { version: '1.5.0' } });
+    assert.deepEqual(shape(plan({ lastSeen: '1.3.9', current: '1.4.4' })), { show: 'whatsnew', why: 'update', minors: ['1.4'], mark: { version: '1.4.4' } }, 'the notes of 1.5 wait for the stamp');
   });
 
   test('row 7: no usable lastSeen and welcomed "1" is silent: a welcomed user has seen the new app; the version is raised', () => {
@@ -147,8 +150,10 @@ describe('notesBetween, minorOf and compareMinors', () => {
     assert.deepEqual([...notesBetween('1.3.0', '1.3.9')], []);
     assert.deepEqual([...notesBetween('1.3.0', '1.3.0')], []);
     // Changes on purpose in v1.4.0: 1.4 has notes (these two rows said ['1.3'] and ['1.3'])
-    assert.deepEqual([...notesBetween('1.2.5', '2.0.0')], ['1.4', '1.3']);
+    // Changes on purpose in v1.5.0: 1.5 has notes
+    assert.deepEqual([...notesBetween('1.2.5', '2.0.0')], ['1.5', '1.4', '1.3']);
     assert.deepEqual([...notesBetween('1.3.9', '1.4.0')], ['1.4']);
+    assert.deepEqual([...notesBetween('1.4.4', '1.5.0')], ['1.5']);
     assert.deepEqual([...notesBetween('1.4.0', '1.4.3')], []);
     assert.deepEqual([...notesBetween('2.0.0', '2.0.1')], []);
     assert.deepEqual([...notesBetween('1.4.0', '1.3.0')], [], 'lastSeen above current');
@@ -166,7 +171,7 @@ describe('notesBetween, minorOf and compareMinors', () => {
     assert.deepEqual([...notesIn(minors, '1.2.5', '1.10.0')], ['1.10', '1.9', '1.3']);
     assert.deepEqual(minors, ['1.3', '1.9', '1.10', '2.0'], 'the input is not reordered');
     assert.throws(() => notesIn('1.3', '1.2.0', '1.3.0'), /notesIn/);
-    assert.deepEqual([...notesBetween('1.2.5', '1.10.0')], ['1.4', '1.3'], 'the real list over a minor above 9');
+    assert.deepEqual([...notesBetween('1.2.5', '1.10.0')], ['1.5', '1.4', '1.3'], 'the real list over a minor above 9');
   });
 
   test('notesBetween: both arguments must be versions', () => {
