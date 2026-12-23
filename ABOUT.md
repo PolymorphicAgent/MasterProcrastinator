@@ -28,7 +28,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 - The type filter (All types, Tasks, Events) is in the search bar and in the ⋯ menu's **Filter…**. Search also matches an event's location. Events are never counted in "x / y done".
 
 ## Calendar
-- **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week (today and the six days after it) with a row for each item; a chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
+- **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
 - The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
 
 ## Your data
