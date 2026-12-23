@@ -1125,6 +1125,12 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   unchanged) adds what a focus and a "nothing is touched" test needs: `insertBefore`, `before`, `after`, `classList`, `hasAttribute`; `fire` bubbles with `event.target`;
   `closest` for tags and classes; a moved or removed element drops the focus to `body`; `w.changes()` counts the writes to elements in the page; `w.media.set(narrow)` flips
   `matches` and fires `change`.
+- **The calendar drag's helpers (v1.5.2).** In `tests/e2e/app/support.js`: **every mouse drag in the calendar goes through `dragChip(page, chip, day, { hold })`** (`chip` a chip,
+  a row or a grip, `day` a `td` or `li.wday`): it presses the middle of `chip`, moves to the middle of `day` in steps and, without `hold`, releases; it resolves the drop point.
+  It calls `bandPoints(page, from, to)` first, which scrolls so that both points are at least `EDGE` (imported from `pointer-drag.js`) inside the band under the header, so
+  nothing autoscrolls under a held pointer. Unit side: `createFakeUiDom({ live: true })` also answers `querySelectorAll` of one `[attr]` presence selector, in document
+  order (any other selector gives `[]`), which the calendar's drag targets need; a `createMonth` test passes a fake `drag` and `reschedule` (the fake window has no `Element`,
+  so the real engine throws there).
 - **The page gives up its lock** by a `pagehide` with `persisted`: tests dispatch it themselves
   (`window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`), and its `pageshow` the same way (the page reloads).
   `preview.spec.js` test 10 plants it inside the boot (an init script on `IDBFactory.prototype.open` or `IDBDatabase.prototype.transaction`,
@@ -1248,7 +1254,7 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
     `tests/unit/touch-helper.test.js` loads it in Node over a fake page. v1.3.6 and v1.5.2 reuse it.
   - **`fake-drag-dom.js`** is the fake document of `ui-pointer-drag.test.js`: just the engine's surface (a document, a window whose `requestAnimationFrame` the
     test steps with a timestamp and whose `scrollBy` moves every rect, elements with `classList`, attributes, `closest`, `matches`, `cloneNode`, a recorded
-    `style.setProperty(name, value, priority)`), built on Node's `EventTarget`, with `fire(target, type, props)` dispatching capture, target and bubble in a
+    `style.setProperty(name, value, priority)`, and since v1.5.2 a `win.getComputedStyle` that answers each element's `touchAction`, `undefined` unless the test sets it), built on Node's `EventTarget`, with `fire(target, type, props)` dispatching capture, target and bubble in a
     browser's order and every `addEventListener` and `removeEventListener` recorded, so a test checks that the listeners balance. **Its style object refuses
     every property write and `setAttribute('style'`, `style.cssText` and an assignment to `style` throw**, so an engine that writes a style any other way fails
     (the rule "style only through `style.setProperty`"). It is not a DOM.

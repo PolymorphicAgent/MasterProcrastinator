@@ -2643,8 +2643,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
 - [x] **v1.5.1 — Week view**
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
-- [ ] **v1.5.2 — Drag to reschedule**
-  - **Status (2026-12-23 19:37 UTC):** planning (maps of the code, the brief, three review lenses incl. data safety: the calendar's first write), then the build on `v1.5.2-drag`.
+- [x] **v1.5.2 — Drag to reschedule**
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
   - Keyboard alternative: "Move to date…" in the card menu.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
@@ -3421,11 +3420,11 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O11 | Saved color tiles | v1.4.4 |
 | O12 | x / y on the progress bar | v1.3.2 |
 | O13 | Long descriptions widen the page | v1.1.4, v1.3.6 |
-| O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 |
+| O14 | Autoscroll while dragging | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2, v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2 (drag to reschedule: done), v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3458,7 +3457,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | A6 | Other users: safe migrations, open the old version | §4, §2.9, v1.3.0, switch-over (v1.3.9: done; `/v1/` and "Back to classic" in `deploy/README.md`) |
 | A7 | Dismissable events in their own section | v1.4.0 |
 | A8 | Multi-select without "add" | v1.4.3 |
-| A9 | Calendar drag to reschedule | v1.5.2 |
+| A9 | Calendar drag to reschedule | v1.5.2 (the drag and the card menu's Move to date…: done) |
 | A10 | Playwright dev tests | v1.1.0 |
 | A11 | Design: B, then F3 | v1.3.x, v1.5.3 |
 | A12 | Classic 1.1 gets the choice to stay on 1.1 or move to the new app (2026-12-05, with D2; D26) | v1.1.4, v1.1.6 (notes), switch-over (v1.3.9: the `/v1/` patch, the boot script, About's switch: done), v1.8.2 |
@@ -3488,7 +3487,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | S4 | `completedAt`, "overdue N days" | v1.1.2 (classic stamps), v1.2.1, v1.4.1 |
 | S5 | Dated exports, merge import | v1.2.5, v1.3.8 |
 | S6 | Smaller images | v1.7.0 |
-| S7 | Pointer drag with autoscroll | v1.3.5, v1.3.6, v1.5.2 |
+| S7 | Pointer drag with autoscroll | v1.3.5, v1.3.6, v1.5.2 (the calendar drag: done) |
 
 **Bugs (B)**
 
@@ -3517,7 +3516,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | B21 | **New:** an imported HTML or SVG file, opened from its pill or icon, runs script on the site | v1.1.3, v1.2.2, v1.3.7 |
 | B22 | **New:** in classic, dragging a task while the title filter is on deletes every task the filter hides, and a drop in a sorted view overwrites the manual order | v1.1.0 (`test.fail`), v1.1.2, v1.3.6 (§5) |
 | B23 | **New:** in classic, if IndexedDB fails or is slow to open, the task list stays empty in memory, and the next render, tab switch, unload or 20-minute tick saves the empty list over the stored tasks | v1.1.0 (`test.fail`), v1.1.2, v1.2.3 |
-| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.2 (the icon half), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 |
+| B24 | **New:** in classic, a legacy inline icon or attachment whose move into IndexedDB fails (e.g. storage full) is dropped, and the load saves the loss; every save also strips inline data that wasn't moved, and the export skips attachments that were never moved | v1.1.0 (`test.fail`), v1.1.2 (the icon half), v1.1.3, v1.2.3, v1.2.4, v1.2.5; UI: v1.3.6, v1.3.7, v1.3.8, v1.4.2, v1.4.3, v1.5.2 (a move of an item with unmoved inline data is refused: done) |
 | B25 | **New (v1.1.0):** in classic, every click on 🌗 throws a ReferenceError (`activeThemeId` is not declared), so the toggle does nothing | v1.1.0 (`test.fail`), v1.1.4 |
 | B26 | **New (v1.1.0):** on a phone, classic is wider than the screen: the header's title block keeps its full width (logo and title about 720 px) with the actions to its right, so the page is about 880 px wide; the header buttons start off-screen and the header intercepts real taps on them, and the list panels are about 391 px wide (their filter field and sort menu don't shrink) | v1.1.0 (`test.fail`), v1.1.4 |
 | B27 | **New (v1.1.2):** after a reload classic applies the saved sort, but the sort menu shows "Manual" (`loadLocal` never sets it); with B22's rule a stored sort would disable dragging for no visible reason | v1.1.2 |
