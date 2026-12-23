@@ -2593,6 +2593,20 @@ describe('v1.4.4: the tile rows of the dialog', () => {
     release();
     await attempt;
     assert.deepEqual(f.doc.toastTexts(), [WORDS.full]);
+    f.handle.close('x');
+    await microtasks();
+    // a blocked control says nothing either while the Save runs
+    let free;
+    const held = new Promise((r) => { free = r; });
+    const g = withTiles({ view: null, state: { ...READY, files: 'unavailable' }, save: async () => { await held; return { status: 'noop', ctx: {}, fileIds: [] }; } });
+    g.title.value = 'T';
+    const second = g.save();
+    tilesOf(iconRowOf(g))[0].click();
+    crossesOf(iconRowOf(g))[0].click();
+    saveIconBtn(g).click();
+    assert.deepEqual(g.doc.toastTexts(), []);
+    free();
+    await second;
   });
 });
 
