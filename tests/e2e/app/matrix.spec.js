@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene): every preset in thirty scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Eight tests per preset per project (240 runs, thirty PNGs per preset per project: 900), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes): every preset in thirty-two scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-two PNGs per preset per project: 960), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -8,11 +8,12 @@
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
 // is the page's theme) and the guard's cleanliness: the PNGs are what it is for. **The clock is fixed** (`page.clock.setFixedTime('2026-12-19T10:00')`, set
 // before each scene's `goto`; the one scene on the drag harness page needs none), so a due label such as "Today • due today" reads the same in every run, and
-// every scene shows cards, whose pictures (`imagesSettled`) are in before the shot.
+// every scene but the calendar's shows cards, whose pictures (`imagesSettled`) are in before
+// the shot.
 //
 // The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
 // `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
-// profile with no seen keys), `whatsnew` (`mp.lastSeenVersion` 1.3.9 with `mp.welcomed`: since the stamp 1.4.0 the 1.4 notes alone; 1.2.5 would show the 1.3 and 1.4 notes) and `about` (an empty profile that holds only the active key).
+// profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key).
 // The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), `search` (`v2-classic-edited`,
 // the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and `drag-cards` (`v1-classic-shared-files` with `hw.sort`
 // absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
@@ -63,6 +64,12 @@
 // the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
 // fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
 //
+// The ninth (`... in the calendar scenes`, v1.5.0) has two, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens:
+// event, finished and overdue chips, white, black, uncolored and other user colors, a full day of seven on Dec 21, the overdue and the undated note; at 390 px the dots and today's agenda) and `cal-day` (the mobile
+// project, 390 px: Dec 21 picked by its day button, its dots, a white, a black and an uncolored one among them, and its agenda; 1440 and 1024 px: August 2026, a month of six weeks, ‹ pressed four times, with an
+// overdue chip focused by the keyboard, so the focus ring shows where the overdue outline was). Both are shots of the whole page (`fullPage`), so the notes under the grid are in them. What changes by design in v1.5.0
+// and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
+//
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
 // scene waits for the field's texture and one frame before the shot (under reduced motion, which is emulated, the field is a static frame, and the
@@ -78,13 +85,15 @@ import { REAL_URL } from '../../helpers/urls.js';
 import { seed, readLocal } from '../../helpers/seed.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
+import { NOTES_MINORS, compareMinors, minorOf } from '../../../src/core/whatsnew.js';
 import { presetById } from '../../../src/theme/presets.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
   bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
-  savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
+  cellOf, chipOf, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
   defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile,
 } from './support.js';
 
@@ -147,6 +156,12 @@ async function openSettingsTab(page, tab) {
   return dialog;
 }
 
+/** `.9` of the last minor with notes before the stamp's own: a profile that saw it gets the notes of the stamp's minor alone (v1.5.0, so a new minor's stamp keeps the scene). */
+function seenBeforeThisMinor() {
+  const current = minorOf(stampOf().version);
+  return `${NOTES_MINORS.filter((m) => compareMinors(m, current) < 0).at(-1)}.9`;
+}
+
 /** The scenes: `seedIt(page, id)` seeds a fresh profile with `id` active, `reach(page, id)` brings the page to the scene and asserts it got there. */
 const SCENES = [
   {
@@ -199,7 +214,7 @@ const SCENES = [
   },
   {
     name: 'whatsnew',
-    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': '1.3.9' } }), // the version before the current minor's notes, so one notes document shows (v1.5.0 moves it)
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { seen: false, local: { [ACTIVE]: id, 'mp.welcomed': '1', 'mp.lastSeenVersion': seenBeforeThisMinor() } }), // one notes document: the stamp's minor
     reach: async (page) => {
       const dialog = dialogNamed(page, "What's new");
       await expect(dialog).toBeVisible();
@@ -703,6 +718,96 @@ const SELECT_SCENES = [
 ];
 
 /**
+ * The calendar scenes (v1.5.0), at `/` on a list built here with the stored view `calendar`, the matrix's clock (Sat 2026-12-19 10:00). December 2026 (Nov 29 to Jan 2, five weeks) has every chip state: events
+ * (timed, all day, over, dismissed), completed and overdue tasks, a timed task overdue today, a full day of seven items on Dec 21 (white, black and uncolored among them), a day of each neighbouring month and two
+ * undated items. August 2026 (Jul 26 to Sep 5, six weeks) has a few of its own; its open tasks are overdue, so they are in December's overdue note too.
+ */
+const due = (id, title, date, extra = {}) => plain(id, title, { due: date, ...extra });
+const event = (id, title, date, extra = {}) => due(id, title, date, { kind: 'event', ...extra });
+const done = { completed: true, completedAt: 1766000000000 };
+const calendarList = () => [
+  due('t_books', 'Return library books', '2026-11-30', done),
+  due('t_ticket', 'Pay the parking ticket', '2026-12-04', { color: '#f59e0b' }),
+  event('t_group', 'Study group', '2026-12-09', { dueTime: '17:00', endTime: '18:30', color: '#16a34a' }),
+  event('t_fair', 'Career fair', '2026-12-11', { color: '#db2777', ...done }),
+  due('t_notebook', 'Hand in the lab notebook', '2026-12-14', { color: '#ffffff' }),
+  due('t_form', 'Submit the form', '2026-12-19', { dueTime: '09:00', color: '#0ea5e9' }),
+  event('t_sync', 'Team sync', '2026-12-19', { dueTime: '14:00', endTime: '16:00' }),
+  event('t_library', 'Library day', '2026-12-19', { color: '#84cc16' }),
+  due('t_registrar', 'Call the registrar about the spring schedule', '2026-12-21', { color: '' }),
+  due('t_poster', 'Print the poster', '2026-12-21', { color: '#ffffff' }),
+  due('t_ink', 'Black ink', '2026-12-21', { color: '#000000' }),
+  due('t_stamps', 'Buy stamps', '2026-12-21', { color: '#84cc16', ...done }),
+  event('t_bookfair', 'Book fair', '2026-12-21', { color: '#db2777' }),
+  event('t_standup', 'Standup', '2026-12-21', { dueTime: '09:00', endTime: '09:15', color: '#0ea5e9' }),
+  due('t_report', 'Write the lab report', '2026-12-21', { dueTime: '13:30' }),
+  event('t_concert', 'Concert', '2026-12-24', { dueTime: '20:00', color: '#f97316' }),
+  event('t_brunch', 'New Year brunch', '2027-01-01', { dueTime: '11:00', color: '#14b8a6' }),
+  plain('t_juggle', 'Learn to juggle', { color: '#14b8a6' }),
+  event('t_dinner', 'Dinner with Sam', '', { color: '#f97316' }),
+  due('t_lease', 'Renew the lease', '2026-07-28', done),
+  due('t_router', 'Return the router', '2026-08-03', { color: '#0ea5e9' }),
+  event('t_orient', 'Orientation', '2026-08-12', { dueTime: '10:00', endTime: '12:00', color: '#16a34a' }),
+  due('t_keys', 'Pick up the keys', '2026-08-12', { color: '#ffffff' }),
+  due('t_desk', 'Build the desk', '2026-08-12', done),
+  event('t_movein', 'Move-in day', '2026-08-20', { color: '#f97316' }),
+  due('t_syllabus', 'Read the syllabus', '2026-09-02', { color: '#000000' }),
+];
+const seedCalendar = (page, id) => seedList(page, calendarList(), { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ view: 'calendar' }) } });
+
+const calendarChips = (page, selector) => page.locator(`#calendar td button.chip${selector}`);
+const calendarTitle = (page) => page.locator('#calendar .cal-title');
+const BUSY_DAY = '2026-12-21';
+
+const CALENDAR_SCENES = [
+  {
+    name: 'cal-month',
+    fullPage: true,
+    seedIt: seedCalendar,
+    reach: async (page) => {
+      await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
+      await expect(calendarTitle(page)).toHaveText('December 2026');
+      for (const state of ['.ev', '.done', '.od']) expect(await calendarChips(page, state).count(), `a ${state} chip`).toBeGreaterThan(0);
+      await expect(cellOf(page, BUSY_DAY).locator('button.chip')).toHaveCount(7);
+      await expect(page.locator('#calendar .cal-note.overdue button.chip').first()).toBeVisible();
+      await expect(page.locator('#calendar .cal-note.undated button.chip')).toHaveCount(2);
+      // a phone lists today under the month
+      await expect(page.locator('#calendar .day-agenda button.wev')).toHaveCount(page.viewportSize().width <= 640 ? 3 : 0);
+    },
+  },
+  {
+    name: 'cal-day',
+    fullPage: true,
+    seedIt: seedCalendar,
+    reach: async (page) => {
+      await expect(calendarTitle(page)).toHaveText('December 2026');
+      if (page.viewportSize().width <= 640) {
+        const day = cellOf(page, BUSY_DAY).locator('button.day');
+        await day.click();
+        await expect(day).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('#calendar .day-agenda button.wev')).toHaveCount(7);
+        for (const title of ['Print the poster', 'Black ink', 'Call the registrar about the spring schedule']) {
+          await expect(chipOf(cellOf(page, BUSY_DAY), title), `the dot of ${title}`).toBeVisible();
+        }
+        await page.mouse.move(2, 2);
+        return;
+      }
+      const back = page.locator('#calendar').getByRole('button', { name: CALENDAR_WORDS.prev, exact: true });
+      for (let i = 0; i < 4; i += 1) await back.click();
+      await expect(calendarTitle(page)).toHaveText('August 2026');
+      await expect(page.locator('#calendar .cal-grid tbody tr')).toHaveCount(6);
+      await page.mouse.move(2, 2); // the presses left the pointer on ‹
+      const chip = chipOf(cellOf(page, '2026-08-03'), 'Return the router');
+      await expect(chip).toHaveClass(/\bod\b/);
+      await page.keyboard.press('Shift'); // the last input is the keyboard, so the focus ring (:focus-visible) shows
+      await chip.focus();
+      await expect(chip).toBeFocused();
+      expect(await chip.evaluate((el) => el.matches(':focus-visible')), 'the chip was focused by the keyboard').toBe(true);
+    },
+  },
+];
+
+/**
  * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
  * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
  */
@@ -772,7 +877,7 @@ async function appScene(page, testInfo, id, scene) {
   await fieldDrawn(page);
   await imagesSettled(page);
   await settle(page);
-  await page.screenshot({ path: shotPath(testInfo, id, scene) });
+  await page.screenshot({ path: shotPath(testInfo, id, scene), fullPage: scene.fullPage === true });
   if (scene.holdsToast) await expect(bulkToast(page), `${scene.name}: the toast is still shown right after the shot`).toBeVisible();
   if (scene.finish) await scene.finish(page);
 }
@@ -839,5 +944,12 @@ for (const id of PRESET_THEME_IDS) {
     test.setTimeout(140_000);
     await prepare(page);
     for (const scene of DATA_SCENES) await appScene(page, testInfo, id, scene);
+  });
+
+  test(`the ${id} preset in the calendar scenes @matrix`, async ({ page }, testInfo) => {
+    // two scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two)
+    test.setTimeout(110_000);
+    await prepare(page);
+    for (const scene of CALENDAR_SCENES) await appScene(page, testInfo, id, scene);
   });
 }
