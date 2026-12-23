@@ -1168,8 +1168,8 @@ item's types, v1.2.5). File references follow §4.12.
   - A toolbar Search button can be switched on in Settings (off by default).
   - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
-- **Week start:** Sunday, as in the mockup.
-- **Calendar (O21, U2, U7; v1.5.0):**
+- **Week start:** Sunday, as in the mockup. This is the month grid's; the week strip starts today (v1.5.1).
+- **Calendar (O21, U2, U7; v1.5.0, the week v1.5.1):**
   - List | Calendar stands right after "Active (n)", and only the calendar is wider than the list, so nothing in the shell moves at a switch or a load.
   - Each tab keeps its own view. The last choice is what a new or reloaded page opens with; a view that comes with an import or a restore shows after a reload.
   - The calendar shows every item, whatever the list's search, type filter and sort. Search, Filter, Sort and Select items in the ⋯ menu go to the list, which is then the
@@ -1178,6 +1178,11 @@ item's types, v1.2.5). File references follow §4.12.
     day, struck through; an overnight event shows on the day it starts.
   - Below the month: every overdue task (only while the current month is shown), and the open items with no date.
   - On a phone a dot opens its item, and tapping the day lists it under the month. Two dots fit side by side, so their touch areas share a small strip.
+  - Week (v1.5.1) is a strip of today and the next six days. What was due earlier is in ‹, in Month or in the overdue note, and so is an event still running
+    since yesterday (in ‹ or Month). A calendar left open moves on at midnight, on another week too.
+  - The notes stand below the week as below the month, undated items included. Month and Week each keep their own place while the page is open.
+  - Month or Week, like the view, is each tab's own; the last choice opens a new or reloaded page, and one from an import or a restore shows after a reload.
+  - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
