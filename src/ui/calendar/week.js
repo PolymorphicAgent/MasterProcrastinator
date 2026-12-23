@@ -1,6 +1,6 @@
-// src/ui/calendar/week.js (v1.5.1, item 4; roadmap section 7): the week's strip of the Calendar view, seven days from today's (or from an offset of weeks), each with its
-// items as rows. What it shows is decided by src/ui/calendar/model.js (`weekModel`); month.js owns `#calendar` and calls this module to draw the strip. It has no store,
-// clock, listener or focus code, and writes nothing.
+// src/ui/calendar/week.js (v1.5.1, item 4; roadmap section 7): the week of the Calendar view, its seven days from Monday to Sunday, each with its items as rows.
+// What it shows is decided by src/ui/calendar/model.js (`weekModel`); month.js owns `#calendar` and calls this module to draw the days. It has no store, clock,
+// listener or focus code, and writes nothing.
 //
 //   const week = createWeek({ el, chipItems, setChildren });   // month.js' own helpers: `el(tag, className, text)`; `chipItems('week', chips, used)` gives the `li`s
 //                                                              // of the rows, kept by key; `setChildren(parent, wanted)` moves only what is out of order
@@ -11,8 +11,9 @@
 // The DOM (styles/calendar.css styles these classes):
 //   ul.week[aria-labelledby=cal-title] > li.wday(.today)[data-date] > h4[aria-label] + (ul.agenda[aria-label] > li > button.wev(.ev .done .od) | p.wnone)
 // The `h4` and the day's list both carry the day's full name (`dayName`), so a row reached by Tab is announced with its day; today's `li` has `aria-current="date"`;
-// an empty day says `free`. There are no arrow keys and no picked day: every row is a button in Tab order. Days are kept by date, so a strip that moves on by a day
-// keeps six of them. Every text goes in by `textContent`; no attribute holds a card key or an item id (`data-date` is a date).
+// an empty day says `free`. There are no arrow keys and no picked day: every row is a button in Tab order. Days are kept by date, so a draw of the same week keeps
+// all seven, and at a midnight inside it only today's mark moves. Every text goes in by `textContent`; no attribute holds a card key or an item id (`data-date` is a
+// date).
 
 import { CALENDAR_WORDS } from './model.js';
 
@@ -27,7 +28,7 @@ export function createWeek(options = {}) {
 
   const node = el('ul', 'week');
   node.setAttribute('aria-labelledby', 'cal-title');
-  /** date -> { li, heading, list, free }: the days of the drawn strip. */
+  /** date -> { li, heading, list, free }: the days of the drawn week. */
   let days = new Map();
 
   function buildDay(date) {

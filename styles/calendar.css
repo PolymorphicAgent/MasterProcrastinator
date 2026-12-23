@@ -256,7 +256,7 @@
   font: 12px var(--mono);
 }
 
-/* The week: today and the six days after it, a column each, their rows the `.wev` above. */
+/* The week: Monday to Sunday, a column each, their rows the `.wev` above. */
 .week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

@@ -1,5 +1,5 @@
 // src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
-// the month grid, the week (its strip is drawn by week.js), the notes, the chips, the focus rules, the draws and the subscriptions. What it shows is decided by
+// the month grid, the week (its days are drawn by week.js), the notes, the chips, the focus rules, the draws and the subscriptions. What it shows is decided by
 // src/ui/calendar/model.js; this module only puts it in the page. It draws only while shown, reads the clock once per draw and writes nothing itself: a press of
 // Month or Week goes to the control, which stores it.
 //
@@ -9,7 +9,7 @@
 //   month.show()      draws from now on, and at once          month.hide()    stops drawing (the places and the picked day stay)
 //   month.refresh()   draws when shown (the page's clock)     month.destroy() ends every subscription and listener; later calls do nothing
 //   month.state()     frozen { shown, following, month: { year, month } of the last month draw or null, picked: a date or null, mode: 'month' or 'week',
-//                     offset: the week's offset }
+//                     week: the Monday of the last week draw or null }
 //
 // The DOM (styles/calendar.css styles these classes):
 //   div.cal-head > h3.cal-title#cal-title (aria-live, tabindex -1) + div.seg[role=group] > button[aria-pressed] (Month, Week) + div.cal-nav > button (‹, Today, ›)
@@ -25,11 +25,12 @@
 //
 // The mode is read once, at creation (another tab's choice, an import or a restore show at the next load), so a page that opens in Week never builds the grid. The
 // head's nodes are never rebuilt, so a press keeps its focus. A press of the other mode draws it and then calls `control.change`; a write that fails says so once
-// per page and the mode stays. ‹ Today › step the shown mode: the month by `stepMonth`, the week by `stepWeek` (Today: offset 0).
+// per page and the mode stays. ‹ Today › step the shown mode: the month by `stepMonth`, the week by `stepWeek` (Today: follow this week).
 //
-// The month, the picked day and the week's offset are page state, never stored, and each mode keeps its own place over a switch of mode or view. With no chosen month
-// the page follows today's; a month draw that finds the chosen month is today's goes back to following; whenever the shown month changes, the clock included, the
-// picked day is dropped. The page holds an offset, not a date, so at midnight every strip moves on by a day.
+// The month, the picked day and the chosen week (its Monday) are page state, never stored, and each mode keeps its own place over a switch of mode or view. With no
+// chosen month the page follows today's; a month draw that finds the chosen month is today's goes back to following; whenever the shown month changes, the clock
+// included, the picked day is dropped. The week follows the same way: with no chosen week the page shows this week and moves on when a new week begins (weeks start
+// on Monday), a chosen week stays, and a week draw that finds it is this week goes back to following.
 //
 // A draw compares all it depends on (the model, narrow or not, unreadable or not) with what it drew last and touches nothing when they are equal: moving a focused
 // element drops the focus, and a press on a chip that is put back into the page loses its click. Otherwise the chips are kept by place (`day`, `agenda`, `week`,
@@ -39,7 +40,7 @@
 // dialog a chip opened has closed. A draw never throws: its error is thrown again from a timer, as the list's.
 
 import { CALENDAR_MODES } from '../../core/schema.js';
-import { WEEKDAY_NAMES_SHORT, localDate, monthOf } from '../../core/time.js';
+import { localDate, monthOf, weekStart } from '../../core/time.js';
 import { applyUserColor } from '../../theme/usercolor.js';
 import { keepFlags } from '../list.js';
 import { WORDS } from '../list-model.js';
@@ -86,10 +87,11 @@ export function createMonth(doc, options = {}) {
   let shown = false;
   let destroyed = false;
   let mode = control.state().mode; // read once
-  let offset = 0; // the week's strip, in weeks from today's
   let chosen = null; // { year, month }, or null: following today's
   let picked = null; // a date
+  let chosenWeek = null; // the chosen week's Monday, or null: following this week
   let drawnMonth = null;
+  let drawnWeek = null; // the Monday of the last week draw
   let drawn = null; // what the last draw depended on, as one string
   /** place -> key -> { li, btn, signature }: the chips in the page. */
   const chips = Object.fromEntries(PLACES.map((place) => [place, new Map()]));
@@ -137,12 +139,12 @@ export function createMonth(doc, options = {}) {
   table.setAttribute('aria-labelledby', title.id);
   const thead = el('thead');
   const headRow = el('tr');
-  WEEKDAY_NAMES_SHORT.forEach((short, i) => {
-    const th = el('th', 'cal-dow', short);
+  for (const name of CALENDAR_WORDS.weekdays) {
+    const th = el('th', 'cal-dow', name.slice(0, 3));
     th.setAttribute('scope', 'col');
-    th.setAttribute('aria-label', CALENDAR_WORDS.weekdays[i]);
+    th.setAttribute('aria-label', name);
     headRow.append(th);
-  });
+  }
   thead.append(headRow);
   const tbody = el('tbody');
   tbody.addEventListener('click', onGridClick);
@@ -385,8 +387,11 @@ export function createMonth(doc, options = {}) {
   /** The shown mode's model, the year its day names leave out, and the views it was made from. The month's rules run only here, when the month is drawn. */
   function modelNow(today, now) {
     if (mode === 'week') {
+      if (chosenWeek === weekStart(today)) chosenWeek = null;
+      const day = chosenWeek ?? today;
+      drawnWeek = weekStart(day);
       const views = store.tasks().views;
-      return { model: weekModel(views, { offset, today, now }), year: monthOf(today).year, views };
+      return { model: weekModel(views, { day, today, now }), year: monthOf(today).year, views };
     }
     if (chosen !== null && sameMonth(chosen, monthOf(today))) chosen = null;
     const month = shownMonth(chosen, today);
@@ -428,13 +433,13 @@ export function createMonth(doc, options = {}) {
 
   /**
    * ‹ (-1), Today (0) and › (1) of the shown mode; today is read at the press. The month: each drops the picked day, and the step is from the month in the grid. The
-   * week: the offset moves by `stepWeek`, and Today is offset 0.
+   * week: the step is from the week in the page (`stepWeek`), and Today follows this week.
    */
   function navigate(delta) {
     if (destroyed || !shown) return;
     const today = localDate(Date.now());
     if (mode === 'week') {
-      offset = delta === 0 ? 0 : stepWeek(offset, delta, today);
+      chosenWeek = delta === 0 ? null : stepWeek(drawnWeek, delta, today);
     } else {
       if (drawnMonth === null) return; // the month's guard only: a page that opened in Week has drawn no month
       chosen = delta === 0 ? null : stepMonth(drawnMonth, delta, today);
@@ -485,7 +490,7 @@ export function createMonth(doc, options = {}) {
     },
     refresh: update,
     state() {
-      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked, mode, offset });
+      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked, mode, week: drawnWeek });
     },
     destroy() {
       if (destroyed) return;

@@ -14,13 +14,14 @@
 //   stepMonth(shown, delta, today)  the new `chosen`: `shown` moved by `delta` months (`shown` itself when the next grid would leave the range), `null` when
 //                                   that is today's month
 //   selectedDay(picked, shown, today)  the picked date; else today in today's month; else the shown month's 1st
-//   weekModel(views, { offset, today, now })
-//                                   frozen { title, days, overdue, undated } of the week's strip: `days` seven of frozen { date, heading, today, chips }, from
-//                                   `today` + 7 * `offset` days (the strip rolls: it starts today, not on Sunday; the page holds the offset, never a date, so
-//                                   at midnight every strip moves on by a day); `title` 'Dec 19 – Dec 25', plus ', 2027' when the last day's year is not
-//                                   today's; `heading` 'Sat 19 · today'; `overdue` as the month's but only at offset 0 (else empty); `undated` as the month's,
-//                                   at every offset. RangeError when a day of the strip leaves the range of dates.
-//   stepWeek(offset, delta, today)  the new offset `offset + delta`, or `offset` itself when the new strip would leave the range
+//   weekModel(views, { day, today, now })
+//                                   frozen { title, days, overdue, undated } of the week that holds `day` (any weekday; the page passes the chosen week's
+//                                   Monday, or today while it follows this week): `days` seven of frozen { date, heading, today, chips }, Monday to Sunday
+//                                   (`weekDates`); `title` 'Dec 14 – Dec 20', plus ', 2027' when the last day's year is not today's; `heading` 'Sat 19 · today';
+//                                   `overdue` as the month's but only while the week is this one (holds today; else empty); `undated` as the month's, in every
+//                                   week. RangeError when a day of the week leaves the range of dates.
+//   stepWeek(shown, delta, today)   the new chosen week, as its Monday: `delta` weeks from the week of the date `shown` (`shown`'s own week when the new one
+//                                   would leave the range), or `null` when that is this week (the page follows again); the twin of `stepMonth`
 //
 // A chip is frozen { key, title, time, range, kind, finished, overdue, color, states, tip }: `key` from `cardKeys` over the whole list; `title` `shownTitle`;
 // `time` the short start time ('1pm'), `range` for an event '1pm–4pm', '1pm' (no end) or 'all day' and for a task '1pm' or 'all day', both '' without a date (a
@@ -34,7 +35,8 @@
 // A caller's mistake is a TypeError that names the function and the argument, never a value.
 
 import {
-  MONTH_NAMES, addDays, daysFrom, formatMonthTitle, formatShortTime, formatWeekRange, formatWeekdayDate, isDate, monthGrid, monthOf, shiftMonth, weekday,
+  MONTH_NAMES, addDays, formatMonthTitle, formatShortTime, formatWeekRange, formatWeekdayDate, isDate, monthGrid, monthOf, shiftMonth, weekDates, weekStart,
+  weekday,
 } from '../../core/time.js';
 import { isPastEvent } from '../../core/schema.js';
 import { isUserColor } from '../../theme/usercolor.js';
@@ -73,7 +75,10 @@ function dayHeading(date, today) {
   return date === today ? `${heading} · today` : heading;
 }
 
-/** Every sentence of the calendar. A later version changes a sentence here and in no other place. `weekdays` runs Sunday to Saturday. */
+/** The full names in the order of a week's days (Monday to Sunday), made from the week of a fixed date, so the header can't disagree with the grid. */
+const WEEK_COLUMNS = Object.freeze(weekDates('2026-12-14').map((date) => WEEKDAY_NAMES[weekday(date)]));
+
+/** Every sentence of the calendar. A later version changes a sentence here and in no other place. `weekdays` runs Monday to Sunday. */
 export const CALENDAR_WORDS = Object.freeze({
   // the switch and the head
   view: 'View',
@@ -89,7 +94,7 @@ export const CALENDAR_WORDS = Object.freeze({
   prevWeek: 'Previous week',
   nextWeek: 'Next week',
   // the grid and the agenda
-  weekdays: WEEKDAY_NAMES,
+  weekdays: WEEK_COLUMNS,
   dayName,
   dayHeading,
   allDay: 'all day',
@@ -248,24 +253,18 @@ export function selectedDay(picked, shown, today) {
 
 // ---------- the week ----------
 
-/** The seven dates of the strip `offset` weeks from today's, or [] when a day leaves the range of dates. */
-function stripDates(offset, today) {
-  const shift = 7 * offset;
-  return Number.isSafeInteger(shift) ? daysFrom(addDays(today, shift), 7) : [];
-}
-
-/** The seven days of the strip and their chips; see the header. */
+/** The seven days of a week and their chips; see the header. */
 export function weekModel(views, options) {
   if (!Array.isArray(views)) throw fail('weekModel', 'views must be an array');
   if (!isObj(options)) throw fail('weekModel', 'options must be an object');
-  const { offset, today, now } = options;
-  if (!Number.isSafeInteger(offset)) throw fail('weekModel', 'offset must be a safe integer');
+  const { day, today, now } = options;
+  if (!isDate(day)) throw fail('weekModel', 'day must be a date');
   if (!isDate(today)) throw fail('weekModel', 'today must be a date');
   if (typeof now !== 'number' || !Number.isFinite(now)) throw fail('weekModel', 'now must be a finite number');
   if (!views.every(isObj)) throw fail('weekModel', 'every view must be an object');
 
-  const dates = stripDates(offset, today);
-  if (dates.length === 0) throw new RangeError('weekModel: the strip leaves the range 0001-01-01..9999-12-31');
+  const dates = weekDates(day);
+  if (dates.length === 0) throw new RangeError('weekModel: the week leaves the range 0001-01-01..9999-12-31');
   const { chipsOn, overdue, undated } = sortViews(views, today, now);
   const days = dates.map((date) => Object.freeze({ date, heading: dayHeading(date, today), today: date === today, chips: chipsOn(date) }));
   const lastYear = monthOf(dates[6]).year;
@@ -273,16 +272,22 @@ export function weekModel(views, options) {
   return Object.freeze({
     title: lastYear === monthOf(today).year ? range : `${range}, ${lastYear}`,
     days: Object.freeze(days),
-    overdue: offset === 0 ? overdue() : NONE,
+    overdue: dates.includes(today) ? overdue() : NONE,
     undated,
   });
 }
 
-/** The new offset after a press of ‹ or ›: `offset` + `delta`, or `offset` itself when the new strip would leave 0001-01-01..9999-12-31. */
-export function stepWeek(offset, delta, today) {
-  if (!Number.isSafeInteger(offset)) throw fail('stepWeek', 'offset must be a safe integer');
+/**
+ * The new chosen week after a press of ‹ or ›: the Monday `delta` weeks from that of `shown` (a date of the week in the page), or `shown`'s own Monday when the
+ * new week would leave 0001-01-01..9999-12-31; `null` when that week is today's (the page follows again).
+ */
+export function stepWeek(shown, delta, today) {
+  if (!isDate(shown)) throw fail('stepWeek', 'shown must be a date');
   if (!Number.isSafeInteger(delta)) throw fail('stepWeek', 'delta must be a safe integer');
   if (!isDate(today)) throw fail('stepWeek', 'today must be a date');
-  const next = offset + delta;
-  return Number.isSafeInteger(next) && stripDates(next, today).length > 0 ? next : offset;
+  const monday = weekStart(shown);
+  const shift = 7 * delta;
+  const next = Number.isSafeInteger(shift) ? addDays(monday, shift) : '';
+  const target = weekDates(next).length === 7 ? next : monday;
+  return target === weekStart(today) ? null : target;
 }

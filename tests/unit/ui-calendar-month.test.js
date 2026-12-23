@@ -7,8 +7,9 @@
 // rebuilt at every change; a picked day kept over a month change; `chosen` kept when it is today's month; a color set with `setProperty`; the listeners kept by
 // `destroy`; a chip picking its day. The week's (v1.5.1): the `drawnMonth` guard kept for both modes; the strip built as a grid too; a day's list without its name;
 // the first day's year passed to the day names; the week's rows kept at the place `day`; a press of the shown mode saved or drawn; a save at creation or
-// navigation; a toast per failure; the days rebuilt at every draw; a start date held in place of the offset; the week's Today resetting the month's place; the narrow
-// flag compared in the week.
+// navigation; a toast per failure; the days rebuilt at every draw; the week's Monday held from creation; an offset held in place of the chosen week; a chosen week
+// kept when it is this week; a step taken from today's week, not from the one in the page; the week's Today resetting the month's place; the grid's header left
+// Sunday first; the narrow flag compared in the week.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -188,8 +189,14 @@ describe('createMonth', () => {
     assert.equal(table.getAttribute('aria-labelledby'), m.title().id);
     assert.equal(table.getAttribute('role'), null);
     const th = table.byTag('th');
-    assert.deepEqual(th.map((n) => n.textContent), ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-    assert.deepEqual(th.map((n) => n.getAttribute('aria-label')), ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    assert.deepEqual(th.map((n) => n.textContent), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+    assert.deepEqual(th.map((n) => n.getAttribute('aria-label')), ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
+    const byNumber = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    for (const tr of table.byTag('tbody')[0].children) {
+      const ofColumns = tr.children.map((td) => byNumber[new Date(`${td.getAttribute('data-date')}T00:00:00Z`).getUTCDay()]);
+      assert.deepEqual(ofColumns, th.map((n) => n.getAttribute('aria-label')), 'each column is named by the weekday of its dates');
+    }
     assert.ok(th.every((n) => n.getAttribute('scope') === 'col'));
     assert.deepEqual(m.one('cal-nav').children.map((b) => [b.textContent, b.getAttribute('aria-label'), b.type]), [
       ['‹', 'Previous month', 'button'], ['Today', null, 'button'], ['›', 'Next month', 'button'],
@@ -556,11 +563,11 @@ describe('createMonth', () => {
 
   test('‹ Today › move the month, drop the picked day and follow again in today\'s month; hide and show keep both', () => {
     const m = mount({ narrow: true });
-    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null, mode: 'month', offset: 0 });
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: { year: 2026, month: 12 }, picked: null, mode: 'month', week: null });
     m.dayButton('2026-12-23').click();
     m.next();
     assert.equal(m.title().textContent, 'January 2027');
-    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null, mode: 'month', offset: 0 });
+    assert.deepEqual(m.month.state(), { shown: true, following: false, month: { year: 2027, month: 1 }, picked: null, mode: 'month', week: null });
     assert.equal(m.pressed()[0], m.dayButton('2027-01-01'));
     m.dayButton('2027-01-05').click();
     m.month.hide();
@@ -705,22 +712,26 @@ describe('the week', () => {
   const titles = (li) => names(li);
   const spoken = (li) => li.byTag('h4')[0].getAttribute('aria-label');
 
-  test('a page that opens in Week never builds the grid, and its ‹ Today › move the strip before any month was drawn', () => {
+  test('a page that opens in Week never builds the grid, and its ‹ Today › move the week before any month was drawn', () => {
     const m = mount({ list: [task('a', { title: 'A' })], mode: 'week' });
     assert.equal(m.root.byTag('td').length, 0);
     assert.equal(m.one('cal-grid'), null);
-    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', offset: 0 });
-    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+    // Changes on purpose in v1.5.1: weeks start on Monday (the clock is at a Saturday)
+    assert.deepEqual(m.month.state(), { shown: true, following: true, month: null, picked: null, mode: 'week', week: '2026-12-14' });
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20');
     m.next();
-    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
-    assert.equal(m.month.state().offset, 1);
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
+    assert.equal(m.month.state().week, '2026-12-21');
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 28 – Jan 3, 2027');
     m.prev();
     m.prev();
-    assert.equal(m.title().textContent, 'Dec 12 – Dec 18');
-    assert.equal(m.month.state().offset, -1);
+    m.prev();
+    assert.equal(m.title().textContent, 'Dec 7 – Dec 13');
+    assert.equal(m.month.state().week, '2026-12-07');
     m.today();
-    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
-    assert.equal(m.month.state().offset, 0);
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20');
+    assert.equal(m.month.state().week, '2026-12-14');
     m.media.set(true);
     m.month.refresh();
     assert.equal(m.root.byTag('td').length, 0);
@@ -732,13 +743,13 @@ describe('the week', () => {
     assert.ok(m.built.includes('td'), 'the month builds them when it is first drawn');
   });
 
-  test('the head, the strip and its days: the DOM, the roles and the names', () => {
+  test('the head, the week and its days: the DOM, the roles and the names, today marked where it falls', () => {
     const m = mount({
       mode: 'week',
       list: [
         task('a', { title: 'A', due: '2026-12-19' }),
-        task('b', { title: 'B' }),
-        event('e', { title: 'Party', dueTime: '18:00', endTime: '20:00', color: '#ff0000' }),
+        task('b', { title: 'B', due: '2026-12-20' }),
+        event('e', { title: 'Party', due: '2026-12-20', dueTime: '18:00', endTime: '20:00', color: '#ff0000' }),
         task('late', { title: 'Late', due: '2026-12-01' }),
         task('u', { title: 'U', due: '' }),
       ],
@@ -759,14 +770,15 @@ describe('the week', () => {
     assert.equal(week.tagName, 'UL');
     assert.equal(week.getAttribute('aria-labelledby'), m.title().id);
     const days = m.days();
-    assert.deepEqual(days.map((li) => li.getAttribute('data-date')), [19, 20, 21, 22, 23, 24, 25].map((d) => `2026-12-${d}`));
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    assert.deepEqual(days.map((li) => li.getAttribute('data-date')), [14, 15, 16, 17, 18, 19, 20].map((d) => `2026-12-${d}`));
     assert.ok(days.every((li) => li.tagName === 'LI'));
-    assert.deepEqual(days.map((li) => li.className), ['wday today', 'wday', 'wday', 'wday', 'wday', 'wday', 'wday']);
-    assert.deepEqual(days.map((li) => li.getAttribute('aria-current')), ['date', null, null, null, null, null, null]);
-    assert.deepEqual(days.map((li) => li.byTag('h4')[0].textContent), ['Sat 19 · today', 'Sun 20', 'Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25']);
+    assert.deepEqual(days.map((li) => li.className), ['wday', 'wday', 'wday', 'wday', 'wday', 'wday today', 'wday']);
+    assert.deepEqual(days.map((li) => li.getAttribute('aria-current')), [null, null, null, null, null, 'date', null]);
+    assert.deepEqual(days.map((li) => li.byTag('h4')[0].textContent), ['Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18', 'Sat 19 · today', 'Sun 20']);
     assert.equal(spoken(m.day('2026-12-19')), 'Saturday, December 19, today, 1 item');
-    assert.equal(spoken(m.day('2026-12-20')), 'Sunday, December 20, no items');
-    assert.equal(spoken(m.day('2026-12-21')), 'Monday, December 21, 2 items');
+    assert.equal(spoken(m.day('2026-12-14')), 'Monday, December 14, no items');
+    assert.equal(spoken(m.day('2026-12-20')), 'Sunday, December 20, 2 items');
     for (const li of days) {
       const [h4, second] = li.children;
       assert.equal(li.children.length, 2);
@@ -778,16 +790,16 @@ describe('the week', () => {
         assert.deepEqual([second.tagName, second.className, second.textContent], ['P', 'wnone', 'free']);
       }
     }
-    assert.equal(m.day('2026-12-20').byClass('agenda').length, 0);
+    assert.equal(m.day('2026-12-14').byClass('agenda').length, 0);
 
-    assert.deepEqual(titles(m.day('2026-12-21')), ['Party', 'B']);
+    assert.deepEqual(titles(m.day('2026-12-20')), ['Party', 'B']);
     const party = m.row('Party');
     assert.deepEqual([party.tagName, party.type, party.className], ['BUTTON', 'button', 'wev ev']);
     assert.equal(party.parent.tagName, 'LI');
     assert.equal(party.parent.parent.className, 'agenda');
     assert.deepEqual(party.children.map((n) => [n.tagName, n.textContent]), [['SMALL', '◷ 6pm–8pm'], ['SPAN', 'Party'], ['SPAN', ', event']]);
     assert.equal(party.style.map.get('--c'), '#ff0000');
-    assert.equal(party.title, 'Party • Mon, Dec 21 • 6:00 PM – 8:00 PM');
+    assert.equal(party.title, 'Party • Sun, Dec 20 • 6:00 PM – 8:00 PM');
     assert.deepEqual(m.row('B').children.map((n) => [n.tagName, n.textContent]), [['SMALL', 'all day'], ['SPAN', 'B']]);
     party.click();
     assert.equal(m.opened.at(-1).key, 'e');
@@ -796,7 +808,7 @@ describe('the week', () => {
 
   test('text is text in the week and no attribute holds a key or an id', () => {
     const hostile = '<img src=x onerror=alert(1)>';
-    const m = mount({ mode: 'week', list: [task('secret-id', { title: hostile }), task('secret-undated', { title: 'U', due: '' })] });
+    const m = mount({ mode: 'week', list: [task('secret-id', { title: hostile, due: '2026-12-15' }), task('secret-undated', { title: 'U', due: '' })] });
     assert.equal(m.row(hostile).byClass('ctt')[0].textContent, hostile);
     assert.equal(m.root.byTag('img').length, 0);
     for (const el of [m.root, ...everything(m.root)]) {
@@ -807,26 +819,29 @@ describe('the week', () => {
   });
 
   test('a day of another year than today\'s says its year, on both sides of a year\'s edge', () => {
+    // Changes on purpose in v1.5.1: weeks start on Monday
     const m = mount({ mode: 'week' });
-    m.next(); // Dec 26 to Jan 1, seen from 2026
+    m.next();
+    m.next(); // Dec 28 to Jan 3, seen from 2026
     assert.equal(spoken(m.day('2026-12-31')), 'Thursday, December 31, no items');
     assert.equal(spoken(m.day('2027-01-01')), 'Friday, January 1, 2027, no items');
     mock.timers.setTime(at(2027, 1, 1));
-    m.today();
-    m.prev(); // Dec 25 to 31, seen from 2027
-    assert.equal(m.title().textContent, 'Dec 25 – Dec 31, 2026');
+    m.today(); // the same week, seen from 2027
+    assert.equal(m.title().textContent, 'Dec 28 – Jan 3');
     assert.equal(spoken(m.day('2026-12-31')), 'Thursday, December 31, 2026, no items');
-    m.today();
     assert.equal(spoken(m.day('2027-01-01')), 'Friday, January 1, today, no items');
+    m.prev(); // Dec 21 to 27, seen from 2027
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27, 2026');
+    assert.equal(spoken(m.day('2026-12-27')), 'Sunday, December 27, 2026, no items');
   });
 
   // ---------- the switch ----------
 
   test('a switch of mode keeps the head\'s nodes and the focus, and never mixes chips and rows', () => {
-    const list = [task('a', { title: 'A' }), task('late', { title: 'Late', due: '2026-12-01' }), task('u', { title: 'U', due: '' })];
+    const list = [task('a', { title: 'A', due: '2026-12-20' }), task('late', { title: 'Late', due: '2026-12-01' }), task('u', { title: 'U', due: '' })];
     for (const narrow of [false, true]) {
       const m = mount({ list, narrow });
-      if (narrow) m.dayButton('2026-12-21').click();
+      if (narrow) m.dayButton('2026-12-20').click();
       const head = m.one('cal-head');
       const parts = head.children;
       const buttons = [...m.one('seg').children, ...m.navs()];
@@ -838,7 +853,7 @@ describe('the week', () => {
       assert.ok([...m.one('seg').children, ...m.navs()].every((n, i) => n === buttons[i]), 'no button of the head is rebuilt');
       assert.deepEqual(m.one('seg').children.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
       assert.deepEqual(m.navs().map((b) => b.getAttribute('aria-label')), ['Previous week', null, 'Next week']);
-      assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+      assert.equal(m.title().textContent, 'Dec 14 – Dec 20'); // Changes on purpose in v1.5.1: weeks start on Monday
       assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
       const rows = m.one('week').byTag('button');
       assert.equal(rows.length, 1);
@@ -857,14 +872,14 @@ describe('the week', () => {
       assert.equal(m.one('cal-grid').byClass('wev').length, 0);
       assert.equal(m.dayChip('A').className, 'chip');
       if (narrow) {
-        assert.equal(m.month.state().picked, '2026-12-21', 'the picked day stays over a switch');
+        assert.equal(m.month.state().picked, '2026-12-20', 'the picked day stays over a switch');
         assert.equal(m.one('agenda').byClass('wev')[0].className, 'wev');
       }
     }
   });
 
   test('a chip that has the focus at a switch gives it to the same item\'s row, and back', () => {
-    const m = mount({ list: [task('a', { title: 'A' }), task('b', { title: 'B' })] });
+    const m = mount({ list: [task('a', { title: 'A', due: '2026-12-20' }), task('b', { title: 'B', due: '2026-12-20' })] });
     m.dayChip('B').focus();
     m.weekButton().click(); // a browser that doesn't focus a pressed button
     assert.equal(m.focused(), m.row('B'));
@@ -923,14 +938,15 @@ describe('the week', () => {
 
   // ---------- the focus ----------
 
-  test('a re-dated row keeps its element and focus over days; one that leaves the strip gives it to its note\'s chip, else the title', () => {
+  test('a re-dated row keeps its element and focus over days; one that leaves the week gives it to its note\'s chip, else the title', () => {
+    // Changes on purpose in v1.5.1: weeks start on Monday
     const list = (due) => [task('a', { title: 'A', due }), task('b', { title: 'B' })];
-    const m = mount({ mode: 'week', list: list('2026-12-21') });
+    const m = mount({ mode: 'week', list: list('2026-12-20') });
     const a = m.row('A');
     a.focus();
-    m.s.set(list('2026-12-23'));
+    m.s.set(list('2026-12-15'));
     assert.equal(m.row('A'), a);
-    assert.equal(m.dayOf(a), '2026-12-23');
+    assert.equal(m.dayOf(a), '2026-12-15');
     assert.equal(m.focused(), a);
     m.s.set(list('2026-12-19'));
     assert.equal(m.dayOf(a), '2026-12-19');
@@ -941,11 +957,11 @@ describe('the week', () => {
     m.s.set(list('2027-02-01'));
     assert.equal(m.row('A'), null);
     assert.equal(m.focused(), m.title());
-    m.s.set(list('2026-12-21'));
+    m.s.set(list('2026-12-20'));
     m.row('A').focus();
     m.s.set(list(''));
     assert.equal(m.focused(), m.chip('A', m.one('undated')));
-    m.s.set(list('2026-12-21'));
+    m.s.set(list('2026-12-20'));
     assert.equal(m.focused(), m.row('A'), 'and back from the note');
     m.s.set(list('2026-12-01'));
     assert.equal(m.focused(), m.chip('A', m.one('overdue')));
@@ -953,7 +969,8 @@ describe('the week', () => {
 
   test('the dialog of a row: the focus goes back to it, to its new day, or to the title', () => {
     const list = (due) => [task('a', { title: 'A', due })];
-    const m = mount({ mode: 'week', list: list('2026-12-21') });
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    const m = mount({ mode: 'week', list: list('2026-12-20') });
     const a = m.row('A');
     a.click();
     m.doc.activeElement = m.doc.body;
@@ -961,10 +978,10 @@ describe('the week', () => {
     assert.equal(m.focused(), a);
     a.click();
     m.doc.activeElement = m.doc.body;
-    m.s.set(list('2026-12-24'));
+    m.s.set(list('2026-12-16'));
     m.opened[1].onClosed();
     assert.equal(m.focused(), a);
-    assert.equal(m.dayOf(a), '2026-12-24');
+    assert.equal(m.dayOf(a), '2026-12-16');
     a.click();
     m.s.set([]);
     m.opened[2].onClosed();
@@ -973,39 +990,68 @@ describe('the week', () => {
 
   // ---------- the clock and the places ----------
 
-  test('over midnight the strip moves on by a day, at this week and at another one, and keeps six of its days', () => {
-    mock.timers.setTime(at(2026, 12, 19, 23, 59));
-    const m = mount({ mode: 'week', list: [task('a', { title: 'A', due: '2026-12-21' })] });
+  // Changes on purpose in v1.5.1: weeks start on Monday, and the page holds the chosen week's Monday or follows this week
+  test('a midnight inside the week keeps its seven days and moves today\'s mark; Sunday\'s midnight moves a following page on', () => {
+    mock.timers.setTime(at(2026, 12, 19, 23, 59)); // Saturday
+    const m = mount({ mode: 'week', list: [task('a', { title: 'A', due: '2026-12-20' })] });
     const before = m.days();
     const a = m.row('A');
     a.focus();
     mock.timers.setTime(at(2026, 12, 20, 0, 0));
     m.month.refresh();
-    assert.equal(m.title().textContent, 'Dec 20 – Dec 26');
-    assert.equal(m.days()[0].byTag('h4')[0].textContent, 'Sun 20 · today');
-    assert.equal(m.days()[0].getAttribute('aria-current'), 'date');
-    assert.equal(spoken(m.days()[0]), 'Sunday, December 20, today, no items');
-    assert.ok(m.days().slice(0, 6).every((li, i) => li === before[i + 1]), 'six days are the same elements');
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20');
+    assert.ok(m.days().length === 7 && m.days().every((li, i) => li === before[i]), 'the seven days are the same elements');
+    assert.deepEqual(m.days().map((li) => li.getAttribute('aria-current')), [null, null, null, null, null, null, 'date']);
+    assert.equal(m.days()[6].byTag('h4')[0].textContent, 'Sun 20 · today');
+    assert.equal(spoken(m.days()[6]), 'Sunday, December 20, today, 1 item');
     assert.equal(m.focused(), a);
-    assert.equal(m.row('A'), a);
 
-    m.next();
-    assert.equal(m.title().textContent, 'Dec 27 – Jan 2, 2027');
-    mock.timers.setTime(at(2026, 12, 21, 0, 0));
+    mock.timers.setTime(at(2026, 12, 21, 0, 0)); // Monday
     m.month.refresh();
-    assert.equal(m.title().textContent, 'Dec 28 – Jan 3, 2027');
-    assert.equal(m.month.state().offset, 1);
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
+    assert.equal(m.month.state().week, '2026-12-21');
+    assert.equal(m.days()[0].byTag('h4')[0].textContent, 'Mon 21 · today');
+    assert.equal(m.row('A'), null, 'Sunday\'s item is in the week before');
+    assert.equal(m.focused(), m.chip('A', m.one('overdue')));
   });
 
-  test('a press after a midnight that no draw has seen counts from the day of the press', () => {
+  test('a chosen week stays over a new week, and is followed again once it is this week', () => {
     mock.timers.setTime(at(2026, 12, 19, 23, 59));
-    const m = mount({ mode: 'week' });
+    const m = mount({ mode: 'week', list: [task('late', { title: 'Late', due: '2026-12-01' })] });
     m.next();
-    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
-    mock.timers.setTime(at(2026, 12, 20, 0, 0)); // no refresh: the list's clock has not woken
+    m.next();
+    const expect = (title, monday, today) => {
+      assert.equal(m.title().textContent, title);
+      assert.equal(m.month.state().week, monday);
+      assert.deepEqual(m.days().filter((li) => li.getAttribute('aria-current') === 'date').map((li) => li.getAttribute('data-date')), today, title);
+      assert.equal(m.one('overdue') !== null, today.length === 1, `${title}: the overdue note`);
+    };
+    expect('Dec 28 – Jan 3, 2027', '2026-12-28', []);
+    mock.timers.setTime(at(2026, 12, 21, 0, 0));
+    m.month.refresh();
+    expect('Dec 28 – Jan 3, 2027', '2026-12-28', []);
+    mock.timers.setTime(at(2026, 12, 28, 0, 0));
+    m.month.refresh();
+    expect('Dec 28 – Jan 3, 2027', '2026-12-28', ['2026-12-28']); // it is this week now
+    mock.timers.setTime(at(2027, 1, 4, 0, 0));
+    m.month.refresh();
+    expect('Jan 4 – Jan 10', '2027-01-04', ['2027-01-04']); // so the page follows again
+  });
+
+  test('a press after a Sunday\'s midnight that no draw has seen steps from the week in the page', () => {
+    mock.timers.setTime(at(2026, 12, 20, 23, 59));
+    const m = mount({ mode: 'week' });
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20');
+    mock.timers.setTime(at(2026, 12, 21, 0, 0)); // no refresh: the list's clock has not woken
+    m.next();
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27', 'one week after the one in the page, which is this week by now');
+    mock.timers.setTime(at(2026, 12, 28, 0, 0));
+    m.month.refresh();
+    assert.equal(m.title().textContent, 'Dec 28 – Jan 3, 2027', 'and the page follows');
+    mock.timers.setTime(at(2027, 1, 4, 0, 0)); // again with no draw
     m.prev();
-    assert.equal(m.title().textContent, 'Dec 20 – Dec 26');
-    assert.equal(m.month.state().offset, 0);
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27, 2026');
+    assert.equal(m.month.state().week, '2026-12-21');
   });
 
   test('Month and Week each keep their own place, over a switch and over hide and show; Today resets only the shown one', () => {
@@ -1014,7 +1060,7 @@ describe('the week', () => {
     m.next();
     m.dayButton('2027-02-10').click();
     m.weekButton().click();
-    assert.equal(m.title().textContent, 'Dec 19 – Dec 25', 'the week has its own place');
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20', 'the week has its own place'); // Changes on purpose in v1.5.1: weeks start on Monday
     m.next();
     m.today();
     m.next();
@@ -1024,10 +1070,10 @@ describe('the week', () => {
     m.today();
     assert.equal(m.title().textContent, 'December 2026');
     m.weekButton().click();
-    assert.equal(m.month.state().offset, 1, 'the month\'s Today leaves the week');
+    assert.equal(m.month.state().week, '2026-12-21', 'the month\'s Today leaves the week');
     m.month.hide();
     m.month.show();
-    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
     m.monthButton().click();
     m.next();
     m.weekButton().click();
@@ -1049,13 +1095,13 @@ describe('the week', () => {
 
   // ---------- unreadable ----------
 
-  test('an unreadable list with no items has the sentence instead of the strip; one with items keeps them', () => {
+  test('an unreadable list with no items has the sentence instead of the week; one with items keeps them', () => {
     const m = mount({ mode: 'week', readOnly: 'unreadable' });
     assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'cal-empty']);
     assert.equal(m.one('cal-empty').textContent, WORDS.unreadableList);
-    assert.equal(m.title().textContent, 'Dec 19 – Dec 25');
+    assert.equal(m.title().textContent, 'Dec 14 – Dec 20'); // Changes on purpose in v1.5.1: weeks start on Monday
     m.next();
-    assert.equal(m.title().textContent, 'Dec 26 – Jan 1, 2027');
+    assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
     assert.equal(m.one('week'), null);
     m.s.block(null);
     assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'week']);
