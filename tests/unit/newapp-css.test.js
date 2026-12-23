@@ -2119,7 +2119,8 @@ function calendarCssProblems(css) {
   if (!(order.indexOf('.cal-cell.today .dn') > order.indexOf('.cal-cell.out .dn'))) out.push('.cal-cell.today .dn comes before .cal-cell.out .dn');
 
   // chips and rows: position: relative keeps a long title's hidden states from widening the page
-  needIn(plain, '', '.chip, .wev', ['--c: var(--primary)', 'position: relative', 'min-height: 24px', 'border-left: 3px solid var(--c)', 'color: var(--text)']);
+  needIn(plain, '', '.chip, .wev', ['--c: var(--primary)', 'position: relative', 'min-height: 24px', 'border-left: 3px solid var(--c)', 'color: var(--text)',
+    'box-shadow: inset 0 0 0 1px var(--border)']);
   needIn(plain, '', '.chip', ['overflow: hidden', 'white-space: nowrap', 'text-overflow: ellipsis', 'background: color-mix(in oklab, var(--c) 22%, var(--surface))']);
   needIn(plain, '', '.wev', ['background: color-mix(in oklab, var(--c) 20%, var(--surface))', 'overflow-wrap: anywhere']);
   needIn(plain, '', '.chip:hover, .wev:hover', ['border-color: var(--c)']);
@@ -2279,6 +2280,11 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  position: relative;\n  display: block;', '  display: block;')).includes('.chip, .wev lacks position: relative'));
     assert.ok(problems(swap('    outline-offset: -2px;', '    outline-offset: 2px;')).includes('640 px: .cal-grid button.day:focus-visible lacks outline-offset: -2px'));
     assert.ok(problems(swap('    border: 0;\n    border-radius: 50%;', '    border: 1px solid var(--muted);\n    border-radius: 50%;')).includes('640 px: .cal-grid .chip lacks border: 0'));
+  });
+
+  test("F3's chip without an edge (a white item would not show on a light theme's cell) fails", () => {
+    assert.ok(problems(swap('  box-shadow: inset 0 0 0 1px var(--border);\n  text-align: left;', '  box-shadow: none;\n  text-align: left;'))
+      .includes('.chip, .wev lacks box-shadow: inset 0 0 0 1px var(--border)'));
   });
 
   test('a hollow dot without its line, a sel ring of --primary-500, a today circle before .out and a dropped forced-colors rule fail', () => {

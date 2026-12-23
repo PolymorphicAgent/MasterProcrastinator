@@ -7,6 +7,7 @@
    - A phone's dot has a 1 px --muted ring (a shadow: a border would shrink its 26 px hit area), so a dot of any color shows on its cell. A finished dot is
      hollow with a line across, an overdue one has a --danger outline as a second ring.
    - A phone's side padding is 6 px, not 10, so a dot has 24 px of width at 390 px.
+   - A chip and a row have a 1 px --border hairline inside their box (F3 has none): a white item's tint and strip don't show on a light theme's white cell.
    newapp-contrast.test.js reads the tints below. */
 
 .cal {
@@ -145,7 +146,7 @@
   border-left: 3px solid var(--c);
   border-radius: 6px;
   color: var(--text);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--border);
   text-align: left;
 }
 
