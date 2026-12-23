@@ -10,7 +10,7 @@ How to write a spec against classic without reading the helpers' code. The rules
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"` (no browser, no server) |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"` (real `mp-server` processes on free ports) |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass (see below). Extra arguments go through, except a worker count (`--workers`, `-j`), which exits 2 (use `MP_WORKERS`): `npm run test:e2e -- tests/e2e/classic/smoke.spec.js --project=desktop --output=C:/tmp/my-run` |
-| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 960 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
+| `npm run test:matrix` | the `@matrix` screenshot tests only (desktop, tablet and mobile): 990 PNGs in `test-results-matrix/` for the look review; `npm test` never runs it (below, and "The new app's pages") |
 | `npx playwright test <files> [--project=...] [--output=<dir>]` | the same without the timing pass: use this for your own spec |
 | `npm run serve` | `mp-server --dev` on port 8080, for looking at the app by hand |
 
@@ -1189,7 +1189,8 @@ page's boot, `src/main.js`. **Until v1.3.8 it also opened `PREVIEW_URL`** (`/nex
   that matches nothing). `playwright.config.js` calls it in `select(tag)`.
 - **The screenshot matrix** (`npm run test:matrix`, `tests/run-matrix.mjs`; `matrix.spec.js`, `@matrix`): `MP_E2E_PASS=matrix`, the desktop, tablet and
   mobile projects, `--pass-with-no-tests`, `--output test-results-matrix` unless given, the worker count from `MP_WORKERS` (`--workers` and `-j` exit 2).
-  Since v1.5.0 it is nine tests per preset per project (270 runs, 32 scenes, 960 PNGs: v1.5.0 added the calendar scenes, `cal-month` (December 2026 with every chip state, user colors, a full day and both notes) and
+  Since v1.5.1 it is nine tests per preset per project (270 runs, 33 scenes, 990 PNGs: v1.5.1 added `cal-week` to the calendar scenes (`mp.settings.calendarMode: 'week'`, the whole page: this week, Dec 14 to 20,
+  today's ring on Saturday; `calendarList()` gained a completed task on Dec 16 and a timed event on Dec 20, which `cal-month` and `cal-day` show too). v1.5.0, 32 scenes and 960 PNGs, added the calendar scenes, `cal-month` (December 2026 with every chip state, user colors, a full day and both notes) and
   `cal-day` (at 390 px a busy day picked, its dots and agenda; wider, August 2026, six weeks, with a focused overdue chip), on a list the spec builds (`calendarList()`) with `mp.settings.view: 'calendar'`; both are
   `fullPage` shots (a scene's `fullPage: true`), so the notes under the grid are in them; `whatsnew` now seeds `mp.lastSeenVersion` from the stamp's minor (`.9` of the noted minor before it), so a new minor's stamp
   keeps one notes document. v1.4.4, eight tests per preset per project (240 runs, 30 scenes, 900 PNGs), added `task-tiles` to the dialog scenes (＋ New with both defaults: a pressed color and a pressed icon tile, a missing

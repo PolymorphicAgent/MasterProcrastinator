@@ -1,6 +1,6 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes): every preset in thirty-two scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-two PNGs per preset per project: 960), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more): every preset in thirty-three scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-three PNGs per preset per project: 990), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
@@ -64,11 +64,14 @@
 // the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
 // fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
 //
-// The ninth (`... in the calendar scenes`, v1.5.0) has two, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens:
+// The ninth (`... in the calendar scenes`, v1.5.0; `cal-week` v1.5.1) has three, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens,
+// Nov 30 to Jan 3 since weeks start on Monday:
 // event, finished and overdue chips, white, black, uncolored and other user colors, a full day of seven on Dec 21, the overdue and the undated note; at 390 px the dots and today's agenda) and `cal-day` (the mobile
-// project, 390 px: Dec 21 picked by its day button, its dots, a white, a black and an uncolored one among them, and its agenda; 1440 and 1024 px: August 2026, a month of six weeks, ‹ pressed four times, with an
-// overdue chip focused by the keyboard, so the focus ring shows where the overdue outline was). Both are shots of the whole page (`fullPage`), so the notes under the grid are in them. What changes by design in v1.5.0
-// and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
+// project, 390 px: Dec 21 picked by its day button, its dots, a white, a black and an uncolored one among them, and its agenda; 1440 and 1024 px: August 2026, Jul 27 to Sep 6, a month of six weeks, ‹ pressed four times, with an
+// overdue chip focused by the keyboard, so the focus ring shows where the overdue outline was) and `cal-week` (v1.5.1; `calendarMode: 'week'`: this week, Dec 14 to 20, today's ring on Saturday; timed, all-day and
+// finished rows, a completed task on Wed 16 and a timed event on Sun 20, three `free` days, both notes; one column at 960 px and narrower). All three are shots of the whole page (`fullPage`), so the notes under the grid or
+// the week are in them. What changes by design in v1.5.0 and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
+// In v1.5.1: every calendar scene (Month | Week in the head, weeks from Monday).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -93,7 +96,7 @@ import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
   bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
-  cellOf, chipOf, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
+  cellOf, chipOf, dayOf, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
   defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile,
 } from './support.js';
 
@@ -718,9 +721,10 @@ const SELECT_SCENES = [
 ];
 
 /**
- * The calendar scenes (v1.5.0), at `/` on a list built here with the stored view `calendar`, the matrix's clock (Sat 2026-12-19 10:00). December 2026 (Nov 29 to Jan 2, five weeks) has every chip state: events
+ * The calendar scenes (v1.5.0; the week v1.5.1), at `/` on a list built here with the stored view `calendar`, the matrix's clock (Sat 2026-12-19 10:00). December 2026 (Nov 30 to Jan 3, five weeks) has every chip state: events
  * (timed, all day, over, dismissed), completed and overdue tasks, a timed task overdue today, a full day of seven items on Dec 21 (white, black and uncolored among them), a day of each neighbouring month and two
- * undated items. August 2026 (Jul 26 to Sep 5, six weeks) has a few of its own; its open tasks are overdue, so they are in December's overdue note too.
+ * undated items. August 2026 (Jul 27 to Sep 6, six weeks) has a few of its own; its open tasks are overdue, so they are in December's overdue note too. The week of Dec 14 to 20 (`cal-week`) shows every row state: overdue (Dec 14
+ * and 19), completed (Dec 16), events that are live, all day or still to come (Dec 19 and 20), and three free days.
  */
 const due = (id, title, date, extra = {}) => plain(id, title, { due: date, ...extra });
 const event = (id, title, date, extra = {}) => due(id, title, date, { kind: 'event', ...extra });
@@ -731,9 +735,11 @@ const calendarList = () => [
   event('t_group', 'Study group', '2026-12-09', { dueTime: '17:00', endTime: '18:30', color: '#16a34a' }),
   event('t_fair', 'Career fair', '2026-12-11', { color: '#db2777', ...done }),
   due('t_notebook', 'Hand in the lab notebook', '2026-12-14', { color: '#ffffff' }),
+  due('t_water', 'Water the plants', '2026-12-16', { color: '#14b8a6', ...done }),
   due('t_form', 'Submit the form', '2026-12-19', { dueTime: '09:00', color: '#0ea5e9' }),
   event('t_sync', 'Team sync', '2026-12-19', { dueTime: '14:00', endTime: '16:00' }),
   event('t_library', 'Library day', '2026-12-19', { color: '#84cc16' }),
+  event('t_hike', 'Morning hike', '2026-12-20', { dueTime: '08:00', endTime: '11:30', color: '#16a34a' }),
   due('t_registrar', 'Call the registrar about the spring schedule', '2026-12-21', { color: '' }),
   due('t_poster', 'Print the poster', '2026-12-21', { color: '#ffffff' }),
   due('t_ink', 'Black ink', '2026-12-21', { color: '#000000' }),
@@ -753,7 +759,7 @@ const calendarList = () => [
   event('t_movein', 'Move-in day', '2026-08-20', { color: '#f97316' }),
   due('t_syllabus', 'Read the syllabus', '2026-09-02', { color: '#000000' }),
 ];
-const seedCalendar = (page, id) => seedList(page, calendarList(), { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ view: 'calendar' }) } });
+const seedCalendar = (page, id, settings = {}) => seedList(page, calendarList(), { local: { [ACTIVE]: id, 'mp.settings': JSON.stringify({ view: 'calendar', ...settings }) } });
 
 const calendarChips = (page, selector) => page.locator(`#calendar td button.chip${selector}`);
 const calendarTitle = (page) => page.locator('#calendar .cal-title');
@@ -803,6 +809,26 @@ const CALENDAR_SCENES = [
       await chip.focus();
       await expect(chip).toBeFocused();
       expect(await chip.evaluate((el) => el.matches(':focus-visible')), 'the chip was focused by the keyboard').toBe(true);
+    },
+  },
+  {
+    name: 'cal-week',
+    fullPage: true,
+    seedIt: (page, id) => seedCalendar(page, id, { calendarMode: 'week' }),
+    reach: async (page) => {
+      await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
+      await expect(calendarTitle(page)).toHaveText('Dec 14 – Dec 20');
+      const days = page.locator('#calendar li.wday');
+      await expect(days).toHaveCount(7);
+      await expect(days.first()).toHaveAttribute('data-date', '2026-12-14');
+      await expect(dayOf(page, '2026-12-19')).toHaveClass('wday today');
+      await expect(dayOf(page, '2026-12-19').locator('button.wev')).toHaveCount(3);
+      for (const state of ['.ev', '.done', '.od']) expect(await page.locator(`#calendar li.wday button.wev${state}`).count(), `a ${state} row`).toBeGreaterThan(0);
+      await expect(dayOf(page, '2026-12-15').locator('p.wnone')).toHaveText(CALENDAR_WORDS.free);
+      await expect(chipOf(dayOf(page, '2026-12-16'), 'Water the plants')).toHaveClass(/\bdone\b/);
+      await expect(chipOf(dayOf(page, '2026-12-20'), 'Morning hike')).toBeVisible();
+      await expect(page.locator('#calendar .cal-note.overdue button.chip').first()).toBeVisible();
+      await expect(page.locator('#calendar .cal-note.undated button.chip')).toHaveCount(2);
     },
   },
 ];
@@ -947,8 +973,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the calendar scenes @matrix`, async ({ page }, testInfo) => {
-    // two scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two)
-    test.setTimeout(110_000);
+    // three scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two; the week)
+    test.setTimeout(140_000);
     await prepare(page);
     for (const scene of CALENDAR_SCENES) await appScene(page, testInfo, id, scene);
   });
