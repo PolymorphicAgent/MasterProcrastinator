@@ -37,9 +37,20 @@ dialog.mp-dialog::backdrop {
 }
 
 .dlg-head h2 {
+  min-width: 0;
   margin: 0;
   font-size: 21px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Move to date…'s heading holds the item's title: a very long one is cut after four lines, so the field and the buttons stay in view. The dialog's name
+   is still the whole title. */
+.mp-move-date .dlg-head h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 
 /* The title holds the first focus of some dialogs (tabindex="-1"): a heading is not a control, so no ring around it. */

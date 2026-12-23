@@ -1,4 +1,4 @@
-// Move to date…, the keyboard's way to give an item another day (v1.5.2, brief items 3 and 4, tests MD1 to MD4): the entry in a live card's ⋯ menu, its dialog
+// Move to date…, the keyboard's way to give an item another day (v1.5.2, brief items 3 and 4, tests MD1 to MD5): the entry in a live card's ⋯ menu, its dialog
 // with one date field, the one store write with its Undo, every refusal with its reason, a second tab while the dialog is open, and where the focus goes. Real
 // mode at `/`, lists built here with `seedList`, the Storage spy on, the clock at Wednesday 2026-12-23 10:00.
 //
@@ -11,6 +11,7 @@
 //   MD3   the entry's `dateReason` replaced by the move facts' `topReason` (disabled under a search, a filter and a sort)
 //   MD4   the write made with `updateItem` (it overwrites the other tab's date); `from` read when the dialog closes instead of when it opened; the dialog closing
 //         with the focus left on the body
+//   MD5   overlays.css' `min-width: 0` and `overflow-wrap: anywhere` of the dialog heading dropped; the `.mp-move-date` heading's line clamp dropped
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -275,4 +276,52 @@ test('MD4b. under Due date order the card moves and ⋯ keeps the focus; an even
   await fieldOf(second).press('Enter');
   await expect.poll(() => cardTitles(page, 'active')).toEqual([]);
   await expect(page.locator('#list')).toBeFocused();
+});
+
+// ---------- MD5: a long title in the heading ----------
+
+/** The boxes of the open dialog, its ✕ Close and its date field, and how far the dialog and its heading overflow sideways. */
+const dialogBoxes = (dialog) => dialog.evaluate((el) => {
+  const box = (n) => {
+    const r = n.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width };
+  };
+  const heading = el.querySelector('h2');
+  return {
+    dialog: box(el), close: box(el.querySelector('[aria-label="Close"]')), field: box(el.querySelector('input[type="date"]')),
+    overDialog: el.scrollWidth - el.clientWidth, overHeading: heading.scrollWidth - heading.clientWidth, overPage: document.documentElement.scrollWidth - innerWidth,
+  };
+});
+
+test('MD5. at 320 px a long title, unbroken or spaced, keeps ✕ Close and the date field inside the dialog', async ({ page }) => {
+  const titles = ['Short', 'Supercalifragilisticexpialidocious'.repeat(4), Array.from({ length: 80 }, (_, i) => `word${i}`).join(' ')];
+  await seedList(page, titles.map((title, i) => item(`t_${i}`, title)));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openList(page);
+  let closeWidth = 0;
+  for (const title of titles) {
+    const more = moreOf(page, title);
+    await more.focus();
+    // the focus may scroll the page, and a late scroll event closes an open menu: two frames let it pass first
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.keyboard.press('Enter');
+    await entryOf(page.getByRole('menu')).press('Enter');
+    const dialog = dialogFor(page, title); // the heading's name stays the whole title
+    await expect(dialog).toBeVisible();
+    await expect(fieldOf(dialog)).toBeFocused();
+    const b = await dialogBoxes(dialog);
+    const label = title.slice(0, 20);
+    if (title === 'Short') closeWidth = b.close.width;
+    expect(b.close.width, `${label}: ✕ is not squeezed`).toBeCloseTo(closeWidth, 0);
+    for (const part of ['close', 'field']) {
+      expect(b[part].left, `${label}: ${part} left`).toBeGreaterThanOrEqual(b.dialog.left);
+      expect(b[part].top, `${label}: ${part} top`).toBeGreaterThanOrEqual(b.dialog.top);
+      expect(b[part].right, `${label}: ${part} right`).toBeLessThanOrEqual(b.dialog.right);
+      expect(b[part].bottom, `${label}: ${part} bottom`).toBeLessThanOrEqual(b.dialog.bottom);
+    }
+    expect([b.overDialog, b.overHeading], `${label}: nothing overflows sideways`).toEqual([0, 0]);
+    expect(b.overPage, `${label}: the page is no wider than the window`).toBeLessThanOrEqual(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
 });
