@@ -41,6 +41,7 @@
 // cascade of the `.acts` hide is computed (a specificity and source-order check against the five rules that show the bar).
 // Changes on purpose in v1.4.4 (item 8): task.css holds the saved tiles (`.tiles`, `.tile`, `.tw`, `.tx`) for the dialog and Settings › General; `tileCssProblems`
 // below asserts them, on planted sheets too, and computes that a tile's centre is never under its × and a × never reaches the next tile.
+// Changes on purpose in v1.4.4 (item 11): settings.css holds the row of General's default color and icon; `defaultsCssProblems` asserts that it wraps at 320 px.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -2013,5 +2014,42 @@ describe('the select-mode judge, on planted sheets (it can fail)', () => {
   test('a color literal in the bar fails the sheet judge', () => {
     const bad = real().list.replace('box-shadow: var(--popover-shadow);\n  backdrop-filter', 'box-shadow: 0 18px 50px #000a;\n  backdrop-filter');
     assert.ok(sheetProblems('list.css', bad, TOKENS()).some((p) => /#000a/.test(p)));
+  });
+});
+
+// ---------- v1.4.4: General's default color and icon (item 11) ----------
+
+/** What item 11 fixes in settings.css for General's two groups: [] when all hold. The captions are forms.css' `.field` labels, the tiles task.css'. */
+function defaultsCssProblems(settings) {
+  const out = [];
+  const rules = rulesOf(settings);
+  const need = (selector, decls) => {
+    const body = rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  need('.defaults-row', ['display: flex', 'flex-wrap: wrap', 'align-items: center', 'gap: 10px', 'min-width: 0']);
+  need('.defaults-row > *', ['min-width: 0']);
+  return out;
+}
+
+describe('General\'s default color and icon (v1.4.4, item 11)', () => {
+  const css = readSheet('settings.css');
+
+  test('the row of the default color wraps and nothing in it holds it wider than the panel', () => {
+    assert.deepEqual(defaultsCssProblems(css), []);
+  });
+
+  test('a row that does not wrap, one that can\'t shrink, and a dropped rule fail', () => {
+    const plant = (from, to) => {
+      assert.ok(css.includes(from), from);
+      return defaultsCssProblems(css.replace(from, to));
+    };
+    assert.ok(plant('.defaults-row {\n  display: flex;\n  flex-wrap: wrap;', '.defaults-row {\n  display: flex;\n  flex-wrap: nowrap;').includes('.defaults-row lacks flex-wrap: wrap'));
+    assert.ok(plant('.defaults-row > * {\n  min-width: 0;', '.defaults-row > * {\n  min-width: auto;').includes('.defaults-row > * lacks min-width: 0'));
+    assert.ok(plant('.defaults-row > * {', '.defaults-row > span {').includes('.defaults-row > * has no rule'));
   });
 });

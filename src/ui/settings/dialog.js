@@ -1,7 +1,7 @@
 // The Settings dialog of the new app (roadmap section 7 v1.3.3; the brief's item 13): five tabs, General, Appearance, Notifications, Data and
 // About, in a native `<dialog>` made by `openDialog`. Text only; the one Markdown (About) goes through `about.js`.
 //
-//   const d = openSettings(document, { theme, version, mode, local, particles, data, tab, focus });   the handle of `openDialog` (element, body, result, close)
+//   const d = openSettings(document, { theme, version, mode, local, particles, data, created, search, defaults, tab, focus });   the handle of `openDialog`
 //
 // The first open in a page selects General; a later one selects the last tab selected in this page. An open while one is already open returns
 // the open one. There is no `<form>` (B11: no Enter or button can submit anything). Appearance holds the theme tiles and then the Background
@@ -16,6 +16,13 @@
 // switch, "Search in the toolbar", is built as the first is: it always shows `search.state().on`, writes only through `search.change`, and a `failed` result toasts
 // SEARCH_NOT_SAVED. Neither switch is a `<form>` control (B11).
 //
+// v1.4.4 (item 11): `defaults` (required: { store, files }, the page's store and its blob cache) is checked right after `search`. Under the two switches General holds
+// **Default task color** (a color input, written on `change` only, the "Theme color" note while there is none, the saved color tiles and **Use theme color**, shown
+// while a value is stored) and **Default icon** (the tile row with `None` first and a stored default that is not a saved tile as its last, `loose` tile; blocked with a
+// visible reason while file storage is down), then the note and the shortcuts. The tiles remove here too, with the task dialog's words, Undo and focus rules, one
+// removal at a time. The controls show the stored value and follow the store's `change` and `state`; every write is core/tiles.js'. Nothing is written by opening.
+// The subscriptions and the pictures' scope end at the teardown.
+//
 // v1.3.9: `local` (the page's local adapter; required in real mode by `buildAbout`, which checks it when About is built) goes to About's "Always open
 // classic" switch, and an `AbortController` made here ends that switch's `onChange` subscription when the dialog closes.
 //
@@ -25,13 +32,22 @@
 // heading. An open while one is open does the same on the open one (a defence: a notice can't be reached under the modal, the old-tab question is the one data
 // surface that opens over others).
 
+import { KEYS } from '../../core/schema.js';
+import {
+  removeColorTile, removeIconTile, restoreColorTile, restoreIconTile, setDefaultColor, setDefaultIcon,
+} from '../../core/tiles.js';
+import { SWATCHES } from '../../theme/presets.js';
 import { openDialog } from '../dialogs.js';
 import { createTabs } from '../tabs.js';
 import { buildAbout } from './about.js';
 import { buildAppearance } from './appearance.js';
 import { buildData } from './data.js';
 import { buildParticles } from './particles.js';
+import { WORDS } from '../list-model.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../sort.js';
+import { TASK_WORDS } from '../task-model.js';
+import { TILE_WORDS, defaultsShown, tileText, tilesShown } from '../tile-model.js';
+import { createTileRow } from '../tiles.js';
 import { showToast } from '../toasts.js';
 
 export const SETTINGS_TABS = Object.freeze([
@@ -42,7 +58,8 @@ export const SETTINGS_TABS = Object.freeze([
   Object.freeze({ id: 'about', label: 'About' }),
 ]);
 
-export const GENERAL_TEXT = 'More settings arrive in later versions: a default color and icon.';
+/** v1.4.4 (item 11): General's last line, F3's shortcuts hint. */
+export const GENERAL_TEXT = 'Shortcuts: N new task · Ctrl+S export all tasks · Esc close';
 /** v1.4.1 (item 11): General's one switch, "Show date created", bound to the page's `created` control (the toolbar ⋯ item is the same value). */
 export const CREATED_SWITCH_LABEL = 'Show date created on cards';
 export const CREATED_SWITCH_HINT = 'A small “created Nov 28” line on each card.';
@@ -139,6 +156,156 @@ function hint(doc, ...parts) {
   return p;
 }
 
+let defaultsCount = 0;
+
+const isObj = (v) => v !== null && typeof v === 'object';
+const throwLater = (error) => setTimeout(() => { throw error; }, 0);
+
+function node(doc, tag, className, text = null) {
+  const e = doc.createElement(tag);
+  e.className = className;
+  if (text !== null) e.textContent = text;
+  return e;
+}
+
+/** A named group of General: F3's field caption over its controls. */
+function group(doc, id, label) {
+  const element = node(doc, 'div', 'field defaults-group');
+  element.setAttribute('role', 'group');
+  element.setAttribute('aria-labelledby', id);
+  const caption = node(doc, 'span', '', label);
+  caption.id = id;
+  element.append(caption);
+  return element;
+}
+
+/**
+ * General's two defaults (v1.4.4): { elements, dispose }. The controls show what is stored, redrawn at the store's `change` and `state` and after each of their own
+ * writes, so a refused or failed write puts the stored value back; every write is core/tiles.js'. `files` is the page's blob cache: the pictures have their own scope.
+ */
+function buildDefaults(doc, { store, files }) {
+  const n = ++defaultsCount;
+  const scope = files.scope();
+  const handleOf = (id) => Promise.resolve(scope.file(id)).then((h) => h, () => null);
+  let disposed = false;
+  let removing = false;
+
+  const say = (text, kind = 'info', action = null) => showToast(doc, { text, kind, action });
+  function sayTile(action, result, undo = null) {
+    const t = tileText(action, result);
+    if (t !== null) say(t.text, t.kind, t.undo && undo !== null ? { label: WORDS.undo, run: undo, undo: true } : null);
+  }
+
+  // ---------- the controls ----------
+  const colorGroup = group(doc, `mp-general-color-${n}`, TILE_WORDS.defaultColor);
+  const colorInput = doc.createElement('input');
+  colorInput.type = 'color';
+  colorInput.setAttribute('aria-label', TILE_WORDS.defaultColor);
+  // a color input always shows a color: while no default is set it says so
+  const colorNote = node(doc, 'span', 'task-color-note', TASK_WORDS.themeColor);
+  colorNote.id = `mp-general-color-note-${n}`;
+  const useThemeBtn = node(doc, 'button', 'ghost-btn small', TILE_WORDS.useTheme);
+  useThemeBtn.type = 'button';
+
+  const iconGroup = group(doc, `mp-general-icon-${n}`, TILE_WORDS.defaultIcon);
+  const iconsHint = node(doc, 'p', 'hint-line', TILE_WORDS.iconsDown);
+  iconsHint.id = `mp-general-icons-hint-${n}`;
+
+  // ---------- the writes ----------
+  async function setDefault(write) {
+    try {
+      sayTile('setDefault', await write());
+    } catch (error) {
+      say(WORDS.failed, 'error');
+      throwLater(error);
+    }
+    draw();
+  }
+
+  /** The Undo of a removal; the restored tile takes the focus only when the user hasn't moved on. */
+  async function undoRemove(kind, removed) {
+    try {
+      const result = await (kind === 'color' ? restoreColorTile(store, removed) : restoreIconTile(store, removed));
+      const { row, fallback } = rows[kind];
+      if (result.status === 'written' && row.element.isConnected) {
+        const at = doc.activeElement;
+        if (at === null || at === doc.body || at === fallback || row.element.contains(at)) row.focusValue(removed.value);
+      }
+      sayTile('undoRemove', result);
+    } catch (error) {
+      throwLater(error);
+    }
+  }
+
+  async function removeTile(kind, value) {
+    if (removing) return;
+    removing = true;
+    try {
+      const result = await (kind === 'color' ? removeColorTile(store, value) : removeIconTile(store, value));
+      sayTile(kind === 'color' ? 'removeColor' : 'removeIcon', result, result.status === 'written' ? () => { undoRemove(kind, result.removed); } : null);
+    } catch (error) {
+      say(WORDS.failed, 'error');
+      throwLater(error);
+    }
+    removing = false;
+  }
+
+  const tileRow = (kind, label, onPick, fallback, none = false) => createTileRow(doc, {
+    kind, label, handleOf, none, onPick, onRemove: (value) => { removeTile(kind, value); }, onBlocked: (reason) => say(reason), fallback,
+  });
+  const colors = tileRow('color', TILE_WORDS.savedColors, (color) => setDefault(() => setDefaultColor(store, color)), () => colorInput.focus());
+  // the None tile is always there, so this row is never left without a tile to take the focus
+  const icons = tileRow('icon', TILE_WORDS.savedIcons, (id) => setDefault(() => setDefaultIcon(store, id)), () => icons.focusValue(null), true);
+  const rows = { color: { row: colors, fallback: colorInput }, icon: { row: icons, fallback: null } };
+
+  colorInput.addEventListener('change', () => { setDefault(() => setDefaultColor(store, colorInput.value)); });
+  useThemeBtn.addEventListener('click', () => { setDefault(() => setDefaultColor(store, null)); });
+
+  const colorRow = node(doc, 'div', 'defaults-row');
+  colorRow.append(colorInput, colorNote, colors.element, useThemeBtn);
+  colorGroup.append(colorRow);
+  iconGroup.append(icons.element, iconsHint);
+
+  function draw() {
+    if (disposed) return;
+    const tiles = tilesShown(store.group(KEYS.tiles));
+    const stored = defaultsShown(store.group(KEYS.settings));
+    colorInput.value = stored.color ?? SWATCHES[0].value;
+    colorNote.hidden = stored.color !== null;
+    if (colorNote.hidden) colorInput.removeAttribute('aria-describedby');
+    else colorInput.setAttribute('aria-describedby', colorNote.id);
+    colors.draw({ values: tiles.colors, pressed: stored.color });
+    const onButton = doc.activeElement === useThemeBtn;
+    useThemeBtn.hidden = !stored.colorStored;
+    if (onButton && useThemeBtn.hidden) colorInput.focus();
+    const down = store.state().files !== 'available';
+    icons.draw({
+      values: tiles.icons, pressed: stored.iconId, loose: stored.iconId, blocked: down ? { reason: TILE_WORDS.iconsDown, describedBy: iconsHint.id } : null,
+    });
+    iconsHint.hidden = !down;
+  }
+  draw();
+
+  const offs = [
+    store.on('change', (e) => {
+      if (isObj(e) && (e.what === KEYS.tiles || e.what === KEYS.settings)) draw();
+    }),
+    store.on('state', () => draw()),
+  ];
+
+  return {
+    elements: [colorGroup, iconGroup, hint(doc, TILE_WORDS.defaultNote)],
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const off of offs) off();
+      colors.dispose();
+      icons.dispose();
+      scope.close();
+    },
+  };
+}
+
 export function openSettings(doc, options) {
   if (doc === null || typeof doc !== 'object' || typeof doc.createElement !== 'function') throw fail('doc must be a document');
   if (options === null || typeof options !== 'object') throw fail('options must be an object');
@@ -163,6 +330,11 @@ export function openSettings(doc, options) {
   const { search } = options;
   if (search === null || typeof search !== 'object' || ['state', 'change', 'onChange'].some((m) => typeof search[m] !== 'function')) {
     throw fail('search must be a toolbar search control');
+  }
+  const { defaults } = options;
+  if (!isObj(defaults) || !isObj(defaults.store) || ['state', 'group', 'on', 'mutateKey', 'run'].some((m) => typeof defaults.store[m] !== 'function')
+    || !isObj(defaults.files) || typeof defaults.files.scope !== 'function') {
+    throw fail('defaults must be { store, files }');
   }
   if (mode === 'real' && (local === null || typeof local !== 'object' || ['get', 'set', 'remove', 'onChange'].some((m) => typeof local[m] !== 'function'))) {
     throw fail('local must be the local adapter in real mode'); // About's switch needs it; a late TypeError would be an unhandled rejection
@@ -205,7 +377,8 @@ export function openSettings(doc, options) {
 
   const createdSwitch = buildCreatedSwitch(doc, created);
   const searchSwitch = buildSearchSwitch(doc, search);
-  panels.general.append(createdSwitch.element, searchSwitch.element, hint(doc, GENERAL_TEXT));
+  const defaultsSection = buildDefaults(doc, defaults);
+  panels.general.append(createdSwitch.element, searchSwitch.element, ...defaultsSection.elements, hint(doc, GENERAL_TEXT));
   const appearance = buildAppearance(doc, { theme });
   const particleSection = buildParticles(doc, { particles });
   panels.appearance.append(appearance.element, particleSection.element);
@@ -229,6 +402,7 @@ export function openSettings(doc, options) {
     dataTab.dispose();
     createdSwitch.dispose();
     searchSwitch.dispose();
+    defaultsSection.dispose();
     if (open === d) {
       open = null;
       openTabs = null;
