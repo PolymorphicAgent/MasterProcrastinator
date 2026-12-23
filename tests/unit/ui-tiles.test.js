@@ -5,7 +5,7 @@
 // key; Delete not prevented or not stopped; None or the loose tile removable; the × a Tab stop; the focus after a removal going to the first tile, or
 // lost after the last one; a redraw that rebuilds the tiles or lets a moved one lose the focus; a blocked pick, × or Delete still acting; no description
 // on a blocked tile; a gone tile picking; the file's name left out of the labels; a late handle changing a tile that is gone or a disposed row; the
-// focus following a tile that has just turned loose to the end of the row.
+// focus following a tile that has just turned loose to the end of the row, or leaving a loose tile that had it when that tile moves.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -226,6 +226,8 @@ describe('the focus', () => {
       w.tiles()[2].focus();
       w.draw({ values: [B, C], loose: A, pressed: A });
       assert.equal(focusedIndex(w), 2, `${on}: the loose tile keeps it`);
+      w.draw({ values: [B, C, '#777777'], loose: A, pressed: A }); // a tile comes in before it (another tab)
+      assert.equal(focusedIndex(w), 3, `${on}: the loose tile keeps it as it moves`);
     }
   });
 
