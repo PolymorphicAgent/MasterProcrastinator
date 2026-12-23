@@ -2614,7 +2614,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
 - [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 11:17 UTC):** planned (no owner questions, 8 told fills); building on `v1.5.0-month`: brief commit, Parts 1, 2a, 2b, 3 (calendar model, month grid, styles, the List | Calendar switch), 4a–4d (e2e and matrix), then Integrate.
+  - **Status (2026-12-23 12:17 UTC):** building on `v1.5.0-month`: Parts 1, 2a, 2b (calendar model, month grid, styles) done; Part 3 (the List | Calendar switch, main.js, the notes) running, then 4a–4d (e2e and matrix) and Integrate.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
