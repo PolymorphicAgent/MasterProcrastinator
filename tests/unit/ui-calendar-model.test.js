@@ -6,13 +6,17 @@
 // in every month; finished undated items listed; `overdue` decided by the date alone (not the minute); `stepMonth` not returning `null` on today's month or not
 // clamping; `selectedDay` ignoring the pick; neighbouring days' chips dropped; the chips keyed by id alone; `dayName` dropping the year or `today`.
 //
+// v1.5.1 (item 2), `weekModel` and `stepWeek` must fail on: the strip taken from `weekDates` (Sunday first); the offset counted in days; the title without the year
+// (or with today's); `heading` without two digits or `today`; the overdue note at every offset; undated only at offset 0; an overnight event on its end day too; a
+// second chip rule for the week; no RangeError at the range's ends; `stepWeek` leaving the range; days stepped by 24 hours of the clock.
+//
 // The zone cases run as time-dst.test.js's: the zone is set in `before()` with a self-check, and restored after.
 
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { listView } from '../../src/core/schema.js';
 import { formatWeekdayDate, instantOf, monthGrid } from '../../src/core/time.js';
-import { CALENDAR_WORDS, calendarModel, selectedDay, shownMonth, stepMonth } from '../../src/ui/calendar/model.js';
+import { CALENDAR_WORDS, calendarModel, selectedDay, shownMonth, stepMonth, stepWeek, weekModel } from '../../src/ui/calendar/model.js';
 
 const TODAY = '2026-12-19';
 const EN_DASH = String.fromCharCode(0x2013);
@@ -28,6 +32,7 @@ const cell = (m, date) => m.weeks.flat().find((c) => c.date === date);
 const titles = (chips) => chips.map((c) => c.title);
 /** The chip of a title, from the grid's day. */
 const chipOn = (m, date, title) => cell(m, date).chips.find((c) => c.title === title);
+const chipsOf = (m, date) => m.days.find((d) => d.date === date).chips;
 
 describe('calendarModel: the grid', () => {
   test('grids of 4, 5 and 6 weeks, 2027-01 and 2028-02: the dates, day numbers, the shown month, today and the selected day', () => {
@@ -328,16 +333,18 @@ describe('shownMonth, stepMonth, selectedDay', () => {
 
 describe('CALENDAR_WORDS', () => {
   test('every word, frozen', () => {
-    const { dayName, overdueNote, weekdays, states, ...words } = CALENDAR_WORDS;
+    const { dayName, dayHeading, overdueNote, weekdays, states, ...words } = CALENDAR_WORDS;
     assert.deepEqual(words, {
       view: 'View', list: 'List', calendar: 'Calendar', prev: 'Previous month', next: 'Next month', today: 'Today', allDay: 'all day', free: 'free',
       undatedNote: 'No date:', createdReason: "Shown on the list's cards.",
+      range: 'Calendar range', month: 'Month', week: 'Week', prevWeek: 'Previous week', nextWeek: 'Next week',
     });
     assert.deepEqual([...weekdays], ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
     assert.deepEqual({ ...states }, { event: 'event', overdue: 'overdue', completed: 'completed', dismissed: 'dismissed', over: 'over' });
     assert.equal(overdueNote(3), '3 overdue:');
     assert.equal(overdueNote(1), '1 overdue:');
     assert.equal(typeof dayName, 'function');
+    assert.equal(typeof dayHeading, 'function');
     assert.ok(Object.isFrozen(CALENDAR_WORDS) && Object.isFrozen(weekdays) && Object.isFrozen(states));
   });
 
@@ -353,6 +360,135 @@ describe('CALENDAR_WORDS', () => {
       () => CALENDAR_WORDS.dayName(TODAY, 1, { today: TODAY, year: '2026' }), () => CALENDAR_WORDS.dayName(TODAY, 1)]) {
       assert.throws(call, (e) => e instanceof TypeError && e.message.startsWith('dayName: ') && !e.message.includes('bogus'));
     }
+  });
+});
+
+// ---------- the week (v1.5.1, item 2) ----------
+
+const week = (list, opts = {}) => weekModel(list, { offset: 0, today: TODAY, now: at(19), ...opts });
+const dayOn = (m, date) => m.days.find((d) => d.date === date);
+const weekDays = (m) => m.days.map((d) => d.date);
+const run = (from, days) => Array.from({ length: days }, (_, i) => {
+  const d = new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) + i));
+  return d.toISOString().slice(0, 10);
+});
+
+describe('weekModel: the strip', () => {
+  test('offset 0 is today and the six days after it, -1 the seven days before, 1 the seven after', () => {
+    const list = views();
+    assert.deepEqual(weekDays(week(list)), ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25']);
+    assert.deepEqual(weekDays(week(list, { offset: -1 })), run('2026-12-12', 7));
+    assert.deepEqual(weekDays(week(list, { offset: 1 })), run('2026-12-26', 7));
+    assert.deepEqual(weekDays(week(list, { offset: 1 })).at(-1), '2027-01-01');
+    assert.deepEqual(weekDays(week(list, { today: '2026-12-20' }))[0], '2026-12-20', 'the strip rolls: it starts today, whatever the weekday');
+  });
+
+  test('each day: its date, its heading (two digits, `· today` on today only), whether it is today; all frozen', () => {
+    const m = week(views(), { today: '2026-12-31' });
+    assert.deepEqual(m.days.map((d) => d.heading), ['Thu 31 · today', 'Fri 01', 'Sat 02', 'Sun 03', 'Mon 04', 'Tue 05', 'Wed 06']);
+    assert.deepEqual(m.days.map((d) => d.today), [true, false, false, false, false, false, false]);
+    assert.equal(week(views(), { offset: -1 }).days.every((d) => !d.today && !d.heading.includes('today')), true);
+    assert.deepEqual(Object.keys(m), ['title', 'days', 'overdue', 'undated']);
+    assert.deepEqual(Object.keys(m.days[0]), ['date', 'heading', 'today', 'chips']);
+    assert.ok(Object.isFrozen(m) && Object.isFrozen(m.days) && m.days.every((d) => Object.isFrozen(d) && Object.isFrozen(d.chips)));
+    assert.ok(Object.isFrozen(m.overdue) && Object.isFrozen(m.undated));
+  });
+
+  test('the title is the range of the strip, with the year only when the last day\'s year is not today\'s', () => {
+    assert.equal(week(views()).title, `Dec 19 ${EN_DASH} Dec 25`);
+    assert.equal(week(views(), { offset: -1 }).title, `Dec 12 ${EN_DASH} Dec 18`);
+    assert.equal(week(views(), { offset: 1 }).title, `Dec 26 ${EN_DASH} Jan 1, 2027`);
+    assert.equal(week(views(), { offset: 2 }).title, `Jan 2 ${EN_DASH} Jan 8, 2027`);
+    assert.equal(week(views(), { offset: -1, today: '2027-01-02' }).title, `Dec 26 ${EN_DASH} Jan 1`, 'seen from January');
+    assert.equal(week(views(), { offset: -2, today: '2027-01-02' }).title, `Dec 19 ${EN_DASH} Dec 25, 2026`);
+  });
+
+  test('both ends of the range: a RangeError when a day would leave it, and stepWeek keeps the offset', () => {
+    const list = views();
+    assert.deepEqual(weekDays(week(list, { today: '0001-01-01' })), [1, 2, 3, 4, 5, 6, 7].map((d) => `0001-01-0${d}`)); // not `run`: Date.UTC reads year 1 as 1901
+    assert.deepEqual(weekDays(week(list, { today: '9999-12-25' })).at(-1), '9999-12-31');
+    for (const [today, offset] of [['0001-01-01', -1], ['0001-01-07', -1], ['9999-12-26', 0], ['9999-12-25', 1], [TODAY, Number.MAX_SAFE_INTEGER], [TODAY, -Number.MAX_SAFE_INTEGER]]) {
+      assert.throws(() => week(list, { today, offset }), (e) => e instanceof RangeError && /^weekModel: /.test(e.message), `${today} ${offset}`);
+    }
+    assert.equal(stepWeek(0, 1, TODAY), 1);
+    assert.equal(stepWeek(0, -1, TODAY), -1);
+    assert.equal(stepWeek(3, -3, TODAY), 0);
+    assert.equal(stepWeek(0, -1, '0001-01-01'), 0);
+    assert.equal(stepWeek(0, -1, '0001-01-07'), 0, 'the strip would start before 0001-01-01');
+    assert.equal(stepWeek(0, -1, '0001-01-08'), -1);
+    assert.equal(stepWeek(0, 1, '9999-12-19'), 0, 'the new strip would end after 9999-12-31');
+    assert.equal(stepWeek(0, 1, '9999-12-18'), 1);
+    assert.equal(stepWeek(5, Number.MAX_SAFE_INTEGER, TODAY), 5);
+  });
+});
+
+describe('weekModel: the chips and the notes', () => {
+  const mixed = () => views(
+    item('dated-a', { due: TODAY, dueTime: '18:00' }),
+    item('dated-b', { due: TODAY }),
+    item('evt', { kind: 'event', due: '2026-12-20', dueTime: '12:00', endTime: '13:00', color: '#ABC' }),
+    item('done', { due: '2026-12-21', completed: true }),
+    item('old', { due: '2026-12-01' }),
+    item('gone', { kind: 'event', due: '2026-12-24', completed: true }),
+    { id: 'x', title: 'twin-a', due: '2026-12-22' }, { id: 'x', title: 'twin-b', due: '2026-12-22' }, { title: 'noid', due: '2026-12-22' },
+    item('later', { due: '2027-02-02' }),
+    item('nodate'),
+  );
+
+  test('the chips are the month\'s for the same views, day by day: same order, keys, range, states, tip and color', () => {
+    const list = mixed();
+    const w = week(list);
+    const m = model(list);
+    for (const d of w.days) assert.deepEqual(d.chips, cell(m, d.date).chips, d.date);
+    assert.equal(w.days.flatMap((d) => d.chips).length, 8);
+    assert.deepEqual(w.overdue, m.overdue);
+    assert.deepEqual(w.undated, m.undated);
+    assert.deepEqual(titles(dayOn(w, TODAY).chips), ['dated-a', 'dated-b']);
+  });
+
+  test('an overnight event is on its start day only: still running at 00:30 it is on no day of this strip and in no note, and one ‹ back on its start day', () => {
+    const list = views(item('night', { kind: 'event', due: '2026-12-18', dueTime: '22:00', endTime: '02:00' }), item('tonight', { kind: 'event', due: TODAY, dueTime: '22:00', endTime: '02:00' }));
+    const now = at(19, 0, 30);
+    const w = week(list, { now });
+    assert.deepEqual(w.days.flatMap((d) => titles(d.chips)), ['tonight']);
+    assert.deepEqual(titles(dayOn(w, TODAY).chips), ['tonight']);
+    assert.deepEqual([w.overdue, w.undated], [[], []]);
+    const back = week(list, { offset: -1, now });
+    assert.deepEqual(titles(dayOn(back, '2026-12-18').chips), ['night']);
+    assert.equal(chipsOf(back, '2026-12-18')[0].finished, false, 'still running');
+    assert.equal(chipsOf(back, '2026-12-18')[0].range, `10pm${EN_DASH}2am`);
+  });
+
+  test('an overdue timed task of today is on its day and in the note, from its minute', () => {
+    const list = views(item('timed', { due: TODAY, dueTime: '10:30' }));
+    assert.deepEqual(titles(week(list, { now: at(19, 10, 29) }).overdue), []);
+    const w = week(list, { now: at(19, 10, 30) });
+    assert.deepEqual(titles(w.overdue), ['timed']);
+    assert.deepEqual(titles(dayOn(w, TODAY).chips), ['timed']);
+    assert.equal(dayOn(w, TODAY).chips[0].overdue, true);
+  });
+
+  test('the overdue note is only at offset 0, oldest first; the undated note is at every offset', () => {
+    const list = views(item('yesterday', { due: '2026-12-18' }), item('long-ago', { due: '2025-03-01' }), item('open'), item('done', { completed: true }));
+    assert.deepEqual(titles(week(list).overdue), ['long-ago', 'yesterday']);
+    for (const offset of [-60, -1, 1, 2]) assert.deepEqual(week(list, { offset }).overdue, [], `offset ${offset}`);
+    for (const offset of [-60, -1, 0, 1, 2]) assert.deepEqual(titles(week(list, { offset }).undated), ['open'], `offset ${offset}`);
+  });
+});
+
+describe('weekModel, stepWeek and dayHeading: the arguments', () => {
+  test('wrong arguments are TypeErrors that name the function and not the value', () => {
+    const ok = { offset: 0, today: TODAY, now: 0 };
+    const bad = [
+      [() => weekModel(null, ok), 'weekModel'], [() => weekModel([], null), 'weekModel'], [() => weekModel([1], ok), 'weekModel'],
+      [() => weekModel([], { ...ok, offset: 1.5 }), 'weekModel'], [() => weekModel([], { ...ok, offset: '0' }), 'weekModel'], [() => weekModel([], { today: TODAY, now: 0 }), 'weekModel'],
+      [() => weekModel([], { ...ok, today: 'bogus' }), 'weekModel'], [() => weekModel([], { ...ok, now: NaN }), 'weekModel'], [() => weekModel([], { ...ok, now: '0' }), 'weekModel'],
+      [() => stepWeek(0.5, 1, TODAY), 'stepWeek'], [() => stepWeek(null, 1, TODAY), 'stepWeek'], [() => stepWeek(0, 1.5, TODAY), 'stepWeek'], [() => stepWeek(0, 1, 'bogus'), 'stepWeek'],
+      [() => CALENDAR_WORDS.dayHeading('bogus', TODAY), 'dayHeading'], [() => CALENDAR_WORDS.dayHeading(TODAY, true), 'dayHeading'],
+    ];
+    for (const [call, fn] of bad) assert.throws(call, (e) => e instanceof TypeError && e.message.startsWith(`${fn}: `) && !e.message.includes('bogus'), fn);
+    assert.equal(CALENDAR_WORDS.dayHeading(TODAY, TODAY), 'Sat 19 · today');
+    assert.equal(CALENDAR_WORDS.dayHeading('2027-01-03', TODAY), 'Sun 03');
   });
 });
 
@@ -396,6 +532,17 @@ describe('zone: America/New_York', () => {
     assert.equal(run(first).weeks.flat().filter((c) => c.today).length, 1);
     assert.equal(new Set(dates(run(first))).size, 35);
   });
+
+  test('the week over both clock changes: seven dates in a row, today first, each once, and a clock change\'s event is on its day', () => {
+    for (const [today, changed] of [['2026-03-05', '2026-03-08'], ['2026-10-29', '2026-11-01'], ['2026-03-08', '2026-03-08'], ['2026-11-01', '2026-11-01']]) {
+      const list = views(item('evt', { kind: 'event', due: changed, dueTime: '01:00', endTime: '03:30' }));
+      const w = weekModel(list, { offset: 0, today, now: local(today, '00:00') });
+      assert.deepEqual(w.days.map((d) => d.date), [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(Date.UTC(2026, Number(today.slice(5, 7)) - 1, Number(today.slice(8, 10)) + i)).toISOString().slice(0, 10)), today);
+      assert.deepEqual(titles(w.days.find((d) => d.date === changed).chips), ['evt'], today);
+      const next = weekModel(list, { offset: 1, today, now: local(today, '00:00') });
+      assert.equal(next.days[0].date, new Date(Date.UTC(2026, Number(today.slice(5, 7)) - 1, Number(today.slice(8, 10)) + 7)).toISOString().slice(0, 10));
+    }
+  });
 });
 
 describe('zone: America/Santiago', () => {
@@ -413,5 +560,14 @@ describe('zone: America/Santiago', () => {
     assert.deepEqual(titles(cell(m, '2026-09-06').chips), ['day']);
     assert.equal(chipOn(m, '2026-09-06', 'day').overdue, false);
     assert.deepEqual(m.weeks.flat().filter((c) => c.today).map((c) => c.date), ['2026-09-06']);
+  });
+
+  test('the week from the day before a missing midnight holds each day once, and from that day starts with it', () => {
+    const list = views(item('day', { due: '2026-09-06' }));
+    const w = weekModel(list, { offset: 0, today: '2026-09-05', now: local('2026-09-05', '12:00') });
+    assert.deepEqual(w.days.map((d) => d.date), ['2026-09-05', '2026-09-06', '2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10', '2026-09-11']);
+    assert.deepEqual(titles(w.days[1].chips), ['day']);
+    const next = weekModel(list, { offset: 0, today: '2026-09-06', now: local('2026-09-06', '00:00') });
+    assert.deepEqual([next.days[0].date, next.days[0].today, next.days[6].date], ['2026-09-06', true, '2026-09-12']);
   });
 });
