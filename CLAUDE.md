@@ -210,7 +210,7 @@ Run from the repository root with Node 24 and the pinned dev dependency (`npm ci
 | `npm run test:unit` | `node --test "tests/unit/**/*.test.js"`: no browser, no server; guards, pure libs, core modules, repository hygiene |
 | `npm run test:server` | `node --test "tests/server/**/*.test.js"`: real `mp-server` processes on free ports |
 | `npm run test:e2e` | Playwright, all projects, then the `@timing` pass on one worker; `@matrix` is in neither |
-| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 29 scenes x 3 projects, 870 PNGs; Finalize of a UI version only |
+| `npm run test:matrix` | the screenshot matrix (`@matrix`): 10 presets x 30 scenes x 3 projects, 900 PNGs; Finalize of a UI version only |
 | `npx playwright test <files> --project=desktop --output=<dir>` | one spec in one project |
 | `npm run doctor` | machine report and the suggested `MP_WORKERS`; `-- --watch -- npm test` also reports free RAM and load failures |
 | `npm run stamp -- <X.Y.Z>`, `npm run check:stamp` | Finalize only |
