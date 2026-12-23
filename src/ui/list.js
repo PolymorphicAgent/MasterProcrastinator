@@ -9,6 +9,9 @@
 //   list.openItem(key, onClosed)  (v1.5.0, item 4) opens the task dialog for the item of the card key `key` (`cardKeys` over the whole list), shown or not, from the FRESH
 //                            views, as Edit does but without its focus step; `onClosed` (optional) runs when the dialog that this call opened has closed (the calendar's chips)
 //   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
+//   list.rescheduleCheck(key)    (v1.5.2, item 3) frozen { reason, from }: why the item of `key` can't be moved to another day now (gone: `missing`; a move not settled
+//                            yet: `datePending`), else null, and its date; the calendar asks it as a drag starts
+//   list.reschedule(key, { from, to })  (v1.5.2) actions.js' `reschedule`, the calendar's one write: resolves the store's result or null; never rejects
 //   list.setSelecting(on) select mode (v1.4.3, item 10): on or off; either way the selection and the anchor are emptied and a draw follows (held back during a drag like any draw)
 //   list.selecting()      whether select mode is on
 //   list.selection()      frozen { on, ids, tasks, events, inline, live }: the selected ids in the order of the FRESH views, how many of them are tasks and events (`view.kind`), hold inline
@@ -29,11 +32,14 @@
 // A draw is KEYED (`cardKeys`): an unchanged model keeps its element, a changed one is `updateCard`ed, new ones are built, gone ones removed and elements
 // moved only when out of order (a longest increasing run stays put); under an `@` key (a task without an id) a model that differs is a new card. The
 // keys live in a `Map`: no plain object is keyed by an id or a key and no selector is built from one. A draw never writes and never throws (its error is
-// thrown again from a timer). **While `dragActive()` is true, or a drop's move has not settled, nothing is drawn**: the change, a sort or query change, the
+// thrown again from a timer). **While the list's own drag is on (its engine's `state()` is `dragging`; v1.5.2: not another engine's, such as the calendar's), or a
+// drop's move has not settled, nothing is drawn**: the change, a sort or query change, the
 // search bar's open on a followed sort change and the day change are recorded and drawn once, after the move settles or at the drag's end.
 // **The focus rule:** when the focused element was inside a card that left its section in a draw, the focus goes to the same control of the card that took its
 // place (`focusAfter`: the next card, else the previous), else to `#list`; the focus inside a card's open menu counts as that card's ⋯. A card that stays keeps the focus wherever it is (a link, a pill, its menu).
 // A card menu whose anchor is removed is closed.
+// **Move to date…** (v1.5.2): the ⋯ menu's entry (actions.js). Its dialog closes before the write, so the focus is back on ⋯ and the focus rule keeps it there; when
+// the ⋯ it came from is gone as the dialog closes (another tab removed or rebuilt the card), the focus goes to the card's ⋯, else to `#list`.
 // **Edit** (v1.3.7): a card's Edit button looks the card up in the FRESH views and opens the task dialog (src/ui/dialog-task.js) with `editReason`; a card removed
 // while its dialog is open leaves the dialog alone, and when the dialog closes the focus goes to the Edit button it came from if that is still in the page, else `#list`.
 // **Files:** each draw opens a new blob-cache scope, asks it for every file the cards show, THEN closes the previous draw's scope.
@@ -65,18 +71,21 @@
 // an item the person can't see. Each draw's `cardModel` gets `select: { on, selected, reason }`. A toggle changes one card's model: no card is rebuilt or moved. It writes nothing.
 //
 // It never writes storage and never calls `mutateTasks` (every change is a store operation of actions.js). `options.drag` and `options.ask` are test seams for
-// the engine and the inline delete's question, and `options.openTask` (default `openTaskDialog`) for the dialog.
+// the engine and the inline delete's question, `options.openTask` (default `openTaskDialog`) for the dialog and `options.askDate` (default `openDateDialog`) for
+// Move to date…'s.
 
 import { eventEndInstant, instantOf, isDate, isTime, localDate } from '../core/time.js';
 import { isPastEvent } from '../core/schema.js';
 import { createActions } from './actions.js';
+import { openDateDialog } from './dialog-date.js';
 import { openTaskDialog, taskDialogState } from './dialog-task.js';
 import { buildCard, controlOf, fillFiles, modelOf, updateCard } from './card.js';
 import {
-  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, insertPlace, moveFacts, repeatReasons, sameModel, selectRange, selectReason, storeReason,
+  WORDS, arrange, cardKeys, cardModel, dragReason, editReason, focusAfter, insertPlace, moveFacts, repeatReasons, rescheduleReason, sameModel, selectRange, selectReason,
+  storeReason,
 } from './list-model.js';
 import { closeMenu, isMenuOpen } from './menus.js';
-import { createPointerDrag, dragActive, dropPlace } from './pointer-drag.js';
+import { createPointerDrag, dropPlace } from './pointer-drag.js';
 import { msToNextLocalMidnight } from './progress.js';
 import { createSearchBar } from './searchbar.js';
 import { showToast } from './toasts.js';
@@ -113,15 +122,17 @@ export function createList(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const { store, files, sort, filter, raster } = options;
-  if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'])) throw typeError('store must be a store');
+  if (!hasFns(store, ['tasks', 'state', 'on', 'updateItem', 'rescheduleItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'])) throw typeError('store must be a store');
   if (!hasFns(files, ['scope'])) throw typeError('files must be a blob cache');
   if (!hasFns(sort, ['state', 'change', 'onChange'])) throw typeError('sort must have state, change and onChange');
   if (!hasFns(filter, ['state', 'change', 'onChange'])) throw typeError('filter must have state, change and onChange');
   if (!hasFns(raster, ['svg', 'bitmap'])) throw typeError('raster must have svg and bitmap');
   const openTask = options.openTask ?? openTaskDialog;
   if (typeof openTask !== 'function') throw typeError('openTask must be a function');
-  const drag = options.drag ?? { createPointerDrag, dragActive, dropPlace };
-  if (!hasFns(drag, ['createPointerDrag', 'dragActive', 'dropPlace'])) throw typeError('drag must hold the engine');
+  const askDate = options.askDate ?? ((opts) => openDateDialog(doc, opts));
+  if (typeof askDate !== 'function') throw typeError('askDate must be a function');
+  const drag = options.drag ?? { createPointerDrag, dropPlace };
+  if (!hasFns(drag, ['createPointerDrag', 'dropPlace'])) throw typeError('drag must hold the engine');
   if (options.onExport !== undefined && typeof options.onExport !== 'function') throw typeError('onExport must be a function');
   if (options.onClock !== undefined && typeof options.onClock !== 'function') throw typeError('onClock must be a function');
   const { created, holdMs } = options;
@@ -197,7 +208,10 @@ export function createList(doc, options = {}) {
     }
   }
 
-  const busyDrag = () => drag.dragActive() || movePending > 0;
+  /** The list's one engine (made below; the draws before it can't be in a drag). */
+  let engine = null;
+  // Its own drag only: a drag of the calendar's engine would hold back the hidden list's draws, and nothing would release them.
+  const busyDrag = () => (engine !== null && engine.state() === 'dragging') || movePending > 0;
   const stateOf = () => store.state();
 
   /** What a card model needs now: the clock is read here, once per call (a draw's `now` and `today` are one instant). */
@@ -232,13 +246,20 @@ export function createList(doc, options = {}) {
     return { views, keys, keyOf, base, ...arrangeFresh(views, keyOf, base) };
   }
 
-  /** `{ view, model }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it) and, for a live Active card, the move facts. */
+  /**
+   * `{ view, model, dateReason }` of a card key from the FRESH views, or null; the model carries Delete's `repeat` reason (the card itself does not show it) and, for a
+   * live Active card, the move facts. `dateReason` (v1.5.2) is why the item's date can't be changed, or null.
+   */
   function lookup(key) {
     const fresh = freshState();
     const at = fresh.keys.indexOf(key);
     if (at < 0) return null;
     const view = fresh.views[at];
-    return { view, model: cardModel(view, { ...fresh.base, key, repeat: repeatReasons(fresh.views)[at], move: fresh.moveOf.get(view) ?? null }) };
+    return {
+      view,
+      model: cardModel(view, { ...fresh.base, key, repeat: repeatReasons(fresh.views)[at], move: fresh.moveOf.get(view) ?? null }),
+      dateReason: rescheduleReason(view, { views: fresh.views, state: stateOf() }),
+    };
   }
 
   /** The other live cards of the fresh Active section, `[{ key, view, model, position }]` (`position`: 1-based in the arranged section), for the swap picker. */
@@ -285,7 +306,22 @@ export function createList(doc, options = {}) {
     }
   }
 
-  const actions = createActions(doc, { store, lookup, peers, ask: options.ask, onExport: options.onExport, onMenu: (menu) => { menuEl = menu.element; } });
+  /** Move to date…'s dialog, and the focus when the ⋯ it was opened from is gone as it closes (see the header). A list destroyed meanwhile writes nothing. */
+  async function askDateOf(opts, key) {
+    const to = await askDate(opts);
+    if (destroyed) return null;
+    if (doc.activeElement === null || doc.activeElement === doc.body) {
+      const entry = cards.get(key);
+      const more = entry === undefined ? null : controlOf(entry.li, 'more');
+      if (more !== null) more.focus();
+      if (more === null || doc.activeElement !== more) root.focus();
+    }
+    return to;
+  }
+
+  const actions = createActions(doc, {
+    store, lookup, peers, ask: options.ask, askDate: askDateOf, onExport: options.onExport, onMenu: (menu) => { menuEl = menu.element; },
+  });
 
   const toast = (text) => showToast(doc, { text, kind: 'error' });
 
@@ -777,7 +813,7 @@ export function createList(doc, options = {}) {
     });
   }
 
-  const engine = drag.createPointerDrag(doc, {
+  engine = drag.createPointerDrag(doc, {
     container: activeUl,
     item: 'li.card',
     mode: 'list',
@@ -791,6 +827,20 @@ export function createList(doc, options = {}) {
       return { top: header === null ? 0 : header.getBoundingClientRect().bottom, bottom: 0 };
     },
   });
+
+  // ---------- another day (v1.5.2, item 3) ----------
+  function rescheduleCheck(key) {
+    if (typeof key !== 'string') throw typeError('rescheduleCheck: key must be a string');
+    if (destroyed) return Object.freeze({ reason: WORDS.missing, from: '' });
+    return actions.rescheduleCheck(key);
+  }
+
+  function reschedule(key, move) {
+    if (typeof key !== 'string') throw typeError('reschedule: key must be a string');
+    if (!isObj(move)) throw typeError('reschedule: move must be an object');
+    if (destroyed) return Promise.resolve(null);
+    return actions.reschedule(key, move);
+  }
 
   // ---------- the clock ----------
   const callClock = () => {
@@ -937,6 +987,8 @@ export function createList(doc, options = {}) {
     },
     focusCardControl,
     openItem,
+    rescheduleCheck,
+    reschedule,
     openNew({ kind, today } = {}) {
       const opts = { store, raster, report: actions.report, view: null, reason: null };
       if (kind !== undefined) {

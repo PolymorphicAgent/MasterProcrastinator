@@ -102,6 +102,9 @@ export const CALENDAR_WORDS = Object.freeze({
   // the notes
   overdueNote: (n) => `${n} overdue:`,
   undatedNote: 'No date:',
+  // the hint under the notes (v1.5.2): the sheet shows one of the two
+  dragHint: 'Drag an item to another day to move it, or open it to change its date.',
+  dragHintStacked: 'Drag an item in the month, or a row by its ⋮⋮, to another day. Or open an item to change its date.',
   // the words a screen reader gets after a chip's title
   states: Object.freeze({ event: 'event', overdue: 'overdue', completed: 'completed', dismissed: 'dismissed', over: 'over' }),
   // ⋯ › Show date created, disabled in Calendar

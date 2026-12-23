@@ -1,5 +1,5 @@
-/* The calendar's month and week (F3 "calendar", `#app .b-cal`, `.week`, `.wday` and `.wev`; roadmap §7 v1.5.0, item 6, and v1.5.1, item 5), over the DOM of
-   src/ui/calendar/month.js and week.js. Theme variables only: every color is a token of tokens.css, or a chip's own --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
+/* The calendar's month and week (F3 "calendar", `#app .b-cal`, `.week`, `.wday` and `.wev`; roadmap §7 v1.5.0, item 6, v1.5.1, item 5, and v1.5.2, item 7: the
+   drag), over the DOM of src/ui/calendar/month.js and week.js. Theme variables only: every color is a token of tokens.css, or a chip's own --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
    Where it leaves F3:
    - No `opacity`. A finished chip or row is --muted, struck through, on an 8% tint (F3's .55 fails contrast); a neighbouring month's number is full --muted on
      F3's darker cell (its .5 is 2.18:1) and the shown month's numbers are --text; the agenda's time is --text; the picked day's ring is --accent.
@@ -12,6 +12,9 @@
      phone the title takes a row of its own.
    - A day of the week has no letter spacing (today's heading would wrap), its row's time wraps and is never cut off, and the days stand under each other
      from 960 px down (F3: 900; from there to about 957 px today's heading would take two lines and its rows start lower than the other days').
+   - A drag (F3 stops every chip and row from scrolling): stacked, a finger or a pen on a row or on a note's chip scrolls the page, and a row has a grip
+     `⋮⋮` that drags it. overlays.css comes after this sheet with `.drag-handle { touch-action: none; cursor: grab }`, so a rule here that has to beat it has
+     two classes or more in its selector (a one-class `.cal-item` loses without a sign).
    newapp-contrast.test.js reads the tints below. */
 
 .cal {
@@ -23,8 +26,10 @@
   box-shadow: var(--card-shadow);
 }
 
-/* Text for a screen reader only. A chip and a row are `position: relative`, so a long title's hidden states can't widen the page. */
-.cal .vh {
+/* Text for a screen reader only. A chip and a row are `position: relative`, so a long title's hidden states can't widen the page. `.cal-item` too: a drag's
+   ghost is a copy of the chip in <body>, outside `.cal`. */
+.cal .vh,
+.cal-item .vh {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -108,7 +113,8 @@
   background: var(--surface);
 }
 
-.cal-grid td.out {
+/* A day a chip is held over shows the drag's tint (overlays.css), on a neighbouring month's day too. */
+.cal-grid td.out:not([data-drop-target]) {
   background: color-mix(in oklab, var(--surface) 70%, var(--surface-2));
 }
 
@@ -256,6 +262,23 @@
   font: 12px var(--mono);
 }
 
+/* A row's grip and the hint's sentence for a stacked page (v1.5.2): hidden, so above 960 px, where a finger drags the whole row, and in a drag's ghost. */
+.cal-grip,
+.cal-hint-stacked {
+  display: none;
+}
+
+/* Every chip and row can be dragged. While the store waits for another tab, `#calendar` is busy. */
+.cal-item > button {
+  cursor: grab;
+}
+
+.cal.busy,
+.cal.busy .drag-handle,
+.cal.busy .cal-item > button {
+  cursor: progress;
+}
+
 /* The week: Monday to Sunday, a column each, their rows the `.wev` above. */
 .week {
   display: grid;
@@ -299,16 +322,6 @@
   white-space: normal;
 }
 
-@media (max-width: 960px) {
-  .week {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .wday {
-    min-height: 0;
-  }
-}
-
 /* The notes under the grid or the week: a label, then text chips at every width. */
 .cal-note {
   display: flex;
@@ -344,6 +357,58 @@
   width: auto;
 }
 
+/* The line under the calendar (F3's), last. */
+.cal-hint {
+  margin: 10px 2px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Stacked: the days of the week under each other. A finger or a pen on a row (the week's and the agenda's lists are `.agenda`) or on a note's chip scrolls the
+   page; a row's grip over its right end keeps `.drag-handle`'s `touch-action: none` and drags it. All of it hangs on the list, so the ghost has none of it. */
+@media (max-width: 960px) {
+  .week {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wday {
+    min-height: 0;
+  }
+
+  .agenda .cal-item,
+  .cal-note .cal-item {
+    touch-action: auto;
+  }
+
+  .agenda .cal-item {
+    position: relative;
+  }
+
+  /* Room for the grip: no title and no time runs under it. */
+  .agenda .wev {
+    padding-right: 48px;
+  }
+
+  .agenda .cal-grip {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    color: var(--text);
+  }
+
+  .cal-hint-wide {
+    display: none;
+  }
+
+  .cal-hint-stacked {
+    display: inline;
+  }
+}
+
 /* The phone: the chips of the grid are dots, two per row, rows 26 px apart, each with a hit area of 26 px; the day button above them picks the day. */
 @media (max-width: 640px) {
   .cal {
@@ -371,6 +436,11 @@
 
   .cal-grid td.sel {
     box-shadow: inset 0 0 0 2px var(--accent);
+  }
+
+  /* A held chip's dashes are --accent too: the ring would hide them, and today is the picked day until another is tapped. */
+  .cal-grid td.sel[data-drop-target] {
+    box-shadow: none;
   }
 
   .cal-grid button.day {
@@ -465,7 +535,7 @@
     outline: 1px solid CanvasText;
   }
 
-  .cal-grid td.sel {
+  .cal-grid td.sel:not([data-drop-target]) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

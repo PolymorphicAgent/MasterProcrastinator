@@ -23,13 +23,16 @@
 // v1.5.0 (item 1): `compareDue` putting date-only before timed (F3's order).
 // v1.4.4 (item 6): `errorTextOf` not exported; `file-gone` or `stage: 'look'` falling to `failed` or `fileNotStored`; the look checked after the cause
 // (a full or lock-wait look saying the store's cause).
+// v1.5.2 (item 2): `rescheduleReason` taking `moveFacts`' reasons (a search or sort refusing); the first twin accepted; `moveNoId` before `blockedReason`; `inline` not reading
+// `moveInline`; `dateText` showing the year always or never; `eventLabel` not sharing it; `reschedule` missing from `MOVE_ACTIONS`; `date-changed` unmapped; the toast without
+// its Undo; the date text dropped.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, compareDue, dragReason, dueLabel, editReason,
-  errorTextOf, eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
+  ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, compareDue, dateText, dragReason, dueLabel, editReason,
+  errorTextOf, eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, rescheduleReason, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
 const TODAY = '2026-12-19';
@@ -1934,10 +1937,12 @@ describe('resultText: the keyboard reorder\'s toasts (v1.4.2, item 4)', () => {
     }
   });
 
-  test('a refused inline says moveInline for the four move actions and the old text for every other action', () => {
+  // Changes on purpose in v1.5.2 (item 2): a move to another day (`reschedule`) is a move action too.
+  test('a refused inline says moveInline for the move actions and the old text for every other action', () => {
     const inline = { status: 'refused', reason: 'inline', ids: ['a'], ctx: {} };
-    for (const action of ['move', 'moveTop', 'moveBottom', 'swap']) assert.deepEqual(shown(action, inline), { text: WORDS.moveInline, kind: 'error', undo: false }, action);
-    for (const action of ACTIONS.filter((a) => !['move', 'moveTop', 'moveBottom', 'swap'].includes(a))) assert.equal(shown(action, inline).text, WORDS.inline, action);
+    const moves = ['move', 'moveTop', 'moveBottom', 'swap', 'reschedule'];
+    for (const action of moves) assert.deepEqual(shown(action, inline), { text: WORDS.moveInline, kind: 'error', undo: false }, action);
+    for (const action of ACTIONS.filter((a) => !moves.includes(a))) assert.equal(shown(action, inline).text, WORDS.inline, action);
   });
 
   test('a refused repeated says moveRepeated, for every action', () => {
@@ -2343,5 +2348,113 @@ describe('bulkUndoText (v1.4.3, item 6)', () => {
   test('a caller\'s mistake is a TypeError naming the function', () => {
     for (const bad of ['complete', 'undoClear', 'undoSwap', 'bulkDelete', 'constructor']) assert.throws(() => bulkUndoText(bad, wr({})), (e) => e instanceof TypeError && /^bulkUndoText: /.test(e.message));
     for (const bad of [null, undefined, 'written', {}]) assert.throws(() => bulkUndoText('undoMoves', bad), (e) => e instanceof TypeError && /^bulkUndoText: /.test(e.message));
+  });
+});
+
+// ---------- v1.5.2 (item 2): a move to another day ----------
+
+describe('rescheduleReason (v1.5.2, item 2)', () => {
+  const T = (n, raw = {}) => view({ id: `t_${n}`, due: '2026-12-23', ...raw }, n);
+  const why = (v, extra = {}) => rescheduleReason(v, { views: extra.views ?? [v], state: READY, ...extra });
+  const inline = { attachments: [{ name: 'a', type: '', dataURL: 'data:text/plain;base64,QQ==' }] };
+  const readOnly = { ...READY, readOnly: 'unreadable' };
+  const moving = { ...READY, inline: { moving: true } };
+
+  test('a task, an event, an undated one, and a finished or past one can all be moved: null', () => {
+    for (const v of [T(0), T(1, { kind: 'event' }), T(2, { due: '' }), T(3, { completed: true }), T(4, { kind: 'event', due: '2026-01-01' })]) assert.equal(why(v), null, v.id);
+  });
+
+  test('the store\'s reason first, then the item\'s: unmoved files, no id, a shared id', () => {
+    assert.equal(why(T(0, inline), { state: readOnly }), WORDS.readOnly.unreadable);
+    assert.equal(why(T(0), { state: { ...READY, phase: 'closed' } }), WORDS.reload);
+    assert.equal(why(T(0), { state: { ...READY, pendingForeign: {} } }), WORDS.foreign);
+    assert.equal(why(T(0, inline)), WORDS.moveInline);
+    assert.equal(why(noId({ ...inline, due: '' })), WORDS.moveInline, 'the inline reason comes before the missing id');
+    assert.equal(why(T(0, inline), { state: moving }), WORDS.movingReason);
+    assert.equal(why(noId({})), WORDS.moveNoId);
+    assert.equal(why(noId({}), { state: readOnly }), WORDS.readOnly.unreadable);
+  });
+
+  test('an id two views hold refuses either twin; an inline twin says the inline reason first', () => {
+    const views = [T(0), T(1, { id: 't_0' })];
+    for (const v of views) assert.equal(why(v, { views }), WORDS.moveRepeated, `the twin at ${v.index}`);
+    const held = [T(0, inline), T(1, { id: 't_0' })];
+    assert.equal(why(held[0], { views: held }), WORDS.moveInline);
+    assert.equal(why(held[1], { views: held }), WORDS.moveRepeated);
+  });
+
+  test('a search, a type filter and a sort never refuse a date, though they refuse a move in the list', () => {
+    const v = T(0);
+    const narrowed = { query: 'x', type: 'tasks', sort: 'title' };
+    assert.equal(moveFacts([v], [v], { state: READY, ...narrowed })[0].topReason, WORDS.moveSearch);
+    assert.equal(why(v, narrowed), null);
+  });
+
+  test('a bad argument is a TypeError naming rescheduleReason', () => {
+    assert.throws(() => rescheduleReason(null, { views: [], state: READY }), /^TypeError: rescheduleReason: /);
+    assert.throws(() => rescheduleReason(T(0), { state: READY }), /^TypeError: rescheduleReason: /);
+    assert.throws(() => rescheduleReason(T(0), { views: [] }), /^TypeError: rescheduleReason: /);
+    assert.throws(() => rescheduleReason(T(0)), /^TypeError: rescheduleReason: /);
+  });
+});
+
+describe('the words and the toast of a move to another day (v1.5.2, item 2)', () => {
+  test('the exact strings', () => {
+    assert.equal(WORDS.rescheduled('x', 'Thu, Dec 24'), 'Moved “x” to Thu, Dec 24');
+    assert.equal(WORDS.dateChanged, "That item's date has changed since, so it wasn't moved. Try again.");
+    assert.equal(WORDS.menuMoveDate, 'Move to date…');
+    assert.equal(WORDS.moveDateTitle('x'), 'Move “x” to a date');
+    assert.equal(WORDS.moveDateField, 'Date');
+    assert.equal(WORDS.moveDateConfirm, 'Move');
+    assert.equal(WORDS.moveDateNeeded, 'Choose a date.');
+    assert.equal(WORDS.datePending, 'That item is still being moved. Try again in a moment.');
+  });
+
+  test('dateText: the weekday, and the year only when it is not today\'s, over a year\'s edge', () => {
+    assert.equal(dateText('2026-12-24', '2026-12-23'), 'Thu, Dec 24');
+    assert.equal(dateText('2026-12-31', '2026-12-31'), 'Thu, Dec 31');
+    assert.equal(dateText('2027-01-01', '2026-12-31'), 'Fri, Jan 1, 2027');
+    assert.equal(dateText('2025-12-31', '2026-01-01'), 'Wed, Dec 31, 2025');
+    assert.equal(dateText('2027-01-05', '2027-01-04'), 'Tue, Jan 5');
+    for (const [date, today] of [['', '2026-12-23'], ['2026-02-30', '2026-12-23'], ['2026-12-24', ''], ['2026-12-24', undefined]]) {
+      assert.throws(() => dateText(date, today), /^TypeError: dateText: /, `${date} ${today}`);
+    }
+  });
+
+  test('an event\'s label shares dateText\'s rule', () => {
+    const e = view({ kind: 'event', due: '2027-01-01' });
+    assert.equal(eventLabel(e, '2026-12-31').text, dateText('2027-01-01', '2026-12-31'));
+  });
+
+  test('a written reschedule says where it went, with Undo; a noop says nothing', () => {
+    const written = { status: 'written', ctx: {} };
+    assert.deepEqual({ ...resultText('reschedule', written, 'Alpha', 'Thu, Dec 24') }, { text: 'Moved “Alpha” to Thu, Dec 24', kind: 'info', undo: true });
+    const long = 'x'.repeat(60);
+    assert.equal(resultText('reschedule', written, long, 'Fri, Jan 1, 2027').text, `Moved “${shortTitle(long)}” to Fri, Jan 1, 2027`);
+    assert.equal(resultText('reschedule', written, '', 'Thu, Dec 24').text, 'Moved “(Untitled)” to Thu, Dec 24');
+    assert.equal(resultText('reschedule', { status: 'noop', ctx: {} }, 'A', 'Thu, Dec 24'), null);
+  });
+
+  test('refusals and failures: date-changed, missing, inline, repeated, the store\'s causes, and no Undo', () => {
+    const refused = (reason, extra = {}) => ({ status: 'refused', reason, ids: ['a'], ctx: {}, ...extra });
+    const text = (result) => {
+      const out = resultText('reschedule', result, 'A', 'Thu, Dec 24');
+      assert.deepEqual([out.kind, out.undo], ['error', false]);
+      return out.text;
+    };
+    assert.equal(text(refused('date-changed')), WORDS.dateChanged);
+    assert.equal(errorTextOf(refused('date-changed'), 'reschedule'), WORDS.dateChanged);
+    assert.equal(text({ status: 'missing', ctx: {} }), WORDS.missing);
+    assert.equal(text(refused('inline')), WORDS.moveInline);
+    assert.equal(text(refused('repeated')), WORDS.moveRepeated);
+    assert.equal(text(refused('read-only', { why: 'unreadable' })), WORDS.readOnly.unreadable);
+    assert.equal(text({ status: 'failed', cause: 'lock-wait', ctx: {} }), WORDS.lockWait);
+    assert.equal(text({ status: 'failed', cause: 'full', ctx: {} }), WORDS.full);
+  });
+
+  test('its Undo reads as undoUpdates: a twin or a re-date is undoChanged, a deleted item undoMissing', () => {
+    const skipped = { status: 'noop', restored: [], skipped: [{ id: 'a', fields: [{ name: 'due', reason: 'repeated' }] }], missing: [] };
+    assert.equal(resultText('undoUpdates', skipped, 'A').text, WORDS.undoChanged);
+    assert.equal(resultText('undoUpdates', { status: 'noop', restored: [], skipped: [], missing: ['a'] }, 'A').text, WORDS.undoMissing);
   });
 });

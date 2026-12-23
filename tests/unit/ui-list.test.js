@@ -22,6 +22,10 @@
 // the old `chk` fallback in restoreFocus; no visibilitychange handler; onClock not called on a wake; Completed counting events; the type filter not hiding
 // its sections or not deferred during a drag or left out of dragContext; the clock making a store call.
 //
+// v1.5.2 (Part 2, items 3 and 4), the rows at the very end; mutations shown once in a scratch copy, never committed: the page-wide `dragActive()` in busyDrag;
+// `to` compared with `from` only after the lookup; the pending key not kept, or not removed after a throw; the entry's `canMove` or reason check dropped; `from`
+// read after the dialog; the Undo without `unique`; the dialog's focus fallback dropped; the entry offered on a card that is not live.
+//
 // v1.4.1 (Part 3, items 6 to 8), the rows at the very end; mutations shown once in a scratch copy, never committed: the hold started after the action; the clock
 // ignoring tasks; `completing` left on after the move; the handle removed at completion during the hold; the counts taken from the held sections; a piece
 // appended after the mark; `created` left out of sameModel's use (a setting change not drawn); a refused write not ending the hold; Undo not dropping the hold.
@@ -322,7 +326,7 @@ function fakeStore(list) {
     },
     listenerCount: (name) => listeners[name].length,
   };
-  for (const op of ['updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems']) {
+  for (const op of ['updateItem', 'rescheduleItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems']) {
     s[op] = (...args) => {
       s.calls.push([op, ...args]);
       const out = s.script[op] === undefined ? { status: 'noop', ctx: {} } : s.script[op](...args);
@@ -423,17 +427,18 @@ function fakeFiles() {
   return f;
 }
 
-/** The engine seam: records the options, a settable `active`. */
+/** The engine seam: records the options, a settable `active` (the list's own drag) and `other` (v1.5.2: another engine's, such as the calendar's). */
 function fakeDrag() {
   const d = {
     active: false,
+    other: false,
     opts: null,
     destroyed: false,
     createPointerDrag(doc, opts) {
       d.opts = opts;
-      return { destroy() { d.destroyed = true; }, cancel() { return false; }, state: () => 'idle' };
+      return { destroy() { d.destroyed = true; }, cancel() { return false; }, state: () => (d.active ? 'dragging' : 'idle') };
     },
-    dragActive: () => d.active,
+    dragActive: () => d.active || d.other,
     dropPlace,
   };
   return d;
@@ -484,9 +489,9 @@ function fakeOpenTask() {
 /** A page with a list over a fake store (or the one given). */
 function mount({
   list = [], store = fakeStore(list), sort = fakeSort(), filter = fakeFilter(), files = fakeFiles(), drag = fakeDrag(), ask = async () => true, doc = fakeDoc(),
-  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, created, holdMs,
+  raster = fakeRaster(), openTask = fakeOpenTask(), onClock, created, holdMs, askDate,
 } = {}) {
-  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, created, holdMs });
+  const ui = createList(doc, { store, files, sort, filter, drag, ask, raster, openTask, onClock, created, holdMs, askDate });
   const el = (id) => doc.getElementById(id);
   return {
     doc, store, sort, filter, files, drag, ui, el, openTask,
@@ -1065,7 +1070,8 @@ describe('the focus rule and the card menu', () => {
     const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
     const items = menu.find((n) => n.tagName === 'BUTTON');
     // Changes on purpose in v1.4.2: a live card's menu starts with Move to top, Move to bottom and Swap with… (the first card: Move to top says why it can't)
-    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Move to top', 'Move to bottom', 'Swap with…', 'Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
+    // Changes on purpose in v1.5.2: Move to date… follows Swap with…
+    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Move to top', 'Move to bottom', 'Swap with…', 'Move to date…', 'Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
     const checked = items.filter((b) => b.getAttribute('aria-checked') === 'true');
     assert.deepEqual(checked.map((b) => b.getAttribute('aria-label')), [SWATCHES[2].name]);
     // another tab deleted "One" meanwhile: the selection finds no card and says so, writing nothing
@@ -1075,7 +1081,7 @@ describe('the focus rule and the card menu', () => {
     const second = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
     m.store.setList([]);
     assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
-    assert.equal(second.length, 11);
+    assert.equal(second.length, 12);
     assert.deepEqual(m.store.calls, []);
   });
 
@@ -1416,10 +1422,10 @@ describe('the actions over the real store: each is one store operation with an U
     const before = w.read('hw.tasks');
     controlOf(m.card('Inline'), 'more').click();
     let items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-    // Changes on purpose in v1.4.2: the three move items come first (an inline item can't be moved: its own sentence)
-    assert.ok(items.slice(0, 10).every((b) => b.getAttribute('aria-disabled') === 'true'), 'the moves, Duplicate and the swatches are blocked');
-    assert.deepEqual(items.slice(0, 3).map((b) => b.title), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
-    assert.equal(items[3].title, WORDS.inline);
+    // Changes on purpose in v1.4.2: the three move items come first (an inline item can't be moved: its own sentence); v1.5.2 adds Move to date… to them
+    assert.ok(items.slice(0, 11).every((b) => b.getAttribute('aria-disabled') === 'true'), 'the moves, Duplicate and the swatches are blocked');
+    assert.deepEqual(items.slice(0, 4).map((b) => b.title), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
+    assert.equal(items[4].title, WORDS.inline);
     assert.equal(items.at(-1).getAttribute('aria-disabled'), null, 'Delete stays enabled');
     await click(items.at(-1));
     assert.equal(asked.length, 1);
@@ -1471,7 +1477,7 @@ describe('the actions over the real store: each is one store operation with an U
     const deleteOf = (title) => {
       controlOf(m.card(title), 'more').click();
       const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-      return { del: items.at(-1), dup: items[3], top: items[0] };
+      return { del: items.at(-1), dup: items[4], top: items[0] };
     };
     for (const title of ['First x', 'Second x']) {
       const { del, dup, top } = deleteOf(title);
@@ -1720,6 +1726,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
       group: () => ({ raw: null, state: 'absent' }),
       moveItem: async () => ({ status: 'noop' }),
       swapItems: async () => ({ status: 'noop' }),
+      rescheduleItem: async () => ({ status: 'noop' }),
     };
     const lookup = () => ({ view: INLINE, model: { deleteReason: null, reason: null } });
     const actions = createActions(dom.doc, { store, lookup, ...(onExport === undefined ? {} : { onExport }) });
@@ -1774,7 +1781,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
 
   test('a non-function onExport is a TypeError naming the function and the field, in createActions and in createList', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {} };
     assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
     const m = { doc: fakeDoc() };
     assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
@@ -2099,7 +2106,7 @@ describe('Dismiss and Restore (item 9): each is one updateItem with an Undo toas
     const store = {
       tasks: () => ({ views: listView([task('a', { title: 'A task' }), ev('b', { title: 'An event' })]) }),
       updateItem: (...a) => { calls.push(a); return Promise.resolve({ status: 'written', id: 'a', ctx: {} }); },
-      group() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {},
+      group() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {},
     };
     const views = store.tasks().views;
     const lookup = (key) => {
@@ -3018,12 +3025,13 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
   };
   const written = (m, ids) => (...args) => ({ status: 'written', id: ids[0], ids, at: [0, 1], from: [], ctx: {}, args });
 
-  test('a live card\'s ⋯ menu starts with the three moves and a separator; the first card can\'t go to the top, the last not to the bottom; the others have both', () => {
+  test('a live card\'s ⋯ menu starts with the three moves, Move to date… and a separator; the first card can\'t go to the top, the last not to the bottom; the others have both', () => {
     const m = mount({ list: four() });
     const first = openMore(m, 'Alpha');
-    assert.deepEqual(first.children.slice(0, 4).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON', 'HR']);
-    assert.deepEqual(itemsOf(first).slice(0, 3).map(labelOf), ['Move to top', 'Move to bottom', 'Swap with…']);
-    assert.deepEqual(itemsOf(first).slice(0, 3).map((b) => b.getAttribute('aria-disabled')), ['true', null, null]);
+    // Changes on purpose in v1.5.2: Move to date… follows Swap with…
+    assert.deepEqual(first.children.slice(0, 5).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON', 'HR']);
+    assert.deepEqual(itemsOf(first).slice(0, 4).map(labelOf), ['Move to top', 'Move to bottom', 'Swap with…', 'Move to date…']);
+    assert.deepEqual(itemsOf(first).slice(0, 4).map((b) => b.getAttribute('aria-disabled')), ['true', null, null, null]);
     assert.equal(itemsOf(first)[0].title, WORDS.atTop);
     closeMenu();
     const last = openMore(m, 'Charlie');
@@ -3309,7 +3317,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
     const calls = [];
     const store = {
       tasks: () => ({ views: [{ id: 'a', title: 'Alpha' }, { id: 'b', title: 'Bravo' }] }),
-      updateItem() {}, deleteItems() {}, duplicateItem() {}, group: () => ({ raw: null, state: 'absent' }),
+      updateItem() {}, rescheduleItem() {}, deleteItems() {}, duplicateItem() {}, group: () => ({ raw: null, state: 'absent' }),
       moveItem: (...a) => { calls.push(['moveItem', ...a]); return Promise.resolve({ status: 'noop' }); },
       swapItems: (...a) => { calls.push(['swapItems', ...a]); return Promise.resolve({ status: 'written', id: 'a', ids: ['a', 'b'] }); },
     };
@@ -3370,7 +3378,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
 
   test('createActions and createList require swapItems; peers and onMenu are checked', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {} };
     const { swapItems, ...without } = store;
     void swapItems;
     assert.throws(() => createActions(dom.doc, { store: without, lookup() {} }), /createActions: store must be a store/);
@@ -4455,5 +4463,330 @@ describe('v1.4.3: the list\'s selection and select mode (item 10)', () => {
     m.ui.destroy();
     assert.equal(completedEl(m).listeners.get('toggle').length, 0);
     assert.equal(m.pastDetails().listeners.get('toggle').length, 0);
+  });
+});
+
+// ---------- v1.5.2: another day (items 3 and 4) ----------
+
+describe('v1.5.2: Move to date…, reschedule and rescheduleCheck (items 3 and 4)', () => {
+  const menuOf = (m) => m.doc.body.find((n) => n.classList.contains('menu'))[0] ?? null;
+  const itemsOf = (menu) => menu.find((n) => n.tagName === 'BUTTON');
+  const entryOf = (m, title) => {
+    controlOf(m.card(title), 'more').click();
+    return itemsOf(menuOf(m)).find((b) => b.textContent === WORDS.menuMoveDate) ?? null;
+  };
+  const inlineAtt = { name: 'in.txt', type: 'text/plain', dataURL: 'data:text/plain;base64,QQ==' };
+  const loose = (title) => ({ title, due: '', description: '', iconId: null, attachments: [], completed: false });
+  const three = () => [task('a', { title: 'Alpha', due: '2026-12-21' }), task('b', { title: 'Bravo' }), task('c', { title: 'Charlie', due: '2026-12-22' })];
+  /** A dialog seam that records what it was opened with and answers when the test says. */
+  function fakeAsk() {
+    const calls = [];
+    const ask = (opts) => {
+      const gate = deferred();
+      calls.push({ opts, answer: (to) => gate.resolve(to), fail: (e) => gate.reject(e) });
+      return gate.promise;
+    };
+    ask.calls = calls;
+    return ask;
+  }
+  const writtenDate = (id, to) => () => ({ status: 'written', id, before: { values: { due: '' }, absent: [] }, after: { values: { due: to }, absent: [] }, ctx: {} });
+  const dates = (m) => m.store.calls.filter((c) => c[0] === 'rescheduleItem');
+
+  test('createActions and createList require rescheduleItem; askDate must be a function', () => {
+    const fs = fakeStore([]);
+    const { rescheduleItem, ...without } = fs;
+    void rescheduleItem;
+    const base = { files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), drag: fakeDrag(), raster: fakeRaster() };
+    assert.throws(() => createList(fakeDoc(), { ...base, store: without }), /createList: store must be a store/);
+    assert.throws(() => createActions(fakeDoc(), { store: without, lookup() {} }), /createActions: store must be a store/);
+    assert.throws(() => createList(fakeDoc(), { ...base, store: fs, askDate: 5 }), /createList: askDate must be a function/);
+    assert.throws(() => createActions(fakeDoc(), { store: fs, lookup() {}, askDate: 5 }), /createActions: askDate must be a function/);
+  });
+
+  test('the entry is enabled under a search, a type filter and a sort, and disabled with its reason for an inline, an id-less, a shared-id card and a read-only store', () => {
+    const m = mount({ list: three() });
+    m.sort.change('title');
+    m.filter.change('tasks');
+    m.el('search-input').value = 'bra';
+    m.el('search-input').fire('input');
+    const entry = entryOf(m, 'Bravo');
+    assert.equal(entry.getAttribute('aria-disabled'), null);
+    closeMenu();
+    const n = mount({ list: [task('i', { title: 'Inline', attachments: [inlineAtt] }), loose('Loose'), task('r', { title: 'First r' }), task('r', { title: 'Second r' })] });
+    for (const [title, reason] of [['Inline', WORDS.moveInline], ['Loose', WORDS.moveNoId], ['First r', WORDS.moveRepeated], ['Second r', WORDS.moveRepeated]]) {
+      const e = entryOf(n, title);
+      assert.equal(e.getAttribute('aria-disabled'), 'true', title);
+      assert.equal(e.title, reason, title);
+      e.click();
+      closeMenu();
+    }
+    n.store.setState({ readOnly: 'first-load' });
+    assert.equal(entryOf(n, 'Loose').title, WORDS.readOnly['first-load']);
+    closeMenu();
+    assert.deepEqual(n.store.calls, []);
+  });
+
+  test('a completed card, a Past event and a held card have no Move to date…', async () => {
+    const m = mount({ list: [task('a', { title: 'Alpha' }), task('x', { title: 'Xray', completed: true }), ev('p', { title: 'Old', due: '2026-12-18' })], holdMs: () => 600 });
+    for (const title of ['Xray', 'Old']) {
+      assert.equal(entryOf(m, title), null, title);
+      closeMenu();
+    }
+    m.store.script.updateItem = () => {
+      m.store.setList([task('a', { title: 'Alpha', completed: true, completedAt: NOW })]);
+      return { status: 'written', id: 'a', ctx: {} };
+    };
+    controlOf(m.card('Alpha'), 'chk').click();
+    await microtasks();
+    assert.ok(m.titles('active').includes('Alpha'), 'held in Active');
+    assert.equal(entryOf(m, 'Alpha'), null);
+    closeMenu();
+  });
+
+  test('choosing the entry looks the card up again: gone says missing, completed since says nothing, a new twin says its reason; no dialog and no write', async () => {
+    const ask = fakeAsk();
+    const run = async (next) => {
+      const m = mount({ list: three(), askDate: ask });
+      const entry = entryOf(m, 'Alpha');
+      m.store.setList(next);
+      entry.click();
+      await microtasks();
+      assert.deepEqual(m.store.calls, []);
+      return m.toastText();
+    };
+    assert.deepEqual(await run([task('b', { title: 'Bravo' })]), [WORDS.missing]);
+    assert.deepEqual(await run([task('a', { title: 'Alpha', completed: true, completedAt: NOW }), task('b', { title: 'Bravo' })]), []);
+    assert.deepEqual(await run([task('a', { title: 'Alpha' }), task('a', { title: 'Alpha twin' })]), [WORDS.moveRepeated]);
+    assert.equal(ask.calls.length, 0);
+  });
+
+  test('the dialog opens with the fresh title and date; Move is one rescheduleItem from that date; the toast names the day, with the year when it is another, and has Undo', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    const entry = entryOf(m, 'Alpha');
+    m.store.setList([task('a', { title: 'Alpha renamed', due: '2026-12-20' }), task('b', { title: 'Bravo' })]);
+    entry.click();
+    assert.equal(ask.calls.length, 1);
+    assert.deepEqual(ask.calls[0].opts, { title: 'Alpha renamed', due: '2026-12-20' });
+    m.store.script.rescheduleItem = writtenDate('a', '2026-12-24');
+    ask.calls[0].answer('2026-12-24');
+    await microtasks(10);
+    assert.deepEqual(dates(m), [['rescheduleItem', 'a', { from: '2026-12-20', to: '2026-12-24' }]]);
+    assert.deepEqual(m.toastText(), ['Moved “Alpha renamed” to Thu, Dec 24']);
+    assert.notEqual(m.toastButton(), null);
+    entryOf(m, 'Alpha renamed').click();
+    m.store.script.rescheduleItem = writtenDate('a', '2027-01-05');
+    ask.calls[1].answer('2027-01-05');
+    await microtasks(10);
+    assert.deepEqual(m.toastText(), ['Moved “Alpha renamed” to Tue, Jan 5, 2027']);
+  });
+
+  test('an item without a date: from is the empty string', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    entryOf(m, 'Bravo').click();
+    assert.equal(ask.calls[0].opts.due, '');
+    m.store.script.rescheduleItem = writtenDate('b', '2026-12-24');
+    ask.calls[0].answer('2026-12-24');
+    await microtasks(10);
+    assert.deepEqual(dates(m), [['rescheduleItem', 'b', { from: '', to: '2026-12-24' }]]);
+  });
+
+  test('Cancel writes nothing; the date left as the dialog opened writes and says nothing, even after another tab re-dated; a new date after that is refused with dateChanged', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    entryOf(m, 'Alpha').click();
+    ask.calls[0].answer(null);
+    await microtasks(10);
+    entryOf(m, 'Alpha').click();
+    m.store.setList([task('a', { title: 'Alpha', due: '2026-12-28' }), task('b', { title: 'Bravo' })]);
+    ask.calls[1].answer('2026-12-21'); // as it was when the dialog opened: nothing was asked for
+    await microtasks(10);
+    assert.deepEqual(m.store.calls, []);
+    assert.deepEqual(m.toastText(), []);
+    entryOf(m, 'Alpha').click();
+    m.store.setList([task('a', { title: 'Alpha', due: '2026-12-29' }), task('b', { title: 'Bravo' })]);
+    m.store.script.rescheduleItem = () => ({ status: 'refused', reason: 'date-changed', ids: ['a'], ctx: {} });
+    ask.calls[2].answer('2026-12-30');
+    await microtasks(10);
+    assert.deepEqual(dates(m), [['rescheduleItem', 'a', { from: '2026-12-28', to: '2026-12-30' }]], 'from is the date the dialog opened with');
+    assert.deepEqual(m.toastText(), [WORDS.dateChanged]);
+    assert.equal(m.toastButton(), null);
+  });
+
+  test('a dialog that fails is thrown again from a timer and nothing is written', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    entryOf(m, 'Alpha').click();
+    ask.calls[0].fail(new Error('planted dialog failure'));
+    await microtasks(10);
+    assert.throws(() => mock.timers.tick(1), /planted dialog failure/);
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('the focus stays on ⋯ through the write; a card deleted while the dialog is open hands the focus to #list, a rebuilt one to its new ⋯', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    entryOf(m, 'Alpha').click();
+    assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'more'), 'the menu gave the focus back to ⋯');
+    ask.calls[0].answer(null);
+    await microtasks(10);
+    assert.equal(m.doc.activeElement, controlOf(m.card('Alpha'), 'more'));
+    entryOf(m, 'Alpha').click();
+    m.doc.activeElement = m.doc.body; // as a browser does when the dialog's opener is gone
+    m.store.setList([task('b', { title: 'Bravo' })]);
+    ask.calls[1].answer('2026-12-24');
+    await microtasks(10);
+    assert.equal(m.doc.activeElement, m.root);
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+    entryOf(m, 'Bravo').click();
+    m.doc.activeElement = m.doc.body;
+    m.store.setList([ev('b', { title: 'Bravo', due: '2026-12-25' })]); // another tab made it an event: the ⋯ is a new button
+    m.store.script.rescheduleItem = () => ({ status: 'refused', reason: 'date-changed', ids: ['b'], ctx: {} });
+    ask.calls[2].answer('2026-12-24');
+    await microtasks(10);
+    assert.equal(m.doc.activeElement, controlOf(m.card('Bravo'), 'more'));
+  });
+
+  test('a list destroyed while the dialog is open writes nothing', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    entryOf(m, 'Alpha').click();
+    m.ui.destroy();
+    ask.calls[0].answer('2026-12-24');
+    await microtasks(10);
+    assert.deepEqual(m.store.calls, []);
+    assert.equal(await m.ui.reschedule('a', { from: '2026-12-21', to: '2026-12-24' }), null);
+    assert.deepEqual(m.ui.rescheduleCheck('a'), { reason: WORDS.missing, from: '' });
+    assert.deepEqual(m.store.calls, []);
+  });
+
+  test('rescheduleCheck: frozen { reason, from }, the reason of the fresh views; gone is missing; a key that is not a string is a TypeError', () => {
+    const m = mount({ list: [...three(), task('i', { title: 'Inline', due: '2026-12-23', attachments: [inlineAtt] }), task('x', { title: 'Done', due: '2026-12-10', completed: true })] });
+    const ok = m.ui.rescheduleCheck('a');
+    assert.deepEqual(ok, { reason: null, from: '2026-12-21' });
+    assert.ok(Object.isFrozen(ok));
+    assert.deepEqual(m.ui.rescheduleCheck('b'), { reason: null, from: '' });
+    assert.deepEqual(m.ui.rescheduleCheck('x'), { reason: null, from: '2026-12-10' }, 'a finished item can be moved');
+    assert.deepEqual(m.ui.rescheduleCheck('i'), { reason: WORDS.moveInline, from: '2026-12-23' });
+    assert.deepEqual(m.ui.rescheduleCheck('nope'), { reason: WORDS.missing, from: '' });
+    m.sort.change('title');
+    assert.equal(m.ui.rescheduleCheck('a').reason, null, 'a sort never refuses a date');
+    assert.throws(() => m.ui.rescheduleCheck(3), /^TypeError: createList: rescheduleCheck/);
+    assert.throws(() => m.ui.reschedule(3, { from: '', to: '2026-12-24' }), /^TypeError: createList: reschedule/);
+    assert.throws(() => m.ui.reschedule('a'), /^TypeError: createList: reschedule/);
+  });
+
+  test('reschedule: to equal to from is nothing (even for a card that is gone), then missing, then the reason; the fresh date already is nothing; else one store call', async () => {
+    const m = mount({ list: [...three(), task('i', { title: 'Inline', attachments: [inlineAtt] })] });
+    assert.equal(await m.ui.reschedule('nope', { from: '2026-12-21', to: '2026-12-21' }), null);
+    assert.equal(await m.ui.reschedule('a', { from: '2026-12-28', to: '2026-12-28' }), null, 'another tab dated it since: still nothing was asked for');
+    assert.deepEqual(m.toastText(), []);
+    await m.ui.reschedule('nope', { from: '', to: '2026-12-24' });
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+    await m.ui.reschedule('i', { from: '', to: '2026-12-24' });
+    assert.deepEqual(m.toastText(), [WORDS.moveInline]);
+    assert.equal(await m.ui.reschedule('a', { from: '2026-12-20', to: '2026-12-21' }), null, 'it is there already');
+    assert.deepEqual(m.toastText(), [WORDS.moveInline], 'no new toast');
+    assert.deepEqual(m.store.calls, []);
+    m.store.script.rescheduleItem = writtenDate('a', '2026-12-24');
+    const out = await m.ui.reschedule('a', { from: '2026-12-21', to: '2026-12-24' });
+    assert.equal(out.status, 'written');
+    assert.deepEqual(dates(m), [['rescheduleItem', 'a', { from: '2026-12-21', to: '2026-12-24' }]]);
+  });
+
+  test('one move of an item at a time: a second while the first waits is datePending and the store is called once; after written, failed and thrown the key moves again', async () => {
+    const ask = fakeAsk();
+    const m = mount({ list: three(), askDate: ask });
+    const move = () => m.ui.reschedule('a', { from: '2026-12-21', to: '2026-12-24' });
+    const outcomes = [
+      ['written', (gate) => gate.resolve({ status: 'written', id: 'a', ctx: {} })],
+      ['failed', (gate) => gate.resolve({ status: 'failed', cause: 'full', ctx: {} })],
+      ['rejected', (gate) => gate.reject(new Error('planted rejection'))],
+      ['thrown', null],
+    ];
+    let count = 0;
+    for (const [name, end] of outcomes) {
+      const gate = deferred();
+      m.store.script.rescheduleItem = end === null ? () => { throw new Error('planted throw'); } : () => gate.promise;
+      const first = move();
+      count += 1;
+      if (end !== null) {
+        const second = move(); // not awaited here: a second store call would wait for the same gate and hang
+        await microtasks();
+        assert.deepEqual(m.toastText(), [WORDS.datePending], name);
+        assert.equal(m.ui.rescheduleCheck('a').reason, WORDS.datePending, name);
+        entryOf(m, 'Alpha').click();
+        await microtasks();
+        assert.equal(ask.calls.length, 0, `${name}: the menu's entry opens no dialog`);
+        assert.equal(dates(m).length, count, `${name}: the store is called once`);
+        assert.equal(m.ui.rescheduleCheck('c').reason, null, 'another item can be moved');
+        end(gate);
+        assert.equal(await second, null, name);
+      }
+      await first;
+      if (name === 'rejected' || name === 'thrown') assert.throws(() => mock.timers.tick(1), /planted/);
+      assert.equal(m.ui.rescheduleCheck('a').reason, null, `${name}: settled, the key moves again`);
+    }
+    m.store.script.rescheduleItem = writtenDate('a', '2026-12-24');
+    assert.equal((await move()).status, 'written');
+    assert.equal(dates(m).length, count + 1);
+  });
+
+  test('the list waits for its own drag only: a change while only another engine drags is drawn at once, one during its own drag at onEnd', () => {
+    const m = mount({ list: three() });
+    m.drag.other = true;
+    m.store.setList([task('a', { title: 'Moved elsewhere' }), task('b', { title: 'Bravo' })]);
+    assert.deepEqual(m.titles('active'), ['Moved elsewhere', 'Bravo'], 'the calendar drags: the hidden list draws');
+    assert.equal(m.ui.state().deferred, false);
+    m.drag.other = false;
+    m.drag.active = true;
+    m.store.setList([task('b', { title: 'Bravo' })]);
+    assert.deepEqual(m.titles('active'), ['Moved elsewhere', 'Bravo']);
+    assert.equal(m.ui.state().deferred, true);
+    m.drag.active = false;
+    m.drag.opts.onEnd({ mode: 'list', dropped: false, reason: 'escape' });
+    assert.deepEqual(m.titles('active'), ['Bravo']);
+  });
+});
+
+describe('v1.5.2: reschedule over the real store (items 1 and 3)', () => {
+  const list = () => [task('a', { title: 'Alpha', due: '2026-12-21', dueTime: '14:00' }), task('b', { title: 'Bravo' })];
+  async function real() {
+    const w = storeWorld({ initial: sealedLocal(JSON.stringify(list())), files: [] });
+    const t = w.tab('A');
+    stores.push(t.store);
+    await finish(t.store.load(), 400);
+    await t.store.idle();
+    const m = mount({ store: t.store });
+    return { w, t, m, stored: () => JSON.parse(w.read('hw.tasks')), raw: () => w.read('hw.tasks') };
+  }
+
+  test('a move changes due and updatedAt alone, says the day, and its Undo puts the date back', async () => {
+    const { m, stored } = await real();
+    const before = stored();
+    await finish(m.ui.reschedule('a', { from: '2026-12-21', to: '2026-12-24' }));
+    const after = stored();
+    assert.deepEqual({ ...after[0], due: before[0].due, updatedAt: before[0].updatedAt }, before[0]);
+    assert.equal(after[0].due, '2026-12-24');
+    assert.deepEqual(after[1], before[1]);
+    assert.deepEqual(m.toastText(), ['Moved “Alpha” to Thu, Dec 24']);
+    m.toastButton().click();
+    await settle(50);
+    assert.equal(stored()[0].due, '2026-12-21');
+  });
+
+  test('Undo after another writer put a twin of the id ahead writes nothing and says undoChanged', async () => {
+    const { w, m, raw } = await real();
+    await finish(m.ui.reschedule('a', { from: '2026-12-21', to: '2026-12-24' }));
+    const undo = m.toastButton();
+    const now = JSON.parse(raw());
+    w.origin.write('hw.tasks', JSON.stringify([{ ...now[0], title: 'Twin' }, ...now]));
+    await settle(300);
+    const withTwin = raw();
+    undo.click();
+    await settle(300);
+    assert.equal(raw(), withTwin, 'nothing written');
+    assert.deepEqual(m.toastText(), [WORDS.undoChanged]);
   });
 });

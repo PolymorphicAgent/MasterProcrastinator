@@ -2078,7 +2078,7 @@ const exactMediaBlocks = (css, query) => {
   return mediaBlocks(css, `${query} {`).slice(0, marked);
 };
 
-/** What the briefs of v1.5.0 (item 6) and v1.5.1 (item 5) fix in calendar.css: [] when all hold. `css` has its comments removed. */
+/** What the briefs of v1.5.0 (item 6), v1.5.1 (item 5) and v1.5.2 (item 7) fix in calendar.css: [] when all hold. `css` has its comments removed. */
 function calendarCssProblems(css) {
   const out = [];
   const rules = rulesOf(css);
@@ -2109,10 +2109,11 @@ function calendarCssProblems(css) {
   // the panel and the grid
   needIn(plain, '', '.cal', ['min-width: 0', 'padding: 18px', 'border: 1px solid var(--border)', 'border-radius: 20px',
     'background: color-mix(in oklab, var(--surface-2) 55%, transparent)', 'box-shadow: var(--card-shadow)']);
-  needIn(plain, '', '.cal .vh', ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)']);
+  // v1.5.2: `.cal-item .vh` too, or the drag's ghost in <body> shows the hidden states
+  needIn(plain, '', '.cal .vh, .cal-item .vh', ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip-path: inset(50%)']);
   needIn(plain, '', '.cal-grid', ['width: 100%', 'table-layout: fixed']);
   needIn(plain, '', '.cal-grid td', ['height: 112px', 'vertical-align: top', 'background: var(--surface)']);
-  needIn(plain, '', '.cal-grid td.out', ['background: color-mix(in oklab, var(--surface) 70%, var(--surface-2))']);
+  needIn(plain, '', '.cal-grid td.out:not([data-drop-target])', ['background: color-mix(in oklab, var(--surface) 70%, var(--surface-2))']);
   needIn(plain, '', '.dn', ['height: 22px', 'min-width: 22px', 'color: var(--text)']);
   needIn(plain, '', '.cal-cell.out .dn', ['color: var(--muted)']);
   needIn(plain, '', '.cal-cell.today .dn', ['background: var(--primary-500)', 'color: var(--on-primary-500)']);
@@ -2152,8 +2153,32 @@ function calendarCssProblems(css) {
     const stacked = rulesOf(weekBlocks[0]);
     needIn(stacked, '960 px: ', '.week', ['grid-template-columns: minmax(0, 1fr)']);
     needIn(stacked, '960 px: ', '.wday', ['min-height: 0']);
+    // v1.5.2: a finger scrolls from a row and a note's chip; the row's grip drags it
+    needIn(stacked, '960 px: ', '.agenda .cal-item, .cal-note .cal-item', ['touch-action: auto']);
+    needIn(stacked, '960 px: ', '.agenda .cal-item', ['position: relative']);
+    needIn(stacked, '960 px: ', '.agenda .wev', ['padding-right: 48px']);
+    needIn(stacked, '960 px: ', '.agenda .cal-grip', ['position: absolute', 'top: 0', 'right: 0', 'bottom: 0', 'display: grid', 'width: 44px', 'color: var(--text)']);
+    needIn(stacked, '960 px: ', '.cal-hint-wide', ['display: none']);
+    needIn(stacked, '960 px: ', '.cal-hint-stacked', ['display: inline']);
+    // `.cal-hint-stacked` has the weight of the rule that hides it: it has to come after it
+    if (css.indexOf('@media (max-width: 960px)') < css.indexOf('.cal-grip,\n.cal-hint-stacked {')) out.push('the 960 px block comes before the rule that hides the stacked hint');
     // the same weight as the rules it changes: it has to come after them
     if (css.indexOf('@media (max-width: 960px)') < css.search(/\n\.wday \{/)) out.push('the 960 px block comes before the rules it changes');
+  }
+
+  // v1.5.2 (item 7): the drag
+  needIn(plain, '', '.cal-grip, .cal-hint-stacked', ['display: none']);
+  needIn(plain, '', '.cal-item > button', ['cursor: grab']);
+  needIn(plain, '', '.cal.busy, .cal.busy .drag-handle, .cal.busy .cal-item > button', ['cursor: progress']);
+  needIn(plain, '', '.cal-hint', ['color: var(--muted)']);
+  // overlays.css comes later with `.drag-handle { touch-action: none }`: a rule here that changes touch-action stands in the stacked block only, and has two
+  // classes or more in every selector (with one, it loses and a phone can't scroll from a row)
+  const touching = (list) => list.filter((r) => /(?<![a-z-])touch-action\s*:/.test(r.body));
+  if (touching(rules).length !== weekBlocks.reduce((n, b) => n + touching(rulesOf(b)).length, 0)) out.push('a touch-action stands outside the 960 px block');
+  for (const r of touching(rules)) {
+    for (const part of squash(r.selector).split(',')) {
+      if ((part.match(/\.[a-z][a-z0-9-]*/g) ?? []).length < 2) out.push(`${part.trim()} sets touch-action with less weight than two classes`);
+    }
   }
 
   // the phone
@@ -2167,6 +2192,7 @@ function calendarCssProblems(css) {
     needIn(narrow, at, '.cal-head .seg', ['justify-self: start']);
     needIn(narrow, at, '.cal-grid td', ['height: 54px']);
     needIn(narrow, at, '.cal-grid td.sel', ['box-shadow: inset 0 0 0 2px var(--accent)']);
+    needIn(narrow, at, '.cal-grid td.sel[data-drop-target]', ['box-shadow: none']);
     needIn(narrow, at, '.cal-grid button.day', ['width: 100%', 'height: 26px', 'border: 0', 'background: transparent', 'filter: none']);
     needIn(narrow, at, '.cal-grid button.day:focus-visible', ['outline-offset: -2px']);
     needIn(narrow, at, '.cal-grid .chips', ['grid-template-columns: repeat(2, minmax(0, 1fr))', 'gap: 14px 0', 'padding-top: 7px']);
@@ -2187,7 +2213,7 @@ function calendarCssProblems(css) {
     needIn(forced, at, '.chip, .wev', ['border: 1px solid CanvasText']);
     needIn(forced, at, '.chip.od:not(:focus-visible), .wev.od:not(:focus-visible)', ['outline: 2px solid CanvasText', 'outline-offset: 1px']);
     needIn(forced, at, '.cal-grid th, .cal-grid td', ['outline: 1px solid CanvasText']);
-    needIn(forced, at, '.cal-grid td.sel', ['outline: 2px solid Highlight']);
+    needIn(forced, at, '.cal-grid td.sel:not([data-drop-target])', ['outline: 2px solid Highlight']);
     needIn(forced, at, '.cal-cell.today .dn', ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']);
     needIn(forced, at, '.wday.today', ['outline: 2px solid Highlight']);
   }
@@ -2342,7 +2368,7 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(`${good}\n@media (max-width: 960px) {\n  .week {\n    gap: 4px;\n  }\n}\n`).includes('the 960 px block is missing or repeated'));
     const block = /@media \(max-width: 960px\) \{[\s\S]*?\n\}\n/.exec(good)[0];
     assert.ok(problems(`${block}${good.replace(block, '')}`).includes('the 960 px block comes before the rules it changes'));
-    assert.ok(problems(swap('    min-height: 0;\n  }\n}', '  }\n}')).includes('960 px: .wday has no rule'));
+    assert.ok(problems(swap('  .wday {\n    min-height: 0;\n  }\n', '')).includes('960 px: .wday has no rule'));
     assert.ok(problems(swap('  font: 13px var(--mono);\n  text-transform: uppercase;\n}\n\n.wday.today h4', '  font: 13px var(--mono);\n  letter-spacing: .05em;\n  text-transform: uppercase;\n}\n\n.wday.today h4'))
       .includes('.wday h4 sets a letter spacing'));
     assert.ok(problems(swap('.week .wev small {\n  white-space: normal;', '.week .wev small {\n  white-space: nowrap;')).includes('.week .wev small lacks white-space: normal'));
@@ -2351,5 +2377,29 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('  min-height: 150px;\n', '')).includes('.wday lacks min-height: 150px'));
     assert.ok(problems(swap('  box-shadow: 0 0 0 1px var(--accent);\n', '')).includes('.wday.today lacks box-shadow: 0 0 0 1px var(--accent)'));
     assert.ok(problems(swap('    outline: 2px solid Highlight;\n  }\n}', '  }\n}')).includes('forced colors: .wday.today has no rule'));
+  });
+
+  test('v1.5.2: a one-class touch-action rule, one outside the 960 px block, a grip or a row that loses its rule and a ghost that shows the hidden states fail', () => {
+    const rows = '  .agenda .cal-item,\n  .cal-note .cal-item {\n    touch-action: auto;';
+    assert.ok(problems(swap(rows, '  .cal-item {\n    touch-action: auto;')).includes('.cal-item sets touch-action with less weight than two classes'));
+    assert.ok(problems(swap(rows, '  .agenda li,\n  .cal-note li {\n    touch-action: auto;')).includes('.agenda li sets touch-action with less weight than two classes'));
+    assert.ok(problems(`${good}\n.agenda .cal-item { touch-action: auto; }\n`).includes('a touch-action stands outside the 960 px block'));
+    assert.ok(problems(swap('    width: 44px;', '    width: 20px;')).includes('960 px: .agenda .cal-grip lacks width: 44px'));
+    assert.ok(problems(swap('  .agenda .wev {\n    padding-right: 48px;\n  }\n', '')).includes('960 px: .agenda .wev has no rule'));
+    assert.ok(problems(swap('  .cal-hint-wide {\n    display: none;', '  .cal-hint-wide {\n    display: inline;')).includes('960 px: .cal-hint-wide lacks display: none'));
+    assert.ok(problems(swap('.cal-grip,\n.cal-hint-stacked {\n  display: none;', '.cal-grip,\n.cal-hint-stacked {\n  display: block;'))
+      .includes('.cal-grip, .cal-hint-stacked lacks display: none'));
+    const hidden = /\.cal-grip,\n\.cal-hint-stacked \{\n  display: none;\n\}\n/.exec(good)[0];
+    assert.ok(problems(`${good.replace(hidden, '')}${hidden}`).includes('the 960 px block comes before the rule that hides the stacked hint'));
+    assert.ok(problems(swap('.cal .vh,\n.cal-item .vh {', '.cal .vh {')).includes('.cal .vh, .cal-item .vh has no rule'));
+    assert.ok(problems(swap('.cal-item > button {\n  cursor: grab;', '.cal-item > button {\n  cursor: pointer;')).includes('.cal-item > button lacks cursor: grab'));
+    assert.ok(problems(swap('.cal.busy .drag-handle,\n', '')).includes('.cal.busy, .cal.busy .drag-handle, .cal.busy .cal-item > button has no rule'));
+  });
+
+  test("v1.5.2: a neighbouring month's number or the picked day that keeps its own look under a held chip fails", () => {
+    assert.ok(problems(swap('.cal-grid td.out:not([data-drop-target]) {', '.cal-grid td.out {')).includes('.cal-grid td.out:not([data-drop-target]) has no rule'));
+    assert.ok(problems(swap('  .cal-grid td.sel[data-drop-target] {\n    box-shadow: none;\n  }\n', '')).includes('640 px: .cal-grid td.sel[data-drop-target] has no rule'));
+    assert.ok(problems(swap('  .cal-grid td.sel:not([data-drop-target]) {', '  .cal-grid td.sel {'))
+      .includes('forced colors: .cal-grid td.sel:not([data-drop-target]) has no rule'));
   });
 });

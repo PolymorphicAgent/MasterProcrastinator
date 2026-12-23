@@ -10,6 +10,9 @@
 // resolving the pipeline's failure after its own write landed (the publish-rejects-after-close case: every id in `unused`); `updateItem`'s
 // `after` taken from `before`; a backup failure noted on every call (not once).
 // Fix loop 1 (C4-4): `dropWaitNotice` left out of `endWaiter`, and the `readFailed` branch left out of `runInLock` or of `resetInLock`.
+// v1.5.2 (item 1, `rescheduleItem`): the whole view patched over the item (`{ ...itemView(item), due }`); `updateItem`'s first-match used (no
+// repeated check); the `from` check left out; `noop` checked after `date-changed`; `itemView` replaced by the raw `item.due`; the inline check
+// after the repeated one; `from` not validated.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -854,5 +857,141 @@ describe('fix loop 1 (C4-4): a wait that ends before its grant, and a hw.schema 
     assert.equal(w.read('mp.settings'), '{bad');
     assert.deepEqual(nonShadow(w), []);
     assert.equal(storeWrites(w).length, before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('rescheduleItem: one item, one field (v1.5.2, item 1)', () => {
+  const TASK = item('t_task', { title: 'task', due: '2026-12-23', dueTime: '09:30', reminders: [10, 1440], x_future: { a: [1, null] } });
+  const EVENT = item('t_event', {
+    title: 'overnight', kind: 'event', due: '2026-12-24', dueTime: '22:00', endTime: '02:00', location: 'Room 4', reminders: [60], x_future: 'kept', description: '**d**',
+  });
+  const STALE = item('t_stale', { title: 'undated', due: '', dueTime: '14:00', reminders: [30], x_unknown: 1 });
+  const BARE = (({ due, completedAt, color, ...rest }) => rest)(item('t_bare', { title: 'bare' }));
+  const BAD = item('t_bad', { title: 'bad date', due: '2026-02-30' });
+  const DONE = item('t_done', { title: 'done', due: '2026-12-22', completed: true, completedAt: 5 });
+  const LIST = listOf(TASK, EVENT, STALE, BARE, BAD, DONE);
+
+  /** The stored list is `before` with `due` and `updatedAt` of the item `id` changed, byte for byte, and its seal matches. */
+  function onlyMoved(w, before, id, to) {
+    const stored = w.read('hw.tasks');
+    const want = JSON.parse(before).map((t) => (t.id === id ? { ...t, due: to, updatedAt: NOW } : t));
+    // the key order is the stored one (a field the item lacked is added at the end), so every other byte is as it was
+    assert.equal(stored, JSON.stringify(want));
+    assert.equal(w.read('hw.tasksSeal'), sealOf(stored));
+  }
+
+  for (const [label, id, from] of [
+    ['a task with a time and reminders', 't_task', '2026-12-23'],
+    ['an overnight event with a location, reminders and unknown fields', 't_event', '2026-12-24'],
+    ['an undated item with a left-over time and reminders', 't_stale', ''],
+    ['an item with no due, completedAt or color', 't_bare', ''],
+    ['a stored date that is not one, which counts as none', 't_bad', ''],
+    ['a completed task, which stays completed', 't_done', '2026-12-22'],
+  ]) {
+    test(`${label}: only due and updatedAt differ, the other items are byte for byte, the seal matches`, async () => {
+      const w = storeWorld({ initial: sealedLocal(LIST) });
+      const a = await openTab(w);
+      const r = await finish(a.store.rescheduleItem(id, { from, to: '2027-01-05' }));
+      assert.equal(r.status, 'written');
+      assert.equal(r.id, id);
+      onlyMoved(w, LIST, id, '2027-01-05');
+      assert.deepEqual(r.after, { values: { due: '2027-01-05', updatedAt: NOW }, absent: [] });
+      const was = JSON.parse(LIST).find((t) => t.id === id);
+      assert.deepEqual(r.before, Object.hasOwn(was, 'due')
+        ? { values: { due: was.due, updatedAt: was.updatedAt }, absent: [] }
+        : { values: { updatedAt: was.updatedAt }, absent: ['due'] });
+    });
+  }
+
+  const refusals = (list) => async (id, move) => {
+    const w = storeWorld({ initial: sealedLocal(list) });
+    const a = await openTab(w);
+    const before = w.read('hw.tasks');
+    const writes = storeWrites(w).length;
+    const r = await finish(a.store.rescheduleItem(id, move));
+    assert.equal(storeWrites(w).length, writes, 'nothing was written');
+    assert.equal(w.read('hw.tasks'), before);
+    return r;
+  };
+  const MOVE = { from: '2026-12-23', to: '2026-12-25' };
+
+  test('gone is missing', async () => {
+    const r = await refusals(LIST)('t_zz', MOVE);
+    assert.equal(r.status, 'missing');
+  });
+
+  test('inline data is refused inline, before the repeated, the date and the noop checks', async () => {
+    const inline = (extra) => ({ ...INL[0], id: 't_inl', ...extra });
+    for (const list of [listOf(inline({ due: '2026-12-23' })), listOf(inline({ due: '2026-12-25' })), listOf(inline({ due: '2026-12-01' })), listOf(inline({ due: '2026-12-23' }), item('t_inl'))]) {
+      const r = await refusals(list)('t_inl', MOVE);
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'inline', ['t_inl']]);
+    }
+  });
+
+  test('an id two entries hold is refused repeated for either twin, before the noop and the date checks', async () => {
+    const twin = (due) => item('t_twin', { title: due, due });
+    for (const [first, second] of [['2026-12-23', '2026-12-01'], ['2026-12-01', '2026-12-23'], ['2026-12-25', '2026-12-25']]) {
+      const r = await refusals(listOf(twin(first), item('t_x'), twin(second)))('t_twin', MOVE);
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'repeated', ['t_twin']]);
+    }
+  });
+
+  test('already on the day is a noop with no stamp, also when from is not the date it had', async () => {
+    const r = await refusals(listOf(item('t_a', { due: '2026-12-25' })))('t_a', MOVE);
+    assert.equal(r.status, 'noop');
+  });
+
+  test('a date that is not from is refused date-changed', async () => {
+    for (const due of ['2026-12-24', '']) {
+      const r = await refusals(listOf(item('t_a', { due })))('t_a', MOVE);
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'date-changed', ['t_a']]);
+    }
+  });
+
+  test('another tab dates the item after the load, and it is refused on the fresh list, not the memory\'s', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(TASK)), delivery: 'hold' });
+    const a = await openTab(w);
+    const next = listOf({ ...TASK, due: '2026-12-29' });
+    sealedWrite(w, next);
+    const r = await finish(a.store.rescheduleItem('t_task', MOVE));
+    assert.deepEqual([r.status, r.reason], ['refused', 'date-changed']);
+    assert.equal(w.read('hw.tasks'), next);
+  });
+
+  test('the store\'s gates: an unreadable list, and a closed store', async () => {
+    const w = storeWorld({ initial: { 'hw.tasks': '{', 'hw.tasksSeal': '1:00000000' } });
+    const a = await openTab(w);
+    const r = await finish(a.store.rescheduleItem('t_a', MOVE));
+    assert.deepEqual([r.status, r.reason, r.why], ['refused', 'read-only', 'unreadable']);
+    const c = await openTab(storeWorld({ initial: sealedLocal(L0) }));
+    await finish(c.store.close(), 400);
+    const r2 = await finish(c.store.rescheduleItem('t_a', MOVE));
+    assert.deepEqual([r2.status, r2.reason], ['refused', 'closed']);
+  });
+
+  test('a list too deep to print is failed stringify, and nothing is written', async () => {
+    const deep = '['.repeat(100_000) + ']'.repeat(100_000);
+    const w = storeWorld({ initial: sealedLocal(`[{"id":"t_deep","due":"2026-12-23","deep":${deep}}]`) });
+    const a = await openTab(w);
+    const before = storeWrites(w).length;
+    const r = await finish(a.store.rescheduleItem('t_deep', MOVE));
+    assert.deepEqual([r.status, r.cause], ['failed', 'stringify']);
+    assert.equal(storeWrites(w).length, before);
+  });
+
+  test('a caller\'s mistake is a TypeError naming rescheduleItem and the field, never the value', async () => {
+    const w = storeWorld({ initial: sealedLocal(L0) });
+    const a = await openTab(w);
+    const bad = [
+      [['', MOVE], 'id'], [[5, MOVE], 'id'], [[{ index: 0 }, MOVE], 'id'], [[undefined, MOVE], 'id'],
+      [['t_a'], 'move'], [['t_a', 'secretvalue'], 'move'],
+      [['t_a', { to: '2026-12-25' }], 'from'], [['t_a', { from: null, to: '2026-12-25' }], 'from'], [['t_a', { from: 'secretvalue', to: '2026-12-25' }], 'from'],
+      [['t_a', { from: '' }], 'to'], [['t_a', { from: '', to: '' }], 'to'], [['t_a', { from: '', to: '2026-02-30' }], 'to'], [['t_a', { from: '', to: '102026-12-25' }], 'to'],
+    ];
+    for (const [args, field] of bad) {
+      await assert.rejects(a.store.rescheduleItem(...args), (e) => e instanceof TypeError && e.message.startsWith('rescheduleItem: ') && e.message.includes(field) && !e.message.includes('secretvalue'), JSON.stringify(args));
+    }
+    assert.equal(storeWrites(w).length, 0);
   });
 });

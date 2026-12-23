@@ -1178,10 +1178,12 @@ export function calendarTokensOf(css) {
     chip: Number(part('.chip', chipMix)) / 100,
     row: Number(part('.wev', chipMix)) / 100,
     done: Number(part('.chip.done,\n.wev.done', chipMix)) / 100,
-    outSurface: Number(part('.cal-grid td.out', /background:\s*color-mix\(in oklab, var\(--surface\) (\d+)%, var\(--surface-2\)\)\s*;/)) / 100,
+    outSurface: Number(part('.cal-grid td.out:not([data-drop-target])', /background:\s*color-mix\(in oklab, var\(--surface\) (\d+)%, var\(--surface-2\)\)\s*;/)) / 100,
     panel: Number(part('.cal', /background:\s*color-mix\(in oklab, var\(--surface-2\) (\d+)%, transparent\)\s*;/)) / 100,
     ring: ring[1],
     today: part('.wday.today h4', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    grip: part('.agenda .cal-grip', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
+    hint: part('.cal-hint', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
   });
 }
 
@@ -1196,6 +1198,9 @@ export function chipPairsOf(theme, tokens) {
     out.push([`--text on a ${label} chip (${pct(tokens.chip)} over --surface)`, 4.5, c('--text'), mixOklab(color, tokens.chip, surface)]);
     out.push([`--text on a ${label} agenda row (${pct(tokens.row)} over --surface)`, 4.5, c('--text'), mixOklab(color, tokens.row, surface)]);
     out.push([`--muted on a finished ${label} chip (${pct(tokens.done)} over --surface)`, 4.5, c('--muted'), mixOklab(color, tokens.done, surface)]);
+    // v1.5.2: a row's grip stands on its tint
+    out.push([`the grip (${tokens.grip}) on a ${label} row`, 4.5, c(tokens.grip), mixOklab(color, tokens.row, surface)]);
+    out.push([`the grip (${tokens.grip}) on a finished ${label} row`, 4.5, c(tokens.grip), mixOklab(color, tokens.done, surface)]);
   }
   const cells = [
     ['--surface', surface],
@@ -1206,6 +1211,7 @@ export function chipPairsOf(theme, tokens) {
   }
   for (const [where, bg] of cells) out.push([`the picked day's ring (${tokens.ring}) on ${where}`, 3, c(tokens.ring), bg]);
   out.push([`the week's heading of today (${tokens.today}) on --surface`, 4.5, c(tokens.today), surface]);
+  out.push([`the drag's hint (${tokens.hint}) on the panel`, 4.5, c(tokens.hint), over(c('--surface-2'), tokens.panel, c('--bg'))]);
   return out;
 }
 
@@ -1227,8 +1233,8 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
   const modes = themesOf(tokensCss);
   const sheet = calendarTokensOf(readSheet('calendar.css'));
 
-  test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8%, the picked day's ring and today's heading in the week are --accent", () => {
-    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent' });
+  test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8%, the picked day's ring and today's heading in the week are --accent, a row's grip --text and the hint --muted", () => {
+    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent', grip: '--text', hint: '--muted' });
   });
 
   test('the ten presets and both modes pass every calendar pair, for every item color', () => {
@@ -1237,8 +1243,8 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.deepEqual(chipFailuresOf(modes, sheet), []);
   });
 
-  test("each theme is judged on 57 pairs: three for each of 15 colors, nine on the three grounds, the ring twice and today's heading", () => {
-    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 57);
+  test("each theme is judged on 88 pairs: five for each of 15 colors, nine on the three grounds, the ring twice, today's heading and the drag's hint", () => {
+    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 88);
   });
 
   test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
@@ -1256,6 +1262,13 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.throws(() => calendarTokensOf(css.replace('.wday.today h4 {', '.wday.now h4 {')), /no rule for \.wday\.today h4/);
   });
 
+  test("planted: a grip in --muted on a 70% row and a hint in --primary-500 fail by name", () => {
+    const grip = chipFailuresOf(presets, { ...sheet, grip: '--muted', row: 0.7 });
+    assert.ok(grip.some((l) => /: the grip \(--muted\) on a #[0-9a-f]{6} row is/.test(l)), grip.join('\n'));
+    const hint = chipFailuresOf(presets, { ...sheet, hint: '--primary-500' });
+    assert.ok(hint.some((l) => l.startsWith("Midnight: the drag's hint (--primary-500) on the panel is")), hint.join('\n'));
+  });
+
   test('planted: a heavy chip tint, a dim --muted and a pale --danger fail by name; a sheet without the rules throws', () => {
     assert.ok(chipFailuresOf(presets, { ...sheet, chip: 0.7 }).some((l) => /--text on a #[0-9a-f]{6} chip \(70% over --surface\)/.test(l)));
     const dim = chipFailuresOf({ Midnight: { ...presets.Midnight, '--muted': '#5b6478', '--danger': '#7f1d1d' } }, sheet);
@@ -1268,6 +1281,7 @@ describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
     assert.throws(() => calendarTokensOf(css.replace('var(--c) 22%, var(--surface)', 'var(--c) 22%, transparent')), /\.chip is not/);
     assert.throws(() => calendarTokensOf(css.replace('var(--surface-2) 55%, transparent', 'var(--surface-2) 55%, var(--bg)')), /\.cal is not/);
     assert.throws(() => calendarTokensOf(css.replace('inset 0 0 0 2px var(--accent)', 'inset 0 0 0 2px #0f0')), /ring/);
-    assert.throws(() => calendarTokensOf(css.replace('.cal-grid td.out {', '.cal-grid td.away {')), /no rule for \.cal-grid td\.out/);
+    assert.throws(() => calendarTokensOf(css.replace('.cal-grid td.out:not([data-drop-target]) {', '.cal-grid td.away {')), /no rule for \.cal-grid td\.out/);
+    assert.throws(() => calendarTokensOf(css.replace('.agenda .cal-grip {', '.agenda .cal-hold {')), /no rule for \.agenda \.cal-grip/);
   });
 });

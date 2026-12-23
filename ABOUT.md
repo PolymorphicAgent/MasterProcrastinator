@@ -11,7 +11,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 2. **Keep attachments small.** Attached files are copied into your browser's storage, and large ones can slow things down or fill up the space. For big files, put a link (Google Drive, OneDrive, …) in the task's description instead.
 
 ## Your tasks
-- Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo).
+- Complete, delete, duplicate and set the color of a task from its card (the checkbox or the ⋯ button); each shows a toast with Undo, and Ctrl+Z (⌘Z) undoes it too. Drag a card by its ⋮⋮ handle to reorder, or use **↑ Move to top**, **⇄ Swap with…** and the ⋯ menu; **＋ New task here** under a card adds a task right after it (all in Manual order, with Undo). **Move to date…**, in the ⋯ menu of an active card, gives it another date (with Undo), under any search or sort.
 - **☑ Select** in the toolbar (or **Select items** in the ⋯ menu) selects several cards at once, with Shift+click for a range, so you can complete, move, color or delete them together, each with Undo; **Settings ⚙️ › General** can also put a 🔍 Search button in the toolbar.
 - Save the colors and icons you use often with **+ Save current** in the task dialog, and set a default color and icon for new tasks in **Settings ⚙️ › General**.
 - Search and sort are in the ⋯ menu of the toolbar; the sort is shared with the classic version until you change it here. Click an attachment to download it.
@@ -29,6 +29,7 @@ To keep opening the classic version in this browser, turn on **Always open class
 
 ## Calendar
 - **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
+- Drag an item to another day to change its date: its time stays, and the message has Undo. On a narrow page a finger drags a row by its **⋮⋮**; **Move to date…** on a card and the item's own dialog change the date without a drag.
 - The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
 
 ## Your data

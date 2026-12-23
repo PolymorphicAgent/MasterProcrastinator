@@ -1,17 +1,20 @@
-// src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
+// src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; v1.5.2, item 6; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
 // the month grid, the week (its days are drawn by week.js), the notes, the chips, the focus rules, the draws and the subscriptions. What it shows is decided by
 // src/ui/calendar/model.js; this module only puts it in the page. It draws only while shown, reads the clock once per draw and writes nothing itself: a press of
-// Month or Week goes to the control, which stores it.
+// Month or Week goes to the control, which stores it, and a chip dropped on another day goes to `reschedule.move`, the list's `reschedule`.
 //
-//   const month = createMonth(document, { store, openItem, control, media });   // `store`: tasks(), state(), on(); `openItem`: the list's `openItem(key,
-//                                                                     // onClosed)`; `control`: the Month | Week setting (`createCalendarModeControl`): state(),
-//                                                                     // change(mode); `media` (optional): the 640 px MediaQueryList (`NARROW_QUERY`)
+//   const month = createMonth(document, { store, openItem, control, reschedule, media, drag });
+//                              // `store`: tasks(), state(), on(); `openItem`: the list's `openItem(key, onClosed)`; `control`: the Month | Week setting
+//                              // (`createCalendarModeControl`): state(), change(mode); `reschedule`: the list's `check(key)` (`rescheduleCheck`: { reason, from })
+//                              // and `move(key, { from, to })` (`reschedule`); `media` (optional): the 640 px MediaQueryList (`NARROW_QUERY`); `drag` (optional,
+//                              // a test seam): the engine's functions, `{ createPointerDrag }`
 //   month.show()      draws from now on, and at once          month.hide()    stops drawing (the places and the picked day stay)
 //   month.refresh()   draws when shown (the page's clock)     month.destroy() ends every subscription and listener; later calls do nothing
 //   month.state()     frozen { shown, following, month: { year, month } of the last month draw or null, picked: a date or null, mode: 'month' or 'week',
 //                     week: the Monday of the last week draw or null }
 //
-// The DOM (styles/calendar.css styles these classes):
+// The DOM (styles/calendar.css styles these classes; a chip's `li` has `cal-item drag-handle` at every place, and a row's `li` also a
+// span.cal-grip.drag-handle[aria-hidden] `⋮⋮` after its button):
 //   div.cal-head > h3.cal-title#cal-title (aria-live, tabindex -1) + div.seg[role=group] > button[aria-pressed] (Month, Week) + div.cal-nav > button (‹, Today, ›)
 //   in Week, in place of the grid and the agenda: ul.week (week.js), then the notes
 //   table.cal-grid[aria-labelledby] > thead > th.cal-dow[scope=col][aria-label] ; tbody > tr > td.cal-cell(.out .today .sel)[data-date] >
@@ -19,6 +22,7 @@
 //   p.cal-empty                                                    (in place of the grid and the notes: unreadable, and no items)
 //   div.day-agenda (narrow) > h4[aria-label] + (ul.agenda > li > button.wev(.ev .done .od) | p.wnone)
 //   div.cal-note.overdue, div.cal-note.undated > span.cal-note-label + ul[aria-labelledby] > li > button.chip
+//   p.cal-hint > span.cal-hint-wide + span.cal-hint-stacked       (last, in both modes; not while the store refuses every write)
 // `.vh` is text for a screen reader only. A chip is [span ◷, aria-hidden, an event], span.ct (the time), span.ctt (the title), span.vh (the states); an agenda row
 // is small ([span ◷], span the range), span.ctt, span.vh. Every text goes in by `textContent`, the color only through `applyUserColor`, and no attribute holds a
 // card key or an item id (`tip` is the `title`; `data-date` is a date).
@@ -38,13 +42,24 @@
 // its place) and whose model differs is another item's chip: it is replaced. When a draw moved or removed the focused element, the focus goes to the chip of the same
 // place and key, else to a chip of that key (for an `@` key only one with the same model), else to the title; a day button by its date. The same rule runs when the
 // dialog a chip opened has closed. A draw never throws: its error is thrown again from a timer, as the list's.
+//
+// **Dragging** (v1.5.2): one engine of src/ui/pointer-drag.js for the page's life, over `#calendar`: an item is a chip's `li`, a target a `[data-date]` element (a
+// day of the grid or of the week). The `li` is the handle and the item, not the button, whose classes are rebuilt at each draw. Everything the calendar shows can be
+// dragged. `canStart` asks `reschedule.check`, so an item that can't move never leaves its day and the toast says why; `from` is the date `check` gave there. A drop
+// on another day calls `move`; nothing is moved in the page before the store's change draws it, and every other end writes nothing. A drag's start focuses the chip's
+// button (a press on a grip, a finger and Safari focus nothing), so the focus rule follows it to its new day. A click on a grip that was no drag opens the item, as
+// the row does; the grip is no Tab stop. **Nothing is drawn during a drag:** `update` sets a flag and `onEnd` draws once. ‹ Today ›, Month | Week, a picked day,
+// `hide()` and `destroy()`, which a keyboard can reach mid-drag, end the drag first. While the store waits for the lock (`state().busy`) `#calendar` has
+// `aria-busy="true"` and the class `busy`, set at once by the `state` listener, outside the draw.
 
 import { CALENDAR_MODES } from '../../core/schema.js';
 import { localDate, monthOf, weekStart } from '../../core/time.js';
 import { applyUserColor } from '../../theme/usercolor.js';
 import { keepFlags } from '../list.js';
-import { WORDS } from '../list-model.js';
+import { WORDS, storeReason } from '../list-model.js';
+import { createPointerDrag } from '../pointer-drag.js';
 import { MODE_NOT_SAVED } from '../sort.js';
+import { showToast } from '../toasts.js';
 import { createSaveAndTell } from '../view.js';
 import { CALENDAR_WORDS, calendarModel, selectedDay, shownMonth, stepMonth, stepWeek, weekModel } from './model.js';
 import { createWeek } from './week.js';
@@ -53,6 +68,8 @@ import { createWeek } from './week.js';
 export const NARROW_QUERY = '(max-width: 640px)';
 
 const PLACES = Object.freeze(['day', 'agenda', 'week', 'overdue', 'undated']);
+/** The places whose chips are rows: they have a time line and a grip. */
+const ROWS = Object.freeze(['agenda', 'week']);
 
 const typeError = (what) => new TypeError(`createMonth: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -62,12 +79,15 @@ const sameMonth = (a, b) => a.year === b.year && a.month === b.month;
 export function createMonth(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
-  const { store, openItem, control } = options;
+  const { store, openItem, control, reschedule } = options;
   if (!isObj(store) || typeof store.tasks !== 'function' || typeof store.state !== 'function' || typeof store.on !== 'function') throw typeError('store must be a store');
   if (typeof openItem !== 'function') throw typeError('openItem must be a function');
   if (!isObj(control) || typeof control.state !== 'function' || typeof control.change !== 'function') throw typeError('control must have state and change');
+  if (!isObj(reschedule) || typeof reschedule.check !== 'function' || typeof reschedule.move !== 'function') throw typeError('reschedule must have check and move');
   const media = options.media ?? doc.defaultView.matchMedia(NARROW_QUERY);
   if (!isObj(media) || typeof media.addEventListener !== 'function' || typeof media.removeEventListener !== 'function') throw typeError('media must be a MediaQueryList');
+  const drag = options.drag ?? { createPointerDrag };
+  if (!isObj(drag) || typeof drag.createPointerDrag !== 'function') throw typeError('drag must hold the engine');
   const root = doc.getElementById('calendar');
   if (root === null) throw typeError('the page has no #calendar');
 
@@ -100,6 +120,12 @@ export function createMonth(doc, options = {}) {
   const rows = [];
   /** A chip's button -> { place, key }, a day's button -> { date }. */
   const meta = new WeakMap();
+  /** A chip's `li` (what the engine drags) -> { key, btn }. */
+  const dragItems = new WeakMap();
+  /** The drag's item and the date it had when it started: { key, from }. */
+  let dragged = null;
+  /** A draw was asked for while a chip was held. */
+  let drawPending = false;
 
   // ---------- the structure ----------
   const head = el('div', 'cal-head');
@@ -169,6 +195,9 @@ export function createMonth(doc, options = {}) {
   const overdueNote = note('overdue', 'cal-overdue-label');
   const undatedNote = note('undated', 'cal-undated-label');
 
+  const hint = el('p', 'cal-hint');
+  hint.append(el('span', 'cal-hint-wide', CALENDAR_WORDS.dragHint), el('span', 'cal-hint-stacked', CALENDAR_WORDS.dragHintStacked));
+
   root.replaceChildren(head);
 
   // ---------- the chips ----------
@@ -187,11 +216,18 @@ export function createMonth(doc, options = {}) {
   }
 
   function buildChip(place, key) {
-    const li = el('li');
+    const li = el('li', 'cal-item drag-handle');
     const btn = button();
     meta.set(btn, { place, key });
+    dragItems.set(li, { key, btn });
     btn.addEventListener('click', () => openChip(place, key, btn));
     li.append(btn);
+    if (ROWS.includes(place)) {
+      const grip = el('span', 'cal-grip drag-handle', '⋮⋮');
+      grip.setAttribute('aria-hidden', 'true');
+      grip.addEventListener('click', () => openChip(place, key, btn));
+      li.append(grip);
+    }
     return { li, btn, signature: null };
   }
 
@@ -202,7 +238,7 @@ export function createMonth(doc, options = {}) {
   }
 
   function fillChip(entry, chip, place) {
-    const row = place === 'agenda' || place === 'week';
+    const row = ROWS.includes(place);
     const event = chip.kind === 'event';
     entry.btn.className = [row ? 'wev' : 'chip', event && 'ev', chip.finished && 'done', chip.overdue && 'od'].filter(Boolean).join(' ');
     entry.btn.title = chip.tip;
@@ -345,7 +381,7 @@ export function createMonth(doc, options = {}) {
   }
 
   /** Put the model in the page. */
-  function render(model, { today, year, narrow, unreadable, views }) {
+  function render(model, { today, year, narrow, unreadable, movable, views }) {
     if (title.textContent !== model.title) title.textContent = model.title; // a live region: written only when it changes
     const used = Object.fromEntries(PLACES.map((place) => [place, new Set()]));
     const sections = [head];
@@ -374,6 +410,7 @@ export function createMonth(doc, options = {}) {
         sections.push(undatedNote.box);
       }
     }
+    if (movable) sections.push(hint); // last: it moves nothing
     setChildren(root, sections);
     for (const place of PLACES) {
       for (const [key, entry] of [...chips[place]]) {
@@ -407,12 +444,14 @@ export function createMonth(doc, options = {}) {
     const today = localDate(now);
     const { model, year, views } = modelNow(today, now);
     const narrow = mode === 'month' && media.matches === true;
-    const unreadable = store.state().readOnly === 'unreadable';
-    const signature = JSON.stringify([model, narrow, unreadable]);
+    const state = store.state();
+    const unreadable = state.readOnly === 'unreadable';
+    const movable = storeReason(state) === null; // else every drag is refused, and the hint isn't shown
+    const signature = JSON.stringify([model, narrow, unreadable, movable]);
     if (signature === drawn) return;
     drawn = null; // a draw that fails half way is done again by the next one
     const probe = focusProbe();
-    render(model, { today, year, narrow, unreadable, views });
+    render(model, { today, year, narrow, unreadable, movable, views });
     drawn = signature;
     restoreFocus(probe);
   }
@@ -425,9 +464,70 @@ export function createMonth(doc, options = {}) {
     }
   }
 
+  /** Draw, unless a chip is held: then `onEnd` does. */
   const update = () => {
-    if (shown && !destroyed) safeDraw();
+    if (!shown || destroyed) return;
+    if (engine.state() === 'dragging') {
+      drawPending = true;
+      return;
+    }
+    safeDraw();
   };
+
+  /** `aria-busy` and the class `busy` on `#calendar` while the store waits for the lock, as `#list` has; written only when it changes. */
+  function showBusy() {
+    const busy = store.state().busy === true;
+    if (busy === root.hasAttribute('aria-busy')) return;
+    if (busy) {
+      root.setAttribute('aria-busy', 'true');
+      root.classList.add('busy');
+    } else {
+      root.removeAttribute('aria-busy');
+      root.classList.remove('busy');
+    }
+  }
+
+  // ---------- the drag (v1.5.2) ----------
+
+  /** A press the keyboard can make while a chip is held ends the drag first; the draw that follows it (or the next `show`) covers what the drag held back. */
+  function endDrag() {
+    drawPending = false;
+    engine.cancel();
+  }
+
+  const engine = drag.createPointerDrag(doc, {
+    container: root,
+    item: 'li',
+    mode: 'cells',
+    targets: () => Array.from(root.querySelectorAll('[data-date]')),
+    canStart(li) {
+      const { key } = dragItems.get(li);
+      const { reason, from } = reschedule.check(key);
+      dragged = { key, from };
+      return reason ?? true;
+    },
+    onRefuse: (li, reason) => {
+      showToast(doc, { text: reason, kind: 'error' });
+    },
+    onStart({ item }) {
+      const { btn } = dragItems.get(item);
+      if (doc.activeElement !== btn) btn.focus({ preventScroll: true });
+    },
+    onDrop({ cell }) {
+      const { key, from } = dragged;
+      const to = cell.getAttribute('data-date');
+      if (to !== from) reschedule.move(key, { from, to }); // nothing moves here: the store's change draws it
+    },
+    onEnd() {
+      if (!drawPending) return;
+      drawPending = false;
+      update();
+    },
+    insets: () => {
+      const header = doc.querySelector('.app-header');
+      return { top: header === null ? 0 : header.getBoundingClientRect().bottom, bottom: 0 };
+    },
+  });
 
   // ---------- the presses ----------
 
@@ -437,6 +537,7 @@ export function createMonth(doc, options = {}) {
    */
   function navigate(delta) {
     if (destroyed || !shown) return;
+    endDrag();
     const today = localDate(Date.now());
     if (mode === 'week') {
       chosenWeek = delta === 0 ? null : stepWeek(drawnWeek, delta, today);
@@ -453,6 +554,7 @@ export function createMonth(doc, options = {}) {
   /** A press of Month or Week: the other one is drawn, then stored; the shown one does nothing. */
   function choose(next) {
     if (destroyed || !shown || next === mode) return;
+    endDrag();
     mode = next;
     showMode();
     safeDraw();
@@ -465,6 +567,7 @@ export function createMonth(doc, options = {}) {
     if (event.target.closest('.chip') !== null) return;
     const td = event.target.closest('td');
     if (td === null) return;
+    endDrag();
     picked = td.getAttribute('data-date');
     safeDraw();
   }
@@ -474,18 +577,23 @@ export function createMonth(doc, options = {}) {
     store.on('change', (e) => {
       if (isObj(e) && e.what === 'tasks') update();
     }),
-    store.on('state', update),
+    store.on('state', () => {
+      showBusy();
+      update();
+    }),
   ];
   media.addEventListener('change', update);
+  showBusy();
 
   return Object.freeze({
     show() {
       if (destroyed) return;
       shown = true;
-      safeDraw();
+      update();
     },
     hide() {
       if (destroyed) return;
+      endDrag();
       shown = false;
     },
     refresh: update,
@@ -496,6 +604,7 @@ export function createMonth(doc, options = {}) {
       if (destroyed) return;
       destroyed = true;
       shown = false;
+      engine.destroy();
       for (const off of offs) off();
       media.removeEventListener('change', update);
     },

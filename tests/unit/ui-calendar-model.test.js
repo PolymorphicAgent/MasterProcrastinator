@@ -346,6 +346,9 @@ describe('CALENDAR_WORDS', () => {
       view: 'View', list: 'List', calendar: 'Calendar', prev: 'Previous month', next: 'Next month', today: 'Today', allDay: 'all day', free: 'free',
       undatedNote: 'No date:', createdReason: "Shown on the list's cards.",
       range: 'Calendar range', month: 'Month', week: 'Week', prevWeek: 'Previous week', nextWeek: 'Next week',
+      // Changes on purpose in v1.5.2: the hint under the notes
+      dragHint: 'Drag an item to another day to move it, or open it to change its date.',
+      dragHintStacked: 'Drag an item in the month, or a row by its ⋮⋮, to another day. Or open an item to change its date.',
     });
     // Changes on purpose in v1.5.1: weeks start on Monday; the words are in the order of the grid's columns
     assert.deepEqual([...weekdays], ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);

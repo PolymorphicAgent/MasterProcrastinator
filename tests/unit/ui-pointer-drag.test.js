@@ -15,7 +15,8 @@
 // `onDrop`; the held pointer released at a cancel; the hold kept after a move with no button; the item check before `canStart` dropped; the
 // `selectstart` prevention dropped; the ghost's `left` set through `setAttribute('style')`; the `important` priority dropped; the speed taken
 // per frame; `behavior: 'instant'` left out; the re-targeting after an autoscroll step dropped; a throwing `insets` ending the loop; the
-// `ctrlKey` check dropped; two cells marked at once.
+// `ctrlKey` check dropped; two cells marked at once. v1.5.2's `touch-action` rule: the rule removed; the mouse held to it too; a missing value
+// taken for `auto`; touch only (the pen left out); the source's value read in place of the handle's.
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, mock, test } from 'node:test';
@@ -807,6 +808,43 @@ function refused2(world, canStart) {
   move(world.w, 110, 140);
   return made;
 }
+
+describe('touch-action: where the sheet lets a finger scroll, a finger and a pen do not drag (v1.5.2, item 5)', () => {
+  // The source (the card) keeps the other value, so only the handle's counts.
+  const cases = [
+    ['auto', 'touch', false], ['auto', 'pen', false], ['pan-y', 'touch', false], ['manipulation', 'pen', false], ['auto', 'mouse', true],
+    ['none', 'touch', true], ['none', 'pen', true], ['none', 'mouse', true], [undefined, 'touch', true], [undefined, 'pen', true], ['', 'touch', true],
+  ];
+  for (const [touchAction, pointerType, taken] of cases) {
+    test(`a ${pointerType} on a handle with touch-action ${touchAction === undefined ? 'missing' : `'${touchAction}'`} ${taken ? 'drags' : 'is not taken'}`, () => {
+      const world = listWorld();
+      const { w, cards, handles } = world;
+      handles[0].touchAction = touchAction;
+      cards[0].touchAction = touchAction === 'none' ? 'auto' : 'none';
+      const { engine, log } = listEngine(world);
+      const before = w.listeners();
+      down(w, handles[0], 110, 120, { pointerType });
+      assert.equal(engine.state(), taken ? 'pressed' : 'idle');
+      if (!taken) assert.deepEqual(w.listeners(), before, 'no listener for a press that is not taken');
+      move(w, 110, 140, { pointerType });
+      assert.equal(engine.state(), taken ? 'dragging' : 'idle');
+      assert.deepEqual(names(log), taken ? ['start'] : []);
+      assert.equal(ghostOf(w) === undefined, !taken);
+    });
+  }
+
+  test('a press that is not taken holds no pointer: the next one starts', () => {
+    const world = listWorld();
+    const { w, handles } = world;
+    handles[0].touchAction = 'auto';
+    const { engine, log } = listEngine(world);
+    down(w, handles[0], 110, 120, { pointerType: 'touch' });
+    down(w, handles[1], 110, 170, { pointerId: 2, pointerType: 'touch' });
+    move(w, 110, 200, { pointerId: 2, pointerType: 'touch' });
+    assert.equal(engine.state(), 'dragging');
+    assert.equal(log[0][1].item, world.cards[1]);
+  });
+});
 
 describe('(c) a refused press', () => {
   function refused(over = {}) {

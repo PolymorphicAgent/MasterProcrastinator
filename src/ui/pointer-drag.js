@@ -17,8 +17,9 @@
 // The pure functions are exported and unit-tested alone: pastThreshold, slotAt, cellAt, bandOf, edgeSpeed, scrollStep, lineRect,
 // ghostPosition and dropPlace (the bridge to the store's move: `moveInList(list, id, dropPlace(idsWithoutSource, slot))`).
 //
-// A drag starts only from an element with the class `drag-handle` inside the container. At most one pointer is held per page across every
-// engine. The window is the only scroller. `requestAnimationFrame`, `cancelAnimationFrame` and `scrollBy` are the document's window's;
+// A drag starts only from an element with the class `drag-handle` inside the container. A press that is not the mouse's on a handle whose
+// computed `touch-action` is anything but `none` is not taken (v1.5.2: a missing value counts as `none`): there the browser scrolls, so the sheet
+// alone decides where a finger or a pen drags. At most one pointer is held per page across every engine. The window is the only scroller. `requestAnimationFrame`, `cancelAnimationFrame` and `scrollBy` are the document's window's;
 // `setTimeout` and `clearTimeout` are the globals, looked up at call time. A caller's mistake is a TypeError naming the function and the
 // field, never a value; an error thrown by a callback is thrown again from a timer after the engine has finished its step. A callback may
 // call `cancel()` or `destroy()` of its own engine (even `canStart`, `targets` and `insets`, which run mid-step): the step ends there.
@@ -714,6 +715,12 @@ export function createPointerDrag(doc, options) {
     if (phase === 'dragging') retarget();
   };
 
+  /** May a finger or a pen drag from `handle`? Not where the sheet lets the browser scroll from it (`touch-action` other than `none`). */
+  function holdsStill(handle) {
+    const action = win.getComputedStyle(handle).touchAction;
+    return action === undefined || action === '' || action === 'none';
+  }
+
   function onPointerDown(e) {
     if (destroyed || held !== null || phase !== 'idle') return;
     if (!isRecord(e) || e.isPrimary !== true || e.defaultPrevented) return;
@@ -724,6 +731,7 @@ export function createPointerDrag(doc, options) {
     if (!isRecord(t) || typeof t.closest !== 'function') return;
     const handle = t.closest(`.${HANDLE_CLASS}`);
     if (handle === null || handle === container || !container.contains(handle)) return;
+    if (kind !== 'mouse' && !holdsStill(handle)) return;
     const src = handle.closest(itemSelector);
     if (src === null || src === container || !container.contains(src)) return;
     const r = src.getBoundingClientRect();

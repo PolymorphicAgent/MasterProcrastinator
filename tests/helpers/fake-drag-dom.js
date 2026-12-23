@@ -12,7 +12,8 @@
 // What it holds, and nothing more than the engine needs:
 //   - `doc`: defaultView, documentElement, body, createElement, querySelector (only 'dialog:modal', answered from `w.modal`; any other selector
 //     throws a SyntaxError, as does 'dialog:modal' while `w.querySelectorThrows` is set), visibilityState (settable), add and remove listener.
-//   - `win`: Element, innerWidth and innerHeight (settable), requestAnimationFrame and cancelAnimationFrame (stepped by the test with a
+//   - `win`: Element, innerWidth and innerHeight (settable), getComputedStyle (`{ touchAction }` only: the element's `touchAction`, undefined unless
+//     the test sets it), requestAnimationFrame and cancelAnimationFrame (stepped by the test with a
 //     timestamp), scrollBy (records its argument in `w.scrolls` and moves every element's rect by -dy; it fires no scroll event), listeners.
 //   - elements: classList, attributes (`setAttribute('style', ...)`, an assignment to `style.cssText`, to `style` or to any property of the
 //     style object (`style.left = ...`, `Object.assign(style, ...)`: the style is a Proxy) throw an Error naming the rule "style only through
@@ -121,6 +122,7 @@ export function createFakeDragDom() {
       this.attrs = new Map();
       this.classes = new Set();
       this.rect = { left: 0, top: 0, width: 0, height: 0 };
+      this.touchAction = undefined; // what getComputedStyle answers: a test sets it
       this.world = world;
       Object.defineProperty(this, '_style', { value: new FakeStyle(this), writable: true });
       elements.add(this);
@@ -252,6 +254,7 @@ export function createFakeDragDom() {
     innerHeight: 800,
     scrollY: 0,
   });
+  win.getComputedStyle = (el) => ({ touchAction: el.touchAction });
   let nextFrame = 1;
   const frames = new Map();
   win.requestAnimationFrame = (cb) => {

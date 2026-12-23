@@ -11,12 +11,16 @@
 //   move                     store.moveItem(target, place)                    Undo: undoMoves(store, [result])
 //   moveTop / moveBottom     store.moveItem(target, { top: true } / { bottom: true })   Undo: undoMoves(store, [result])   (v1.4.2)
 //   swap                     store.swapItems(idA, idB)                        Undo: undoSwap(store, result)               (v1.4.2)
+//   reschedule               store.rescheduleItem(id, { from, to })           Undo: undoUpdates(store, [result], { unique: true })   (v1.5.2)
 //
-//   const actions = createActions(doc, { store, lookup, ask, onExport, peers, onMenu });
+//   const actions = createActions(doc, { store, lookup, ask, onExport, peers, onMenu, askDate });
 //   actions.complete(key, checked), actions.dismiss(key), actions.restore(key), actions.remove(key), actions.duplicate(key), actions.setColor(key, color), actions.move(key, place)
 //   actions.moveToTop(key), actions.moveToBottom(key), actions.swap(key, otherKey)
 //                            each resolves the store's result, or null (the item is not found, or an error was thrown again from a timer); never rejects
-//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: (a live card: Move to top, Move to bottom, Swap with…, a separator,) Duplicate, Set color… with the six swatches and the saved colors, Delete
+//   actions.reschedule(key, { from, to })        v1.5.2: move the item of `key` from the date `from` ('' for none) to `to`; resolves as above (null: nothing was asked of the store)
+//   actions.rescheduleCheck(key)                 frozen { reason, from }: why a move of `key` can't start now (null: it can) and the item's date
+//   actions.moveToDate(key)                      the ⋯ menu's Move to date…: the dialog, then `reschedule`
+//   actions.openMenu(anchor, key, { focus })     the card's ⋯ menu: (a live card: Move to top, Move to bottom, Swap with…, Move to date…, a separator,) Duplicate, Set color… with the six swatches and the saved colors, Delete
 //   actions.openSwap(anchor, key, { focus })     the swap picker (v1.4.2): one item per other live card, or null (a toggle; a source that can't swap shows its reason)
 //   actions.report(result, action, title, undo, other)  the toast of a result (the drop uses it for a refusal of its own); `other` is a swap's second title
 //
@@ -27,7 +31,15 @@
 // the other live cards of the fresh Active section, `[{ key, view, model, position }]` (`position`: the 1-based place in the arranged section), for the picker; absent,
 // the picker is empty. `onMenu(handle)` is called with every menu this module opens (the list keeps the element for its focus rule).
 //
-// `lookup(key)` gives `{ view, model }` for a card key from the FRESH views, or null: an action finds its item at the click, never from a held view. The target
+// **v1.5.2, another day (items 3 and 4).** One path for the calendar's drag and Move to date…. `reschedule(key, { from, to })`, in this order: `to` equal to `from` is
+// nothing (no store call, no toast); a move of this key not settled yet says `datePending`; the item gone says `missing`; a `dateReason` (the lookup's:
+// `rescheduleReason` over the fresh views) is its toast; `to` equal to the fresh date is nothing; else `rescheduleItem`, its toast and its Undo. **One move of an
+// item at a time:** a write can wait 20 s for another tab's lock while the page still shows the old date, so the keys whose `reschedule` has not settled (written,
+// refused, failed or thrown: always removed) are kept here, and nothing is queued for such a key. Move to date… (`moveToDate`, a live card only) looks the card up
+// again at the choice (gone: `missing`; not live any more: nothing; `datePending` or a `dateReason`: its toast), then opens `askDate({ title, due }, key)` (default
+// `openDateDialog`); its `from` is the date the dialog opened with.
+//
+// `lookup(key)` gives `{ view, model, dateReason }` for a card key from the FRESH views, or null: an action finds its item at the click, never from a held view. The target
 // is the view's id, or `{ index }` for a view without a string id; a card whose id repeats (or an id-less card with an exact twin) is not deleted here (`repeatReasons`); the other actions on it act on the first item with that id (classic's rule). The toast names
 // the item the result names (the removed entry's JSON, or the fresh view found by `result.id`), never the clicked card's. `ask` is the inline delete's
 // question (a test seam): by default `confirmDialog`, or, when `onExport` is given (v1.3.8, item 21: the page's one exporter), the same question as a dialog
@@ -40,12 +52,14 @@
 // the draw and the click, and the clock's draw removes the button). `complete` refuses an event view the same quiet way.
 
 import { ITEM_FIELDS, KEYS, hex6, isEventOver } from '../core/schema.js';
+import { localDate } from '../core/time.js';
 import { undoDuplicate, undoMoves, undoRemoval, undoSwap, undoUpdates } from '../core/undo.js';
 import { DATA_WORDS } from './data-model.js';
+import { openDateDialog } from './dialog-date.js';
 import { confirmDialog, openDialog } from './dialogs.js';
 import { openMenu, closeMenu, isMenuOpen } from './menus.js';
 import { showToast } from './toasts.js';
-import { WORDS, resultText } from './list-model.js';
+import { WORDS, dateText, resultText } from './list-model.js';
 import { colorChoices } from './tile-model.js';
 
 const typeError = (fn, what) => new TypeError(`${fn}: ${what}`);
@@ -94,11 +108,13 @@ export function createActions(doc, options = {}) {
   if (peers !== undefined && typeof peers !== 'function') throw typeError('createActions', 'peers must be a function');
   if (onMenu !== undefined && typeof onMenu !== 'function') throw typeError('createActions', 'onMenu must be a function');
   const ask = options.ask ?? (typeof onExport === 'function' ? (opts) => askWithExport(doc, opts, onExport) : (opts) => confirmDialog(doc, opts));
-  if (!isObj(store) || ['tasks', 'group', 'updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'].some((n) => typeof store[n] !== 'function')) {
+  const askDate = options.askDate ?? ((opts) => openDateDialog(doc, opts));
+  if (!isObj(store) || ['tasks', 'group', 'updateItem', 'rescheduleItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems'].some((n) => typeof store[n] !== 'function')) {
     throw typeError('createActions', 'store must be a store');
   }
   if (typeof lookup !== 'function') throw typeError('createActions', 'lookup must be a function');
   if (typeof ask !== 'function') throw typeError('createActions', 'ask must be a function');
+  if (typeof askDate !== 'function') throw typeError('createActions', 'askDate must be a function');
 
   const titleById = (id) => {
     if (typeof id !== 'string') return '';
@@ -352,7 +368,69 @@ export function createActions(doc, options = {}) {
     return menu;
   }
 
-  /** The card's ⋯ menu (F3's itemMenu; a live card's starts with v1.4.2's Move to top, Move to bottom and Swap with…). Opens, or closes when it is already open for this anchor. */
+  // ---------- another day (v1.5.2) ----------
+  /** The keys whose `reschedule` has not settled. */
+  const pendingDates = new Set();
+
+  /** What the calendar asks before a drag starts, and `from`: the item's date now ('' for none, or when it is gone). */
+  function rescheduleCheck(key) {
+    const item = lookup(key);
+    const gone = item === null || item === undefined;
+    const reason = pendingDates.has(key) ? WORDS.datePending : gone ? WORDS.missing : item.dateReason;
+    return Object.freeze({ reason, from: gone ? '' : item.view.due });
+  }
+
+  /** Move the item of the card of `key` from `from` to `to`; see the header for the order of the checks. */
+  async function reschedule(key, { from, to }) {
+    if (to === from) return null; // nothing was asked for
+    if (pendingDates.has(key)) {
+      showText(WORDS.datePending, 'error', null);
+      return null;
+    }
+    const item = found(key);
+    if (item === null) return null;
+    if (item.dateReason !== null) {
+      showText(item.dateReason, 'error', null);
+      return null;
+    }
+    const { view } = item;
+    if (to === view.due) return null; // it is there already
+    pendingDates.add(key);
+    try {
+      return await perform(
+        () => store.rescheduleItem(view.id, { from, to }),
+        'reschedule',
+        (res) => titleById(res.id),
+        (res) => ({ name: 'undoUpdates', fn: () => undoUpdates(store, [res], { unique: true }) }),
+        () => dateText(to, localDate(Date.now())),
+      );
+    } finally {
+      pendingDates.delete(key);
+    }
+  }
+
+  /** Move to date… of the card of `key`: the checks at the choice, the dialog, then `reschedule` from the date the dialog opened with. */
+  async function moveToDate(key) {
+    const item = found(key);
+    if (item === null) return null;
+    if (item.model.canMove !== true) return null; // it left Active since the menu opened: nothing to say
+    const reason = pendingDates.has(key) ? WORDS.datePending : item.dateReason;
+    if (reason !== null) {
+      showText(reason, 'error', null);
+      return null;
+    }
+    const { due } = item.view;
+    let to;
+    try {
+      to = await askDate({ title: item.model.title, due }, key);
+    } catch (err) {
+      throwLater(err);
+      return null;
+    }
+    return to === null ? null : reschedule(key, { from: due, to });
+  }
+
+  /** The card's ⋯ menu (F3's itemMenu; a live card's starts with v1.4.2's Move to top, Move to bottom and Swap with…, then v1.5.2's Move to date…). Opens, or closes when it is already open for this anchor. */
   function openCardMenu(anchor, key, menuOptions = {}) {
     if (isMenuOpen(anchor)) {
       closeMenu();
@@ -370,6 +448,7 @@ export function createActions(doc, options = {}) {
       { label: WORDS.menuMoveTop, disabled: model.topReason !== null, reason: model.topReason ?? undefined, onSelect: () => { moveToTop(key); } },
       { label: WORDS.menuMoveBottom, disabled: model.bottomReason !== null, reason: model.bottomReason ?? undefined, onSelect: () => { moveToBottom(key); } },
       { label: WORDS.menuSwap, disabled: model.swapReason !== null, reason: model.swapReason ?? undefined, onSelect: () => { openSwap(anchor, key, { focus: 'first' }); } },
+      { label: WORDS.menuMoveDate, disabled: item.dateReason !== null, reason: item.dateReason ?? undefined, onSelect: () => { moveToDate(key); } },
       '-',
     ];
     // v1.4.4: the swatches and then the saved colors, read at this open; a color in another spelling is the same color
@@ -411,6 +490,9 @@ export function createActions(doc, options = {}) {
     moveToTop,
     moveToBottom,
     swap,
+    reschedule,
+    rescheduleCheck,
+    moveToDate,
     openMenu: openCardMenu,
     openSwap,
     report: (result, action, title, undo = null, other = undefined) => report(result, action, title, undo, other),
