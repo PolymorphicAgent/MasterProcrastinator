@@ -1,6 +1,7 @@
-// tests/unit/ui-calendar-month.test.js (v1.5.0, item 5; v1.5.1, items 3 and 4): src/ui/calendar/month.js and week.js in Node, over tests/helpers/fake-ui-dom.js in its
-// live mode (a moved or removed element drops the focus, events bubble, writes to the page are counted, the media query can change), a scripted fake store and a fake
-// Month | Week control. `mock.timers` drives Date.
+// tests/unit/ui-calendar-month.test.js (v1.5.0, item 5; v1.5.1, items 3 and 4; v1.5.2, item 6): src/ui/calendar/month.js and week.js in Node, over
+// tests/helpers/fake-ui-dom.js in its live mode (a moved or removed element drops the focus, events bubble, writes to the page are counted, the media query can
+// change), a scripted fake store, a fake Month | Week control, a fake `reschedule` and a fake drag engine that runs the callbacks in the real engine's order (the
+// fake window has no `Element`, so the real one can't be made here). `mock.timers` drives Date.
 //
 // Mutations this file must fail on, each shown once in a scratch copy, never committed (the progress Log names the run): a draw while hidden; the draw without
 // its comparison; the comparison without `narrow` or `unreadable`; no focus rule; a focus rule without the other places; an `@` chip updated in place; chips
@@ -9,7 +10,10 @@
 // the first day's year passed to the day names; the week's rows kept at the place `day`; a press of the shown mode saved or drawn; a save at creation or
 // navigation; a toast per failure; the days rebuilt at every draw; the week's Monday held from creation; an offset held in place of the chosen week; a chosen week
 // kept when it is this week; a step taken from today's week, not from the one in the page; the week's Today resetting the month's place; the grid's header left
-// Sunday first; the narrow flag compared in the week.
+// Sunday first; the narrow flag compared in the week. v1.5.2's (the drag): no `li` class; the classes on the button; a grip on every chip; the targets of the grid
+// only; `canStart` always true; a drop's `from` read at the drop; the same day moved; a draw during a drag; no draw after it; a draw at every end; navigation, a
+// mode press, `hide`, a picked day or `destroy` leaving the drag on; no focus at the start, or one that scrolls; the chip moved by the drop itself; busy set only
+// by a draw, or not at creation; a grip that opens nothing; the hint on a read-only store, or out of the draw's signature.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,6 +23,7 @@ import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 import { REPO_ROOT } from '../helpers/paths.js';
 import { listView } from '../../src/core/schema.js';
 import { NARROW_QUERY, createMonth } from '../../src/ui/calendar/month.js';
+import { CALENDAR_WORDS } from '../../src/ui/calendar/model.js';
 import { createWeek } from '../../src/ui/calendar/week.js';
 import { WORDS } from '../../src/ui/list-model.js';
 import { MODE_NOT_SAVED } from '../../src/ui/sort.js';
@@ -41,19 +46,24 @@ function fakeStore(list, readOnly = null) {
   const s = {
     list,
     readOnly,
+    busy: false,
+    more: {}, // further fields of state(): phase, pendingForeign
+    reads: 0, // calls of tasks(): one per draw
     used: new Set(),
     cache: null,
     emit(name, value) { for (const fn of [...listeners[name]]) fn(value); },
     set(next) { s.list = next; s.emit('change', { what: 'tasks' }); },
     block(why) { s.readOnly = why; s.emit('state', { readOnly: why }); },
+    wait(busy) { s.busy = busy; s.emit('state', { busy }); },
     listenerCount: () => listeners.change.length + listeners.state.length,
   };
   const api = {
     tasks() {
+      s.reads += 1;
       if (s.cache === null || s.cache.list !== s.list) s.cache = { list: s.list, views: listView(s.list) };
       return s.cache;
     },
-    state: () => ({ readOnly: s.readOnly }),
+    state: () => ({ readOnly: s.readOnly, busy: s.busy, ...s.more }),
     on(name, fn) {
       listeners[name].push(fn);
       return () => { listeners[name] = listeners[name].filter((f) => f !== fn); };
@@ -78,7 +88,63 @@ function fakeControl(mode = 'month', result = { status: 'saved' }) {
   };
 }
 
-function mount({ list = [], narrow = false, readOnly = null, show = true, mode = 'month', result } = {}) {
+/** The list's two: check(key) gives { reason, from } as set here, move(key, change) records. */
+function fakeReschedule() {
+  const r = { checks: [], moves: [], reason: null, from: '2026-12-21' };
+  r.check = (key) => {
+    r.checks.push(key);
+    return Object.freeze({ reason: r.reason, from: r.from });
+  };
+  r.move = (key, change) => {
+    r.moves.push([key, change]);
+    return Promise.resolve(null);
+  };
+  return r;
+}
+
+/** The engine's seam: the options createMonth gave it, and the calls of a drag in the engine's order (canStart, then onStart or onRefuse; onDrop, then onEnd). */
+function fakeDrag() {
+  const d = { options: null, made: 0, cancelled: 0, destroyed: false, phase: 'idle', item: null };
+  const finish = (drop, reason) => {
+    d.phase = 'idle';
+    if (drop !== null) d.options.onDrop(drop);
+    d.options.onEnd(Object.freeze({ mode: 'cells', item: d.item, dropped: drop !== null, reason }));
+  };
+  d.createPointerDrag = (doc, options) => {
+    d.made += 1;
+    d.options = options;
+    return Object.freeze({
+      state: () => d.phase,
+      cancel() {
+        if (d.phase !== 'dragging') return false;
+        d.cancelled += 1;
+        finish(null, 'cancel');
+        return true;
+      },
+      destroy() {
+        if (d.phase === 'dragging') finish(null, 'destroyed');
+        d.destroyed = true;
+      },
+    });
+  };
+  /** A press on `li` that passed the threshold: what canStart said. */
+  d.start = (li) => {
+    const verdict = d.options.canStart(li);
+    if (verdict !== true) {
+      d.options.onRefuse(li, verdict);
+      return verdict;
+    }
+    d.item = li;
+    d.phase = 'dragging';
+    d.options.onStart(Object.freeze({ mode: 'cells', item: li }));
+    return true;
+  };
+  d.drop = (cell) => finish(Object.freeze({ mode: 'cells', item: d.item, cell, index: d.options.targets().indexOf(cell) }), 'drop');
+  d.end = (reason = 'escape') => finish(null, reason);
+  return d;
+}
+
+function mount({ list = [], narrow = false, readOnly = null, show = true, mode = 'month', result, busy = false } = {}) {
   const w = createFakeUiDom({ live: true, narrow });
   const root = w.doc.createElement('section');
   root.id = 'calendar';
@@ -87,13 +153,16 @@ function mount({ list = [], narrow = false, readOnly = null, show = true, mode =
   toasts.id = 'toasts';
   w.doc.body.append(toasts);
   const s = fakeStore(list, readOnly);
+  s.busy = busy;
+  const reschedule = fakeReschedule();
+  const drag = fakeDrag();
   const opened = [];
   const openItem = (key, onClosed) => { opened.push({ key, onClosed }); return {}; };
   const control = fakeControl(mode, result);
   const built = []; // the tag of every element the calendar builds, in the page or not
   const make = w.doc.createElement;
   w.doc.createElement = (tag) => { built.push(tag); return make(tag); };
-  const month = createMonth(w.doc, { store: s.store, openItem, control, media: w.media });
+  const month = createMonth(w.doc, { store: s.store, openItem, control, reschedule, media: w.media, drag });
   if (show) month.show();
   const one = (name) => root.byClass(name)[0] ?? null;
   const all = (name) => root.byClass(name);
@@ -106,7 +175,7 @@ function mount({ list = [], narrow = false, readOnly = null, show = true, mode =
   const day = (date) => days().find((li) => li.getAttribute('data-date') === date) ?? null;
   const row = (title) => chip(title, one('week'));
   return {
-    ...w, root, s, month, control, opened, built, one, all, cell, chip, dayChip, navs, days, day, row,
+    ...w, root, s, month, control, reschedule, drag, opened, built, one, all, cell, chip, dayChip, navs, days, day, row,
     monthButton: () => modeButton('Month'),
     weekButton: () => modeButton('Week'),
     dayOf: (node) => node.closest('.wday')?.getAttribute('data-date') ?? null,
@@ -250,7 +319,8 @@ describe('createMonth', () => {
   test('the notes: the overdue one before the undated one, after the grid, each a labelled list; absent when empty', () => {
     const m = mount({ list: [task('late', { title: 'Late', due: '2026-12-01' }), task('none', { title: 'Whenever', due: '' })] });
     const sections = m.root.children.map((n) => n.className);
-    assert.deepEqual(sections, ['cal-head', 'cal-grid', 'cal-note overdue', 'cal-note undated']);
+    // Changes on purpose in v1.5.2: the hint is last
+    assert.deepEqual(sections, ['cal-head', 'cal-grid', 'cal-note overdue', 'cal-note undated', 'cal-hint']);
     for (const [kind, text, title] of [['overdue', '1 overdue:', 'Late'], ['undated', 'No date:', 'Whenever']]) {
       const box = m.root.children.find((n) => n.className === `cal-note ${kind}`);
       const [label, list] = box.children;
@@ -262,7 +332,7 @@ describe('createMonth', () => {
       assert.equal(list.byTag('button')[0].classList.contains('chip'), true);
     }
     m.s.set([task('a')]);
-    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'cal-grid']);
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'cal-grid', 'cal-hint']);
   });
 
   test('text is text and no attribute holds a key or an id', () => {
@@ -441,7 +511,7 @@ describe('createMonth', () => {
     assert.deepEqual(today.children.map((n) => n.className), ['dn', 'vh']);
     assert.deepEqual(m.pressed(), [today]);
     assert.ok(m.cell('2026-12-19').classList.contains('sel'));
-    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'cal-grid', 'day-agenda']);
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'cal-grid', 'day-agenda', 'cal-hint']);
     const heading = m.one('day-agenda').children[0];
     assert.deepEqual([heading.tagName, heading.textContent, heading.getAttribute('aria-label')], ['H4', 'Sat, Dec 19', 'Saturday, December 19, today, 1 item']);
     assert.deepEqual(names(m.one('agenda')), ['Today task']);
@@ -493,7 +563,8 @@ describe('createMonth', () => {
     w.doc.body.append(root);
     const asked = [];
     w.doc.defaultView.matchMedia = (q) => { asked.push(q); return w.media; };
-    createMonth(w.doc, { store: fakeStore([]).store, openItem: () => null, control: fakeControl() }).show();
+    const { createPointerDrag } = fakeDrag();
+    createMonth(w.doc, { store: fakeStore([]).store, openItem: () => null, control: fakeControl(), reschedule: fakeReschedule(), drag: { createPointerDrag } }).show();
     assert.deepEqual(asked, [NARROW_QUERY]);
     assert.notEqual(root.byClass('day-agenda')[0], undefined);
   });
@@ -549,7 +620,7 @@ describe('createMonth', () => {
     assert.equal(n.one('cal-empty').textContent, WORDS.unreadableList);
     assert.equal(n.title().textContent, 'December 2026');
     n.s.block(null);
-    assert.deepEqual(n.root.children.map((c) => c.className), ['cal-head', 'cal-grid', 'day-agenda']);
+    assert.deepEqual(n.root.children.map((c) => c.className), ['cal-head', 'cal-grid', 'day-agenda', 'cal-hint']);
     n.s.block('unreadable');
     assert.equal(n.one('cal-empty').textContent, WORDS.unreadableList);
     assert.equal(n.one('cal-grid'), null);
@@ -657,10 +728,10 @@ describe('createMonth', () => {
     m.month.destroy();
     assert.deepEqual([...m.s.used].sort(), ['on', 'state', 'tasks']);
     const source = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/calendar/month.js'), 'utf8');
-    assert.doesNotMatch(source, /setInterval|localStorage|mutate|updateItem/);
+    assert.doesNotMatch(source, /setInterval|localStorage|mutate|updateItem|rescheduleItem/);
     assert.equal(source.match(/setTimeout/g).length, 1, 'the rethrow of a failed draw');
     const week = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/calendar/week.js'), 'utf8').replace(/^\s*(\/\/|\/?\*).*$/gm, '');
-    assert.doesNotMatch(week, /setTimeout|setInterval|localStorage|mutate|updateItem|addEventListener|Date\b|\.focus\(|innerHTML|\bstore\b/);
+    assert.doesNotMatch(week, /setTimeout|setInterval|localStorage|mutate|updateItem|rescheduleItem|addEventListener|Date\b|\.focus\(|innerHTML|\bstore\b/);
   });
 
   test('every argument is checked, with a message that names the function', () => {
@@ -674,8 +745,15 @@ describe('createMonth', () => {
     assert.throws(() => createMonth(w.doc, { store: s.store, openItem }), /^TypeError: createMonth: control/);
     assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control: { state: () => ({}) } }), /^TypeError: createMonth: control/);
     const control = fakeControl();
-    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, media: {} }), /^TypeError: createMonth: media/);
-    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control }), /^TypeError: createMonth: the page has no #calendar/);
+    for (const reschedule of [undefined, null, {}, { check: () => null }, { move: () => null }]) {
+      assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, reschedule }), /^TypeError: createMonth: reschedule/);
+    }
+    const reschedule = fakeReschedule();
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, reschedule, media: {} }), /^TypeError: createMonth: media/);
+    for (const drag of [{}, { createPointerDrag: 1 }, 'engine']) {
+      assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, reschedule, drag }), /^TypeError: createMonth: drag/);
+    }
+    assert.throws(() => createMonth(w.doc, { store: s.store, openItem, control, reschedule }), /^TypeError: createMonth: the page has no #calendar/);
     const good = { el: () => null, chipItems: () => [], setChildren: () => {} };
     assert.throws(() => createWeek(null), /^TypeError: createWeek: options/);
     for (const name of Object.keys(good)) assert.throws(() => createWeek({ ...good, [name]: null }), new RegExp(`^TypeError: createWeek: ${name}`), name);
@@ -688,7 +766,9 @@ describe('createMonth', () => {
     assert.ok(Object.isFrozen(m.month.state()));
     assert.equal(m.s.listenerCount(), 2);
     assert.equal(m.media.listenerCount(), 1);
+    assert.equal(m.drag.destroyed, false);
     m.month.destroy();
+    assert.equal(m.drag.destroyed, true, 'the engine goes with it');
     assert.equal(m.s.listenerCount(), 0);
     assert.equal(m.media.listenerCount(), 0);
     const before = m.changes();
@@ -754,7 +834,8 @@ describe('the week', () => {
         task('u', { title: 'U', due: '' }),
       ],
     });
-    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
+    // Changes on purpose in v1.5.2: the hint is last
+    assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated', 'cal-hint']);
     const head = m.one('cal-head');
     assert.deepEqual(head.children.map((n) => [n.tagName, n.className]), [['H3', 'cal-title'], ['DIV', 'seg'], ['DIV', 'cal-nav']]);
     const seg = m.one('seg');
@@ -854,7 +935,7 @@ describe('the week', () => {
       assert.deepEqual(m.one('seg').children.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
       assert.deepEqual(m.navs().map((b) => b.getAttribute('aria-label')), ['Previous week', null, 'Next week']);
       assert.equal(m.title().textContent, 'Dec 14 – Dec 20'); // Changes on purpose in v1.5.1: weeks start on Monday
-      assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated']);
+      assert.deepEqual(m.root.children.map((n) => n.className), ['cal-head', 'week', 'cal-note overdue', 'cal-note undated', 'cal-hint']);
       const rows = m.one('week').byTag('button');
       assert.equal(rows.length, 1);
       assert.ok(rows.every((b) => b.className === 'wev'), rows.map((b) => b.className).join());
@@ -1106,12 +1187,332 @@ describe('the week', () => {
     assert.equal(m.title().textContent, 'Dec 21 – Dec 27');
     assert.equal(m.one('week'), null);
     m.s.block(null);
-    assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'week']);
+    assert.deepEqual(m.root.children.map((c) => c.className), ['cal-head', 'week', 'cal-hint']);
 
     const n = mount({ mode: 'week', list: [task('a', { title: 'A' })] });
     const a = n.row('A');
     n.s.block('unreadable');
     assert.equal(n.row('A'), a);
     assert.equal(n.one('cal-empty'), null);
+  });
+});
+
+// ---------- dragging (v1.5.2) ----------
+
+describe('dragging', () => {
+  // today is Sat, Dec 19: a chip in every place
+  const everyPlace = () => [
+    task('a', { title: 'A', due: '2026-12-19' }), event('e', { title: 'E', due: '2026-12-21' }), task('late', { title: 'Late', due: '2026-12-01' }),
+    task('u', { title: 'U', due: '' }),
+  ];
+  const chipButtons = (m) => m.root.find((n) => n.tagName === 'BUTTON' && n.byClass('ctt').length === 1);
+  const isRow = (btn) => btn.classList.contains('wev');
+
+  test('every chip\'s li is cal-item drag-handle, at every place and after an update; the button\'s classes are as they were; a grip on rows only', () => {
+    for (const [mode, narrow, classes] of [['month', true, ['chip', 'wev', 'chip od', 'chip od', 'chip']], ['week', false, ['wev', 'chip od', 'chip']]]) {
+      const m = mount({ list: everyPlace(), mode, narrow });
+      const check = () => {
+        const buttons = chipButtons(m);
+        for (const btn of buttons) {
+          const li = btn.parent;
+          assert.equal(li.tagName, 'LI');
+          assert.equal(li.className, 'cal-item drag-handle');
+          assert.ok(!btn.className.includes('cal-') && !btn.className.includes('drag'), btn.className);
+          if (!isRow(btn)) {
+            assert.deepEqual(li.children, [btn], 'a chip has no grip');
+            continue;
+          }
+          assert.equal(li.children.length, 2);
+          const [first, grip] = li.children;
+          assert.equal(first, btn);
+          assert.deepEqual([grip.tagName, grip.className, grip.textContent, grip.getAttribute('aria-hidden')], ['SPAN', 'cal-grip drag-handle', '⋮⋮', 'true']);
+          assert.equal(grip.getAttribute('tabindex'), null);
+          assert.equal(grip.tabIndex, -1);
+        }
+        return buttons;
+      };
+      const before = check();
+      assert.ok(classes.every((c) => before.some((b) => b.className === c || b.className.startsWith(`${c} `))), `${mode}: ${before.map((b) => b.className).join()}`);
+      const list = everyPlace();
+      m.s.set(list.map((t) => ({ ...t, title: `${t.title}2` })));
+      const after = check();
+      assert.equal(after.length, before.length);
+      assert.ok(after.every((b) => before.includes(b)), 'the same chips');
+    }
+  });
+
+  test('one engine for the page\'s life over #calendar: a chip\'s li, the days of the shown mode as targets, the header as the top inset', () => {
+    const m = mount({ list: everyPlace(), narrow: true });
+    const { options } = m.drag;
+    assert.equal(options.container, m.root);
+    assert.deepEqual([options.item, options.mode], ['li', 'cells']);
+    const grid = options.targets();
+    assert.ok(Array.isArray(grid));
+    assert.equal(grid.length, 35);
+    assert.ok(grid.every((n) => n.tagName === 'TD'));
+    assert.deepEqual([grid[0].getAttribute('data-date'), grid.at(-1).getAttribute('data-date')], ['2026-11-30', '2027-01-03']);
+    assert.deepEqual(options.insets(), { top: 0, bottom: 0 }, 'no header');
+    m.doc.querySelector = (selector) => (selector === '.app-header' ? { getBoundingClientRect: () => ({ bottom: 57 }) } : null);
+    assert.deepEqual(options.insets(), { top: 57, bottom: 0 });
+    m.weekButton().click();
+    const week = options.targets();
+    assert.deepEqual(week.map((n) => [n.tagName, n.getAttribute('data-date')]), [14, 15, 16, 17, 18, 19, 20].map((d) => ['LI', `2026-12-${d}`]));
+    m.monthButton().click();
+    assert.equal(m.drag.made, 1);
+  });
+
+  test('canStart asks check for the chip\'s key: a reason refuses and is the toast, else it starts', () => {
+    const anon = { title: 'Anon', due: '2026-12-21', completed: false, attachments: [] };
+    const m = mount({ list: [task('a#', { title: 'A' }), anon] });
+    m.reschedule.reason = 'That item is still being moved.';
+    const li = m.dayChip('A').parent;
+    assert.equal(m.drag.start(li), 'That item is still being moved.');
+    assert.deepEqual(m.reschedule.checks, ['a\\#'], 'the card key');
+    assert.deepEqual(m.toastTexts(), ['That item is still being moved.']);
+    assert.equal(m.drag.phase, 'idle');
+    assert.equal(m.focused(), m.doc.body, 'nothing is focused');
+    m.reschedule.reason = null;
+    assert.equal(m.drag.start(m.dayChip('Anon').parent), true);
+    assert.equal(m.reschedule.checks.length, 2);
+    assert.ok(m.reschedule.checks[1].startsWith('@'));
+  });
+
+  test('a drop on another day moves it from the date check gave at the start; the same day calls nothing', () => {
+    for (const [mode, target] of [['month', (m) => m.cell('2026-12-23')], ['week', (m) => m.day('2026-12-15')]]) {
+      const m = mount({ list: [task('a', { title: 'A', due: '2026-12-19' })], mode });
+      const li = (mode === 'week' ? m.row('A') : m.dayChip('A')).parent;
+      m.reschedule.from = '2026-12-19';
+      m.drag.start(li);
+      m.reschedule.from = '2026-12-25'; // another tab, during the drag
+      const cell = target(m);
+      m.drag.drop(cell);
+      assert.deepEqual(m.reschedule.moves, [['a', { from: '2026-12-19', to: cell.getAttribute('data-date') }]], mode);
+      assert.equal(m.reschedule.checks.length, 1, 'not asked again at the drop');
+    }
+    const m = mount({ list: [task('a', { title: 'A' }), task('u', { title: 'U', due: '' })] });
+    m.drag.start(m.dayChip('A').parent);
+    m.drag.drop(m.cell('2026-12-21'));
+    assert.deepEqual(m.reschedule.moves, [], 'the same day');
+    m.drag.start(m.dayChip('A').parent);
+    m.drag.end('no-target');
+    assert.deepEqual(m.reschedule.moves, []);
+    m.reschedule.from = '';
+    m.drag.start(m.chip('U', m.one('undated')).parent);
+    m.drag.drop(m.cell('2026-12-28'));
+    assert.deepEqual(m.reschedule.moves, [['u', { from: '', to: '2026-12-28' }]], 'an item with no date gets the day');
+  });
+
+  test('a drop moves nothing in the page: the chip goes to its new day when the store\'s change draws it', () => {
+    const list = (due) => [task('a', { title: 'A', due })];
+    const m = mount({ list: list('2026-12-21') });
+    const chip = m.dayChip('A');
+    m.drag.start(chip.parent);
+    const before = m.changes();
+    m.drag.drop(m.cell('2026-12-23'));
+    assert.equal(m.changes(), before, 'nothing written to the page');
+    assert.equal(chip.closest('td').getAttribute('data-date'), '2026-12-21');
+    m.s.set(list('2026-12-23'));
+    assert.equal(m.dayChip('A'), chip);
+    assert.equal(chip.closest('td').getAttribute('data-date'), '2026-12-23');
+    assert.equal(m.focused(), chip, 'and keeps the focus there');
+  });
+
+  const sources = [
+    ['a store change', (m) => m.s.set([task('a', { title: 'A2' })]), (m) => m.dayChip('A2') !== null],
+    ['the state', (m) => m.s.block('schema-newer'), (m) => m.one('cal-hint') === null],
+    ['the clock', (m) => { mock.timers.setTime(at(2026, 12, 20)); m.month.refresh(); }, (m) => m.cell('2026-12-20').getAttribute('aria-current') === 'date'],
+    ['the media query', (m) => m.media.set(true), (m) => m.all('day').length === 35],
+  ];
+
+  for (const [source, happen, drawn] of sources) {
+    test(`nothing is drawn during a drag, and ${source} is drawn once after it`, () => {
+      const m = mount({ list: [task('a', { title: 'A' })] });
+      m.drag.start(m.dayChip('A').parent);
+      const [changes, reads] = [m.changes(), m.s.reads];
+      happen(m);
+      happen(m);
+      assert.equal(m.changes(), changes, 'held');
+      assert.equal(m.s.reads, reads);
+      assert.equal(drawn(m), false);
+      m.drag.end();
+      assert.equal(drawn(m), true);
+      assert.equal(m.s.reads, reads + 1, 'once');
+      // the flag is spent: the next drag, with nothing to draw, ends without a draw
+      m.drag.start(m.root.find((n) => n.className === 'cal-item drag-handle')[0]);
+      m.drag.end();
+      assert.equal(m.s.reads, reads + 1);
+    });
+  }
+
+  test('a drag that nothing happened during draws nothing at its end', () => {
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    const reads = m.s.reads;
+    m.drag.start(m.dayChip('A').parent);
+    m.drag.end();
+    assert.equal(m.s.reads, reads);
+  });
+
+  const held = () => {
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    assert.equal(m.drag.start(m.dayChip('A').parent), true);
+    return m;
+  };
+
+  test('‹ Today › end the drag first, then step', () => {
+    for (const [press, title] of [['prev', 'November 2026'], ['today', 'December 2026'], ['next', 'January 2027']]) {
+      const m = held();
+      m.s.set([task('a', { title: 'A' }), task('b', { title: 'B', due: '2026-12-21' })]);
+      const reads = m.s.reads;
+      m[press]();
+      assert.deepEqual([m.drag.cancelled, m.drag.phase], [1, 'idle'], press);
+      assert.equal(m.title().textContent, title);
+      assert.equal(m.s.reads, reads + 1, 'one draw, the step\'s');
+      m.today();
+      assert.notEqual(m.dayChip('B'), null, 'what was held back is drawn');
+    }
+  });
+
+  test('a press of the other mode ends the drag first, then draws it; a press of the shown one does neither', () => {
+    const list = (title) => [task('a', { title, due: '2026-12-19' })]; // in this week too
+    const m = mount({ list: list('A') });
+    m.drag.start(m.dayChip('A').parent);
+    m.monthButton().click();
+    assert.equal(m.drag.cancelled, 0);
+    m.s.set(list('A2'));
+    m.weekButton().click();
+    assert.deepEqual([m.drag.cancelled, m.drag.phase], [1, 'idle']);
+    assert.notEqual(m.row('A2'), null);
+    assert.equal(m.one('cal-grid'), null);
+    assert.equal(m.drag.start(m.row('A2').parent), true);
+    m.monthButton().click();
+    assert.equal(m.drag.cancelled, 2);
+    assert.notEqual(m.dayChip('A2'), null);
+  });
+
+  test('hide() ends the drag and draws nothing; the next show() draws what was held back. destroy() ends it for good', () => {
+    const m = held();
+    m.s.set([task('a', { title: 'A2' })]);
+    const reads = m.s.reads;
+    m.month.hide();
+    assert.deepEqual([m.drag.cancelled, m.drag.phase], [1, 'idle']);
+    assert.equal(m.s.reads, reads);
+    assert.equal(m.dayChip('A2'), null);
+    m.month.show();
+    assert.notEqual(m.dayChip('A2'), null);
+
+    const n = held();
+    n.s.set([task('a', { title: 'A2' })]);
+    const before = [n.changes(), n.s.reads];
+    n.month.destroy();
+    assert.deepEqual([n.drag.phase, n.drag.destroyed], ['idle', true]);
+    assert.deepEqual([n.changes(), n.s.reads], before);
+  });
+
+  test('narrow, a day button pressed by keyboard ends the drag and picks the day; a press that picks nothing leaves it', () => {
+    const m = mount({ list: [task('a', { title: 'A' })], narrow: true });
+    m.drag.start(m.dayChip('A').parent);
+    m.dayChip('A').click(); // a chip picks no day
+    assert.equal(m.drag.cancelled, 0);
+    m.dayButton('2026-12-23').click();
+    assert.deepEqual([m.drag.cancelled, m.drag.phase], [1, 'idle']);
+    assert.equal(m.month.state().picked, '2026-12-23');
+    assert.deepEqual(m.pressed(), [m.dayButton('2026-12-23')]);
+    const wide = held();
+    wide.cell('2026-12-23').click();
+    assert.equal(wide.drag.cancelled, 0, 'wide: a tap picks nothing');
+  });
+
+  test('the start of a drag focuses the chip\'s button, without scrolling, when the focus was elsewhere', () => {
+    const m = mount({ list: [task('a', { title: 'A' }), task('late', { title: 'Late', due: '2026-12-01' })] });
+    const chip = m.chip('Late', m.one('overdue'));
+    const focused = [];
+    const real = chip.focus.bind(chip);
+    chip.focus = (options) => { focused.push(options); real(options); };
+    m.title().focus();
+    m.reschedule.from = '2026-12-01';
+    m.drag.start(chip.parent);
+    assert.equal(m.focused(), chip);
+    assert.deepEqual(focused, [{ preventScroll: true }]);
+    m.drag.end();
+    assert.equal(m.focused(), chip, 'Esc leaves it on the chip');
+    m.drag.start(chip.parent);
+    assert.equal(focused.length, 1, 'it had the focus');
+    m.drag.drop(m.cell('2026-12-23'));
+    m.s.set([task('a', { title: 'A' }), task('late', { title: 'Late', due: '2026-12-23' })]);
+    assert.equal(m.focused(), m.dayChip('Late'), 'from the note to its new day');
+
+    const w = mount({ list: [task('a', { title: 'A', due: '2026-12-19' })], mode: 'week' });
+    const row = w.row('A');
+    w.drag.start(row.parent); // a press on the grip focused nothing
+    assert.equal(w.focused(), row);
+  });
+
+  test('aria-busy and the class busy follow the store, at once and outside the draw, during a drag and while hidden too', () => {
+    const busy = (m) => [m.root.getAttribute('aria-busy'), m.root.classList.contains('busy')];
+    const m = mount({ list: [task('a', { title: 'A' })] });
+    assert.deepEqual(busy(m), [null, false]);
+    const reads = m.s.reads;
+    m.s.wait(true);
+    assert.deepEqual(busy(m), ['true', true]);
+    assert.equal(m.s.reads, reads + 1, 'the state is also a reason to draw');
+    m.drag.start(m.dayChip('A').parent);
+    m.s.wait(false);
+    assert.deepEqual(busy(m), [null, false]);
+    m.s.wait(true);
+    assert.deepEqual(busy(m), ['true', true]);
+    assert.equal(m.s.reads, reads + 1, 'no draw during the drag');
+    m.drag.end();
+    m.month.hide();
+    m.s.wait(false);
+    assert.deepEqual(busy(m), [null, false]);
+    const n = mount({ busy: true, show: false });
+    assert.deepEqual(busy(n), ['true', true], 'a store that is busy at the creation');
+  });
+
+  test('a click on a row\'s grip opens the item as the row does, and the focus goes to the row when its dialog closes', () => {
+    for (const [mode, narrow, scope] of [['week', false, 'week'], ['month', true, 'agenda']]) {
+      const m = mount({ list: [task('a', { title: 'A', due: '2026-12-19' })], mode, narrow });
+      const row = m.chip('A', m.one(scope));
+      const grip = row.parent.byClass('cal-grip')[0] ?? row.parent.children[1];
+      grip.click();
+      assert.equal(m.opened.length, 1, mode);
+      assert.equal(m.opened[0].key, 'a');
+      m.doc.activeElement = m.doc.body;
+      m.opened[0].onClosed();
+      assert.equal(m.focused(), row);
+    }
+  });
+
+  test('the hint: the two sentences, last, in both modes and at both widths', () => {
+    for (const mode of ['month', 'week']) {
+      for (const narrow of [false, true]) {
+        const m = mount({ list: everyPlace(), mode, narrow });
+        const hint = m.root.children.at(-1);
+        assert.deepEqual([hint.tagName, hint.className], ['P', 'cal-hint'], `${mode} ${narrow}`);
+        assert.deepEqual(hint.children.map((n) => [n.tagName, n.className, n.textContent]), [
+          ['SPAN', 'cal-hint-wide', CALENDAR_WORDS.dragHint], ['SPAN', 'cal-hint-stacked', CALENDAR_WORDS.dragHintStacked],
+        ]);
+      }
+    }
+  });
+
+  test('no hint while the store refuses every write, and the same one when it takes writes again', () => {
+    const m = mount({ list: [task('a')] });
+    const hint = m.one('cal-hint');
+    const blocked = [
+      ['read-only', () => { m.s.readOnly = 'schema-newer'; }], ['unreadable', () => { m.s.readOnly = 'unreadable'; }],
+      ['a foreign write pending', () => { m.s.more = { pendingForeign: {} }; }], ['closed', () => { m.s.more = { phase: 'closed' }; }],
+    ];
+    for (const [name, block] of blocked) {
+      block();
+      m.s.emit('state', {});
+      assert.equal(m.one('cal-hint'), null, name);
+      m.s.readOnly = null;
+      m.s.more = {};
+      m.s.emit('state', {});
+      assert.equal(m.one('cal-hint'), hint, name);
+    }
+    assert.equal(mount({ readOnly: 'schema-newer' }).one('cal-hint'), null);
+    assert.equal(mount({ readOnly: 'unreadable', mode: 'week' }).one('cal-hint'), null);
   });
 });

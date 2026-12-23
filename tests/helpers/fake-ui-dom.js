@@ -14,7 +14,8 @@
 // `insertBefore`, `before`, `after`, `classList`, `hasAttribute`, `style.removeProperty`; `fire` bubbles up the parents with `event.target` (and
 // `stopPropagation`); `closest` matches a comma list of tags and `.class`es; an element that is moved or removed drops the focus to `body`, and `focus()` does
 // nothing on an element out of the page; `w.changes()` counts the writes to elements that are in the page (a child added, moved or removed; a text, an
-// attribute, a style or a property written, the same value too); `w.media.set(narrow)` flips `matches` and fires `change`.
+// attribute, a style or a property written, the same value too); `w.media.set(narrow)` flips `matches` and fires `change`; `querySelectorAll` of one `[attr]`
+// presence selector gives the descendants that have it, in document order (any other selector gives `[]`, as without `live`).
 //
 // An element keeps `listeners` and `attrs` as plain Maps, `hidden`, `className`, `id`, `tabIndex`, `type`, `checked`, `value`, `files` as properties, and
 // `style.setProperty` in `style.map`. It never touches a real DOM, the clock or storage.
@@ -176,6 +177,11 @@ export class LiveEl extends FakeEl {
   setAttribute(k, v) { touched(this); super.setAttribute(k, v); }
   removeAttribute(k) { touched(this); super.removeAttribute(k); }
   hasAttribute(k) { return this.attrs.has(k); }
+
+  querySelectorAll(selector) {
+    const attr = /^\[([a-z][a-z-]*)\]$/.exec(selector)?.[1];
+    return attr === undefined ? [] : this.find((n) => n.attrs.has(attr));
+  }
 
   /** Take the child `node` out: the focus inside it falls to `body`, as in a browser (moving an element drops it too). */
   drop(node) {

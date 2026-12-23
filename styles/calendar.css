@@ -256,6 +256,12 @@
   font: 12px var(--mono);
 }
 
+/* A row's grip and the hint's sentence for a stacked page (v1.5.2): hidden. */
+.cal-grip,
+.cal-hint-stacked {
+  display: none;
+}
+
 /* The week: Monday to Sunday, a column each, their rows the `.wev` above. */
 .week {
   display: grid;
