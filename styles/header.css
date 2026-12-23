@@ -244,6 +244,11 @@
   margin-right: auto;
 }
 
+/* One weight for both states (F3's): task.css makes a pressed segment 600, which would widen the pressed button and move the other one at every switch. */
+.b-toolbar .seg button[aria-pressed] {
+  font-weight: 400;
+}
+
 .b-tools {
   display: flex;
   gap: 6px;

@@ -2187,6 +2187,8 @@ function switchCssProblems({ header, layout }) {
   // the header row: the title keeps its width before the count is filled, the switch stands after it at the left
   need('', header, '.b-toolbar h2', ['margin: 0', 'min-width: 116px']);
   need('', header, '.b-toolbar .seg', ['margin-right: auto']);
+  // one weight for both states: task.css's 600 on the pressed segment would widen it, and the other button would move at every switch
+  need('', header, '.b-toolbar .seg button[aria-pressed]', ['font-weight: 400']);
   const phone = exactMediaBlocks(header, '(max-width: 640px)');
   if (phone.length !== 1) out.push('header.css: the 640 px block is missing or repeated');
   else need('640 px: ', phone[0], '.b-tools', ['width: 100%', 'justify-content: flex-end']);
@@ -2230,6 +2232,7 @@ describe('the switch and the views (v1.5.0, item 7)', () => {
       [plant('header', '  margin: 0;\n  min-width: 116px;', '  margin: 0 auto 0 0;\n  min-width: 116px;'), /\.b-toolbar h2 lacks margin: 0$/],
       [plant('header', '  min-width: 116px;\n', ''), /lacks min-width: 116px/],
       [plant('header', '.b-toolbar .seg {\n  margin-right: auto;', '.b-toolbar .seg {\n  margin-right: 0;'), /\.seg lacks margin-right: auto/],
+      [plant('header', '.b-toolbar .seg button[aria-pressed] {', '.b-toolbar .seg button[aria-pressed="false"] {'), /button\[aria-pressed\] has no rule/],
       [plant('header', '@media (max-width: 640px) {\n  .b-tools {', '@media (max-width: 600px) {\n  .b-tools {'), /640 px block is missing/],
       [plant('header', '@media (max-width: 480px) {\n', '@media (max-width: 480px) {\n  .b-toolbar h2 {\n    width: 100%;\n  }\n\n'), /480 px block still gives/],
       [plant('layout', '#calendar {\n  width: var(--wide);', '#app[data-view="calendar"] .f-layout {\n  grid-template-columns: var(--wide);\n}\n\n#calendar {\n  width: var(--wide);'), /another rule of the views/],
