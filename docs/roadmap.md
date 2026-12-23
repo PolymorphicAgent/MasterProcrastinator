@@ -2587,7 +2587,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - the files of bulk-deleted items survive 24 hours (fake clock) and are freed after that, unless Undo brought
       their items back.
 - [ ] **v1.4.4 — Saved tiles and defaults** ★
-  - **Status (2026-12-23 05:16 UTC):** building on `v1.4.4-tiles`: Parts 1 (schema, refs, core/tiles.js) and 2 (store and tasksave take a saved icon by id) done; Part 3 (tile UI) running, then 4, 5, 6a to 6d and Integrate.
+  - **Status (2026-12-23 06:38 UTC):** building on `v1.4.4-tiles`: Parts 1–4 (core, store, tile UI, the task dialog) done; Part 5 (Settings › General defaults, menus, notes) running, then 6a to 6d and Integrate.
   - Saved color and icon tiles (O10, O11, U5):
     - apply, "save current", and remove with × or the keyboard, with Undo;
     - color tiles are painted through `applyUserColor()` (v1.3.6);
