@@ -2639,7 +2639,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
 - [x] **v1.5.1 — Week view**
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
 - [ ] **v1.5.2 — Drag to reschedule**
-  - **Status (2026-12-23 19:37 UTC):** planning (maps of the code, the brief, three review lenses incl. data safety: the calendar's first write), then the build on `v1.5.2-drag`.
+  - **Status (2026-12-23 19:58 UTC):** planned (no owner questions, 7 told fills); building on `v1.5.2-drag`: brief commit, Parts 1 (rescheduleItem in the store), 2 (Move to date…), 3a, 3b (the calendar drag), 4a, 4b (e2e and matrix), then Integrate.
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
   - Keyboard alternative: "Move to date…" in the card menu.
   - A drag or "Move to date…" of an item whose inline files haven't moved (§4.4) is refused: the chip goes back to its
