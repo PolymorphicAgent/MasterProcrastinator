@@ -200,6 +200,8 @@ function buildDefaults(doc, { store, files }) {
   const colorGroup = group(doc, `mp-general-color-${n}`, TILE_WORDS.defaultColor);
   const colorInput = doc.createElement('input');
   colorInput.type = 'color';
+  /** The color the input was last given. An open picker holds its pick in the input until `change`, so a redraw gives it only another stored color. */
+  let shownColor = null;
   colorInput.setAttribute('aria-label', TILE_WORDS.defaultColor);
   // a color input always shows a color: while no default is set it says so
   const colorNote = node(doc, 'span', 'task-color-note', TASK_WORDS.themeColor);
@@ -219,6 +221,7 @@ function buildDefaults(doc, { store, files }) {
       say(WORDS.failed, 'error');
       throwLater(error);
     }
+    shownColor = null; // a refused or failed write puts the stored color back
     draw();
   }
 
@@ -270,7 +273,11 @@ function buildDefaults(doc, { store, files }) {
     if (disposed) return;
     const tiles = tilesShown(store.group(KEYS.tiles));
     const stored = defaultsShown(store.group(KEYS.settings));
-    colorInput.value = stored.color ?? SWATCHES[0].value;
+    const color = stored.color ?? SWATCHES[0].value;
+    if (color !== shownColor) {
+      colorInput.value = color;
+      shownColor = color;
+    }
     colorNote.hidden = stored.color !== null;
     if (colorNote.hidden) colorInput.removeAttribute('aria-describedby');
     else colorInput.setAttribute('aria-describedby', colorNote.id);

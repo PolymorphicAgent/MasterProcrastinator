@@ -1908,7 +1908,8 @@ describe('runFirstLoad', () => {
 // Over the real store (tests/helpers/store-world.js) and core/tiles.js, so a write is judged by what the storage holds. Mutations these cases must fail on (shown
 // once in a scratch copy, never committed; the progress Log names them): a write on the color's `input`; a write at build; the input not set back after a failed
 // write; None not calling its setter; no focus move when Use theme color hides; a focus move when the focus was elsewhere; no `loose` tile; the icon row not
-// blocked with file storage down; a second removal while one runs; no focus after Undo; no redraw on `change` or on `state`; the scope or a subscription left open.
+// blocked with file storage down; a second removal while one runs; no focus after Undo; no redraw on `change` or on `state`; the scope or a subscription left open; a redraw resetting the color
+// of an open picker.
 
 describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
   const stores = [];
@@ -2075,6 +2076,23 @@ describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
     assert.equal(g.note.hidden, true);
     assert.equal(g.useTheme.hidden, false);
     assert.deepEqual(g.toasts(), [], 'a new default says nothing');
+    g.d.close();
+    await drive();
+  });
+
+  test('a redraw while the color picker is open leaves the picked color, and the change that follows writes it', async () => {
+    const fns = { state: [], change: [] };
+    const g = await world({ settings: { defaultColor: '#112233' }, over: { on: (name, fn) => { fns[name].push(fn); return () => {}; } } });
+    g.color.value = '#ff0000';
+    g.color.fire('input'); // the picker is still open: no `change` yet
+    for (const fn of fns.state) fn(g.real.state());
+    for (const fn of fns.change) fn({ what: 'mp.tiles' });
+    for (const fn of fns.change) fn({ what: 'mp.settings' });
+    assert.equal(g.color.value, '#ff0000');
+    g.color.fire('change');
+    await drive();
+    assert.deepEqual(g.settings(), { defaultColor: '#ff0000' });
+    assert.equal(g.color.value, '#ff0000');
     g.d.close();
     await drive();
   });
