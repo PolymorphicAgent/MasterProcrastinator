@@ -318,7 +318,9 @@ describe('createMonth', () => {
     const outside = m.doc.createElement('button');
     m.doc.body.append(outside);
     outside.focus();
-    m.s.set([]);
+    assert.equal(m.title().textContent, 'January 2027');
+    m.s.set([task('a'), task('b', { title: 'B', due: '2027-01-05' })]); // a change the shown month draws
+    assert.notEqual(m.dayChip('B'), null, 'the draw happened');
     assert.equal(m.focused(), outside);
   });
 
