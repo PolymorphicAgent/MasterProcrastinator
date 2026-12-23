@@ -22,7 +22,7 @@ import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import { sealOf } from '../../helpers/seal.js';
 import { STORAGE_SPY, countQuestions, questionsAsked, spyLog } from '../classic/store-support.js';
-import { answerDialogs } from '../classic/tasks-support.js';
+import { answerDialogs, setChecked } from '../classic/tasks-support.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
   bar, bulk, bulkToast, cardOfApp, cardTitles, confirmBulkDelete, holdToast, noWebGL, plainItem, seedList, selectCard, selectMode, selectedTitles, storedList, storeIdle,
@@ -57,10 +57,27 @@ const bare = (t) => {
   return rest;
 };
 
+/**
+ * Count the `storage` events of `hw.tasks` a page receives (an init script that runs before `holdStale`'s listener, so it also counts the ones a stale page then drops):
+ * `heardCount(page)` is the number so far and `untilHeard(page, before)` waits until one more has arrived, so a test that needs A to have been told (or to have ignored
+ * the news) does not race the event's delivery.
+ */
+const HEARD = () => {
+  window.__heard = 0;
+  window.addEventListener('storage', (e) => { if (e.key === 'hw.tasks') window.__heard += 1; }, true);
+};
+const heardCount = (page) => page.evaluate(() => window.__heard);
+const untilHeard = async (page, before) => {
+  await page.waitForFunction((n) => window.__heard > n, before);
+  await storeIdle(page); // whatever the page does with the news is done, and drawn
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+};
+
 /** Seed `list` (sealed, the seen keys) and open tab A (the Storage spy on) and classic (tab B, its question counter on). Resolves `{ b }`. */
 async function openBoth(page, context, list, { stale = false, local = {}, files = [] } = {}) {
   await seedList(page, list, { local, files });
   await page.addInitScript(STORAGE_SPY);
+  await page.addInitScript(HEARD);
   await openA(page, { stale });
   await storeIdle(page);
   const b = await openClassic(context);
@@ -120,11 +137,13 @@ test('BT1. B has X\'s edit dialog open; A deletes X, Y and Z and undoes; B saves
 test('BT2. A (stale) selects X, Y and Z, B renames X, A deletes and undoes: X comes back with B\'s rename, never with the title A drew', async ({ page, context }) => {
   const { b } = await openBoth(page, context, LIST(), { stale: true });
   await selectInA(page, ['Xena', 'Yuri', 'Zoe']);
+  const heard = await heardCount(page);
   await classicEdit(b, 'Xena', { title: 'Xena renamed' });
   const renamed = await storedItem(page, 't_x');
   expect(renamed.title).toBe('Xena renamed');
   expect(renamed.updatedAt, 'classic stamped its edit').toBeGreaterThan(0);
-  await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']); // A heard nothing: it still draws and has selected the old title
+  await untilHeard(page, heard);
+  await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']); // A was told and ignored it: it still draws and has selected the old title
   const before = await rawList(page);
 
   await deleteSelected(page, 3);
@@ -168,4 +187,151 @@ test('BT3. B saves an edit of X while A has deleted it: classic offers a new tas
   expect(await questionsAsked(b), 'classic asked no Put back question').toBe(0);
   expect((await readLocal(page, ['hw.tasksSeal']))['hw.tasksSeal']).toBe(sealOf(await rawList(page)));
   expect(await markerOf(page)).toBeNull();
+});
+
+test('BT4. A (stale) selects X, Y and Z, B completes Y, A completes: Y is "already completed" and untouched; A\'s Undo keeps B\'s completion', async ({ page, context }) => {
+  const { b } = await openBoth(page, context, LIST(), { stale: true });
+  await selectInA(page, ['Xena', 'Yuri', 'Zoe']);
+  const heard = await heardCount(page);
+  await setChecked(classicCard(b, 'Yuri').locator('.check'), true);
+  await expect.poll(async () => (await storedItem(page, 't_y'))?.completed, { message: 'classic stored the completion' }).toBe(true);
+  await untilHeard(page, heard);
+  const completedByB = await storedItem(page, 't_y');
+  expect(completedByB.completedAt, 'classic stamped completedAt').toEqual(expect.any(Number));
+  await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']); // A was told and ignored it: Yuri is still drawn active and selected
+  const beforeA = await rawList(page);
+
+  await bulk(page, 'complete');
+  await expect(bulkToast(page)).toHaveText(`${WORDS.bulkCompleted(2)}, ${WORDS.bulkAlreadyCompleted(1)}Undo`);
+  await holdToast(page);
+  expect(await storedItem(page, 't_y'), 'Yuri is as B wrote it').toEqual(completedByB);
+  for (const id of ['t_x', 't_z']) expect(await storedItem(page, id), id).toMatchObject({ completed: true, completedAt: expect.any(Number), updatedAt: expect.any(Number) });
+  expect(await storedItem(page, 't_w'), 'Wade is untouched').toEqual(plainItem('t_w', 'Wade'));
+
+  await undoButton(page).click();
+  await expect(bulkToast(page), 'everything A wrote is back: no toast').toHaveCount(0);
+  await expect.poll(async () => (await storedItem(page, 't_x')).completed, { message: 'the Undo\'s write' }).toBe(false);
+  expect(await storedItem(page, 't_y'), 'B\'s completion is kept').toEqual(completedByB);
+  for (const id of ['t_x', 't_z']) expect((await storedItem(page, id)).completed, id).toBe(false);
+  expect(JSON.parse(await rawList(page)).map(bare)).toEqual(JSON.parse(beforeA).map(bare));
+  expect(await questionsAsked(b)).toBe(0);
+});
+
+test('BT4b. A completes X and Z, B un-completes X, A\'s Undo puts Z back and keeps B\'s change to X, and says changes made elsewhere were kept', async ({ page, context }) => {
+  const { b } = await openBoth(page, context, LIST());
+  await selectInA(page, ['Xena', 'Zoe']);
+  await bulk(page, 'complete');
+  await expect(bulkToast(page)).toHaveText(`${WORDS.bulkCompleted(2)}Undo`);
+  await holdToast(page);
+  await titlesAre(page, 'completed', ['Xena', 'Zoe']);
+  await expect(classicCard(b, 'Xena').locator('.check')).toBeChecked(); // B heard A's write
+  await setChecked(classicCard(b, 'Xena').locator('.check'), false);
+  await expect.poll(async () => (await storedItem(page, 't_x'))?.completed, { message: 'classic stored the un-completion' }).toBe(false);
+  const byB = await storedItem(page, 't_x');
+
+  await undoButton(page).click();
+  await expect(bulkToast(page)).toHaveText(WORDS.undoSome);
+  await expect.poll(async () => (await storedItem(page, 't_z')).completed, { message: 'the Undo\'s write' }).toBe(false);
+  expect(await storedItem(page, 't_x'), 'X is as B left it').toEqual(byB);
+  expect(await questionsAsked(b)).toBe(0);
+});
+
+/** BT5's three actions: what A's stale selection does after B deleted Z, and the stored list that results (ids in order, and what became of X and Y). */
+const ACTIONS = [
+  { name: 'Complete', run: (page) => bulk(page, 'complete'), done: WORDS.bulkCompleted(2), ids: SEEDED_IDS.slice(0, 3), completed: ['t_x', 't_y'] },
+  { name: 'Move To top', run: (page) => bulk(page, 'move', 'top'), done: WORDS.bulkMovedTop(2), ids: ['t_x', 't_y', 't_w'], completed: [] },
+  {
+    name: 'Delete',
+    run: async (page) => {
+      await bulk(page, 'delete');
+      await confirmBulkDelete(page, 3);
+    },
+    done: WORDS.bulkDeleted(2),
+    ids: ['t_w'],
+    completed: [],
+  },
+];
+for (const action of ACTIONS) {
+  test(`BT5. ${action.name}: A (stale) selects X, Y and Z, B deletes Z, A's action does the rest and says "1 deleted in another tab" (one write, the seal first)`, async ({ page, context }) => {
+    const { b } = await openBoth(page, context, LIST(), { stale: true });
+    await selectInA(page, ['Xena', 'Yuri', 'Zoe']);
+    const heard = await heardCount(page);
+    await classicDelete(b, 'Zoe');
+    await storedIdsAre(page, ['t_x', 't_w', 't_y']);
+    await untilHeard(page, heard);
+    await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']); // A was told and ignored it: Zoe is still drawn and selected
+    expect(await taskWrites(page), 'A has written nothing yet').toEqual([]);
+
+    await action.run(page);
+    await expect(bulkToast(page)).toHaveText(`${action.done}, ${WORDS.bulkGone(1)}Undo`);
+    await expect(bulkToast(page)).not.toHaveClass(/toast-error/);
+    expect((await taskWrites(page)).map((w) => w.key), 'one write: the seal, then the list').toEqual(['hw.tasksSeal', 'hw.tasks']);
+    await storedIdsAre(page, action.ids);
+    expect((await storedList(page)).filter((t) => t.completed).map((t) => t.id)).toEqual(action.completed);
+    expect((await readLocal(page, ['hw.tasksSeal']))['hw.tasksSeal'], 'the seal is the list\'s').toBe(sealOf(await rawList(page)));
+    expect(await questionsAsked(b)).toBe(0);
+  });
+}
+
+test('BT5b. A selects X, Y and Z and opens the Delete question, B deletes all three, A confirms: nothing is sent to the store, the toast says nothing is left, no error', async ({ page, context }) => {
+  const { b } = await openBoth(page, context, LIST());
+  await selectInA(page, ['Xena', 'Yuri', 'Zoe']);
+  await bulk(page, 'delete');
+  const ask = page.getByRole('dialog', { name: WORDS.bulkDeleteTitle(3), exact: true });
+  await expect(ask).toBeVisible();
+  for (const title of ['Xena', 'Yuri', 'Zoe']) await classicDelete(b, title);
+  await storedIdsAre(page, ['t_w']);
+  await expect.poll(() => cardTitles(page, 'active'), { message: 'A drew the deletes and pruned its selection' }).toEqual(['Wade']);
+  await expect(bar(page).count).toHaveText(WORDS.selectedCount(0));
+  const after = await rawList(page);
+
+  await ask.getByRole('button', { name: WORDS.bulkDeleteConfirm, exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(bulkToast(page)).toHaveText(WORDS.bulkNoneLeft); // no Undo: nothing happened
+  await storeIdle(page);
+  expect(await taskWrites(page), 'A wrote nothing').toEqual([]);
+  expect(await rawList(page)).toBe(after);
+  expect(await questionsAsked(b)).toBe(0);
+});
+
+test('BT6. B deletes a selected card: A hears it, the count drops and the selection keeps only what is still there; A writes nothing', async ({ page, context }) => {
+  const { b } = await openBoth(page, context, LIST());
+  await selectInA(page, ['Xena', 'Yuri']);
+  await classicDelete(b, 'Yuri');
+  await titlesAre(page, 'active', ['Xena', 'Wade', 'Zoe']);
+  await expect(bar(page).count).toHaveText(WORDS.selectedCount(1));
+  await expect.poll(() => selectedTitles(page)).toEqual(['Xena']);
+  expect(await taskWrites(page)).toEqual([]);
+  // the action that follows is about what is left
+  await bulk(page, 'complete');
+  await expect(bulkToast(page)).toHaveText(`${WORDS.bulkCompleted(1)}Undo`);
+  await storedIdsAre(page, ['t_x', 't_w', 't_z']);
+});
+
+test('BT7. A (stale) selects X and Y, B renames X, A sets a color: X keeps its new title and gets the color; A\'s Undo restores only the color', async ({ page, context }) => {
+  const { b } = await openBoth(page, context, LIST(), { stale: true });
+  await selectInA(page, ['Xena', 'Yuri']);
+  const heard = await heardCount(page);
+  await classicEdit(b, 'Xena', { title: 'Xena renamed' });
+  const renamed = await storedItem(page, 't_x');
+  expect(renamed.title).toBe('Xena renamed');
+  await untilHeard(page, heard);
+  await titlesAre(page, 'active', ['Xena', 'Wade', 'Yuri', 'Zoe']); // A was told and still draws the old title
+
+  await bulk(page, 'color', 'Blue');
+  await expect(bulkToast(page)).toHaveText(`${WORDS.bulkColored(2)}Undo`);
+  await holdToast(page);
+  const colored = await storedItem(page, 't_x');
+  expect(colored, 'X keeps B\'s rename and gets the swatch').toMatchObject({ title: 'Xena renamed', color: '#60a5fa' });
+  expect((await storedItem(page, 't_y')).color).toBe('#60a5fa');
+
+  await undoButton(page).click();
+  await expect(bulkToast(page)).toHaveCount(0);
+  await expect.poll(async () => (await storedItem(page, 't_x')).color, { message: 'the Undo\'s write' }).toBe('#6d28d9');
+  const undone = await storedItem(page, 't_x');
+  expect(undone.title, 'the Undo leaves B\'s rename').toBe('Xena renamed');
+  expect(bare(undone), 'and puts back only the color').toEqual(bare(renamed));
+  expect((await storedItem(page, 't_y')).color).toBe('#6d28d9');
+  await classicTitlesAre(b, ['Xena renamed', 'Wade', 'Yuri', 'Zoe']);
+  expect(await questionsAsked(b)).toBe(0);
 });
