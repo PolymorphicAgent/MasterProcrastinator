@@ -12,6 +12,7 @@
 //   dueLabel(view, today, now)     frozen { text, state } in F3's words; state is none, today, overdue or upcoming (an event's: eventLabel, state none); a task's
 //                                  due time is shown, and with `now` a passed one makes it `overdue` on its day (v1.4.1)
 //   eventLabel(view, today)        an event's `Sat, Dec 19 • 2:00 PM – 4:00 PM`, or `No date • set a date`
+//   dateText(date, today)          v1.5.2: `Thu, Dec 24`, with `, <year>` when the year is not `today`'s (`eventLabel`'s rule)
 //   cardModel(view, ctx)           the plain frozen data one card shows (no field holds a data URL)
 //   sameModel(a, b)                two models equal field by field
 //   storeReason(state)             the reason the STORE refuses every write, or null (closed or not loaded, read-only, pendingForeign)
@@ -22,6 +23,7 @@
 //   moveFacts(active, views, { query, sort, type, state, now })  v1.4.2: per view of the arranged Active section, null (completed, held or past) or frozen
 //                                  { topReason, bottomReason, swapReason, insert }: why Move to top, Move to bottom and Swap refuse (null: they work) and whether
 //                                  the card has an insert line. One notion of "unique" (no other view holds the id) serves the moves, the picker and the line
+//   rescheduleReason(view, { views, state })  v1.5.2: why the item's date can't be changed by a drag or Move to date… (moveFacts' base reason), else null
 //   insertPlace(ids, slot)         v1.4.2: the `place` a new item takes at an insert line: frozen { before, after } of ids (`before` cut at the first entry that is not a string)
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
@@ -130,6 +132,15 @@ export const WORDS = Object.freeze({
   swapAlone: "There's nothing to swap it with.",
   insertHere: '＋ New task here',
   insertLabel: (t) => `New task here: after ${t}`,
+  // another day: Move to date… and the calendar's drag (v1.5.2, item 2); `d` is `dateText`'s
+  rescheduled: (t, d) => `Moved “${t}” to ${d}`,
+  dateChanged: "That item's date has changed since, so it wasn't moved. Try again.",
+  menuMoveDate: 'Move to date…',
+  moveDateTitle: (t) => `Move “${t}” to a date`,
+  moveDateField: 'Date',
+  moveDateConfirm: 'Move',
+  moveDateNeeded: 'Choose a date.',
+  datePending: 'That item is still being moved. Try again in a moment.',
   // why a card's controls refuse
   inline: "This item's files aren't in storage yet, so it can't be changed. You can still delete it.",
   movingReason: "This item's files are being moved into storage. Try again in a moment.",
@@ -383,9 +394,16 @@ export function eventLabel(view, today) {
   if (!isObj(view)) throw fail('eventLabel', 'view must be an object');
   if (!isDate(today)) throw fail('eventLabel', 'today must be a date');
   if (!isDate(view.due)) return Object.freeze({ text: `${WORDS.noDate} • ${WORDS.setDate}`, state: 'none' });
-  const year = view.due.slice(0, 4) === today.slice(0, 4) ? '' : `, ${Number(view.due.slice(0, 4))}`;
   const times = isTime(view.dueTime) ? ` • ${formatTimeRange(view.dueTime, view.endTime)}` : '';
-  return Object.freeze({ text: `${formatWeekdayDate(view.due)}${year}${times}`, state: 'none' });
+  return Object.freeze({ text: `${dateText(view.due, today)}${times}`, state: 'none' });
+}
+
+/** `Thu, Dec 24`, with `, <year>` when the year is not `today`'s (v1.5.2: an event's label and the moved toast share it). Both are dates, `YYYY-MM-DD`. */
+export function dateText(date, today) {
+  if (!isDate(date)) throw fail('dateText', 'date must be a date');
+  if (!isDate(today)) throw fail('dateText', 'today must be a date');
+  const year = date.slice(0, 4) === today.slice(0, 4) ? '' : `, ${Number(date.slice(0, 4))}`;
+  return `${formatWeekdayDate(date)}${year}`;
 }
 
 // ---------- why a control refuses ----------
@@ -485,6 +503,31 @@ export function repeatReasons(views) {
 // ---------- the move controls and the insert line (v1.4.2) ----------
 
 /**
+ * The reason an item can't be moved whatever the view: `blockedReason` (its `inline` and `inlineNoId` read `moveInline`; `movingReason` and the store's
+ * reasons as they are), no string id (`moveNoId`), an id that is not `unique` (`moveRepeated`: the store would act on the first), else null. Shared by
+ * `moveFacts` and `rescheduleReason` (v1.5.2).
+ */
+function itemMoveReason(view, state, unique) {
+  const blocked = blockedReason(view, state);
+  if (blocked === WORDS.inline || blocked === WORDS.inlineNoId) return WORDS.moveInline;
+  if (blocked !== null) return blocked;
+  if (!hasStringId(view)) return WORDS.moveNoId;
+  return unique ? null : WORDS.moveRepeated;
+}
+
+/**
+ * Why an item's date can't be changed by a drag or Move to date… (v1.5.2, item 2): `itemMoveReason`, an id held by more than one of `views` refusing either
+ * twin. Search, type filter and sort never refuse a date, and Delete's reasons do not apply. `views` are the fresh views, `state` `store.state()`.
+ */
+export function rescheduleReason(view, { views, state } = {}) {
+  if (!isObj(view)) throw fail('rescheduleReason', 'view must be an object');
+  if (!Array.isArray(views)) throw fail('rescheduleReason', 'views must be an array');
+  if (!isObj(state)) throw fail('rescheduleReason', 'state must be an object');
+  const held = hasStringId(view) ? views.filter((v) => isObj(v) && v.id === view.id).length : 0;
+  return itemMoveReason(view, state, held <= 1);
+}
+
+/**
  * Why the move controls and the insert line of the cards of `active` (the arranged Active section, held views included) refuse. `views` are all the views
  * (a repeated id is counted over them; a `Map` counts once, so it is O(n)). Frozen array, one entry per view of `active`: `null` for a view that is completed
  * (a held card is) or past (when `now` is given), else frozen `{ topReason, bottomReason, swapReason, insert }`. The base reason, the first that applies:
@@ -510,10 +553,7 @@ export function moveFacts(active, views, { query = '', sort = 'manual', type = '
   return Object.freeze(active.map((view, i) => {
     if (!live[i]) return null;
     const unique = hasStringId(view) && counts.get(view.id) === 1;
-    let base = blockedReason(view, state);
-    if (base === WORDS.inline || base === WORDS.inlineNoId) base = WORDS.moveInline;
-    if (base === null && !hasStringId(view)) base = WORDS.moveNoId;
-    if (base === null && !unique) base = WORDS.moveRepeated;
+    let base = itemMoveReason(view, state, unique);
     if (base === null && searching) base = WORDS.moveSearch;
     if (base === null && type !== 'all') base = WORDS.moveFilter;
     if (base === null && sort !== 'manual') base = WORDS.moveSort;
@@ -755,7 +795,7 @@ export function focusAfter(before, after, key) {
  * functions of src/core/undo.js; `undoClear` is Clear completed's, `undoRemoval` over its `removed`: it follows `undoRemoval`'s rows).
  * v1.4.2 (item 4) adds the keyboard reorder's `moveTop`, `moveBottom` and `swap`, and `undoSwap`, which follows `undoMoves`' rows (the same `moved`, `skipped`, `missing`).
  */
-export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'dismiss', 'restore', 'clearEvents', 'moveTop', 'moveBottom', 'swap', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear', 'undoSwap']);
+export const ACTIONS = Object.freeze(['complete', 'uncomplete', 'delete', 'duplicate', 'color', 'move', 'add', 'edit', 'clear', 'dismiss', 'restore', 'clearEvents', 'moveTop', 'moveBottom', 'swap', 'reschedule', 'undoUpdates', 'undoMoves', 'undoDuplicate', 'undoAdd', 'undoRemoval', 'undoClear', 'undoSwap']);
 
 const error = (text) => Object.freeze({ text, kind: 'error', undo: false });
 const info = (text) => Object.freeze({ text, kind: 'info', undo: false });
@@ -763,7 +803,7 @@ const withUndo = (text) => Object.freeze({ text, kind: 'info', undo: true });
 
 const count = (x) => (Array.isArray(x) ? x.length : 0);
 
-const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap', 'bulkTop', 'bulkBottom']);
+const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap', 'reschedule', 'bulkTop', 'bulkBottom']);
 
 /**
  * The error text of a refused or failed result, a missing one, or null for a status that is neither. A refused `inline` of one of the four move actions says
@@ -782,6 +822,7 @@ export function errorTextOf(result, action) {
       switch (result.reason) {
         case 'inline': return MOVE_ACTIONS.includes(action) ? WORDS.moveInline : WORDS.inline;
         case 'repeated': return WORDS.moveRepeated;
+        case 'date-changed': return WORDS.dateChanged;
         case 'file-gone': return WORDS.iconGone;
         case 'read-only': return readOnlyText(result.why);
         case 'foreign-pending': return WORDS.foreign;
@@ -850,6 +891,8 @@ function undoText(action, result) {
  * storage yet); one that removed none says `nothingToClear`. `clearEvents` (v1.4.0) is the same with `clearedEvents`, which also counts `shared` (a repeated-id twin the store kept: its own clause, FX10-8). `dismiss` and `restore` (a written
  * result, with Undo) say `dismissed(t)` and `restored(t)`. v1.4.2: `moveTop` and `moveBottom` say `movedTop(t)` and `movedBottom(t)`, `swap` says `swapped(t, other)` (`other`,
  * the second item's title, is shortened like `title`; absent or empty reads `(Untitled)`), each written result with Undo; the drop's `move` still says `Moved`.
+ * v1.5.2: `reschedule` says `rescheduled(t, d)` with Undo, `d` being `other` (`dateText`'s words, not shortened); `noop` says nothing and a refused
+ * `date-changed` says `dateChanged`. Its Undo is `undoUpdates`.
  */
 export function resultText(action, result, title, other) {
   if (!ACTIONS.includes(action)) throw fail('resultText', 'action must be one of ACTIONS');
@@ -886,6 +929,7 @@ export function resultText(action, result, title, other) {
     case 'moveTop': return withUndo(WORDS.movedTop(t));
     case 'moveBottom': return withUndo(WORDS.movedBottom(t));
     case 'swap': return withUndo(WORDS.swapped(t, o));
+    case 'reschedule': return withUndo(WORDS.rescheduled(t, typeof other === 'string' ? other : ''));
     default: return withUndo(WORDS.moved); // move
   }
 }
