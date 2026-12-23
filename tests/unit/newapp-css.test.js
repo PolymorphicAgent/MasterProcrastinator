@@ -690,6 +690,8 @@ function swatchCssProblems(css) {
   need('.menu .sws button', [
     '--c: var(--primary)', '--on-c: var(--on-primary)', 'width: 26px', 'height: 26px', 'padding: 0', 'border-radius: 50%', 'background: var(--c)',
     'border: 2px solid var(--surface)',
+    // v1.4.4: a saved color near --surface keeps an edge, as in the dialog's tiles
+    'box-shadow: 0 0 0 1px var(--border)',
   ]);
   // The menu's own hover and focus tint must never cover the color: the swatch keeps its background there (and comes later in the sheet).
   need('.menu .sws button:hover, .menu .sws button:focus-visible', ['background: var(--c)']);
@@ -749,7 +751,12 @@ describe('the swatch judge, on planted sheets (it can fail)', () => {
   test('a size other than 26 px, a square button and a border that is not the surface ring', () => {
     assert.ok(problems(good.replace('  width: 26px;', '  width: 24px;')).includes('.menu .sws button lacks width: 26px'));
     assert.ok(problems(good.replace('  border-radius: 50%;\n  background: var(--c);', '  border-radius: 6px;\n  background: var(--c);')).includes('.menu .sws button lacks border-radius: 50%'));
-    assert.ok(problems(good.replace('border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', 'border: 2px solid var(--border);\n}\n\n.menu .sws button:hover')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+    assert.ok(problems(good.replace(/border: 2px solid var\(--surface\);(?=\s*box-shadow: 0 0 0 1px)/, 'border: 2px solid var(--border);')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+  });
+  test('a swatch without its edge', () => {
+    const flat = good.replace('  box-shadow: 0 0 0 1px var(--border);\n}\n\n.menu .sws button:hover', '}\n\n.menu .sws button:hover');
+    assert.notEqual(flat, good);
+    assert.deepEqual(problems(flat), ['.menu .sws button lacks box-shadow: 0 0 0 1px var(--border)']);
   });
   test('the hover rule that no longer keeps the color is found', () => {
     const planted = good.replace('.menu .sws button:focus-visible {\n  background: var(--c);\n}', '.menu .sws button:focus-visible {\n  filter: none;\n}');
@@ -757,7 +764,7 @@ describe('the swatch judge, on planted sheets (it can fail)', () => {
     assert.deepEqual(problems(planted), ['.menu .sws button:hover, .menu .sws button:focus-visible lacks background: var(--c)']);
   });
   test('an outline: none, an opacity, and the mark shown when unchecked', () => {
-    const outline = good.replace('  border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', '  border: 2px solid var(--surface);\n  outline: none;\n}\n\n.menu .sws button:hover');
+    const outline = good.replace('var(--border);\n}\n\n.menu .sws button:hover', 'var(--border);\n  outline: none;\n}\n\n.menu .sws button:hover');
     assert.notEqual(outline, good);
     assert.deepEqual(problems(outline), ['.menu .sws button removes the outline']);
     const opacity = good.replace('  line-height: 1;\n  font-weight: 600;', '  line-height: 1;\n  opacity: 0.8;\n  font-weight: 600;');

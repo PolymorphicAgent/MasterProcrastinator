@@ -173,6 +173,8 @@ dialog.mp-dialog::backdrop {
   background: var(--c);
   color: var(--on-c);
   border: 2px solid var(--surface);
+  /* A color close to --surface would have no edge (the border is --surface): the dialog's tiles' thin ring outside it. */
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .menu .sws button:hover,
