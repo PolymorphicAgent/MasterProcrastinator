@@ -16,17 +16,21 @@
 //   TT2            a removed tile's file not queued by the removal (the later delete can't show it, probe 5: the shadow's rewrite queues it too)
 //   TT3            `restoreIconTile` leaving the tile out
 //   TT4 and TT4b   refs.js' `settingsHolders` naming no file
+//   TT5            the dialog not redrawing on the store's `change`, or General on neither `change` nor `state` (the rows never follow)
+//   TT6            tasksave.js sending no `needFiles` for an icon named by id (the first Save writes a task that names a deleted file)
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
 import { CLASSIC_URL, REAL_URL } from '../../helpers/urls.js';
 import { readLocal } from '../../helpers/seed.js';
+import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  cardTitles, iconTile, noWebGL, openEdit, plainItem, realRecordIds, saveCurrentIconButton, seedBackup, seedList, stampOf, storedList, storedSettings, storeIdle, taskDialog,
-  waitBooted,
+  cardTitles, colorTile, iconTile, noWebGL, openEdit, openSettingsDialog, pickFiles, plainItem, realRecordIds, saveCurrentColorButton, saveCurrentIconButton, savedColors,
+  savedIcons, seedBackup, seedList, seedTiles, stampOf, storedList, storedSettings, storeIdle, taskDialog, tilesOf, waitBooted,
 } from './support.js';
-import { classicDelete, openClassic, retitle } from './tabs-support.js';
+import { classicDelete, openClassic, openV2, retitle } from './tabs-support.js';
 import { waitForLoaded } from '../classic/store-support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -60,10 +64,11 @@ const clockOf = (page) => page.evaluate(() => Date.now());
 const advanceTo = async (page, target) => page.clock.fastForward(target - (await clockOf(page)));
 
 /**
- * Seed `list` with the records `files`, the daily backup of the day that holds no file (`backup`'s list), and open tab A at `T0` on an installed clock.
+ * Seed `list` with the records `files` (and `tiles`, `seedTiles`' form), the daily backup of the day that holds no file, and open tab A at `T0` on an installed clock.
  */
-async function openRig(page, { list = LIST(), files = [png(ICON, 'dot.png')] } = {}) {
+async function openRig(page, { list = LIST(), files = [png(ICON, 'dot.png')], tiles = null } = {}) {
   await seedList(page, list, { local: migrated(), files });
+  if (tiles !== null) await seedTiles(page, tiles);
   const { blobs } = await seedBackup(page, [{ kind: 'daily', createdAt: new Date(2026, 11, 19, 8, 0, 0).getTime(), app: stampOf().version, tasks: [plainItem('t_old', 'Old')] }]);
   expect(blobs, 'Chromium stores a Blob').toBe(true);
   await page.clock.install({ time: T0 });
@@ -266,4 +271,146 @@ test('TT4b. The default icon alone, by classic: classic keeps the file 25 hours 
   await HOLDERS.default(page);
   await deleteInClassic(page, context, [ICON]);
   expect(await runClassicAfterDay(page, context)).toEqual([ICON]);
+});
+
+// ---------- TT5: the tile rows follow another tab of the new app ----------
+
+/** Mark the element of `locator`; `isMarked` says whether the element found now is that same one (a row redraws by value and never rebuilds a tile). */
+const mark = (locator) => locator.evaluate((el) => { el.__kept = true; });
+const isMarked = (locator) => locator.evaluate((el) => el.__kept === true);
+
+/** `locator` has the focus and is the element `mark` marked. */
+async function keptFocus(locator, message) {
+  await expect(locator, message).toBeFocused();
+  expect(await isMarked(locator), `${message}: the same element`).toBe(true);
+}
+
+/** In `scope` (an open New dialog of `page`): put `color` in the color input and click + Save current; wait for its tile. */
+async function addColor(page, scope, color) {
+  await scope.getByLabel('Task color', { exact: true }).fill(color);
+  await saveCurrentColorButton(scope).click();
+  await expect(colorTile(scope, color)).toBeVisible();
+  await storeIdle(page);
+}
+
+/** In `scope` (an open New dialog of `page`): upload a picture named `name` and click + Save current; wait for its tile at place `n`. */
+async function addIcon(page, scope, name, n) {
+  await pickFiles(page, TASK_WORDS.upload, { name, mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+  await saveCurrentIconButton(scope).click();
+  await expect(iconTile(scope, n, name)).toBeVisible();
+  await storeIdle(page);
+}
+
+/** Remove the tile `locator` of `page` by Delete. */
+async function removeTile(page, locator) {
+  await locator.focus();
+  await page.keyboard.press('Delete');
+  await expect(locator).toHaveCount(0);
+  await storeIdle(page);
+}
+
+test('TT5. A\'s New dialog, then its General, follow the tiles another tab adds and removes; the focused tile keeps the focus and passes it on when it goes', async ({ page, context }) => {
+  await seedList(page, [plainItem('t_a', 'Alpha')]);
+  await seedTiles(page, { colors: ['#111111', '#222222', '#333333'], icons: ['f_a'], files: [png('f_a', 'a.png')] });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  await storeIdle(page);
+  const c = await openV2(context);
+  await storeIdle(c);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const a = taskDialog(page);
+  await c.getByRole('button', { name: 'New task', exact: true }).click();
+  const other = taskDialog(c);
+  await expect(a).toBeVisible();
+  await expect(other).toBeVisible();
+
+  // the dialog's colors
+  await colorTile(a, '#222222').focus();
+  await mark(colorTile(a, '#222222'));
+  await addColor(c, other, '#444444');
+  await expect(tilesOf(savedColors(a))).toHaveCount(4);
+  await expect(colorTile(a, '#444444')).toBeVisible();
+  await keptFocus(colorTile(a, '#222222'), 'a color added elsewhere');
+  await removeTile(c, colorTile(other, '#111111'));
+  await expect(tilesOf(savedColors(a))).toHaveCount(3);
+  await keptFocus(colorTile(a, '#222222'), 'a color removed before it');
+  await removeTile(c, colorTile(other, '#222222'));
+  await expect(colorTile(a, '#222222')).toHaveCount(0);
+  await expect(colorTile(a, '#333333'), 'the tile now at its place').toBeFocused();
+
+  // the dialog's icons
+  await iconTile(a, 1, 'a.png').focus();
+  await mark(iconTile(a, 1, 'a.png'));
+  await addIcon(c, other, 'dog.png', 2);
+  await expect(iconTile(a, 2, 'dog.png')).toBeVisible();
+  await keptFocus(iconTile(a, 1, 'a.png'), 'an icon added elsewhere');
+  await removeTile(c, iconTile(other, 1, 'a.png'));
+  await expect(tilesOf(savedIcons(a))).toHaveCount(1);
+  await expect(iconTile(a, 1, 'dog.png'), 'the tile now at its place').toBeFocused();
+  await a.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(a).toHaveCount(0);
+
+  // General's rows
+  const general = await openSettingsDialog(page);
+  await expect(tilesOf(savedColors(general))).toHaveCount(2);
+  await colorTile(general, '#333333').focus();
+  await mark(colorTile(general, '#333333'));
+  await addColor(c, other, '#555555');
+  await expect(tilesOf(savedColors(general))).toHaveCount(3);
+  await keptFocus(colorTile(general, '#333333'), 'General: a color added elsewhere');
+  await removeTile(c, colorTile(other, '#333333'));
+  await expect(tilesOf(savedColors(general))).toHaveCount(2);
+  await expect(colorTile(general, '#444444'), 'General: the tile now at its place').toBeFocused();
+
+  await iconTile(general, 1, 'dog.png').focus();
+  await mark(iconTile(general, 1, 'dog.png'));
+  await addIcon(c, other, 'cat.png', 2);
+  await expect(iconTile(general, 2, 'cat.png')).toBeVisible();
+  await keptFocus(iconTile(general, 1, 'dog.png'), 'General: an icon added elsewhere');
+  await removeTile(c, iconTile(other, 1, 'dog.png'));
+  await expect(iconTile(general, 1, 'cat.png'), 'General: the tile now at its place').toBeFocused();
+  await expect(iconTile(general, 2, 'dog.png')).toHaveCount(0);
+});
+
+// ---------- TT6: a tile removed while a dialog holds it staged ----------
+
+test('TT6. A tile removed elsewhere while A\'s dialog holds it: once the file is deleted, Save says so and writes nothing; the next Save writes the task with no icon', async ({ page, context }, testInfo) => {
+  desktopOnly(testInfo);
+  await openRig(page, { list: [plainItem('t_a', 'Alpha')], files: [], tiles: { icons: ['f_x'], files: [png('f_x', 'x.png')] } });
+  expect(await fileRecords(page)).toEqual(['f_x']);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const a = taskDialog(page);
+  await a.getByRole('textbox', { name: 'Title', exact: true }).fill('Staged');
+  await iconTile(a, 1, 'x.png').click();
+  await expect(a.locator('.task-icon-caption')).toHaveText(TILE_WORDS.savedIconCaption);
+
+  const c = await openV2(context);
+  await storeIdle(c);
+  await c.getByRole('button', { name: 'New task', exact: true }).click();
+  const other = taskDialog(c);
+  await removeTile(c, iconTile(other, 1, 'x.png'));
+  await expect(tilesOf(savedIcons(a)), 'A followed the removal').toHaveCount(0);
+  await expect(a.locator('.task-icon-caption'), 'A still holds the picture').toHaveText(TILE_WORDS.savedIconCaption);
+  await page.clock.runFor(6000); // the shadow copy is rewritten without the tile
+  await storeIdle(page);
+  await storeIdle(c);
+  await advanceTo(page, T0 + 24 * HOUR + 21 * MIN);
+  await expect.poll(() => fileRecords(page), { message: 'one of the two ticks deleted the file' }).toEqual([]);
+  await storeIdle(page);
+  await storeIdle(c);
+
+  const save = a.getByRole('button', { name: 'Save', exact: true });
+  const before = await localOf(page, 'hw.tasks');
+  await save.click();
+  await expect(page.locator('.toast').first()).toHaveText(WORDS.iconGone);
+  await expect(a).toBeVisible();
+  await expect(a.locator('.task-icon-caption')).toHaveText(TASK_WORDS.noIcon);
+  await storeIdle(page);
+  expect(await localOf(page, 'hw.tasks'), 'hw.tasks is as before, byte for byte').toBe(before);
+  await save.click();
+  await expect(a).toHaveCount(0);
+  const written = (await storedList(page)).find((t) => t.title === 'Staged');
+  expect(written).toBeDefined();
+  expect(written.iconId).toBeNull();
+  expect(await fileRecords(page)).toEqual([]);
 });
