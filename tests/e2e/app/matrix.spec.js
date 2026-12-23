@@ -1,24 +1,23 @@
 // The screenshot matrix (v1.3.3, roadmap section 6; the brief's item 27; v1.3.4 adds the seventh scene, v1.3.5 the eighth and ninth, v1.3.6 replaces the
-// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more): every preset in thirty-three scenes, in the three Chromium projects, so the parent's look
-// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-three PNGs per preset per project: 990), tagged @matrix: `npm test` skips it,
+// ninth with four list scenes, v1.3.7 adds three dialog scenes, v1.3.8 four data scenes, v1.4.0 three event scenes, v1.4.1 two date scenes, v1.4.2 two move scenes, v1.4.3 three select scenes, v1.4.4 one tile scene, v1.5.0 two calendar scenes, v1.5.1 one more, v1.5.2 adds `move-date` and `cal-drag` and drops the harness page's `drag-cells`): every preset in thirty-four scenes, in the three Chromium projects, so the parent's look
+// review in Finalize sees all ten presets at 1440, 1024 and 390 px (DoD 5). Nine tests per preset per project (270 runs, thirty-four PNGs per preset per project: 1020), tagged @matrix: `npm test` skips it,
 // `npm run test:matrix` runs only it (tests/helpers/passes.js, tests/run-matrix.mjs).
 //
 // Each scene starts from a fresh seed with the preset as the active theme, goes to `/`, waits for the ready boot, the fonts, the end of every
 // finite animation (reduced motion is emulated, so the title is typed in full and nothing loops) and the list's pictures, and writes
 // `<outputDir>/matrix/<preset>-<scene>-<project>.png`. The test asserts only that each scene reached its state (the dialog or tab is shown, the preset
 // is the page's theme) and the guard's cleanliness: the PNGs are what it is for. **The clock is fixed** (`page.clock.setFixedTime('2026-12-19T10:00')`, set
-// before each scene's `goto`; the one scene on the drag harness page needs none), so a due label such as "Today • due today" reads the same in every run, and
+// before each scene's `goto`), so a due label such as "Today • due today" reads the same in every run, and
 // every scene but the calendar's shows cards, whose pictures (`imagesSettled`) are in before
 // the shot.
 //
 // The first test (`... in the shell and Settings scenes`) has seven scenes: `shell` (seen keys, a fixture list: the cards), `settings-appearance`,
 // `settings-particles` (v1.3.4: Appearance scrolled to Background particles), `settings-about` (the notes and ABOUT loaded), `welcome` (a returning
 // profile with no seen keys), `whatsnew` (`mp.welcomed` and `mp.lastSeenVersion` at `.9` of the noted minor before the stamp's: the stamp's own notes alone; v1.5.0 derives it) and `about` (an empty profile that holds only the active key).
-// The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), `search` (`v2-classic-edited`,
-// the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and `drag-cards` (`v1-classic-shared-files` with `hw.sort`
-// absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up), and v1.3.5's `drag-cells` on
-// the harness page (`tests/harness/drag.html?preset=<id>`, no seed: the chip `c1` held over day 12: the ghost and the marked cell; v1.5.2 replaces it with
-// its calendar's).
+// The second (`... in the list scenes`) has five: v1.3.6's `card-menu` (shared-files, a card's ⋯ open with its six swatches), v1.5.2's `move-date` (the same card, ⋯ › Move to date…, the date
+// emptied and Move pressed: the error under the field), `search` (`v2-classic-edited`, the bar open with a query and "Due date, soonest first"), `completed` (the accordion open) and
+// `drag-cards` (`v1-classic-shared-files` with `hw.sort` absent: a mouse drag of the second card held over the gap after the third, shot mid-drag, then Escape and the mouse up). v1.3.5's
+// `drag-cells` on the harness page left in v1.5.2, for the calendar's `cal-drag` (the harness page stays for the engine's own specs).
 // The third (`... in the dialog scenes`, v1.3.7; v1.4.4 adds `task-tiles`) has four, at `/`: `task-new` (＋ New, empty, Save pressed: the title's error under its field, the danger border and the "Theme color" caption), `task-edit` (`v1-classic-shared-files`, "Shares icon
 // and attachment" with one removal staged: the struck row and its `removed on Save`), `task-tiles` (v1.4.4: ＋ New on `v1-classic-shared-files` with saved colors and icons and both defaults: the default color's tile and the default
 // icon's tile pressed, **Use theme color** shown, the third icon's record missing, so its tile shows the placeholder, and the first icon tile focused by the keyboard, so its × shows) and, last because its failing puts are an init
@@ -64,14 +63,15 @@
 // the same: `holdsToast`). What changes by design in v1.4.3 and is for Finalize's look review: every scene that shows the toolbar (☑ Select joins it), `search` (it stores `toolbarSearch: true` in its own `mp.settings`, which replaces the
 // fixture's, so 🔍 Search shows in the toolbar; no other scene seeds it on: `data-import` seeds `mp.settings` itself without it), `settings-general` (the second switch) and `event-filter` (the ⋯ menu has six items).
 //
-// The ninth (`... in the calendar scenes`, v1.5.0; `cal-week` v1.5.1) has three, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens,
+// The ninth (`... in the calendar scenes`, v1.5.0; `cal-week` v1.5.1; `cal-drag` v1.5.2) has four, at `/` on a list built here (`calendarList()`) with `mp.settings: { view: 'calendar' }`, the matrix's clock: `cal-month` (December 2026 as it opens,
 // Nov 30 to Jan 3 since weeks start on Monday:
 // event, finished and overdue chips, white, black, uncolored and other user colors, a full day of seven on Dec 21, the overdue and the undated note; at 390 px the dots and today's agenda) and `cal-day` (the mobile
 // project, 390 px: Dec 21 picked by its day button, its dots, a white, a black and an uncolored one among them, and its agenda; 1440 and 1024 px: August 2026, Jul 27 to Sep 6, a month of six weeks, ‹ pressed four times, with an
 // overdue chip focused by the keyboard, so the focus ring shows where the overdue outline was) and `cal-week` (v1.5.1; `calendarMode: 'week'`: this week, Dec 14 to 20, today's ring on Saturday; timed, all-day and
-// finished rows, a completed task on Wed 16 and a timed event on Sun 20, three `free` days, both notes; one column at 960 px and narrower). All three are shots of the whole page (`fullPage`), so the notes under the grid or
-// the week are in them. What changes by design in v1.5.0 and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
-// In v1.5.1: every calendar scene (Month | Week in the head, weeks from Monday).
+// finished rows, a completed task on Wed 16 and a timed event on Sun 20, a long title on Mon 14 (it reaches the grip at 390 px), three `free` days, both notes; one column at 960 px and narrower) and `cal-drag` (v1.5.2: the month, the
+// `Concert` chip of Thu 24 held over Thu 17, and at 390 px over today, the picked day: the ghost and the marked day, then Escape). The first three are shots of the whole page (`fullPage`), so the notes under the grid or
+// the week are in them; `cal-drag` is a shot of the screen, so nothing scrolls during it. What changes by design in v1.5.0 and is for Finalize's look review: every scene that shows the toolbar (List | Calendar stands after Active (n), and at 390 px the tools take a row of their own).
+// In v1.5.1: every calendar scene (Month | Week in the head, weeks from Monday). In v1.5.2: every calendar scene (the hint under the notes; the ⋮⋮ grips at 390 px).
 //
 // The particle field (v1.3.4) is in every PNG, and the PNGs are stable: `Math.random` is a fixed-seed generator (mulberry32, seed 1; nothing else in
 // `src/` calls it: `ids.js` uses `crypto`, and three.js's own uses only make uuids) that `createField` picks up since it reads it at call time, and every
@@ -89,14 +89,13 @@ import { seed, readLocal } from '../../helpers/seed.js';
 import { REPO_ROOT } from '../../helpers/paths.js';
 import { PRESET_THEME_IDS } from '../../../src/core/themeschema.js';
 import { NOTES_MINORS, compareMinors, minorOf } from '../../../src/core/whatsnew.js';
-import { presetById } from '../../../src/theme/presets.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import { fakes, legacy, PNG_DATA } from '../classic/inline-support.js';
 import {
   bar, bulk, bulkToast, colorTile, completedSummary, createdLines, createdSwitch, dragCard, fakeStorage, imagesSettled, insertButtonOf, openCardMenu, openData, openEdit, openSettingsDialog, particlesState, pastSummary, seedApp, seedBackup, seedList, seedPreviewDb,
-  cellOf, chipOf, dayOf, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
+  cellOf, chipOf, dayOf, dragChip, savedColors, savedIcons, seedTiles, selectCard, selectMode, stampOf, swapEntry, swapOf, taskDialog, themeState, tilesOf, useThemeColorButton, waitBooted,
   defaultColorGroup, defaultIconGroup, iconCross, iconTile, noneTile,
 } from './support.js';
 
@@ -246,6 +245,24 @@ const LIST_SCENES = [
       const menu = await openCardMenu(page, 'Shares icon and attachment');
       await expect(menu.getByRole('menuitemradio')).toHaveCount(6);
       await expect(menu.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: 'move-date',
+    seedIt: (page, id) => seedApp(page, 'v1-classic-shared-files', { local: { [ACTIVE]: id } }),
+    reach: async (page) => {
+      const title = 'Shares icon and attachment';
+      const menu = await openCardMenu(page, title);
+      await menu.getByRole('menuitem', { name: WORDS.menuMoveDate, exact: true }).click();
+      const dialog = dialogNamed(page, WORDS.moveDateTitle(title));
+      const field = dialog.getByLabel(WORDS.moveDateField, { exact: true });
+      await expect(field).toBeFocused();
+      await field.fill('');
+      await dialog.getByRole('button', { name: WORDS.moveDateConfirm, exact: true }).click();
+      await expect(dialog.getByRole('alert')).toHaveText(WORDS.moveDateNeeded);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toBeFocused();
+      await page.mouse.move(2, 2); // the click left the pointer on Move
     },
   },
   {
@@ -724,7 +741,7 @@ const SELECT_SCENES = [
  * The calendar scenes (v1.5.0; the week v1.5.1), at `/` on a list built here with the stored view `calendar`, the matrix's clock (Sat 2026-12-19 10:00). December 2026 (Nov 30 to Jan 3, five weeks) has every chip state: events
  * (timed, all day, over, dismissed), completed and overdue tasks, a timed task overdue today, a full day of seven items on Dec 21 (white, black and uncolored among them), a day of each neighbouring month and two
  * undated items. August 2026 (Jul 27 to Sep 6, six weeks) has a few of its own; its open tasks are overdue, so they are in December's overdue note too. The week of Dec 14 to 20 (`cal-week`) shows every row state: overdue (Dec 14
- * and 19), completed (Dec 16), events that are live, all day or still to come (Dec 19 and 20), and three free days.
+ * and 19), completed (Dec 16), events that are live, all day or still to come (Dec 19 and 20), and three free days. The long title on Dec 14 runs up to the row's grip at 390 px (v1.5.2).
  */
 const due = (id, title, date, extra = {}) => plain(id, title, { due: date, ...extra });
 const event = (id, title, date, extra = {}) => due(id, title, date, { kind: 'event', ...extra });
@@ -735,6 +752,7 @@ const calendarList = () => [
   event('t_group', 'Study group', '2026-12-09', { dueTime: '17:00', endTime: '18:30', color: '#16a34a' }),
   event('t_fair', 'Career fair', '2026-12-11', { color: '#db2777', ...done }),
   due('t_notebook', 'Hand in the lab notebook', '2026-12-14', { color: '#ffffff' }),
+  due('t_essay', 'Rewrite the introduction of the comparative literature essay before the seminar', '2026-12-14'),
   due('t_water', 'Water the plants', '2026-12-16', { color: '#14b8a6', ...done }),
   due('t_form', 'Submit the form', '2026-12-19', { dueTime: '09:00', color: '#0ea5e9' }),
   event('t_sync', 'Team sync', '2026-12-19', { dueTime: '14:00', endTime: '16:00' }),
@@ -829,44 +847,28 @@ const CALENDAR_SCENES = [
       await expect(chipOf(dayOf(page, '2026-12-20'), 'Morning hike')).toBeVisible();
       await expect(page.locator('#calendar .cal-note.overdue button.chip').first()).toBeVisible();
       await expect(page.locator('#calendar .cal-note.undated button.chip')).toHaveCount(2);
+      // the rows' grips show only where the days stand under each other
+      await expect(dayOf(page, '2026-12-14').locator('.cal-grip').first()).toBeVisible({ visible: page.viewportSize().width <= 960 });
     },
   },
-];
-
-/**
- * The harness scene (v1.3.5): `reach(page, id)` loads the harness page with the preset, checks that the preset is the page's theme, and holds a drag in
- * the state of the scene; `finish(page)` ends the drag (Escape, then the mouse up).
- */
-const HARNESS_SCENES = [
   {
-    name: 'drag-cells',
-    reach: async (page, id) => {
-      await page.goto(`/tests/harness/drag.html?preset=${id}`);
-      await expect(page.locator('#status')).toHaveText('ready');
-      await expectHarnessTheme(page, id);
-      await page.evaluate(() => {
-        const r = document.getElementById('cells').getBoundingClientRect();
-        window.scrollBy(0, r.top + r.height / 2 - window.innerHeight / 2);
-      });
-      const chip = await page.locator('#cells .h-chip[data-id="c1"]').boundingBox();
-      const day12 = await page.locator('#cells .h-cell[data-day="12"]').boundingBox();
-      const from = { x: chip.x + chip.width / 2, y: chip.y + chip.height / 2 };
-      await page.mouse.move(from.x, from.y);
-      await page.mouse.down();
-      await page.mouse.move(day12.x + day12.width / 2, day12.y + day12.height / 2, { steps: 6 });
-      await expect(page.locator('[data-drop-target]')).toHaveCount(1);
+    name: 'cal-drag',
+    seedIt: seedCalendar,
+    reach: async (page) => {
+      await expect(calendarTitle(page)).toHaveText('December 2026');
+      // an empty day on the wider two; on a phone today, which is the picked day, where the drag's dashes must show
+      const over = cellOf(page, page.viewportSize().width <= 640 ? '2026-12-19' : '2026-12-17');
+      await dragChip(page, chipOf(cellOf(page, '2026-12-24'), 'Concert'), over, { hold: true });
       await expect(page.locator('.drag-ghost')).toHaveCount(1);
+      await expect(over).toHaveAttribute('data-drop-target', '');
+      await expect(page.locator('#calendar [data-drop-target]')).toHaveCount(1);
+    },
+    finish: async (page) => {
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
     },
   },
 ];
-
-/** The harness page shows the preset: `<html>`'s mode is the preset's and its computed `--bg` is the preset's. */
-async function expectHarnessTheme(page, id) {
-  const preset = presetById(id);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', preset.mode);
-  const bg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase());
-  expect(bg, `the harness page's --bg is ${id}'s`).toBe(preset.vars['--bg'].toLowerCase());
-}
 
 /** The field's first frame: its texture is loaded and a frame was drawn (a static one under reduced motion). */
 async function fieldDrawn(page) {
@@ -917,17 +919,10 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the list scenes @matrix`, async ({ page }, testInfo) => {
-    // five scenes of one load each (four of the app and the harness page's)
+    // five scenes of one load each
     test.setTimeout(130_000);
     await prepare(page);
     for (const scene of LIST_SCENES) await appScene(page, testInfo, id, scene);
-    for (const scene of HARNESS_SCENES) {
-      await scene.reach(page, id);
-      await settle(page);
-      await page.screenshot({ path: shotPath(testInfo, id, scene) });
-      await page.keyboard.press('Escape');
-      await page.mouse.up();
-    }
   });
 
   test(`the ${id} preset in the dialog scenes @matrix`, async ({ page }, testInfo) => {
@@ -973,8 +968,8 @@ for (const id of PRESET_THEME_IDS) {
   });
 
   test(`the ${id} preset in the calendar scenes @matrix`, async ({ page }, testInfo) => {
-    // three scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two; the week)
-    test.setTimeout(140_000);
+    // four scenes of one load each (December as it opens; the picked busy day on a phone, August with a focused chip on the wider two; the week; a held drag)
+    test.setTimeout(180_000);
     await prepare(page);
     for (const scene of CALENDAR_SCENES) await appScene(page, testInfo, id, scene);
   });
