@@ -1,7 +1,8 @@
-// The calendar beside classic 1.1 and beside another tab of the new app (v1.5.0, the brief's CT1 to CT4; v1.5.1's CT5 and CT6 for the week; roadmap sections 4.3, 4.4 and 4.6): the month takes another
-// tab's writes from the `storage` event and writes nothing itself, so classic is never asked to put its list back; a chip keeps the focus and stays the same element
-// while its item changes; each tab keeps its own view; a stale tab's chip of an item that is gone saves nothing. Tab A is the app at `REAL_URL` with the view stored as `calendar`;
-// tab B is classic 1.1 at `CLASSIC_URL` (CT1, CT4, CT5) or a second tab of the app (CT2, CT3, CT6). Real mode, no WebGL, the three Chromium projects. CT5 and CT6 open in
+// The calendar beside classic 1.1 and beside another tab of the new app (v1.5.0, the brief's CT1 to CT4; v1.5.1's CT5 and CT6 for the week; v1.5.2's CT7 to CT9 for the drag; roadmap sections
+// 4.3, 4.4 and 4.6): the month takes another tab's writes from the `storage` event and writes nothing itself, so classic is never asked to put its list back; a chip keeps the focus and stays
+// the same element while its item changes; each tab keeps its own view; a stale tab's chip of an item that is gone saves nothing. A drag (v1.5.2) is checked against what another tab did
+// while the chip was held, while the move waited for the lock, and after it (the Undo). Tab A is the app at `REAL_URL` with the view stored as `calendar`;
+// tab B is classic 1.1 at `CLASSIC_URL` (CT1, CT4, CT5, CT7, CT8) or a second tab of the app (CT2, CT3, CT6, CT9). Real mode, no WebGL, the three Chromium projects. CT5 and CT6 open in
 // the stored Week and press › once: their strip is Dec 21 to 27, the week after the clock's (Dec 14 to 20).
 //
 // **The clock is the context's**: `context.clock.setFixedTime(2026-12-19 10:00)` before tab A opens, so both tabs share it.
@@ -19,10 +20,11 @@ import { guard } from '../../helpers/guard.js';
 import { readLocal } from '../../helpers/seed.js';
 import { countQuestions, questionsAsked } from '../classic/store-support.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
+import { WORDS } from '../../../src/ui/list-model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
-import { cardTitles, cellOf, chipOf, dayOf, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
+import { cardOfApp, cardTitles, cellOf, chipOf, dayOf, dragChip, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
 import {
-  STORAGE_SPY, addClassicTask, classicCard, classicDelete, classicEdit, openA, openClassic, openV2, pageShown, setChecked, spyLog, taskWrites,
+  STORAGE_SPY, addClassicTask, classicCard, classicDelete, classicEdit, openA, openClassic, openV2, pageShown, setChecked, spyLog, storedItem, taskWrites,
 } from './tabs-support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -358,4 +360,231 @@ test('CT6. Week: another tab re-dates the focused row (the same element, still f
   await expect(page.locator('#calendar table.cal-grid')).toBeVisible();
   await expect(page.locator('#calendar ul.week')).toHaveCount(0);
   await expect(titleOf(page)).toHaveText('December 2026');
+});
+
+// ---------- CT7 to CT9: a drag beside another tab (v1.5.2) ----------
+
+const ghost = (page) => page.locator('.drag-ghost');
+const toasts = (page) => page.locator('.toast');
+const undoButton = (page) => toasts(page).getByRole('button', { name: 'Undo', exact: true });
+/** Take the toasts away, so that the next toast is the next step's. */
+const clearToasts = (page) => page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); });
+/** The date the page's store holds for this item (not what storage says); null when it holds no such item. */
+const viewDue = (page, id) => page.evaluate(async (i) => {
+  const { boot } = await import('/src/main.js');
+  return (await boot).store.tasks().views.find((v) => v.id === i)?.due ?? null;
+}, id);
+
+/** Hold the chip of `title` on `from` over the day `to`: the ghost shows and the day is marked. */
+async function holdOver(page, title, from, to) {
+  await clearToasts(page);
+  await dragChip(page, chipOf(cellOf(page, from), title), cellOf(page, to), { hold: true });
+  await expect(ghost(page)).toHaveCount(1);
+  await expect(cellOf(page, to)).toHaveAttribute('data-drop-target', '');
+}
+
+/** The chip is still held over `to`, and these days still show what they did: `{ date: [chip texts] }`. */
+async function expectHeld(page, to, days) {
+  for (const [date, texts] of Object.entries(days)) await expect(chipsIn(page, date), date).toHaveText(texts);
+  await expect(ghost(page)).toHaveCount(1);
+  await expect(cellOf(page, to)).toHaveAttribute('data-drop-target', '');
+}
+
+test('CT7. classic writes during a held drag: nothing is drawn under it; retitled, the date moves and the title stays; re-dated and deleted are refused; Esc shows the change in the calendar and in the list', async ({ page, context }) => {
+  await openCalendar(page, context, LIST());
+  const b = await openClassic(context);
+  await expect(b.locator('.todo-item')).toHaveCount(LIST().length);
+  await countQuestions(b);
+  await storeIdle(page);
+
+  // retitled: the drop still moves the date, and classic's title stays
+  await holdOver(page, 'Essay', '2026-12-23', '2026-12-24');
+  await classicEdit(b, 'Essay', { title: 'Essay (classic)' });
+  await expect.poll(() => cardTitles(page), 'this page has heard it: the hidden list is drawn').toContain('Essay (classic)');
+  await expectHeld(page, '2026-12-24', { '2026-12-23': ['Essay'] });
+  await page.mouse.up();
+  await expect(toasts(page)).toContainText(WORDS.rescheduled('Essay (classic)', 'Thu, Dec 24'));
+  await storeIdle(page);
+  expect(await storedItem(page, 't_ct_essay')).toMatchObject({ due: '2026-12-24', title: 'Essay (classic)' });
+  await expect(chipsIn(page, '2026-12-24')).toHaveText(['Essay (classic)']);
+  await expect(chipsIn(page, '2026-12-23')).toHaveCount(0);
+  const moved = (await taskWrites(page)).length;
+
+  // re-dated: the drop is refused and classic's date stays
+  await holdOver(page, 'Clean the desk', '2026-12-22', '2026-12-23');
+  await classicEdit(b, 'Clean the desk', { due: '2026-12-28' });
+  await expect.poll(() => viewDue(page, 't_ct_desk')).toBe('2026-12-28');
+  await expectHeld(page, '2026-12-23', { '2026-12-22': ['Clean the desk'] });
+  await expect(chipsIn(page, '2026-12-28')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await storeIdle(page);
+  expect((await storedItem(page, 't_ct_desk')).due).toBe('2026-12-28');
+  await expect(chipsIn(page, '2026-12-28'), 'the draw that waited for the drag to end').toHaveText(['Clean the desk']);
+  await expect(chipsIn(page, '2026-12-22')).toHaveCount(0);
+
+  // deleted: the drop is refused
+  await holdOver(page, 'Call the bank', '2026-12-29', '2026-12-30');
+  await classicDelete(b, 'Call the bank');
+  await expect.poll(() => cardTitles(page)).not.toContain('Call the bank');
+  await expectHeld(page, '2026-12-30', { '2026-12-29': ['Call the bank'] });
+  await page.mouse.up();
+  await expect(toasts(page)).toHaveText(WORDS.missing);
+  await storeIdle(page);
+  expect(await storedItem(page, 't_ct_call')).toBeUndefined();
+  await expect(chipsIn(page, '2026-12-29')).toHaveCount(0);
+  await expect(chipsIn(page, '2026-12-30')).toHaveCount(0);
+
+  // a write during a drag that ends by Esc shows afterwards, in the calendar and in the list
+  await holdOver(page, 'Timed report', '2026-12-21', '2026-12-22');
+  await addClassicTask(b, { title: 'Added during a drag', due: '2026-12-31' });
+  await expect.poll(() => cardTitles(page)).toContain('Added during a drag');
+  await expect(chipsIn(page, '2026-12-31')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(ghost(page)).toHaveCount(0);
+  await page.mouse.up();
+  await expect(chipsIn(page, '2026-12-31')).toHaveText(['Added during a drag']);
+  await expect(chipsIn(page, '2026-12-21')).toHaveText(['3pm Timed report']);
+  await switchButton(page, 'list').click();
+  await expect(cardOfApp(page, 'Added during a drag')).toBeVisible();
+
+  await storeIdle(page);
+  expect((await taskWrites(page)).length, 'the one move is this tab\'s only write of the list').toBe(moved);
+  expect(await questionsAsked(b), 'classic never asked to put its list back').toBe(0);
+  await expect(b.locator('#putBackDialog')).toBeHidden();
+});
+
+test('CT7, a tab that heard nothing: classic re-dates during a held drag, the drop is refused by what storage holds', async ({ page, context }) => {
+  await openCalendar(page, context, LIST(), { stale: true });
+  const b = await openClassic(context);
+  await countQuestions(b);
+  await storeIdle(page);
+
+  await holdOver(page, 'Clean the desk', '2026-12-22', '2026-12-23');
+  await classicEdit(b, 'Clean the desk', { due: '2026-12-28' });
+  await expect.poll(async () => (await storedItem(page, 't_ct_desk')).due).toBe('2026-12-28');
+  expect(await viewDue(page, 't_ct_desk'), 'the page still holds the old date').toBe('2026-12-22');
+  const after = await rawList(page);
+  await page.mouse.up();
+  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await storeIdle(page);
+  expect(await rawList(page), 'the stored list is what classic left').toBe(after);
+  expect(await taskWrites(page), 'this tab wrote nothing').toEqual([]);
+  expect(await questionsAsked(b)).toBe(0);
+});
+
+test('CT8. after a move classic shows the new date and asks nothing; Undo after classic re-dated says so; Undo after classic retitled puts the date back and keeps the title', async ({ page, context }) => {
+  await openCalendar(page, context, LIST());
+  const b = await openClassic(context);
+  await expect(b.locator('.todo-item')).toHaveCount(LIST().length);
+  await countQuestions(b);
+  await storeIdle(page);
+  const classicDue = (title) => classicCard(b, title).locator('.due');
+  const shownAs = (date) => b.evaluate((d) => formatDue(d), date); // classic's own wording of a date
+
+  /** Move in tab A, hold the toast's timer by the pointer, and wait until the write is done. */
+  const move = async (title, from, to) => {
+    await clearToasts(page);
+    await dragChip(page, chipOf(cellOf(page, from), title), cellOf(page, to));
+    await expect(undoButton(page)).toBeVisible();
+    await toasts(page).hover();
+    await storeIdle(page);
+  };
+
+  await move('Essay', '2026-12-23', '2026-12-24');
+  await expect(classicDue('Essay')).toHaveText(await shownAs('2026-12-24'));
+  expect(await questionsAsked(b), 'classic asks nothing').toBe(0);
+  await expect(b.locator('#putBackDialog')).toBeHidden();
+
+  // classic re-dates it: the Undo writes nothing and says so
+  await classicEdit(b, 'Essay', { due: '2026-12-28' });
+  await expect.poll(() => viewDue(page, 't_ct_essay')).toBe('2026-12-28');
+  const after = await rawList(page);
+  await undoButton(page).click();
+  await expect(toasts(page).filter({ hasText: WORDS.undoChanged })).toHaveCount(1);
+  await storeIdle(page);
+  expect(await rawList(page), 'classic\'s date stays').toBe(after);
+
+  // classic retitles: the Undo puts the date back and keeps the title
+  await move('Clean the desk', '2026-12-22', '2026-12-23');
+  await classicEdit(b, 'Clean the desk', { title: 'Desk (classic)' });
+  await expect.poll(() => cardTitles(page)).toContain('Desk (classic)');
+  await undoButton(page).click();
+  await expect.poll(() => viewDue(page, 't_ct_desk')).toBe('2026-12-22');
+  await storeIdle(page);
+  expect(await storedItem(page, 't_ct_desk')).toMatchObject({ due: '2026-12-22', title: 'Desk (classic)' });
+  await expect(chipsIn(page, '2026-12-22')).toHaveText(['Desk (classic)']);
+  await expect(classicDue('Desk (classic)')).toHaveText(await shownAs('2026-12-22'));
+  expect(await questionsAsked(b), 'classic never asked to put its list back').toBe(0);
+  await expect(b.locator('#putBackDialog')).toBeHidden();
+});
+
+test('CT9. a move that waits for the lock: the chip stays, the calendar is busy, a second drag waits; another tab\'s date wins; an Undo after that tab re-dated or deleted writes nothing', async ({ page, context }) => {
+  await openCalendar(page, context, LIST());
+  const b = await openV2(context);
+  await storeIdle(page);
+  await storeIdle(b);
+  const written = (await taskWrites(page)).length;
+  const calendar = page.locator('#calendar');
+  const waiting = () => b.evaluate(async () => (await navigator.locks.query()).pending.filter((l) => l.name === 'mp.tasks').length);
+
+  // tab B holds the lock, and its own write of a new date waits for it
+  await b.evaluate(() => new Promise((granted) => {
+    navigator.locks.request('mp.tasks', () => {
+      granted();
+      return new Promise((release) => { window.__release = release; });
+    });
+  }));
+  await b.evaluate(() => {
+    window.__write = import('/src/main.js').then(async ({ boot }) => (await (await boot).store.updateItem('t_ct_essay', { due: '2026-12-25' })).status);
+  });
+  await expect.poll(waiting).toBe(1);
+
+  // tab A drops the chip on a third day: its write queues behind B's
+  await dragChip(page, chipOf(cellOf(page, '2026-12-23'), 'Essay'), cellOf(page, '2026-12-24'));
+  await expect.poll(waiting).toBe(2);
+  await expect(calendar).toHaveAttribute('aria-busy', 'true');
+  await expect(calendar).toHaveClass(/\bbusy\b/);
+  await expect(chipsIn(page, '2026-12-23'), 'the chip stays until the move is saved').toHaveText(['Essay']);
+  await expect(chipsIn(page, '2026-12-24')).toHaveCount(0);
+
+  // a second drag of it does not start
+  await clearToasts(page);
+  await dragChip(page, chipOf(cellOf(page, '2026-12-23'), 'Essay'), cellOf(page, '2026-12-24'), { hold: true });
+  await expect(toasts(page)).toHaveText(WORDS.datePending);
+  await expect(ghost(page)).toHaveCount(0);
+  await page.mouse.up();
+  await expect(taskDialog(page)).toHaveCount(0);
+
+  await clearToasts(page);
+  await b.evaluate(() => window.__release());
+  expect(await b.evaluate(() => window.__write)).toBe('written');
+  await expect(toasts(page)).toHaveText(WORDS.dateChanged);
+  await storeIdle(page);
+  expect((await storedItem(page, 't_ct_essay')).due, 'B\'s date stays').toBe('2026-12-25');
+  expect((await taskWrites(page)).length, 'no list write by A').toBe(written);
+  await expect(chipsIn(page, '2026-12-25')).toHaveText(['Essay']);
+  await expect(calendar).not.toHaveAttribute('aria-busy');
+  await expect(calendar).not.toHaveClass(/\bbusy\b/);
+
+  /** A moves an item, B does `theirs`, A presses Undo: it says `text` and neither writes nor changes what B left. */
+  const undoAfter = async ([title, from, to], theirs, heard, text) => {
+    await clearToasts(page);
+    await dragChip(page, chipOf(cellOf(page, from), title), cellOf(page, to));
+    await expect(undoButton(page)).toBeVisible();
+    await toasts(page).hover(); // the toast's timer waits while the other tab writes
+    await storeIdle(page);
+    const mine = (await taskWrites(page)).length;
+    await storeWrite(b, ...theirs);
+    await expect.poll(heard[0]).toBe(heard[1]);
+    const after = await rawList(page);
+    await undoButton(page).click();
+    await expect(toasts(page).filter({ hasText: text })).toHaveCount(1);
+    await storeIdle(page);
+    expect(await rawList(page), text).toBe(after);
+    expect((await taskWrites(page)).length, `${text}: the Undo wrote nothing`).toBe(mine);
+  };
+
+  await undoAfter(['Clean the desk', '2026-12-22', '2026-12-23'], ['updateItem', 't_ct_desk', { due: '2026-12-28' }], [() => viewDue(page, 't_ct_desk'), '2026-12-28'], WORDS.undoChanged);
+  await undoAfter(['Timed report', '2026-12-21', '2026-12-22'], ['removeItems', ['t_ct_report']], [() => viewDue(page, 't_ct_report'), null], WORDS.undoMissing);
 });
