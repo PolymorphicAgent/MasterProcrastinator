@@ -2622,8 +2622,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 ∥ v1.6. v1.5 owns `src/main.js`, the shell and toolbar, `src/ui/calendar/`, `src/ui/rail.js` and their styles. Its
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
-- [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 10:56 UTC):** planning (maps of the code, the brief, three review lenses), then the build on `v1.5.0-month`.
+- [x] **v1.5.0 — Month view**
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
@@ -3414,7 +3413,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0–v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1–v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3457,12 +3456,12 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
-| U2 | Month and week views, remembered | v1.5.0, v1.5.1 |
+| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
-| U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement) |
+| U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
 | U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail) |
 | U10 | Particle Amount is a drag bar; Max sets its bound | v1.3.4 |
