@@ -24,6 +24,7 @@
 //   insertPlace(ids, slot)         v1.4.2: the `place` a new item takes at an insert line: frozen { before, after } of ids (`before` cut at the first entry that is not a string)
 //   repeatReasons(views)           per view: `repeatedId` (its id occurs more than once), `identicalTwin` (no string id and another view like it) or null
 //   resultText(action, result, title)  the toast of a store result (item 21) or null
+//   errorTextOf(result, action)    v1.4.4 (exported for tile-model.js): the error text of a refused, failed or missing result, or null
 //   shortTitle(title), focusAfter(before, after, key), ACTIONS
 //   selectReason(view, counts)     v1.4.3: why a card can't be selected (`selectNoId`, `selectRepeated`) or null; `counts` the draw's Map of id counts
 //   selectRange(activeIds, anchor, id)  v1.4.3: the ids of a Shift+click's range in the arranged Active section, either direction, `null`s left out
@@ -144,6 +145,9 @@ export const WORDS = Object.freeze({
   filesDown: "File storage isn't available right now, so files can't be added.",
   fileNotStored: "Couldn't store the chosen file, so nothing was saved. Your tasks are safe.",
   fileFull: "Couldn't store the chosen file: storage is full. Nothing was saved. Settings › Data shows what uses the space.",
+  // a saved icon whose file is gone or can't be read just now (v1.4.4, item 6)
+  iconGone: "That icon's file is no longer stored. Choose another icon, or save without one.",
+  iconNotRead: "That icon's file can't be read right now. Try again in a moment.",
   unreadableList: "Your saved tasks can't be read, so none are shown. Nothing has been changed.",
   // the marker of a card whose files never moved into storage, and the delete question that card asks
   notStored: 'Files not in storage yet',
@@ -757,11 +761,13 @@ const MOVE_ACTIONS = Object.freeze(['move', 'moveTop', 'moveBottom', 'swap', 'bu
 /**
  * The error text of a refused or failed result, a missing one, or null for a status that is neither. A refused `inline` of one of the four move actions says
  * `moveInline` (v1.4.2: "can't be moved", not "can't be changed"); a refused `repeated` (the store's: an item that shares its id) says `moveRepeated`.
+ * v1.4.4: a refused `file-gone` says `iconGone`, and a failed look for a saved icon's record (`stage: 'look'`) says `iconNotRead`.
  */
-function errorTextOf(result, action) {
+export function errorTextOf(result, action) {
   // The dialog's file failures first: a refusal because file storage is down, a failed put (item 5's `stage: 'files'`) before the store's causes.
   if (result.status === 'refused' && result.reason === 'files') return WORDS.filesDown;
   if (result.status === 'failed' && result.stage === 'files') return result.cause === 'full' ? WORDS.fileFull : WORDS.fileNotStored;
+  if (result.status === 'failed' && result.stage === 'look') return WORDS.iconNotRead;
   switch (result.status) {
     case 'missing':
       return WORDS.missing;
@@ -769,6 +775,7 @@ function errorTextOf(result, action) {
       switch (result.reason) {
         case 'inline': return MOVE_ACTIONS.includes(action) ? WORDS.moveInline : WORDS.inline;
         case 'repeated': return WORDS.moveRepeated;
+        case 'file-gone': return WORDS.iconGone;
         case 'read-only': return readOnlyText(result.why);
         case 'foreign-pending': return WORDS.foreign;
         case 'closed':

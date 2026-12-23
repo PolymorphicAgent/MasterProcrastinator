@@ -20,13 +20,15 @@
 // at 0 or the Undo at 0 or on a Move `noop`, or giving a refusal an Undo; `bulkReasons` ignoring the sort or the filter, the store's reason not first, `bulkNoneActive` when
 // `live` is not 0, `bulkOnlyInline` when only some are inline; `bulkUndoText` answering `bulkUndoBack` for a non-removal or `bulkUndoNone` for a removal; the delete question's skip
 // sentence when `k` is 0.
+// v1.4.4 (item 6): `errorTextOf` not exported; `file-gone` or `stage: 'look'` falling to `failed` or `fileNotStored`; the look checked after the cause
+// (a full or lock-wait look saying the store's cause).
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
   ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason,
-  eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
+  errorTextOf, eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
 const TODAY = '2026-12-19';
@@ -730,6 +732,32 @@ describe('resultText: errors', () => {
     assert.throws(() => resultText('complete', null, 't'), /^TypeError: resultText: /);
     assert.throws(() => resultText('complete', { status: 5 }, 't'), /^TypeError: resultText: /);
     assert.throws(() => resultText('complete', 'written', 't'), /^TypeError: resultText: /);
+  });
+});
+
+describe('a saved icon that is gone or not read (v1.4.4, item 6)', () => {
+  const gone = { status: 'refused', reason: 'file-gone', ids: ['f_a'], ctx: {} };
+  const look = (cause) => ({ status: 'failed', stage: 'look', cause, ctx: {} });
+
+  test('the two sentences are the brief\'s', () => {
+    assert.equal(WORDS.iconGone, "That icon's file is no longer stored. Choose another icon, or save without one.");
+    assert.equal(WORDS.iconNotRead, "That icon's file can't be read right now. Try again in a moment.");
+  });
+
+  test('a task add and edit say them, as an error with no Undo', () => {
+    for (const action of ['add', 'edit']) {
+      assert.deepEqual({ ...resultText(action, gone, 'T') }, { text: WORDS.iconGone, kind: 'error', undo: false }, action);
+      for (const cause of ['unavailable', 'timeout', 'lock', 'full', 'lock-wait']) {
+        assert.deepEqual({ ...resultText(action, look(cause), 'T') }, { text: WORDS.iconNotRead, kind: 'error', undo: false }, `${action} ${cause}`);
+      }
+    }
+  });
+
+  test('errorTextOf is the same rule, and says nothing about a result that is no error', () => {
+    assert.equal(errorTextOf(gone, 'edit'), WORDS.iconGone);
+    assert.equal(errorTextOf(look('timeout'), 'saveIcon'), WORDS.iconNotRead);
+    assert.equal(errorTextOf({ status: 'failed', stage: 'protect', cause: 'full' }, 'saveIcon'), WORDS.full);
+    for (const status of ['written', 'noop']) assert.equal(errorTextOf({ status }, 'add'), null, status);
   });
 });
 
