@@ -14,6 +14,8 @@
 //   S6   a rejected About fetch left unhandled (a page error)
 //   S7   the tabs put inside a scrolling `.dlg-body` (the tablist scrolls away); `.mp-settings` without the `dialog.` prefix (780 px);
 //        the forced-colors block dropped (the swatches' `forced-color-adjust`, the selected tab's border)
+//   S1   (v1.4.4) the None tile not pressed with no default, or the color row drawn with no saved color
+//   S7c  `.tiles` given `flex-wrap: nowrap`
 // v1.3.4: Settings opens with the page's particle control (S1 and S3 fail on a page error when src/main.js stops passing `particles`: S3 also drives
 // the four enabled particle controls with Enter and Space); S4's second page runs without WebGL (`noWebGL`).
 
@@ -26,7 +28,12 @@ import { PRESETS, aboutNudgeLines } from '../../../src/theme/presets.js';
 import { ABOUT_FAILED_TEXT, ABOUT_PREVIEW_NOTE, CLASSIC_TEXT_REAL } from '../../../src/ui/settings/about.js';
 import { CREATED_SWITCH_HINT, CREATED_SWITCH_LABEL, GENERAL_TEXT, SEARCH_SWITCH_HINT, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { EDITOR_NOTE_BEFORE, CUSTOM_BADGE_TEXT } from '../../../src/ui/settings/appearance.js';
-import { noWebGL, searchSwitch, seedFixtureLocal, seedKeys, stampOf, waitBooted } from './support.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { TASK_WORDS } from '../../../src/ui/task-model.js';
+import {
+  defaultColorGroup, defaultIconGroup, noWebGL, noneTile, savedColors, savedIcons, searchSwitch, seedFixtureLocal, seedKeys, seedTiles, stampOf, tilesOf,
+  useThemeColorButton, waitBooted,
+} from './support.js';
 
 guard({
   allow: (testInfo) => (testInfo.title.startsWith('S6. ')
@@ -35,6 +42,7 @@ guard({
 });
 
 const TABS = ['General', 'Appearance', 'Notifications', 'Data', 'About'];
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 async function openReal(page) {
   await seedKeys(page, {});
@@ -89,6 +97,15 @@ test('S1. ⚙️ and ⋯ open Settings; the last tab is remembered; Done, ✕ an
   await expect(search).toHaveAccessibleDescription(SEARCH_SWITCH_HINT);
   await expect(dialog.locator('#settings-panel-general').getByRole('switch').nth(0)).toHaveAccessibleName(CREATED_SWITCH_LABEL);
   await expect(dialog.locator('#settings-panel-general').getByRole('switch').nth(1)).toHaveAccessibleName(SEARCH_SWITCH_LABEL);
+  // Changes on purpose in v1.4.4: General holds two named groups for the defaults of new tasks. On a profile that stores neither a default nor a tile, the
+  // color input says it follows the theme and has no "Use theme color", no color row shows, and the icon's row is the pressed None tile alone
+  const color = defaultColorGroup(dialog);
+  await expect(color.getByLabel(TILE_WORDS.defaultColor, { exact: true })).toHaveAccessibleDescription(TASK_WORDS.themeColor);
+  await expect(savedColors(dialog)).toHaveCount(0);
+  await expect(useThemeColorButton(dialog)).toHaveCount(0);
+  await expect(tilesOf(defaultIconGroup(dialog))).toHaveCount(1);
+  await expect(noneTile(dialog)).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.locator('#settings-panel-general')).toContainText(TILE_WORDS.defaultNote);
   // About, then Done
   await tab(page, 'About').click();
   expect(await selectedTabName(page)).toBe('About');
@@ -397,7 +414,8 @@ test('S6. a failed About fetch: the panel says so and nothing throws', async ({ 
   await expect(dialog.locator('.about')).toHaveCount(0);
   // the other panels still work
   await tab(page, 'General').click();
-  await expect(dialog.locator('#settings-panel-general .hint-line')).toBeVisible();
+  // Changes on purpose in v1.4.4: General has more than one hint line (the default icon's and the defaults' too), so the shortcuts' line is named by its text
+  await expect(dialog.locator('#settings-panel-general .hint-line').filter({ hasText: GENERAL_TEXT })).toBeVisible();
   expect(errors, 'no page error').toEqual([]);
 });
 
@@ -475,6 +493,38 @@ test('S7. layout: a column left of the panel at 1440, a row above it at 390; one
   expect(narrow.scrolled.tabs.y).toBeGreaterThanOrEqual(0);
   expect(narrow.scrolled.tabs.bottom).toBeLessThanOrEqual(narrow.scrolled.viewport.height);
   expect(narrow.scrolled.panelScroll, 'it is the panel that scrolls').toBeGreaterThan(0);
+});
+
+// Changes on purpose in v1.4.4: General holds rows of saved tiles, which wrap inside the panel
+test('S7c. General with many saved colors, saved icons and both defaults: the tile rows wrap and the panel does not scroll sideways, down to 320 px', async ({ page }) => {
+  const colors = ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666', '#777777', '#888888', '#999999', '#aaaaaa', '#bbbbbb', '#cccccc'];
+  const files = Array.from({ length: 10 }, (_, i) => ({ id: `f_s7cicon${i}`, name: `icon-${i}.png`, type: 'image/png', base64: PNG }));
+  await seedKeys(page, {});
+  await seedTiles(page, { colors, icons: files.map((f) => f.id), defaultColor: colors[0], defaultIconId: files[0].id, files });
+  await page.goto(REAL_URL);
+  expect(await waitBooted(page)).toBe('ready');
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+    const dialog = await openSettings(page);
+    await tab(page, 'General').click();
+    await expect(tilesOf(savedColors(dialog))).toHaveCount(colors.length);
+    await expect(tilesOf(savedIcons(dialog))).toHaveCount(files.length + 1); // None first
+    await expect(useThemeColorButton(dialog)).toBeVisible();
+    const m = await page.locator('#settings-panel-general').evaluate((panel) => {
+      const right = panel.getBoundingClientRect().right;
+      const tiles = [...panel.querySelectorAll('button.tile')];
+      return {
+        scroll: panel.scrollWidth, client: panel.clientWidth,
+        outside: tiles.filter((t) => t.getBoundingClientRect().right > right + 0.5).length,
+        lines: new Set(tiles.map((t) => Math.round(t.getBoundingClientRect().top))).size,
+      };
+    });
+    expect(m.scroll, `the panel does not scroll sideways at ${width}`).toBe(m.client);
+    expect(m.outside, `every tile is inside the panel at ${width}`).toBe(0);
+    if (width <= 390) expect(m.lines, `the two rows wrap at ${width}`).toBeGreaterThan(2);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
 });
 
 test('S7b. forced colors: the swatches keep their colors and the selected tab stays marked', async ({ page, browserName }) => {

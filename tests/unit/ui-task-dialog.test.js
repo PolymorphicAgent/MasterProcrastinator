@@ -9,6 +9,11 @@
 // dropped from a stored row's ✕; only the clicked row marked for a shared file id; no focus move after a staged row's ✕; `close` not forgetting the dialog at once.
 // v1.4.2 (`insert`): the caller's place object sent; no copy at open or at send; `top` kept beside the place; the insert-with-a-view check dropped; the event heading left plain; the 50 cap off by
 // one; position 0 or a non-safe integer allowed; a non-string id allowed.
+// v1.4.4 (tiles and defaults): a default applied before the snapshot; `colorTouched` not set by a default or a tile; no wait for a running tile call; `fromDefault`
+// ignored, or not ended by a tile pick or by Upload; a pick thrown away when the default's pending file read finds no record; no retry without the default; no
+// silent drop of a default with no picture; the stored icon's tile staged; the chosen file not replaced
+// by the tile's; the replacement without the same-file check; two tile calls at once; a tile control live in flight; no focus on the restored tile, or the focus
+// pulled back; no redraw on `mp.tiles`; the subscription kept after the close; Remove icon leaving the focus on a hidden button.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -16,7 +21,12 @@ import { listView } from '../../src/core/schema.js';
 import { openTaskDialog, taskDialogState } from '../../src/ui/dialog-task.js';
 import { WORDS } from '../../src/ui/list-model.js';
 import { TASK_WORDS as W, leadLabel } from '../../src/ui/task-model.js';
+import { TILE_WORDS } from '../../src/ui/tile-model.js';
 import { SWATCHES } from '../../src/theme/presets.js';
+import { showToast } from '../../src/ui/toasts.js';
+import { saveColorTile } from '../../src/core/tiles.js';
+import { finish, item, settle, storeWorld } from '../helpers/store-world.js';
+import { sealedLocal } from '../helpers/seal.js';
 
 // ---------- a fake document ----------
 
@@ -58,6 +68,9 @@ class El {
     this.raw = '';
     this.readOnly = false;
     this.disabled = false;
+    // v1.4.4: a color tile takes its color through `style.setProperty` (usercolor.js)
+    const custom = new Map();
+    hidden(this, 'style', { map: custom, setProperty: (k, v) => custom.set(k, String(v)), removeProperty: (k) => custom.delete(k) });
     this.classList = {
       add: (...n) => { for (const c of n) if (!this.classes.includes(c)) this.classes.push(c); },
       remove: (...n) => { this.classes = this.classes.filter((c) => !n.includes(c)); },
@@ -321,14 +334,30 @@ function fakeCache() {
 
 const READY = Object.freeze({ phase: 'ready', readOnly: null, files: 'available', busy: false, inline: Object.freeze({ count: 0, causes: [], moving: false }), pendingForeign: null });
 
-/** A scriptable store: views of a raw list, `itemJSON`, a state, and a file store over `records`. */
-function fakeStore(list, { state = READY, records = {} } = {}) {
+/**
+ * A scriptable store: views of a raw list, `itemJSON`, a state, and a file store over `records`. v1.4.4: `group` answers the raw strings of `groups`,
+ * `on` keeps the `change` listeners (`emit` calls them); the dialog's tile writes are tested over the real store (`realWorld` below), so `mutateKey`
+ * and `run` only fail loudly here.
+ */
+function fakeStore(list, { state = READY, records = {}, groups = {} } = {}) {
+  const listeners = new Set();
   const s = {
     list,
     st: state,
     records,
+    groups,
+    listeners,
     tasks: () => ({ views: listView(s.list) }),
     state: () => s.st,
+    group: (key) => ({ raw: s.groups[key] ?? null, state: 'ok' }),
+    on: (name, fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    emit: (what) => { for (const fn of [...listeners]) fn({ what }); },
+    mutateKey: () => { throw new Error('fakeStore has no writes'); },
+    run: () => { throw new Error('fakeStore has no writes'); },
+    track: (p) => p,
     itemJSON: (i) => (s.list[i] !== undefined && s.list[i] !== null && typeof s.list[i] === 'object' ? JSON.stringify(s.list[i]) : null),
     fileStore: () => (s.st.files === 'available' ? { get: async (id) => s.records[id] } : null),
   };
@@ -346,8 +375,10 @@ beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
 afterEach(async () => {
   // a dialog a test left open is closed, so the next test starts with none
   if (last !== null) for (const rec of last.dialogs.opened) if (rec.closed === null) rec.handle.close('cleanup');
-  last = null;
   await microtasks();
+  // toasts.js keeps the last toast: end it in this mock session, or a later session's `clearTimeout` of the old handle cancels a new timer
+  if (last !== null) showToast(last.doc, { text: 'end', timeoutMs: Infinity }).close();
+  last = null;
   mock.timers.reset();
 });
 let last = null;
@@ -356,9 +387,9 @@ let last = null;
  * Open a dialog over a fake world. `scripts.save` is what the recording `save` answers (a function of the request, or a result); the default is a written
  * result with the id of the item (`t_new` for a new one).
  */
-function open({ list = [raw('a')], view, reason = null, state, records = {}, save, kind, today, insert } = {}) {
+function open({ list = [raw('a')], view, reason = null, state, records = {}, groups, save, kind, today, insert } = {}) {
   const doc = fakeDoc();
-  const store = fakeStore(list, { state, records });
+  const store = fakeStore(list, { state, records, groups });
   const dialogs = fakeDialogs(doc);
   const cache = fakeCache();
   const saves = [];
@@ -1404,12 +1435,13 @@ describe('events: the segment', () => {
   });
 
   // Changes on purpose in v1.4.1 (item 9): Remind me (the presets, the ×s, the amount, the unit, ＋ Add) sits between the time row and Color
+  // Changes on purpose in v1.4.4 (item 9): + Save current follows Color (and, for a task, the Icon field's, before Upload…)
   test('the tab order of an event is Title, Task, Event, Location, date, start, end, the presets, the ×s, amount, unit, ＋ Add, Color, then the description and the files', () => {
     const f = open({ list: [evRaw('a')] });
     const order = tabOrder(f);
     assert.deepEqual(order.slice(0, 7), [W.title, W.kindTask, W.kindEvent, W.location, W.eventDate, W.startTime, W.endTime]);
     assert.deepEqual(order.slice(7, 12), [leadLabel(1440), leadLabel(60), W.customAmount, W.customUnit, W.addLead], 'the presets, then the custom row (no chips)');
-    assert.deepEqual(order.slice(12), [W.eventColor, 'description', W.addFiles, W.cancel, W.save], 'then Color, the description, the files and the buttons (the icon controls are hidden)');
+    assert.deepEqual(order.slice(12), [W.eventColor, TILE_WORDS.saveCurrentColor, 'description', W.addFiles, W.cancel, W.save], 'then Color, the description, the files and the buttons (the icon controls are hidden)');
     assert.equal(order.includes(W.upload), false, 'the Icon field is hidden for an event');
   });
 
@@ -1417,7 +1449,7 @@ describe('events: the segment', () => {
     const f = open({ list: [raw('a', { due: '2026-12-19', dueTime: '14:00', reminders: [5, 60, 1440, 2880], iconId: 'f_ic' })], records: { f_ic: { id: 'f_ic', blob: new Blob(['x']), name: 'i.png', type: 'image/png' } } });
     assert.deepEqual(tabOrder(f), [
       W.title, W.kindTask, W.kindEvent, W.due, W.dueTimeLabel, leadLabel(1440), leadLabel(60), W.removeLead(leadLabel(5)), W.removeLead(leadLabel(2880)), W.customAmount, W.customUnit, W.addLead,
-      W.taskColor, W.upload, W.removeIcon, 'description', W.addFiles, W.cancel, W.save,
+      W.taskColor, TILE_WORDS.saveCurrentColor, TILE_WORDS.saveCurrentIcon, W.upload, W.removeIcon, 'description', W.addFiles, W.cancel, W.save,
     ]);
   });
 
@@ -2329,6 +2361,742 @@ describe('v1.4.2: insert, the dialog opened from an insert line', () => {
       const ok = open({ view: null, insert });
       assert.equal(taskDialogState().open, 'new');
       ok.handle.close('x');
+    }
+  });
+});
+
+// ---------- v1.4.4: the saved tiles and the defaults (items 9 and 10) ----------
+//
+// Two worlds: the fake store above for what only the dialog decides (a recording `save`, the raw `mp.settings` and `mp.tiles`), and the real store over
+// the fakes of tests/helpers/store-world.js, with the real `saveTask` and core/tiles.js, for what a tile call writes. The store's timers and the fakes'
+// delays run on `mock.timers`.
+
+const ICON = 'f_icon0000001';
+const ICON2 = 'f_icon0000002';
+const ICON3 = 'f_icon0000003';
+const DEFAULT = 'f_dflt0000001';
+const PURPLE = SWATCHES[0].value;
+const rec = (id, name = `${id}.png`) => [id, { id, name, type: 'image/png' }];
+const RECORDS = Object.fromEntries([rec(ICON), rec(ICON2), rec(ICON3), rec(DEFAULT, 'def.png')]);
+const TILES = JSON.stringify({ colors: ['#ff0000', PURPLE], icons: [ICON, ICON2] });
+
+/** The row of a fake dialog named `label`, and its tiles and ×. */
+const rowOf = (f, label) => f.element.find((n) => n.getAttribute('role') === 'group' && n.getAttribute('aria-label') === label)[0] ?? null;
+const colorRowOf = (f) => rowOf(f, TILE_WORDS.savedColors);
+const iconRowOf = (f) => rowOf(f, TILE_WORDS.savedIcons);
+const tilesOf = (row) => row.byClass('tile');
+const crossesOf = (row) => row.byClass('tx');
+const pressedOf = (row) => tilesOf(row).map((t) => t.getAttribute('aria-pressed'));
+const saveColorBtn = (f) => f.btnByLabel(TILE_WORDS.saveCurrentColor);
+const saveIconBtn = (f) => f.btnByLabel(TILE_WORDS.saveCurrentIcon);
+const useTheme = (f) => f.btn(TILE_WORDS.useTheme);
+const captionOf = (f) => f.element.byClass('task-icon-caption')[0].textContent;
+const noteOf = (f) => f.element.byClass('task-color-note')[0];
+const tilesHintOf = (f) => f.element.find((n) => n.textContent === TILE_WORDS.hint)[0];
+const byId = (f, id) => f.element.find((n) => n.id === id)[0];
+const settingsOf = (extra) => ({ 'mp.settings': JSON.stringify(extra), 'mp.tiles': TILES });
+const withTiles = (opts = {}) => open({ records: RECORDS, groups: { 'mp.tiles': TILES }, ...opts });
+const newWithDefaults = (extra = { defaultColor: '#00ff00', defaultIconId: DEFAULT }, opts = {}) => open({ view: null, records: RECORDS, groups: settingsOf(extra), ...opts });
+
+describe('v1.4.4: the tile rows of the dialog', () => {
+  test('New and Edit have both rows with + Save current, the Color field spans the row; View has none', async () => {
+    for (const view of [null, undefined]) {
+      const f = withTiles({ view });
+      await microtasks();
+      assert.equal(tilesOf(colorRowOf(f)).length, 2);
+      assert.equal(tilesOf(iconRowOf(f)).length, 2);
+      assert.equal(saveColorBtn(f).textContent, TILE_WORDS.saveCurrent);
+      assert.equal(saveIconBtn(f).textContent, TILE_WORDS.saveCurrent);
+      assert.equal(f.color.parentNode.parentNode.classList.contains('span2'), true);
+      f.handle.close('x');
+      await microtasks();
+    }
+    const v = withTiles({ reason: WORDS.inline });
+    await microtasks();
+    assert.equal(v.element.byClass('tiles').length, 0);
+    assert.equal(v.element.byClass('tile').length, 0);
+    assert.equal(saveColorBtn(v), null);
+    assert.equal(tilesHintOf(v), undefined);
+    assert.equal(v.color.parentNode.parentNode.classList.contains('span2'), false);
+    assert.equal(v.store.listeners.size, 0, 'View follows nothing');
+  });
+
+  test('a color tile sets the input, counts as a pick (even the shown value) and hides the note; no tile is pressed while the note shows', async () => {
+    const f = withTiles({ view: null });
+    assert.deepEqual(pressedOf(colorRowOf(f)), ['false', 'false'], 'the input shows the placeholder color: its tile is not pressed');
+    tilesOf(colorRowOf(f))[1].click();
+    assert.equal(noteOf(f).hidden, true);
+    assert.equal(f.color.value, PURPLE);
+    assert.deepEqual(pressedOf(colorRowOf(f)), ['false', 'true']);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves[0].fields.color, PURPLE, 'written although it equals the shown value');
+  });
+
+  test('the pressed tile follows the input, on a typed pick too', async () => {
+    const f = withTiles({ list: [raw('a', { color: '#abcdef' })] });
+    assert.deepEqual(pressedOf(colorRowOf(f)), ['false', 'false']);
+    f.color.value = '#ff0000';
+    f.color.fire('input');
+    assert.deepEqual(pressedOf(colorRowOf(f)), ['true', 'false']);
+    f.handle.close('x');
+    const g = withTiles({ list: [raw('a', { color: '#f00' })] });
+    assert.deepEqual(pressedOf(colorRowOf(g)), ['true', 'false'], 'the same color in another spelling');
+  });
+
+  test('an icon tile stages the stored file: its caption, its picture and pressed state, and Save sends { id }', async () => {
+    const f = withTiles({ list: [raw('a')] });
+    await microtasks();
+    assert.equal(captionOf(f), W.noIcon);
+    tilesOf(iconRowOf(f))[1].click();
+    await microtasks();
+    assert.equal(captionOf(f), TILE_WORDS.savedIconCaption);
+    assert.deepEqual(pressedOf(iconRowOf(f)), ['false', 'true']);
+    assert.equal(f.element.byClass('task-icon')[0].src, `blob:display-${ICON2}`);
+    assert.equal(f.btn(W.removeIcon).hidden, false);
+    await f.save();
+    assert.deepEqual(f.saves[0].files.icon, { id: ICON2 });
+    assert.deepEqual(f.saves[0].fields, {}, 'Edit with only a tile picked writes');
+  });
+
+  test('the stored icon\'s own tile takes a change back; the pressed tile is the current icon\'s, none for a chosen file', async () => {
+    const f = withTiles({ list: [raw('a', { iconId: ICON })] });
+    assert.deepEqual(pressedOf(iconRowOf(f)), ['true', 'false']);
+    tilesOf(iconRowOf(f))[1].click();
+    assert.deepEqual(pressedOf(iconRowOf(f)), ['false', 'true']);
+    tilesOf(iconRowOf(f))[0].click();
+    assert.equal(captionOf(f), W.currentIcon);
+    assert.deepEqual(pressedOf(iconRowOf(f)), ['true', 'false']);
+    await f.save();
+    assert.equal(f.saves.length, 0, 'nothing to write');
+    f.handle.close('x');
+    const g = withTiles({ list: [raw('a', { iconId: ICON })] });
+    pick(g.iconInput(), [file('a.png', 'image/png')]);
+    assert.deepEqual(pressedOf(iconRowOf(g)), ['false', 'false']);
+    g.btn(W.removeIcon).click(); // drops the file
+    g.btn(W.removeIcon).click(); // removes the stored icon
+    assert.deepEqual(pressedOf(iconRowOf(g)), ['false', 'false']);
+    tilesOf(iconRowOf(g))[0].click(); // its own tile: the removal is taken back
+    await g.save();
+    assert.equal(g.saves.length, 0);
+  });
+
+  test('Remove icon on a picked tile only drops it, and when it hides itself while it holds the focus, the focus goes to Upload…', async () => {
+    const f = withTiles({ list: [raw('a')] });
+    tilesOf(iconRowOf(f))[0].click();
+    const remove = f.btn(W.removeIcon);
+    remove.focus();
+    remove.click();
+    assert.equal(captionOf(f), W.noIcon);
+    assert.equal(remove.hidden, true);
+    assert.equal(f.doc.activeElement, f.btn(W.upload));
+    f.handle.close('x');
+    const g = withTiles({ list: [raw('a', { iconId: ICON })] });
+    tilesOf(iconRowOf(g))[1].click();
+    const back = g.btn(W.removeIcon);
+    back.focus();
+    back.click();
+    assert.equal(captionOf(g), W.currentIcon, 'the stored icon again');
+    assert.equal(g.doc.activeElement, back, 'the button stays, and so does the focus');
+  });
+
+  test('the hint has its own row after the Icon field and shows while a visible row holds a tile', async () => {
+    const f = withTiles({ view: null });
+    const grid = f.element.byClass('fgrid')[0].children;
+    assert.equal(grid.indexOf(tilesHintOf(f)), grid.findIndex((n) => n.classList.contains('task-only')) + 1);
+    assert.equal(tilesHintOf(f).hidden, false);
+    f.handle.close('x');
+    const g = open({ view: null });
+    assert.equal(tilesHintOf(g).hidden, true, 'no tile');
+    g.handle.close('x');
+    const h = open({ view: null, records: RECORDS, groups: { 'mp.tiles': JSON.stringify({ icons: [ICON] }) } });
+    assert.equal(tilesHintOf(h).hidden, false);
+    h.kindBtn(W.kindEvent).click();
+    assert.equal(tilesHintOf(h).hidden, true, 'an event shows no Icon field');
+    h.kindBtn(W.kindTask).click();
+    assert.equal(tilesHintOf(h).hidden, false);
+  });
+
+  test('with file storage down the icon tiles, their × and + Save current are blocked with the visible reason; the colors are not', async () => {
+    const f = withTiles({ list: [raw('a', { iconId: ICON })], state: { ...READY, files: 'unavailable' } });
+    await microtasks();
+    const hint = byId(f, saveIconBtn(f).getAttribute('aria-describedby'));
+    assert.equal(hint.textContent, TILE_WORDS.iconsDown);
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.classList.contains('hint-line'), true);
+    for (const b of [...tilesOf(iconRowOf(f)), ...crossesOf(iconRowOf(f)), saveIconBtn(f)]) assert.equal(b.getAttribute('aria-disabled'), 'true');
+    for (const b of [...tilesOf(colorRowOf(f)), ...crossesOf(colorRowOf(f)), saveColorBtn(f)]) assert.equal(b.getAttribute('aria-disabled'), null);
+    saveIconBtn(f).click();
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.iconsDown]);
+    tilesOf(iconRowOf(f))[0].click();
+    crossesOf(iconRowOf(f))[0].click();
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.iconsDown], 'the fake store would fail on a write');
+    f.handle.close('x');
+    const up = withTiles({ list: [raw('a', { iconId: ICON })] });
+    assert.equal(up.element.find((n) => n.textContent === TILE_WORDS.iconsDown)[0].hidden, true);
+  });
+
+  test('with no current icon + Save current is blocked, described by the caption, and says Choose an icon first.', async () => {
+    const f = withTiles({ list: [raw('a')] });
+    const b = saveIconBtn(f);
+    assert.equal(b.getAttribute('aria-disabled'), 'true');
+    assert.equal(b.getAttribute('title'), TILE_WORDS.chooseIcon);
+    assert.equal(byId(f, b.getAttribute('aria-describedby')), f.element.byClass('task-icon-caption')[0]);
+    b.click();
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.chooseIcon]);
+    tilesOf(iconRowOf(f))[0].click();
+    assert.equal(b.getAttribute('aria-disabled'), null);
+    assert.equal(b.getAttribute('title'), null);
+    assert.equal(b.getAttribute('aria-describedby'), null);
+  });
+
+  test('Enter on a tile saves nothing; Ctrl+Enter on one still saves', async () => {
+    const f = withTiles({ list: [raw('a')] });
+    f.title.value = 'T';
+    const tile = tilesOf(colorRowOf(f))[0];
+    assert.equal(tile.key('Enter').defaultPrevented, false, 'the browser clicks the tile');
+    await microtasks();
+    assert.equal(f.saves.length, 0);
+    tile.key('Enter', { ctrlKey: true });
+    await microtasks();
+    assert.equal(f.saves.length, 1);
+  });
+
+  test('the rows follow the store\'s change for mp.tiles only, and the dialog stops listening when it closes', async () => {
+    const f = withTiles({ view: null });
+    f.store.groups['mp.tiles'] = JSON.stringify({ colors: ['#010101'] });
+    f.store.emit('tasks');
+    assert.equal(tilesOf(colorRowOf(f)).length, 2);
+    f.store.emit('mp.tiles');
+    assert.deepEqual(tilesOf(colorRowOf(f)).map((t) => t.getAttribute('aria-label')), [TILE_WORDS.colorTile('#010101')]);
+    f.handle.close('x');
+    await microtasks();
+    assert.equal(f.store.listeners.size, 0);
+  });
+
+  test('while a Save is in flight a pick, a removal, + Save current and Use theme color do nothing', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = newWithDefaults({ defaultColor: '#00ff00' }, { save: async () => { await gate; return { status: 'failed', cause: 'full', ctx: {}, fileIds: [] }; } });
+    f.title.value = 'T';
+    const attempt = f.save();
+    tilesOf(colorRowOf(f))[0].click();
+    tilesOf(iconRowOf(f))[0].click();
+    useTheme(f).click();
+    crossesOf(colorRowOf(f))[0].click();
+    crossesOf(iconRowOf(f))[0].click();
+    saveColorBtn(f).click();
+    saveIconBtn(f).click();
+    await microtasks();
+    assert.equal(f.color.value, '#00ff00');
+    assert.equal(captionOf(f), W.noIcon);
+    assert.deepEqual(f.doc.toastTexts(), []);
+    release();
+    await attempt;
+    assert.deepEqual(f.doc.toastTexts(), [WORDS.full]);
+    f.handle.close('x');
+    await microtasks();
+    // a blocked control says nothing either while the Save runs
+    let free;
+    const held = new Promise((r) => { free = r; });
+    const g = withTiles({ view: null, state: { ...READY, files: 'unavailable' }, save: async () => { await held; return { status: 'noop', ctx: {}, fileIds: [] }; } });
+    g.title.value = 'T';
+    const second = g.save();
+    tilesOf(iconRowOf(g))[0].click();
+    crossesOf(iconRowOf(g))[0].click();
+    saveIconBtn(g).click();
+    assert.deepEqual(g.doc.toastTexts(), []);
+    free();
+    await second;
+  });
+});
+
+describe('v1.4.4: the defaults of a New', () => {
+  test('the color and the icon are applied after the snapshot and sent; the captions and the pressed tile say which', async () => {
+    const f = newWithDefaults();
+    await microtasks();
+    assert.equal(f.color.value, '#00ff00');
+    assert.equal(noteOf(f).hidden, true);
+    assert.equal(captionOf(f), TILE_WORDS.defaultIconCaption);
+    assert.equal(f.element.byClass('task-icon')[0].src, `blob:display-${DEFAULT}`);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves[0].fields.color, '#00ff00');
+    assert.deepEqual(f.saves[0].files.icon, { id: DEFAULT });
+  });
+
+  test('a default equal to the shown purple is still sent; every New takes them (an insert line too)', async () => {
+    for (const opts of [{}, { insert: { place: { before: [], after: ['a'] }, position: 1 } }]) {
+      const f = newWithDefaults({ defaultColor: PURPLE }, opts);
+      f.title.value = 'T';
+      await f.save();
+      assert.equal(f.saves[0].fields.color, PURPLE);
+      f.handle.close('x');
+      await microtasks();
+    }
+  });
+
+  test('an event takes the color only; Event to Task writes the waiting icon', async () => {
+    const f = newWithDefaults(undefined, { kind: 'event', today: '2026-12-19' });
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves[0].fields.color, '#00ff00');
+    assert.equal(f.saves[0].files.icon, null);
+    f.handle.close('x');
+    await microtasks();
+    const g = newWithDefaults(undefined, { kind: 'event', today: '2026-12-19' });
+    g.title.value = 'T';
+    g.kindBtn(W.kindTask).click();
+    await g.save();
+    assert.deepEqual(g.saves[0].files.icon, { id: DEFAULT });
+  });
+
+  test('Edit, View and Save as new get no default', async () => {
+    const f = open({ list: [raw('a')], records: RECORDS, groups: settingsOf({ defaultColor: '#00ff00', defaultIconId: DEFAULT }), save: (req) => (req.mode === 'edit' ? { status: 'missing', fileIds: [] } : { status: 'written', id: 't_new', ctx: {}, fileIds: [] }) });
+    assert.equal(f.color.value, PURPLE);
+    assert.equal(captionOf(f), W.noIcon);
+    assert.equal(useTheme(f), null);
+    f.title.value = 'T';
+    await f.save();
+    await f.dialogs.opened[1].click('new');
+    assert.equal(Object.hasOwn(f.saves[1].fields, 'color'), false);
+    assert.equal(f.saves[1].files.icon, null);
+  });
+
+  test('Remove icon leaves the default icon out of this one task', async () => {
+    const f = newWithDefaults();
+    f.btn(W.removeIcon).click();
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves[0].files.icon, null);
+    assert.equal(f.saves.length, 1);
+  });
+
+  test('a default icon that can\'t be shown is left out without a word: file storage down, or no record', async () => {
+    const down = newWithDefaults(undefined, { state: { ...READY, files: 'unavailable' } });
+    down.title.value = 'T';
+    await down.save();
+    assert.equal(down.saves[0].files.icon, null);
+    down.handle.close('x');
+    await microtasks();
+    const gone = newWithDefaults(undefined, { records: {} });
+    await microtasks();
+    assert.equal(captionOf(gone), W.noIcon);
+    assert.deepEqual(gone.doc.toastTexts(), []);
+    gone.title.value = 'T';
+    await gone.save();
+    assert.equal(gone.saves[0].files.icon, null);
+    assert.equal(gone.saves.length, 1);
+  });
+
+  const refusals = [
+    ['file-gone', { status: 'refused', reason: 'file-gone', ids: [DEFAULT] }, WORDS.iconGone],
+    ['files', { status: 'refused', reason: 'files' }, WORDS.filesDown],
+    ['a failed look', { status: 'failed', cause: 'unknown', stage: 'look' }, WORDS.iconNotRead],
+  ];
+  const answers = (first, second = { status: 'written', id: 't_new' }) => {
+    let calls = 0;
+    return () => ({ ctx: {}, fileIds: [], ...(calls++ === 0 ? first : second) });
+  };
+
+  test('a save the untouched default makes fail is sent once more without it, with no word', async () => {
+    for (const [label, result] of refusals) {
+      const f = newWithDefaults(undefined, { save: answers(result) });
+      f.title.value = 'T';
+      await f.save();
+      assert.equal(f.saves.length, 2, label);
+      assert.deepEqual(f.saves[0].files.icon, { id: DEFAULT });
+      assert.equal(f.saves[1].files.icon, null);
+      assert.deepEqual({ ...f.saves[1].fields }, { ...f.saves[0].fields });
+      assert.deepEqual(f.doc.toastTexts(), [], label);
+      assert.equal(f.rec.closed, 'saved');
+    }
+  });
+
+  test('the second try keeps the other staged files, and its result is handled as usual', async () => {
+    const f = newWithDefaults(undefined, { save: answers(refusals[0][1], { status: 'failed', cause: 'full' }) });
+    const att = file('a.txt');
+    pick(f.filesInput(), [att]);
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[1].files.attachments, [att]);
+    assert.deepEqual(f.doc.toastTexts(), [WORDS.full]);
+    assert.equal(f.rec.closed, null);
+  });
+
+  test('a picked icon is never dropped this way: the refusal is said, and after file-gone the next Save works without it', async () => {
+    for (const [label, result, words] of refusals) {
+      const f = newWithDefaults(undefined, { save: answers(result) });
+      tilesOf(iconRowOf(f))[0].click();
+      f.title.value = 'T';
+      await f.save();
+      assert.equal(f.saves.length, 1, label);
+      assert.deepEqual(f.doc.toastTexts(), [words], label);
+      assert.equal(f.rec.closed, null);
+      const gone = result.reason === 'file-gone';
+      assert.equal(captionOf(f), gone ? W.noIcon : TILE_WORDS.savedIconCaption, label);
+      await f.save();
+      assert.deepEqual(f.saves[1].files.icon, gone ? null : { id: ICON }, label);
+      f.handle.close('x');
+      await microtasks();
+    }
+  });
+
+  test('a tile picked while the default\'s file is still being read stays when the read finds no record', async () => {
+    let release;
+    const read = new Promise((resolve) => { release = resolve; });
+    const f = newWithDefaults({ defaultIconId: DEFAULT }, { records: { ...RECORDS, [DEFAULT]: read } });
+    await microtasks();
+    tilesOf(iconRowOf(f))[0].click();
+    release(undefined);
+    await microtasks();
+    assert.equal(captionOf(f), TILE_WORDS.savedIconCaption);
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[0].files.icon, { id: ICON });
+  });
+
+  test('a picture uploaded over the default is never dropped: a `files` refusal is said, the dialog stays and keeps it', async () => {
+    const f = newWithDefaults(undefined, { save: answers(refusals[1][1]) });
+    await microtasks();
+    const mine = file('mine.png', 'image/png');
+    pick(f.iconInput(), [mine]);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves.length, 1, 'no second try without it, so nothing is written');
+    assert.equal(f.saves[0].files.icon, mine);
+    assert.deepEqual(f.doc.toastTexts(), [WORDS.filesDown]);
+    assert.equal(f.rec.closed, null);
+    assert.equal(captionOf(f), 'mine.png');
+  });
+
+  test('a picked tile whose file is gone: Edit brings back the stored icon; Save as new drops it too', async () => {
+    const f = withTiles({ list: [raw('a', { iconId: ICON })], save: (req) => (req.mode === 'edit' ? { status: 'missing', fileIds: [] } : { status: 'refused', reason: 'file-gone', ids: [ICON2], ctx: {}, fileIds: [] }) });
+    tilesOf(iconRowOf(f))[1].click();
+    await f.save();
+    await f.dialogs.opened[1].click('new');
+    assert.deepEqual(f.saves[1].files.icon, { id: ICON2 });
+    assert.equal(captionOf(f), W.currentIcon);
+    assert.deepEqual(f.doc.toastTexts(), [WORDS.iconGone]);
+  });
+
+  test('a picked tile ends the default: the same tile picked by hand is not left out', async () => {
+    const f = newWithDefaults({ defaultIconId: ICON }, { save: answers(refusals[0][1]) });
+    tilesOf(iconRowOf(f))[0].click();
+    assert.equal(captionOf(f), TILE_WORDS.savedIconCaption);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves.length, 1);
+  });
+
+  test('Use theme color: only in a New that opened with a default color and while a color counts as picked; it sends none', async () => {
+    const plain = open({ view: null, groups: { 'mp.tiles': TILES } });
+    tilesOf(colorRowOf(plain))[0].click();
+    assert.equal(useTheme(plain), null);
+    plain.handle.close('x');
+    await microtasks();
+    const f = newWithDefaults({ defaultColor: '#00ff00' });
+    const b = useTheme(f);
+    assert.equal(b.hidden, false);
+    b.focus();
+    b.click();
+    assert.equal(f.color.value, PURPLE, 'the snapshot\'s color, not the default');
+    assert.equal(noteOf(f).hidden, false);
+    assert.equal(b.hidden, true);
+    assert.equal(f.doc.activeElement, f.color);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(Object.hasOwn(f.saves[0].fields, 'color'), false);
+    f.handle.close('x');
+    await microtasks();
+    const g = newWithDefaults({ defaultColor: '#00ff00' });
+    useTheme(g).click();
+    tilesOf(colorRowOf(g))[0].click();
+    assert.equal(useTheme(g).hidden, false, 'a color picked again');
+  });
+});
+
+describe('v1.4.4: a tile call over the real store', () => {
+  const stores = [];
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  });
+  afterEach(async () => {
+    const closes = stores.splice(0).map((s) => s.close());
+    await finish(Promise.all(closes), 120_000);
+  });
+
+  async function realWorld({ list = [item('t_a')], tiles = null, settings = null, files = [] } = {}) {
+    const initial = { ...sealedLocal(JSON.stringify(list)) };
+    if (tiles !== null) initial['mp.tiles'] = JSON.stringify(tiles);
+    if (settings !== null) initial['mp.settings'] = JSON.stringify(settings);
+    const w = storeWorld({ initial, files });
+    const tab = w.tab('A');
+    stores.push(tab.store);
+    await finish(tab.store.load(), 400);
+    await tab.store.idle();
+    return { w, store: tab.store };
+  }
+
+  /** The dialog over the real store and the real `saveTask`; `view` an index of the list, or null for New. */
+  function openOn(store, { view = null, kind, today } = {}) {
+    const doc = fakeDoc();
+    const dialogs = fakeDialogs(doc);
+    const cache = fakeCache();
+    const reports = [];
+    const handle = openTaskDialog(doc, {
+      store, raster: { svg() {}, bitmap() {} }, report: (...a) => reports.push(a), view: view === null ? null : store.tasks().views[view], kind, today,
+      dialogs: { openDialog: dialogs.openDialog, topDialog: dialogs.topDialog }, cache: cache.make,
+    });
+    const f = {
+      doc, store, dialogs, reports, handle, rec: dialogs.opened[0], element: handle.element,
+      get title() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'text')[0]; },
+      get color() { return handle.element.find((n) => n.tagName === 'INPUT' && n.type === 'color')[0]; },
+      btn: (label) => handle.element.find((n) => n.tagName === 'BUTTON' && n.textContent === label)[0] ?? null,
+      btnByLabel: (label) => handle.element.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === label)[0] ?? null,
+      iconInput: () => handle.element.find((n) => n.tagName === 'INPUT' && n.accept === 'image/*')[0],
+      toasts: () => doc.getElementById('toasts'),
+      undo: () => doc.getElementById('toasts').byClass('toast-action')[0],
+      save: () => dialogs.opened[0].click('save'),
+    };
+    last = f;
+    return f;
+  }
+
+  const json = (w, key) => JSON.parse(w.read(key) ?? 'null');
+  const fileKeys = (w) => w.records().map(([k]) => k).filter((k) => k.startsWith('f_')).sort();
+  const listOf = (w) => json(w, 'hw.tasks');
+  const lastPuts = (w) => w.fake.log.filter((e) => e.ops?.includes('put') && (e.keys ?? []).some((k) => typeof k === 'string' && k.startsWith('f_'))).length;
+  const step = () => settle(200);
+  /** Drive a call to its end in short steps, so that the toast it ends with is still on the page. */
+  const drive = async (promise) => {
+    let done = false;
+    promise.then(() => { done = true; }, () => { done = true; });
+    for (let i = 0; i < 300 && !done; i++) await settle(500);
+    assert.equal(done, true, 'the call ended');
+  };
+  const picture = () => new File(['png'], 'cat.png', { type: 'image/png' });
+  const holdPuts = (afterMs) => ({ op, key }) => (op === 'put' && typeof key === 'string' && key.startsWith('f_') ? { kind: 'late', afterMs } : undefined);
+
+  test('+ Save current writes the shown color at once, says so, and Already saved after; Cancel keeps the tile', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    f.color.value = '#123456';
+    f.color.fire('input');
+    saveColorBtn(f).click();
+    await step();
+    assert.deepEqual(json(w, 'mp.tiles'), { colors: ['#123456'] });
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.colorSaved]);
+    assert.deepEqual(pressedOf(colorRowOf(f)), ['true']);
+    saveColorBtn(f).click();
+    await step();
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.already]);
+    f.rec.click('cancel');
+    assert.deepEqual(json(w, 'mp.tiles'), { colors: ['#123456'] });
+    assert.deepEqual(listOf(w).map((t) => t.id), ['t_a']);
+  });
+
+  test('+ Save current on a chosen picture stages the tile\'s file in its place, so Save puts one record', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    saveIconBtn(f).click();
+    await step();
+    const [id] = json(w, 'mp.tiles').icons;
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.iconSaved]);
+    assert.equal(captionOf(f), TILE_WORDS.savedIconCaption);
+    assert.deepEqual(pressedOf(iconRowOf(f)), ['true']);
+    f.title.value = 'T';
+    await finish(f.save(), 1000);
+    assert.equal(listOf(w)[0].iconId, id);
+    assert.deepEqual(fileKeys(w), [id]);
+  });
+
+  test('a picture chosen while + Save current runs stays the chosen one', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    w.fake.onRequest = holdPuts(500);
+    saveIconBtn(f).click();
+    await settle(50);
+    w.fake.onRequest = null;
+    pick(f.iconInput(), [new File(['x'], 'dog.png', { type: 'image/png' })]);
+    await settle(1000);
+    assert.equal(captionOf(f), 'dog.png');
+    assert.equal(json(w, 'mp.tiles').icons.length, 1);
+  });
+
+  test('a Save pressed while a tile call runs is busy at once, waits, and puts no second copy', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    w.fake.onRequest = holdPuts(1000);
+    saveIconBtn(f).click();
+    await settle(50);
+    w.fake.onRequest = null;
+    f.title.value = 'T';
+    const saving = f.save();
+    assert.deepEqual(f.rec.busyLog, [true]);
+    assert.equal(taskDialogState().saving, true);
+    await settle(100);
+    assert.equal(listOf(w).length, 1, 'nothing is written before the tile call is done');
+    await finish(saving, 2000);
+    const [id] = json(w, 'mp.tiles').icons;
+    assert.equal(listOf(w)[0].iconId, id);
+    assert.deepEqual(fileKeys(w), [id]);
+    assert.equal(f.rec.closed, 'saved');
+  });
+
+  test('a Save that waited and then finds a bad field gives the dialog back', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    w.fake.onRequest = holdPuts(500);
+    saveIconBtn(f).click();
+    await settle(50);
+    w.fake.onRequest = null;
+    const saving = f.save();
+    await finish(saving, 2000);
+    assert.deepEqual(f.rec.busyLog, [true, false]);
+    assert.equal(taskDialogState().saving, false);
+    assert.equal(f.doc.activeElement, f.title);
+    assert.equal(f.rec.closed, null);
+  });
+
+  test('after a failed tile call the waiting Save goes on with the chosen picture', async () => {
+    const { w, store } = await realWorld();
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    w.origin.failWrites((e) => e.key === 'mp.tiles');
+    w.fake.onRequest = holdPuts(500);
+    saveIconBtn(f).click();
+    await settle(50);
+    w.fake.onRequest = null;
+    f.title.value = 'T';
+    await drive(f.save());
+    assert.equal(json(w, 'mp.tiles'), null);
+    assert.equal(listOf(w).length, 2);
+    assert.deepEqual(fileKeys(w), [listOf(w)[0].iconId]);
+  });
+
+  test('one tile call at a time: a second + Save current and a removal are ignored while one runs; a pick stays live', async () => {
+    const { w, store } = await realWorld({ tiles: { colors: ['#111111'] } });
+    const f = openOn(store);
+    pick(f.iconInput(), [picture()]);
+    w.fake.onRequest = holdPuts(500);
+    saveIconBtn(f).click();
+    await settle(50);
+    w.fake.onRequest = null;
+    saveIconBtn(f).click();
+    saveColorBtn(f).click();
+    crossesOf(colorRowOf(f))[0].click();
+    tilesOf(colorRowOf(f))[0].click();
+    assert.equal(f.color.value, '#111111');
+    await settle(1000);
+    assert.deepEqual(json(w, 'mp.tiles').colors, ['#111111']);
+    assert.equal(json(w, 'mp.tiles').icons.length, 1);
+    assert.equal(lastPuts(w), 1);
+    crossesOf(colorRowOf(f))[0].click();
+    await step();
+    assert.deepEqual(json(w, 'mp.tiles').colors, [], 'the next call runs');
+  });
+
+  test('Delete removes with an Undo; the focus goes to the next tile and back to the restored one', async () => {
+    const { w, store } = await realWorld({ tiles: { icons: [ICON, ICON2, ICON3] }, files: [ICON, ICON2, ICON3] });
+    const f = openOn(store);
+    await step();
+    const row = iconRowOf(f);
+    tilesOf(row)[1].focus();
+    tilesOf(row)[1].key('Delete');
+    await step();
+    assert.deepEqual(json(w, 'mp.tiles').icons, [ICON, ICON3]);
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.iconRemoved]);
+    assert.equal(f.doc.activeElement, tilesOf(row)[1], 'the tile now at its place');
+    f.undo().click();
+    await step();
+    assert.deepEqual(json(w, 'mp.tiles').icons, [ICON, ICON2, ICON3]);
+    assert.equal(f.doc.activeElement, tilesOf(row)[1], 'the restored tile');
+  });
+
+  test('the last tile goes to + Save current, and Undo focuses the tile from there; a user who moved on is not pulled back', async () => {
+    const { w, store } = await realWorld({ tiles: { colors: ['#111111'] } });
+    const f = openOn(store);
+    const row = colorRowOf(f);
+    tilesOf(row)[0].focus();
+    tilesOf(row)[0].key('Delete');
+    await step();
+    assert.equal(f.doc.activeElement, saveColorBtn(f));
+    f.undo().click();
+    await step();
+    assert.equal(f.doc.activeElement, tilesOf(row)[0]);
+    tilesOf(row)[0].key('Delete');
+    await step();
+    f.title.focus();
+    f.undo().click();
+    await step();
+    assert.deepEqual(json(w, 'mp.tiles').colors, ['#111111']);
+    assert.equal(f.doc.activeElement, f.title);
+    tilesOf(row)[0].focus();
+    crossesOf(row)[0].click();
+    await step();
+    f.doc.activeElement = f.doc.body;
+    f.undo().click();
+    await step();
+    assert.equal(f.doc.activeElement, tilesOf(row)[0], 'on nothing');
+  });
+
+  test('removing the default\'s tile says the default is gone, and Undo brings both back', async () => {
+    const { w, store } = await realWorld({ tiles: { icons: [ICON] }, settings: { defaultIconId: ICON }, files: [ICON] });
+    const f = openOn(store, { view: 0 });
+    crossesOf(iconRowOf(f))[0].click();
+    await step();
+    assert.deepEqual(f.doc.toastTexts(), [TILE_WORDS.defaultRemoved]);
+    f.undo().click();
+    await step();
+    assert.deepEqual(json(w, 'mp.settings'), { defaultIconId: ICON });
+    assert.deepEqual(json(w, 'mp.tiles').icons, [ICON]);
+  });
+
+  test('a tile another tab saves shows in the open dialog', async () => {
+    const { w, store } = await realWorld();
+    const b = w.tab('B');
+    stores.push(b.store);
+    await finish(b.store.load(), 400);
+    const f = openOn(store);
+    assert.equal(tilesOf(colorRowOf(f)).length, 0);
+    await finish(saveColorTile(b.store, '#abcdef'), 1000);
+    await step();
+    assert.deepEqual(tilesOf(colorRowOf(f)).map((t) => t.getAttribute('aria-label')), [TILE_WORDS.colorTile('#abcdef')]);
+  });
+
+  test('a file read that fails after the open: a New with the untouched default is written without an icon and with no word; a picked icon is said and kept', async () => {
+    for (const [label, rule] of [['rejects', { kind: 'error', name: 'UnknownError' }], ['times out', { kind: 'never' }]]) {
+      const { w, store } = await realWorld({ tiles: { icons: [ICON] }, settings: { defaultIconId: ICON }, files: [ICON] });
+      const f = openOn(store);
+      await step();
+      assert.equal(captionOf(f), TILE_WORDS.defaultIconCaption, label);
+      w.fake.onRequest = ({ op }) => (op === 'get' ? rule : undefined);
+      f.title.value = 'T';
+      await drive(f.save());
+      assert.equal(f.rec.closed, 'saved', label);
+      assert.equal(listOf(w)[0].iconId, null, label);
+      assert.deepEqual(f.doc.toastTexts(), [], label);
+
+      w.fake.onRequest = null;
+      const g = openOn(store);
+      await step();
+      tilesOf(iconRowOf(g))[0].click();
+      w.fake.onRequest = ({ op }) => (op === 'get' ? rule : undefined);
+      g.title.value = 'U';
+      await drive(g.save());
+      assert.equal(g.rec.closed, null, label);
+      assert.deepEqual(g.doc.toastTexts(), [WORDS.iconNotRead], label);
+      assert.equal(captionOf(g), TILE_WORDS.savedIconCaption, label);
+      w.fake.onRequest = null;
+      await drive(g.save());
+      assert.equal(listOf(w)[0].iconId, ICON, label);
+      g.handle.close('x');
     }
   });
 });

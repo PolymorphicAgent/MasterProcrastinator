@@ -5,7 +5,8 @@
 // item views and patches (`itemView`, `listView`, `patchItem`), the `mp.settings` schema (`SETTINGS_FIELDS`,
 // `settingsView`, `patchSettings`, `clampSetting`, `seedSettings`) and `mp.tiles` (`tilesView`, `patchTiles`), and
 // classic's inline-data rules (`inlineIconOf`, `isInlineAttachment`, `holdsInlineData`) word for word, and (v1.2.3) the
-// list-position helpers (`findItemIndex`, `moveInList`, classic's rules; `placeOf`, `insertAt`, the record of a removal).
+// list-position helpers (`findItemIndex`, `moveInList`, classic's rules; `placeOf`, `insertAt`, the record of a removal), and
+// (v1.4.4) the saved tiles and defaults (`hex6`, `tilePatch`, `defaultColorPatch`, `defaultIconPatch`).
 //
 // A view is what the screen shows: frozen, display-ready, never written to storage. A patch function copies the raw
 // value it is given (every key, in order, unknown fields and unknown values byte for byte), sets only the fields the
@@ -164,6 +165,13 @@ const isString = (v) => typeof v === 'string';
 const isNonEmptyString = (v) => typeof v === 'string' && v !== '';
 const isHexColor = (v) => typeof v === 'string' && HEX_COLOR_RE.test(v);
 const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** The 6-digit lower-case form of a 3- or 6-digit hex color (v1.4.4): two colors are the same color when their `hex6` are equal. */
+export function hex6(color) {
+  if (!isHexColor(color)) throw new TypeError('hex6: color must be a 3- or 6-digit hex color');
+  const digits = color.slice(1).toLowerCase();
+  return `#${digits.length === 3 ? [...digits].map((c) => c + c).join('') : digits}`;
+}
 
 function isRealDate(text) {
   const m = DATE_RE.exec(text);
@@ -843,6 +851,35 @@ export function toolbarSearchPatch(raw, on) {
   return patchSettings(raw, { toolbarSearch: on });
 }
 
+/**
+ * The new raw `mp.settings` for the default task color `color` (`null`: none), or `null` when there is nothing to write (v1.4.4, §4.5):
+ * the RAW field already holds that color (the same by `hex6`), or `null` is asked and the field is absent or exactly `null`. So a stored
+ * value the schema refuses (a hand edit) is replaced by the user's pick, `null` included. Built from the raw object, never from
+ * `settingsView`; a color is written as `hex6`; every other field of `raw` is kept.
+ */
+export function defaultColorPatch(raw, color) {
+  checkRawArg('defaultColorPatch', raw);
+  if (color !== null && !isHexColor(color)) throw new TypeError('defaultColorPatch: color must be a hex color or null');
+  const stored = Object.hasOwn(raw, 'defaultColor') ? raw.defaultColor : undefined;
+  if (color === null) return stored === undefined || stored === null ? null : patchSettings(raw, { defaultColor: null });
+  const value = hex6(color);
+  if (isHexColor(stored) && hex6(stored) === value) return null;
+  return patchSettings(raw, { defaultColor: value });
+}
+
+/**
+ * The new raw `mp.settings` for the default icon `id` (`null`: none), or `null` when there is nothing to write: `defaultColorPatch`'s twin
+ * over `defaultIconId`. A stored value that is not a file id makes `settingsHolders` incomplete (which stops every file delete) until it
+ * is replaced here.
+ */
+export function defaultIconPatch(raw, id) {
+  checkRawArg('defaultIconPatch', raw);
+  if (id !== null && !isFileId(id)) throw new TypeError('defaultIconPatch: id must be a file id or null');
+  const stored = Object.hasOwn(raw, 'defaultIconId') ? raw.defaultIconId : undefined;
+  if (stored === id || (id === null && stored === undefined)) return null;
+  return patchSettings(raw, { defaultIconId: id });
+}
+
 function checkEventArgs(fn, view, now) {
   if (!isObject(view)) throw new TypeError(`${fn}: view must be an object`);
   if (typeof now !== 'number' || !Number.isFinite(now)) throw new TypeError(`${fn}: now must be a finite number`);
@@ -986,4 +1023,48 @@ export function patchTiles(raw, patch) {
   const out = copyOf(raw);
   for (const key of keys) defineData(out, key, patch[key].slice());
   return out;
+}
+
+const TILE_OPS = Object.freeze(['add', 'index', 'remove']);
+
+/**
+ * One change to a tile field of a raw `mp.tiles` (v1.4.4, §4.5). `name` is 'colors' or 'icons'; `op` is `{ add: value }`,
+ * `{ add: value, index }` (an integer of 0 or more, cut to the length) or `{ remove: value }`. Returns a frozen `{ next, why, index }`:
+ * `next` the new raw through `patchTiles`, or `null` with `why` 'present', 'absent' or 'unknown'; `index` where the value went, was
+ * removed from or already is (-1 for 'absent' and 'unknown'). Colors are matched by `hex6` and added as `hex6`; a remove takes every
+ * entry of the same color out. A field with an entry the schema refuses is never rewritten ('unknown'): `patchTiles` takes whole arrays,
+ * so the refused entry would be lost. The other field still works.
+ */
+export function tilePatch(raw, name, op) {
+  checkRawArg('tilePatch', raw);
+  if (name !== 'colors' && name !== 'icons') throw new TypeError("tilePatch: name must be 'colors' or 'icons'");
+  checkObjectArg('tilePatch', 'op', op);
+  const keys = keysOf(op);
+  const adding = Object.hasOwn(op, 'add');
+  const removing = Object.hasOwn(op, 'remove');
+  if (adding === removing || keys.some((k) => !TILE_OPS.includes(k)) || (removing && keys.length !== 1)) {
+    throw new TypeError('tilePatch: op must be { add }, { add, index } or { remove }');
+  }
+  const colors = name === 'colors';
+  const value = adding ? op.add : op.remove;
+  if (!(colors ? isHexColor(value) : isFileId(value))) {
+    throw new TypeError(`tilePatch: op.${adding ? 'add' : 'remove'} must be ${colors ? 'a hex color' : 'a file id'}`);
+  }
+  const hasIndex = Object.hasOwn(op, 'index');
+  if (hasIndex && !(Number.isSafeInteger(op.index) && op.index >= 0)) throw new TypeError('tilePatch: op.index must be an integer of 0 or more');
+  const done = (next, why, index) => Object.freeze({ next, why, index });
+  if (tilesView(raw).unknown.includes(name)) return done(null, 'unknown', -1);
+  const list = Object.hasOwn(raw, name) ? raw[name] : [];
+  const wanted = colors ? hex6(value) : value;
+  const same = colors ? (entry) => hex6(entry) === wanted : (entry) => entry === wanted;
+  const at = list.findIndex(same);
+  if (removing) {
+    if (at < 0) return done(null, 'absent', -1);
+    return done(patchTiles(raw, { [name]: list.filter((entry) => !same(entry)) }), null, at);
+  }
+  if (at >= 0) return done(null, 'present', at);
+  const to = hasIndex ? Math.min(op.index, list.length) : list.length;
+  const next = list.slice();
+  next.splice(to, 0, wanted);
+  return done(patchTiles(raw, { [name]: next }), null, to);
 }

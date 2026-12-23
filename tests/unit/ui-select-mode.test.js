@@ -258,10 +258,11 @@ const chooseItem = (menu, label) => {
 // ---------- the required pieces ----------
 
 describe('createSelectMode: what it requires', () => {
-  test('a store without updateItems, moveItems, removeItems, state or on is a TypeError naming it', async () => {
+  // Changes on purpose in v1.4.4: the Set color menu reads the saved colors, so the store needs `group` too.
+  test('a store without updateItems, moveItems, removeItems, state, on or group is a TypeError naming it', async () => {
     const m = await mount();
     m.select.destroy();
-    for (const name of ['updateItems', 'moveItems', 'removeItems', 'state', 'on']) {
+    for (const name of ['updateItems', 'moveItems', 'removeItems', 'state', 'on', 'group']) {
       const store = { ...m.store, [name]: undefined };
       assert.throws(() => createSelectMode(m.page.doc, { store, list: m.list, shell: { setSelectPressed() {} } }),
         (e) => e instanceof TypeError && e.message === `createSelectMode: store must have ${name}`, name);
@@ -676,6 +677,26 @@ describe('● Set color ▾', () => {
     await settle(50);
     const strip = (list) => list.map((x) => ({ ...x, updatedAt: 0 }));
     assert.deepEqual(strip(JSON.parse(m.w.read('hw.tasks'))), strip(JSON.parse(before)));
+  });
+
+  test('v1.4.4: the saved colors follow the six, read at each open; a choice writes the saved color; a swatch saved again is not repeated', async () => {
+    const m = await mount();
+    m.select.on();
+    m.list.pick('t_a');
+    const openColors = async () => {
+      await m.press(m.page.buttons['bulk-color']);
+      return m.sm.menus.at(-1).items.slice(1);
+    };
+    assert.equal((await openColors()).length, 6, 'no saved color: the six');
+    m.w.set('mp.tiles', JSON.stringify({ colors: [SWATCHES[0].value.toUpperCase(), '#abc', '#123456'] }));
+    await settle(50);
+    const items = await openColors();
+    assert.deepEqual(items.map((i) => i.swatch), [...SWATCHES.map((s) => s.value), '#aabbcc', '#123456']);
+    assert.deepEqual(items.map((i) => i.label), [...SWATCHES.map((s) => s.name), 'Color #aabbcc', 'Color #123456']);
+    items.at(-1).onSelect();
+    await settle(50);
+    assert.deepEqual(m.calls.updateItems, [[['t_a'], { color: '#123456' }]]);
+    assert.equal(m.stored().find((x) => x.id === 't_a').color, '#123456');
   });
 
   test('the same colour again counts "already that color" and has no Undo', async () => {

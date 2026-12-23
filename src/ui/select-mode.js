@@ -28,12 +28,13 @@
 // emptied, never ends the Undo of the write before it. A real action replaces it.
 // **Complete and Delete clear the selection after a written result; Move and Set color keep it** (so they can be chained). Bulk Delete asks first (Keep has the focus).
 
-import { SWATCHES } from '../theme/presets.js';
+import { KEYS } from '../core/schema.js';
 import { undoMoves, undoRemoval, undoUpdates } from '../core/undo.js';
 import { confirmDialog } from './dialogs.js';
 import { closeMenu, isMenuOpen, openMenu } from './menus.js';
 import { showToast } from './toasts.js';
 import { WORDS, bulkReasons, bulkText, bulkUndoText, storeReason } from './list-model.js';
+import { colorChoices } from './tile-model.js';
 
 const typeError = (what) => new TypeError(`createSelectMode: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -49,7 +50,7 @@ export function createSelectMode(doc, options = {}) {
   if (!isObj(doc) || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
   const { store, list, shell, onSelectMenu } = options;
-  for (const name of ['updateItems', 'moveItems', 'removeItems', 'state', 'on']) {
+  for (const name of ['updateItems', 'moveItems', 'removeItems', 'state', 'on', 'group']) {
     if (!isObj(store) || typeof store[name] !== 'function') throw typeError(`store must have ${name}`);
   }
   for (const name of ['setSelecting', 'selecting', 'selection', 'clearSelection', 'onSelection', 'setReasonGate', 'focusCardControl', 'state']) {
@@ -368,10 +369,11 @@ export function createSelectMode(doc, options = {}) {
     { label: WORDS.bulkToTop, onSelect: () => { moveTo('top'); } },
     { label: WORDS.bulkToBottom, onSelect: () => { moveTo('bottom'); } },
   ]);
-  const onColor = () => openBarMenu('color', buttons.color, WORDS.bulkColorMenu, SWATCHES.map((s) => ({
-    swatch: s.value,
-    label: s.name,
-    onSelect: () => { setColor(s.value); },
+  // v1.4.4: the swatches and then the saved colors, read at this open
+  const onColor = () => openBarMenu('color', buttons.color, WORDS.bulkColorMenu, colorChoices(store.group(KEYS.tiles)).map((c) => ({
+    swatch: c.value,
+    label: c.label,
+    onSelect: () => { setColor(c.value); },
   })));
 
   // ---------- wiring ----------

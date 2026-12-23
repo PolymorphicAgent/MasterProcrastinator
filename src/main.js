@@ -458,8 +458,9 @@ async function start() {
       }
     }
   });
-  // `S.particles` and `S.data` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach Settings before it.
-  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search });
+  // `S.particles`, `S.data` and the blob cache `files` are read when Settings opens; they are set in this same synchronous step (below), so no click can reach
+  // Settings before it. `defaults` (v1.4.4, item 13) is General's default color and icon: the store and the list's blob cache; nothing is read for it at boot.
+  const settingsOptions = () => ({ theme, version, mode, local, particles: S.particles, data: S.data, created: S.created, search: S.search, defaults: { store, files } });
   const settings = () => openSettings(document, settingsOptions());
   /** A notice's "Manage backups", "Storage" and the like: Settings on the Data tab with the focus on the section's heading. */
   const openData = (section) => openSettings(document, { ...settingsOptions(), tab: 'data', focus: section });

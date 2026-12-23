@@ -22,7 +22,7 @@ import { STORAGE_SPY, spyLog } from '../classic/store-support.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import {
-  DATES_NOW, cardOfApp, noWebGL, openDates, openEdit, seedList, storedList, storeIdle, taskDialog, untestable, waitBooted,
+  DATES_NOW, cardOfApp, noWebGL, openDates, openEdit, seedList, storedList, storeIdle, taskDialog, tilesOf, untestable, waitBooted,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -344,7 +344,8 @@ test('DD5. event to task: the start shows as Due time, nothing but the kind is s
 
 test('DD6. a store that can\'t be written opens View task: the time read-only, the presets disabled, the chips without ×, no custom row', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', NO_BLOB);
-  await openDates(page, { local: { 'hw.schema': '3' } });
+  // Changes on purpose in v1.4.4: a color is saved as a tile, and View still offers no tile and no "+ Save current"
+  await openDates(page, { local: { 'hw.schema': '3', 'mp.tiles': { colors: ['#123456'], icons: [] } } });
   const seeded = await rawList(page);
   let dialog = await openEdit(page, 'Holiday dinner prep');
   let f = fieldsOf(dialog);
@@ -360,6 +361,8 @@ test('DD6. a store that can\'t be written opens View task: the time read-only, t
   await expect(f.amount).toBeHidden();
   await expect(f.add).toBeHidden();
   await expect(f.save).toHaveCount(0);
+  await expect(tilesOf(dialog)).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: /^Save current/ })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
   await expect(dialog).toHaveCount(0);
   // a timed task shows its time

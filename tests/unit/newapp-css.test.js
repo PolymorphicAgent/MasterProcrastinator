@@ -39,6 +39,9 @@
 // action bar hidden by `visibility`, the selected card, the bulk bar) and header.css the pressed Select and the toolbar's 480 px `margin-left: auto`; overlays.css and
 // layout.css read `--bulk-room` (the toast's lift, the footer's room, the scroll padding); `selectCssProblems` below asserts them, on planted sheets too, and the
 // cascade of the `.acts` hide is computed (a specificity and source-order check against the five rules that show the bar).
+// Changes on purpose in v1.4.4 (item 8): task.css holds the saved tiles (`.tiles`, `.tile`, `.tw`, `.tx`) for the dialog and Settings › General; `tileCssProblems`
+// below asserts them, on planted sheets too, and computes that a tile's centre is never under its × and a × never reaches the next tile.
+// Changes on purpose in v1.4.4 (item 11): settings.css holds the row of General's default color and icon; `defaultsCssProblems` asserts that it wraps at 320 px.
 // The judges run on planted sheets too, so they can fail.
 
 import assert from 'node:assert/strict';
@@ -687,6 +690,8 @@ function swatchCssProblems(css) {
   need('.menu .sws button', [
     '--c: var(--primary)', '--on-c: var(--on-primary)', 'width: 26px', 'height: 26px', 'padding: 0', 'border-radius: 50%', 'background: var(--c)',
     'border: 2px solid var(--surface)',
+    // v1.4.4: a saved color near --surface keeps an edge, as in the dialog's tiles
+    'box-shadow: 0 0 0 1px var(--border)',
   ]);
   // The menu's own hover and focus tint must never cover the color: the swatch keeps its background there (and comes later in the sheet).
   need('.menu .sws button:hover, .menu .sws button:focus-visible', ['background: var(--c)']);
@@ -746,7 +751,12 @@ describe('the swatch judge, on planted sheets (it can fail)', () => {
   test('a size other than 26 px, a square button and a border that is not the surface ring', () => {
     assert.ok(problems(good.replace('  width: 26px;', '  width: 24px;')).includes('.menu .sws button lacks width: 26px'));
     assert.ok(problems(good.replace('  border-radius: 50%;\n  background: var(--c);', '  border-radius: 6px;\n  background: var(--c);')).includes('.menu .sws button lacks border-radius: 50%'));
-    assert.ok(problems(good.replace('border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', 'border: 2px solid var(--border);\n}\n\n.menu .sws button:hover')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+    assert.ok(problems(good.replace(/border: 2px solid var\(--surface\);(?=\s*box-shadow: 0 0 0 1px)/, 'border: 2px solid var(--border);')).includes('.menu .sws button lacks border: 2px solid var(--surface)'));
+  });
+  test('a swatch without its edge', () => {
+    const flat = good.replace('  box-shadow: 0 0 0 1px var(--border);\n}\n\n.menu .sws button:hover', '}\n\n.menu .sws button:hover');
+    assert.notEqual(flat, good);
+    assert.deepEqual(problems(flat), ['.menu .sws button lacks box-shadow: 0 0 0 1px var(--border)']);
   });
   test('the hover rule that no longer keeps the color is found', () => {
     const planted = good.replace('.menu .sws button:focus-visible {\n  background: var(--c);\n}', '.menu .sws button:focus-visible {\n  filter: none;\n}');
@@ -754,7 +764,7 @@ describe('the swatch judge, on planted sheets (it can fail)', () => {
     assert.deepEqual(problems(planted), ['.menu .sws button:hover, .menu .sws button:focus-visible lacks background: var(--c)']);
   });
   test('an outline: none, an opacity, and the mark shown when unchecked', () => {
-    const outline = good.replace('  border: 2px solid var(--surface);\n}\n\n.menu .sws button:hover', '  border: 2px solid var(--surface);\n  outline: none;\n}\n\n.menu .sws button:hover');
+    const outline = good.replace('var(--border);\n}\n\n.menu .sws button:hover', 'var(--border);\n  outline: none;\n}\n\n.menu .sws button:hover');
     assert.notEqual(outline, good);
     assert.deepEqual(problems(outline), ['.menu .sws button removes the outline']);
     const opacity = good.replace('  line-height: 1;\n  font-weight: 600;', '  line-height: 1;\n  opacity: 0.8;\n  font-weight: 600;');
@@ -1657,6 +1667,95 @@ describe('the move judge, on planted sheets (it can fail)', () => {
   });
 });
 
+// ---------- v1.4.4: the saved tiles (item 8) ----------
+
+/** What item 8 fixes in task.css: [] when all hold. `css` has its comments removed. */
+function tileCssProblems(css) {
+  const out = [];
+  const plain = rulesOf(css.replace(/@media [^{]*\{[\s\S]*?\n\}\n/g, ''));
+  const bodyOf = (list, selector) => list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+  const need = (where, list, selector, decls) => {
+    const body = bodyOf(list, selector);
+    if (body === '') {
+      out.push(`${where}${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!` ${body}`.includes(` ${d};`)) out.push(`${where}${selector} lacks ${d}`);
+  };
+  need('', plain, '.tiles', ['display: flex', 'flex-wrap: wrap', 'gap: 12px', 'min-width: 0', 'padding: 8px 8px 4px 4px']);
+  need('', plain, '.tw', ['position: relative', 'display: inline-flex']);
+  need('', plain, '.tile', ['width: 34px', 'height: 34px', 'padding: 0', 'overflow: hidden', 'border-radius: 11px']);
+  need('', plain, '.tile img', ['width: 100%', 'height: 100%', 'object-fit: cover']);
+  need('', plain, '.tile.sw, .tile.sw:hover', ['background: var(--c)', 'color: var(--on-c)', 'forced-color-adjust: none']);
+  need('', plain, '.tile[aria-pressed="true"]', ['box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent)']);
+  // v1.4.4 Part 4: a color near --surface keeps an edge, and the pressed ring (same specificity) comes after it
+  need('', plain, '.tile.sw', ['box-shadow: 0 0 0 1px var(--border)']);
+  const order = plain.map((r) => squash(r.selector));
+  if (order.indexOf('.tile.sw') > order.indexOf('.tile[aria-pressed="true"]')) out.push('the color tile\'s edge overrides the pressed ring');
+  if (/outline\s*:/.test(bodyOf(plain, '.tile[aria-pressed="true"]'))) out.push('the pressed ring takes the outline, which is the focus ring\'s');
+  need('', plain, '.tx', ['position: absolute', 'top: -8px', 'right: -8px', 'display: none', 'width: 24px', 'height: 24px', 'padding: 0',
+    'color: var(--danger)', 'background: var(--surface)', 'border: 1px solid var(--border)']);
+  need('', plain, '.tw:hover .tx, .tw:focus-within .tx', ['display: grid']);
+  need('', plain, '.tile[aria-disabled="true"], .tx[aria-disabled="true"]', ['opacity: .5', 'cursor: not-allowed']);
+  for (const r of plain) if (/\.(tiles|tile|tw|tx)\b/.test(r.selector) && /\.mp-task/.test(r.selector)) out.push(`${squash(r.selector)} is scoped to the task dialog`);
+
+  const block = (query) => mediaBlocks(css, query).flatMap((b) => rulesOf(b));
+  const touch = block('(hover: none)');
+  need('touch: ', touch, '.tile', ['width: 44px', 'height: 44px']);
+  need('touch: ', touch, '.tx', ['display: grid']);
+  const forced = block('(forced-colors: active)');
+  need('forced colors: ', forced, '.tile[aria-pressed="true"], .tile.sw[aria-pressed="true"]:hover', ['border: 3px solid Highlight']);
+  need('forced colors: ', forced, '.tile.sw:focus-visible', ['outline-color: Highlight']);
+  need('forced colors: ', forced, '.tx', ['border-color: ButtonText']);
+  need('forced colors: ', forced, '.tile[aria-disabled="true"], .tx[aria-disabled="true"]', ['border-color: GrayText', 'color: GrayText']);
+
+  // the geometry, from the sheet's own numbers: the × reaches `-right` px past its tile and is `cross` px wide
+  const px = (list, selector, prop) => Number(new RegExp(`(?:^| )${prop}: (-?\\d+)px;`).exec(bodyOf(list, selector))?.[1] ?? NaN);
+  const cross = px(plain, '.tx', 'width');
+  const past = -px(plain, '.tx', 'right');
+  const gap = px(plain, '.tiles', 'gap');
+  if (!(cross >= 24)) out.push('the × is under 24 px');
+  if (!(past < gap)) out.push('a × reaches the next tile');
+  for (const [where, size] of [['', px(plain, '.tile', 'width')], ['touch: ', px(touch, '.tile', 'width')]]) {
+    // the ×'s left edge is at size + past - cross: the tile's centre (size / 2) must be left of it
+    if (!(size / 2 < size + past - cross)) out.push(`${where}the × covers the tile's centre`);
+    if (where !== '' && !(size + past - cross >= 28)) out.push(`${where}less than 28 px of a tile stay free of its ×`);
+  }
+  return out;
+}
+
+describe('the saved tiles (v1.4.4, item 8)', () => {
+  const task = readSheet('task.css');
+
+  test('task.css holds every rule of the item, the × clear of the centre at 34 and 44 px', () => {
+    assert.deepEqual(tileCssProblems(task), []);
+  });
+
+  test('planted: a small or far × , a narrow gap, a small touch tile, an outline ring, a missing touch or forced rule and a scoped dimming fail', () => {
+    const planted = (from, to) => {
+      assert.ok(task.includes(from), `the sheet holds ${from}`);
+      return tileCssProblems(task.replace(from, to));
+    };
+    assert.ok(planted('  width: 24px;\n  height: 24px;\n  padding: 0;', '  width: 18px;\n  height: 18px;\n  padding: 0;').includes('the × is under 24 px'));
+    assert.ok(planted('  gap: 12px;\n  min-width: 0;', '  gap: 8px;\n  min-width: 0;').includes('a × reaches the next tile'));
+    assert.ok(planted('  top: -8px;\n  right: -8px;', '  top: -8px;\n  right: -2px;').includes("the × covers the tile's centre"));
+    assert.ok(planted('    width: 44px;\n    height: 44px;', '    width: 34px;\n    height: 34px;').includes('touch: less than 28 px of a tile stay free of its ×'));
+    assert.ok(planted('  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);', '  outline: 2px solid var(--accent);')
+      .includes("the pressed ring takes the outline, which is the focus ring's"));
+    assert.ok(planted('  .tx {\n    display: grid;\n  }', '').includes('touch: .tx has no rule'));
+    assert.ok(planted('    border: 3px solid Highlight;', '').includes('forced colors: .tile[aria-pressed="true"], .tile.sw[aria-pressed="true"]:hover has no rule'));
+    assert.ok(planted(',\n  .tile.sw[aria-pressed="true"]:hover {', ' {').includes('forced colors: .tile[aria-pressed="true"], .tile.sw[aria-pressed="true"]:hover has no rule'));
+    assert.ok(planted('    outline-color: Highlight;', '').includes('forced colors: .tile.sw:focus-visible has no rule'));
+    assert.ok(planted('  forced-color-adjust: none;\n}\n\n.tile[aria-pressed', '}\n\n.tile[aria-pressed').includes('.tile.sw, .tile.sw:hover lacks forced-color-adjust: none'));
+    assert.ok(planted('\n.tile[aria-disabled="true"],\n.tx[aria-disabled="true"] {\n  opacity', '\n.mp-task .tile[aria-disabled="true"] {\n  opacity')
+      .includes('.mp-task .tile[aria-disabled="true"] is scoped to the task dialog'));
+    assert.ok(planted('.tw:hover .tx,\n.tw:focus-within .tx {', '.tw:hover .tx {').includes('.tw:hover .tx, .tw:focus-within .tx has no rule'));
+    assert.ok(planted('  box-shadow: 0 0 0 1px var(--border);\n}', '}').includes('.tile.sw has no rule') || planted('  box-shadow: 0 0 0 1px var(--border);\n}', '}').includes('.tile.sw lacks box-shadow: 0 0 0 1px var(--border)'));
+    const edge = '.tile.sw {\n  box-shadow: 0 0 0 1px var(--border);\n}\n\n';
+    assert.ok(tileCssProblems(`${task.replace(edge, '')}\n${edge}`).includes("the color tile's edge overrides the pressed ring"));
+  });
+});
+
 // ---------- v1.4.3: select mode (item 13) ----------
 
 /** The specificity [ids, classes, elements] of one selector (no commas). `:is`, `:not` and `:has` count their most specific argument, `:where` nothing. */
@@ -1925,5 +2024,42 @@ describe('the select-mode judge, on planted sheets (it can fail)', () => {
   test('a color literal in the bar fails the sheet judge', () => {
     const bad = real().list.replace('box-shadow: var(--popover-shadow);\n  backdrop-filter', 'box-shadow: 0 18px 50px #000a;\n  backdrop-filter');
     assert.ok(sheetProblems('list.css', bad, TOKENS()).some((p) => /#000a/.test(p)));
+  });
+});
+
+// ---------- v1.4.4: General's default color and icon (item 11) ----------
+
+/** What item 11 fixes in settings.css for General's two groups: [] when all hold. The captions are forms.css' `.field` labels, the tiles task.css'. */
+function defaultsCssProblems(settings) {
+  const out = [];
+  const rules = rulesOf(settings);
+  const need = (selector, decls) => {
+    const body = rules.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
+    if (body === '') {
+      out.push(`${selector} has no rule`);
+      return;
+    }
+    for (const d of decls) if (!body.includes(`${d};`)) out.push(`${selector} lacks ${d}`);
+  };
+  need('.defaults-row', ['display: flex', 'flex-wrap: wrap', 'align-items: center', 'gap: 10px', 'min-width: 0']);
+  need('.defaults-row > *', ['min-width: 0']);
+  return out;
+}
+
+describe('General\'s default color and icon (v1.4.4, item 11)', () => {
+  const css = readSheet('settings.css');
+
+  test('the row of the default color wraps and nothing in it holds it wider than the panel', () => {
+    assert.deepEqual(defaultsCssProblems(css), []);
+  });
+
+  test('a row that does not wrap, one that can\'t shrink, and a dropped rule fail', () => {
+    const plant = (from, to) => {
+      assert.ok(css.includes(from), from);
+      return defaultsCssProblems(css.replace(from, to));
+    };
+    assert.ok(plant('.defaults-row {\n  display: flex;\n  flex-wrap: wrap;', '.defaults-row {\n  display: flex;\n  flex-wrap: nowrap;').includes('.defaults-row lacks flex-wrap: wrap'));
+    assert.ok(plant('.defaults-row > * {\n  min-width: 0;', '.defaults-row > * {\n  min-width: auto;').includes('.defaults-row > * lacks min-width: 0'));
+    assert.ok(plant('.defaults-row > * {', '.defaults-row > span {').includes('.defaults-row > * has no rule'));
   });
 });

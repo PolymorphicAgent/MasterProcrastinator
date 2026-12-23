@@ -6,6 +6,8 @@
 // (`putPlan`); then ONE store call, `updateItem` or `addItem`, carrying the changed fields and the attachment changes (applied by the store to the
 // fresh item, by id); the attempt's files are kept only when that call wrote a list that references them, and cleaned up at once otherwise (§4.8:
 // a record outlives its attempt only when a written list references it). The whole promise is counted with `store.track(promise, 'save')`.
+// An icon named by id (v1.4.4: a saved tile or the default icon, a file already stored) is not put: the store call carries `needFiles`, and
+// that id is never among the attempt's ids, so no clean-up can delete a file the attempt did not make.
 //
 // What it resolves: the store's result (or `refused` / `files`, `failed` / `files`, `missing`) plus `fileIds`, the ids it put (or tried to).
 // A caller's mistake rejects with a TypeError that names `saveTask` and the field, never a value; a storage failure is a result. A store call
@@ -15,7 +17,7 @@
 // write `hw.tasks` or the deferred-delete queue (the store does), read a file's bytes, make a URL, touch the DOM, log, alert, confirm or prompt,
 // or put a stored value into an error message.
 
-import { newFileId } from './ids.js';
+import { isFileId, newFileId } from './ids.js';
 import { cleanUp, putPlan } from './inline.js';
 import { LEGACY_INLINE, holdsInlineData, isObj, parseJSON, patchItem } from './schema.js';
 
@@ -29,6 +31,8 @@ const DEFAULT_TYPE = 'application/octet-stream';
 
 const isBlob = (v) => typeof Blob === 'function' && v instanceof Blob;
 const isStringArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+/** A file already stored, named as exactly `{ id }` (a file id). */
+const isStoredIcon = (v) => !isBlob(v) && isObj(v) && Object.keys(v).length === 1 && Object.hasOwn(v, 'id') && isFileId(v.id);
 
 /** The request, checked whole and copied: `{ mode, target, from, fields, remove, removeIds, icon, attachments, place }`. A TypeError otherwise. */
 function checkRequest(request) {
@@ -93,10 +97,11 @@ function checkRequest(request) {
     if (!FILES_NAMES.includes(name)) throw fail('request.files names a field that is not icon or attachments');
   }
   const { icon = null, attachments = [] } = files;
-  if (icon !== null && icon !== 'remove' && !isBlob(icon)) throw fail("request.files.icon must be a Blob, 'remove' or null");
+  if (icon !== null && icon !== 'remove' && !isBlob(icon) && !isStoredIcon(icon)) throw fail("request.files.icon must be a Blob, { id }, 'remove' or null");
   if (!Array.isArray(attachments) || !attachments.every(isBlob)) throw fail('request.files.attachments must be an array of Blobs');
 
-  return { mode, target, from, fields: { ...fields }, remove: [...remove], removeIds: [...removeIds], icon, attachments: [...attachments], place: place ?? {} };
+  const kept = isStoredIcon(icon) ? { id: icon.id } : icon;
+  return { mode, target, from, fields: { ...fields }, remove: [...remove], removeIds: [...removeIds], icon: kept, attachments: [...attachments], place: place ?? {} };
 }
 
 /** The store's own refusal for a state that would refuse a write, else `null` (the gate of store.js, read from `store.state()`). */
@@ -129,8 +134,9 @@ async function attempt(store, req) {
     const put = await putPlan(fileStore, plan, ids);
     if (!put.ok) return { status: 'failed', cause: put.cause, error: put.error, stage: 'files', ctx: {}, fileIds: ids };
   }
-  const iconId = isBlob(req.icon) ? ids[0] : null;
-  const added = req.attachments.map((blob, i) => reference(ids[(iconId === null ? 0 : 1) + i], blob));
+  const storedId = isStoredIcon(req.icon) ? req.icon.id : null; // not put here, so it never enters `ids`
+  const iconId = isBlob(req.icon) ? ids[0] : storedId;
+  const added = req.attachments.map((blob, i) => reference(ids[(isBlob(req.icon) ? 1 : 0) + i], blob));
   const attachmentChanges = { add: added, remove: req.removeIds };
 
   const patch = { ...req.fields };
@@ -142,11 +148,12 @@ async function attempt(store, req) {
   }
 
   const { target } = req;
+  const need = storedId === null ? {} : { needFiles: [storedId] };
   let pending;
   if (req.mode === 'new') {
-    pending = store.addItem(patch, req.place, { from: req.from === null ? undefined : req.from, attachmentChanges });
+    pending = store.addItem(patch, req.place, { from: req.from === null ? undefined : req.from, attachmentChanges, ...need });
   } else if (typeof target === 'string') {
-    pending = store.updateItem(target, patch, { remove, attachmentChanges });
+    pending = store.updateItem(target, patch, { remove, attachmentChanges, ...need });
   } else if (typeof target.id === 'string') {
     // An id that more than one item holds names the first of them, and another tab's delete or move of that first one would make the id name its twin.
     // The item the dialog opened is checked by its JSON, in the same synchronous step as the store call: it must still be the first item with that id.
@@ -161,7 +168,7 @@ async function attempt(store, req) {
       if (ids.length > 0) cleanUp(fileStore, ids);
       return { status: 'missing', fileIds: ids };
     }
-    pending = store.updateItem(target.id, patch, { remove, attachmentChanges });
+    pending = store.updateItem(target.id, patch, { remove, attachmentChanges, ...need });
   } else {
     // An item with no id is found by its JSON, after the puts, in the same synchronous step as the store call: the store resolves an index at the
     // call, so one found before an await could name another item once another tab deleted or moved one.
@@ -177,7 +184,7 @@ async function attempt(store, req) {
       if (ids.length > 0) cleanUp(fileStore, ids);
       return { status: 'missing', fileIds: ids };
     }
-    pending = store.updateItem({ index: at }, patch, { remove, attachmentChanges });
+    pending = store.updateItem({ index: at }, patch, { remove, attachmentChanges, ...need });
   }
   const result = await pending; // a rejection (a store bug: the mistakes were caught first) deletes nothing and rejects
   if (result.status !== 'written' && ids.length > 0) cleanUp(fileStore, ids); // nothing references them: a v2 write that fails wrote nothing
@@ -191,8 +198,8 @@ async function attempt(store, req) {
  *     removable fields; `fields` the fields to change.
  *   - `mode: 'new'`: `from` a JSON string of one stored item (Save as new) or `null`; `fields` the new item's fields (over the source's); `place`
  *     where it goes (`addItem`'s place: `{ before, after }`, or `{ top: true }` for index 0 of the fresh list).
- *   - `removeIds`: the ids of stored attachments to remove; `files`: `{ icon: Blob | 'remove' | null, attachments: [Blob] }` (a `File` is a Blob
- *     with a `name`).
+ *   - `removeIds`: the ids of stored attachments to remove; `files`: `{ icon: Blob | { id } | 'remove' | null, attachments: [Blob] }` (a `File`
+ *     is a Blob with a `name`; `{ id }` is a file already stored, v1.4.4).
  * Resolves the store's result plus `fileIds` (see the header). A malformed request rejects with a TypeError.
  */
 export async function saveTask(store, request) {

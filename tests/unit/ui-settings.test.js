@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import { REPO_ROOT } from '../helpers/paths.js';
-import { PRESETS, presetById } from '../../src/theme/presets.js';
+import { PRESETS, SWATCHES, presetById } from '../../src/theme/presets.js';
 import { THEME_NOT_SAVED, swatchesOf } from '../../src/theme/engine.js';
 import { forgetFetched } from '../../src/ui/project-md.js';
 import { NARROW_QUERY, createTabs, tabStep } from '../../src/ui/tabs.js';
@@ -45,7 +45,24 @@ import {
 } from '../../src/ui/settings/dialog.js';
 import { CREATED_NOT_SAVED, SEARCH_NOT_SAVED } from '../../src/ui/sort.js';
 import { WELCOME_TEXT, runFirstLoad } from '../../src/ui/firstload.js';
-import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
+import { TILE_WORDS } from '../../src/ui/tile-model.js';
+import { TASK_WORDS } from '../../src/ui/task-model.js';
+import { FakeEl as UiEl, createFakeUiDom } from '../helpers/fake-ui-dom.js';
+import { finish, settle as runFor, storeWorld } from '../helpers/store-world.js';
+import { sealedLocal } from '../helpers/seal.js';
+
+// The tile rows (v1.4.4) turn on two behaviours of a browser that the shared fake lacks: `insertBefore` exists, and an element that is removed loses the focus.
+const detach = UiEl.prototype.remove;
+UiEl.prototype.remove = function remove() {
+  const doc = this.ownerDocument;
+  if (doc.activeElement !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
+  detach.call(this);
+};
+UiEl.prototype.insertBefore = function insertBefore(child, ref) {
+  if (child.parent !== null) child.remove();
+  child.parent = this;
+  this.nodes.splice(ref === null ? this.nodes.length : this.nodes.indexOf(ref), 0, child);
+};
 
 // ---------- a fake document ----------
 
@@ -511,6 +528,15 @@ function fakeCreated(on = false) {
     listeners: () => fns.size,
   };
   return c;
+}
+
+/** General's `defaults` (v1.4.4) with nothing stored: a store that only reads and a blob cache with no picture. */
+function fakeDefaults() {
+  const state = { phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] };
+  return {
+    store: { state: () => state, group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), run: async () => ({ status: 'noop' }) },
+    files: { scope: () => ({ file: async () => null, close() {} }) },
+  };
 }
 
 describe('buildParticles', () => {
@@ -993,7 +1019,7 @@ describe('openSettings and the created control (v1.4.1, item 11)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const options = (created, extra = {}) => ({ theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search: fakeCreated(), tab: 'general', ...extra });
+  const options = (created, extra = {}) => ({ theme: fakeEngine(), version: '1.4.1', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search: fakeCreated(), defaults: fakeDefaults(), tab: 'general', ...extra });
   const switchOf = (w) => w.doc.getElementById('settings-panel-general').byClass('switch')[0];
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -1036,8 +1062,11 @@ describe('openSettings and the created control (v1.4.1, item 11)', () => {
     assert.equal(input.checked, false);
     const panel = w.doc.getElementById('settings-panel-general');
     // Changes on purpose in v1.4.3: General holds two switches (Show date created, then Search in the toolbar), then the text.
-    assert.deepEqual(panel.children.map((n) => n.className), ['switch', 'switch', 'hint-line'], 'the two switches, then the text');
-    assert.equal(panel.children[2].textContent, GENERAL_TEXT);
+    // Changes on purpose in v1.4.4: between them the default color and icon, and the note about them.
+    assert.deepEqual(panel.children.map((n) => n.className), ['switch', 'switch', 'field defaults-group', 'field defaults-group', 'hint-line', 'hint-line'],
+      'the two switches, the two defaults, the note, then the shortcuts');
+    assert.equal(panel.children[4].textContent, TILE_WORDS.defaultNote);
+    assert.equal(panel.children[5].textContent, GENERAL_TEXT);
     assert.deepEqual(created.changes, [], 'nothing is written by opening');
     d.close();
     await d.result;
@@ -1139,7 +1168,7 @@ describe('openSettings and the toolbar Search control (v1.4.3, item 9)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const options = (search, created = fakeCreated(), extra = {}) => ({ theme: fakeEngine(), version: '1.4.3', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search, tab: 'general', ...extra });
+  const options = (search, created = fakeCreated(), extra = {}) => ({ theme: fakeEngine(), version: '1.4.3', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created, search, defaults: fakeDefaults(), tab: 'general', ...extra });
   const switches = (w) => w.doc.getElementById('settings-panel-general').byClass('switch');
   const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -1298,7 +1327,8 @@ describe('the exported texts are the brief\'s', () => {
     assert.equal(`${EDITOR_NOTE_BEFORE}${EDITOR_NOTE_LINK}${EDITOR_NOTE_AFTER}`, 'Editing a theme, and importing or exporting one: coming in 1.6; until then, use the classic version.');
     // Changes on purpose in v1.4.1: the date a task was created is now a setting (General's switch), so the text no longer promises it.
     // Changes on purpose in v1.4.3: the toolbar Search is a setting too (General's second switch), so the text promises only a default color and icon.
-    assert.equal(GENERAL_TEXT, 'More settings arrive in later versions: a default color and icon.');
+    // Changes on purpose in v1.4.4: both defaults are there, so General's last line is F3's shortcuts.
+    assert.equal(GENERAL_TEXT, 'Shortcuts: N new task · Ctrl+S export all tasks · Esc close');
     assert.equal(SEARCH_SWITCH_LABEL, 'Search in the toolbar');
     const model = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ui', 'data-model.js'), 'utf8');
     assert.ok(model.includes(`  toolbarSearch: '${SEARCH_SWITCH_LABEL}',`), 'the import preview names the setting the same way (data-model.js)');
@@ -1352,7 +1382,7 @@ describe('openSettings with the Data tab', () => {
       },
     };
   };
-  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), data: s.data, ...extra });
+  const open = (w, extra = {}, s = dataSurfaces()) => openSettings(w.doc, { theme: fakeEngine(), version: '1.3.8', mode: 'real', local: fakeChoice(), particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: s.data, ...extra });
   const hiddenPanels = (w) => Object.fromEntries(SETTINGS_TABS.map((t) => [t.id, w.doc.getElementById(`settings-panel-${t.id}`).hidden]));
 
   test('the Data panel is the built tab; tab and focus select Data and focus the section heading; lastTab follows; close disposes it', async () => {
@@ -1425,7 +1455,7 @@ describe('openSettings and About\'s version choice (v1.3.9, item 12)', () => {
     storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
     copy: null,
   });
-  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), data: surfaces(), ...extra });
+  const base = (extra = {}) => ({ theme: fakeEngine(), version: '1.3.9', mode: 'real', particles: fakeControl(), created: fakeCreated(), search: fakeCreated(), defaults: fakeDefaults(), data: surfaces(), ...extra });
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 
   test('the local passed to openSettings is the one About\'s switch reads and writes, once About is selected', async () => {
@@ -1870,5 +1900,444 @@ describe('runFirstLoad', () => {
     globalThis.setTimeout = (fn) => { timers.push(fn); return 0; };
     assert.deepEqual(await runFirstLoad(fakeDoc(), { mode: 'real', version: '1.3.3', local: fakeLocal(), store: null }), { shown: null, why: 'error', saved: null });
     assert.throws(timers[0], { name: 'TypeError', message: /runFirstLoad: store/ });
+  });
+});
+
+// ---------- v1.4.4 (item 11): General's default color and icon ----------
+//
+// Over the real store (tests/helpers/store-world.js) and core/tiles.js, so a write is judged by what the storage holds. Mutations these cases must fail on (shown
+// once in a scratch copy, never committed; the progress Log names them): a write on the color's `input`; a write at build; the input not set back after a failed
+// write; None not calling its setter; no focus move when Use theme color hides; a focus move when the focus was elsewhere; no `loose` tile; the icon row not
+// blocked with file storage down; a second removal while one runs; no focus after Undo; no redraw on `change` or on `state`; the scope or a subscription left open; a redraw resetting the color
+// of an open picker.
+
+describe("openSettings and General's defaults (v1.4.4, item 11)", () => {
+  const stores = [];
+  const dialogs = [];
+  beforeEach(() => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  });
+  afterEach(async () => {
+    for (const d of dialogs.splice(0)) d.close(); // a failed case must not hand its open dialog to the next one
+    await runFor(10_000); // the last toast ends in the session that made it
+    const closes = stores.splice(0).map((s) => s.close());
+    await finish(Promise.all(closes), 120_000);
+  });
+
+  const surfaces = () => ({
+    store: { state: () => ({ phase: 'ready', readOnly: null, files: 'available', groups: {}, pendingForeign: null, notices: [] }), tasks: () => ({ raw: '[]', views: [] }), group: () => ({ raw: null, state: 'absent' }), on: () => () => {}, mutateKey: async () => ({ status: 'noop' }), clearCompleted: async () => ({ status: 'noop', removed: [], skipped: [] }), clearPastEvents: async () => ({ status: 'noop', removed: [], skipped: [] }), listBackups: async () => ({ complete: true, backups: [], unreadable: [] }), deleteBackup: async () => ({ status: 'missing' }) },
+    io: { backupSummary: async () => ({ status: 'ok', count: 0, tasks: 'ok' }), exportBackup: async () => ({ status: 'refused', reason: 'files' }) },
+    exporter: { run: async () => {}, running: () => false, onChange: () => () => {} },
+    storage: { estimate: async () => ({ status: 'unavailable', cause: 'missing' }), persisted: async () => ({ status: 'unavailable', cause: 'missing' }), persist: async () => ({ status: 'unavailable', cause: 'missing' }) },
+    copy: null,
+  });
+  const drive = async () => { for (let i = 0; i < 4; i++) await runFor(300); };
+  // an element is compared by identity, with a message: `assert.equal` would inspect the whole tree to say why, which takes minutes
+  const focusIs = (doc, el, message) => assert.ok(doc.activeElement === el, `${message ?? 'the focus'}: it is on ${doc.activeElement?.tagName} "${doc.activeElement?.getAttribute('aria-label') ?? doc.activeElement?.textContent}"`);
+
+  /**
+   * The Settings dialog on General over a real store of tab A (tab B is another tab). `over` replaces members of the store the dialog gets; `gone` are file ids with
+   * no picture. `calls` counts the writes asked of the store, `subs` its live subscriptions, `scopes` the blob cache's scopes.
+   */
+  async function world({ tiles = null, settings = null, files = [], over = {}, gone = [] } = {}) {
+    const initial = { ...sealedLocal('[]') };
+    if (tiles !== null) initial['mp.tiles'] = JSON.stringify(tiles);
+    if (settings !== null) initial['mp.settings'] = JSON.stringify(settings);
+    const w = storeWorld({ initial, files });
+    const tab = w.tab('A');
+    stores.push(tab.store);
+    await finish(tab.store.load(), 400);
+    await tab.store.idle();
+    const calls = [];
+    const subs = { live: 0 };
+    const store = {
+      ...tab.store,
+      mutateKey: (...a) => { calls.push('mutateKey'); return tab.store.mutateKey(...a); },
+      run: (...a) => { calls.push(a[0]); return tab.store.run(...a); },
+      on: (name, fn) => {
+        const off = tab.store.on(name, fn);
+        subs.live += 1;
+        return () => { subs.live -= 1; off(); };
+      },
+      ...over,
+    };
+    const scopes = { made: 0, closed: 0 };
+    const cache = {
+      scope: () => {
+        scopes.made += 1;
+        return {
+          file: async (id) => (gone.includes(id) || !files.includes(id) ? null : { name: `${id}.png`, display: async () => `blob:${id}`, markBroken() {} }),
+          close: () => { scopes.closed += 1; },
+        };
+      },
+    };
+    const ui = createFakeUiDom();
+    const d = openSettings(ui.doc, {
+      theme: fakeEngine(), version: '1.4.4', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created: fakeCreated(),
+      search: fakeCreated(), defaults: { store, files: cache }, tab: 'general',
+    });
+    dialogs.push(d);
+    d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);
+    await drive();
+    const panel = ui.doc.getElementById('settings-panel-general');
+    const [colorGroup, iconGroup] = panel.byClass('defaults-group');
+    const [colorRow, iconRow] = panel.byClass('tiles');
+    const g = {
+      w, ui, d, doc: ui.doc, panel, store, real: tab.store, calls, subs, scopes, colorGroup, iconGroup, colorRow, iconRow,
+      color: colorGroup.byTag('input')[0],
+      note: colorGroup.byClass('task-color-note')[0],
+      useTheme: colorGroup.byTag('button').find((b) => b.textContent === TILE_WORDS.useTheme),
+      iconsHint: iconGroup.byClass('hint-line')[0],
+      tiles: (row) => row.byClass('tile'),
+      pressed: (row) => row.byClass('tile').map((t) => t.getAttribute('aria-pressed')),
+      labels: (row) => row.byClass('tile').map((t) => t.getAttribute('aria-label')),
+      toasts: () => d.element.byClass('toast').map((t) => t.byClass('toast-text')[0].textContent),
+      undo: () => d.element.byClass('toast-action')[0],
+      press: (el, key) => el.fire('keydown', { key, repeat: false, ctrlKey: false, metaKey: false, altKey: false, stopPropagation() {} }),
+      settings: () => JSON.parse(w.read('mp.settings') ?? 'null'),
+      tilesKey: () => JSON.parse(w.read('mp.tiles') ?? 'null'),
+      choose: (value) => { g.color.value = value; g.color.fire('change'); },
+    };
+    return g;
+  }
+
+  test('defaults is required, checked after search and before the page is touched, with its own message', () => {
+    const ui = createFakeUiDom();
+    const base = {
+      theme: fakeEngine(), version: '1.4.4', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created: fakeCreated(), search: fakeCreated(),
+    };
+    const msg = 'openSettings: defaults must be { store, files }';
+    const good = fakeDefaults();
+    for (const defaults of [undefined, null, {}, { store: good.store }, { files: good.files }, { store: good.store, files: {} }]) {
+      assert.equal(problem(() => openSettings(ui.doc, { ...base, defaults })), msg);
+    }
+    for (const missing of ['state', 'group', 'on', 'mutateKey', 'run']) {
+      assert.equal(problem(() => openSettings(ui.doc, { ...base, defaults: { ...good, store: { ...good.store, [missing]: undefined } } })), msg, missing);
+    }
+    assert.equal(problem(() => openSettings(ui.doc, { ...base, search: undefined })), 'openSettings: search must be a toolbar search control');
+    assert.equal(ui.dialogs().length, 0, 'no dialog was made');
+  });
+
+  test('two named groups with nothing stored: the first swatch and "Theme color", no Use theme color, None pressed; opening writes nothing', async () => {
+    const g = await world();
+    for (const [group, label] of [[g.colorGroup, TILE_WORDS.defaultColor], [g.iconGroup, TILE_WORDS.defaultIcon]]) {
+      assert.equal(group.getAttribute('role'), 'group');
+      assert.equal(g.panel.byId(group.getAttribute('aria-labelledby')).textContent, label);
+    }
+    assert.equal(g.color.type, 'color');
+    assert.equal(g.color.getAttribute('aria-label'), TILE_WORDS.defaultColor);
+    assert.equal(g.color.value, SWATCHES[0].value);
+    assert.equal(g.note.textContent, TASK_WORDS.themeColor);
+    assert.equal(g.note.hidden, false);
+    assert.equal(g.color.getAttribute('aria-describedby'), g.note.id);
+    assert.equal(g.useTheme.hidden, true);
+    assert.equal(g.colorRow.hidden, true, 'no saved color');
+    assert.deepEqual(g.tiles(g.iconRow).map((t) => [t.textContent, t.getAttribute('aria-pressed')]), [[TILE_WORDS.noneIcon, 'true']]);
+    assert.equal(g.iconsHint.hidden, true);
+    assert.equal(g.panel.byTag('form').length, 0, 'no <form> (B11)');
+    assert.deepEqual(g.calls, []);
+    assert.equal(g.w.read('mp.settings'), null);
+    assert.equal(g.w.read('mp.tiles'), null);
+    g.d.close();
+    await drive();
+  });
+
+  test('a stored default shows: the color and its pressed tile, the icon\'s tile; a value the schema refuses shows "Theme color" with Use theme color', async () => {
+    const g = await world({ tiles: { colors: ['#112233', '#445566'], icons: ['f_a', 'f_b'] }, settings: { defaultColor: '#445566', defaultIconId: 'f_b' }, files: ['f_a', 'f_b'] });
+    assert.equal(g.color.value, '#445566');
+    assert.equal(g.note.hidden, true);
+    assert.equal(g.color.getAttribute('aria-describedby'), null);
+    assert.equal(g.useTheme.hidden, false);
+    assert.deepEqual(g.pressed(g.colorRow), ['false', 'true']);
+    assert.deepEqual(g.pressed(g.iconRow), ['false', 'false', 'true'], 'None, f_a, f_b');
+    assert.deepEqual(g.iconRow.byTag('img').map((i) => i.src), ['blob:f_a', 'blob:f_b']);
+    g.d.close();
+    await drive();
+    const bad = await world({ settings: { defaultColor: 'red', defaultIconId: 'x' } });
+    assert.equal(bad.note.hidden, false);
+    assert.equal(bad.useTheme.hidden, false, 'the way to replace a refused value');
+    assert.deepEqual(bad.pressed(bad.iconRow), ['true']);
+    assert.deepEqual(bad.calls, []);
+    bad.d.close();
+    await drive();
+  });
+
+  test('the color is written on change only, never on input, and the input shows what was stored', async () => {
+    const g = await world();
+    g.color.value = '#101010';
+    g.color.fire('input');
+    await drive();
+    assert.deepEqual(g.calls, []);
+    g.choose('#abcdef');
+    await drive();
+    assert.deepEqual(g.settings(), { defaultColor: '#abcdef' });
+    assert.equal(g.color.value, '#abcdef');
+    assert.equal(g.note.hidden, true);
+    assert.equal(g.useTheme.hidden, false);
+    assert.deepEqual(g.toasts(), [], 'a new default says nothing');
+    g.d.close();
+    await drive();
+  });
+
+  test('a redraw while the color picker is open leaves the picked color, and the change that follows writes it', async () => {
+    const fns = { state: [], change: [] };
+    const g = await world({ settings: { defaultColor: '#112233' }, over: { on: (name, fn) => { fns[name].push(fn); return () => {}; } } });
+    g.color.value = '#ff0000';
+    g.color.fire('input'); // the picker is still open: no `change` yet
+    for (const fn of fns.state) fn(g.real.state());
+    for (const fn of fns.change) fn({ what: 'mp.tiles' });
+    for (const fn of fns.change) fn({ what: 'mp.settings' });
+    assert.equal(g.color.value, '#ff0000');
+    g.color.fire('change');
+    await drive();
+    assert.deepEqual(g.settings(), { defaultColor: '#ff0000' });
+    assert.equal(g.color.value, '#ff0000');
+    g.d.close();
+    await drive();
+  });
+
+  test('a saved color tile is a pick of the default, a saved icon tile too, and None clears the icon', async () => {
+    const g = await world({ tiles: { colors: ['#112233'], icons: ['f_a'] }, files: ['f_a'] });
+    g.tiles(g.colorRow)[0].click();
+    await drive();
+    assert.equal(g.settings().defaultColor, '#112233');
+    assert.deepEqual(g.pressed(g.colorRow), ['true']);
+    g.tiles(g.iconRow)[1].click();
+    await drive();
+    assert.equal(g.settings().defaultIconId, 'f_a');
+    assert.deepEqual(g.pressed(g.iconRow), ['false', 'true']);
+    g.tiles(g.iconRow)[0].click();
+    await drive();
+    assert.equal(g.settings().defaultIconId, null);
+    assert.deepEqual(g.pressed(g.iconRow), ['true', 'false']);
+    g.d.close();
+    await drive();
+  });
+
+  test('None over a stored value the schema refuses writes null, though None is the pressed tile; over nothing it writes nothing', async () => {
+    const g = await world({ settings: { defaultIconId: 'x' } });
+    assert.deepEqual(g.pressed(g.iconRow), ['true']);
+    g.tiles(g.iconRow)[0].click();
+    await drive();
+    assert.deepEqual(g.settings(), { defaultIconId: null });
+    g.d.close();
+    await drive();
+    const empty = await world();
+    empty.tiles(empty.iconRow)[0].click();
+    await drive();
+    assert.equal(empty.w.read('mp.settings'), null);
+    empty.d.close();
+    await drive();
+  });
+
+  test('a failed write toasts and the control shows the old value again', async () => {
+    const g = await world({ settings: { defaultColor: '#112233' }, over: { mutateKey: async () => ({ status: 'failed', cause: 'quota' }) } });
+    g.choose('#abcdef');
+    await drive();
+    assert.equal(g.color.value, '#112233');
+    assert.equal(g.toasts().length, 1);
+    assert.equal(g.d.element.byClass('toast-error').length, 1);
+    g.d.close();
+    await drive();
+  });
+
+  test('Use theme color clears the default, hides, and hands the focus it held to the color input; a focus elsewhere stays', async () => {
+    const g = await world({ settings: { defaultColor: '#112233' } });
+    g.useTheme.focus();
+    g.useTheme.click();
+    await drive();
+    assert.equal(g.settings().defaultColor, null);
+    assert.equal(g.useTheme.hidden, true);
+    assert.equal(g.note.hidden, false);
+    assert.equal(g.color.value, SWATCHES[0].value);
+    focusIs(g.doc, g.color);
+    g.d.close();
+    await drive();
+    const other = await world({ settings: { defaultColor: '#112233' } });
+    const elsewhere = other.doc.getElementById('settings-tab-general');
+    elsewhere.focus();
+    other.useTheme.click();
+    await drive();
+    assert.equal(other.useTheme.hidden, true);
+    focusIs(other.doc, elsewhere, 'a focus elsewhere stays');
+    other.d.close();
+    await drive();
+  });
+
+  test('a default icon that is no saved tile is the last tile, without a ×', async () => {
+    const g = await world({ tiles: { icons: ['f_a'] }, settings: { defaultIconId: 'f_b' }, files: ['f_a', 'f_b'] });
+    assert.equal(g.tiles(g.iconRow).length, 3);
+    assert.equal(g.labels(g.iconRow)[2], TILE_WORDS.looseIcon);
+    assert.deepEqual(g.pressed(g.iconRow), ['false', 'false', 'true']);
+    assert.equal(g.iconRow.byClass('tx').length, 1, 'only the saved tile has one');
+    g.tiles(g.iconRow)[0].click();
+    await drive();
+    assert.equal(g.tiles(g.iconRow).length, 2, 'no longer the default, no longer shown');
+    g.d.close();
+    await drive();
+  });
+
+  test('removing a saved color from General leaves the default color; Delete of the last one moves the focus to the color input; Undo focuses the tile again', async () => {
+    const g = await world({ tiles: { colors: ['#112233'] }, settings: { defaultColor: '#112233' } });
+    g.tiles(g.colorRow)[0].focus();
+    g.press(g.tiles(g.colorRow)[0], 'Delete');
+    await drive();
+    assert.deepEqual(g.tilesKey(), { colors: [] });
+    assert.equal(g.settings().defaultColor, '#112233');
+    focusIs(g.doc, g.color, 'the fallback of an emptied row');
+    assert.deepEqual(g.toasts(), [TILE_WORDS.colorRemoved]);
+    g.undo().click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { colors: ['#112233'] });
+    focusIs(g.doc, g.tiles(g.colorRow)[0], 'the restored tile');
+    g.d.close();
+    await drive();
+  });
+
+  test('removing the default icon\'s tile clears the default and says so; Undo brings both back and focuses the tile; a user who moved on is not pulled back', async () => {
+    const g = await world({ tiles: { icons: ['f_a', 'f_b'] }, settings: { defaultIconId: 'f_a' }, files: ['f_a', 'f_b'] });
+    g.iconRow.byClass('tx')[0].focus();
+    g.iconRow.byClass('tx')[0].click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_b'] });
+    assert.equal(g.settings().defaultIconId, null);
+    assert.deepEqual(g.toasts(), [TILE_WORDS.defaultRemoved]);
+    assert.deepEqual(g.pressed(g.iconRow), ['true', 'false']);
+    g.undo().click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_a', 'f_b'] });
+    assert.equal(g.settings().defaultIconId, 'f_a');
+    focusIs(g.doc, g.tiles(g.iconRow)[1], 'the restored tile');
+    // again, and this time the focus goes to another control before Undo
+    g.iconRow.byClass('tx')[0].click();
+    await drive();
+    const elsewhere = g.doc.getElementById('settings-tab-general');
+    const undo = g.undo();
+    elsewhere.focus();
+    undo.click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_a', 'f_b'] });
+    focusIs(g.doc, elsewhere, 'not pulled back');
+    g.d.close();
+    await drive();
+  });
+
+  test('Delete on the default icon\'s tile, the first of three, focuses the tile now at its place, not the end of the row; the next Delete removes that one', async () => {
+    const g = await world({ tiles: { icons: ['f_a', 'f_b', 'f_c'] }, settings: { defaultIconId: 'f_a' }, files: ['f_a', 'f_b', 'f_c'] });
+    g.tiles(g.iconRow)[1].focus();
+    g.press(g.tiles(g.iconRow)[1], 'Delete');
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_b', 'f_c'] });
+    focusIs(g.doc, g.tiles(g.iconRow)[1], 'the tile now at the removed place');
+    g.press(g.doc.activeElement, 'Delete');
+    await drive();
+    assert.deepEqual(g.tilesKey(), { icons: ['f_c'] });
+    g.d.close();
+    await drive();
+  });
+
+  test('one removal at a time: a second × while the first runs removes nothing, a pick stays live', async () => {
+    const g = await world({ tiles: { colors: ['#112233', '#445566'] } });
+    g.colorRow.byClass('tx')[0].click();
+    g.colorRow.byClass('tx')[1].click();
+    g.tiles(g.colorRow)[1].click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { colors: ['#445566'] });
+    assert.equal(g.settings().defaultColor, '#445566');
+    g.colorRow.byClass('tx')[0].click();
+    await drive();
+    assert.deepEqual(g.tilesKey(), { colors: [] }, 'the next one works');
+    g.d.close();
+    await drive();
+  });
+
+  test('the rows follow another tab\'s tiles and defaults', async () => {
+    // both keys already hold a value, so another tab's write raises only `change` (a first write moves the state too)
+    const g = await world({ tiles: { colors: ['#000000'] }, settings: { defaultColor: '#000000' }, files: ['f_a'] });
+    g.w.set('mp.tiles', JSON.stringify({ colors: ['#112233'], icons: ['f_a'] }));
+    await drive();
+    assert.deepEqual(g.labels(g.colorRow), [TILE_WORDS.colorTile('#112233')]);
+    assert.equal(g.tiles(g.iconRow).length, 2);
+    g.w.set('mp.settings', JSON.stringify({ defaultColor: '#112233', defaultIconId: 'f_a' }));
+    await drive();
+    assert.equal(g.color.value, '#112233');
+    assert.deepEqual(g.pressed(g.iconRow), ['false', 'true']);
+    g.d.close();
+    await drive();
+  });
+
+  test('the rows follow the store\'s change alone, for the tiles and for the settings', async () => {
+    const changes = [];
+    const g = await world({ files: ['f_a'], over: { on: (name, fn) => { if (name === 'change') changes.push(fn); return () => {}; } } });
+    const stored = new Map();
+    g.store.group = (key) => Object.freeze({ raw: stored.get(key) ?? null, state: 'ok' });
+    stored.set('mp.tiles', JSON.stringify({ colors: ['#112233'] }));
+    for (const fn of changes) fn({ what: 'mp.tiles' });
+    assert.equal(g.tiles(g.colorRow).length, 1);
+    stored.set('mp.settings', JSON.stringify({ defaultColor: '#112233' }));
+    for (const fn of changes) fn({ what: 'mp.settings' });
+    assert.equal(g.color.value, '#112233');
+    assert.deepEqual(g.pressed(g.colorRow), ['true']);
+    g.d.close();
+    await drive();
+  });
+
+  test('file storage down (a state change): None and every icon tile are blocked with a visible reason, and write nothing; the colors still work', async () => {
+    let down = false;
+    const fns = [];
+    const g = await world({ tiles: { colors: ['#112233'], icons: ['f_a'] }, files: ['f_a'] });
+    const real = g.real;
+    g.d.close();
+    await drive();
+    const store = {
+      ...real,
+      state: () => (down ? { ...real.state(), files: 'unavailable' } : real.state()),
+      on: (name, fn) => { if (name === 'state') fns.push(fn); return real.on(name, fn); },
+    };
+    const calls = [];
+    const ui = createFakeUiDom();
+    const d = openSettings(ui.doc, {
+      theme: fakeEngine(), version: '1.4.4', mode: 'real', local: fakeChoice(), particles: fakeControl(), data: surfaces(), created: fakeCreated(), search: fakeCreated(),
+      defaults: { store: { ...store, run: (...a) => { calls.push(a[0]); return real.run(...a); } }, files: { scope: () => ({ file: async () => null, close() {} }) } }, tab: 'general',
+    });
+    dialogs.push(d);
+    d.element.querySelector = (sel) => (sel === '.toast-host' ? d.element.byClass('toast-host')[0] : null);
+    const panel = ui.doc.getElementById('settings-panel-general');
+    const [colorRow, iconRow] = panel.byClass('tiles');
+    const hintLine = panel.byClass('defaults-group')[1].byClass('hint-line')[0];
+    assert.equal(hintLine.hidden, true);
+    down = true;
+    for (const fn of fns) fn(store.state());
+    assert.equal(hintLine.hidden, false);
+    assert.equal(hintLine.textContent, TILE_WORDS.iconsDown);
+    for (const control of [...iconRow.byClass('tile'), ...iconRow.byClass('tx')]) {
+      assert.equal(control.getAttribute('aria-disabled'), 'true');
+      assert.equal(control.getAttribute('aria-describedby'), hintLine.id);
+    }
+    assert.equal(colorRow.byClass('tile')[0].getAttribute('aria-disabled'), null);
+    const before = [g.w.read('mp.tiles'), g.w.read('mp.settings')];
+    iconRow.byClass('tile')[0].click();
+    iconRow.byClass('tx')[0].click();
+    await drive();
+    assert.deepEqual(calls, []);
+    assert.deepEqual([g.w.read('mp.tiles'), g.w.read('mp.settings')], before);
+    assert.deepEqual(d.element.byClass('toast').map((t) => t.byClass('toast-text')[0].textContent), [TILE_WORDS.iconsDown]);
+    colorRow.byClass('tile')[0].click();
+    await drive();
+    assert.equal(g.settings().defaultColor, '#112233');
+    d.close();
+    await drive();
+  });
+
+  test('the teardown: the pictures\' scope is closed, both subscriptions end, and a later change draws nothing', async () => {
+    const g = await world({ tiles: { icons: ['f_a'] }, files: ['f_a'] });
+    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 0, 2]);
+    g.d.close();
+    await drive();
+    assert.deepEqual([g.scopes.made, g.scopes.closed, g.subs.live], [1, 1, 0]);
+    g.w.set('mp.tiles', JSON.stringify({ colors: ['#112233'] }));
+    await drive();
+    assert.equal(g.tiles(g.colorRow).length, 0);
   });
 });

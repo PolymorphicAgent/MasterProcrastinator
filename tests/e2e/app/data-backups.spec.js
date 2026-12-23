@@ -8,6 +8,7 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   B1  `backupLabel` giving `prerelease` the running version; `backupMadeBy` not from the record; the row of a record that can't be read not drawn
 //   B2  the restore dialog's boxes ticked by default; `applyRestore` writing no `prerestore` backup; Undo's record dropped
+//   B2  (v1.4.4) the tiles group of a restore not written
 //   B3  `exportBackup` never making the raw file
 //   B4  `deleteBackup` run without the question's answer; the 24-hour queue dropped (`notBefore: now`); the `pre2` sentence dropped
 //   B5  Delete enabled under `schema-newer`; Restore not gated under `schema-newer`; Delete gated in `unreadable`
@@ -24,7 +25,7 @@ import { readOnlyText } from '../../../src/ui/list-model.js';
 import { backupWhen } from '../../../src/ui/data-model.js';
 import { sizeOf } from '../../../src/ui/task-model.js';
 import {
-  downloadOf, noWebGL, openData, realRecordIds, seedApp, seedBackup, seedFixtureLocal, stampOf, storedList, storeIdle, untestable, waitBooted,
+  colorTile, downloadOf, iconTile, noWebGL, openData, realRecordIds, seedApp, seedBackup, seedFixtureLocal, stampOf, storedList, storeIdle, taskDialog, untestable, waitBooted,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -121,7 +122,7 @@ test('B2. Restore of a copy: the dialog counts what changed since, ticks no grou
   const older = olderList(base.list);
   const daily = {
     kind: 'daily', createdAt: at(20, 8, 0), app: '1.3.6', tasks: older,
-    keys: { 'mp.settings': { view: 'calendar' }, 'mp.tiles': { colors: ['#123456'], icons: [] }, 'hw.mp_custom_themes_v1': [{ id: 'custom_b2', name: 'Backup theme', description: 'd', isPreset: false, vars: { '--bg': '#101820', '--text': '#eeeeee' } }] },
+    keys: { 'mp.settings': { view: 'calendar' }, 'mp.tiles': { colors: ['#123456'], icons: ['f_sharedico'] }, 'hw.mp_custom_themes_v1': [{ id: 'custom_b2', name: 'Backup theme', description: 'd', isPreset: false, vars: { '--bg': '#101820', '--text': '#eeeeee' } }] },
   };
   await seedBackup(page, [daily]);
   await page.clock.setFixedTime(NOW);
@@ -155,6 +156,19 @@ test('B2. Restore of a copy: the dialog counts what changed since, ticks no grou
   await undoButton(page).click();
   await expect(toastOf(page)).toHaveText('Undone.');
   expect(await rawOf(page, 'hw.tasks')).toBe(seededRaw);
+
+  // Changes on purpose in v1.4.4: restored again with "Tiles and defaults" ticked, the copy's color and icon are tiles in the New dialog
+  await page.clock.setFixedTime(new Date(NOW.getTime() + 60_000)); // a second safety backup, with its own time
+  await rowOf(dialog, 'Daily').getByRole('button', { name: aria('Restore', 'Daily', daily.createdAt), exact: true }).click();
+  await restore.getByRole('checkbox', { name: 'Tiles and defaults', exact: true }).check();
+  await action(restore, 'Restore').click();
+  await expect(restore).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const made = taskDialog(page);
+  await expect(colorTile(made, '#123456')).toBeVisible();
+  await expect(iconTile(made, 1, 'dot.png')).toBeVisible();
 });
 
 test('B2c. a restore with Themes ticked shows the copy\'s themes in Appearance at once (FX8-13)', async ({ page, browserName }) => {

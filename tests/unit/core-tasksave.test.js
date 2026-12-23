@@ -4,6 +4,8 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): the clean-up skipped on `missing`; the
 // ids chosen after each put instead of before the first; the legacy removal dropped from an icon's removal; the index of an id-less target
 // resolved before the puts; the store-state check dropped; the request checked after the puts.
+// v1.4.4 (item 5): `files.icon` as `{ id }`. Mutations (scratch copy): the id added to the attempt's ids; `needFiles` not passed by one of the
+// four store calls.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -308,6 +310,117 @@ describe('saveTask: what an attempt that did not write leaves behind', () => {
   });
 });
 
+describe('saveTask: an icon that is already stored, by id (v1.4.4)', () => {
+  const GONE = 'f_gone0000001';
+  const OLD = 'f_old00000001';
+  const byId = (id = ICON) => ({ id });
+  const anon = (title) => ({ title, due: '', description: '', color: '#6d28d9', iconId: null, attachments: [], completed: false, createdAt: 1, updatedAt: 1, completedAt: null });
+  const protectedIds = (w) => JSON.parse(w.read('mp.protectedFiles') ?? '[]');
+  const onGet = (id, rule) => ({ op, key }) => (op === 'get' && key === id ? rule : undefined);
+
+  test('edit: the item takes the id with no put and no id of its own; the old icon is queued', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(item('t_a', { iconId: OLD, iconDataURL: 'data:image/png;base64,AAAA' }))), files: [ICON, OLD] });
+    const a = await openTab(w);
+    const r = await finish(saveTask(a.store, edit('t_a', { files: { icon: byId() } })));
+    assert.equal(r.status, 'written');
+    assert.deepEqual(r.fileIds, []);
+    const it = readList(w)[0];
+    assert.equal(it.iconId, ICON);
+    assert.equal('iconDataURL' in it, false, 'the leftover goes, as with a new picture');
+    assert.deepEqual(putsOf(w), []);
+    assert.deepEqual(w.queue().map((e) => e.id), [OLD]);
+    assert.deepEqual(fKeys(w), [ICON, OLD].sort());
+  });
+
+  test('new and Save as new: the new item takes the id, over the source\'s own icon', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON, OLD] });
+    const a = await openTab(w);
+    const r1 = await finish(saveTask(a.store, { mode: 'new', fields: { title: 'Plain' }, files: { icon: byId() } }));
+    assert.equal(r1.status, 'written');
+    const from = JSON.stringify(item('t_gone', { iconId: OLD }));
+    const r2 = await finish(saveTask(a.store, { mode: 'new', from, fields: {}, files: { icon: byId() } }));
+    assert.equal(r2.status, 'written');
+    assert.deepEqual(readList(w).slice(1).map((t) => t.iconId), [ICON, ICON]);
+    assert.deepEqual([r1.fileIds, r2.fileIds], [[], []]);
+    assert.deepEqual(putsOf(w), []);
+    assert.deepEqual(deletesOf(w), []);
+  });
+
+  // one row per store call of saveTask: each must ask the store to look for the record (mutation: needFiles left out of one of them)
+  const PATHS = [
+    ['edit by id', () => edit('t_a', { files: { icon: byId(GONE) } })],
+    ['edit of an id-less item', (a) => edit({ json: a.store.itemJSON(1) }, { files: { icon: byId(GONE) } })],
+    ['edit by id and JSON', (a) => edit({ id: 't_a', json: a.store.itemJSON(0) }, { files: { icon: byId(GONE) } })],
+    ['new', () => ({ mode: 'new', fields: { title: 'x' }, files: { icon: byId(GONE) } })],
+  ];
+  for (const [label, request] of PATHS) {
+    test(`${label}: a file that is gone is refused file-gone, and nothing is written`, async () => {
+      const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'), anon('one'))), files: [ICON] });
+      const a = await openTab(w);
+      const before = w.read('hw.tasks');
+      const r = await finish(saveTask(a.store, request(a)));
+      assert.deepEqual([r.status, r.reason, r.ids, r.fileIds], ['refused', 'file-gone', [GONE], []]);
+      assert.equal(w.read('hw.tasks'), before);
+    });
+  }
+
+  for (const [label, arrange, want] of [
+    ['a failed hw.tasks write', (w) => w.origin.failWrites(({ key }) => key === 'hw.tasks'), { status: 'failed' }],
+    ['a file that is gone', () => {}, { status: 'refused', reason: 'file-gone' }],
+  ]) {
+    test(`an attachment put beside the id, then ${label}: only the attachment is cleaned up (mutation: the id added to the ids)`, async () => {
+      const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON] });
+      const a = await openTab(w);
+      const before = w.read('hw.tasks');
+      arrange(w);
+      const icon = label === 'a file that is gone' ? byId(GONE) : byId();
+      const r = await finish(saveTask(a.store, edit('t_a', { files: { icon, attachments: [file('a.txt', 'text/plain')] } })));
+      w.origin.failWrites(null);
+      await settle(50);
+      for (const [name, value] of Object.entries(want)) assert.equal(r[name], value, name);
+      assert.equal(r.fileIds.length, 1, 'the attachment only');
+      const deleted = deletesOf(w).flatMap((e) => e.keys);
+      assert.deepEqual(deleted, r.fileIds, 'nothing but the attachment was deleted');
+      assert.equal(w.read('hw.tasks'), before);
+      assert.equal(protectedIds(w).includes(ICON), false);
+    });
+  }
+
+  test('the icon by id beside new attachments: the references are the attachments\' own ids', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON] });
+    const a = await openTab(w);
+    const r = await finish(saveTask(a.store, edit('t_a', { files: { icon: byId(), attachments: [file('one.txt', 'text/plain'), file('two.txt', 'text/plain')] } })));
+    assert.equal(r.status, 'written');
+    assert.equal(r.fileIds.length, 2);
+    assert.deepEqual(readList(w)[0].attachments.map((x) => [x.id, x.name]), [[r.fileIds[0], 'one.txt'], [r.fileIds[1], 'two.txt']]);
+    assert.equal(readList(w)[0].iconId, ICON);
+  });
+
+  for (const [how, rule, advance] of [['rejects', { kind: 'error', name: 'UnknownError' }, 0], ['times out', { kind: 'never' }, 120_000]]) {
+    test(`a look that ${how} after a good load is failed / look and writes nothing`, async () => {
+      const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON] });
+      const a = await openTab(w);
+      assert.equal(a.store.state().files, 'available');
+      const before = w.read('hw.tasks');
+      w.fake.onRequest = onGet(ICON, rule);
+      const r = await finish(saveTask(a.store, edit('t_a', { fields: { title: 'x' }, files: { icon: byId() } })), advance);
+      w.fake.onRequest = undefined;
+      assert.deepEqual([r.status, r.stage, r.fileIds], ['failed', 'look', []]);
+      assert.equal(w.read('hw.tasks'), before);
+    });
+  }
+
+  test('files unavailable: refused / files from the store, nothing written', async () => {
+    const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON] });
+    w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+    const a = await openTab(w);
+    const n = storeWrites(w).length;
+    const r = await finish(saveTask(a.store, edit('t_a', { fields: { title: 'x' }, files: { icon: byId() } })));
+    assert.deepEqual([r.status, r.reason, r.fileIds], ['refused', 'files', []]);
+    assert.equal(storeWrites(w).length, n);
+  });
+});
+
 describe('saveTask: files that cannot be put', () => {
   test('files unavailable: refused / files, nothing put, nothing written; an edit with no files still saves', async () => {
     const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))) });
@@ -494,6 +607,10 @@ describe('saveTask: the attempt is counted, and the request is checked whole bef
     ['files that is not an object', edit('t_a', { files: [] })], ['files with an unknown name', edit('t_a', { files: { ...FILES, more: [] } })],
     ['an icon that is a string but not remove', edit('t_a', { files: { ...FILES, icon: 'keep' } })], ['an icon that is a plain object', edit('t_a', { files: { ...FILES, icon: { size: 1 } } })],
     ['attachments that is not an array', edit('t_a', { files: { attachments: f('a.txt') } })], ['an attachment that is a string', edit('t_a', { files: { attachments: [f('a.txt'), 'x'] } })],
+    // v1.4.4: an icon by id is exactly { id }, with a file id
+    ['an icon { id, x }', edit('t_a', { files: { ...FILES, icon: { id: 'f_icon0000001', x: 1 } } })], ['an icon with a backup id', edit('t_a', { files: { ...FILES, icon: { id: 'b_daily_1' } } })],
+    ['an icon with a number id', edit('t_a', { files: { ...FILES, icon: { id: 5 } } })], ['an icon that is an empty object', edit('t_a', { files: { ...FILES, icon: {} } })],
+    ['an icon that is an array', edit('t_a', { files: { ...FILES, icon: ['f_icon0000001'] } })],
   ];
 
   test('a caller\'s mistake rejects with a TypeError naming saveTask, never a value, and puts nothing, even with good files in the request (mutation: checked after the puts)', async () => {

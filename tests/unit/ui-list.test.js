@@ -296,6 +296,13 @@ function fakeStore(list) {
     calls: [],
     script: {},
     viewsCache: null,
+    /** The raw `mp.tiles` string (v1.4.4: the Set color menu lists the saved colors), or null; `groupReads` logs each read. */
+    tiles: null,
+    groupReads: [],
+    group(key) {
+      s.groupReads.push(key);
+      return Object.freeze({ raw: key === 'mp.tiles' ? s.tiles : null, state: 'ok' });
+    },
     tasks() {
       if (s.viewsCache === null || s.viewsCache.list !== s.list) s.viewsCache = { list: s.list, value: Object.freeze({ views: listView(s.list) }) };
       return s.viewsCache.value;
@@ -1086,6 +1093,35 @@ describe('the focus rule and the card menu', () => {
     assert.deepEqual(checkedOf('Odd'), []);
   });
 
+  test('v1.4.4: the saved colors follow the six swatches, read at each open; a saved color in a swatch\'s spelling is not repeated; checked compares the colors', () => {
+    const m = mount({ list: [task('a', { title: 'One', color: '#ABC' }), task('b', { title: 'Two', color: SWATCHES[1].value })] });
+    const openOf = (title) => {
+      controlOf(m.card(title), 'more').click();
+      const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.getAttribute('role') === 'menuitemradio');
+      const seen = { names: items.map((b) => b.getAttribute('aria-label')), checked: items.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('aria-label')) };
+      closeMenu();
+      return seen;
+    };
+    assert.deepEqual(openOf('One').names, SWATCHES.map((s) => s.name), 'no saved color: the six');
+    m.store.tiles = JSON.stringify({ colors: [SWATCHES[1].value.toUpperCase(), '#aabbcc', '#123456'] });
+    const one = openOf('One');
+    assert.deepEqual(one.names, [...SWATCHES.map((s) => s.name), 'Color #aabbcc', 'Color #123456']);
+    assert.deepEqual(one.checked, ['Color #aabbcc'], '#ABC is the saved #aabbcc');
+    assert.deepEqual(openOf('Two').checked, [SWATCHES[1].name]);
+    assert.ok(m.store.groupReads.every((key) => key === 'mp.tiles'));
+  });
+
+  test('v1.4.4: choosing a saved color writes it, and a store without group is a TypeError in createActions', async () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    m.store.tiles = JSON.stringify({ colors: ['#123456'] });
+    controlOf(m.card('One'), 'more').click();
+    m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.getAttribute('aria-label') === 'Color #123456')[0].click();
+    await microtasks();
+    assert.deepEqual(m.store.calls.map((c) => [c[0], c[2]]), [['updateItem', { color: '#123456' }]]);
+    const dom = createFakeUiDom();
+    assert.throws(() => createActions(dom.doc, { store: { ...fakeStore([]), group: undefined }, lookup() {} }), /createActions: store must be a store/);
+  });
+
   test('a blocked card\'s Duplicate and swatches are disabled with the reason, and Delete stays enabled (no inline data)', () => {
     const m = mount({ list: [task('a', { title: 'One' })] });
     m.store.setState({ readOnly: 'first-load' });
@@ -1641,6 +1677,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
       updateItem: async () => ({ status: 'noop' }),
       deleteItems: async (targets, opts) => { calls.push({ targets, opts }); return { status: 'written', removed: [{ id: 'a', json: '{"title":"Inline"}', before: [], after: [] }], skipped: [], missing: [] }; },
       duplicateItem: async () => ({ status: 'noop' }),
+      group: () => ({ raw: null, state: 'absent' }),
       moveItem: async () => ({ status: 'noop' }),
       swapItems: async () => ({ status: 'noop' }),
     };
@@ -1697,7 +1734,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
 
   test('a non-function onExport is a TypeError naming the function and the field, in createActions and in createList', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
     assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
     const m = { doc: fakeDoc() };
     assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
@@ -2022,7 +2059,7 @@ describe('Dismiss and Restore (item 9): each is one updateItem with an Undo toas
     const store = {
       tasks: () => ({ views: listView([task('a', { title: 'A task' }), ev('b', { title: 'An event' })]) }),
       updateItem: (...a) => { calls.push(a); return Promise.resolve({ status: 'written', id: 'a', ctx: {} }); },
-      deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {},
+      group() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {},
     };
     const views = store.tasks().views;
     const lookup = (key) => {
@@ -3232,7 +3269,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
     const calls = [];
     const store = {
       tasks: () => ({ views: [{ id: 'a', title: 'Alpha' }, { id: 'b', title: 'Bravo' }] }),
-      updateItem() {}, deleteItems() {}, duplicateItem() {},
+      updateItem() {}, deleteItems() {}, duplicateItem() {}, group: () => ({ raw: null, state: 'absent' }),
       moveItem: (...a) => { calls.push(['moveItem', ...a]); return Promise.resolve({ status: 'noop' }); },
       swapItems: (...a) => { calls.push(['swapItems', ...a]); return Promise.resolve({ status: 'written', id: 'a', ids: ['a', 'b'] }); },
     };
@@ -3293,7 +3330,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
 
   test('createActions and createList require swapItems; peers and onMenu are checked', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
     const { swapItems, ...without } = store;
     void swapItems;
     assert.throws(() => createActions(dom.doc, { store: without, lookup() {} }), /createActions: store must be a store/);

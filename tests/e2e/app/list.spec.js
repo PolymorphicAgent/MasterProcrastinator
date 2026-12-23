@@ -12,6 +12,7 @@
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   L3   the Undo closure dropping the result (the card stays in Completed)
+//   L6   (v1.4.4) the menu listing the swatches only
 //   L4   `undoRemoval` replaced by an add; a delete that deletes its record at once (the f_solo0001 record is gone)
 //   L9   the seed read once (the classic change doesn't move the select)
 //   L10  a refused drop not redrawn (the card stays at the optimistic place); the re-check in `onDrop` skipped
@@ -26,9 +27,10 @@ import { STORAGE_SPY, openClassic, plainOriginPage, spyLog, writeKey } from '../
 import { fakes, setFake } from '../classic/inline-support.js';
 import { openTouch } from '../../helpers/touch.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
   canStoreBlob, cardOfApp, cardTitles, completedSummary, dragCard, fixtureLocalOf, imagesSettled, insertButtonOf, insertOf, listState, noWebGL, openCardMenu, pastSummary, sealOf,
-  seedApp, seedList, storedList, storedSettings, storeIdle, swapButtonOf, swapOf, toastText, topButtonOf, untestable, waitBooted, withSettings,
+  seedApp, seedList, seedTiles, storedList, storedSettings, storeIdle, swapButtonOf, swapOf, toastText, topButtonOf, untestable, waitBooted, withSettings,
 } from './support.js';
 
 test.beforeEach(async ({ context }) => {
@@ -427,10 +429,15 @@ test('L6. set colour from the swatches and Undo: a colour that was absent is rem
   const plain = item('t_k1', 'Colourless');
   delete plain.color;
   await seedList(page, [plain, item('t_k2', 'Purple one')]);
+  // Changes on purpose in v1.4.4: the saved colors follow the six swatches in the menu; one that is a swatch in another spelling is not listed twice
+  await seedTiles(page, { colors: ['#123456', '#7C3AED'] });
   await openList(page);
   const card = cardOfApp(page, 'Colourless').first();
   expect(await card.evaluate((el) => el.style.getPropertyValue('--c')), 'no colour, nothing inline').toBe('');
   let menu = await openCardMenu(page, 'Colourless');
+  const listed = ['Purple', 'Mint', 'Blue', 'Amber', 'Pink', 'Red', TILE_WORDS.menuColor('#123456')];
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(listed.length);
+  for (const [i, name] of listed.entries()) await expect(menu.getByRole('menuitemradio').nth(i)).toHaveAccessibleName(name);
   for (const name of ['Purple', 'Mint', 'Blue', 'Amber', 'Pink', 'Red']) await expect(swatch(menu, name)).toHaveAttribute('aria-checked', 'false');
   await swatch(menu, 'Blue').click();
   await expect(toastOf(page)).toHaveText(`${WORDS.colorSet}Undo`);

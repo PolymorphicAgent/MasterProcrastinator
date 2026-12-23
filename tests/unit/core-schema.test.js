@@ -7,9 +7,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  DROPPED_KEYS, ITEM_FIELDS, KEYS, KEY_RULES, LEGACY_INLINE, SETTINGS_FIELDS, clampSetting, holdsInlineData, inlineIconOf,
-  isEventOver, isInlineAttachment, isPastEvent, itemView, listView, parseJSON, patchItem, patchSettings, patchTiles, readVerdict, seedSettings,
-  settingsView, tilesView, toolbarSearchOf, toolbarSearchPatch,
+  DROPPED_KEYS, ITEM_FIELDS, KEYS, KEY_RULES, LEGACY_INLINE, SETTINGS_FIELDS, clampSetting, defaultColorPatch, defaultIconPatch, hex6,
+  holdsInlineData, inlineIconOf, isEventOver, isInlineAttachment, isPastEvent, itemView, listView, parseJSON, patchItem, patchSettings,
+  patchTiles, readVerdict, seedSettings, settingsView, tilePatch, tilesView, toolbarSearchOf, toolbarSearchPatch,
 } from '../../src/core/schema.js';
 
 const fixture = (name) => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -1362,5 +1362,127 @@ describe('toolbarSearchPatch (v1.4.3)', () => {
     }
     assert.throws(() => toolbarSearchPatch(null, true), TypeError);
     assert.throws(() => toolbarSearchPatch(settingsView({}), true), (e) => e instanceof TypeError && /toolbarSearchPatch/.test(e.message));
+  });
+});
+
+// ---------- saved tiles and defaults (v1.4.4, brief item 1) ----------
+//
+// Mutations this block must fail on (shown once in a scratch copy, never committed): the default patches built from `settingsView`; "nothing
+// to write" decided by comparing with the view; `tilePatch` patched from the view.
+
+describe('hex6 (v1.4.4)', () => {
+  test('3 and 6 digit hex colors become 6 digits, lower case', () => {
+    for (const [from, to] of [['#abc', '#aabbcc'], ['#ABC', '#aabbcc'], ['#AaBbCc', '#aabbcc'], ['#6d28d9', '#6d28d9'], ['#000', '#000000']]) {
+      assert.equal(hex6(from), to, from);
+    }
+  });
+
+  test('anything else is a TypeError naming the function and not the value', () => {
+    for (const bad of ['abc', '#abcd', '#gggggg', 'red', '', null, undefined, 5, {}, ['#abc'], '#abc\n']) {
+      assert.throws(() => hex6(bad), (e) => e instanceof TypeError && /^hex6: /.test(e.message) && !e.message.includes('gggggg'), String(bad));
+    }
+  });
+});
+
+describe('defaultColorPatch and defaultIconPatch (v1.4.4)', () => {
+  const ID = 'f_default00001';
+
+  test('a first write adds only its field: no seeded sort or particle values', () => {
+    assert.deepEqual(defaultColorPatch({}, '#abc'), { defaultColor: '#aabbcc' });
+    assert.deepEqual(defaultIconPatch({}, ID), { defaultIconId: ID });
+    const raw = { particles: { on: false }, unknown: [1], sort: 'bogus' };
+    assert.deepEqual(defaultColorPatch(raw, '#6d28d9'), { ...raw, defaultColor: '#6d28d9' });
+    assert.deepEqual(Object.keys(defaultIconPatch(raw, ID)), ['particles', 'unknown', 'sort', 'defaultIconId']);
+    assert.equal(Object.hasOwn(raw, 'defaultColor'), false, 'raw is not changed');
+  });
+
+  test('null clears a stored value; "None" writes null', () => {
+    assert.deepEqual(defaultColorPatch({ defaultColor: '#abc', sort: 'title' }, null), { defaultColor: null, sort: 'title' });
+    assert.deepEqual(defaultIconPatch({ defaultIconId: ID }, null), { defaultIconId: null });
+  });
+
+  test('nothing to write: the raw field already holds that value, or null is asked and it is absent or null', () => {
+    assert.equal(defaultColorPatch({ defaultColor: '#aabbcc' }, '#aabbcc'), null);
+    assert.equal(defaultColorPatch({ defaultColor: '#ABC' }, '#aabbcc'), null, 'the same color in another spelling');
+    assert.equal(defaultIconPatch({ defaultIconId: ID }, ID), null);
+    for (const patch of [defaultColorPatch, defaultIconPatch]) {
+      assert.equal(patch({}, null), null);
+      assert.equal(patch({ defaultColor: null, defaultIconId: null }, null), null);
+    }
+    assert.deepEqual(defaultColorPatch({ defaultColor: '#000000' }, '#fff'), { defaultColor: '#ffffff' });
+    assert.deepEqual(defaultIconPatch({ defaultIconId: ID }, 'f_other0000001'), { defaultIconId: 'f_other0000001' });
+  });
+
+  test('a stored value the schema refuses is replaced by the pick, null included', () => {
+    assert.deepEqual(defaultIconPatch({ defaultIconId: 'x' }, null), { defaultIconId: null });
+    assert.deepEqual(defaultColorPatch({ defaultColor: 'red' }, null), { defaultColor: null });
+    assert.deepEqual(defaultIconPatch({ defaultIconId: 5 }, ID), { defaultIconId: ID });
+    assert.deepEqual(defaultColorPatch({ defaultColor: 'red' }, '#123456'), { defaultColor: '#123456' });
+  });
+
+  test('a wrong argument is a TypeError naming the function and not the value; a view is not a raw', () => {
+    for (const bad of ['bogus-value', '', undefined, 5, {}]) {
+      assert.throws(() => defaultColorPatch({}, bad), (e) => e instanceof TypeError && /^defaultColorPatch: /.test(e.message) && !e.message.includes('bogus'));
+      assert.throws(() => defaultIconPatch({}, bad), (e) => e instanceof TypeError && /^defaultIconPatch: /.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.throws(() => defaultColorPatch(null, null), /defaultColorPatch/);
+    assert.throws(() => defaultIconPatch(settingsView({}), null), /defaultIconPatch: raw is a view/);
+  });
+});
+
+describe('tilePatch (v1.4.4)', () => {
+  const A = 'f_tile00000001';
+  const B = 'f_tile00000002';
+  const C = 'f_tile00000003';
+  const out = (r) => ({ next: r.next, why: r.why, index: r.index });
+
+  test('add goes to the end, or to min(index, length); a color is added as hex6; the other keys are kept in order', () => {
+    assert.deepEqual(out(tilePatch({}, 'colors', { add: '#ABC' })), { next: { colors: ['#aabbcc'] }, why: null, index: 0 });
+    const raw = { future: 1, icons: [A, B], colors: 'red' };
+    assert.equal(JSON.stringify(tilePatch(raw, 'icons', { add: C }).next), JSON.stringify({ future: 1, icons: [A, B, C], colors: 'red' }));
+    assert.deepEqual(tilePatch(raw, 'icons', { add: C, index: 0 }).next.icons, [C, A, B]);
+    assert.deepEqual(out(tilePatch(raw, 'icons', { add: C, index: 1 })), { next: { future: 1, icons: [A, C, B], colors: 'red' }, why: null, index: 1 });
+    assert.deepEqual(out(tilePatch(raw, 'icons', { add: C, index: 99 })), { next: { future: 1, icons: [A, B, C], colors: 'red' }, why: null, index: 2 });
+    assert.deepEqual(raw.icons, [A, B], 'raw is not changed');
+    assert.equal(Object.isFrozen(tilePatch(raw, 'icons', { add: C })), true);
+  });
+
+  test('present: the same id, or the same color in any spelling', () => {
+    assert.deepEqual(out(tilePatch({ icons: [A, B] }, 'icons', { add: B })), { next: null, why: 'present', index: 1 });
+    assert.deepEqual(out(tilePatch({ colors: ['#AABBCC'] }, 'colors', { add: '#abc' })), { next: null, why: 'present', index: 0 });
+    assert.equal(tilePatch({ colors: ['#abc'] }, 'colors', { add: '#AaBbCc' }).why, 'present');
+    assert.equal(tilePatch({ colors: ['#abc'] }, 'colors', { add: '#aabbcd' }).why, null);
+  });
+
+  test('remove takes every entry of the same color out, and says where the first was; absent is absent', () => {
+    const raw = { colors: ['#111111', '#abc', '#222222', '#AABBCC'] };
+    assert.deepEqual(out(tilePatch(raw, 'colors', { remove: '#ABC' })), { next: { colors: ['#111111', '#222222'] }, why: null, index: 1 });
+    assert.deepEqual(out(tilePatch({ icons: [A, B, C] }, 'icons', { remove: B })), { next: { icons: [A, C] }, why: null, index: 1 });
+    assert.deepEqual(out(tilePatch({ icons: [A] }, 'icons', { remove: B })), { next: null, why: 'absent', index: -1 });
+    assert.equal(tilePatch({}, 'colors', { remove: '#abc' }).why, 'absent');
+  });
+
+  test('a field with a refused entry is never rewritten; the other field still works, and its unknown entries are kept', () => {
+    for (const icons of [[A, 'b_pre2_1'], [A, A], 'no', null]) {
+      for (const op of [{ add: B }, { remove: A }]) {
+        assert.deepEqual(out(tilePatch({ icons, colors: [] }, 'icons', op)), { next: null, why: 'unknown', index: -1 }, JSON.stringify(icons));
+      }
+      assert.deepEqual(tilePatch({ icons, colors: [] }, 'colors', { add: '#fff' }).next, { icons, colors: ['#ffffff'] });
+    }
+    assert.equal(tilePatch({ colors: ['red'] }, 'colors', { add: '#fff' }).why, 'unknown');
+    assert.deepEqual(tilePatch({ colors: ['red'] }, 'icons', { add: A }).next, { colors: ['red'], icons: [A] });
+  });
+
+  test('a wrong argument is a TypeError naming the function and not the value', () => {
+    const bad = [
+      ['things', { add: A }], ['icons', null], ['icons', {}], ['icons', { add: A, remove: A }], ['icons', { remove: A, index: 0 }], ['icons', { index: 0 }],
+      ['icons', { add: A, at: 0 }], ['icons', { add: 'bogus-value' }], ['icons', { remove: '#fff' }], ['colors', { add: A }], ['colors', { add: 'bogus-value' }],
+      ['icons', { add: A, index: -1 }], ['icons', { add: A, index: 1.5 }], ['icons', { add: A, index: '0' }], ['icons', { add: undefined }],
+    ];
+    for (const [name, op] of bad) {
+      assert.throws(() => tilePatch({}, name, op), (e) => e instanceof TypeError && /^tilePatch: /.test(e.message) && !e.message.includes('bogus'), `${name} ${JSON.stringify(op)}`);
+    }
+    assert.throws(() => tilePatch(tilesView({}), 'icons', { add: A }), /tilePatch: raw is a view/);
+    assert.throws(() => tilePatch(null, 'icons', { add: A }), /tilePatch/);
   });
 });

@@ -869,7 +869,8 @@ never deletes events.
   be read is deleted all the same (a timeout excepted); it queues the ids of `mp.protectedFiles` and of the queue that no
   other holder holds (v1.2.2).
 - The 24 hours cover undo windows, other tabs and dialogs left open. Known limit: if a classic edit dialog stays open
-  for more than a day while another tab deletes that task, saving brings the task back without its files.
+  for more than a day while another tab deletes that task, saving brings the task back without its files. The new app
+  checks, after protecting it, that a saved icon's record still exists before it writes a reference to it (v1.4.4).
 - **Sharing.** Several items, tiles and the default icon may share one file (classic duplicates already do). There are no copies.
 - **A record is written once.** A file record is written under a fresh id and never again under an id that has
   held a record: a changed file is a new record with a new id. Classic caches a file's kind and raster per id for the
@@ -1180,6 +1181,18 @@ item's types, v1.2.5). File references follow §4.12.
   - Move ▾: to the top or the bottom of Active.
   - Delete: asks first, with the count (v1.4.3).
   - Set color: applies to every selected item.
+- **Saved tiles and defaults (O9 to O11, U5; v1.4.4):**
+  - The task dialog's saved colors and icons start empty and hold only what is saved. "+ Save current" saves at once, even if the dialog is then
+    cancelled; the same color or icon again says "Already saved", and the same picture uploaded twice makes two tiles. The six standard colors stay in the
+    Set color menus, in the card's menu and the bulk bar's, and the saved colors follow them there.
+  - × or Delete removes a tile, with Undo. Tasks that use it keep their color or icon. The picture's file goes 24 hours after nothing uses it any more (a
+    backup that lists it keeps it until that backup is gone). While file storage is unavailable, saved icons and the default icon can't be changed.
+  - Removing the saved icon that is the default also clears the default, and Undo brings both back. Removing a saved color leaves the default color.
+  - Settings › General has a default task color and a default icon. They apply to every new task (＋ New, N, ＋ New task here); a new event takes the color
+    only. Edit, Duplicate, Save as new and imports don't use them, and classic doesn't know them. Remove icon and "Use theme color" in the dialog leave a
+    default out for one task, and a default icon whose file can't be read is left out silently, so it never stops a save.
+  - In General the default icon is a row of pictures with "None" (the mockup's drop-down can't show pictures), "Use theme color" clears the default color,
+    and the hint there lists the shortcuts, as in the mockup.
 - **Feedback (O23, A2):** the dialog builds the exact report it shows in its preview: kind, text, steps (problems
   only), optional email, and technical details only when ticked.
   - It uses Folio's report shape: the fields and limits of Folio's `validate()`, plus its honeypot `website`, `elapsed` and a 30-second cooldown.
@@ -1213,7 +1226,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 29 scenes x 3 widths of PNGs (870; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 30 scenes x 3 widths of PNGs (900; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2586,8 +2599,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
     - bulk Delete, then Undo, while a `/v1/` tab edits one of the selected items: the item comes back with that edit;
     - the files of bulk-deleted items survive 24 hours (fake clock) and are freed after that, unless Undo brought
       their items back.
-- [ ] **v1.4.4 — Saved tiles and defaults** ★
-  - **Status (2026-12-23 10:43 UTC):** fix loop 1 done on `v1.4.4-tiles` (all 9 items rechecked fixed; unit 5794, server 501, e2e 4630 passed with 2 load-class failures that pass alone, matrix 900); Finalize (docs, stamp 1.4.4) running, then the merge.
+- [x] **v1.4.4 — Saved tiles and defaults** ★
   - Saved color and icon tiles (O10, O11, U5):
     - apply, "save current", and remove with × or the keyboard, with Undo;
     - color tiles are painted through `applyUserColor()` (v1.3.6);

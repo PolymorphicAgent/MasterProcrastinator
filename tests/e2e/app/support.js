@@ -20,6 +20,7 @@ import { LOADED, STORAGE_SPY } from '../classic/store-support.js';
 import { fakes } from '../classic/inline-support.js';
 import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { WORDS } from '../../../src/ui/list-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -1104,3 +1105,51 @@ export function watchCompleting(page) {
 }
 
 export const completingLog = (page) => page.evaluate(() => window.__completing);
+
+// ---------- v1.4.4: saved tiles and defaults ----------
+// The locators take the dialog that holds the rows (the task dialog, or Settings on General). A row with nothing to show is `hidden`, so no role query
+// finds it.
+
+/** The row of saved colors and the row of saved icons (`role=group`). */
+export const savedColors = (scope) => scope.getByRole('group', { name: TILE_WORDS.savedColors, exact: true });
+export const savedIcons = (scope) => scope.getByRole('group', { name: TILE_WORDS.savedIcons, exact: true });
+
+/** The tiles of a row, in order, without their ×. */
+export const tilesOf = (row) => row.locator('button.tile');
+
+/** A saved color's tile and its × (`color` as `#rrggbb`, lower case). */
+export const colorTile = (scope, color) => savedColors(scope).getByRole('button', { name: TILE_WORDS.colorTile(color), exact: true });
+export const colorCross = (scope, color) => savedColors(scope).getByRole('button', { name: TILE_WORDS.removeColor(color), exact: true });
+
+/** The tile and the × of the saved icon at place `n` (from 1) whose file is named `name` (`''`: a record without a name). */
+export const iconTile = (scope, n, name = '') => savedIcons(scope).getByRole('button', { name: TILE_WORDS.iconTile(n, name), exact: true });
+export const iconCross = (scope, n, name = '') => savedIcons(scope).getByRole('button', { name: TILE_WORDS.removeIcon(n, name), exact: true });
+
+/** The task dialog's two "+ Save current" buttons. */
+export const saveCurrentColorButton = (scope) => scope.getByRole('button', { name: TILE_WORDS.saveCurrentColor, exact: true });
+export const saveCurrentIconButton = (scope) => scope.getByRole('button', { name: TILE_WORDS.saveCurrentIcon, exact: true });
+
+/** General's two groups, the None tile of the default icon's row and the default color's "Use theme color". */
+export const defaultColorGroup = (scope) => scope.getByRole('group', { name: TILE_WORDS.defaultColor, exact: true });
+export const defaultIconGroup = (scope) => scope.getByRole('group', { name: TILE_WORDS.defaultIcon, exact: true });
+export const noneTile = (scope) => savedIcons(scope).getByRole('button', { name: TILE_WORDS.noneIcon, exact: true });
+export const useThemeColorButton = (scope) => scope.getByRole('button', { name: TILE_WORDS.useTheme, exact: true });
+
+/**
+ * Add saved tiles and defaults to a profile that is already seeded (call it after `seedList` or `seedApp` and before the first navigation to the app):
+ * `mp.tiles` (`colors`: hex colors, `icons`: file ids, both replaced), the two default fields merged into `mp.settings` (only those given; `null` is
+ * stored as `null`) and `files` (the records the ids name, in `seed()`'s file form). The records go in only where a Blob can be stored (`blobs`).
+ * Leaves `page` at SEED_URL.
+ */
+export async function seedTiles(page, { colors = [], icons = [], defaultColor, defaultIconId, files = [] } = {}) {
+  await seed(page, { local: {}, clear: false });
+  const blobs = await canStoreBlob(page);
+  const local = { 'mp.tiles': { colors, icons } };
+  const defaults = Object.fromEntries(Object.entries({ defaultColor, defaultIconId }).filter(([, v]) => v !== undefined));
+  if (Object.keys(defaults).length > 0) {
+    const raw = (await readLocal(page, ['mp.settings']))['mp.settings'];
+    local['mp.settings'] = { ...(raw === undefined ? {} : JSON.parse(raw)), ...defaults };
+  }
+  await seed(page, { local, files: blobs ? files : [], clear: false });
+  return { blobs };
+}
