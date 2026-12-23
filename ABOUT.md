@@ -28,8 +28,8 @@ To keep opening the classic version in this browser, turn on **Always open class
 - The type filter (All types, Tasks, Events) is in the search bar and in the ⋯ menu's **Filter…**. Search also matches an event's location. Events are never counted in "x / y done".
 
 ## Calendar
-- **List | Calendar**, after "Active" in the toolbar, shows the month with every dated task and event as a colored chip on its day; a chip opens its item. ‹ **Today** › move between months, and overdue and undated items are listed below the month.
-- The calendar shows every item, whatever the search, type filter or sort say. On a phone the chips are dots, and tapping a day lists it under the month. The page remembers which view you chose.
+- **List | Calendar**, after "Active" in the toolbar, shows every dated task and event on its day. **Month | Week** picks a month with colored chips, or a week with a row for each item; both start their weeks on Monday. A chip or a row opens its item. ‹ **Today** › move by a month or a week, and overdue and undated items are listed below.
+- The calendar shows every item, whatever the search, type filter or sort say. On a phone the month's chips are dots, and tapping a day lists it under the month; on a narrow page the week's days stand under each other. The page remembers List or Calendar, and Month or Week.
 
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.

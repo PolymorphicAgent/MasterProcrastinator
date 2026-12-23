@@ -2078,7 +2078,7 @@ const exactMediaBlocks = (css, query) => {
   return mediaBlocks(css, `${query} {`).slice(0, marked);
 };
 
-/** What the brief's item 6 fixes in calendar.css: [] when all hold. `css` has its comments removed. */
+/** What the briefs of v1.5.0 (item 6) and v1.5.1 (item 5) fix in calendar.css: [] when all hold. `css` has its comments removed. */
 function calendarCssProblems(css) {
   const out = [];
   const rules = rulesOf(css);
@@ -2086,6 +2086,7 @@ function calendarCssProblems(css) {
   const narrowBlocks = exactMediaBlocks(css, '(max-width: 640px)');
   const forcedBlocks = exactMediaBlocks(css, '(forced-colors: active)');
   const dotBlocks = exactMediaBlocks(css, '(forced-colors: active) and (max-width: 640px)');
+  const weekBlocks = exactMediaBlocks(css, '(max-width: 960px)');
   const needIn = (list, where, selector, decls) => {
     const body = list.filter((r) => squash(r.selector) === selector).map((r) => squash(r.body)).join(' ');
     if (body === '') {
@@ -2131,12 +2132,39 @@ function calendarCssProblems(css) {
   needIn(plain, '', '.cal-note', ['color: var(--muted)']);
   needIn(plain, '', '.day-agenda h4', ['text-transform: uppercase']);
 
+  // v1.5.1: the head's outer columns are equal, so neither Month | Week nor the nav moves with the title, and a pressed segment is no wider
+  needIn(plain, '', '.cal-head', ['display: grid', 'grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr)', 'align-items: center']);
+  needIn(plain, '', '.cal-head .seg', ['justify-self: center']);
+  needIn(plain, '', '.cal-head .seg button[aria-pressed]', ['font-weight: 400']);
+  needIn(plain, '', '.cal-nav', ['justify-self: end']);
+
+  // v1.5.1: the week
+  needIn(plain, '', '.week', ['display: grid', 'grid-template-columns: repeat(7, minmax(0, 1fr))', 'gap: 8px', 'margin: 0', 'padding: 0', 'list-style: none']);
+  needIn(plain, '', '.wday', ['min-width: 0', 'min-height: 150px', 'padding: 8px', 'border: 1px solid var(--border)', 'border-radius: 12px',
+    'background: var(--surface)']);
+  needIn(plain, '', '.wday.today', ['border-color: var(--accent)', 'box-shadow: 0 0 0 1px var(--accent)']);
+  needIn(plain, '', '.wday h4', ['margin: 0', 'color: var(--muted)', 'font: 13px var(--mono)', 'text-transform: uppercase']);
+  needIn(plain, '', '.wday.today h4', ['color: var(--accent)']);
+  needIn(plain, '', '.week .wev small', ['white-space: normal']);
+  for (const r of rules) if (/\.wday/.test(r.selector) && /letter-spacing\s*:/.test(r.body)) out.push(`${squash(r.selector)} sets a letter spacing`);
+  if (weekBlocks.length !== 1) out.push('the 960 px block is missing or repeated');
+  else {
+    const stacked = rulesOf(weekBlocks[0]);
+    needIn(stacked, '960 px: ', '.week', ['grid-template-columns: minmax(0, 1fr)']);
+    needIn(stacked, '960 px: ', '.wday', ['min-height: 0']);
+    // the same weight as the rules it changes: it has to come after them
+    if (css.indexOf('@media (max-width: 960px)') < css.search(/\n\.wday \{/)) out.push('the 960 px block comes before the rules it changes');
+  }
+
   // the phone
   if (narrowBlocks.length !== 1) out.push('the 640 px block is missing or repeated');
   else {
     const narrow = rulesOf(narrowBlocks[0]);
     const at = '640 px: ';
     needIn(narrow, at, '.cal', ['padding: 10px 6px']);
+    needIn(narrow, at, '.cal-head', ['grid-template-columns: auto minmax(0, 1fr)']);
+    needIn(narrow, at, '.cal-title', ['grid-column: 1 / -1']);
+    needIn(narrow, at, '.cal-head .seg', ['justify-self: start']);
     needIn(narrow, at, '.cal-grid td', ['height: 54px']);
     needIn(narrow, at, '.cal-grid td.sel', ['box-shadow: inset 0 0 0 2px var(--accent)']);
     needIn(narrow, at, '.cal-grid button.day', ['width: 100%', 'height: 26px', 'border: 0', 'background: transparent', 'filter: none']);
@@ -2161,6 +2189,7 @@ function calendarCssProblems(css) {
     needIn(forced, at, '.cal-grid th, .cal-grid td', ['outline: 1px solid CanvasText']);
     needIn(forced, at, '.cal-grid td.sel', ['outline: 2px solid Highlight']);
     needIn(forced, at, '.cal-cell.today .dn', ['forced-color-adjust: none', 'background: Highlight', 'color: HighlightText']);
+    needIn(forced, at, '.wday.today', ['outline: 2px solid Highlight']);
   }
   if (dotBlocks.length !== 1) out.push('the forced-colors block of the dots is missing or repeated');
   else {
@@ -2248,10 +2277,10 @@ describe('the switch and the views (v1.5.0, item 7)', () => {
   });
 });
 
-describe('the calendar sheet (v1.5.0, item 6)', () => {
+describe('the calendar sheet (v1.5.0, item 6; v1.5.1, item 5)', () => {
   const calendar = readSheet('calendar.css');
 
-  test('calendar.css holds every rule of item 6 (no opacity, the focus ring kept, cells of 112 and 54 px), and is free of the problems of item 2', () => {
+  test("calendar.css holds every rule of the two items (no opacity, the focus ring kept, the head's grid, the week, one 960 px block), with no problem of v1.3.1's item 2", () => {
     assert.deepEqual(calendarCssProblems(calendar), []);
     assert.deepEqual(sheetProblems('calendar.css', calendar, TOKENS()), []);
   });
@@ -2295,5 +2324,32 @@ describe('the calendar judge, on planted sheets (it can fail)', () => {
     assert.ok(problems(swap('    forced-color-adjust: none;\n  }\n}', '  }\n}')).includes('forced colors, dots: .cal-grid .chip lacks forced-color-adjust: none'));
     assert.ok(problems(good.replace(/@media \(forced-colors: active\) \{[\s\S]*?\n\}\n/, '')).includes('the forced-colors block is missing or repeated'));
     assert.ok(problems(good.replace(/@media \(max-width: 640px\) \{[\s\S]*?\n\}\n/, '')).includes('the 640 px block is missing or repeated'));
+  });
+
+  test("F3's flex head with `margin: 0 auto`, a pressed segment of weight 600 and a phone title beside the switch fail", () => {
+    const flex = swap('  display: grid;\n  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);', '  display: flex;\n  justify-content: space-between;');
+    assert.ok(problems(flex).includes('.cal-head lacks grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr)'));
+    assert.ok(problems(swap('  justify-self: center;', '  margin: 0 auto;')).includes('.cal-head .seg lacks justify-self: center'));
+    assert.ok(problems(swap('.cal-head .seg button[aria-pressed] {\n  font-weight: 400;', '.cal-head .seg button[aria-pressed] {\n  font-weight: 600;'))
+      .includes('.cal-head .seg button[aria-pressed] lacks font-weight: 400'));
+    assert.ok(problems(swap('  justify-self: end;\n', '')).includes('.cal-nav lacks justify-self: end'));
+    assert.ok(problems(swap('    grid-column: 1 / -1;\n', '')).includes('640 px: .cal-title has no rule'));
+    assert.ok(problems(swap('    grid-template-columns: auto minmax(0, 1fr);\n', '')).includes('640 px: .cal-head has no rule'));
+  });
+
+  test("F3's 900 px, a second 960 px block, one before its rules, a letter spacing, a time that is cut off and today without its forced-colors outline fail", () => {
+    assert.ok(problems(swap('@media (max-width: 960px) {', '@media (max-width: 900px) {')).includes('the 960 px block is missing or repeated'));
+    assert.ok(problems(`${good}\n@media (max-width: 960px) {\n  .week {\n    gap: 4px;\n  }\n}\n`).includes('the 960 px block is missing or repeated'));
+    const block = /@media \(max-width: 960px\) \{[\s\S]*?\n\}\n/.exec(good)[0];
+    assert.ok(problems(`${block}${good.replace(block, '')}`).includes('the 960 px block comes before the rules it changes'));
+    assert.ok(problems(swap('    min-height: 0;\n  }\n}', '  }\n}')).includes('960 px: .wday has no rule'));
+    assert.ok(problems(swap('  font: 13px var(--mono);\n  text-transform: uppercase;\n}\n\n.wday.today h4', '  font: 13px var(--mono);\n  letter-spacing: .05em;\n  text-transform: uppercase;\n}\n\n.wday.today h4'))
+      .includes('.wday h4 sets a letter spacing'));
+    assert.ok(problems(swap('.week .wev small {\n  white-space: normal;', '.week .wev small {\n  white-space: nowrap;')).includes('.week .wev small lacks white-space: normal'));
+    assert.ok(problems(swap('  grid-template-columns: repeat(7, minmax(0, 1fr));', '  grid-template-columns: repeat(7, 1fr);'))
+      .includes('.week lacks grid-template-columns: repeat(7, minmax(0, 1fr))'));
+    assert.ok(problems(swap('  min-height: 150px;\n', '')).includes('.wday lacks min-height: 150px'));
+    assert.ok(problems(swap('  box-shadow: 0 0 0 1px var(--accent);\n', '')).includes('.wday.today lacks box-shadow: 0 0 0 1px var(--accent)'));
+    assert.ok(problems(swap('    outline: 2px solid Highlight;\n  }\n}', '  }\n}')).includes('forced colors: .wday.today has no rule'));
   });
 });

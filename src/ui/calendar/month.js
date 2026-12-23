@@ -1,14 +1,19 @@
-// src/ui/calendar/month.js (v1.5.0, item 5; roadmap section 7): the month grid of the Calendar view, over the static `<section id="calendar">`. What it shows is
-// decided by src/ui/calendar/model.js; this module only puts it in the page. It draws only while shown, reads the clock once per draw and writes nothing.
+// src/ui/calendar/month.js (v1.5.0, item 5; v1.5.1, item 3; roadmap section 7): the one owner of the static `<section id="calendar">`: the Calendar view's head,
+// the month grid, the week (its days are drawn by week.js), the notes, the chips, the focus rules, the draws and the subscriptions. What it shows is decided by
+// src/ui/calendar/model.js; this module only puts it in the page. It draws only while shown, reads the clock once per draw and writes nothing itself: a press of
+// Month or Week goes to the control, which stores it.
 //
-//   const month = createMonth(document, { store, openItem, media });   // `store`: tasks(), state(), on(); `openItem`: the list's `openItem(key, onClosed)`;
-//                                                                     // `media` (optional): the 640 px MediaQueryList (`NARROW_QUERY`)
-//   month.show()      draws from now on, and at once          month.hide()    stops drawing (the month and the picked day stay)
+//   const month = createMonth(document, { store, openItem, control, media });   // `store`: tasks(), state(), on(); `openItem`: the list's `openItem(key,
+//                                                                     // onClosed)`; `control`: the Month | Week setting (`createCalendarModeControl`): state(),
+//                                                                     // change(mode); `media` (optional): the 640 px MediaQueryList (`NARROW_QUERY`)
+//   month.show()      draws from now on, and at once          month.hide()    stops drawing (the places and the picked day stay)
 //   month.refresh()   draws when shown (the page's clock)     month.destroy() ends every subscription and listener; later calls do nothing
-//   month.state()     frozen { shown, following, month: { year, month } of the last draw or null, picked: a date or null }
+//   month.state()     frozen { shown, following, month: { year, month } of the last month draw or null, picked: a date or null, mode: 'month' or 'week',
+//                     week: the Monday of the last week draw or null }
 //
 // The DOM (styles/calendar.css styles these classes):
-//   div.cal-head > h3.cal-title#cal-title (aria-live, tabindex -1) + div.cal-nav > button (‹, Today, ›)
+//   div.cal-head > h3.cal-title#cal-title (aria-live, tabindex -1) + div.seg[role=group] > button[aria-pressed] (Month, Week) + div.cal-nav > button (‹, Today, ›)
+//   in Week, in place of the grid and the agenda: ul.week (week.js), then the notes
 //   table.cal-grid[aria-labelledby] > thead > th.cal-dow[scope=col][aria-label] ; tbody > tr > td.cal-cell(.out .today .sel)[data-date] >
 //       span.dn[aria-hidden] + span.vh (narrow: both inside button.day[aria-pressed]) + ul.chips > li > button.chip(.ev .done .od)
 //   p.cal-empty                                                    (in place of the grid and the notes: unreadable, and no items)
@@ -18,26 +23,36 @@
 // is small ([span ◷], span the range), span.ctt, span.vh. Every text goes in by `textContent`, the color only through `applyUserColor`, and no attribute holds a
 // card key or an item id (`tip` is the `title`; `data-date` is a date).
 //
-// The month and the picked day are page state, never stored. With no chosen month the page follows today's; a draw that finds the chosen month is today's goes back to
-// following; whenever the shown month changes, the clock included, the picked day is dropped.
+// The mode is read once, at creation (another tab's choice, an import or a restore show at the next load), so a page that opens in Week never builds the grid. The
+// head's nodes are never rebuilt, so a press keeps its focus. A press of the other mode draws it and then calls `control.change`; a write that fails says so once
+// per page and the mode stays. ‹ Today › step the shown mode: the month by `stepMonth`, the week by `stepWeek` (Today: follow this week).
+//
+// The month, the picked day and the chosen week (its Monday) are page state, never stored, and each mode keeps its own place over a switch of mode or view. With no
+// chosen month the page follows today's; a month draw that finds the chosen month is today's goes back to following; whenever the shown month changes, the clock
+// included, the picked day is dropped. The week follows the same way: with no chosen week the page shows this week and moves on when a new week begins (weeks start
+// on Monday), a chosen week stays, and a week draw that finds it is this week goes back to following.
 //
 // A draw compares all it depends on (the model, narrow or not, unreadable or not) with what it drew last and touches nothing when they are equal: moving a focused
-// element drops the focus, and a press on a chip that is put back into the page loses its click. Otherwise the chips are kept by place (`day`, `agenda`, `overdue`,
-// `undated`) and key, updated only when their own model changed and moved only when out of order. A chip whose key starts with `@` (an item without an id: its key is
+// element drops the focus, and a press on a chip that is put back into the page loses its click. Otherwise the chips are kept by place (`day`, `agenda`, `week`,
+// `overdue`, `undated`) and key, updated only when their own model changed and moved only when out of order. A chip whose key starts with `@` (an item without an id: its key is
 // its place) and whose model differs is another item's chip: it is replaced. When a draw moved or removed the focused element, the focus goes to the chip of the same
 // place and key, else to a chip of that key (for an `@` key only one with the same model), else to the title; a day button by its date. The same rule runs when the
 // dialog a chip opened has closed. A draw never throws: its error is thrown again from a timer, as the list's.
 
-import { WEEKDAY_NAMES_SHORT, localDate, monthOf } from '../../core/time.js';
+import { CALENDAR_MODES } from '../../core/schema.js';
+import { localDate, monthOf, weekStart } from '../../core/time.js';
 import { applyUserColor } from '../../theme/usercolor.js';
 import { keepFlags } from '../list.js';
 import { WORDS } from '../list-model.js';
-import { CALENDAR_WORDS, calendarModel, selectedDay, shownMonth, stepMonth } from './model.js';
+import { MODE_NOT_SAVED } from '../sort.js';
+import { createSaveAndTell } from '../view.js';
+import { CALENDAR_WORDS, calendarModel, selectedDay, shownMonth, stepMonth, stepWeek, weekModel } from './model.js';
+import { createWeek } from './week.js';
 
 /** F3's phone width. */
 export const NARROW_QUERY = '(max-width: 640px)';
 
-const PLACES = Object.freeze(['day', 'agenda', 'overdue', 'undated']);
+const PLACES = Object.freeze(['day', 'agenda', 'week', 'overdue', 'undated']);
 
 const typeError = (what) => new TypeError(`createMonth: ${what}`);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -47,9 +62,10 @@ const sameMonth = (a, b) => a.year === b.year && a.month === b.month;
 export function createMonth(doc, options = {}) {
   if (!isObj(doc) || typeof doc.createElement !== 'function' || typeof doc.getElementById !== 'function') throw typeError('doc must be a document');
   if (!isObj(options)) throw typeError('options must be an object');
-  const { store, openItem } = options;
+  const { store, openItem, control } = options;
   if (!isObj(store) || typeof store.tasks !== 'function' || typeof store.state !== 'function' || typeof store.on !== 'function') throw typeError('store must be a store');
   if (typeof openItem !== 'function') throw typeError('openItem must be a function');
+  if (!isObj(control) || typeof control.state !== 'function' || typeof control.change !== 'function') throw typeError('control must have state and change');
   const media = options.media ?? doc.defaultView.matchMedia(NARROW_QUERY);
   if (!isObj(media) || typeof media.addEventListener !== 'function' || typeof media.removeEventListener !== 'function') throw typeError('media must be a MediaQueryList');
   const root = doc.getElementById('calendar');
@@ -67,12 +83,15 @@ export function createMonth(doc, options = {}) {
     return node;
   };
 
-  // ---------- what the month holds ----------
+  // ---------- what the calendar holds ----------
   let shown = false;
   let destroyed = false;
+  let mode = control.state().mode; // read once
   let chosen = null; // { year, month }, or null: following today's
   let picked = null; // a date
+  let chosenWeek = null; // the chosen week's Monday, or null: following this week
   let drawnMonth = null;
+  let drawnWeek = null; // the Monday of the last week draw
   let drawn = null; // what the last draw depended on, as one string
   /** place -> key -> { li, btn, signature }: the chips in the page. */
   const chips = Object.fromEntries(PLACES.map((place) => [place, new Map()]));
@@ -88,26 +107,44 @@ export function createMonth(doc, options = {}) {
   title.id = 'cal-title';
   title.setAttribute('aria-live', 'polite');
   title.setAttribute('tabindex', '-1');
+  const seg = el('div', 'seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', CALENDAR_WORDS.range);
+  const modeButtons = Object.fromEntries(CALENDAR_MODES.map((value) => {
+    const node = button(undefined, CALENDAR_WORDS[value]);
+    node.addEventListener('click', () => choose(value));
+    return [value, node];
+  }));
+  seg.append(...Object.values(modeButtons));
   const nav = el('div', 'cal-nav');
-  const navButton = (text, delta, label) => {
+  const navButton = (text, delta) => {
     const node = button('ghost-btn small', text);
-    if (label !== undefined) node.setAttribute('aria-label', label);
     node.addEventListener('click', () => navigate(delta));
     return node;
   };
-  nav.append(navButton('‹', -1, CALENDAR_WORDS.prev), navButton(CALENDAR_WORDS.today, 0), navButton('›', 1, CALENDAR_WORDS.next));
-  head.append(title, nav);
+  const prevButton = navButton('‹', -1);
+  const nextButton = navButton('›', 1);
+  nav.append(prevButton, navButton(CALENDAR_WORDS.today, 0), nextButton);
+  head.append(title, seg, nav);
+
+  /** The pressed button and the names of ‹ and ›, for the shown mode. */
+  function showMode() {
+    for (const value of CALENDAR_MODES) modeButtons[value].setAttribute('aria-pressed', String(value === mode));
+    prevButton.setAttribute('aria-label', mode === 'week' ? CALENDAR_WORDS.prevWeek : CALENDAR_WORDS.prev);
+    nextButton.setAttribute('aria-label', mode === 'week' ? CALENDAR_WORDS.nextWeek : CALENDAR_WORDS.next);
+  }
+  showMode();
 
   const table = el('table', 'cal-grid');
   table.setAttribute('aria-labelledby', title.id);
   const thead = el('thead');
   const headRow = el('tr');
-  WEEKDAY_NAMES_SHORT.forEach((short, i) => {
-    const th = el('th', 'cal-dow', short);
+  for (const name of CALENDAR_WORDS.weekdays) {
+    const th = el('th', 'cal-dow', name.slice(0, 3));
     th.setAttribute('scope', 'col');
-    th.setAttribute('aria-label', CALENDAR_WORDS.weekdays[i]);
+    th.setAttribute('aria-label', name);
     headRow.append(th);
-  });
+  }
   thead.append(headRow);
   const tbody = el('tbody');
   tbody.addEventListener('click', onGridClick);
@@ -165,7 +202,7 @@ export function createMonth(doc, options = {}) {
   }
 
   function fillChip(entry, chip, place) {
-    const row = place === 'agenda';
+    const row = place === 'agenda' || place === 'week';
     const event = chip.kind === 'event';
     entry.btn.className = [row ? 'wev' : 'chip', event && 'ev', chip.finished && 'done', chip.overdue && 'od'].filter(Boolean).join(' ');
     entry.btn.title = chip.tip;
@@ -226,6 +263,8 @@ export function createMonth(doc, options = {}) {
       (chipTarget(from) ?? title).focus();
     });
   }
+
+  const week = createWeek({ el, chipItems, setChildren });
 
   // ---------- the focus ----------
 
@@ -313,11 +352,16 @@ export function createMonth(doc, options = {}) {
     if (unreadable && views.length === 0) {
       sections.push(unreadableLine);
     } else {
-      drawGrid(model, { today, year, narrow, used });
-      sections.push(table);
-      if (narrow) {
-        drawAgenda(model, { today, year, used });
-        sections.push(agenda);
+      if (mode === 'week') {
+        week.draw(model, { today, year, used });
+        sections.push(week.node);
+      } else {
+        drawGrid(model, { today, year, narrow, used });
+        sections.push(table);
+        if (narrow) {
+          drawAgenda(model, { today, year, used });
+          sections.push(agenda);
+        }
       }
       if (model.overdue.length > 0) {
         overdueNote.label.textContent = CALENDAR_WORDS.overdueNote(model.overdue.length);
@@ -340,22 +384,35 @@ export function createMonth(doc, options = {}) {
     }
   }
 
-  function draw() {
-    const now = Date.now();
-    const today = localDate(now);
+  /** The shown mode's model, the year its day names leave out, and the views it was made from. The month's rules run only here, when the month is drawn. */
+  function modelNow(today, now) {
+    if (mode === 'week') {
+      if (chosenWeek === weekStart(today)) chosenWeek = null;
+      const day = chosenWeek ?? today;
+      drawnWeek = weekStart(day);
+      const views = store.tasks().views;
+      return { model: weekModel(views, { day, today, now }), year: monthOf(today).year, views };
+    }
     if (chosen !== null && sameMonth(chosen, monthOf(today))) chosen = null;
     const month = shownMonth(chosen, today);
     if (drawnMonth !== null && !sameMonth(drawnMonth, month)) picked = null;
     drawnMonth = month;
     const views = store.tasks().views;
     const model = calendarModel(views, { year: month.year, month: month.month, selected: selectedDay(picked, month, today), today, now });
-    const narrow = media.matches === true;
+    return { model, year: month.year, views };
+  }
+
+  function draw() {
+    const now = Date.now();
+    const today = localDate(now);
+    const { model, year, views } = modelNow(today, now);
+    const narrow = mode === 'month' && media.matches === true;
     const unreadable = store.state().readOnly === 'unreadable';
     const signature = JSON.stringify([model, narrow, unreadable]);
     if (signature === drawn) return;
     drawn = null; // a draw that fails half way is done again by the next one
     const probe = focusProbe();
-    render(model, { today, year: month.year, narrow, unreadable, views });
+    render(model, { today, year, narrow, unreadable, views });
     drawn = signature;
     restoreFocus(probe);
   }
@@ -374,12 +431,32 @@ export function createMonth(doc, options = {}) {
 
   // ---------- the presses ----------
 
-  /** ‹ (-1), Today (0) and › (1); each drops the picked day. The step is from the month in the grid; today is read at the press. */
+  /**
+   * ‹ (-1), Today (0) and › (1) of the shown mode; today is read at the press. The month: each drops the picked day, and the step is from the month in the grid. The
+   * week: the step is from the week in the page (`stepWeek`), and Today follows this week.
+   */
   function navigate(delta) {
-    if (destroyed || !shown || drawnMonth === null) return;
-    chosen = delta === 0 ? null : stepMonth(drawnMonth, delta, localDate(Date.now()));
-    picked = null;
+    if (destroyed || !shown) return;
+    const today = localDate(Date.now());
+    if (mode === 'week') {
+      chosenWeek = delta === 0 ? null : stepWeek(drawnWeek, delta, today);
+    } else {
+      if (drawnMonth === null) return; // the month's guard only: a page that opened in Week has drawn no month
+      chosen = delta === 0 ? null : stepMonth(drawnMonth, delta, today);
+      picked = null;
+    }
     safeDraw();
+  }
+
+  const save = createSaveAndTell(doc, control, MODE_NOT_SAVED);
+
+  /** A press of Month or Week: the other one is drawn, then stored; the shown one does nothing. */
+  function choose(next) {
+    if (destroyed || !shown || next === mode) return;
+    mode = next;
+    showMode();
+    safeDraw();
+    save(next);
   }
 
   /** Narrow: a tap on a day's button, or anywhere else in its cell that isn't a chip, picks the day. */
@@ -413,7 +490,7 @@ export function createMonth(doc, options = {}) {
     },
     refresh: update,
     state() {
-      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked });
+      return Object.freeze({ shown, following: chosen === null, month: drawnMonth, picked, mode, week: drawnWeek });
     },
     destroy() {
       if (destroyed) return;

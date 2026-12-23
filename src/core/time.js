@@ -240,15 +240,18 @@ export function formatWeekRange(start) {
   return `${formatShortDate(start)} – ${formatShortDate(end)}`;
 }
 
-// Week grids (the week starts on Sunday).
+// Week grids. The week starts on Monday: this section is the one place that knows it (`weekday` names days, not columns: 0 stays Sunday).
 
-/** The Sunday on or before `date` (a Sunday gives itself); '' when `date` is not a date or the Sunday is before 0001-01-01. */
+/** The days from the Monday of its week to `date`, 0 (Monday) to 6 (Sunday); `date` is a date. */
+const sinceMonday = (date) => (weekday(date) + 6) % 7;
+
+/** The Monday on or before `date` (a Monday gives itself); '' when `date` is not a date. 0001-01-01 is a Monday, so no date lacks one. */
 export function weekStart(date) {
   const n = dayNumber(date);
-  return n === null ? '' : dateOfDayNumber(n - weekday(date));
+  return n === null ? '' : dateOfDayNumber(n - sinceMonday(date));
 }
 
-/** The 7 dates of the week of `date`, Sunday to Saturday; [] when `date` is not a date or the week leaves the range. */
+/** The 7 dates of the week of `date`, Monday to Sunday; [] when `date` is not a date or the week leaves the range. */
 export function weekDates(date) {
   const start = dayNumber(weekStart(date));
   if (start === null || start + 6 > MAX_DAY) return [];
@@ -269,16 +272,17 @@ export function daysFrom(start, count) {
 }
 
 /**
- * The weeks of a month, each 7 dates Sunday to Saturday: the first week holds the 1st, the last holds the last day, and
- * the days of the neighbouring months fill them (4 to 6 weeks). RangeError when a day of the grid is outside the range.
+ * The weeks of a month, each 7 dates Monday to Sunday: the first week holds the 1st, the last holds the last day, and
+ * the days of the neighbouring months fill them (4 to 6 weeks). RangeError when a day of the grid is outside the range
+ * (only after 9999-12-31: 0001-01-01 is a Monday).
  */
 export function monthGrid(year, month) {
   assertYearMonth(year, month);
   const first = dayNumber(`${pad4(year)}-${pad2(month)}-01`);
   const last = first + daysInMonth(year, month) - 1;
-  const start = first - weekday(dateOfDayNumber(first));
-  const end = last + (6 - weekday(dateOfDayNumber(last)));
-  if (start < MIN_DAY || end > MAX_DAY) throw new RangeError('the month grid leaves the range 0001-01-01..9999-12-31');
+  const start = first - sinceMonday(dateOfDayNumber(first));
+  const end = last + (6 - sinceMonday(dateOfDayNumber(last)));
+  if (end > MAX_DAY) throw new RangeError('the month grid leaves the range 0001-01-01..9999-12-31');
   const weeks = [];
   for (let n = start; n <= end; n += 7) {
     const week = [];

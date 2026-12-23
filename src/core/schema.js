@@ -827,6 +827,34 @@ export function viewPatch(raw, view) {
   return patchSettings(raw, { view });
 }
 
+/** The two ranges of the calendar's Month | Week (§4.5 "calendarMode", v1.5.1). */
+export const CALENDAR_MODES = Object.freeze(['month', 'week']);
+
+/**
+ * The calendar range the page shows (v1.5.1, §4.5 "calendarMode"; the field exists since v1.2). `raw` is a parsed `mp.settings` object (`{}`
+ * for an absent, empty or unreadable key). A `raw.calendarMode` that is one of `CALENDAR_MODES` is the user's (`stored: true`); anything else,
+ * an unknown stored value included, shows `'month'` (`stored: false`) and is never written back. Returns a frozen `{ mode, stored }`. Nothing
+ * is written.
+ */
+export function calendarModeOf(raw) {
+  checkObjectArg('calendarModeOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'calendarMode') && typeof raw.calendarMode === 'string' && CALENDAR_MODES.includes(raw.calendarMode)) {
+    return Object.freeze({ mode: raw.calendarMode, stored: true });
+  }
+  return Object.freeze({ mode: 'month', stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for showing `mode`, or `null` when it is what `calendarModeOf` already shows. Every other field of `raw` is kept
+ * (`patchSettings`' copy rule; `view` among them). A `mode` outside `CALENDAR_MODES` is a TypeError.
+ */
+export function calendarModePatch(raw, mode) {
+  checkRawArg('calendarModePatch', raw);
+  if (typeof mode !== 'string' || !CALENDAR_MODES.includes(mode)) throw new TypeError('calendarModePatch: mode must be one of the two modes');
+  if (calendarModeOf(raw).mode === mode) return null;
+  return patchSettings(raw, { calendarMode: mode });
+}
+
 /**
  * Whether the page shows each card's created date (v1.4.1, §4.5 "showCreated"). `raw` is a parsed `mp.settings` object (`{}` for an
  * absent, empty or unreadable key). A `raw.showCreated` that is a boolean is the user's (`stored: true`); anything else shows off

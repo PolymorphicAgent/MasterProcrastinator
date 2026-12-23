@@ -8,13 +8,15 @@
 // `settingsView` (a first write would store the seeded sort and particle values); `on` not checked as a boolean.
 // v1.5.0 (item 1), `viewOf` / `viewPatch` must fail on: an unknown stored value written back (the patch built from the stored string instead of the shown
 // view); `viewOf` accepting any string.
+// v1.5.1 (item 1), `calendarModeOf` / `calendarModePatch` must fail on: `calendarModeOf` accepting any string (or an inherited field); an unknown stored value
+// written back (the patch built by comparing the stored string instead of the shown mode); the patch dropping `view` or an unknown field.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, filterTypeOf, filterTypePatch, patchSettings, seedSettings, settingsView, showCreatedOf,
-  showCreatedPatch, sortOf, sortPatch, viewOf, viewPatch,
+  CALENDAR_MODES, FILTER_TYPES, SETTINGS_FIELDS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, calendarModeOf, calendarModePatch, filterTypeOf, filterTypePatch, patchSettings,
+  seedSettings, settingsView, showCreatedOf, showCreatedPatch, sortOf, sortPatch, viewOf, viewPatch,
 } from '../../src/core/schema.js';
 
 describe('the constants', () => {
@@ -295,5 +297,72 @@ describe('viewPatch', () => {
     }
     assert.throws(() => viewPatch(null, 'calendar'), TypeError);
     assert.throws(() => viewPatch(settingsView({}), 'calendar'), (e) => e instanceof TypeError && /viewPatch/.test(e.message));
+  });
+});
+
+// ---------- Month | Week (v1.5.1, brief item 1; roadmap section 4.5 "calendarMode") ----------
+
+/** The `calendarMode` values of the settings permutations, and some more unknown ones. */
+const modeCases = () => {
+  const data = JSON.parse(fs.readFileSync(new URL('../fixtures/v2-perm-settings.json', import.meta.url), 'utf8'));
+  const values = data.cases.filter((c) => c.key === 'mp.settings' && /^calendarMode:/.test(c.name)).map((c) => c.value.calendarMode);
+  assert.equal(values.length, 5);
+  return [...values, 'Week', 'Month', ' week', '', ['week'], {}];
+};
+
+describe('CALENDAR_MODES and calendarModeOf', () => {
+  test('CALENDAR_MODES is month then week, frozen, and what SETTINGS_FIELDS.calendarMode accepts', () => {
+    assert.deepEqual([...CALENDAR_MODES], ['month', 'week']);
+    assert.ok(Object.isFrozen(CALENDAR_MODES));
+    for (const m of CALENDAR_MODES) assert.equal(SETTINGS_FIELDS.calendarMode.valid(m), true, m);
+    assert.equal(SETTINGS_FIELDS.calendarMode.valid('year'), false);
+  });
+
+  test('every calendarMode value of the fixtures: month and week are the user\'s (stored: true), anything else shows the month (stored: false), nothing else read', () => {
+    for (const v of modeCases()) {
+      const want = v === 'month' || v === 'week' ? { mode: v, stored: true } : { mode: 'month', stored: false };
+      assert.deepEqual({ ...calendarModeOf({ calendarMode: v }) }, want, JSON.stringify(v));
+    }
+    assert.deepEqual({ ...calendarModeOf({}) }, { mode: 'month', stored: false });
+    assert.deepEqual({ ...calendarModeOf({ view: 'calendar', sort: 'title' }) }, { mode: 'month', stored: false });
+    assert.deepEqual({ ...calendarModeOf(Object.create({ calendarMode: 'week' })) }, { mode: 'month', stored: false });
+  });
+
+  test('the result is frozen, and a non-object raw is a TypeError naming the function', () => {
+    assert.ok(Object.isFrozen(calendarModeOf({})));
+    assert.ok(Object.isFrozen(calendarModeOf({ calendarMode: 'week' })));
+    for (const bad of [null, undefined, 'x', 5, []]) assert.throws(() => calendarModeOf(bad), (e) => e instanceof TypeError && /^calendarModeOf: /.test(e.message));
+  });
+});
+
+describe('calendarModePatch', () => {
+  test('the mode the page already shows is null, stored or default: an unknown stored value is never written back as the month', () => {
+    assert.equal(calendarModePatch({}, 'month'), null);
+    assert.equal(calendarModePatch({ calendarMode: 'month' }, 'month'), null);
+    assert.equal(calendarModePatch({ calendarMode: 'week' }, 'week'), null);
+    for (const v of modeCases()) {
+      if (v === 'week') continue;
+      assert.equal(calendarModePatch({ calendarMode: v }, 'month'), null, `shows the month, so choosing Month writes nothing: ${JSON.stringify(v)}`);
+    }
+  });
+
+  test('another mode is the patched settings: calendarMode set, every other field and unknown field kept, key order kept, view untouched', () => {
+    const raw = { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, calendarMode: 'month' };
+    const out = calendarModePatch(raw, 'week');
+    assert.deepEqual(out, { view: 'calendar', unknown: { a: [1] }, sort: 'title', particles: { on: false, extra: true }, calendarMode: 'week' });
+    assert.deepEqual(Object.keys(out), Object.keys(raw));
+    assert.equal(raw.calendarMode, 'month', 'raw is not changed');
+    assert.deepEqual(calendarModePatch({}, 'week'), { calendarMode: 'week' });
+    assert.deepEqual(calendarModePatch({ calendarMode: 'week' }, 'month'), { calendarMode: 'month' });
+    assert.deepEqual(calendarModePatch({ calendarMode: 'year', view: 'agenda' }, 'week'), { calendarMode: 'week', view: 'agenda' }, 'a pick replaces an unknown value');
+    assert.equal(settingsView(calendarModePatch({}, 'week')).calendarMode, 'week');
+  });
+
+  test('a mode outside the two is a TypeError naming the function and not the value; a settings view is not a raw', () => {
+    for (const bad of ['', 'bogus', 'Week', 'year', null, undefined, 5, {}, ['week']]) {
+      assert.throws(() => calendarModePatch({}, bad), (e) => e instanceof TypeError && /^calendarModePatch: /.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.throws(() => calendarModePatch(null, 'week'), TypeError);
+    assert.throws(() => calendarModePatch(settingsView({}), 'week'), (e) => e instanceof TypeError && /calendarModePatch/.test(e.message));
   });
 });

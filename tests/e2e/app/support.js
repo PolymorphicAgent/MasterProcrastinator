@@ -261,11 +261,25 @@ export async function showCalendar(page) {
   return calendar;
 }
 
+/**
+ * Press Week in the calendar's Month | Week (v1.5.1; the calendar is opened first where the list is shown) and wait until the strip is shown; resolves the
+ * calendar's section (`#calendar`). A press of Week stores `mp.settings.calendarMode`, as a user's does; a page that opens with a stored week is there already.
+ */
+export async function showWeek(page) {
+  const calendar = await showCalendar(page);
+  await calendar.getByRole('group', { name: CALENDAR_WORDS.range, exact: true }).getByRole('button', { name: CALENDAR_WORDS.week, exact: true }).click();
+  await expect(calendar.locator('ul.week')).toBeVisible();
+  return calendar;
+}
+
+/** The week's day of a date (`'2026-12-19'`): `li.wday[data-date]` of the strip. */
+export const dayOf = (page, date) => page.locator(`#calendar li.wday[data-date="${date}"]`);
+
 /** The month grid's cell of a date (`'2026-12-19'`): `td[data-date]`, the neighbouring months' days included. */
 export const cellOf = (page, date) => page.locator(`#calendar td[data-date="${date}"]`);
 
 /**
- * The chips of exactly this title within `scope` (the page or a locator, such as `cellOf`'s): the calendar's `button.chip` and the agenda's `button.wev`. One item
+ * The chips of exactly this title within `scope` (the page or a locator, such as `cellOf`'s): the calendar's `button.chip` and the agenda's and the week's `button.wev`. One item
  * can have a chip in several places, and a title that repeats gives several: scope them, or take `.first()`.
  */
 export const chipOf = (scope, title) => scope.locator(`:is(button.chip, button.wev):has(> .ctt:text-is(${JSON.stringify(title)}))`);

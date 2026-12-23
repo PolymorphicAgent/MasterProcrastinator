@@ -1168,8 +1168,8 @@ item's types, v1.2.5). File references follow §4.12.
   - A toolbar Search button can be switched on in Settings (off by default).
   - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
-- **Week start:** Sunday, as in the mockup.
-- **Calendar (O21, U2, U7; v1.5.0):**
+- **Week start:** Monday, in the month grid and in Week alike (the owner, 2026-12-23; v1.5.1). It replaces the mockup's Sunday and its week strip that starts today.
+- **Calendar (O21, U2, U7; v1.5.0, the week v1.5.1):**
   - List | Calendar stands right after "Active (n)", and only the calendar is wider than the list, so nothing in the shell moves at a switch or a load.
   - Each tab keeps its own view. The last choice is what a new or reloaded page opens with; a view that comes with an import or a restore shows after a reload.
   - The calendar shows every item, whatever the list's search, type filter and sort. Search, Filter, Sort and Select items in the ⋯ menu go to the list, which is then the
@@ -1178,6 +1178,12 @@ item's types, v1.2.5). File references follow §4.12.
     day, struck through; an overnight event shows on the day it starts.
   - Below the month: every overdue task (only while the current month is shown), and the open items with no date.
   - On a phone a dot opens its item, and tapping the day lists it under the month. Two dots fit side by side, so their touch areas share a small strip.
+  - Week (v1.5.1) is the week from Monday to Sunday that holds the day shown, this week at first, with today marked. ‹ and › move a week, and Today comes back. What was due
+    before Monday is in ‹, in Month or in the overdue note (shown with this week only); an event is on the day it starts. A calendar left on this week moves on when a new
+    week begins, as Month does with a new month; one left on another week stays there.
+  - The notes stand below the week as below the month, undated items included. Month and Week each keep their own place while the page is open.
+  - Month or Week, like the view, is each tab's own; the last choice opens a new or reloaded page, and one from an import or a restore shows after a reload.
+  - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
@@ -1235,7 +1241,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 32 scenes x 3 widths of PNGs (960; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 33 scenes x 3 widths of PNGs (990; v1.5.1 added `cal-week`; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2066,7 +2072,7 @@ chain. Merged after CP-1 sign-off, in order.
     - local-date math;
     - "due today / tomorrow / in N days / overdue N days" (F3's words: `due in N days`, `overdue 1 day`);
     - formatting (F3's fixed English formats and 12-hour clock);
-    - week grids (Sunday start) and rolling 7-day strips;
+    - week grids (Sunday start; Monday from v1.5.1) and rolling 7-day strips;
     - the all-day reminder time (`'HH:MM'`, default `09:00`) and the fire time of a lead time (whole days move the date
       and keep the wall-clock time; the rest is elapsed time).
   - `core/markdown.js`, for user text only (the project's own Markdown goes through `marked`, §3):
@@ -2626,12 +2632,11 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
-  - The month grid (the week starts on Sunday), navigation and Today.
+  - The month grid (the week starts on Sunday; on Monday from v1.5.1), navigation and Today.
   - Colored chips, painted through `applyUserColor()` (v1.3.6) and ordered by time; completed and dismissed styling;
     notes for undated and overdue items.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
-- [ ] **v1.5.1 — Week view**
-  - **Status (2026-12-23 18:45 UTC):** reviewed on `v1.5.1-week`: no data, security or UI finding; one test-gap nit, folded into Finalize (no fix loop). Finalize (the test, docs, stamp 1.5.1) running, then the merge.
+- [x] **v1.5.1 — Week view**
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
 - [ ] **v1.5.2 — Drag to reschedule**
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
@@ -3414,7 +3419,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1–v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1 (the week view: done), v1.5.2, v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3457,7 +3462,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
-| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 |
+| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 (week view, Month or Week remembered: done) |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |

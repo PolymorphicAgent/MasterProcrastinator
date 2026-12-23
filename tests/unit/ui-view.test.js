@@ -1,12 +1,13 @@
-// tests/unit/ui-view.test.js (v1.5.0, item 9): src/ui/view.js, the List | Calendar switch's logic, over fakes of the shell, the view control, select mode and the month
+// tests/unit/ui-view.test.js (v1.5.0, item 9; v1.5.1, item 3: the shared save-and-tell): src/ui/view.js, the List | Calendar switch's logic, over fakes of the shell, the view control, select mode and the month
 // and the fake document of tests/helpers/fake-ui-dom.js (for the toast). No browser, no storage.
 //
 // Shown failing once (a scratch copy, never committed): the view written at creation, select.off() after the view changed, a write for the shown view, a toast per
-// failure, a toast for 'unchanged', the month not hidden on the way to the list, and the control followed after creation.
+// failure, a toast for 'unchanged', the month not hidden on the way to the list, and the control followed after creation. createSaveAndTell (v1.5.1): a sentence
+// of its own not said, one flag for every saver, and no argument check.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
-import { createViewSwitch } from '../../src/ui/view.js';
+import { createSaveAndTell, createViewSwitch } from '../../src/ui/view.js';
 import { VIEW_NOT_SAVED } from '../../src/ui/sort.js';
 import { createFakeUiDom } from '../helpers/fake-ui-dom.js';
 
@@ -150,5 +151,44 @@ describe('a view that could not be stored', () => {
       await settle();
       assert.deepEqual(toastTexts(), [], status);
     }
+  });
+});
+
+describe('createSaveAndTell (v1.5.1)', () => {
+  test('each saver says its own sentence once, for failures only', async () => {
+    const { doc } = createFakeUiDom();
+    const toasts = doc.createElement('div');
+    toasts.id = 'toasts';
+    doc.body.append(toasts);
+    const said = () => toasts.byClass('toast-text').map((el) => el.text());
+    const calls = [];
+    let status = 'saved';
+    const control = { change: (value) => { calls.push(value); return Promise.resolve({ status }); } };
+    const one = createSaveAndTell(doc, control, 'First.');
+    const two = createSaveAndTell(doc, control, 'Second.');
+    one('a');
+    await settle();
+    assert.deepEqual(said(), []);
+    status = 'failed';
+    one('b');
+    await settle();
+    assert.deepEqual(said(), ['First.']);
+    two('c');
+    await settle();
+    assert.deepEqual(said(), ['Second.']);
+    mock.timers.tick(60_000);
+    one('d');
+    two('e');
+    await settle();
+    assert.deepEqual(said(), []);
+    assert.deepEqual(calls, ['a', 'b', 'c', 'd', 'e']);
+  });
+
+  test('a bad argument is a TypeError that names the function', () => {
+    const { doc } = createFakeUiDom();
+    const control = { change: () => {} };
+    assert.throws(() => createSaveAndTell(null, control, 'x'), /^TypeError: createSaveAndTell: doc/);
+    assert.throws(() => createSaveAndTell(doc, {}, 'x'), /^TypeError: createSaveAndTell: control/);
+    assert.throws(() => createSaveAndTell(doc, control, ''), /^TypeError: createSaveAndTell: text/);
   });
 });

@@ -27,10 +27,14 @@
 //
 // v1.5.0 (item 2): `createViewControl({ local })` is the same controller for the List | Calendar view (`view` of `mp.settings`, over `viewOf` and `viewPatch`, no classic
 // seed): `state()` is `{ view, stored, source }`, `change(view)` takes 'list' or 'calendar' and writes only on a user's change (name `view`).
+//
+// v1.5.1 (item 1): `createCalendarModeControl({ local })` is the same controller for the calendar's Month | Week (`calendarMode` of `mp.settings`, over `calendarModeOf`
+// and `calendarModePatch`, no classic seed): `state()` is `{ mode, stored, source }`, `change(mode)` takes 'month' or 'week' and writes only on a user's change (name
+// `calendarMode`).
 
 import {
-  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch, toolbarSearchOf,
-  toolbarSearchPatch, viewOf, viewPatch,
+  CALENDAR_MODES, FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, calendarModeOf, calendarModePatch, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf,
+  showCreatedPatch, sortOf, sortPatch, toolbarSearchOf, toolbarSearchPatch, viewOf, viewPatch,
 } from '../core/schema.js';
 
 export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
@@ -38,6 +42,7 @@ export const FILTER_NOT_SAVED = "Couldn't save the filter, so it applies to this
 export const CREATED_NOT_SAVED = "Couldn't save “Show date created”, so it shows on this page only.";
 export const SEARCH_NOT_SAVED = "Couldn't save “Search in the toolbar”, so it shows on this page only.";
 export const VIEW_NOT_SAVED = "Couldn't save the view, so it applies to this page only.";
+export const MODE_NOT_SAVED = "Couldn't save Month or Week, so it applies to this page only.";
 
 const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
 
@@ -353,5 +358,24 @@ export function createViewControl(options) {
     valueOf: viewOf,
     patchOf: viewPatch,
     check: (view) => (typeof view !== 'string' || !VIEW_CHOICES.includes(view) ? `view must be one of ${VIEW_CHOICES.join(', ')}` : null),
+  });
+}
+
+/**
+ * The calendar's Month | Week controller (v1.5.1, item 1): the twin of the view's over `calendarModeOf` and `calendarModePatch` (no classic seed). `state()` is
+ * `{ mode, stored, source }` (an unknown stored value shows the month with `stored: false` and is never written); `change(mode)` takes 'month' or 'week' (else a
+ * TypeError), shows it at once, then writes through `store.mutateKey` (name `calendarMode`) only when it differs from what storage shows; resolves `saved`,
+ * `unchanged`, `page-only` or `failed` (the page's mode stays). `connect`, `refresh`, `refreshFromStore` and `onChange` as the view's. It never writes at creation,
+ * at a refresh or on an event.
+ */
+export function createCalendarModeControl(options) {
+  return createSettingControl(options, {
+    fn: 'createCalendarModeControl',
+    field: 'mode',
+    name: 'calendarMode',
+    initial: 'month',
+    valueOf: calendarModeOf,
+    patchOf: calendarModePatch,
+    check: (mode) => (typeof mode !== 'string' || !CALENDAR_MODES.includes(mode) ? `mode must be one of ${CALENDAR_MODES.join(', ')}` : null),
   });
 }

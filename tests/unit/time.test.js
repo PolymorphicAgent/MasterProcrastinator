@@ -362,36 +362,42 @@ describe('formatting', () => {
 // ---- grids ----------------------------------------------------------------------------------------------------------------
 
 describe('week grids', () => {
-  test('weekStart is the Sunday on or before the date', () => {
-    const week = ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19'];
+  test('weekStart is the Monday on or before the date', () => {
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    const week = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20'];
     for (let i = 0; i < 7; i++) {
-      assert.equal(weekday(week[i]), i);
-      assert.equal(weekStart(week[i]), '2026-12-13', week[i]);
+      assert.equal(weekday(week[i]), (i + 1) % 7);
+      assert.equal(weekStart(week[i]), '2026-12-14', week[i]);
     }
-    assert.equal(weekStart('2026-12-20'), '2026-12-20');
-    assert.equal(weekStart('2026-01-01'), '2025-12-28');
-    assert.equal(weekStart('0001-01-01'), '');
-    assert.equal(weekStart('0001-01-07'), '0001-01-07');
-    assert.equal(weekStart('0001-01-06'), '');
+    assert.equal(weekStart('2026-12-21'), '2026-12-21');
+    assert.equal(weekStart('2026-01-01'), '2025-12-29');
+    // 0001-01-01 is a Monday, so no date lacks one
+    assert.equal(weekStart('0001-01-01'), '0001-01-01');
+    assert.equal(weekStart('0001-01-07'), '0001-01-01');
+    assert.equal(weekStart('0001-01-08'), '0001-01-08');
+    assert.equal(weekStart('9999-12-31'), '9999-12-27');
   });
 
-  test('weekDates gives 7 dates, Sunday first', () => {
-    assert.deepEqual(weekDates('2026-12-16'), ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19']);
-    assert.deepEqual(weekDates('2026-12-13'), weekDates('2026-12-19'));
-    assert.deepEqual(weekDates('2026-12-27'), ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
-    for (const d of ['2026-12-13', '2026-03-08', '2024-02-29', '0001-01-08', '9999-12-24']) {
+  test('weekDates gives 7 dates, Monday first', () => {
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    assert.deepEqual(weekDates('2026-12-16'), ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']);
+    assert.deepEqual(weekDates('2026-12-14'), weekDates('2026-12-20'));
+    assert.deepEqual(weekDates('2026-12-30'), ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']);
+    for (const d of ['2026-12-13', '2026-03-08', '2024-02-29', '0001-01-01', '9999-12-24']) {
       const w = weekDates(d);
       assert.equal(w.length, 7, d);
-      assert.equal(weekday(w[0]), 0, d);
+      assert.equal(weekday(w[0]), 1, d);
+      assert.equal(weekday(w[6]), 0, d);
       assert.equal(w.includes(d), true, d);
     }
   });
 
   test('weekDates gives [] for a non-date and for a week that leaves the range', () => {
-    assert.deepEqual(weekDates('0001-01-01'), []);
+    // Changes on purpose in v1.5.1: weeks start on Monday (the range's first week is whole, its last one is not)
+    assert.equal(weekDates('0001-01-01').length, 7);
     assert.deepEqual(weekDates('9999-12-31'), []);
-    assert.deepEqual(weekDates('9999-12-26'), []);
-    assert.equal(weekDates('9999-12-24').length, 7);
+    assert.deepEqual(weekDates('9999-12-27'), []);
+    assert.equal(weekDates('9999-12-26').length, 7);
     for (const v of [...ODD_OTHER, ...ODD_STRINGS, 0, ...ODD_NUMBERS]) assert.deepEqual(weekDates(v), []);
   });
 
@@ -417,7 +423,8 @@ describe('week grids', () => {
         let previous = null;
         weeks.forEach((week, i) => {
           assert.equal(week.length, 7, label);
-          assert.equal(weekday(week[0]), 0, `${label} week ${i} starts on a Sunday`);
+          assert.equal(weekday(week[0]), 1, `${label} week ${i} starts on a Monday`); // Changes on purpose in v1.5.1: weeks start on Monday
+          assert.equal(weekday(week[6]), 0, `${label} week ${i} ends on a Sunday`);
           for (const date of week) {
             assert.equal(isDate(date), true, `${label} ${date}`);
             if (previous !== null) assert.equal(daysBetween(previous, date), 1, `${label}: consecutive at ${date}`);
@@ -438,20 +445,24 @@ describe('week grids', () => {
     }
   });
 
-  test('the row counts of 2026', () => {
-    assert.equal(monthGrid(2026, 2).length, 4);
+  test('the row counts of 2026 and 2027', () => {
+    // Changes on purpose in v1.5.1: weeks start on Monday
+    assert.equal(monthGrid(2027, 2).length, 4);
+    assert.equal(monthGrid(2026, 2).length, 5);
     assert.equal(monthGrid(2026, 12).length, 5);
-    assert.equal(monthGrid(2026, 5).length, 6);
+    assert.equal(monthGrid(2026, 5).length, 5);
     assert.equal(monthGrid(2026, 8).length, 6);
-    assert.deepEqual(monthGrid(2026, 2)[0], ['2026-02-01', '2026-02-02', '2026-02-03', '2026-02-04', '2026-02-05', '2026-02-06', '2026-02-07']);
-    assert.deepEqual(monthGrid(2026, 12)[0], ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']);
-    assert.deepEqual(monthGrid(2026, 12)[4], ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
+    assert.equal(monthGrid(2026, 11).length, 6);
+    assert.deepEqual(monthGrid(2027, 2)[0], ['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07']);
+    assert.deepEqual(monthGrid(2026, 12)[0], ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']);
+    assert.deepEqual(monthGrid(2026, 12)[4], ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']);
   });
 
   test('monthGrid throws RangeError where its grid would leave the range', () => {
-    assert.throws(() => monthGrid(1, 1), RangeError);
+    // Changes on purpose in v1.5.1: weeks start on Monday. 0001-01-01 is a Monday, so only the end of the range is left.
+    assert.equal(monthGrid(1, 1).length, 5);
+    assert.equal(monthGrid(1, 1)[0][0], '0001-01-01');
     assert.throws(() => monthGrid(9999, 12), RangeError);
-    assert.equal(monthGrid(1, 2).length >= 4, true);
     assert.equal(monthGrid(9999, 11).length >= 4, true);
   });
 
@@ -587,8 +598,9 @@ describe('the error rule', () => {
     assert.equal(addDays('9999-12-31', 1), '');
     assert.deepEqual(daysFrom('9999-12-30', 3), []);
     assert.deepEqual(weekDates('9999-12-31'), []);
-    assert.deepEqual(weekDates('0001-01-01'), []);
-    assert.equal(weekStart('0001-01-01'), '');
+    assert.deepEqual(weekDates('9999-12-27'), []);
+    assert.equal(weekDates('0001-01-01').length, 7); // Changes on purpose in v1.5.1: weeks start on Monday
+    assert.equal(weekStart('0001-01-01'), '0001-01-01');
     assert.equal(reminderInstant('0001-01-01', '10:00', 1440, '09:00'), null);
     // an event's end: a date-only or an overnight event on 9999-12-31 has no next day (null), the others end that day
     assert.equal(eventEndInstant('9999-12-31', '', ''), null);
@@ -635,7 +647,7 @@ describe('the error rule', () => {
 
   test('RangeError comes only from shiftMonth and monthGrid', () => {
     assert.throws(() => shiftMonth(9999, 12, 1), RangeError);
-    assert.throws(() => monthGrid(1, 1), RangeError);
+    assert.doesNotThrow(() => monthGrid(1, 1)); // Changes on purpose in v1.5.1: weeks start on Monday
     assert.throws(() => monthGrid(9999, 12), RangeError);
     const calls = [
       () => addDays('9999-12-31', 1), () => daysFrom('9999-12-30', 3), () => weekDates('9999-12-31'), () => weekStart('0001-01-01'),
