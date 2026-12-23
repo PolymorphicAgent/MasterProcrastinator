@@ -2631,7 +2631,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
     notes for undated and overdue items.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
 - [ ] **v1.5.1 — Week view**
-  - **Status (2026-12-23 18:39 UTC):** built and integrated on `v1.5.1-week` with Monday-first weeks (unit 5939, server 501, e2e 4719 passed with 2 load-class failures that pass alone, matrix 990 PNGs); review running (four Sonnet reviewers), then the fix loop and Finalize.
+  - **Status (2026-12-23 18:45 UTC):** reviewed on `v1.5.1-week`: no data, security or UI finding; one test-gap nit, folded into Finalize (no fix loop). Finalize (the test, docs, stamp 1.5.1) running, then the merge.
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
 - [ ] **v1.5.2 — Drag to reschedule**
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
