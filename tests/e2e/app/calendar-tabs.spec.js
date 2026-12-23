@@ -1,7 +1,8 @@
-// The calendar beside classic 1.1 and beside another tab of the new app (v1.5.0, the brief's CT1 to CT4; roadmap sections 4.3, 4.4 and 4.6): the month takes another
+// The calendar beside classic 1.1 and beside another tab of the new app (v1.5.0, the brief's CT1 to CT4; v1.5.1's CT5 and CT6 for the week; roadmap sections 4.3, 4.4 and 4.6): the month takes another
 // tab's writes from the `storage` event and writes nothing itself, so classic is never asked to put its list back; a chip keeps the focus and stays the same element
 // while its item changes; each tab keeps its own view; a stale tab's chip of an item that is gone saves nothing. Tab A is the app at `REAL_URL` with the view stored as `calendar`;
-// tab B is classic 1.1 at `CLASSIC_URL` (CT1, CT4) or a second tab of the app (CT2, CT3). Real mode, no WebGL, the three Chromium projects.
+// tab B is classic 1.1 at `CLASSIC_URL` (CT1, CT4, CT5) or a second tab of the app (CT2, CT3, CT6). Real mode, no WebGL, the three Chromium projects. CT5 and CT6 open in
+// the stored Week and press › once: their strip is Dec 21 to 27, the week after the clock's (Dec 14 to 20).
 //
 // **The clock is the context's**: `context.clock.setFixedTime(2026-12-19 10:00)` before tab A opens, so both tabs share it.
 //
@@ -10,6 +11,8 @@
 //   CT2  no focus rule (a re-dated chip loses the focus); a changed item's chip built again instead of updated
 //   CT3  the switch following the view's control; a page that is shown again taking the stored view
 //   CT4  a `missing` save that asks nothing; the focus not back on the chip when its dialog closes
+//   CT5  the week not drawn again when the store changes; a day kept from the last draw not filled again; a store change sending the week back to this week
+//   CT6  no focus rule (a re-dated row loses the focus); a changed item's row built again instead of updated; the mode taken from the control at each draw
 
 import { test, expect } from '@playwright/test';
 import { guard } from '../../helpers/guard.js';
@@ -17,7 +20,7 @@ import { readLocal } from '../../helpers/seed.js';
 import { countQuestions, questionsAsked } from '../classic/store-support.js';
 import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 import { TASK_WORDS } from '../../../src/ui/task-model.js';
-import { cardTitles, cellOf, chipOf, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
+import { cardTitles, cellOf, chipOf, dayOf, noWebGL, seedList, storeIdle, storedList, storedSettings, taskDialog, waitBooted } from './support.js';
 import {
   STORAGE_SPY, addClassicTask, classicCard, classicDelete, classicEdit, openA, openClassic, openV2, pageShown, setChecked, spyLog, taskWrites,
 } from './tabs-support.js';
@@ -248,4 +251,111 @@ test('CT4. a stale tab\'s chip of an item classic deleted opens what the page ho
   await expect(chipOf(page.locator('#calendar'), 'Clean the desk')).toHaveCount(0);
   await expect(titleOf(page)).toBeFocused();
   expect(await taskWrites(page)).toEqual([]);
+});
+
+// ---------- CT5 and CT6: the week (v1.5.1) ----------
+
+const WEEK = 'Dec 21 – Dec 27'; // the week after the clock's
+const rowsOn = (page, date) => dayOf(page, date).locator('button.wev');
+const modeButton = (page, mode) => page.locator('#calendar').getByRole('group', { name: CALENDAR_WORDS.range, exact: true }).getByRole('button', { name: CALENDAR_WORDS[mode], exact: true });
+
+/** The page shows the week of Dec 21: the pressed button, the strip and no grid, the title. */
+async function expectNextWeek(page) {
+  await expect(modeButton(page, 'week')).toHaveAttribute('aria-pressed', 'true');
+  await expect(modeButton(page, 'month')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#calendar ul.week')).toBeVisible();
+  await expect(page.locator('#calendar table.cal-grid')).toHaveCount(0);
+  await expect(titleOf(page)).toHaveText(WEEK);
+}
+
+/** Seed `LIST()` with the stored view `calendar` and mode `week`, open tab A (the Storage spy on) and press › once. */
+async function openNextWeek(page, context) {
+  await seedList(page, LIST(), { local: { 'mp.settings': { view: 'calendar', calendarMode: 'week' } } });
+  await page.addInitScript(STORAGE_SPY);
+  await context.clock.setFixedTime(NOW);
+  await openA(page);
+  await page.locator('#calendar').getByRole('button', { name: CALENDAR_WORDS.nextWeek, exact: true }).click();
+  await expectNextWeek(page);
+}
+
+test('CT5. Week: classic adds, re-dates into and out of the strip, completes, deletes and clears a date: the rows follow, this tab writes nothing and classic asks nothing', async ({ page, context }) => {
+  await openNextWeek(page, context);
+  const b = await openClassic(context);
+  await expect(b.locator('.todo-item')).toHaveCount(LIST().length);
+  await countQuestions(b);
+  await storeIdle(page);
+  const written = (await spyLog(page)).length;
+  await expect(rowsOn(page, '2026-12-21')).toHaveText(['3pmTimed report']);
+  await expect(rowsOn(page, '2026-12-22')).toHaveText(['all dayClean the desk']);
+  await expect(rowsOn(page, '2026-12-23')).toHaveText(['all dayEssay']);
+  await expect(rowsOn(page, '2026-12-26')).toHaveCount(0);
+
+  await addClassicTask(b, { title: 'Added in classic', due: '2026-12-24' });
+  await expect(rowsOn(page, '2026-12-24')).toHaveText(['all dayAdded in classic']);
+
+  await classicEdit(b, 'Call the bank', { due: '2026-12-26' }); // into the strip, from the week after
+  await expect(rowsOn(page, '2026-12-26')).toHaveText(['all dayCall the bank']);
+  await classicEdit(b, 'Timed report', { due: '2026-12-28' }); // out of it
+  await expect(rowsOn(page, '2026-12-21')).toHaveCount(0);
+  await expect(dayOf(page, '2026-12-21').locator('p.wnone')).toHaveText(CALENDAR_WORDS.free);
+  await expect(chipOf(page.locator('#calendar'), 'Timed report')).toHaveCount(0);
+
+  await setChecked(classicCard(b, 'Essay').locator('.check'), true);
+  await expect(rowsOn(page, '2026-12-23')).toHaveText(['all dayEssay, completed']);
+  await expect(rowsOn(page, '2026-12-23')).toHaveClass('wev done');
+
+  const dialogs = await classicDelete(b, 'Clean the desk');
+  await expect(rowsOn(page, '2026-12-22')).toHaveCount(0);
+  await expect(chipOf(page.locator('#calendar'), 'Clean the desk')).toHaveCount(0);
+
+  await classicEdit(b, 'Call the bank', { due: '' }); // a cleared date: out of the strip, into the undated note
+  await expect(undatedList(page).locator('button.chip')).toHaveText(['Call the bank']);
+  await expect(rowsOn(page, '2026-12-26')).toHaveCount(0);
+
+  await expectNextWeek(page);
+  await storeIdle(page);
+  expect((await spyLog(page)).slice(written), 'this tab wrote nothing').toEqual([]);
+  expect(dialogs.map((d) => d.message)).toEqual(['Delete this task?']);
+  expect(await questionsAsked(b), 'classic never asked to put its list back').toBe(0);
+  await expect(b.locator('#putBackDialog')).toBeHidden();
+});
+
+test('CT6. Week: another tab re-dates the focused row (the same element, still focused) and picks Month: this page stays in Week; its reload shows Month', async ({ page, context }) => {
+  await openNextWeek(page, context);
+  const b = await openV2(context);
+  await expect(modeButton(b, 'week')).toHaveAttribute('aria-pressed', 'true');
+  await storeIdle(page);
+  const written = (await spyLog(page)).length;
+
+  const row = chipOf(dayOf(page, '2026-12-23'), 'Essay');
+  await row.focus();
+  await expect(row).toBeFocused();
+  const held = await row.elementHandle();
+  const stillFocused = () => held.evaluate((el) => el.isConnected && el.ownerDocument.activeElement === el);
+
+  await storeWrite(b, 'updateItem', 't_ct_essay', { due: '2026-12-25' });
+  await expect(rowsOn(page, '2026-12-25')).toHaveText(['all dayEssay']);
+  await expect(rowsOn(page, '2026-12-23')).toHaveCount(0);
+  expect(await stillFocused(), 'after a move to another day of the strip').toBe(true);
+
+  await modeButton(b, 'month').click();
+  await expect(b.locator('#calendar table.cal-grid')).toBeVisible();
+  await expect.poll(() => storedSettings(page)).toEqual({ view: 'calendar', calendarMode: 'month' });
+  // The storage events come in order: once this tab's rows have the later retitle, the page has heard the mode too.
+  await storeWrite(b, 'updateItem', 't_ct_essay', { title: 'Essay (B)' });
+  await expect(rowsOn(page, '2026-12-25')).toHaveText(['all dayEssay (B)']);
+  await expectNextWeek(page);
+  expect(await stillFocused(), 'after the other tab picked Month').toBe(true);
+  await pageShown(page); // and as a page restored from the back/forward cache
+  await storeIdle(page);
+  await expectNextWeek(page);
+  expect((await spyLog(page)).slice(written), 'this tab wrote nothing').toEqual([]);
+
+  await page.reload();
+  expect(await waitBooted(page)).toBe('ready');
+  await expect(modeButton(page, 'month')).toHaveAttribute('aria-pressed', 'true');
+  await expect(modeButton(page, 'week')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#calendar table.cal-grid')).toBeVisible();
+  await expect(page.locator('#calendar ul.week')).toHaveCount(0);
+  await expect(titleOf(page)).toHaveText('December 2026');
 });
