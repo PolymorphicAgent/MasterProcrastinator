@@ -5,7 +5,7 @@
 // Mutations this file must fail on (shown once in a scratch copy, never committed; the Log names them): no recompute after a write that did
 // not land; no queue on a removal (the store's `queueFileDeletes` for a key write off); the icon calls without `needsFiles`; a put before
 // the tiles are checked; the record not cleaned up after a tile that was not written; the default cleared in a second hold; an Undo that
-// puts the default over a new one; a present tile ending the whole Undo.
+// puts the default over a new one; a present tile ending the whole Undo; an Undo that sets the default after removing a tile that was not it.
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
@@ -309,6 +309,19 @@ describe('removeIconTile and restoreIconTile', () => {
     const undo = await run(restoreIconTile(a.store, r.removed));
     assert.deepEqual(pick(undo, 'status', 'defaultRestored'), { status: 'written', defaultRestored: null });
     assert.deepEqual(tiles(w), { icons: [ICON2, ICON] });
+  });
+
+  test('with no default set, the Undo of a removal writes no default: mp.settings stays byte for byte', async () => {
+    for (const [label, initial] of [['mp.settings absent', {}], ['defaultIconId null', { 'mp.settings': '{"defaultIconId":null}' }]]) {
+      const { w, a } = await setup({ files: both.files, initial: { 'mp.tiles': both.initial['mp.tiles'], ...initial } });
+      const before = w.read('mp.settings');
+      const r = await run(removeIconTile(a.store, ICON2));
+      assert.equal(r.removed.wasDefault, false, label);
+      const undo = await run(restoreIconTile(a.store, r.removed));
+      assert.deepEqual(pick(undo, 'status', 'defaultRestored'), { status: 'written', defaultRestored: null }, label);
+      assert.deepEqual(tiles(w), { icons: [ICON2, ICON] }, label);
+      assert.equal(w.read('mp.settings'), before, label);
+    }
   });
 
   test('another tab picked a new default meanwhile: the Undo brings only the tile back', async () => {
