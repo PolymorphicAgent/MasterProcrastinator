@@ -1680,6 +1680,10 @@ function tileCssProblems(css) {
   need('', plain, '.tile img', ['width: 100%', 'height: 100%', 'object-fit: cover']);
   need('', plain, '.tile.sw, .tile.sw:hover', ['background: var(--c)', 'color: var(--on-c)', 'forced-color-adjust: none']);
   need('', plain, '.tile[aria-pressed="true"]', ['box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent)']);
+  // v1.4.4 Part 4: a color near --surface keeps an edge, and the pressed ring (same specificity) comes after it
+  need('', plain, '.tile.sw', ['box-shadow: 0 0 0 1px var(--border)']);
+  const order = plain.map((r) => squash(r.selector));
+  if (order.indexOf('.tile.sw') > order.indexOf('.tile[aria-pressed="true"]')) out.push('the color tile\'s edge overrides the pressed ring');
   if (/outline\s*:/.test(bodyOf(plain, '.tile[aria-pressed="true"]'))) out.push('the pressed ring takes the outline, which is the focus ring\'s');
   need('', plain, '.tx', ['position: absolute', 'top: -8px', 'right: -8px', 'display: none', 'width: 24px', 'height: 24px', 'padding: 0',
     'color: var(--danger)', 'background: var(--surface)', 'border: 1px solid var(--border)']);
@@ -1735,6 +1739,9 @@ describe('the saved tiles (v1.4.4, item 8)', () => {
     assert.ok(planted('\n.tile[aria-disabled="true"],\n.tx[aria-disabled="true"] {\n  opacity', '\n.mp-task .tile[aria-disabled="true"] {\n  opacity')
       .includes('.mp-task .tile[aria-disabled="true"] is scoped to the task dialog'));
     assert.ok(planted('.tw:hover .tx,\n.tw:focus-within .tx {', '.tw:hover .tx {').includes('.tw:hover .tx, .tw:focus-within .tx has no rule'));
+    assert.ok(planted('  box-shadow: 0 0 0 1px var(--border);\n}', '}').includes('.tile.sw has no rule') || planted('  box-shadow: 0 0 0 1px var(--border);\n}', '}').includes('.tile.sw lacks box-shadow: 0 0 0 1px var(--border)'));
+    const edge = '.tile.sw {\n  box-shadow: 0 0 0 1px var(--border);\n}\n\n';
+    assert.ok(tileCssProblems(`${task.replace(edge, '')}\n${edge}`).includes("the color tile's edge overrides the pressed ring"));
   });
 });
 

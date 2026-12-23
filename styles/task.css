@@ -472,6 +472,11 @@ input[type="color"]:disabled {
   font-weight: 600;
 }
 
+/* A color close to --surface would have no edge (the tile's border is --surface): one thin ring outside it, under the pressed ring. */
+.tile.sw {
+  box-shadow: 0 0 0 1px var(--border);
+}
+
 /* A color tile is its color, also in forced colors: the color is what it says. `--c` and `--on-c` are set by src/theme/usercolor.js. */
 .tile.sw,
 .tile.sw:hover {
