@@ -10,7 +10,8 @@
 // v1.4.2 (`insert`): the caller's place object sent; no copy at open or at send; `top` kept beside the place; the insert-with-a-view check dropped; the event heading left plain; the 50 cap off by
 // one; position 0 or a non-safe integer allowed; a non-string id allowed.
 // v1.4.4 (tiles and defaults): a default applied before the snapshot; `colorTouched` not set by a default or a tile; no wait for a running tile call; `fromDefault`
-// ignored or never ended; no retry without the default; no silent drop of a default with no picture; the stored icon's tile staged; the chosen file not replaced
+// ignored, or not ended by a tile pick or by Upload; a pick thrown away when the default's pending file read finds no record; no retry without the default; no
+// silent drop of a default with no picture; the stored icon's tile staged; the chosen file not replaced
 // by the tile's; the replacement without the same-file check; two tile calls at once; a tile control live in flight; no focus on the restored tile, or the focus
 // pulled back; no redraw on `mp.tiles`; the subscription kept after the close; Remove icon leaving the focus on a hidden button.
 
@@ -2739,6 +2740,34 @@ describe('v1.4.4: the defaults of a New', () => {
       f.handle.close('x');
       await microtasks();
     }
+  });
+
+  test('a tile picked while the default\'s file is still being read stays when the read finds no record', async () => {
+    let release;
+    const read = new Promise((resolve) => { release = resolve; });
+    const f = newWithDefaults({ defaultIconId: DEFAULT }, { records: { ...RECORDS, [DEFAULT]: read } });
+    await microtasks();
+    tilesOf(iconRowOf(f))[0].click();
+    release(undefined);
+    await microtasks();
+    assert.equal(captionOf(f), TILE_WORDS.savedIconCaption);
+    f.title.value = 'T';
+    await f.save();
+    assert.deepEqual(f.saves[0].files.icon, { id: ICON });
+  });
+
+  test('a picture uploaded over the default is never dropped: a `files` refusal is said, the dialog stays and keeps it', async () => {
+    const f = newWithDefaults(undefined, { save: answers(refusals[1][1]) });
+    await microtasks();
+    const mine = file('mine.png', 'image/png');
+    pick(f.iconInput(), [mine]);
+    f.title.value = 'T';
+    await f.save();
+    assert.equal(f.saves.length, 1, 'no second try without it, so nothing is written');
+    assert.equal(f.saves[0].files.icon, mine);
+    assert.deepEqual(f.doc.toastTexts(), [WORDS.filesDown]);
+    assert.equal(f.rec.closed, null);
+    assert.equal(captionOf(f), 'mine.png');
   });
 
   test('a picked tile whose file is gone: Edit brings back the stored icon; Save as new drops it too', async () => {
