@@ -1599,6 +1599,46 @@ describe('Edit in the card bar and the list\'s openNew', () => {
     assert.equal(m.doc.activeElement, m.root, 'its opener is gone: #list');
   });
 
+  test('v1.5.0: openItem opens the FRESH view with its editReason and report, moves no focus, and calls onClosed once when its dialog closes', async () => {
+    const m = mount({ list: [task('a', { title: 'One' }), task('b', { title: 'Twin' }), task('b', { title: 'Twin two' })] });
+    m.store.setList([task('a', { title: 'One, renamed in another tab' }), task('b', { title: 'Twin' }), task('b', { title: 'Twin two' })]);
+    let closed = 0;
+    const handle = m.ui.openItem('a', () => { closed += 1; });
+    assert.equal(m.openTask.calls.length, 1);
+    const o = m.openTask.calls[0].opts;
+    assert.equal(handle, m.openTask.calls[0].handle);
+    assert.equal(o.view.title, 'One, renamed in another tab');
+    assert.equal(o.reason, null);
+    assert.equal(o.store, m.store);
+    assert.equal(typeof o.report, 'function');
+    assert.equal(typeof o.raster.svg, 'function');
+    m.doc.activeElement = m.doc.body;
+    handle.close('saved');
+    await microtasks();
+    assert.equal(closed, 1);
+    assert.equal(m.doc.activeElement, m.doc.body, 'openItem has no focus step of its own');
+    m.ui.openItem('b#2'); // no onClosed: the later item of a repeated id opens read-only
+    assert.equal(m.openTask.calls[1].opts.reason, WORDS.repeatedEdit);
+    m.openTask.calls[1].handle.close('saved');
+    await microtasks();
+    assert.equal(closed, 1);
+  });
+
+  test('v1.5.0: openItem on a key that is gone says so, opens nothing and calls no onClosed; wrong arguments are named', () => {
+    const m = mount({ list: [task('a', { title: 'One' })] });
+    let closed = 0;
+    m.store.list = [];
+    assert.equal(m.ui.openItem('a', () => { closed += 1; }), null);
+    assert.equal(m.openTask.calls.length, 0);
+    assert.deepEqual(m.toastText(), [WORDS.missing]);
+    assert.equal(closed, 0);
+    assert.throws(() => m.ui.openItem(1), /^TypeError: createList: openItem: key/);
+    assert.throws(() => m.ui.openItem('a', 'x'), /^TypeError: createList: openItem: onClosed/);
+    m.ui.destroy();
+    assert.equal(m.ui.openItem('a'), null);
+    assert.equal(m.openTask.calls.length, 0);
+  });
+
   test('openNew opens New with this list\'s report and no view; the raster is passed on', () => {
     const m = mount({ list: [task('a', { title: 'A' })] });
     const handle = m.ui.openNew();

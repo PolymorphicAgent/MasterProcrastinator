@@ -1169,6 +1169,15 @@ item's types, v1.2.5). File references follow §4.12.
   - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
 - **Week start:** Sunday, as in the mockup.
+- **Calendar (O21, U2, U7; v1.5.0):**
+  - List | Calendar stands right after "Active (n)", and only the calendar is wider than the list, so nothing in the shell moves at a switch or a load.
+  - Each tab keeps its own view. The last choice is what a new or reloaded page opens with; a view that comes with an import or a restore shows after a reload.
+  - The calendar shows every item, whatever the list's search, type filter and sort. Search, Filter, Sort and Select items in the ⋯ menu go to the list, which is then the
+    remembered view. Show date created is disabled in the calendar.
+  - Within a day, items with a time come first in time order, then the date-only ones, as in the Due date sort. Completed tasks and dismissed or past events stay on their
+    day, struck through; an overnight event shows on the day it starts.
+  - Below the month: every overdue task (only while the current month is shown), and the open items with no date.
+  - On a phone a dot opens its item, and tapping the day lists it under the month. Two dots fit side by side, so their touch areas share a small strip.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
@@ -1226,7 +1235,7 @@ item's types, v1.2.5). File references follow §4.12.
 | Harness | dev-only pages in `tests/harness/`, served only with `--dev` | Core modules on real IndexedDB and `localStorage` before the UI exists. |
 | Characterization | Playwright against classic | Pins classic's behaviour at the root (v1.1.0) and at `/v1/` (v1.3.0). |
 
-- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 30 scenes x 3 widths of PNGs (900; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
+- **The screenshot matrix** (from v1.3.3, `npm run test:matrix`): 10 presets x 32 scenes x 3 widths of PNGs (960; v1.5.0 added `cal-month` and `cal-day`; v1.4.4 added `task-tiles`; v1.4.3 added `select-mode`, `bulk-color` and `bulk-skip`; v1.4.2 added `swap-menu` and `insert-line`; v1.4.1 added `task-dates` and `settings-general`; v1.4.0 added `event-cards`, `event-new` and `event-filter`; of the 570 before: v1.3.5 added two scenes on the drag harness, v1.3.6 replaced one with four list scenes, v1.3.7 added three dialog scenes, v1.3.8 added four Data scenes: `data-tab`, `data-top`, `data-import`, `data-notices`), made by `@matrix` specs for the parent's look review in Finalize. It runs only with `MP_E2E_PASS=matrix` (`tests/run-matrix.mjs`, `tests/helpers/passes.js`); the normal and timing passes exclude `@matrix`, so `npm test` never runs it. Each UI version adds its own scenes.
 - `npm test` runs unit, server and e2e. The test scripts quote their globs, because `node --test tests/unit` treats a
   directory as a single file and npm runs scripts in `cmd.exe` on Windows. `npm run check:stamp` and, from v1.7.1,
   `npm run test:sw-prod` are separate (§2.7).
@@ -2613,8 +2622,7 @@ a chain (§2.6), v1.4.0 → v1.4.4, so the versions built during CP-2b are stack
 ∥ v1.6. v1.5 owns `src/main.js`, the shell and toolbar, `src/ui/calendar/`, `src/ui/rail.js` and their styles. Its
 versions form a chain (§2.6), v1.5.0 → v1.5.3.
 
-- [ ] **v1.5.0 — Month view**
-  - **Status (2026-12-23 16:10 UTC):** fix loop 1 done on `v1.5.0-month` (3 items rechecked fixed; unit 5894, server 501, e2e 4689 passed with 3 load-class failures that pass alone, matrix 960); Finalize (docs, stamp 1.5.0) running, then the merge.
+- [x] **v1.5.0 — Month view**
   - List | Calendar appears in the toolbar and is remembered across reloads (O21, U2, U7).
     - It sits in the toolbar row directly after Active (n) and before Select, below the labelled progress strip, as in F3.
     - The no-movement test from v1.3.2 covers it.
@@ -3405,7 +3413,7 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | O15 | Move to top / swap with | v1.4.2 (action-bar buttons and the card menu; the bar and menu from v1.3.6) |
 | O16 | Date created, with a display setting | v1.4.1 (General and the toolbar ⋯) |
 | O17–O20 | App version, update check, reload prompt, What's new | v1.2.1 (semver), v1.3.1 (version files), v1.3.3 (About's "What's new in <version>", and the What's new dialog with its e2e in real mode), switch-over (v1.3.9, at the root: done), v1.7.0, v1.7.1 |
-| O21 | Calendar view | v1.5.0–v1.5.3 |
+| O21 | Calendar view | v1.5.0 (List \| Calendar and the month view: done), v1.5.1–v1.5.3 |
 | O22 | Select arrow styling | v1.3.2 |
 | O23 | Feedback like Folio | v1.9.0 (dialog, entry points), v1.9.1 (Send) |
 | O24 | ntfy reminders | v1.4.1 (data), v1.8.0–v1.8.2 |
@@ -3448,12 +3456,12 @@ Every owner item, and the version that delivers it. "Switch-over" means that ver
 | ID | Item | Version |
 |---|---|---|
 | U1 | Original particles; no negatives; editable max (10,000); default 5,000 | v1.1.4 (classic), v1.3.4 |
-| U2 | Month and week views, remembered | v1.5.0, v1.5.1 |
+| U2 | Month and week views, remembered | v1.5.0 (month view, the chosen view remembered: done), v1.5.1 |
 | U3 | Custom reminder lead time | v1.4.1, v1.8.2 |
 | U4 | Solid buttons in presets | v1.3.2 (the shell's buttons), v1.3.3 |
 | U5 | Remove saved colors and icons | v1.4.4 |
 | U6 | Force Dark resistance like Folio | v1.3.2 (basic), v1.6.1 |
-| U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement) |
+| U7 | List \| Calendar under the progress strip, between Active and Select | v1.3.2 (row, no-movement test), v1.5.0 (placement: done) |
 | U8 | Ctrl+S exports everything | v1.3.8 (Ctrl+S, toolbar ⋯) |
 | U9 | F3 Rail chosen | v1.3.2 (grid), v1.5.3 (rail) |
 | U10 | Particle Amount is a drag bar; Max sets its bound | v1.3.4 |

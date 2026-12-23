@@ -10,6 +10,12 @@
 //   el.fire(type, event)        any listener type
 //   w.dialogs()                 the open `<dialog>` elements in the body
 //
+// `createFakeUiDom({ live: true })` (v1.5.0, opt-in; the users above are unchanged) adds what a focus and "nothing is touched" test needs, as a browser does it:
+// `insertBefore`, `before`, `after`, `classList`, `hasAttribute`, `style.removeProperty`; `fire` bubbles up the parents with `event.target` (and
+// `stopPropagation`); `closest` matches a comma list of tags and `.class`es; an element that is moved or removed drops the focus to `body`, and `focus()` does
+// nothing on an element out of the page; `w.changes()` counts the writes to elements that are in the page (a child added, moved or removed; a text, an
+// attribute, a style or a property written, the same value too); `w.media.set(narrow)` flips `matches` and fires `change`.
+//
 // An element keeps `listeners` and `attrs` as plain Maps, `hidden`, `className`, `id`, `tabIndex`, `type`, `checked`, `value`, `files` as properties, and
 // `style.setProperty` in `style.map`. It never touches a real DOM, the clock or storage.
 
@@ -125,20 +131,165 @@ export class FakeEl {
   getClientRects() { return [{}]; }
 }
 
-export function createFakeUiDom({ narrow = false } = {}) {
+/** Count one write to `el` when it is in the page (live mode). */
+const touched = (el) => {
+  if (el.parent !== undefined && el.isConnected) el.ownerDocument.changes += 1; // `parent` is not set yet while the constructor writes
+};
+
+/** The element of `createFakeUiDom({ live: true })`: see the header. */
+export class LiveEl extends FakeEl {
+  constructor(doc, tag) {
+    super(doc, tag);
+    // A failing assertion prints every enumerable property (it ignores custom inspection): with the document and the parent an element would print the
+    // whole page, which takes minutes.
+    Object.defineProperty(this, 'ownerDocument', { enumerable: false });
+    Object.defineProperty(this, 'parent', { enumerable: false });
+    const el = this;
+    this.style = {
+      map: new Map(),
+      setProperty(name, value) { touched(el); this.map.set(name, String(value)); },
+      removeProperty(name) { touched(el); this.map.delete(name); },
+    };
+    const names = () => el.className.split(' ').filter(Boolean);
+    this.classList = {
+      contains: (c) => names().includes(c),
+      add: (...n) => { el.className = [...new Set([...names(), ...n])].join(' '); },
+      remove: (...n) => { el.className = names().filter((c) => !n.includes(c)).join(' '); },
+      toggle: (c, force) => {
+        const on = force === undefined ? !names().includes(c) : force === true;
+        if (on) el.classList.add(c);
+        else el.classList.remove(c);
+        return on;
+      },
+    };
+  }
+
+  set textContent(v) {
+    touched(this);
+    for (const n of [...this.nodes]) if (typeof n !== 'string') this.drop(n);
+    this.own = String(v);
+    this.nodes = [];
+  }
+
+  get textContent() { return this.nodes.length === 0 ? this.own : this.nodes.map((n) => (typeof n === 'string' ? n : n.textContent)).join(''); }
+
+  setAttribute(k, v) { touched(this); super.setAttribute(k, v); }
+  removeAttribute(k) { touched(this); super.removeAttribute(k); }
+  hasAttribute(k) { return this.attrs.has(k); }
+
+  /** Take the child `node` out: the focus inside it falls to `body`, as in a browser (moving an element drops it too). */
+  drop(node) {
+    touched(this);
+    const doc = this.ownerDocument;
+    if (doc.activeElement !== null && node.contains(doc.activeElement)) doc.activeElement = doc.body;
+    this.nodes = this.nodes.filter((n) => n !== node);
+    node.parent = null;
+  }
+
+  insertBefore(node, ref) {
+    if (typeof node !== 'string' && node.parent !== null) node.parent.drop(node);
+    const at = ref === null || ref === undefined ? this.nodes.length : this.nodes.indexOf(ref);
+    if (at < 0) throw new Error('insertBefore: the reference is not a child');
+    this.nodes.splice(at, 0, node);
+    if (typeof node !== 'string') node.parent = this;
+    this.own = '';
+    touched(this);
+  }
+
+  append(...items) {
+    for (const it of items) this.insertBefore(it, null);
+  }
+
+  before(...items) {
+    for (const it of items) this.parent.insertBefore(it, this);
+  }
+
+  after(...items) {
+    const next = this.parent.nodes[this.parent.nodes.indexOf(this) + 1] ?? null;
+    for (const it of items) this.parent.insertBefore(it, next);
+  }
+
+  replaceChildren(...items) {
+    for (const n of [...this.nodes]) if (typeof n !== 'string') this.drop(n);
+    if (this.nodes.length > 0 || this.own !== '') touched(this);
+    this.nodes = [];
+    this.own = '';
+    this.append(...items);
+  }
+
+  remove() {
+    if (this.parent !== null) this.parent.drop(this);
+  }
+
+  focus() {
+    if (this.isConnected) this.ownerDocument.activeElement = this;
+  }
+
+  fire(type, props = {}) {
+    const ev = {
+      type, target: this, stopped: false, ...props, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    for (let n = this; n !== null && !ev.stopped; n = n.parent) for (const fn of [...(n.listeners.get(type) ?? [])]) fn(ev);
+    return ev;
+  }
+
+  closest(selector) {
+    const parts = String(selector).split(',').map((x) => x.trim());
+    const hit = (n) => parts.some((q) => (q.startsWith('.') ? n.classList.contains(q.slice(1)) : n.tagName === q.toUpperCase()));
+    for (let n = this; n !== null; n = n.parent) if (hit(n)) return n;
+    return null;
+  }
+}
+
+// The properties a draw writes, as accessors that count the write.
+for (const name of ['className', 'id', 'hidden', 'tabIndex', 'type', 'disabled']) {
+  Object.defineProperty(LiveEl.prototype, name, {
+    get() { return this[`_${name}`]; },
+    set(v) {
+      touched(this);
+      this[`_${name}`] = v;
+    },
+    configurable: true,
+  });
+}
+
+/** The `matchMedia` answer of live mode: `set(narrow)` flips `matches` and tells the `change` listeners. */
+function liveMedia(narrow) {
+  const fns = new Set();
+  const media = {
+    matches: narrow,
+    addEventListener: (type, fn) => { if (type === 'change') fns.add(fn); },
+    removeEventListener: (type, fn) => { fns.delete(fn); },
+    set(next) {
+      media.matches = next;
+      for (const fn of [...fns]) fn({ matches: next, media: '' });
+    },
+    listenerCount: () => fns.size,
+  };
+  return media;
+}
+
+export function createFakeUiDom({ narrow = false, live = false } = {}) {
   const listeners = [];
-  const media = { matches: narrow, addEventListener() {}, removeEventListener() {} };
+  const media = live ? liveMedia(narrow) : { matches: narrow, addEventListener() {}, removeEventListener() {} };
+  const Element = live ? LiveEl : FakeEl;
   const doc = {
     activeElement: null,
+    changes: 0,
     defaultView: { matchMedia: () => media },
-    createElement: (tag) => new FakeEl(doc, tag),
+    createElement: (tag) => new Element(doc, tag),
     addEventListener: (type) => listeners.push(type),
     removeEventListener() {},
     querySelector: () => null,
     getElementById: (id) => (doc.body.id === id ? doc.body : doc.body.byId(id)),
     listeners,
   };
-  doc.body = new FakeEl(doc, 'body');
-  doc.documentElement = new FakeEl(doc, 'html');
-  return { doc, dialogs: () => doc.body.byTag('dialog').filter((d) => d.open) };
+  doc.body = new Element(doc, 'body');
+  doc.documentElement = new Element(doc, 'html');
+  const world = { doc, dialogs: () => doc.body.byTag('dialog').filter((d) => d.open) };
+  if (!live) return world;
+  doc.activeElement = doc.body;
+  return { ...world, media, changes: () => doc.changes };
 }

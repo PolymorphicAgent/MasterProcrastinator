@@ -6,6 +6,8 @@
 //   list.state()          frozen { query, sort, sortStored, type, searchOpen, deferred, selecting, selected: [ids], active: [keys], completed: [keys], past: [keys] }
 //   list.openSearch(focus, opener)  'search', 'type' or 'sort': opens the search bar and focuses its field or one of its selects; `opener` (v1.4.3, optional) is the
 //                            element that opened it (the toolbar's Search button): the bar's Close gives the focus back to it
+//   list.openItem(key, onClosed)  (v1.5.0, item 4) opens the task dialog for the item of the card key `key` (`cardKeys` over the whole list), shown or not, from the FRESH
+//                            views, as Edit does but without its focus step; `onClosed` (optional) runs when the dialog that this call opened has closed (the calendar's chips)
 //   list.openNew({ kind, today })  opens the task dialog in New mode (＋ New and `N`, or ＋ Event with `kind: 'event'` and today's date) with this list's `report`; returns its handle
 //   list.setSelecting(on) select mode (v1.4.3, item 10): on or off; either way the selection and the anchor are emptied and a draw follows (held back during a drag like any draw)
 //   list.selecting()      whether select mode is on
@@ -365,8 +367,15 @@ export function createList(doc, options = {}) {
   }
 
   // ---------- the task dialog ----------
-  /** Open Edit for the card of `key`, from the FRESH views; the focus goes back to the card's Edit button (looked up again when the dialog closes: a save that changes the kind or moves the card to Past rebuilds the card in place), else to `#list`. */
-  function openEdit(key) {
+  /**
+   * v1.5.0 (item 4): open the task dialog for the item of the card key `key`, from the FRESH views: gone is `WORDS.missing`, else the dialog with its `editReason`
+   * (read-only when the item can't change) and the list's `report`. `onClosed` (optional) runs when the dialog this call opened has closed (not when one was
+   * already open). No focus step: the caller has its own. Returns the dialog's handle, or null.
+   */
+  function openItem(key, onClosed) {
+    if (typeof key !== 'string') throw typeError('openItem: key must be a string');
+    if (onClosed !== undefined && typeof onClosed !== 'function') throw typeError('openItem: onClosed must be a function');
+    if (destroyed) return null;
     const found = lookup(key);
     if (found === null) {
       toast(WORDS.missing);
@@ -375,17 +384,23 @@ export function createList(doc, options = {}) {
     const first = taskDialogState().open === null;
     const reason = editReason(found.view, { views: store.tasks().views, state: stateOf() });
     const handle = openTask(doc, { store, raster, report: actions.report, view: found.view, reason });
-    if (first && handle !== null && handle !== undefined) {
+    if (first && onClosed !== undefined && handle !== null && handle !== undefined) {
       handle.result.then(() => {
-        if (destroyed) return;
-        const entry = cards.get(key);
-        const edit = entry === undefined ? null : controlOf(entry.li, 'edit');
-        if (edit !== null && edit.isConnected === true) edit.focus();
-        // A card moved into a closed Past accordion cannot take the focus (focus() does nothing there): the list root does (FX10-9).
-        if (edit === null || edit.isConnected !== true || doc.activeElement !== edit) root.focus();
+        if (!destroyed) onClosed();
       });
     }
     return handle;
+  }
+
+  /** Open Edit for the card of `key`; the focus goes back to the card's Edit button (looked up again when the dialog closes: a save that changes the kind or moves the card to Past rebuilds the card in place), else to `#list`. */
+  function openEdit(key) {
+    return openItem(key, () => {
+      const entry = cards.get(key);
+      const edit = entry === undefined ? null : controlOf(entry.li, 'edit');
+      if (edit !== null && edit.isConnected === true) edit.focus();
+      // A card moved into a closed Past accordion cannot take the focus (focus() does nothing there): the list root does (FX10-9).
+      if (edit === null || edit.isConnected !== true || doc.activeElement !== edit) root.focus();
+    });
   }
 
   /**
@@ -921,6 +936,7 @@ export function createList(doc, options = {}) {
       reasonGate = fn;
     },
     focusCardControl,
+    openItem,
     openNew({ kind, today } = {}) {
       const opts = { store, raster, report: actions.report, view: null, reason: null };
       if (kind !== undefined) {

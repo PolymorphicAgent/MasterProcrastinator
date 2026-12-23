@@ -22,6 +22,8 @@
 //   (the independence row); a write when the shown value is unchanged; a failed save putting the page back; an event during a save applied at once.
 //   The bar's opener (`open(focus, { from })`): Close always going to ⋯; Close going to a hidden or disconnected opener; the opener kept after Close or after a later
 //   open without `from`; a `from` that is not an element accepted.
+// v1.5.0 (item 2), `createViewControl` (shown failing in a scratch copy, never committed): a write at creation; a write when the shown view is unchanged; the
+//   mutateKey name `filterType` instead of `view`; `change` accepting an unknown view; the field `calendarMode` dropped.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,7 +31,8 @@ import { describe, mock, test } from 'node:test';
 import { FILTER_TYPES, KEYS, readVerdict } from '../../src/core/schema.js';
 import { SORT_OPTIONS, TYPE_OPTIONS, createSearchBar } from '../../src/ui/searchbar.js';
 import {
-  CREATED_NOT_SAVED, FILTER_NOT_SAVED, SEARCH_NOT_SAVED, SORT_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl,
+  CREATED_NOT_SAVED, FILTER_NOT_SAVED, SEARCH_NOT_SAVED, SORT_NOT_SAVED, VIEW_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl,
+  createToolbarSearchControl, createViewControl,
 } from '../../src/ui/sort.js';
 
 // ---------- fakes ----------
@@ -1425,5 +1428,79 @@ describe('createToolbarSearchControl: change', () => {
 
   test('SEARCH_NOT_SAVED names the switch and says the change applies to this page only', () => {
     assert.equal(SEARCH_NOT_SAVED, "Couldn't save “Search in the toolbar”, so it shows on this page only.");
+  });
+});
+
+// ---------- the view (v1.5.0, item 2) ----------
+
+const viewMake = (initial = {}, { connect = true } = {}) => {
+  const world = fakeLocal(initial);
+  const control = createViewControl({ local: world.local });
+  const store = fakeStore(world);
+  if (connect) control.connect(store);
+  const heard = [];
+  control.onChange((s) => heard.push(s));
+  return { world, control, store, heard };
+};
+
+describe('createViewControl', () => {
+  test('a missing options or local is a TypeError naming the function; change takes list or calendar and never names the value', () => {
+    assert.throws(() => createViewControl(), (e) => e instanceof TypeError && /^createViewControl: options/.test(e.message));
+    assert.throws(() => createViewControl({}), (e) => e instanceof TypeError && /createViewControl: local/.test(e.message));
+    const { control } = viewMake();
+    for (const bad of ['', 'week', 'List', 'bogus-view', null, undefined, 3, {}, ['list']]) {
+      assert.throws(() => control.change(bad), (e) => e instanceof TypeError && /^change: view must be one of list, calendar/.test(e.message) && !e.message.includes('bogus'));
+    }
+    assert.equal(control.state().view, 'list', 'a bad change changes nothing');
+  });
+
+  test('nothing stored shows the list (not stored), a stored view is shown, an unknown one shows the list and stays as it is', () => {
+    const a = viewMake();
+    assert.deepEqual({ ...a.control.state() }, { view: 'list', stored: false, source: 'stored' });
+    assert.ok(Object.isFrozen(a.control.state()) && Object.isFrozen(a.control));
+    assert.deepEqual({ ...viewMake({ [KEYS.settings]: '{"view":"calendar"}' }).control.state() }, { view: 'calendar', stored: true, source: 'stored' });
+    const b = viewMake({ [KEYS.settings]: '{"view":"agenda","calendarMode":"week"}' });
+    assert.deepEqual({ ...b.control.state() }, { view: 'list', stored: false, source: 'stored' });
+    assert.equal(b.world.data.get(KEYS.settings), '{"view":"agenda","calendarMode":"week"}');
+    assert.equal(viewMake({ [KEYS.settings]: '{nope' }).control.state().view, 'list', 'an unreadable key counts as absent');
+  });
+
+  test('nothing is written at creation, at refresh or on an event of any key', () => {
+    const { world, control, store } = viewMake({ [KEYS.settings]: '{"view":"calendar"}' });
+    control.refresh();
+    control.refreshFromStore();
+    for (const e of [{ key: KEYS.settings }, { key: 'hw.tasks' }, { key: null }, {}, null]) world.emit(e);
+    assert.deepEqual(world.writes, []);
+    assert.deepEqual(store.calls, []);
+  });
+
+  test('a choice writes only view through mutateKey named view, keeping calendarMode and every other field; the shown view writes nothing', async () => {
+    const { world, control, store, heard } = viewMake({ [KEYS.settings]: '{"calendarMode":"week","x":{"a":1},"sort":"title"}' });
+    assert.deepEqual(await control.change('list'), { status: 'unchanged' });
+    assert.deepEqual(await control.change('calendar'), { status: 'saved' });
+    assert.deepEqual(store.calls.map((c) => [c.key, c.opts]).at(-1), [KEYS.settings, { name: 'view' }]);
+    assert.deepEqual(settingsOf(world), { calendarMode: 'week', x: { a: 1 }, sort: 'title', view: 'calendar' });
+    assert.deepEqual({ ...control.state() }, { view: 'calendar', stored: true, source: 'stored' });
+    assert.deepEqual([heard.at(-1).view, heard.at(-1).source], ['calendar', 'stored'], 'the listeners hear the saved view');
+    assert.deepEqual(await control.change('calendar'), { status: 'unchanged' });
+    assert.deepEqual(world.writes, []);
+  });
+
+  test('another tab\'s view is followed by the control; a failed save keeps the page\'s view; not connected is page-only', async () => {
+    const a = viewMake();
+    a.world.data.set(KEYS.settings, '{"view":"calendar"}');
+    a.world.emit({ key: KEYS.settings });
+    assert.equal(a.control.state().view, 'calendar');
+    const b = viewMake();
+    b.store.force = { status: 'failed', cause: 'full' };
+    assert.deepEqual(await b.control.change('calendar'), { status: 'failed', cause: 'full' });
+    assert.equal(b.control.state().view, 'calendar');
+    const c = viewMake({}, { connect: false });
+    assert.deepEqual(await c.control.change('calendar'), { status: 'page-only' });
+    assert.equal(c.world.data.size, 0);
+  });
+
+  test('VIEW_NOT_SAVED is the sentence of the brief', () => {
+    assert.equal(VIEW_NOT_SAVED, "Couldn't save the view, so it applies to this page only.");
   });
 });

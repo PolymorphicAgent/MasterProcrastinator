@@ -800,6 +800,33 @@ export function filterTypePatch(raw, type) {
   return patchSettings(raw, { filterType: type });
 }
 
+/** The two views of the toolbar's List | Calendar (§4.5 "view", v1.5.0). */
+export const VIEW_CHOICES = Object.freeze(['list', 'calendar']);
+
+/**
+ * The view the page shows (v1.5.0, §4.5 "view"; the field exists since v1.2). `raw` is a parsed `mp.settings` object (`{}` for an absent,
+ * empty or unreadable key). A `raw.view` that is one of `VIEW_CHOICES` is the user's (`stored: true`); anything else, an unknown stored
+ * value included, shows `'list'` (`stored: false`) and is never written back. Returns a frozen `{ view, stored }`. Nothing is written.
+ */
+export function viewOf(raw) {
+  checkObjectArg('viewOf', 'raw', raw);
+  if (Object.hasOwn(raw, 'view') && typeof raw.view === 'string' && VIEW_CHOICES.includes(raw.view)) {
+    return Object.freeze({ view: raw.view, stored: true });
+  }
+  return Object.freeze({ view: 'list', stored: false });
+}
+
+/**
+ * The new raw `mp.settings` for showing `view`, or `null` when it is what `viewOf` already shows. Every other field of `raw` is kept
+ * (`patchSettings`' copy rule; `calendarMode` among them). A `view` outside `VIEW_CHOICES` is a TypeError.
+ */
+export function viewPatch(raw, view) {
+  checkRawArg('viewPatch', raw);
+  if (typeof view !== 'string' || !VIEW_CHOICES.includes(view)) throw new TypeError('viewPatch: view must be one of the two views');
+  if (viewOf(raw).view === view) return null;
+  return patchSettings(raw, { view });
+}
+
 /**
  * Whether the page shows each card's created date (v1.4.1, §4.5 "showCreated"). `raw` is a parsed `mp.settings` object (`{}` for an
  * absent, empty or unreadable key). A `raw.showCreated` that is a boolean is the user's (`stored: true`); anything else shows off

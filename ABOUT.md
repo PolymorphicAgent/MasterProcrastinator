@@ -27,6 +27,10 @@ To keep opening the classic version in this browser, turn on **Always open class
 - **✕ Dismiss** takes an event off your list before it happens, with Undo; **↺ Restore** brings it back until it is over. An event is over at its end time (with no end time, at its start; with neither, at the end of its date). Dismissed and over events move to **Past & dismissed events**, below Completed, and **Clear past & dismissed events** in **Settings ⚙️ › Data** removes them, with Undo.
 - The type filter (All types, Tasks, Events) is in the search bar and in the ⋯ menu's **Filter…**. Search also matches an event's location. Events are never counted in "x / y done".
 
+## Calendar
+- **List | Calendar**, after "Active" in the toolbar, shows the month with every dated task and event as a colored chip on its day; a chip opens its item. ‹ **Today** › move between months, and overdue and undated items are listed below the month.
+- The calendar shows every item, whatever the search, type filter or sort say. On a phone the chips are dots, and tapping a day lists it under the month. The page remembers which view you chose.
+
 ## Your data
 - **Settings ⚙️ › Data** exports and imports your tasks (an import shows a preview first, then Merge or Replace, with Undo), clears completed tasks, and lists the backups the app keeps, which you can restore, export or delete. Notices under the toolbar say when something needs you.
 - It also shows how much space this site uses and can ask your browser to keep it. Safari may delete this site's data after 7 days without a visit unless the app is installed to the Home Screen. On an iPhone or iPad, install it or export regularly.

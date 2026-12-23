@@ -221,7 +221,8 @@
   }
 }
 
-/* The toolbar row. */
+/* The toolbar row. v1.5.0 (item 7): the List | Calendar switch (task.css's `.seg`) stands right after "Active (n)", at the left, so a tool that hides never moves it;
+   the count is empty until ready, so the title keeps its width. */
 .b-toolbar {
   display: flex;
   align-items: center;
@@ -232,10 +233,20 @@
 }
 
 .b-toolbar h2 {
-  margin: 0 auto 0 0;
+  margin: 0;
+  min-width: 116px;
   font-size: 20px;
   font-weight: 600;
   line-height: 1.5;
+}
+
+.b-toolbar .seg {
+  margin-right: auto;
+}
+
+/* One weight for both states (F3's): task.css makes a pressed segment 600, which would widen the pressed button and move the other one at every switch. */
+.b-toolbar .seg button[aria-pressed] {
+  font-weight: 400;
 }
 
 .b-tools {
@@ -259,13 +270,17 @@
   display: none;
 }
 
-/* v1.4.3: from 480 px down the title takes a row and the tools wrap to a row of their own: at the right, as on wider screens, so 🔍 Search (shown by a
-   setting) never moves ☑ Select, ＋ Event or ⋯. */
-@media (max-width: 480px) {
-  .b-toolbar h2 {
+/* v1.5.0: on a phone the tools take a row of their own (the switch stays beside the title). */
+@media (max-width: 640px) {
+  .b-tools {
     width: 100%;
+    justify-content: flex-end;
   }
+}
 
+/* v1.4.3: from 480 px down the tools wrap to a row of their own at the right, as on wider screens, so 🔍 Search (shown by a setting) never moves ☑ Select,
+   ＋ Event or ⋯. */
+@media (max-width: 480px) {
   .b-tools {
     margin-left: auto;
   }

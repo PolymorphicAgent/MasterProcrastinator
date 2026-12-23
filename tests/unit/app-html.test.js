@@ -18,6 +18,11 @@
 // Changes on purpose in v1.4.0 (item 13): the toolbar gains `<button type="button" id="event-button" class="ghost-btn small" aria-label="New event">＋ Event</button>`
 // before #more-button (nine buttons: the four of the banner and the five of the shell; the `hidden` count stays five) and #list's `aria-label` is
 // `Tasks and events` (the list's spoken name, told point 13).
+// Changes on purpose in v1.5.0 (items 4 to 6): `<section id="calendar" class="cal" aria-label="Calendar">` right after #list, empty (src/ui/calendar/month.js
+// fills it); layout.css hides it until the calendar view (newapp-css.test.js). A thirteenth stylesheet link: `styles/calendar.css`, after `task.css` and before
+// `overlays.css` (twelve sheets and the fonts).
+// Changes on purpose in v1.5.0 (item 7): the List | Calendar switch, `div#view-switch.seg` with two buttons, between the h2 and .b-tools (18 buttons; still 8
+// `hidden` attributes); `switchProblems` below judges it, on planted pages too.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -81,6 +86,19 @@ function pageProblems(page, { files = [], marker = true, footer = classicFooterS
   return out;
 }
 
+/** The problems of the List | Calendar switch's markup (v1.5.0, item 7) in one page's text: [] when all hold. */
+function switchProblems(page) {
+  const out = [];
+  const want = '<div id="view-switch" class="seg" role="group" aria-label="View">\n'
+    + '            <button type="button" id="view-list" aria-pressed="true">List</button>\n'
+    + '            <button type="button" id="view-calendar" aria-pressed="false">Calendar</button>\n'
+    + '          </div>';
+  if (!page.includes(want)) out.push('#view-switch is not the brief\'s element');
+  const at = /<h2>Active <span id="active-count" class="count"><\/span><\/h2>\s*(<div id="view-switch"[\s\S]*?<\/div>)\s*<div class="b-tools">/.exec(page);
+  if (at === null) out.push('#view-switch is not between the h2 and .b-tools');
+  return out;
+}
+
 describe('index.html, the new app', () => {
   let files;
   before(async () => {
@@ -126,8 +144,8 @@ describe('index.html, the new app', () => {
       'preview-banner', 'preview-reset', 'preview-real-link', 'preview-confirm', 'preview-confirm-yes', 'preview-confirm-no',
       'preview-status', 'preview-reload', 'app', 'app-status', 'boot-fallback',
       'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today',
-      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'notices',
-      'search-button', 'select-button', 'bulk-bar', 'bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel',
+      'toolbar', 'active-count', 'more-button', 'toasts', 'particles', 'list', 'calendar', 'notices',
+      'view-switch', 'view-list', 'view-calendar', 'search-button', 'select-button', 'bulk-bar', 'bulk-count', 'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-note', 'bulk-cancel',
     ]) {
       assert.equal((html.match(new RegExp(`\\sid="${id}"`, 'g')) || []).length, 1, id);
     }
@@ -145,13 +163,14 @@ describe('index.html, the new app', () => {
     assert.deepEqual(canvasProblems(read()), []);
   });
 
-  test('every button has type="button": the four of the banner and the twelve of the shell (v1.4.3: search, select and the bulk bar\'s five)', () => {
+  // Changes on purpose in v1.5.0 (item 7): the List | Calendar switch adds two buttons (16 to 18), before the tools.
+  test('every button has type="button": the four of the banner and the fourteen of the shell (v1.4.3: search, select and the bulk bar\'s five; v1.5.0: the switch\'s two)', () => {
     const buttons = [...read().matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
-    assert.equal(buttons.length, 16);
+    assert.equal(buttons.length, 18);
     for (const b of buttons) assert.match(b, /\stype="button"/, b);
     const shell = buttons.map((b) => /\sid="([^"]+)"/.exec(b)[1]).filter((id) => !id.startsWith('preview-'));
     assert.deepEqual(shell, [
-      'new-button', 'theme-button', 'settings-button', 'search-button', 'select-button', 'event-button', 'more-button',
+      'new-button', 'theme-button', 'settings-button', 'view-list', 'view-calendar', 'search-button', 'select-button', 'event-button', 'more-button',
       'bulk-complete', 'bulk-move', 'bulk-color', 'bulk-delete', 'bulk-cancel',
     ]);
   });
@@ -198,6 +217,31 @@ describe('index.html, the new app', () => {
     assert.ok(tools !== null && tools[1].includes(`${event}\n            ${more}`), '＋ Event is right before ⋯ in .b-tools');
     assert.ok(html.indexOf(event) < html.indexOf(more), 'before #more-button');
     assert.match(html, /<section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"><\/section>/);
+  });
+
+  test('v1.5.0: the List | Calendar switch is static markup between the h2 and .b-tools, outside the tools, with List pressed', () => {
+    assert.deepEqual(switchProblems(read()), []);
+  });
+
+  test('v1.5.0, planted: a switch inside the tools, after them, with Calendar pressed or without its group name fails', () => {
+    const html = read();
+    const sw = /          <div id="view-switch"[\s\S]*?<\/div>\n/.exec(html)[0];
+    const cases = [
+      ['inside the tools', html.replace(sw, '').replace('<div class="b-tools">\n', `<div class="b-tools">\n${sw}`)],
+      ['after the tools', html.replace(sw, '').replace('        <section id="bulk-bar"', `${sw}        <section id="bulk-bar"`)],
+      ['Calendar pressed', html.replace('id="view-calendar" aria-pressed="false"', 'id="view-calendar" aria-pressed="true"')],
+      ['no group name', html.replace(' role="group" aria-label="View"', ' role="group"')],
+    ];
+    for (const [name, page] of cases) {
+      assert.notEqual(page, html, name);
+      assert.notDeepEqual(switchProblems(page), [], name);
+    }
+  });
+
+  test('v1.5.0: #calendar is empty static markup, right after #list inside <main>', () => {
+    const html = read();
+    const main = html.match(/<main class="f-main">([\s\S]*?)<\/main>/)[1];
+    assert.match(main, /<section id="list" [^>]*><\/section>\s*<section id="calendar" class="cal" aria-label="Calendar"><\/section>/);
   });
 
   test('the top bar is aria-hidden and the strip holds the one progressbar', () => {
@@ -305,7 +349,7 @@ describe('the page judge, on planted pages (it can fail)', () => {
 
 // ---------- v1.3.6: the list's section and sheet ----------
 
-const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'overlays', 'settings', 'data', 'preview'];
+const SHEET_LINKS = ['tokens', 'base', 'layout', 'header', 'forms', 'list', 'task', 'calendar', 'overlays', 'settings', 'data', 'preview'];
 
 /** The problems of the list's markup in one page's text: [] when all hold (so the test can be run on planted pages). */
 function listProblems(page) {
@@ -320,13 +364,13 @@ function listProblems(page) {
   if (!/^\s*<\/div>\s*<section id="list"/.test(afterFallback)) out.push('#list does not follow #boot-fallback');
   const links = [...page.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)\.css"/g)].map((m) => m[1]);
   if (JSON.stringify(links) !== JSON.stringify(SHEET_LINKS)) out.push(`the sheets are not linked in order: ${links.join(', ')}`);
-  if ((page.match(/<button\b/g) || []).length !== 16) out.push('the page does not hold exactly 16 buttons');
+  if ((page.match(/<button\b/g) || []).length !== 18) out.push('the page does not hold exactly 18 buttons');
   if ((page.match(/\shidden(?:\s|>)/g) || []).length !== 8) out.push('the page does not hold exactly 8 hidden attributes');
   return out;
 }
 
 describe('the list section (v1.3.6, item 20)', () => {
-  test('the real page holds #list after #boot-fallback and the eleven sheets (twelve stylesheet links with the fonts) in order', () => {
+  test('the real page holds #list after #boot-fallback and the twelve sheets (thirteen stylesheet links with the fonts) in order', () => {
     assert.deepEqual(listProblems(read()), []);
   });
 
@@ -347,12 +391,16 @@ describe('the list section (v1.3.6, item 20)', () => {
     assert.ok(listProblems(html.replace(task, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'task.css is required');
     assert.ok(listProblems(html.replace(task, '').replace('  <link rel="stylesheet" href="styles/settings.css" />\n', `${task}  <link rel="stylesheet" href="styles/settings.css" />\n`))
       .some((p) => p.startsWith('the sheets are not linked in order')), 'task.css after overlays.css fails');
-    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 12, 'the fonts and the eleven sheets');
+    const calendar = '  <link rel="stylesheet" href="styles/calendar.css" />\n';
+    assert.ok(html.includes(calendar));
+    assert.ok(listProblems(html.replace(calendar, '')).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css is required');
+    assert.ok(listProblems(html.replace(calendar, '').replace(task, `${calendar}${task}`)).some((p) => p.startsWith('the sheets are not linked in order')), 'calendar.css before task.css fails');
+    assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 13, 'the fonts and the twelve sheets');
   });
 
   test('planted: a seventeenth button or a ninth hidden attribute fails', () => {
     const html = read();
-    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 16 buttons'));
+    assert.ok(listProblems(html.replace('<section id="list"', '<button type="button">x</button><section id="list"')).includes('the page does not hold exactly 18 buttons'));
     assert.ok(listProblems(html.replace('<section id="list" class="v-list"', '<section id="list" hidden class="v-list"')).length > 0);
   });
 });
@@ -466,7 +514,8 @@ describe('the Search and Select buttons and the bulk bar (v1.4.3, item 7)', () =
       ['the note visible', swap('class="bulk-note" hidden>', 'class="bulk-note">'), /#bulk-note/],
       ['Search right of Select', html.replace(/            <button type="button" id="search-button"[^\n]*\n/, '').replace('            <button type="button" id="event-button"', `${/            <button type="button" id="search-button"[^\n]*\n/.exec(html)[0]}            <button type="button" id="event-button"`), /\.b-tools holds/],
       ['Search not hidden', swap('aria-label="Search tasks and events" hidden>', 'aria-label="Search tasks and events">'), /#search-button is not/],
-      ['Select not pressed false', swap(' aria-pressed="false"', ''), /#select-button is not/],
+      // v1.5.0: the switch's Calendar button is the first aria-pressed="false" now
+      ['Select not pressed false', swap('aria-label="Select items" aria-pressed="false"', 'aria-label="Select items"'), /#select-button is not/],
     ];
     for (const [name, page, re] of cases) {
       const problems = bulkProblems(page);

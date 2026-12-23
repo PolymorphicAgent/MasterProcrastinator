@@ -5,7 +5,8 @@
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   1   the glitch span without aria-hidden (the heading's name doubles); the footer text changed; `.glitch-layer` without user-select
 //   2   events counted in x / y; completed items counted in Active; `render` not wired to the store's change event
-//   3   `--col: 760px` (mobile overflows); `.rail { display: block; }`; the 380 px title rule removed (320 px overflows)
+//   3   `--col: 760px` (mobile overflows); `.rail { display: block; }`; the 380 px title rule removed (320 px overflows);
+//       v1.5.0: `#calendar { width: var(--col) }` or without `justify-self: center`; (1) the switch moved after `.b-tools`
 //   4   `.title-slot { width: 15ch; }`
 //   4b  the viewport bound dropped from --title-size (the title is wider than its slot at 150%)
 //   4c  the keyframe's `to { width: 21ch; }` back (Firefox and WebKit: the title is wider than the slot)
@@ -26,7 +27,7 @@ import { guard } from '../../helpers/guard.js';
 import { REAL_URL } from '../../helpers/urls.js';
 import { classicPath } from '../../helpers/paths.js';
 import { readLocal } from '../../helpers/seed.js';
-import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, taskDialog, untestable, waitBooted } from './support.js';
+import { addItem, firstLoadOf, noWebGL, pixelAt, RECORDED_BOXES, seedApp, seedSeen, showCalendar, taskDialog, untestable, waitBooted } from './support.js';
 
 // v1.3.4: no WebGL in this spec (tests/unit/app-webgl.test.js): the particle field is not its subject, a fake clock would step a running
 // field once per frame, and every test here then also shows that a page without WebGL logs and throws nothing (guard()).
@@ -97,6 +98,13 @@ test('1. the shell has F3\'s parts in order @smoke', async ({ page }) => {
   await expect(select).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => document.querySelector('#select-button').compareDocumentPosition(document.querySelector('#event-button')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   expect(await page.evaluate(() => document.querySelector('#event-button').compareDocumentPosition(document.querySelector('#more-button')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+
+  // Changes on purpose in v1.5.0: the toolbar row is Active (n), the List | Calendar switch and the tools, in that order; the switch is static markup too
+  expect(await page.locator('.b-toolbar > *').evaluateAll((els) => els.map((el) => el.id || el.className || el.tagName))).toEqual(['H2', 'view-switch', 'b-tools']);
+  const views = page.getByRole('group', { name: 'View', exact: true }).getByRole('button');
+  await expect(views).toHaveText(['List', 'Calendar']);
+  await expect(views.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(views.nth(1)).toHaveAttribute('aria-pressed', 'false');
 
   await expect(page.locator('#progress-text')).toHaveText('0 / 0 done');
   await expect(page.locator('#active-count')).toHaveText('0');
@@ -234,14 +242,36 @@ function expectColumn(m, label, viewportWidth) {
   }
 }
 
+// Changes on purpose in v1.5.0: the calendar alone is wider than the column (`--wide`: 1100 px, at most 94% of the viewport), centred under it.
+async function expectCalendarWidth(page, label) {
+  const m = await page.evaluate(() => {
+    const calendar = document.querySelector('#calendar').getBoundingClientRect();
+    const main = document.querySelector('.f-main').getBoundingClientRect();
+    return { width: calendar.width, centre: calendar.left + calendar.width / 2, mainCentre: main.left + main.width / 2, inner: innerWidth };
+  });
+  const want = Math.min(1100, 0.94 * m.inner);
+  expect(Math.abs(m.width - want), `${label}: #calendar is ${m.width}px, expected ${want}`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.centre - m.mainCentre), `${label}: #calendar is centred under the column`).toBeLessThanOrEqual(1);
+}
+
+/** The column as it is in the list, then in the calendar (the header rows keep the same column), then back to the list. */
+async function expectColumnInBothViews(page, label, width) {
+  expectColumn(await columnMetrics(page), label, width);
+  await showCalendar(page);
+  expectColumn(await columnMetrics(page), `${label}, calendar`, width);
+  await expectCalendarWidth(page, `${label}, calendar`);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.locator('#calendar')).toBeHidden();
+}
+
 test('3. the column: one width variable, centred, no rail, no overflow', async ({ page }, testInfo) => {
   await openReady(page);
   await finishTyping(page); // the typed title is the widest thing in the header
-  expectColumn(await columnMetrics(page), `${testInfo.project.name} viewport`, page.viewportSize().width);
+  await expectColumnInBothViews(page, `${testInfo.project.name} viewport`, page.viewportSize().width);
   if (testInfo.project.name === 'mobile') {
     for (const width of WIDTHS_EXTRA) {
       await page.setViewportSize({ width, height: 844 });
-      expectColumn(await columnMetrics(page), `${width} px`, width);
+      await expectColumnInBothViews(page, `${width} px`, width);
     }
   }
 });

@@ -20,6 +20,7 @@
 // at 0 or the Undo at 0 or on a Move `noop`, or giving a refusal an Undo; `bulkReasons` ignoring the sort or the filter, the store's reason not first, `bulkNoneActive` when
 // `live` is not 0, `bulkOnlyInline` when only some are inline; `bulkUndoText` answering `bulkUndoBack` for a non-removal or `bulkUndoNone` for a removal; the delete question's skip
 // sentence when `k` is 0.
+// v1.5.0 (item 1): `compareDue` putting date-only before timed (F3's order).
 // v1.4.4 (item 6): `errorTextOf` not exported; `file-gone` or `stage: 'look'` falling to `failed` or `fileNotStored`; the look checked after the cause
 // (a full or lock-wait look saying the store's cause).
 
@@ -27,7 +28,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { itemView } from '../../src/core/schema.js';
 import {
-  ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, dragReason, dueLabel, editReason,
+  ACTIONS, BULK_ACTIONS, COMPLETE_HOLD_MS, WORDS, arrange as arrangeAt, blockedReason, bulkReasons, bulkText, bulkUndoText, cardKeys, cardModel as cardModelAt, compareDue, dragReason, dueLabel, editReason,
   errorTextOf, eventLabel, focusAfter, insertPlace, moveFacts, readOnlyText, repeatReasons, resultText, sameModel, selectReason, selectRange, shortTitle, shownTitle, storeReason,
 } from '../../src/ui/list-model.js';
 
@@ -259,6 +260,20 @@ describe('arrange: the sort', () => {
 
   test('dueAsc: soonest first, undated last, ties in stored order', () => {
     assert.deepEqual(titles(arrange(dated, { sort: 'dueAsc' }).active), ['dec01', 'dec10', 'dec10b', 'jan', 'none1', 'none2']);
+  });
+
+  test('compareDue (v1.5.0, the calendar\'s order) is the Due date sort\'s: timed by time before date-only, undated last, equal ones in stored order', () => {
+    const vs = [
+      view({ title: 'none', due: '' }, 0), view({ title: 'allday', due: '2026-12-10' }, 1), view({ title: 'pm', due: '2026-12-10', dueTime: '13:00' }, 2),
+      view({ title: 'early', due: '2026-12-09' }, 3), view({ title: 'am', due: '2026-12-10', dueTime: '09:00' }, 4),
+      view({ title: 'allday2', due: '2026-12-10' }, 5), view({ title: 'event', kind: 'event', due: '2026-12-10', dueTime: '13:00' }, 6),
+    ];
+    const want = ['early', 'am', 'pm', 'event', 'allday', 'allday2', 'none'];
+    assert.deepEqual(titles([...vs].sort(compareDue)), want);
+    assert.deepEqual(titles(arrange(vs, { sort: 'dueAsc', now: new Date(2026, 11, 1).getTime() }).active), want);
+    assert.equal(compareDue(vs[1], vs[5]), 0);
+    assert.equal(compareDue(vs[0], view({ due: '' }, 9)), 0);
+    assert.ok(compareDue(vs[4], vs[1]) < 0 && compareDue(vs[1], vs[4]) > 0, 'a time comes before a date alone');
   });
 
   test('dueDesc: latest first, undated still last, ties in stored order', () => {

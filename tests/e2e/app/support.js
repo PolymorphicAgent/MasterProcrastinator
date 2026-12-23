@@ -21,6 +21,7 @@ import { fakes } from '../classic/inline-support.js';
 import { CREATED_SWITCH_LABEL, SEARCH_SWITCH_LABEL } from '../../../src/ui/settings/dialog.js';
 import { WORDS } from '../../../src/ui/list-model.js';
 import { TILE_WORDS } from '../../../src/ui/tile-model.js';
+import { CALENDAR_WORDS } from '../../../src/ui/calendar/model.js';
 
 export { sealOf } from '../../helpers/seal.js';
 
@@ -245,6 +246,29 @@ const SECTION_UL = Object.freeze({ active: 'active-cards', completed: 'completed
 /** The summaries of the list's two accordions (v1.4.0: `#list .b-acc summary` is two elements): Completed's and the Past & dismissed events'. */
 export const completedSummary = (page) => page.locator('#list details.b-acc:has(.completed-cards) > summary');
 export const pastSummary = (page) => page.locator('#list details.b-acc:has(.past-cards) > summary');
+
+// ---------- the calendar (v1.5.0) ----------
+
+/**
+ * Press Calendar in the toolbar's List | Calendar switch and wait until the month is shown; resolves the calendar's section (`#calendar`). A press stores
+ * `mp.settings.view`, as a user's does; a page that opens with a stored `view: 'calendar'` is there already (nothing is written by pressing the shown view).
+ */
+export async function showCalendar(page) {
+  await page.getByRole('group', { name: CALENDAR_WORDS.view, exact: true }).getByRole('button', { name: CALENDAR_WORDS.calendar, exact: true }).click();
+  await expect(page.locator('#app')).toHaveAttribute('data-view', 'calendar');
+  const calendar = page.locator('#calendar');
+  await expect(calendar.locator('.cal-title')).toBeVisible();
+  return calendar;
+}
+
+/** The month grid's cell of a date (`'2026-12-19'`): `td[data-date]`, the neighbouring months' days included. */
+export const cellOf = (page, date) => page.locator(`#calendar td[data-date="${date}"]`);
+
+/**
+ * The chips of exactly this title within `scope` (the page or a locator, such as `cellOf`'s): the calendar's `button.chip` and the agenda's `button.wev`. One item
+ * can have a chip in several places, and a title that repeats gives several: scope them, or take `.first()`.
+ */
+export const chipOf = (scope, title) => scope.locator(`:is(button.chip, button.wev):has(> .ctt:text-is(${JSON.stringify(title)}))`);
 
 /**
  * A seed's `local` with `mp.settings` set to the fixture's own `mp.settings` (an object, or `{}` when it has none) merged with `patch` (v1.4.0; the

@@ -7,7 +7,7 @@
 //
 // Order: the mode; the banner; the theme engine and the shell; in preview mode the single-tab lock and the copy; the theme engine attached to
 // the mode's storage (it only reads); the store and the first-load steps (`load`); one render; `ready` (the engine connected to the store, Settings,
-// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
+// the first-load dialogs of real mode); the inline move (once); the particle field and its control (v1.3.4, same step); the list (v1.3.6, same step as `ready`: the blob cache, the sort, type-filter and (v1.4.1) "Show date created" controls and `createList`, which also gets the hold of a checked-off task, which builds the search bar and subscribes to the store itself, and the `N` key, v1.3.7; v1.4.3: select mode over the list, and Esc, item 12); the calendar's month and the List | Calendar switch (v1.5.0, same step, after the list: the view's setting control, `createMonth` over `list.openItem`, whose `refresh` rides the list's clock, and `createViewSwitch`, which shows the stored view and reads it only now); the data surfaces (v1.3.8, same step: the storage readout, `createIO`, the page's one exporter and Ctrl+S, the notices, the old-tab question, and in real mode the preview copy, whose check runs in the background); then the 20-minute tick and the listeners. Storage is reached only through the adapters (src/core/adapters.js and
 // db.js); this file names no storage API. An expected failure is a status, never a throw; an unexpected error sets `failed` with cause
 // `unexpected`, resolves `boot` and is rethrown from a timer, so it is still a page error. A failed page stops writing.
 //
@@ -35,7 +35,10 @@ import { createField } from './fx/particles.js';
 import { createParticleControl } from './fx/control.js';
 import { createBlobCache } from './core/blobs.js';
 import { raster } from './ui/raster.js';
-import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl } from './ui/sort.js';
+import { CREATED_NOT_SAVED, createCreatedControl, createFilterControl, createSortControl, createToolbarSearchControl, createViewControl } from './ui/sort.js';
+import { createMonth } from './ui/calendar/month.js';
+import { CALENDAR_WORDS } from './ui/calendar/model.js';
+import { createViewSwitch } from './ui/view.js';
 import { createList } from './ui/list.js';
 import { COMPLETE_HOLD_MS, WORDS, storeReason } from './ui/list-model.js';
 import { taskDialogState } from './ui/dialog-task.js';
@@ -79,19 +82,27 @@ const theme = createThemeEngine(document);
  * v1.4.1 (item 10): it starts with "Show date created", a checkbox item over the page's `created` control (F3), then a separator. v1.4.3 (item 12): "Select items" (hint
  * `multi-select`; "Exit select mode" while select mode is on) is first, above "Show date created", with no separator between them.
  * "Filter…" (hint `by type`, v1.4.0) opens the search bar on the type select. Export is the page's one exporter: disabled with a
- * reason while an export runs.
+ * reason while an export runs. v1.5.0 (item 10): Select items, Search…, Filter… and Sort… show the list first (a press on List), and in the calendar "Show date
+ * created" is disabled with `createdReason`.
  */
 function moreItems(settings) {
   const exporting = S.exporter !== null && S.exporter.running();
   const selecting = S.select !== null && S.select.selecting();
+  const inCalendar = S.view !== null && S.view.view() === 'calendar';
+  // v1.5.0 (item 10): what lives in the list goes there first, as a press on List (so it stores `view: 'list'`).
+  const inList = (fn) => () => {
+    if (S.view !== null && !S.dead) S.view.showList();
+    fn();
+  };
   return [
-    { label: selecting ? WORDS.menuSelectExit : WORDS.menuSelect, hint: WORDS.menuSelectHint, onSelect: () => { if (S.select !== null && !S.dead) S.select.toggle(); } },
-    { label: 'Show date created', checked: S.created.state().on, onSelect: toggleCreated },
+    { label: selecting ? WORDS.menuSelectExit : WORDS.menuSelect, hint: WORDS.menuSelectHint, onSelect: inList(() => { if (S.select !== null && !S.dead) S.select.toggle(); }) },
+    // Only the list's cards show the date, so the calendar greys it out, its check still saying what is stored.
+    { label: 'Show date created', checked: S.created.state().on, onSelect: toggleCreated, disabled: inCalendar, reason: CALENDAR_WORDS.createdReason },
     '-',
     { heading: 'Where did these go?' },
-    { label: 'Search tasks…', hint: 'search bar', onSelect: () => S.list.openSearch('search') },
-    { label: 'Filter…', hint: 'by type', onSelect: () => S.list.openSearch('type') },
-    { label: 'Sort…', hint: 'manual by default', onSelect: () => S.list.openSearch('sort') },
+    { label: 'Search tasks…', hint: 'search bar', onSelect: inList(() => S.list.openSearch('search')) },
+    { label: 'Filter…', hint: 'by type', onSelect: inList(() => S.list.openSearch('type')) },
+    { label: 'Sort…', hint: 'manual by default', onSelect: inList(() => S.list.openSearch('sort')) },
     '-',
     { label: 'Export all tasks', hint: 'Ctrl+S', onSelect: () => S.exporter.run(), disabled: exporting, reason: 'An export is running.' },
     { label: 'Settings', onSelect: settings },
@@ -137,6 +148,9 @@ const S = {
   search: null,
   list: null,
   select: null,
+  viewControl: null,
+  month: null,
+  view: null,
   storage: null,
   io: null,
   exporter: null,
@@ -474,6 +488,8 @@ async function start() {
     // v1.4.3: ☑ Select toggles select mode (`S.select`, built with the list below); 🔍 Search opens the search bar with the field focused and remembers the button for Close.
     onSelect: () => { if (S.select !== null && !S.dead) S.select.toggle(); },
     onSearch: (button) => S.list.openSearch('search', button),
+    // v1.5.0: the List | Calendar switch (`S.view`, built with the list below).
+    onView: (view) => { if (S.view !== null && !S.dead) S.view.set(view); },
   });
   // The list (v1.3.6), in the same synchronous step as `ready`: the blob cache over the store's file store, the sort and type-filter controls over the mode's own
   // `local` (never the real adapter in preview mode), and the list, which builds the search bar and subscribes to the store itself.
@@ -545,6 +561,14 @@ async function start() {
     menuOpen: () => document.querySelector('.menu[role="menu"]') !== null,
     live: () => !S.dead,
   });
+  // The calendar (v1.5.0, items 9 and 10), in the same synchronous step, before the first paint after `ready`: the view's setting control (the stored view is read
+  // once, here: it is not in the `mp.settings` hook or `lookAgain`), the month over the list's `openItem`, its refresh on the list's clock (no second timer), and
+  // the switch, which shows the stored view and writes only on a press.
+  S.viewControl = createViewControl({ local });
+  S.viewControl.connect(store);
+  S.month = createMonth(document, { store, openItem: (key, onClosed) => S.list.openItem(key, onClosed) });
+  onClockHook(() => S.month.refresh());
+  S.view = createViewSwitch(document, { shell, control: S.viewControl, select: S.select, month: S.month });
   // `N` (v1.3.7), in the same synchronous step: the page's own guards live in keyboard.js; a menu is open when firstload.js' query finds one.
   wireNewKey(document, window, {
     onNew: () => openNew(store),

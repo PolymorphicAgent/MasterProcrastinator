@@ -5,6 +5,7 @@
 //
 //   WORDS                          every sentence the list shows (the exact strings; tests import them instead of copying)
 //   cardKeys(views)                the keys of the cards, in order, all distinct (injective: a string id is escaped, a repeat gets `#<n>`, no id is `@<index>`)
+//   compareDue(a, b)               the Due date sort's ascending order (v1.5.0 exports it for the calendar)
 //   arrange(views, { query, sort, type, now, hold })  frozen { active, completed, past }: the query and the type filter all three, the sort orders Active only;
 //                                  `hold(view)` keeps a task the user just checked off in Active (v1.4.1)
 //   COMPLETE_HOLD_MS               how long a checked-off task stays in place (600)
@@ -307,6 +308,12 @@ const byDue = (sign) => (a, b) => {
 };
 
 /**
+ * The ascending due order of the Due date sort: soonest first, undated last, within one date timed ones by `dueTime` before date-only ones, equal ones 0
+ * (stored order, the sort being stable). v1.5.0 exports it: the calendar's days and overdue note use it too, so the two agree.
+ */
+export const compareDue = byDue(1);
+
+/**
  * The views to draw, in three sections. `now` (ms, the caller's clock; a finite number) decides which events are past: a view goes to `past` when
  * `isPastEvent(view, now)`, else to `completed` when it is completed (unless `hold(view)` is true for a task: v1.4.1's hold keeps a task the user just checked
  * off in Active, ordered as any Active view; `hold` is an optional function, an event is never held), else to `active`. The `query` (trimmed; empty matches everything) is looked
@@ -333,7 +340,7 @@ export function arrange(views, { query = '', sort = 'manual', type = 'all', now,
     if (isPastEvent(view, now)) past.push(view);
     else (view.completed === true && !(hold !== undefined && !isEvent(view) && hold(view) === true) ? completed : active).push(view);
   }
-  if (sort === 'dueAsc') active.sort(byDue(1));
+  if (sort === 'dueAsc') active.sort(compareDue);
   else if (sort === 'dueDesc') active.sort(byDue(-1));
   else if (sort === 'title') {
     const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });

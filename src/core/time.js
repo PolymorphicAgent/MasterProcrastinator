@@ -216,6 +216,11 @@ export function formatTime(time) {
   return `${h % 12 || 12}:${time.slice(3, 5)} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
+/** The calendar's short time (v1.5.0, F3's `shortT`): '1pm', '1:30pm', '12am'; '' for a non-time. */
+export function formatShortTime(time) {
+  return formatTime(time).replace(':00', '').replace(' ', '').toLowerCase();
+}
+
 /** '1:00 PM – 4:00 PM' (an en dash); the start alone when `end` is not a time; '' when `start` is not one. An end before the start is shown as given. */
 export function formatTimeRange(start, end) {
   if (!isTime(start)) return '';

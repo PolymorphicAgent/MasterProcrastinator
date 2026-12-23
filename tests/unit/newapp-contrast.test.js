@@ -57,6 +57,11 @@
 // v1.4.4 (item 8): `tilePairsOf` judges the saved tiles (task.css) over each of the ten presets and both modes, on the dialog's --surface: the × (its
 // color on its own background, 4.5:1), the None tile's text on a tile (4.5:1) and the pressed ring (its outer token against --surface, 3:1), the tokens
 // read from the sheet.
+//
+// v1.5.0 (item 6): `chipPairsOf` judges the calendar (calendar.css) over each of the ten presets and both modes, with its numbers read from the sheet: for every
+// item color (fourteen, white and black among them, and the theme's --primary for an item with none) --text on a chip and on an agenda row (--c N% over
+// --surface) and --muted on a finished one (4.5:1); --text, --muted and --danger on --surface, on a neighbouring month's cell (its oklab mix) and on the panel
+// (--surface-2 at its alpha over --bg), which also covers the dots' --muted rings and --danger outline (4.5:1); and the picked day's ring against its cell (3:1).
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1142,5 +1147,115 @@ describe('the saved tiles (v1.4.4, item 8)', () => {
     assert.throws(() => tileTokensOf(''), /no rule for/);
     assert.throws(() => tileTokensOf(task.replace('color: var(--danger);\n  font-size: 16px;', 'color: #fff;\n  font-size: 16px;')), /\.tx color is not a token/);
     assert.throws(() => tileTokensOf(task.replace('0 0 0 4px var(--accent)', '0 0 0 4px #0a0')), /pressed ring/);
+  });
+});
+
+// ---------- v1.5.0: the calendar (item 6) ----------
+
+/** Item colors the calendar is judged with: white, black, the pure hues and six common ones. Each theme's --primary (an item with no color) is added. */
+export const CHIP_COLORS = Object.freeze(['#ffffff', '#000000', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#00ffff', '#ff00ff',
+  '#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899']);
+
+/** The numbers of calendar.css, or a throw when a rule is gone or not made of them (a changed rule is not judged on a stale number). */
+export function calendarTokensOf(css) {
+  const body = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^{}]*)\\}`).exec(css);
+    if (m === null) throw new Error(`no rule for ${selector}`);
+    return m[1];
+  };
+  const part = (selector, re) => {
+    const m = re.exec(body(selector));
+    if (m === null) throw new Error(`${selector} is not ${re.source}`);
+    return m[1];
+  };
+  const chipMix = /background:\s*color-mix\(in oklab, var\(--c\) (\d+)%, var\(--surface\)\)\s*;/;
+  const ring = /\.cal-grid td\.sel\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\((--[a-z0-9-]+)\)\s*;/.exec(css);
+  if (ring === null) throw new Error("the picked day's ring is not one inset token shadow");
+  return Object.freeze({
+    chip: Number(part('.chip', chipMix)) / 100,
+    row: Number(part('.wev', chipMix)) / 100,
+    done: Number(part('.chip.done,\n.wev.done', chipMix)) / 100,
+    outSurface: Number(part('.cal-grid td.out', /background:\s*color-mix\(in oklab, var\(--surface\) (\d+)%, var\(--surface-2\)\)\s*;/)) / 100,
+    panel: Number(part('.cal', /background:\s*color-mix\(in oklab, var\(--surface-2\) (\d+)%, transparent\)\s*;/)) / 100,
+    ring: ring[1],
+  });
+}
+
+/** The calendar's pairs for one theme: [label, ratio needed, foreground, background]. */
+export function chipPairsOf(theme, tokens) {
+  const c = (name) => colorOf(theme, name);
+  const surface = c('--surface');
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const out = [];
+  for (const color of [...CHIP_COLORS.map(hexOf), c('--primary')]) {
+    const label = `#${color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    out.push([`--text on a ${label} chip (${pct(tokens.chip)} over --surface)`, 4.5, c('--text'), mixOklab(color, tokens.chip, surface)]);
+    out.push([`--text on a ${label} agenda row (${pct(tokens.row)} over --surface)`, 4.5, c('--text'), mixOklab(color, tokens.row, surface)]);
+    out.push([`--muted on a finished ${label} chip (${pct(tokens.done)} over --surface)`, 4.5, c('--muted'), mixOklab(color, tokens.done, surface)]);
+  }
+  const cells = [
+    ['--surface', surface],
+    ["a neighbouring month's cell", mixOklab(surface, tokens.outSurface, c('--surface-2'))],
+  ];
+  for (const [where, bg] of [...cells, ['the panel', over(c('--surface-2'), tokens.panel, c('--bg'))]]) {
+    for (const name of ['--text', '--muted', '--danger']) out.push([`${name} on ${where}`, 4.5, c(name), bg]);
+  }
+  for (const [where, bg] of cells) out.push([`the picked day's ring (${tokens.ring}) on ${where}`, 3, c(tokens.ring), bg]);
+  return out;
+}
+
+/** The calendar's pairs of the themes that miss their ratio, as strings. */
+export function chipFailuresOf(themes, tokens) {
+  const out = [];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [label, need, fg, bg] of chipPairsOf(theme, tokens)) {
+      const ratio = contrast(fg, bg);
+      if (ratio < need) out.push(`${name}: ${label} is ${ratio.toFixed(2)}:1, under ${need}:1`);
+    }
+  }
+  return out;
+}
+
+describe('the calendar (v1.5.0, item 6)', () => {
+  const tokensCss = readSheet('tokens.css');
+  const presets = presetThemesOf(tokensCss);
+  const modes = themesOf(tokensCss);
+  const sheet = calendarTokensOf(readSheet('calendar.css'));
+
+  test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8% and the picked day's ring is --accent", () => {
+    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent' });
+  });
+
+  test('the ten presets and both modes pass every calendar pair, for every item color', () => {
+    assert.equal(Object.keys(presets).length, 10);
+    assert.deepEqual(chipFailuresOf(presets, sheet), []);
+    assert.deepEqual(chipFailuresOf(modes, sheet), []);
+  });
+
+  test('each theme is judged on 56 pairs: three for each of 15 colors, nine on the three grounds and the ring twice', () => {
+    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 56);
+  });
+
+  test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
+    const f = chipFailuresOf(presets, { ...sheet, done: sheet.chip });
+    assert.ok(f.some((l) => /: --muted on a finished #ffffff chip \(22% over --surface\) is 3\.\d\d:1/.test(l)), f.join('\n'));
+    const g = chipFailuresOf(presets, { ...sheet, ring: '--primary-500' });
+    assert.ok(g.some((l) => l.startsWith("Midnight: the picked day's ring (--primary-500) on --surface is 2.89:1")), g.join('\n'));
+  });
+
+  test('planted: a heavy chip tint, a dim --muted and a pale --danger fail by name; a sheet without the rules throws', () => {
+    assert.ok(chipFailuresOf(presets, { ...sheet, chip: 0.7 }).some((l) => /--text on a #[0-9a-f]{6} chip \(70% over --surface\)/.test(l)));
+    const dim = chipFailuresOf({ Midnight: { ...presets.Midnight, '--muted': '#5b6478', '--danger': '#7f1d1d' } }, sheet);
+    for (const where of ['--surface', "a neighbouring month's cell", 'the panel']) {
+      assert.ok(dim.some((l) => l.startsWith(`Midnight: --muted on ${where}`)), where);
+      assert.ok(dim.some((l) => l.startsWith(`Midnight: --danger on ${where}`)), where);
+    }
+    const css = readSheet('calendar.css');
+    assert.throws(() => calendarTokensOf(''), /ring is not one inset token shadow|no rule for/);
+    assert.throws(() => calendarTokensOf(css.replace('var(--c) 22%, var(--surface)', 'var(--c) 22%, transparent')), /\.chip is not/);
+    assert.throws(() => calendarTokensOf(css.replace('var(--surface-2) 55%, transparent', 'var(--surface-2) 55%, var(--bg)')), /\.cal is not/);
+    assert.throws(() => calendarTokensOf(css.replace('inset 0 0 0 2px var(--accent)', 'inset 0 0 0 2px #0f0')), /ring/);
+    assert.throws(() => calendarTokensOf(css.replace('.cal-grid td.out {', '.cal-grid td.away {')), /no rule for \.cal-grid td\.out/);
   });
 });

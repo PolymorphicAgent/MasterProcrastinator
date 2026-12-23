@@ -24,16 +24,20 @@
 //
 // v1.4.3 (item 8): `createToolbarSearchControl({ local })` is the same controller for the toolbar Search setting (`toolbarSearch` of `mp.settings`, over `toolbarSearchOf`
 // and `toolbarSearchPatch`, no classic seed): `state()` is `{ on, stored, source }`, `change(on)` takes a boolean and writes only on a user's change (name `toolbarSearch`).
+//
+// v1.5.0 (item 2): `createViewControl({ local })` is the same controller for the List | Calendar view (`view` of `mp.settings`, over `viewOf` and `viewPatch`, no classic
+// seed): `state()` is `{ view, stored, source }`, `change(view)` takes 'list' or 'calendar' and writes only on a user's change (name `view`).
 
 import {
-  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch, toolbarSearchOf,
-  toolbarSearchPatch,
+  FILTER_TYPES, KEYS, SORTS, SORT_SEED_KEY, VIEW_CHOICES, filterTypeOf, filterTypePatch, readVerdict, showCreatedOf, showCreatedPatch, sortOf, sortPatch, toolbarSearchOf,
+  toolbarSearchPatch, viewOf, viewPatch,
 } from '../core/schema.js';
 
 export const SORT_NOT_SAVED = "Couldn't save the sort, so it applies to this page only.";
 export const FILTER_NOT_SAVED = "Couldn't save the filter, so it applies to this page only.";
 export const CREATED_NOT_SAVED = "Couldn't save “Show date created”, so it shows on this page only.";
 export const SEARCH_NOT_SAVED = "Couldn't save “Search in the toolbar”, so it shows on this page only.";
+export const VIEW_NOT_SAVED = "Couldn't save the view, so it applies to this page only.";
 
 const FOLLOWED_KEYS = Object.freeze([KEYS.settings, SORT_SEED_KEY]);
 
@@ -330,5 +334,24 @@ export function createToolbarSearchControl(options) {
     valueOf: toolbarSearchOf,
     patchOf: toolbarSearchPatch,
     check: (on) => (typeof on !== 'boolean' ? 'on must be a boolean' : null),
+  });
+}
+
+/**
+ * The List | Calendar view's controller (v1.5.0, item 2): the twin of the type filter's over `viewOf` and `viewPatch` (no classic seed). `state()` is
+ * `{ view, stored, source }` (an unknown stored value shows the list with `stored: false` and is never written); `change(view)` takes 'list' or 'calendar' (else a
+ * TypeError), shows it at once, then writes through `store.mutateKey` (name `view`) only when it differs from what storage shows; resolves `saved`, `unchanged`,
+ * `page-only` or `failed` (the page's view stays). `connect`, `refresh`, `refreshFromStore` and `onChange` as the created control's. It never writes at creation,
+ * at a refresh or on an event.
+ */
+export function createViewControl(options) {
+  return createSettingControl(options, {
+    fn: 'createViewControl',
+    field: 'view',
+    name: 'view',
+    initial: 'list',
+    valueOf: viewOf,
+    patchOf: viewPatch,
+    check: (view) => (typeof view !== 'string' || !VIEW_CHOICES.includes(view) ? `view must be one of ${VIEW_CHOICES.join(', ')}` : null),
   });
 }

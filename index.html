@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="styles/forms.css" />
   <link rel="stylesheet" href="styles/list.css" />
   <link rel="stylesheet" href="styles/task.css" />
+  <link rel="stylesheet" href="styles/calendar.css" />
   <link rel="stylesheet" href="styles/overlays.css" />
   <link rel="stylesheet" href="styles/settings.css" />
   <link rel="stylesheet" href="styles/data.css" />
@@ -65,6 +66,10 @@
         </div>
         <div id="toolbar" class="b-toolbar">
           <h2>Active <span id="active-count" class="count"></span></h2>
+          <div id="view-switch" class="seg" role="group" aria-label="View">
+            <button type="button" id="view-list" aria-pressed="true">List</button>
+            <button type="button" id="view-calendar" aria-pressed="false">Calendar</button>
+          </div>
           <div class="b-tools">
             <button type="button" id="search-button" class="ghost-btn small" aria-label="Search tasks and events" hidden>🔍 Search</button>
             <button type="button" id="select-button" class="ghost-btn small" aria-label="Select items" aria-pressed="false">☑ Select</button>
@@ -91,6 +96,7 @@
           <noscript><p>The new version needs JavaScript.</p></noscript>
         </div>
         <section id="list" class="v-list" aria-label="Tasks and events" tabindex="-1"></section>
+        <section id="calendar" class="cal" aria-label="Calendar"></section>
       </main>
       <aside class="rail rail-wide" aria-label="Upcoming events"></aside>
     </div>

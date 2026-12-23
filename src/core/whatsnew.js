@@ -16,7 +16,7 @@
 import { compareVersions, isVersion, parseVersion } from './semver.js';
 
 /** The minors that have new-app notes, oldest first. A later minor's first user-visible sub-version appends its minor and creates its file. */
-export const NOTES_MINORS = Object.freeze(['1.3', '1.4']);
+export const NOTES_MINORS = Object.freeze(['1.3', '1.4', '1.5']);
 
 function fail(fnName, what) {
   return new TypeError(`${fnName}: ${what}`);
