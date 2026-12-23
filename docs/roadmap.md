@@ -1183,6 +1183,11 @@ item's types, v1.2.5). File references follow §4.12.
     week begins, as Month does with a new month; one left on another week stays there.
   - The notes stand below the week as below the month, undated items included. Month and Week each keep their own place while the page is open.
   - Month or Week, like the view, is each tab's own; the last choice opens a new or reloaded page, and one from an import or a restore shows after a reload.
+  - Drag to reschedule (v1.5.2): everything in the calendar can be dragged to another day, the notes' items too, and only the date changes (a completed or dismissed item
+    stays so); dropped on a day that is over, an event is past and a task overdue at once; every move has an Undo. An item that can't move doesn't start and says why, and one
+    whose date another tab changed is not moved. At 960 px and narrower a finger or a pen scrolls from a row and drags it by its ⋮⋮; the notes' items are not dragged by finger
+    or pen there. A live card's ⋯ has Move to date…, under any search or sort, which only sets a date; there are no arrow keys between days. A line under the calendar says
+    items can be dragged or opened, unless nothing can be changed. While another tab is busy a moved item stays on its old day, and can't be moved again until it is saved.
   - At 960 px and narrower the seven days are stacked. On a phone, Month | Week and ‹ Today › take a second row under the title, in the month too.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
