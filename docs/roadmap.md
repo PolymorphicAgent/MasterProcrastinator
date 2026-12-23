@@ -2631,7 +2631,7 @@ versions form a chain (§2.6), v1.5.0 → v1.5.3.
     notes for undated and overdue items.
   - On phones: dots with a 26 px hit area and a tap-a-day agenda.
 - [ ] **v1.5.1 — Week view**
-  - **Status (2026-12-23 16:32 UTC):** planned (no owner questions, 6 told fills: a rolling today + 6 strip, notes below, 960 px stacking); building on `v1.5.1-week`: brief commit, Parts 1, 2a, 2b, 3a, 3b, then Integrate.
+  - **Status (2026-12-23 17:20 UTC):** building on `v1.5.1-week`: Parts 1–2b done (rolling week); the owner decided weeks start on Monday, in Week and the month grid alike, so the brief is being amended and a "monday" part changes the committed code, then 3a, 3b and Integrate.
   - The 7-day strip from round-1 proposal C, with navigation. Month | Week is remembered (U2).
 - [ ] **v1.5.2 — Drag to reschedule**
   - `ui/pointer-drag.js` on the calendar (A9, S7). The time is kept, and the move can be undone.
