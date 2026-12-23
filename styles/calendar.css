@@ -1,5 +1,5 @@
-/* The calendar's month (F3 "calendar" and `#app .b-cal`, roadmap §7 v1.5.0, item 6), over the DOM of src/ui/calendar/month.js. Theme variables only: every
-   color is a token of tokens.css, or a chip's own --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
+/* The calendar's month and week (F3 "calendar", `#app .b-cal`, `.week`, `.wday` and `.wev`; roadmap §7 v1.5.0, item 6, and v1.5.1, item 5), over the DOM of
+   src/ui/calendar/month.js and week.js. Theme variables only: every color is a token of tokens.css, or a chip's own --c that src/theme/usercolor.js sets (--primary when the item has no color). No url().
    Where it leaves F3:
    - No `opacity`. A finished chip or row is --muted, struck through, on an 8% tint (F3's .55 fails contrast); a neighbouring month's number is full --muted on
      F3's darker cell (its .5 is 2.18:1) and the shown month's numbers are --text; the agenda's time is --text; the picked day's ring is --accent.
@@ -8,6 +8,10 @@
      hollow with a line across, an overdue one has a --danger outline as a second ring.
    - A phone's side padding is 6 px, not 10, so a dot has 24 px of width at 390 px.
    - A chip and a row have a 1 px --border hairline inside their box (F3 has none): a white item's tint and strip don't show on a light theme's white cell.
+   - The head is a grid of title, Month | Week and ‹ Today ›, its two outer columns equal (F3's `margin: 0 auto` moves the switch with every title). On a
+     phone the title takes a row of its own.
+   - A day of the week has no letter spacing (today's heading would wrap), its row's time wraps and is never cut off, and the days stand under each other
+     from 960 px down (F3: 900; from there to about 957 px today's heading would take two lines and its rows start lower than the other days').
    newapp-contrast.test.js reads the tints below. */
 
 .cal {
@@ -32,11 +36,11 @@
   border: 0;
 }
 
+/* The outer columns are equal, so neither Month | Week nor ‹ Today › moves with the title's length. */
 .cal-head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
 }
@@ -46,8 +50,18 @@
   font-size: 18px;
 }
 
+/* Month | Week is task.css's `.seg`, with one weight for both states, as the toolbar's: its 600 on the pressed one would widen it. */
+.cal-head .seg {
+  justify-self: center;
+}
+
+.cal-head .seg button[aria-pressed] {
+  font-weight: 400;
+}
+
 .cal-nav {
   display: flex;
+  justify-self: end;
   gap: 6px;
 }
 
@@ -242,7 +256,60 @@
   font: 12px var(--mono);
 }
 
-/* The notes under the grid: a label, then text chips at every width. */
+/* The week: today and the six days after it, a column each, their rows the `.wev` above. */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wday {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 150px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.wday.today {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.wday h4 {
+  margin: 0;
+  color: var(--muted);
+  font: 13px var(--mono);
+  text-transform: uppercase;
+}
+
+.wday.today h4 {
+  color: var(--accent);
+}
+
+/* A narrow column takes the time on two lines: it is never cut off. */
+.week .wev small {
+  white-space: normal;
+}
+
+@media (max-width: 960px) {
+  .week {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wday {
+    min-height: 0;
+  }
+}
+
+/* The notes under the grid or the week: a label, then text chips at every width. */
 .cal-note {
   display: flex;
   flex-wrap: wrap;
@@ -281,6 +348,19 @@
 @media (max-width: 640px) {
   .cal {
     padding: 10px 6px;
+  }
+
+  /* The title takes a row; Month | Week stands at the left of the next one, ‹ Today › at its right. */
+  .cal-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .cal-title {
+    grid-column: 1 / -1;
+  }
+
+  .cal-head .seg {
+    justify-self: start;
   }
 
   .cal-grid td {
@@ -394,6 +474,11 @@
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+
+  /* Today's ring is a shadow, which forced colors drop. */
+  .wday.today {
+    outline: 2px solid Highlight;
   }
 }
 

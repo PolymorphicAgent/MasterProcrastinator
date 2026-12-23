@@ -62,6 +62,8 @@
 // item color (fourteen, white and black among them, and the theme's --primary for an item with none) --text on a chip and on an agenda row (--c N% over
 // --surface) and --muted on a finished one (4.5:1); --text, --muted and --danger on --surface, on a neighbouring month's cell (its oklab mix) and on the panel
 // (--surface-2 at its alpha over --bg), which also covers the dots' --muted rings and --danger outline (4.5:1); and the picked day's ring against its cell (3:1).
+// v1.5.1 (item 5): and the week's heading of today (--accent, read from the sheet) on its day's --surface (4.5:1); the week's rows, `free` and the other
+// headings are pairs above.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1179,6 +1181,7 @@ export function calendarTokensOf(css) {
     outSurface: Number(part('.cal-grid td.out', /background:\s*color-mix\(in oklab, var\(--surface\) (\d+)%, var\(--surface-2\)\)\s*;/)) / 100,
     panel: Number(part('.cal', /background:\s*color-mix\(in oklab, var\(--surface-2\) (\d+)%, transparent\)\s*;/)) / 100,
     ring: ring[1],
+    today: part('.wday.today h4', /color:\s*var\((--[a-z0-9-]+)\)\s*;/),
   });
 }
 
@@ -1202,6 +1205,7 @@ export function chipPairsOf(theme, tokens) {
     for (const name of ['--text', '--muted', '--danger']) out.push([`${name} on ${where}`, 4.5, c(name), bg]);
   }
   for (const [where, bg] of cells) out.push([`the picked day's ring (${tokens.ring}) on ${where}`, 3, c(tokens.ring), bg]);
+  out.push([`the week's heading of today (${tokens.today}) on --surface`, 4.5, c(tokens.today), surface]);
   return out;
 }
 
@@ -1217,14 +1221,14 @@ export function chipFailuresOf(themes, tokens) {
   return out;
 }
 
-describe('the calendar (v1.5.0, item 6)', () => {
+describe('the calendar (v1.5.0, item 6; v1.5.1, item 5)', () => {
   const tokensCss = readSheet('tokens.css');
   const presets = presetThemesOf(tokensCss);
   const modes = themesOf(tokensCss);
   const sheet = calendarTokensOf(readSheet('calendar.css'));
 
-  test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8% and the picked day's ring is --accent", () => {
-    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent' });
+  test("the sheet's numbers are F3's (chip 22%, row 20%, the cell 70/30, the panel 55%), a finished tint of 8%, the picked day's ring and today's heading in the week are --accent", () => {
+    assert.deepEqual({ ...sheet }, { chip: 0.22, row: 0.2, done: 0.08, outSurface: 0.7, panel: 0.55, ring: '--accent', today: '--accent' });
   });
 
   test('the ten presets and both modes pass every calendar pair, for every item color', () => {
@@ -1233,8 +1237,8 @@ describe('the calendar (v1.5.0, item 6)', () => {
     assert.deepEqual(chipFailuresOf(modes, sheet), []);
   });
 
-  test('each theme is judged on 56 pairs: three for each of 15 colors, nine on the three grounds and the ring twice', () => {
-    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 56);
+  test("each theme is judged on 57 pairs: three for each of 15 colors, nine on the three grounds, the ring twice and today's heading", () => {
+    for (const theme of Object.values(presets)) assert.equal(chipPairsOf(theme, sheet).length, 57);
   });
 
   test("planted: --muted on a chip's own 22% tint fails, and F3's --primary-500 ring is under 3:1 in Midnight", () => {
@@ -1242,6 +1246,14 @@ describe('the calendar (v1.5.0, item 6)', () => {
     assert.ok(f.some((l) => /: --muted on a finished #ffffff chip \(22% over --surface\) is 3\.\d\d:1/.test(l)), f.join('\n'));
     const g = chipFailuresOf(presets, { ...sheet, ring: '--primary-500' });
     assert.ok(g.some((l) => l.startsWith("Midnight: the picked day's ring (--primary-500) on --surface is 2.89:1")), g.join('\n'));
+  });
+
+  test("planted: today's heading in --primary-500 is under 4.5:1 in Midnight; a sheet whose heading is not a token throws", () => {
+    const f = chipFailuresOf(presets, { ...sheet, today: '--primary-500' });
+    assert.ok(f.some((l) => l.startsWith("Midnight: the week's heading of today (--primary-500) on --surface is 2.89:1")), f.join('\n'));
+    const css = readSheet('calendar.css');
+    assert.throws(() => calendarTokensOf(css.replace('.wday.today h4 {\n  color: var(--accent);', '.wday.today h4 {\n  color: #0f0;')), /\.wday\.today h4 is not/);
+    assert.throws(() => calendarTokensOf(css.replace('.wday.today h4 {', '.wday.now h4 {')), /no rule for \.wday\.today h4/);
   });
 
   test('planted: a heavy chip tint, a dim --muted and a pale --danger fail by name; a sheet without the rules throws', () => {
