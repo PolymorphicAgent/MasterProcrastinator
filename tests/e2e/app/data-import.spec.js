@@ -2,11 +2,16 @@
 // dialog shows what Merge and Replace would do and which groups come along, and the apply writes through `io` only: a safety backup first, the tasks, the groups, an Undo.
 // Real mode at `/` with fixture data, no WebGL (`noWebGL`), the console guard with no allowance.
 //
+// Changes on purpose in v1.4.4: the whole file runs with tracing off. An import of `v2-export-v2` now sets a default icon that the page draws (General's row and the
+// New dialog), and that file's picture is a truncated GIF: the trace recorder reports a `connect-src` violation for an image that fails to load
+// (tests/helpers/README.md, "Tracing"). Nothing is allowed in the guard.
+//
 // Playwright's WebKit cannot store a Blob in IndexedDB: the `pre2` backup fails there and the store opens read-only (`first-load`), so every test that writes skips there
 // (`NO_BLOB`); I1, the WebKit smoke case, runs its read side: the Import button is disabled with the store's reason.
 //
 // Mutations each test must fail on (shown once in a scratch copy, never committed; the progress Log names them):
 //   I1   settings ticked by default (`importGroups`' `settings` default); Undo not restoring `hw.tasks` (the record dropped)
+//   I1   (v1.4.4) the New dialog's tile rows drawn empty, or the defaults not applied to New
 //   I2   the kept count of `replaceLine` dropped; the Replace toast without its warning
 //   I3   a refusal opening the dialog; `previewProblem` showing a success sentence
 //   I4   the `(imported)` copy rule of themes dropped; the settings box not applied
@@ -35,10 +40,13 @@ import { countQuestions, openClassic, questionsAsked } from '../classic/store-su
 import { fakeLog, fakes, setFake } from '../classic/inline-support.js';
 import { readOnlyText } from '../../../src/ui/list-model.js';
 import { backupWhen } from '../../../src/ui/data-model.js';
+import { TILE_WORDS } from '../../../src/ui/tile-model.js';
 import {
-  addItem, downloadOf, idsOf, noWebGL, openApp, openData, realRecordIds, seedApp, seedFixtureLocal, seedKeys, storedList, storedSettings, storeIdle, titlesOf,
-  untestable, waitBooted, watchBlobTypes,
+  addItem, colorTile, downloadOf, idsOf, noWebGL, openApp, openData, realRecordIds, savedColors, savedIcons, seedApp, seedFixtureLocal, seedKeys, storedList, storedSettings,
+  storeIdle, taskDialog, tilesOf, titlesOf, untestable, waitBooted, watchBlobTypes,
 } from './support.js';
+
+test.use({ trace: 'off' });
 
 test.beforeEach(async ({ context }) => {
   await noWebGL(context);
@@ -162,6 +170,22 @@ test('I1. Merge adds the file\'s tasks over the list, saves a safety backup, tic
   expect(viewOf(nowKeys['hw.mp_custom_themes_v1'] ?? null, [])).toEqual(viewOf(before['hw.mp_custom_themes_v1'] ?? null, []));
   expect(viewOf(nowKeys['mp.settings'] ?? null, {})).toEqual(viewOf(before['mp.settings'] ?? null, {}));
   expect(viewOf(nowKeys['mp.tiles'] ?? null, {})).toEqual(viewOf(before['mp.tiles'] ?? null, {}));
+
+  // Changes on purpose in v1.4.4: merged again, the file's tiles and defaults show in the New dialog
+  const again = await pick(page, fixtureFile('v2-export-v2'));
+  await action(again.dialog, 'Merge').click();
+  await expect(again.dialog).toHaveCount(0);
+  await expect(toastOf(page)).toContainText('Imported: 6 new, themes and tiles.');
+  await page.keyboard.press('Escape');
+  await expect(again.settings).toHaveCount(0);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const made = taskDialog(page);
+  for (const color of file.tiles.colors) await expect(colorTile(made, color.toLowerCase())).toBeVisible();
+  await expect(tilesOf(savedColors(made))).toHaveCount(file.tiles.colors.length);
+  await expect(tilesOf(savedIcons(made))).toHaveCount(file.tiles.icons.length);
+  for (const img of await tilesOf(savedIcons(made)).locator('img').all()) await expect(img).toHaveAttribute('src', /^blob:/);
+  await expect(made.getByLabel('Task color', { exact: true })).toHaveValue(file.defaults.color);
+  await expect(made.locator('.task-icon-caption')).toHaveText(TILE_WORDS.defaultIconCaption);
 });
 
 test('I2. Replace keeps the tasks whose files are not in storage yet, says how many, and its Undo toast warns that later changes are discarded', async ({ page, browserName }) => {
