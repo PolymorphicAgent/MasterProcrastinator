@@ -21,6 +21,8 @@
 //   - `setSearchShown` setting `hidden` the wrong way round (the show / hide rows fail)
 //   - `setSelectPressed` leaving `aria-pressed` alone or writing it on every call (the pressed rows fail)
 //   - `#select-button` or `#search-button` left out of `SHELL_IDS` (the missing-id rows fail)
+// v1.5.0 (item 8; shown failing in a scratch copy, never committed): `onView` given the other view or called before a handler; `setView` leaving `aria-pressed`
+// alone or writing on every call; `ready` not passing `onView` to the toolbar; `#view-calendar` left out of `SHELL_IDS`.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -168,7 +170,7 @@ function fakeElement() {
 
 const SHELL_IDS = [
   'new-button', 'event-button', 'theme-button', 'settings-button', 'top-progress-fill', 'progress-text', 'progress-bar', 'progress-fill', 'today', 'toolbar',
-  'active-count', 'more-button', 'toasts', 'select-button', 'search-button',
+  'active-count', 'more-button', 'toasts', 'select-button', 'search-button', 'app', 'view-list', 'view-calendar',
 ];
 
 function fakeDoc(ids = SHELL_IDS) {
@@ -467,18 +469,92 @@ describe('wireToolbar', () => {
   });
 
   test('argument checks', () => {
-    const all = ['active-count', 'more-button', 'event-button', 'select-button', 'search-button'];
+    const all = ['active-count', 'more-button', 'event-button', 'select-button', 'search-button', 'app', 'view-list', 'view-calendar'];
     assert.throws(() => wireToolbar(fakeDoc(all.filter((id) => id !== 'select-button'))), (e) => e instanceof TypeError && /#select-button/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(all.filter((id) => id !== 'search-button'))), (e) => e instanceof TypeError && /#search-button/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['more-button', 'event-button'])), (e) => e instanceof TypeError && /active-count/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['active-count', 'event-button'])), (e) => e instanceof TypeError && /more-button/.test(e.message));
     assert.throws(() => wireToolbar(fakeDoc(['active-count', 'more-button'])), (e) => e instanceof TypeError && /event-button/.test(e.message));
+    // v1.5.0: the switch and #app
+    for (const id of ['app', 'view-list', 'view-calendar']) {
+      assert.throws(() => wireToolbar(fakeDoc(all.filter((x) => x !== id))), (e) => e instanceof TypeError && e.message.includes(`#${id}`), id);
+    }
     const toolbar = wireToolbar(fakeDoc());
     assert.throws(() => toolbar.setHandlers({ onSelect: 3 }), (e) => e instanceof TypeError && /onSelect/.test(e.message));
     assert.throws(() => toolbar.setHandlers({ onSearch: 'x' }), (e) => e instanceof TypeError && /onSearch/.test(e.message));
     assert.throws(() => toolbar.setHandlers({ onMore: 3 }), TypeError);
     assert.throws(() => toolbar.setHandlers({ onNewEvent: 3 }), (e) => e instanceof TypeError && /onNewEvent/.test(e.message));
     assert.throws(() => toolbar.render({}), TypeError);
+  });
+});
+
+describe('the List | Calendar switch (v1.5.0, item 8)', () => {
+  test('both buttons are inert until setHandlers gives onView, which gets the view of the button; a setHandlers without it clears it', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    const list = doc.els.get('view-list');
+    const calendar = doc.els.get('view-calendar');
+    const calls = [];
+    list.fire('click');
+    calendar.fire('click');
+    assert.deepEqual(calls, []);
+    toolbar.setHandlers({ onView: (...args) => calls.push(args) });
+    calendar.fire('click');
+    list.fire('click');
+    assert.deepEqual(calls, [['calendar'], ['list']]);
+    assert.equal(list.listenerCount('click'), 1, 'wired once');
+    assert.equal(calendar.listenerCount('click'), 1, 'wired once');
+    toolbar.setHandlers({});
+    calendar.fire('click');
+    assert.equal(calls.length, 2);
+    assert.throws(() => toolbar.setHandlers({ onView: 'x' }), (e) => e instanceof TypeError && /onView/.test(e.message));
+  });
+
+  test('setView sets #app[data-view] and both aria-pressed, calls no handler, writes only what changes, and refuses anything else', () => {
+    const doc = fakeDoc();
+    const toolbar = wireToolbar(doc);
+    const calls = [];
+    toolbar.setHandlers({ onView: (v) => calls.push(v) });
+    const app = doc.els.get('app');
+    const list = doc.els.get('view-list');
+    const calendar = doc.els.get('view-calendar');
+    app.setAttribute('data-view', 'list'); // the page's markup
+    list.setAttribute('aria-pressed', 'true');
+    calendar.setAttribute('aria-pressed', 'false');
+    const writes = () => [app, list, calendar].map((e) => e.writes.attr);
+    const before = writes();
+    toolbar.setView('list');
+    assert.deepEqual(writes(), before, 'nothing changes, nothing is written');
+    toolbar.setView('calendar');
+    assert.deepEqual([app.getAttribute('data-view'), list.getAttribute('aria-pressed'), calendar.getAttribute('aria-pressed')], ['calendar', 'false', 'true']);
+    toolbar.setView('list');
+    assert.deepEqual([app.getAttribute('data-view'), list.getAttribute('aria-pressed'), calendar.getAttribute('aria-pressed')], ['list', 'true', 'false']);
+    assert.deepEqual(calls, []);
+    for (const bad of ['week', '', 'Calendar', undefined, null]) {
+      assert.throws(() => toolbar.setView(bad), (e) => e instanceof TypeError && /^setView: view/.test(e.message), String(bad));
+    }
+    assert.equal(app.getAttribute('data-view'), 'list');
+  });
+
+  test('the shell: setView works before ready; the buttons answer from ready with onView, which ready checks', () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 4, 12).getTime() });
+    try {
+      const doc = fakeDoc();
+      const calls = [];
+      const shell = createShell(doc, { onToggleTheme: () => {} });
+      const calendar = doc.els.get('view-calendar');
+      calendar.fire('click');
+      assert.deepEqual(calls, [], 'inert before ready');
+      shell.setView('calendar');
+      assert.equal(doc.els.get('app').getAttribute('data-view'), 'calendar');
+      assert.throws(() => shell.ready({ onView: 'x' }), (e) => e instanceof TypeError && /onView/.test(e.message));
+      shell.ready({ onView: (v) => calls.push(v) });
+      calendar.fire('click');
+      doc.els.get('view-list').fire('click');
+      assert.deepEqual(calls, ['calendar', 'list']);
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 
