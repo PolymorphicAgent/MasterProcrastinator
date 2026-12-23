@@ -1169,6 +1169,15 @@ item's types, v1.2.5). File references follow §4.12.
   - Drag reordering is disabled while a filter or a non-manual sort is active; so are Move to top, Move to bottom and Swap with…, and the "＋ New task here" lines are not shown (v1.4.2).
 - **Due times (O7):** a task with a due time is overdue from that minute, on its due day too; a date-only task from the next day.
 - **Week start:** Sunday, as in the mockup.
+- **Calendar (O21, U2, U7; v1.5.0):**
+  - List | Calendar stands right after "Active (n)", and only the calendar is wider than the list, so nothing in the shell moves at a switch or a load.
+  - Each tab keeps its own view. The last choice is what a new or reloaded page opens with; a view that comes with an import or a restore shows after a reload.
+  - The calendar shows every item, whatever the list's search, type filter and sort. Search, Filter, Sort and Select items in the ⋯ menu go to the list, which is then the
+    remembered view. Show date created is disabled in the calendar.
+  - Within a day, items with a time come first in time order, then the date-only ones, as in the Due date sort. Completed tasks and dismissed or past events stay on their
+    day, struck through; an overnight event shows on the day it starts.
+  - Below the month: every overdue task (only while the current month is shown), and the open items with no date.
+  - On a phone a dot opens its item, and tapping the day lists it under the month. Two dots fit side by side, so their touch areas share a small strip.
 - **"Autosave attachments" (B7):** it never did anything. It becomes **"Include attachments in exports"** (default on).
 - **Clear completed:** in Settings › Data, with a count and Undo. It removes completed **tasks** only. Dismissed and
   past events have their own "Clear past & dismissed events" (from v1.4.0), also with a count and Undo.
