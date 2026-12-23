@@ -666,6 +666,8 @@ const PREVIEW_FILES = [
   'src/core/tiles.js',
   // v1.4.4: the tiles' words and the tile row
   'src/ui/tile-model.js', 'src/ui/tiles.js',
+  // v1.5.0: the calendar's model (the month and the switch join it)
+  'src/ui/calendar/model.js',
 ];
 function previewFileStorageWords(root = fileURLToPath(new URL('../../', import.meta.url))) {
   const found = [];
@@ -2040,11 +2042,12 @@ describe('v1.3.5 skeleton: the preview files hold the pointer engine', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // v1.3.6 (Part 3): the list rules.
 
-/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI, (v1.4.3) select mode and (v1.4.4) the tiles' words and row. */
+/** The eight files of the list and its pieces, (v1.3.7) the three of the task dialog's UI, (v1.4.3) select mode, (v1.4.4) the tiles' words and row and (v1.5.0) the calendar. */
 const LIST_FILES = ['src/ui/list.js', 'src/ui/list-model.js', 'src/ui/card.js', 'src/ui/actions.js', 'src/ui/searchbar.js', 'src/ui/sort.js', 'src/ui/md-dom.js',
   'src/theme/usercolor.js', 'src/ui/dialog-task.js', 'src/ui/task-model.js', 'src/ui/keyboard.js',
   'src/ui/select-mode.js', // v1.4.3: select mode (item 11)
-  'src/ui/tile-model.js', 'src/ui/tiles.js']; // v1.4.4: the saved tiles (items 6 and 7)
+  'src/ui/tile-model.js', 'src/ui/tiles.js', // v1.4.4: the saved tiles (items 6 and 7)
+  'src/ui/calendar/model.js']; // v1.5.0: the calendar (item 3)
 /** The files that may assign an element's `href` and `src` (by property): md-dom.js for a description's link, card.js for a pill and the pictures. */
 const HREF_FILES = ['src/ui/md-dom.js', 'src/ui/card.js'];
 const SRC_FILES = ['src/ui/card.js'];
@@ -2229,10 +2232,12 @@ describe('list: every write is a store operation, and the list files put no mark
     assert.deepEqual(listUses(sources), []);
   });
 
-  test('the fourteen files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
+  test('the list files exist and are in PREVIEW_FILES (the rules are not vacuous)', () => {
     const sources = readSources();
     // Changes on purpose in v1.4.4: the tiles' words and row join the list.
-    assert.equal(LIST_FILES.length, 14, 'v1.4.4 adds src/ui/tile-model.js and src/ui/tiles.js to the twelve');
+    // Changes on purpose in v1.5.0: the calendar joins the list.
+    assert.equal(LIST_FILES.length, 15, 'v1.4.4 adds src/ui/tile-model.js and src/ui/tiles.js to the twelve, v1.5.0 src/ui/calendar/model.js');
+    assert.ok(LIST_FILES.includes('src/ui/calendar/model.js'));
     assert.ok(LIST_FILES.includes('src/ui/tile-model.js') && LIST_FILES.includes('src/ui/tiles.js'));
     assert.ok(LIST_FILES.includes('src/ui/select-mode.js'));
     for (const f of LIST_FILES) {
