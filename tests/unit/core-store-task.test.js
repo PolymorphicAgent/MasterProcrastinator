@@ -8,6 +8,8 @@
 // v1.4.1 (item 1's core rows, no code): a task's `dueTime` and `reminders` through `updateItem` and `saveTask`. Mutations (scratch copy): `dueTime`
 // and `reminders` left out of the content-change stamp (the `updatedAt` rows); the dry run of `saveTask` skipped (the unsorted row); the item
 // rebuilt through `itemView` on a write (the stored invalid `reminders` row).
+// v1.4.4 (item 4): `needFiles` on `addItem` and `updateItem`. Mutations (scratch copy): `holdFiles` after the fresh read (the "another tab" rows);
+// no `needsFiles` on the pipeline; no recompute when the protect wrote; a recompute on every call; the option not passed on by one operation.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -502,5 +504,163 @@ describe('a task\'s dueTime and reminders (v1.4.1, item 1)', () => {
     const r2 = await finish(saveTask(a.store, edit('t_a', { fields: { dueTime: '', reminders: [] } })));
     assert.equal(r2.status, 'written');
     assert.deepEqual([readList(w)[0].dueTime, readList(w)[0].reminders, readList(w)[0].updatedAt], ['', [], NOW + 1000]);
+  });
+});
+
+describe('needFiles: a task takes a file that is already stored (v1.4.4, item 4)', () => {
+  const ICON = 'f_icon0000001';
+  const GONE = 'f_gone0000001';
+  const protectedIds = (w) => JSON.parse(w.read('mp.protectedFiles') ?? '[]');
+  const tasksAndSeal = (w) => [w.read('hw.tasks'), w.read('hw.tasksSeal')];
+  const logged = (w, from) => w.origin.log.slice(from).filter((e) => e.tab !== null);
+  const getsOf = (w, id) => w.fake.log.filter((e) => e.ops?.includes('get') && (e.keys ?? []).includes(id)).length;
+  const backupListings = (w) => w.fake.log.filter((e) => e.ops?.includes('getAllKeys')).length;
+  const onGet = (id, rule) => ({ op, key }) => (op === 'get' && key === id ? rule : undefined);
+  /** The two operations, each giving the item that holds `ids`' first file as its icon. */
+  const BOTH = [
+    ['addItem', (store, needFiles) => store.addItem({ title: 'new', iconId: needFiles[0] }, {}, { needFiles })],
+    ['updateItem', (store, needFiles) => store.updateItem('t_a', { iconId: needFiles[0] }, { needFiles })],
+  ];
+  const withIcon = (w) => readList(w).filter((t) => t.iconId === ICON).length;
+
+  async function setup(initial = {}) {
+    const w = storeWorld({ initial: { ...sealedLocal(listOf(item('t_a'), item('t_b'))), ...initial }, files: [ICON] });
+    const a = await openTab(w);
+    return { w, a };
+  }
+
+  for (const [name, call] of BOTH) {
+    test(`${name}: a held file is written in one hold, protected before the list is written`, async () => {
+      const { w, a } = await setup();
+      const from = w.origin.log.length;
+      const r = await finish(call(a.store, [ICON]));
+      assert.equal(r.status, 'written');
+      assert.equal(withIcon(w), 1);
+      const writes = logged(w, from);
+      const protect = writes.findIndex((e) => e.key === 'mp.protectedFiles' && e.value.includes(ICON));
+      const list = writes.findIndex((e) => e.key === 'hw.tasks');
+      assert.ok(protect >= 0 && protect < list, 'protect first');
+      assert.equal(protectedIds(w).includes(ICON), false, 'the recompute in the same hold: the task in hw.tasks holds it now');
+      assert.equal(writes.filter((e) => e.key === LOCK_GEN_KEY).length, 1, 'one hold');
+      assert.equal(getsOf(w, ICON), 1, 'the record was looked at');
+    });
+
+    test(`${name}: a gone file is refused file-gone with its ids, with no list, seal or queue write and no id left protected`, async () => {
+      const { w, a } = await setup();
+      const before = tasksAndSeal(w);
+      const r = await finish(call(a.store, [GONE]));
+      assert.deepEqual([r.status, r.reason, r.ids], ['refused', 'file-gone', [GONE]]);
+      assert.deepEqual(tasksAndSeal(w), before);
+      assert.deepEqual(w.queue(), []);
+      assert.equal(protectedIds(w).includes(GONE), false, 'recomputed before the hold ended');
+      const two = await finish(call(a.store, [ICON, GONE]));
+      assert.deepEqual([two.status, two.ids], ['refused', [GONE]], 'one gone file of two refuses the whole write');
+      assert.deepEqual(tasksAndSeal(w), before);
+      assert.equal(protectedIds(w).includes(ICON), false);
+    });
+
+    test(`${name}: with file storage down it is refused / files and nothing is written; without the option it still saves`, async () => {
+      const w = storeWorld({ initial: sealedLocal(listOf(item('t_a'))), files: [ICON] });
+      w.fake.onOpen = () => ({ kind: 'error', name: 'UnknownError' });
+      const a = await openTab(w);
+      const before = tasksAndSeal(w);
+      const n = storeWrites(w).length;
+      const r = await finish(call(a.store, [ICON]));
+      assert.deepEqual([r.status, r.reason], ['refused', 'files']);
+      assert.deepEqual(tasksAndSeal(w), before);
+      assert.equal(storeWrites(w).length, n);
+      const plain = await finish(a.store.updateItem('t_a', { title: 'x' }));
+      assert.equal(plain.status, 'written');
+    });
+
+    for (const [how, rule, advance] of [['rejects', { kind: 'error', name: 'UnknownError' }, 0], ['times out', { kind: 'never' }, 120_000]]) {
+      test(`${name}: a look that ${how} is failed / look: nothing written and no id left protected`, async () => {
+        const { w, a } = await setup();
+        const before = tasksAndSeal(w);
+        w.fake.onRequest = onGet(ICON, rule);
+        const r = await finish(call(a.store, [ICON]), advance);
+        w.fake.onRequest = undefined;
+        assert.deepEqual([r.status, r.stage], ['failed', 'look']);
+        assert.equal(typeof r.cause, 'string');
+        assert.deepEqual(tasksAndSeal(w), before);
+        assert.equal(protectedIds(w).includes(ICON), false);
+      });
+    }
+
+    test(`${name}: a failed protect is failed / protect with the write-failed notice, and looks at nothing`, async () => {
+      const { w, a } = await setup();
+      const before = tasksAndSeal(w);
+      w.origin.failWrites(({ key }) => key === 'mp.protectedFiles');
+      const r = await finish(call(a.store, [ICON]));
+      w.origin.failWrites(null);
+      assert.deepEqual([r.status, r.cause, r.stage], ['failed', 'full', 'protect']);
+      assert.deepEqual(tasksAndSeal(w), before);
+      assert.equal(getsOf(w, ICON), 0);
+      assert.ok(a.store.state().notices.some((x) => x.id === 'write-failed'));
+    });
+
+    test(`${name}: a list write that fails after the hold leaves no id protected`, async () => {
+      const { w, a } = await setup();
+      const before = tasksAndSeal(w);
+      w.origin.failWrites(({ key }) => key === 'hw.tasks');
+      const r = await finish(call(a.store, [ICON]));
+      w.origin.failWrites(null);
+      assert.equal(r.status, 'failed');
+      assert.deepEqual(tasksAndSeal(w), before);
+      assert.equal(protectedIds(w).includes(ICON), false);
+    });
+
+    test(`${name}: what another tab wrote while the record was looked at is in the fresh read (mutation: the look after the read)`, async () => {
+      const { w, a } = await setup();
+      w.fake.onRequest = onGet(ICON, { kind: 'late', afterMs: 300 });
+      const p = call(a.store, [ICON]);
+      await settle(50);
+      otherTab(w, [item('t_a'), item('t_b', { title: 'by the other tab' }), item('t_c')]);
+      const r = await finish(p, 1000);
+      w.fake.onRequest = undefined;
+      assert.equal(r.status, 'written');
+      const titles = readList(w).map((t) => t.title);
+      assert.ok(titles.includes('by the other tab') && titles.includes('t_c'), titles.join());
+      assert.equal(withIcon(w), 1);
+    });
+
+    test(`${name}: a tile's icon, already protected, stays protected and reads no backup; an id the hold added recomputes`, async () => {
+      const { w, a } = await setup({ 'mp.tiles': JSON.stringify({ icons: [ICON] }) });
+      await finish(a.store.maintain(), 1000);
+      assert.ok(protectedIds(w).includes(ICON), 'the tile holds it');
+      const listed = backupListings(w);
+      const r = await finish(call(a.store, [ICON]));
+      assert.equal(r.status, 'written');
+      assert.equal(backupListings(w), listed, 'nothing was added, so nothing is recomputed');
+      assert.ok(protectedIds(w).includes(ICON));
+
+      const other = await setup();
+      const n = backupListings(other.w);
+      assert.equal((await finish(call(other.a.store, [ICON]))).status, 'written');
+      assert.ok(backupListings(other.w) > n, 'the control: an added id recomputes');
+    });
+  }
+
+  test('updateItem: a target that is not there is missing, and the id the hold added does not stay protected', async () => {
+    const { w, a } = await setup();
+    const r = await finish(a.store.updateItem('t_nobody', { iconId: ICON }, { needFiles: [ICON] }));
+    assert.equal(r.status, 'missing');
+    assert.equal(protectedIds(w).includes(ICON), false);
+  });
+
+  test('needFiles that is not an array of distinct file ids is a TypeError naming the function, never a value, and writes nothing', async () => {
+    const { w, a } = await setup();
+    const n = storeWrites(w).length;
+    const bad = [null, ICON, [], [ICON, ICON], ['b_secret1'], ['secret'], [5], new Array(1), { length: 1, 0: ICON }];
+    for (const needFiles of bad) {
+      for (const [name, call] of [
+        ['addItem', () => a.store.addItem({ title: 'x' }, {}, { needFiles })],
+        ['updateItem', () => a.store.updateItem('t_a', { title: 'x' }, { needFiles })],
+      ]) {
+        await assert.rejects(finish(call()), (e) => e instanceof TypeError && e.message.startsWith(`${name}: needFiles`) && !/secret|f_icon/.test(e.message), `${name} ${JSON.stringify(needFiles)}`);
+      }
+    }
+    assert.equal(storeWrites(w).length, n);
+    assert.equal(a.store.pending().save, 0);
   });
 });

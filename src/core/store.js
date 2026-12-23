@@ -21,6 +21,8 @@
 //     (inline data is never edited, moved or dropped unseen; v1.2.4's `moveInlineItem` alone passes the guard the one pair it built from the
 //     fresh item) and the results an undo builds on (`before` and `after`, `removed`, `from`). A call waits for the lock with a deadline
 //     (`wait: 'deadline'`, the default) or, for background work, with none (`wait: 'background'`: the `lock-wait` notice after 20 s).
+//   - `needFiles` (v1.4.4), an option of `addItem` and `updateItem` for a task that takes a file already stored (a saved icon): in the same
+//     hold, before the fresh read, `holdFiles` (refs.js) protects the ids and looks that their records exist.
 //   - The group keys (item 15): `mutateKey` (a malformed key is never written; protection before a new holder; the queue and the recompute
 //     after), `resetGroup` (a `prerestore` backup, then the key removed). Write failures (item 16) are results and the `write-failed` notice.
 //   - `run` (item 21): the lower layer for v1.2.4's undo, inline move and `daily` check and v1.2.5's import and restore: the pipeline, the read
@@ -45,7 +47,7 @@ import { createBus } from './bus.js';
 import { openFileStore } from './db.js';
 import { isFileId, newTaskId } from './ids.js';
 import { casPatch, jobFileIds } from './inline.js';
-import { DELETE_DELAY_MS, freedFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
+import { DELETE_DELAY_MS, freedFiles, holdFiles, queueFileDeletes, recomputeProtected, runFileMaintenance, scanFileIds, settingsHolders, taskFileIds, tilesHolders, withProtection } from './refs.js';
 import { KEYS, LEGACY_INLINE, findItemIndex, holdsInlineData, insertAt, isInlineAttachment, isObj, isPastEvent, itemView, listView, moveInList, parseJSON, patchItem, placeOf, readVerdict } from './schema.js';
 import { compareVersions, isVersion } from './semver.js';
 
@@ -1730,6 +1732,38 @@ export function createStore(options) {
 
   const saveTasks = (apply, confirmedInline = []) => pipeline('save', { tasksWrite: true }, (held) => patchTasksInLock(held, apply, { confirmedInline }));
 
+  /** v1.4.4 (item 4): `needFiles`, checked and copied: 1 or more distinct file ids, or `null` when the option is absent. */
+  function checkNeedFiles(fnName, needFiles) {
+    if (needFiles === undefined) return null;
+    const ids = Array.isArray(needFiles) ? Array.from(needFiles) : [];
+    if (ids.length === 0 || !ids.every(isFileId) || new Set(ids).size !== ids.length) throw fail(fnName, 'needFiles must be an array of distinct file ids');
+    return ids;
+  }
+
+  /**
+   * `saveTasks` for an item that takes files already stored (v1.4.4, item 4, §4.8): the gate asks for files; in the hold `holdFiles` protects
+   * the ids and looks that their records exist BEFORE the fresh read, so nothing is awaited between that read and the write. A record that is
+   * gone is `refused` / `file-gone` (with `ids`), a failed step `failed` with its `stage`. When the protect wrote, the protected set is
+   * recomputed before the hold ends, whatever the outcome, so no id stays that only `mp.protectedFiles` holds. No `needFiles`: `saveTasks`.
+   */
+  function saveTasksHolding(needFiles, apply) {
+    if (needFiles === null) return saveTasks(apply);
+    return pipeline('save', { tasksWrite: true, needsFiles: true }, async (held) => {
+      const hold = await holdFiles(held, env(), needFiles);
+      try {
+        if (hold.status === 'gone') return { status: 'refused', reason: 'file-gone', ids: hold.ids, ctx: {} };
+        if (hold.status === 'failed') {
+          if (hold.stage === 'protect') writeFailed(hold.cause, KEYS.protectedFiles);
+          const cause = hold.cause === 'lock' ? deadCause() : hold.cause;
+          return { status: 'failed', cause, stage: hold.stage, error: hold.error, ctx: {} };
+        }
+        return await patchTasksInLock(held, apply);
+      } finally {
+        if (hold.added && isHeld(held)) await recomputeAfter(held);
+      }
+    });
+  }
+
   /**
    * `patchItem` knows an item's own attachment entries by identity, and a caller of the store holds copies (a view, a parse), so the entries of
    * `patch.attachments` that are references the fresh item already holds (the same id) are replaced by the item's own objects; a new reference
@@ -1803,8 +1837,8 @@ export function createStore(options) {
   }
 
   /**
-   * `addItem(fields, place, { from, attachmentChanges })`. Without `from`, a new item with today's defaults. With `from` (v1.3.7, item 2: a JSON
-   * string of one stored item), the new item starts from its parse: every field kept (unknown fields too), the legacy inline keys removed, then
+   * `addItem(fields, place, { from, attachmentChanges, needFiles })` (`needFiles`: v1.4.4, `saveTasksHolding`). Without `from`, a new item with
+   * today's defaults. With `from` (v1.3.7, item 2: a JSON string of one stored item), the new item starts from its parse: every field kept (unknown fields too), the legacy inline keys removed, then
    * `fields` and the attachment changes applied; either way a fresh `t_` id, `createdAt = updatedAt` = now, `completedAt` now when it is completed
    * and `null` otherwise. Result extras: `id` and `json` (the item as written, for `undoAdd`'s compare-and-swap).
    */
@@ -1822,12 +1856,15 @@ export function createStore(options) {
     }
     checkOptionsObject('addItem', opts);
     for (const name of Object.keys(opts)) {
-      if (name !== 'from' && name !== 'attachmentChanges') throw fail('addItem', 'options names an option that is not from or attachmentChanges');
+      if (name !== 'from' && name !== 'attachmentChanges' && name !== 'needFiles') {
+        throw fail('addItem', 'options names an option that is not from, attachmentChanges or needFiles');
+      }
     }
     const { from, attachmentChanges } = opts;
     if (from !== undefined && from !== null && typeof from !== 'string') throw fail('addItem', 'options.from must be a string');
     const changes = checkAttachmentChanges('addItem', attachmentChanges);
     if (changes !== null && Object.hasOwn(fields, 'attachments')) throw fail('addItem', 'fields must not name attachments beside attachmentChanges');
+    const needFiles = checkNeedFiles('addItem', opts.needFiles);
     const source = typeof from === 'string' ? parseFrom(from) : null;
     let base;
     try {
@@ -1847,7 +1884,7 @@ export function createStore(options) {
     } catch (err) {
       throw renamed('addItem', err);
     }
-    return saveTasks((list, ctx, extras) => {
+    return saveTasksHolding(needFiles, (list, ctx, extras) => {
       const now = Date.now();
       const item = patchItem(base, { createdAt: now, updatedAt: now, completedAt: base.completed === true ? now : null });
       const json = printable(item);
@@ -1943,6 +1980,7 @@ export function createStore(options) {
       throw fail('updateItem', 'remove and removeAttachmentIds must be arrays and restore an object');
     }
     const changes = checkAttachmentChanges('updateItem', opts.attachmentChanges);
+    const needFiles = checkNeedFiles('updateItem', opts.needFiles);
     if (changes !== null && (Object.hasOwn(patch, 'attachments') || Object.hasOwn(opts, 'removeAttachmentIds'))) {
       throw fail('updateItem', 'attachments and removeAttachmentIds must not be named beside attachmentChanges');
     }
@@ -1952,7 +1990,7 @@ export function createStore(options) {
     for (const name of ['id', 'createdAt', 'updatedAt']) {
       if (Object.hasOwn(restore, name)) throw fail('updateItem', `restore must not name ${name}`);
     }
-    return saveTasks((list, ctx, extras) => {
+    return saveTasksHolding(needFiles, (list, ctx, extras) => {
       const at = t === GONE ? -1 : findAt(list, t);
       if (at === null) return unprintable();
       if (at < 0) return early('missing');
