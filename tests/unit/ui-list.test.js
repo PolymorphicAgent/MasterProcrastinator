@@ -322,7 +322,7 @@ function fakeStore(list) {
     },
     listenerCount: (name) => listeners[name].length,
   };
-  for (const op of ['updateItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems']) {
+  for (const op of ['updateItem', 'rescheduleItem', 'deleteItems', 'duplicateItem', 'moveItem', 'swapItems']) {
     s[op] = (...args) => {
       s.calls.push([op, ...args]);
       const out = s.script[op] === undefined ? { status: 'noop', ctx: {} } : s.script[op](...args);
@@ -423,17 +423,18 @@ function fakeFiles() {
   return f;
 }
 
-/** The engine seam: records the options, a settable `active`. */
+/** The engine seam: records the options, a settable `active` (the list's own drag) and `other` (v1.5.2: another engine's, such as the calendar's). */
 function fakeDrag() {
   const d = {
     active: false,
+    other: false,
     opts: null,
     destroyed: false,
     createPointerDrag(doc, opts) {
       d.opts = opts;
-      return { destroy() { d.destroyed = true; }, cancel() { return false; }, state: () => 'idle' };
+      return { destroy() { d.destroyed = true; }, cancel() { return false; }, state: () => (d.active ? 'dragging' : 'idle') };
     },
-    dragActive: () => d.active,
+    dragActive: () => d.active || d.other,
     dropPlace,
   };
   return d;
@@ -1065,7 +1066,8 @@ describe('the focus rule and the card menu', () => {
     const menu = m.doc.body.find((n) => n.classList.contains('menu'))[0];
     const items = menu.find((n) => n.tagName === 'BUTTON');
     // Changes on purpose in v1.4.2: a live card's menu starts with Move to top, Move to bottom and Swap with… (the first card: Move to top says why it can't)
-    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Move to top', 'Move to bottom', 'Swap with…', 'Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
+    // Changes on purpose in v1.5.2: Move to date… follows Swap with…
+    assert.deepEqual(items.map((b) => b.getAttribute('aria-label') ?? b.textContent), ['Move to top', 'Move to bottom', 'Swap with…', 'Move to date…', 'Duplicate', ...SWATCHES.map((s) => s.name), 'Delete']);
     const checked = items.filter((b) => b.getAttribute('aria-checked') === 'true');
     assert.deepEqual(checked.map((b) => b.getAttribute('aria-label')), [SWATCHES[2].name]);
     // another tab deleted "One" meanwhile: the selection finds no card and says so, writing nothing
@@ -1075,7 +1077,7 @@ describe('the focus rule and the card menu', () => {
     const second = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
     m.store.setList([]);
     assert.equal(m.doc.body.find((n) => n.classList.contains('menu')).length, 0);
-    assert.equal(second.length, 11);
+    assert.equal(second.length, 12);
     assert.deepEqual(m.store.calls, []);
   });
 
@@ -1416,10 +1418,10 @@ describe('the actions over the real store: each is one store operation with an U
     const before = w.read('hw.tasks');
     controlOf(m.card('Inline'), 'more').click();
     let items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-    // Changes on purpose in v1.4.2: the three move items come first (an inline item can't be moved: its own sentence)
-    assert.ok(items.slice(0, 10).every((b) => b.getAttribute('aria-disabled') === 'true'), 'the moves, Duplicate and the swatches are blocked');
-    assert.deepEqual(items.slice(0, 3).map((b) => b.title), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
-    assert.equal(items[3].title, WORDS.inline);
+    // Changes on purpose in v1.4.2: the three move items come first (an inline item can't be moved: its own sentence); v1.5.2 adds Move to date… to them
+    assert.ok(items.slice(0, 11).every((b) => b.getAttribute('aria-disabled') === 'true'), 'the moves, Duplicate and the swatches are blocked');
+    assert.deepEqual(items.slice(0, 4).map((b) => b.title), [WORDS.moveInline, WORDS.moveInline, WORDS.moveInline, WORDS.moveInline]);
+    assert.equal(items[4].title, WORDS.inline);
     assert.equal(items.at(-1).getAttribute('aria-disabled'), null, 'Delete stays enabled');
     await click(items.at(-1));
     assert.equal(asked.length, 1);
@@ -1471,7 +1473,7 @@ describe('the actions over the real store: each is one store operation with an U
     const deleteOf = (title) => {
       controlOf(m.card(title), 'more').click();
       const items = m.doc.body.find((n) => n.classList.contains('menu'))[0].find((n) => n.tagName === 'BUTTON');
-      return { del: items.at(-1), dup: items[3], top: items[0] };
+      return { del: items.at(-1), dup: items[4], top: items[0] };
     };
     for (const title of ['First x', 'Second x']) {
       const { del, dup, top } = deleteOf(title);
@@ -1720,6 +1722,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
       group: () => ({ raw: null, state: 'absent' }),
       moveItem: async () => ({ status: 'noop' }),
       swapItems: async () => ({ status: 'noop' }),
+      rescheduleItem: async () => ({ status: 'noop' }),
     };
     const lookup = () => ({ view: INLINE, model: { deleteReason: null, reason: null } });
     const actions = createActions(dom.doc, { store, lookup, ...(onExport === undefined ? {} : { onExport }) });
@@ -1774,7 +1777,7 @@ describe('the inline Delete question (v1.3.8, item 21)', () => {
 
   test('a non-function onExport is a TypeError naming the function and the field, in createActions and in createList', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {} };
     assert.throws(() => createActions(dom.doc, { store, lookup() {}, onExport: 5 }), /createActions: onExport must be a function/);
     const m = { doc: fakeDoc() };
     assert.throws(() => createList(m.doc, { store: fakeStore([]), files: fakeFiles(), sort: fakeSort(), filter: fakeFilter(), raster: fakeRaster(), onExport: 'x' }), /createList: onExport must be a function/);
@@ -2099,7 +2102,7 @@ describe('Dismiss and Restore (item 9): each is one updateItem with an Undo toas
     const store = {
       tasks: () => ({ views: listView([task('a', { title: 'A task' }), ev('b', { title: 'An event' })]) }),
       updateItem: (...a) => { calls.push(a); return Promise.resolve({ status: 'written', id: 'a', ctx: {} }); },
-      group() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {},
+      group() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {},
     };
     const views = store.tasks().views;
     const lookup = (key) => {
@@ -3018,12 +3021,13 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
   };
   const written = (m, ids) => (...args) => ({ status: 'written', id: ids[0], ids, at: [0, 1], from: [], ctx: {}, args });
 
-  test('a live card\'s ⋯ menu starts with the three moves and a separator; the first card can\'t go to the top, the last not to the bottom; the others have both', () => {
+  test('a live card\'s ⋯ menu starts with the three moves, Move to date… and a separator; the first card can\'t go to the top, the last not to the bottom; the others have both', () => {
     const m = mount({ list: four() });
     const first = openMore(m, 'Alpha');
-    assert.deepEqual(first.children.slice(0, 4).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON', 'HR']);
-    assert.deepEqual(itemsOf(first).slice(0, 3).map(labelOf), ['Move to top', 'Move to bottom', 'Swap with…']);
-    assert.deepEqual(itemsOf(first).slice(0, 3).map((b) => b.getAttribute('aria-disabled')), ['true', null, null]);
+    // Changes on purpose in v1.5.2: Move to date… follows Swap with…
+    assert.deepEqual(first.children.slice(0, 5).map((n) => n.tagName), ['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON', 'HR']);
+    assert.deepEqual(itemsOf(first).slice(0, 4).map(labelOf), ['Move to top', 'Move to bottom', 'Swap with…', 'Move to date…']);
+    assert.deepEqual(itemsOf(first).slice(0, 4).map((b) => b.getAttribute('aria-disabled')), ['true', null, null, null]);
     assert.equal(itemsOf(first)[0].title, WORDS.atTop);
     closeMenu();
     const last = openMore(m, 'Charlie');
@@ -3309,7 +3313,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
     const calls = [];
     const store = {
       tasks: () => ({ views: [{ id: 'a', title: 'Alpha' }, { id: 'b', title: 'Bravo' }] }),
-      updateItem() {}, deleteItems() {}, duplicateItem() {}, group: () => ({ raw: null, state: 'absent' }),
+      updateItem() {}, rescheduleItem() {}, deleteItems() {}, duplicateItem() {}, group: () => ({ raw: null, state: 'absent' }),
       moveItem: (...a) => { calls.push(['moveItem', ...a]); return Promise.resolve({ status: 'noop' }); },
       swapItems: (...a) => { calls.push(['swapItems', ...a]); return Promise.resolve({ status: 'written', id: 'a', ids: ['a', 'b'] }); },
     };
@@ -3370,7 +3374,7 @@ describe('v1.4.2: the move controls and the swap picker, from the list\'s facts 
 
   test('createActions and createList require swapItems; peers and onMenu are checked', () => {
     const dom = createFakeUiDom();
-    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {} };
+    const store = { tasks() {}, group() {}, updateItem() {}, deleteItems() {}, duplicateItem() {}, moveItem() {}, swapItems() {}, rescheduleItem() {} };
     const { swapItems, ...without } = store;
     void swapItems;
     assert.throws(() => createActions(dom.doc, { store: without, lookup() {} }), /createActions: store must be a store/);
