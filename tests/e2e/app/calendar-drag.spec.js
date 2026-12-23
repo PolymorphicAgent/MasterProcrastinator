@@ -494,7 +494,9 @@ test('CD6. a finger: a dot drags and picks no day, a swipe on a row scrolls, the
 // ---------- CD7: held over midnight, and a key ----------
 
 test('CD7. a drag held over midnight draws nothing in the calendar while the hidden list moves on; a key on › ends a drag and the month moves', async ({ page }) => {
-  await openCalendar(page, [item('t_stays', 'Stays', { due: '2026-12-23' }), item('t_moves', 'Mover', { due: '2026-12-23' })], { now: new Date(2026, 11, 23, 23, 50, 0), install: true });
+  await openCalendar(page, [
+    item('t_stays', 'Stays', { due: '2026-12-23' }), item('t_moves', 'Mover', { due: '2026-12-23' }), item('t_eve', 'Eve', { due: '2026-12-30' }),
+  ], { now: new Date(2026, 11, 23, 23, 50, 0), install: true });
   const todayCell = () => page.evaluate(() => document.querySelector('#calendar [aria-current="date"]').closest('td').dataset.date);
   const listDue = page.locator('#list .card', { has: page.locator('.title', { hasText: 'Stays' }) }).locator('.due');
   await page.clock.pauseAt(new Date(2026, 11, 23, 23, 59, 30));
@@ -514,19 +516,20 @@ test('CD7. a drag held over midnight draws nothing in the calendar while the hid
   await expect(chipOf(cellOf(page, '2026-12-25'), 'Mover')).toBeVisible();
   await storeIdle(page);
 
-  // a keyboard reaches › while a chip is held
+  // a keyboard reaches › while a chip is held: a chip of a day that January's grid shows too, so only the press can end the drag
   await clearToasts(page);
   const written = await taskWrites(page);
-  await dragChip(page, chipOf(cellOf(page, '2026-12-23'), 'Stays'), cellOf(page, '2026-12-28'), { hold: true });
+  await dragChip(page, chipOf(cellOf(page, '2026-12-30'), 'Eve'), cellOf(page, '2026-12-31'), { hold: true });
   await expect(ghost(page)).toHaveCount(1);
   await calendarOf(page).getByRole('button', { name: CALENDAR_WORDS.next, exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(titleOf(page)).toHaveText('January 2027');
+  await expect(chipOf(cellOf(page, '2026-12-30'), 'Eve')).toBeVisible();
   await expect(ghost(page)).toHaveCount(0);
   await expect(page.locator('html')).not.toHaveAttribute('data-dragging');
   await page.mouse.up();
   await storeIdle(page);
   await expect(taskDialog(page)).toHaveCount(0);
   expect(await taskWrites(page)).toEqual(written);
-  expect(await dueOf(page, 't_stays')).toBe('2026-12-23');
+  expect(await dueOf(page, 't_eve')).toBe('2026-12-30');
 });
